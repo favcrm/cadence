@@ -1031,10 +1031,6 @@
   background: var(--color-ink-850);
   color: var(--color-ink-400);
 }
-.threads-outcome[data-kind="notified"] {
-  border-color: color-mix(in srgb, var(--color-ok) 35%, var(--color-ink-700));
-  color: var(--color-ok);
-}
 .threads-outcome[data-kind="blocked_acl"],
 .threads-outcome[data-kind="blocked_dm"],
 .threads-outcome[data-kind="blocked_chain"] {
@@ -1515,22 +1511,22 @@
 }
 
 .threads-wa-flow {
-  display: flow-root;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 .threads-wa-body {
-  display: inline;
+  min-width: 0;
 }
 .threads-wa-body p:last-child {
-  display: inline;
   margin-bottom: 0;
 }
 .threads-wa-meta {
-  float: right;
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.24rem;
-  margin: 0.28rem 0 0 0.65rem;
+  margin-top: 0.28rem;
   font-size: 0.6875rem;
   line-height: 1;
   color: var(--color-ink-400);

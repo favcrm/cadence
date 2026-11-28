@@ -89,9 +89,9 @@ export function Turn({
 
 export type ChannelDeliveryStatus = "sending" | "sent" | "failed";
 
-/** WhatsApp-style channel bubble (CAD-2892): distinct incoming surface + subtle
- *  border, asymmetric corners, optional sender grouping, Agent pill, and inline
- *  bottom-right timestamp + delivery status via CSS `display: flow-root`. */
+/** WhatsApp-style channel bubble (CAD-2892 / CAD-2898): distinct incoming
+ *  surface + subtle border, asymmetric corners, optional sender grouping, Agent
+ *  pill, and a dedicated bottom-right footer row for timestamp + delivery status. */
 export function ChannelTurn({
   who,
   at,
