@@ -195,6 +195,7 @@ export default function AgentAvatar({
   look,
   active = false,
   still = false,
+  bare = false,
   size = 58,
   title,
 }: {
@@ -205,6 +206,8 @@ export default function AgentAvatar({
   active?: boolean;
   /** Freeze blink/bob/accessories for a dead or parked agent. */
   still?: boolean;
+  /** Omit the circular background plate so the bean stands directly on a scene stage. */
+  bare?: boolean;
   size?: number;
   /** Accessible label when the avatar carries meaning on its own. */
   title?: string;
@@ -215,7 +218,7 @@ export default function AgentAvatar({
   const blinkDelay = [...slug].reduce((n, c) => n + c.charCodeAt(0), 0);
   return (
     <span
-      className={`agent-avatar${active ? " is-active" : ""}${still ? " still" : ""}`}
+      className={`agent-avatar${active ? " is-active" : ""}${still ? " still" : ""}${bare ? " is-bare" : ""}`}
       data-slug={slug}
       style={
         {
@@ -242,7 +245,7 @@ export default function AgentAvatar({
             <stop offset="100%" stopColor={p.shade} />
           </linearGradient>
         </defs>
-        <circle cx="48" cy="48" r="46" fill={`url(#bga-${raw})`} />
+        {!bare && <circle cx="48" cy="48" r="46" fill={`url(#bga-${raw})`} />}
         <g className="bean-group">
           <ellipse cx="48" cy="82" rx="18" ry="2.5" fill={p.ink} opacity=".08" />
           <g className="bean-body">
