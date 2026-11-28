@@ -1453,7 +1453,10 @@ fn verdict_entry(row: &Value, repo: &str, verb: &str) -> Result<Value> {
     let identity_source = match row.get("identity_source") {
         None | Some(Value::Null) => "owner-attested",
         Some(Value::String(s))
-            if s == "owner-attested" || s == "workflow-oidc" || s == "agent-profile" =>
+            if s == "owner-attested"
+                || s == "workflow-oidc"
+                || s == "agent-profile"
+                || s == "assigned-review" =>
         {
             s.as_str()
         }
@@ -1465,10 +1468,12 @@ fn verdict_entry(row: &Value, repo: &str, verb: &str) -> Result<Value> {
         }
     };
     let workflow = identity_source == "workflow-oidc";
-    let login = if workflow || identity_source == "agent-profile" {
-        // A workflow principal or an agent reviewer profile (AOS-727, where
-        // `reviewer` is the `agent_ap_<id>` subject) is not a person: it has
-        // no login, and a row that names one is contradicting itself.
+    let assigned = identity_source == "assigned-review";
+    let login = if workflow || identity_source == "agent-profile" || assigned {
+        // A workflow principal, an agent reviewer profile (AOS-727, where
+        // `reviewer` is the `agent_ap_<id>` subject), or a policy-assigned
+        // review (`assigned-review`) is not a person: it has no login, and a
+        // row that names one is contradicting itself.
         if row.get("github_login").is_some_and(|v| !v.is_null()) {
             return Err(refuse(format!(
                 "`{verb}` {identity_source} row names a github_login: {}",
@@ -1504,12 +1509,42 @@ fn verdict_entry(row: &Value, repo: &str, verb: &str) -> Result<Value> {
     if let Some(login) = login {
         entry["github_login"] = json!(login);
     }
-    if workflow {
+    const WORKFLOW_FIELDS: [&str; 5] = ["run_id", "run_attempt", "workflow_sha", "jti", "base_sha"];
+    let has_workflow = if workflow {
+        true
+    } else if assigned {
+        WORKFLOW_FIELDS
+            .iter()
+            .any(|field| row.get(*field).is_some_and(|v| !v.is_null()))
+    } else {
+        false
+    };
+    if has_workflow {
         // The run that filed it, so the evidence names a job, not just a name.
         // `base_sha` is the base commit the tenant read when it filed; the
         // tenant refuses to file for any base but main.
-        for field in ["run_id", "run_attempt", "workflow_sha", "jti", "base_sha"] {
+        for field in WORKFLOW_FIELDS {
             entry[field] = json!(row_text(row, field, verb)?);
+        }
+    }
+    if assigned {
+        let has_assignment = ["assignment_id", "assignment_slot", "assignment_generation"]
+            .iter()
+            .any(|field| row.get(*field).is_some_and(|v| !v.is_null()));
+        if has_assignment {
+            entry["assignment_id"] = json!(row_text(row, "assignment_id", verb)?);
+            entry["assignment_slot"] = json!(row_text(row, "assignment_slot", verb)?);
+            let generation = row
+                .get("assignment_generation")
+                .and_then(|v| v.as_i64())
+                .filter(|&n| n >= 1)
+                .ok_or_else(|| {
+                    refuse(format!(
+                        "`{verb}` assigned-review row has invalid assignment_generation: {}",
+                        short_row(row)
+                    ))
+                })?;
+            entry["assignment_generation"] = json!(generation);
         }
     }
     Ok(entry)
@@ -4079,6 +4114,106 @@ mod tests {
         let mut future = agent_entry("standards");
         future["identity_source"] = json!("agent-profile-v2");
         assert!(verdicts_answer(&doc_with(future), &binding()).is_err());
+    }
+
+    #[test]
+    fn an_assigned_review_row_reads_with_no_login_and_validates_assignment_metadata() {
+        let assigned_base = || {
+            let mut row = agent_entry("standards");
+            let obj = row.as_object_mut().unwrap();
+            obj.insert("identity_source".into(), json!("assigned-review"));
+            obj.remove("github_login");
+            row
+        };
+
+        // Bare assigned-review row without optional assignment/workflow metadata reads.
+        let (read, code) = verdicts_answer(&doc_with(assigned_base()), &binding()).unwrap();
+        assert_eq!(code, 0);
+        let bare_row = &read["verdicts"][0];
+        assert_eq!(bare_row["identity_source"], "assigned-review");
+        assert_eq!(bare_row["reviewer"], "agent_ap_0123");
+        assert!(bare_row.get("github_login").is_none(), "{bare_row}");
+
+        // Null github_login reads the same as absent.
+        let mut null_login = assigned_base();
+        null_login["github_login"] = Value::Null;
+        assert!(verdicts_answer(&doc_with(null_login), &binding()).is_ok());
+
+        // Assigned-review row with full assignment metadata preserves all three fields.
+        let mut with_assignment = assigned_base();
+        with_assignment["assignment_id"] = json!("asg_123");
+        with_assignment["assignment_slot"] = json!("standards");
+        with_assignment["assignment_generation"] = json!(2);
+        let (read, _) = verdicts_answer(&doc_with(with_assignment), &binding()).unwrap();
+        let row = &read["verdicts"][0];
+        assert_eq!(row["assignment_id"], "asg_123");
+        assert_eq!(row["assignment_slot"], "standards");
+        assert_eq!(row["assignment_generation"], 2);
+
+        // Assigned-review row with full workflow metadata (+ assignment metadata) preserves all fields.
+        let mut with_workflow = assigned_base();
+        with_workflow["assignment_id"] = json!("asg_456");
+        with_workflow["assignment_slot"] = json!("spec-security");
+        with_workflow["assignment_generation"] = json!(1);
+        with_workflow["run_id"] = json!("46179438244");
+        with_workflow["run_attempt"] = json!("1");
+        with_workflow["workflow_sha"] = json!(HEAD);
+        with_workflow["jti"] = json!("jti-assigned-1");
+        with_workflow["base_sha"] = json!(HEAD);
+        let (read, _) = verdicts_answer(&doc_with(with_workflow), &binding()).unwrap();
+        let row = &read["verdicts"][0];
+        assert_eq!(row["assignment_id"], "asg_456");
+        for field in ["run_id", "run_attempt", "workflow_sha", "jti", "base_sha"] {
+            assert!(
+                row[field].as_str().is_some_and(|v| !v.is_empty()),
+                "{field}"
+            );
+        }
+
+        // Naming a github_login on an assigned-review row contradicts itself and fails closed.
+        let mut named = assigned_base();
+        named["github_login"] = json!("alice");
+        assert!(verdicts_answer(&doc_with(named), &binding()).is_err());
+
+        // Partial assignment metadata fails closed.
+        let mut partial_assignment = assigned_base();
+        partial_assignment["assignment_id"] = json!("asg_only");
+        assert!(verdicts_answer(&doc_with(partial_assignment), &binding()).is_err());
+
+        let mut missing_id = assigned_base();
+        missing_id["assignment_slot"] = json!("standards");
+        missing_id["assignment_generation"] = json!(1);
+        assert!(verdicts_answer(&doc_with(missing_id), &binding()).is_err());
+
+        // Invalid assignment_generation values (0, negative, string, float) fail closed.
+        for bad_gen in [json!(0), json!(-1), json!("1"), json!(1.5)] {
+            let mut row = assigned_base();
+            row["assignment_id"] = json!("asg_123");
+            row["assignment_slot"] = json!("standards");
+            row["assignment_generation"] = bad_gen.clone();
+            assert!(
+                verdicts_answer(&doc_with(row), &binding()).is_err(),
+                "bad assignment_generation {bad_gen} should refuse"
+            );
+        }
+
+        // Partial or empty workflow metadata fails closed.
+        let mut partial_workflow = assigned_base();
+        partial_workflow["run_id"] = json!("46179438244");
+        assert!(verdicts_answer(&doc_with(partial_workflow), &binding()).is_err());
+
+        let mut empty_workflow_field = assigned_base();
+        empty_workflow_field["run_id"] = json!("46179438244");
+        empty_workflow_field["run_attempt"] = json!("1");
+        empty_workflow_field["workflow_sha"] = json!("");
+        empty_workflow_field["jti"] = json!("jti-1");
+        empty_workflow_field["base_sha"] = json!(HEAD);
+        assert!(verdicts_answer(&doc_with(empty_workflow_field), &binding()).is_err());
+
+        // Unknown identity_source still fails closed.
+        let mut unknown = assigned_base();
+        unknown["identity_source"] = json!("assigned-review-v2");
+        assert!(verdicts_answer(&doc_with(unknown), &binding()).is_err());
     }
 
     #[test]
