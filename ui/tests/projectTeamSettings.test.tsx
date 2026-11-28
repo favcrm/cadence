@@ -242,6 +242,13 @@ async function main() {
     );
   });
 
+  const buttonByText = (text: string) =>
+    Array.from(host.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes(text),
+    ) as HTMLButtonElement | undefined;
+
+  await act(async () => buttonByText("Team & Access")?.click());
+
   await settle(() => {
     assert(
       host.textContent?.includes("Project Team & Access") &&
@@ -250,11 +257,6 @@ async function main() {
       `expected Project Team card and owner note, got: ${host.textContent}`,
     );
   });
-
-  const buttonByText = (text: string) =>
-    Array.from(host.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes(text),
-    ) as HTMLButtonElement | undefined;
 
   // Toggle Private (unblocked by private_available: true).
   const privateBtn = Array.from(host.querySelectorAll("button.ps-visibility")).find((b) =>
@@ -341,6 +343,9 @@ async function main() {
   await settle(() => {
     assert(buttonByText("Archive project") && !buttonByText("Archive project")!.disabled, "Project Owner can archive");
     assert(buttonByText("Save details") !== undefined, "Project Owner sees unlocked details form");
+  });
+  await act(async () => buttonByText("Team & Access")?.click());
+  await settle(() => {
     assert(
       host.textContent?.includes("A project must keep at least one Project Owner."),
       "last Project Owner safeguard notice shown",
@@ -383,13 +388,14 @@ async function main() {
     );
   });
 
+  assert(buttonByText("Archive project") === undefined, "Viewer cannot archive");
+  await act(async () => buttonByText("Team & Access")?.click());
   await settle(() => {
     assert(
       host.textContent?.includes("You have read-only Viewer access to this project."),
       "Viewer read-only message must appear",
     );
     assert(buttonByText("Save policy") === undefined, "Viewer cannot save policy");
-    assert(buttonByText("Archive project") === undefined, "Viewer cannot archive");
   });
 
   // 4. ProjectsOverview displays Project Owner(s) and Read-only Viewer pill.
@@ -451,6 +457,7 @@ async function main() {
       ),
     );
   });
+  await act(async () => buttonByText("團隊與存取權限")?.click());
   await settle(() => {
     assert(
       host.textContent?.includes("專案團隊與存取權限") &&
