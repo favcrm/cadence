@@ -4510,6 +4510,7 @@ Object.assign(zhTW, {
   "Remove @{name} from this channel? Stops future @mentions in this channel from queueing turns.": "移除 @{name} 後，未來在此頻道的 @提及將不再排入執行輪次。",
   "Removing @{name} stops future @mentions in this channel from queueing turns.": "移除 @{name} 後，未來在此頻道的 @提及將不再排入執行輪次。",
   "Removing {name} revokes access to future messages and earlier channel history before re-invite.": "移除 {name} 將撤銷其對未來訊息以及重新邀請前頻道歷史紀錄的存取權限。",
+  "Mention @name to notify or @agent to run": "輸入 @名稱 通知成員或 @代理程式 執行",
   "Mention @name to notify or @agent to run · /note for silent": "輸入 @名稱 通知成員或 @代理程式 執行 · /note 靜默記錄",
   "Message this channel… (@mention teammates or agents)": "傳送訊息至此頻道…（可用 @ 提及成員或代理程式）",
   "Message this direct message…": "傳送私人訊息…",

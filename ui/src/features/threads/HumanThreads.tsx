@@ -426,6 +426,7 @@ function MentionOutcomes({
   const visible = useMemo(
     () =>
       outcomes.filter((o) => {
+        if (o.kind === "notified") return false;
         if (o.kind !== "queued") return true;
         const alias = cleanAgentAlias(o.handle).toLowerCase();
         if (activeAgentAliases?.has(alias)) return false;
@@ -446,8 +447,6 @@ function MentionOutcomes({
     switch (o.kind) {
       case "queued":
         return `${o.handle} · ${t("queued")}`;
-      case "notified":
-        return `${o.handle} · ${t("notified")}`;
       case "silent":
         return `${o.handle} · ${t("silent")}`;
       case "blocked_dm":
@@ -493,7 +492,7 @@ export function ChannelsBackButton({ onBack }: { onBack?: () => void }) {
   );
 }
 
-/** An open Channel or DM: header avatar stack, interleaved posts/events, `@mention` + `/note` floating dock. */
+/** An open Channel or DM: header avatar stack, interleaved posts/events, `@mention` floating dock. */
 export function HumanRoomTimeline({
   id,
   me,
@@ -536,7 +535,6 @@ export function HumanRoomTimeline({
   const [cursorBlocked, setCursorBlocked] = useState(false);
   const [visibleId, setVisibleId] = useState<string | null>(null);
   const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState === "visible");
-  const [silentNote, setSilentNote] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [pendingPosts, setPendingPosts] = useState<PendingChannelPost[]>([]);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -648,7 +646,6 @@ export function HumanRoomTimeline({
     setVisibleId(null);
     setReadError(null);
     setSendError(null);
-    setSilentNote(false);
     setPendingPosts([]);
     setInviteOpen(false);
     setError(null);
@@ -1437,9 +1434,7 @@ export function HumanRoomTimeline({
             block={denied ? t("You are not a member of this channel") : null}
             storeKey={`threads-human:${id}`}
             mentionCandidates={mentionCandidates}
-            showSilentToggle={!isDm}
-            silent={silentNote}
-            onSilentChange={setSilentNote}
+            allowNote={!isDm}
             attach={{
               enabled: !denied,
               reason: t("You are not a member of this channel"),
@@ -1448,7 +1443,7 @@ export function HumanRoomTimeline({
             allowEmptyWithAttachments
             onSend={({ body, attachments }) => {
               setSendError(null);
-              const isSilent = silentNote || startsWithNote(body);
+              const isSilent = startsWithNote(body);
               const attachmentIds = (attachments ?? []).map((att) => att.id);
               const entry: PendingChannelPost = {
                 client_id: crypto.randomUUID(),
@@ -1458,7 +1453,6 @@ export function HumanRoomTimeline({
                 created: Math.floor(Date.now() / 1000),
                 status: "sending",
               };
-              setSilentNote(false);
               setUnreadBoundaryId(null);
               pinnedToTailRef.current = true;
               setPendingNewCount(0);
@@ -1470,15 +1464,13 @@ export function HumanRoomTimeline({
             placeholder={
               isDm
                 ? t("Message this direct message…")
-                : silentNote
-                  ? t("Silent note — stays in channel without waking or notifying…")
-                  : t("Message this channel… (@mention teammates or agents)")
+                : t("Message this channel… (@mention teammates or agents)")
             }
             className="card p-2.5 relative"
           />
           {!isDm && (
             <p className="threads-dock-hint">
-              {t("Mention @name to notify or @agent to run · /note for silent")}
+              {t("Mention @name to notify or @agent to run")}
             </p>
           )}
         </div>
