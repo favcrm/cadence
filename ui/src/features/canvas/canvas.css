@@ -344,6 +344,7 @@
 }
 @container bz-panel (max-width: 360px) {
   .bz-launch { flex-direction: column; }
+  .bz-url-field { flex: 0 0 auto; width: 100%; }
   .bz-launch .btn { width: 100%; justify-content: center; }
 }
 .bz-preview { flex: 1; min-height: 0; display: flex; align-items: flex-start; justify-content: center; overflow: auto; background: var(--color-ink-900); }
