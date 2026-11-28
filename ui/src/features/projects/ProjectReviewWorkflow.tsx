@@ -1,7 +1,8 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { ApiError } from "../../lib/apiError";
 import { useLocale } from "../../lib/locale";
+import { privateSessionGeneration } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
 import type {
   ProjectReviewWorkflow as ProjectReviewWorkflowConfig,
@@ -14,10 +15,12 @@ import Select from "../../ui/Select";
 import SettingsDrawer from "../settings/SettingsDrawer";
 import "../settings/settings-layout.css";
 import {
+  MAX_BRIEF_LENGTH,
   SLOT_KEY_PATTERN,
   buildReviewWorkflowPayload,
   canUseEnqueuePr,
   cloneWorkflow,
+  hasPrDeliveryBindings,
   isWorkflowDirty,
   presetSuggestedWorkflow,
   presetWorkflowDefaults,
@@ -42,15 +45,21 @@ const EVIDENCE_KIND_OPTIONS: ReadonlyArray<{ value: ReviewWorkflowEvidenceKind; 
   { value: "spec-security", label: "Spec & security" },
 ];
 
+function evidenceKindLabel(kind: ReviewWorkflowEvidenceKind): string {
+  return EVIDENCE_KIND_OPTIONS.find((item) => item.value === kind)?.label ?? kind;
+}
+
 export function ProjectReviewWorkflow({
   project,
   preset,
   archived = false,
+  sessionBlock = null,
   onToast,
 }: {
   project: string;
   preset?: string | null;
   archived?: boolean;
+  sessionBlock?: string | null;
   onToast: (text: string) => void;
 }) {
   const { t } = useLocale();
@@ -59,11 +68,22 @@ export function ProjectReviewWorkflow({
   const state = useQuery(resource);
 
   const [draft, setDraft] = useState<ProjectReviewWorkflowConfig | null>(null);
+  const [syncedProject, setSyncedProject] = useState<string>("");
   const [syncedSignature, setSyncedSignature] = useState<string>("");
   const [drawerTarget, setDrawerTarget] = useState<DrawerTarget | null>(null);
   const [slotForm, setSlotForm] = useState<SlotForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  const mountedRef = useRef(true);
+  const activeRef = useRef({ project, gen: privateSessionGeneration() });
+  useEffect(() => {
+    mountedRef.current = true;
+    activeRef.current = { project, gen: privateSessionGeneration() };
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [project]);
 
   const readyData =
     state.status === "ok" && state.data && state.data.state !== "unsupported"
@@ -76,14 +96,17 @@ export function ProjectReviewWorkflow({
 
   useEffect(() => {
     if (!readyData) return;
-    if (serverSignature !== syncedSignature) {
+    const switchedProject = readyData.project !== syncedProject;
+    const locallyDirty = !switchedProject && isWorkflowDirty(draft, savedWorkflow);
+    if (switchedProject || (!locallyDirty && serverSignature !== syncedSignature)) {
       setDraft(cloneWorkflow(readyData.review_workflow));
+      setSyncedProject(readyData.project);
       setSyncedSignature(serverSignature);
       setSaveError(null);
       setDrawerTarget(null);
       setSlotForm(null);
     }
-  }, [readyData, serverSignature, syncedSignature]);
+  }, [draft, readyData, savedWorkflow, serverSignature, syncedProject, syncedSignature]);
 
   const presetDefaults = useMemo(() => presetWorkflowDefaults(preset), [preset]);
   const profiles = useMemo(() => readyData?.profiles ?? [], [readyData]);
@@ -98,7 +121,7 @@ export function ProjectReviewWorkflow({
 
   if (state.status === "loading") {
     return (
-      <section className="panel ps-card" aria-label={t("Review & Delivery")}>
+      <section className="project-summary-card max-w-2xl" aria-label={t("Review & Delivery")}>
         <p className="text-label text-ink-500 m-0">{t("Loading review workflow…")}</p>
       </section>
     );
@@ -107,10 +130,10 @@ export function ProjectReviewWorkflow({
   if (state.status === "failed") {
     const msg = state.error ?? t("Could not load review workflow.");
     return (
-      <section className="panel ps-card" aria-label={t("Review & Delivery")}>
+      <section className="project-summary-card max-w-2xl" aria-label={t("Review & Delivery")}>
         <h2 className="text-section text-ink-100 font-semibold">{t("Review & Delivery")}</h2>
-        <p className="text-label text-bad m-0" role="alert">{msg}</p>
-        <div>
+        <p className="text-label text-fail m-0" role="alert">{msg}</p>
+        <div className="mt-3">
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => void resource.refresh()}>
             {t("Retry")}
           </button>
@@ -121,9 +144,9 @@ export function ProjectReviewWorkflow({
 
   if (!readyData) {
     return (
-      <section className="panel ps-card" aria-label={t("Review & Delivery")}>
+      <section className="project-summary-card max-w-2xl" aria-label={t("Review & Delivery")}>
         <h2 className="text-section text-ink-100 font-semibold">{t("Review & Delivery")}</h2>
-        <p className="text-label text-ink-500 m-0">
+        <p className="text-label text-ink-500 m-0 mt-1">
           {t("Review workflow settings are not available on this workspace yet.")}
         </p>
       </section>
@@ -131,26 +154,38 @@ export function ProjectReviewWorkflow({
   }
 
   const data = readyData;
-  const canManage = data.can_manage && !archived;
+  const canManage = data.can_manage && !archived && sessionBlock === null;
   const dirty = isWorkflowDirty(draft, savedWorkflow);
-  const prEligible = canUseEnqueuePr({ repos: data.repos, delivery: data.delivery });
-  const validation = validateWorkflowDraft(draft, {
+  const workflowContext = {
     repos: data.repos,
     delivery: data.delivery,
+    assigned_reviews: data.assigned_reviews,
+  };
+  const prEligible = canUseEnqueuePr(workflowContext);
+  const prBindingsActive = hasPrDeliveryBindings(workflowContext);
+  const validation = validateWorkflowDraft(draft, {
+    ...workflowContext,
     profiles: data.profiles,
+    t,
   });
-  const duplicateProfileSet = new Set(validation.duplicateStageOneProfiles);
+  const duplicateProfileSet = new Set([
+    ...validation.duplicateStageOneProfiles,
+    ...validation.duplicateWorkflowProfiles,
+  ]);
 
   const openNewSlotDrawer = (defaultStage: number) => {
-    const existingStageOneIds = new Set(
-      (draft?.stages[0]?.slots ?? []).map((slot) => slot.profile).filter(Boolean),
+    const usedIds = new Set(
+      (draft?.action === "enqueue_pr"
+        ? (draft?.stages ?? []).flatMap((stage) => stage.slots)
+        : (draft?.stages[0]?.slots ?? [])
+      )
+        .map((slot) => slot.profile)
+        .filter(Boolean),
     );
     const preferredProfile =
-      (defaultStage === 0
-        ? activeProfiles.find((p) => !existingStageOneIds.has(p.id))
-        : activeProfiles[0]) ??
-      activeProfiles[0] ??
-      profiles[0];
+      (defaultStage === 0 || draft?.action === "enqueue_pr"
+        ? activeProfiles.find((p) => !usedIds.has(p.id))
+        : activeProfiles[0]) ?? activeProfiles[0];
     setSlotForm({
       stageIndex: defaultStage,
       key: "",
@@ -177,13 +212,11 @@ export function ProjectReviewWorkflow({
   const handleActionChange = (nextAction: ReviewWorkflowAction) => {
     if (!canManage) return;
     if (nextAction === "enqueue_pr" && !prEligible) return;
+    if (nextAction === "accept_artifact" && prBindingsActive) return;
     setSaveError(null);
     setDraft((prev) => {
       if (!prev) {
-        const seeded = presetSuggestedWorkflow(preset, profiles, {
-          repos: data.repos,
-          delivery: data.delivery,
-        });
+        const seeded = presetSuggestedWorkflow(preset, profiles, workflowContext);
         return { ...seeded, action: nextAction };
       }
       return {
@@ -202,18 +235,18 @@ export function ProjectReviewWorkflow({
   const handleSeedPreset = () => {
     if (!canManage) return;
     setSaveError(null);
-    setDraft(
-      presetSuggestedWorkflow(preset, profiles, {
-        repos: data.repos,
-        delivery: data.delivery,
-      }),
-    );
+    setDraft(presetSuggestedWorkflow(preset, profiles, workflowContext));
   };
 
   const applyDrawerSlot = () => {
     if (!canManage || !slotForm || !drawerTarget) return;
     const targetAction: ReviewWorkflowAction =
-      draft?.action ?? (presetDefaults.defaultAction === "enqueue_pr" && prEligible ? "enqueue_pr" : "accept_artifact");
+      draft?.action ??
+      (prBindingsActive && prEligible
+        ? "enqueue_pr"
+        : presetDefaults.defaultAction === "enqueue_pr" && prEligible
+          ? "enqueue_pr"
+          : "accept_artifact");
     const nextSlot: ReviewWorkflowSlot = {
       key: slotForm.key.trim(),
       profile: slotForm.profile.trim(),
@@ -266,6 +299,11 @@ export function ProjectReviewWorkflow({
 
   const handleSave = async () => {
     if (!canManage || !dirty || !validation.valid || saving) return;
+    const capture = { project, gen: privateSessionGeneration() };
+    const stale = () =>
+      !mountedRef.current ||
+      activeRef.current.project !== capture.project ||
+      activeRef.current.gen !== capture.gen;
     setSaving(true);
     setSaveError(null);
     try {
@@ -274,21 +312,28 @@ export function ProjectReviewWorkflow({
         expected_revision: data.revision,
         review_workflow: payload,
       });
+      if (stale()) return;
       resources.projectReviewWorkflow(project).write(() => updated);
       setDraft(cloneWorkflow(updated.review_workflow));
+      setSyncedProject(updated.project);
       setSyncedSignature(
         `${updated.project}:${updated.revision ?? "none"}:${JSON.stringify(updated.review_workflow)}`,
       );
       onToast(t("Review workflow saved."));
     } catch (error) {
+      if (stale()) return;
       if (error instanceof ApiError && error.status === 409) {
-        setSaveError(t("Workflow changed elsewhere. Reloading the latest revision…"));
-        void resources.projectReviewWorkflow(project).refresh();
+        if (error.code === "project_archived") {
+          setSaveError(t("This project is archived. Restore it before changing its review workflow."));
+        } else {
+          setSaveError(t("Workflow changed elsewhere. Reloading the latest revision…"));
+          void resource.refresh();
+        }
       } else {
         setSaveError(error instanceof Error ? error.message : t("Could not save review workflow."));
       }
     } finally {
-      setSaving(false);
+      if (!stale()) setSaving(false);
     }
   };
 
@@ -297,50 +342,93 @@ export function ProjectReviewWorkflow({
     setDraft(cloneWorkflow(savedWorkflow));
   };
 
+  const currentAction: ReviewWorkflowAction =
+    draft?.action ??
+    (prBindingsActive && prEligible
+      ? "enqueue_pr"
+      : presetDefaults.defaultAction === "enqueue_pr" && prEligible
+        ? "enqueue_pr"
+        : "accept_artifact");
+
   const activeStageOneIds = draft?.stages[0]?.slots.map((s) => s.profile) ?? [];
-  const drawerStageOneDuplicate =
-    slotForm &&
-    slotForm.stageIndex === 0 &&
-    slotForm.profile &&
-    activeStageOneIds.some((profileId, idx) => {
-      if (
-        drawerTarget?.mode === "edit" &&
-        drawerTarget.stageIndex === 0 &&
-        idx === drawerTarget.slotIndex
-      ) {
-        return false;
-      }
-      return profileId === slotForm.profile;
-    });
+  const allWorkflowProfileEntries =
+    draft?.stages.flatMap((stage, sIdx) =>
+      stage.slots.map((slot, slIdx) => ({ sIdx, slIdx, profile: slot.profile })),
+    ) ?? [];
+  const drawerDuplicateProfile =
+    Boolean(
+      slotForm &&
+        slotForm.profile &&
+        (currentAction === "enqueue_pr"
+          ? allWorkflowProfileEntries.some(
+              (entry) =>
+                !(
+                  drawerTarget?.mode === "edit" &&
+                  drawerTarget.stageIndex === entry.sIdx &&
+                  drawerTarget.slotIndex === entry.slIdx
+                ) && entry.profile === slotForm.profile,
+            )
+          : slotForm.stageIndex === 0 &&
+            activeStageOneIds.some(
+              (profileId, idx) =>
+                !(
+                  drawerTarget?.mode === "edit" &&
+                  drawerTarget.stageIndex === 0 &&
+                  idx === drawerTarget.slotIndex
+                ) && profileId === slotForm.profile,
+            )),
+    );
 
   const existingSlotKeys = new Set(
     (draft?.stages ?? []).flatMap((stage, sIdx) =>
       stage.slots
-        .filter((_, slIdx) => !(drawerTarget?.mode === "edit" && drawerTarget.stageIndex === sIdx && drawerTarget.slotIndex === slIdx))
+        .filter(
+          (_, slIdx) =>
+            !(
+              drawerTarget?.mode === "edit" &&
+              drawerTarget.stageIndex === sIdx &&
+              drawerTarget.slotIndex === slIdx
+            ),
+        )
         .map((s) => s.key.trim()),
     ),
   );
 
   const slotKeyValid = slotForm ? SLOT_KEY_PATTERN.test(slotForm.key.trim()) : false;
   const slotKeyUnique = slotForm ? !existingSlotKeys.has(slotForm.key.trim()) : false;
+  const slotBriefValid = slotForm
+    ? slotForm.brief.trim().length > 0 && slotForm.brief.length <= MAX_BRIEF_LENGTH
+    : false;
   const drawerFormValid = Boolean(
     slotForm &&
       slotKeyValid &&
       slotKeyUnique &&
       slotForm.profile.trim().length > 0 &&
-      slotForm.brief.trim().length > 0 &&
-      !drawerStageOneDuplicate,
+      slotBriefValid &&
+      !drawerDuplicateProfile,
   );
 
-  const currentAction: ReviewWorkflowAction =
-    draft?.action ?? (presetDefaults.defaultAction === "enqueue_pr" && prEligible ? "enqueue_pr" : "accept_artifact");
+  const drawerProfileOptions = (() => {
+    const base = activeProfiles.map((p) => ({
+      value: p.id,
+      label: `${p.name} (${p.role})`,
+    }));
+    if (slotForm?.profile && !base.some((opt) => opt.value === slotForm.profile)) {
+      const existing = profileById.get(slotForm.profile);
+      base.unshift({
+        value: slotForm.profile,
+        label: existing ? `${existing.name} (${existing.role})` : slotForm.profile,
+      });
+    }
+    return base;
+  })();
 
   return (
-    <section className="panel ps-card" aria-label={t("Review & Delivery")}>
+    <section className="project-summary-card max-w-2xl prw-card" aria-label={t("Review & Delivery")}>
       <div className="prw-head">
         <div>
           <h2 className="text-section text-ink-100 font-semibold">{t("Review & Delivery")}</h2>
-          <p className="text-label text-ink-500 m-0">
+          <p className="text-label text-ink-500 m-0 mt-1">
             {t("Configure which agent profiles review work on this project and what happens after every pass clears.")}
           </p>
         </div>
@@ -363,31 +451,48 @@ export function ProjectReviewWorkflow({
           {t("This project is archived. Restore it before changing its review workflow.")}
         </p>
       )}
-      {!archived && !data.can_manage && (
+      {!archived && sessionBlock !== null && (
+        <p className="text-label text-ink-400 m-0">{sessionBlock}</p>
+      )}
+      {!archived && sessionBlock === null && !data.can_manage && (
         <p className="text-label text-ink-400 m-0">
           {t("Only Workspace Owners can change this project's review workflow.")}
         </p>
       )}
 
-      {/* Completion action card */}
       <div className="settings-rows" role="group" aria-label={t("Completion action")}>
         <div className="settings-row prw-action-row">
-          <span className="settings-row-label">{t("When all passes pass")}</span>
+          <div className="settings-row-text">
+            <b>{t("When all passes pass")}</b>
+          </div>
           <div className="prw-action-choices">
             <button
               type="button"
               className={`prw-choice${currentAction === "accept_artifact" ? " is-active" : ""}`}
-              disabled={!canManage}
+              disabled={!canManage || prBindingsActive}
+              title={
+                prBindingsActive
+                  ? t("Clear PR repositories and delivery policy first to use artifact acceptance workflows.")
+                  : undefined
+              }
               onClick={() => handleActionChange("accept_artifact")}
             >
               <span>{t("Accept deliverable")}</span>
-              <small>{t("Best for docs, proposals, designs, and marketing assets")}</small>
+              <small>
+                {prBindingsActive
+                  ? t("Unavailable while PR delivery policy is bound")
+                  : t("Best for docs, proposals, designs, and marketing assets")}
+              </small>
             </button>
             <button
               type="button"
               className={`prw-choice${currentAction === "enqueue_pr" ? " is-active" : ""}`}
               disabled={!canManage || !prEligible}
-              title={!prEligible ? t("Bind a repository and save a delivery policy first.") : undefined}
+              title={
+                !prEligible
+                  ? t("Bind a repository and save a delivery policy first.")
+                  : undefined
+              }
               onClick={() => handleActionChange("enqueue_pr")}
             >
               <span>{t("Enqueue PR")}</span>
@@ -404,10 +509,12 @@ export function ProjectReviewWorkflow({
       {draft === null ? (
         <div className="settings-rows">
           <div className="settings-row">
-            <span className="settings-row-label">{t("Default rules")}</span>
-            <span className="settings-row-value">
-              {t("Using workspace defaults")} ({t(presetDefaults.label)})
-            </span>
+            <div className="settings-row-text">
+              <b>{t("Default rules")}</b>
+              <small>
+                {t("Using workspace defaults")} ({t(presetDefaults.label)})
+              </small>
+            </div>
             {canManage && (
               <div className="prw-row-actions">
                 <button type="button" className="btn btn-sm btn-primary" onClick={handleSeedPreset}>
@@ -448,26 +555,30 @@ export function ProjectReviewWorkflow({
               <div className="settings-rows">
                 {stage.slots.map((slot, slotIndex) => {
                   const prof = profileById.get(slot.profile);
-                  const isDupStage1 = stageIndex === 0 && duplicateProfileSet.has(slot.profile);
+                  const isDupProfile =
+                    duplicateProfileSet.has(slot.profile) &&
+                    (draft.action === "enqueue_pr" || stageIndex === 0);
                   return (
                     <div
                       key={`${stageIndex}-${slot.key}-${slotIndex}`}
-                      className={`settings-row prw-slot-row${isDupStage1 ? " is-invalid" : ""}`}
+                      className={`settings-row prw-slot-row${isDupProfile ? " is-invalid" : ""}`}
                     >
-                      <div className="prw-slot-main">
+                      <div className="settings-row-text prw-slot-main">
                         <div className="prw-slot-title">
                           <span className="font-mono text-label text-ink-100">{slot.key}</span>
                           <span className="prw-profile-badge">
                             {prof ? prof.name : slot.profile || t("Unassigned")}
                           </span>
                           {draft.action === "enqueue_pr" && slot.evidence_kind && (
-                            <span className="prw-kind-pill">{slot.evidence_kind}</span>
+                            <span className="prw-kind-pill">
+                              {t(evidenceKindLabel(slot.evidence_kind))}
+                            </span>
                           )}
-                          {isDupStage1 && (
+                          {isDupProfile && (
                             <span className="prw-warn-pill">{t("Duplicate Stage 1 profile")}</span>
                           )}
                         </div>
-                        <p className="text-micro text-ink-400 m-0 prw-slot-brief">{slot.brief}</p>
+                        <small className="prw-slot-brief">{slot.brief}</small>
                       </div>
                       <button
                         type="button"
@@ -500,7 +611,7 @@ export function ProjectReviewWorkflow({
       {draft !== null && !validation.valid && (
         <div className="prw-validation-box" role="status">
           {validation.errors.map((err) => (
-            <p key={err} className="text-label text-bad m-0">
+            <p key={err} className="text-label text-fail m-0">
               {err}
             </p>
           ))}
@@ -508,7 +619,7 @@ export function ProjectReviewWorkflow({
       )}
 
       {saveError && (
-        <p className="text-label text-bad m-0" role="alert">
+        <p className="text-label text-fail m-0" role="alert">
           {saveError}
         </p>
       )}
@@ -563,6 +674,7 @@ export function ProjectReviewWorkflow({
                   <button
                     key={tpl.key}
                     type="button"
+                    title={t(tpl.label)}
                     className="prw-template-chip"
                     onClick={() =>
                       setSlotForm((prev) =>
@@ -584,31 +696,33 @@ export function ProjectReviewWorkflow({
             </div>
           )}
 
-          <label className="field">
-            <span>{t("Pass key")}</span>
+          <label className="sfield" htmlFor={`${baseId}-key`}>
+            <span className="sfield-label">{t("Pass key")}</span>
             <input
               id={`${baseId}-key`}
               type="text"
-              className="input"
+              className="field"
               value={slotForm.key}
               disabled={!canManage}
-              placeholder="e.g. standards, brand-voice, legal-check"
+              placeholder={t("e.g. standards, brand-voice, legal-check")}
               onChange={(e) =>
                 setSlotForm((prev) => (prev ? { ...prev, key: e.target.value } : prev))
               }
             />
             {slotForm.key.trim().length > 0 && !slotKeyValid && (
-              <small className="text-bad">
+              <small className="sfield-error text-fail">
                 {t("Use letters, digits, '.', '_', ':', or '-' without spaces.")}
               </small>
             )}
             {slotForm.key.trim().length > 0 && slotKeyValid && !slotKeyUnique && (
-              <small className="text-bad">{t("Another pass already uses this key.")}</small>
+              <small className="sfield-error text-fail">
+                {t("Another pass already uses this key.")}
+              </small>
             )}
           </label>
 
-          <div className="field">
-            <span>{t("Stage")}</span>
+          <div className="sfield">
+            <span className="sfield-label">{t("Stage")}</span>
             <Select
               aria-label={t("Stage")}
               value={String(slotForm.stageIndex)}
@@ -623,31 +737,32 @@ export function ProjectReviewWorkflow({
             />
           </div>
 
-          <div className="field">
-            <span>{t("Agent profile")}</span>
+          <div className="sfield">
+            <span className="sfield-label">{t("Agent profile")}</span>
             <Select
               aria-label={t("Agent profile")}
               value={slotForm.profile}
               disabled={!canManage || activeProfiles.length === 0}
-              placeholder={activeProfiles.length === 0 ? t("No active profiles") : t("Choose agent profile")}
-              options={activeProfiles.map((p) => ({
-                value: p.id,
-                label: `${p.name} (${p.role})`,
-              }))}
+              placeholder={
+                activeProfiles.length === 0 ? t("No active profiles") : t("Choose agent profile")
+              }
+              options={drawerProfileOptions}
               onChange={(val) =>
                 setSlotForm((prev) => (prev ? { ...prev, profile: val } : prev))
               }
             />
-            {drawerStageOneDuplicate && (
-              <small className="text-bad">
-                {t("Stage 1 passes must each use a distinct agent profile.")}
+            {drawerDuplicateProfile && (
+              <small className="sfield-error text-fail">
+                {currentAction === "enqueue_pr"
+                  ? t("PR review workflows must use distinct agent profiles across all stages.")
+                  : t("Stage 1 passes must each use a distinct agent profile.")}
               </small>
             )}
           </div>
 
           {currentAction === "enqueue_pr" && (
-            <div className="field">
-              <span>{t("Evidence kind")}</span>
+            <div className="sfield">
+              <span className="sfield-label">{t("Evidence kind")}</span>
               <Select
                 aria-label={t("Evidence kind")}
                 value={slotForm.evidence_kind}
@@ -665,12 +780,13 @@ export function ProjectReviewWorkflow({
             </div>
           )}
 
-          <label className="field">
-            <span>{t("Review brief")}</span>
+          <label className="sfield" htmlFor={`${baseId}-brief`}>
+            <span className="sfield-label">{t("Review brief")}</span>
             <textarea
               id={`${baseId}-brief`}
-              className="textarea"
+              className="field"
               rows={4}
+              maxLength={MAX_BRIEF_LENGTH}
               value={slotForm.brief}
               disabled={!canManage}
               placeholder={t("Describe what this reviewer must verify before passing.")}
@@ -684,7 +800,7 @@ export function ProjectReviewWorkflow({
             {canManage && drawerTarget.mode === "edit" && (
               <button
                 type="button"
-                className="btn btn-sm btn-ghost text-bad"
+                className="btn btn-sm btn-danger"
                 onClick={removeDrawerSlot}
               >
                 {t("Remove pass")}

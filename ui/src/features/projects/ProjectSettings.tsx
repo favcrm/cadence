@@ -539,7 +539,7 @@ export default function ProjectSettings({
             ))}
           </div>
         </nav>
-        <div className="settings-body">
+        <div className="settings-content">
           {effectiveTab === "general" && hosted === true && (
             <ProjectDetailsCard
               projectKey={project}
@@ -549,11 +549,26 @@ export default function ProjectSettings({
               onToast={onToast}
             />
           )}
+          {effectiveTab === "general" &&
+            hosted !== true &&
+            lifecycle.kind !== "ready" &&
+            lifecycle.kind !== "error" && (
+              <section className="project-summary-card max-w-2xl" aria-label={t("General")}>
+                <div className="slabel">{t("Project details")}</div>
+                <p className="mt-2 text-secondary text-ink-300 m-0">
+                  {displayName} ({resolvedProject?.prefix ?? projectInfo?.prefix ?? project})
+                </p>
+                <p className="mt-1 text-label text-ink-500 m-0">
+                  {t("Manage workspace visibility and member grants under Project access.")}
+                </p>
+              </section>
+            )}
           {effectiveTab === "review" && hosted === true && (
             <ProjectReviewWorkflow
               project={project}
               preset={resolvedProject?.preset ?? projectInfo?.preset}
               archived={isArchived}
+              sessionBlock={effectiveSessionBlock}
               onToast={onToast}
             />
           )}

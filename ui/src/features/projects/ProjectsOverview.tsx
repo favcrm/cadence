@@ -180,7 +180,7 @@ export default function ProjectsOverview({
               <span className="ps-role-pill is-viewer">{t("Read-only Viewer")}</span>
             )}
             {canManageTeam && (
-              <Link className="lnk" href={path(project, "settings")}>
+              <Link className="lnk" href={`${path(project, "settings")}?tab=team`}>
                 {t("Manage team")}
               </Link>
             )}

@@ -159,6 +159,39 @@ async function main() {
     router.locationHref(parsedLoc) === "/projects/alpha/settings?tab=review",
     "router serializes settingsTab=review",
   );
+  const switchedToTeam = router.goTo(parsedLoc, {
+    screen: "projects",
+    slug: "alpha",
+    section: "settings",
+    settingsTab: "team",
+  });
+  assert(
+    router.locationHref(switchedToTeam) === "/projects/alpha/settings?tab=team",
+    "goTo preserves settingsTab=team when switching tabs from ?tab=review",
+  );
+
+  // Verify enqueue_pr rejects reusing one profile across Stage 1 and Stage 2, and
+  // accept_artifact is blocked while PR delivery bindings remain.
+  const multiStageDup = model.validateWorkflowDraft(
+    {
+      action: "enqueue_pr",
+      stages: [
+        { slots: [{ key: "standards", profile: "ap_brand", brief: "Check 1", evidence_kind: "standards" }] },
+        { slots: [{ key: "spec-security", profile: "ap_brand", brief: "Check 2", evidence_kind: "spec-security" }] },
+      ],
+    },
+    { repos: ["org/repo"], delivery: "rules:", assigned_reviews: { overridable_slots: [] } },
+  );
+  assert(!multiStageDup.valid && multiStageDup.duplicateWorkflowProfiles[0] === "ap_brand", "enqueue_pr blocks duplicate profile across stages");
+
+  const artifactConflict = model.validateWorkflowDraft(
+    {
+      action: "accept_artifact",
+      stages: [{ slots: [{ key: "peer-review", profile: "ap_brand", brief: "Check" }] }],
+    },
+    { repos: ["org/repo"], delivery: "rules:", assigned_reviews: { overridable_slots: [] } },
+  );
+  assert(!artifactConflict.valid && artifactConflict.artifactBlocked, "accept_artifact blocked while PR bindings exist");
 
   // 2. Integration: ProjectSettings -> Review & Delivery tab for Workspace Owner vs non-owner vs 404.
   const projectMeta: Project = {

@@ -5259,19 +5259,9 @@ button.turnsource:hover {
   padding: 0;
   gap: 1.5rem;
 }
-.ps-settings-layout > .settings-body {
-  display: grid;
-  gap: 1rem;
-  align-content: start;
-  max-width: 44rem;
-}
-.ps-settings-layout .ps-card {
+.prw-card {
   display: grid;
   gap: 0.85rem;
-  padding: 1.15rem 1.25rem;
-  border-radius: 0.65rem;
-  border: 1px solid color-mix(in srgb, var(--color-ink-700) 75%, transparent);
-  background: color-mix(in srgb, var(--color-ink-850) 80%, transparent);
 }
 .prw-head {
   display: flex;

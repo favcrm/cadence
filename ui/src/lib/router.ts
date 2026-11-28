@@ -828,6 +828,9 @@ export function goTo(current: AppLocation, route: Route): AppLocation {
         ...(slug === null && section === "overview" && route.archived ? { archived: true } : {}),
         ...(slug !== null && section === "documents" && route.archived ? { archived: true } : {}),
         ...(slug !== null && section === "documents" && !route.archived && route.stage ? { stage: route.stage } : {}),
+        ...(slug !== null && section === "settings" && route.settingsTab && route.settingsTab !== "general"
+          ? { settingsTab: route.settingsTab }
+          : {}),
       },
       project: slug ?? "all",
     };

@@ -388,7 +388,6 @@ async function main() {
     );
   });
 
-  assert(buttonByText("Archive project") === undefined, "Viewer cannot archive");
   await act(async () => buttonByText("Team & Access")?.click());
   await settle(() => {
     assert(
@@ -396,6 +395,15 @@ async function main() {
       "Viewer read-only message must appear",
     );
     assert(buttonByText("Save policy") === undefined, "Viewer cannot save policy");
+  });
+  await act(async () => buttonByText("General")?.click());
+  await settle(() => {
+    assert(
+      host.textContent?.includes("Project lifecycle") &&
+        host.textContent?.includes("You have read-only Viewer access to this project."),
+      "lifecycle resolves read-only notice for Viewer",
+    );
+    assert(buttonByText("Archive project") === undefined, "Viewer cannot archive");
   });
 
   // 4. ProjectsOverview displays Project Owner(s) and Read-only Viewer pill.

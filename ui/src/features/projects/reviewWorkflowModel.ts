@@ -1,4 +1,5 @@
 import type {
+  ProjectAssignedReviews,
   ProjectPreset,
   ProjectReviewWorkflow,
   ProjectReviewWorkflowProfile,
@@ -22,6 +23,7 @@ export interface PresetWorkflowDefaults {
 }
 
 export const SLOT_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
+export const MAX_BRIEF_LENGTH = 16 * 1024;
 
 const SOFTWARE_SLOTS: PresetSlotTemplate[] = [
   {
@@ -245,22 +247,48 @@ export function presetWorkflowDefaults(preset: string | null | undefined): Prese
   }
 }
 
-export function canUseEnqueuePr(context: { repos: readonly string[]; delivery: string | null }): boolean {
-  return context.repos.length > 0 && context.delivery != null;
+export function canUseEnqueuePr(context: {
+  repos: readonly string[];
+  delivery: string | null;
+  assigned_reviews?: ProjectAssignedReviews | null;
+}): boolean {
+  return (
+    context.repos.length > 0 &&
+    context.delivery != null &&
+    (context.assigned_reviews === undefined || context.assigned_reviews != null)
+  );
+}
+
+export function hasPrDeliveryBindings(context: {
+  repos: readonly string[];
+  delivery: string | null;
+  assigned_reviews?: ProjectAssignedReviews | null;
+}): boolean {
+  return (
+    context.repos.length > 0 ||
+    context.delivery != null ||
+    context.assigned_reviews != null
+  );
 }
 
 export function presetSuggestedWorkflow(
   preset: string | null | undefined,
   profiles: readonly ProjectReviewWorkflowProfile[],
-  context: { repos: readonly string[]; delivery: string | null },
+  context: {
+    repos: readonly string[];
+    delivery: string | null;
+    assigned_reviews?: ProjectAssignedReviews | null;
+  },
 ): ProjectReviewWorkflow {
   const defaults = presetWorkflowDefaults(preset);
   const activeProfiles = profiles.filter((profile) => profile.status === "active");
   const pool = activeProfiles.length > 0 ? activeProfiles : profiles;
   const action: ReviewWorkflowAction =
-    defaults.defaultAction === "enqueue_pr" && canUseEnqueuePr(context)
+    hasPrDeliveryBindings(context) && canUseEnqueuePr(context)
       ? "enqueue_pr"
-      : "accept_artifact";
+      : defaults.defaultAction === "enqueue_pr" && canUseEnqueuePr(context)
+        ? "enqueue_pr"
+        : "accept_artifact";
   const slots: ReviewWorkflowSlot[] = defaults.starterSlots.map((tpl, index) => {
     const picked = pool[index % Math.max(pool.length, 1)];
     const profileId = picked?.id ?? "";
@@ -328,11 +356,15 @@ export function isWorkflowDirty(
   return JSON.stringify(buildReviewWorkflowPayload(draft)) !== JSON.stringify(buildReviewWorkflowPayload(saved));
 }
 
+export type TranslateFn = (key: string, params?: Record<string, string | number>) => string;
+
 export interface WorkflowValidationResult {
   valid: boolean;
   errors: string[];
   duplicateStageOneProfiles: string[];
+  duplicateWorkflowProfiles: string[];
   prBlocked: boolean;
+  artifactBlocked: boolean;
 }
 
 export function validateWorkflowDraft(
@@ -340,22 +372,45 @@ export function validateWorkflowDraft(
   context: {
     repos: readonly string[];
     delivery: string | null;
+    assigned_reviews?: ProjectAssignedReviews | null;
     profiles?: readonly ProjectReviewWorkflowProfile[];
+    t?: TranslateFn;
   },
 ): WorkflowValidationResult {
+  const tr = context.t ?? ((key: string) => key);
   if (!draft) {
-    return { valid: true, errors: [], duplicateStageOneProfiles: [], prBlocked: false };
+    return {
+      valid: true,
+      errors: [],
+      duplicateStageOneProfiles: [],
+      duplicateWorkflowProfiles: [],
+      prBlocked: false,
+      artifactBlocked: false,
+    };
   }
   const errors: string[] = [];
   const prBlocked = draft.action === "enqueue_pr" && !canUseEnqueuePr(context);
+  const artifactBlocked = draft.action === "accept_artifact" && hasPrDeliveryBindings(context);
   if (prBlocked) {
     errors.push(
-      "PR merge queue action requires bound repositories and a saved delivery policy first.",
+      tr("PR review workflows require bound repositories, a saved delivery policy, and assigned review settings first."),
+    );
+  }
+  if (artifactBlocked) {
+    errors.push(
+      tr("Artifact acceptance workflows cannot be used while PR repositories, a delivery policy, or assigned review settings are configured."),
     );
   }
   if (draft.stages.length === 0) {
-    errors.push("Add at least one review stage with a reviewer pass, or reset to default.");
-    return { valid: false, errors, duplicateStageOneProfiles: [], prBlocked };
+    errors.push(tr("Add at least one review stage with a reviewer pass, or reset to default."));
+    return {
+      valid: false,
+      errors,
+      duplicateStageOneProfiles: [],
+      duplicateWorkflowProfiles: [],
+      prBlocked,
+      artifactBlocked,
+    };
   }
 
   const activeSet = context.profiles
@@ -363,33 +418,38 @@ export function validateWorkflowDraft(
     : null;
   const seenKeys = new Set<string>();
   const stageOneCounts = new Map<string, number>();
+  const totalCounts = new Map<string, number>();
 
   draft.stages.forEach((stage, stageIdx) => {
     if (stage.slots.length === 0) {
-      errors.push(`Stage ${stageIdx + 1} must contain at least one reviewer pass.`);
+      errors.push(`${tr("Stage")} ${stageIdx + 1}: ${tr("must contain at least one reviewer pass.")}`);
     }
     stage.slots.forEach((slot) => {
       const key = slot.key.trim();
+      const label = key || tr("unnamed");
       if (!SLOT_KEY_PATTERN.test(key)) {
-        errors.push(`Slot key "${key || "(empty)"}" must use 1-200 letters, digits, '.', '_', ':', or '-'.`);
+        errors.push(`${label}: ${tr("Pass key must use 1-200 letters, digits, '.', '_', ':', or '-'.")}`);
       } else if (seenKeys.has(key)) {
-        errors.push(`Duplicate slot key "${key}". Each pass must have a unique key.`);
+        errors.push(`${label}: ${tr("Another pass already uses this key.")}`);
       } else {
         seenKeys.add(key);
       }
       const profileId = slot.profile.trim();
       if (!profileId) {
-        errors.push(`Slot "${key || "unnamed"}" must assign an agent profile.`);
+        errors.push(`${label}: ${tr("Must assign an agent profile.")}`);
       } else {
         if (activeSet && !activeSet.has(profileId)) {
-          errors.push(`Slot "${key || "unnamed"}" references an inactive or unknown agent profile.`);
+          errors.push(`${label}: ${tr("References an inactive or unknown agent profile.")}`);
         }
+        totalCounts.set(profileId, (totalCounts.get(profileId) ?? 0) + 1);
         if (stageIdx === 0) {
           stageOneCounts.set(profileId, (stageOneCounts.get(profileId) ?? 0) + 1);
         }
       }
       if (!slot.brief.trim()) {
-        errors.push(`Slot "${key || "unnamed"}" requires a review brief.`);
+        errors.push(`${label}: ${tr("Requires a review brief.")}`);
+      } else if (slot.brief.length > MAX_BRIEF_LENGTH) {
+        errors.push(`${label}: ${tr("Review brief exceeds maximum length.")}`);
       }
     });
   });
@@ -398,14 +458,26 @@ export function validateWorkflowDraft(
     .filter(([, count]) => count > 1)
     .map(([id]) => id);
   if (duplicateStageOneProfiles.length > 0) {
-    errors.push("Stage 1 parallel passes must use distinct agent profiles so reviews stay independent.");
+    errors.push(tr("Stage 1 parallel passes must use distinct agent profiles so reviews stay independent."));
+  }
+
+  const duplicateWorkflowProfiles =
+    draft.action === "enqueue_pr"
+      ? Array.from(totalCounts.entries())
+          .filter(([, count]) => count > 1)
+          .map(([id]) => id)
+      : [];
+  if (duplicateWorkflowProfiles.length > 0) {
+    errors.push(tr("PR review workflows must use distinct agent profiles across all stages."));
   }
 
   return {
     valid: errors.length === 0,
     errors,
     duplicateStageOneProfiles,
+    duplicateWorkflowProfiles,
     prBlocked,
+    artifactBlocked,
   };
 }
 
