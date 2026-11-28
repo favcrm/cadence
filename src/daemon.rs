@@ -296,6 +296,8 @@ mod human_threads_rpc;
 mod idea_rpc;
 #[path = "daemon/identity.rs"]
 mod identity;
+#[path = "daemon/job_kickoff.rs"]
+mod job_kickoff;
 #[doc(hidden)]
 #[path = "daemon/jobs_rpc.rs"]
 pub mod jobs_rpc;

@@ -41,6 +41,7 @@ use serde_json::{json, Value};
 
 use super::identity::{scope_allows_issue, ProjectScope, PublicReadPrincipal};
 use super::job_events_opaque;
+use super::job_kickoff::JobKickoff;
 pub(crate) use super::monitor_scope::MONITOR_READER_SCOPE_ACK;
 use super::scoped_cursor::{CursorBinding, CursorDirection, ScopedCursorCodec};
 use super::*;
@@ -1100,31 +1101,15 @@ impl Shared {
                      tasks are eligible"
                 )));
             }
-            // An accepted live kickoff keeps its original selection and never
-            // recaptures moved sources; a fresh kickoff prepares them here.
-            let issue_snapshot = if plan.duplicate {
-                None
-            } else {
-                self.capture_job_issue(&plan)?
-            };
-            let delivery = if plan.duplicate {
-                None
-            } else {
-                // CAD-622: the automatic watcher is an authoring kickoff
-                // too — the job's PM and the planned worker are the
-                // authors, and the guard runs before the queue write.
-                self.native_app_guard(&plan, None, issue_snapshot.as_ref())?;
-                Some(self.prepare_job_delivery(&plan, false, issue_snapshot.as_ref())?)
-            };
+            let kickoff = JobKickoff::capture(self, &plan)?;
+            let delivery = kickoff.prepare_delivery(self, None, false)?;
+            let issue_snapshot = kickoff.issue_snapshot();
             // Hold the pending-request mutex across the store transaction.
             // The snapshot contains every alias, while the transaction
             // re-reads the task's current assignee before applying it, so an
             // approval arriving concurrently cannot be missed or bypassed.
-            let _tracker = issue_snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.lock())
-                .transpose()?;
-            if let Some(snapshot) = &issue_snapshot {
+            let _tracker = issue_snapshot.map(|snapshot| snapshot.lock()).transpose()?;
+            if let Some(snapshot) = issue_snapshot {
                 snapshot.revalidate(self)?;
             }
             let pending = self.pending.lock().unwrap();
@@ -1296,38 +1281,23 @@ impl Shared {
         // an accepted live kickoff could not reach here (it returned above).
         let plan = self.store.plan_task_dispatch(task_id, None, None)?;
         self.plan_gate_task(task_id, !plan.duplicate)?;
-        let issue_snapshot = if plan.duplicate {
-            None
-        } else {
-            self.capture_job_issue(&plan)?
-        };
-        if !plan.duplicate
+        let kickoff = JobKickoff::capture(self, &plan)?;
+        let issue_snapshot = kickoff.issue_snapshot();
+        if kickoff.is_fresh()
             && plan
                 .task
                 .acceptance
                 .as_deref()
                 .is_none_or(|s| s.trim().is_empty())
-            && !issue_snapshot
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.has_intake())
+            && !issue_snapshot.is_some_and(|snapshot| snapshot.has_intake())
         {
             return Err(Error::rejected(format!(
                 "Task '{task_id}' has no acceptance criteria — dispatch is refused"
             )));
         }
-        // CAD-622: the explicit monitor handoff is the same fresh kickoff —
-        // guard it before the queue write.
-        let delivery = if plan.duplicate {
-            None
-        } else {
-            self.native_app_guard(&plan, None, issue_snapshot.as_ref())?;
-            Some(self.prepare_job_delivery(&plan, false, issue_snapshot.as_ref())?)
-        };
-        let _tracker = issue_snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.lock())
-            .transpose()?;
-        if let Some(snapshot) = &issue_snapshot {
+        let delivery = kickoff.prepare_delivery(self, None, false)?;
+        let _tracker = issue_snapshot.map(|snapshot| snapshot.lock()).transpose()?;
+        if let Some(snapshot) = issue_snapshot {
             snapshot.revalidate(self)?;
         }
         let (task, message, duplicate, behind_dead) = self.store.dispatch_task_planned(

@@ -1,4 +1,5 @@
-use super::{store, Error, JobIssueSnapshot, Result, Shared};
+use super::{store, Error, Result, Shared};
+use crate::daemon::job_kickoff::JobIssueSnapshot;
 use crate::daemon::members_rpc::{MemberCaller, MemberReprove};
 use crate::issue::{write::issue_dir, Pm, PmLock};
 use crate::project_policy::{caller_of, policy_user_actor};
