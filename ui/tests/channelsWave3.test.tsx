@@ -226,7 +226,10 @@ async function main(): Promise<void> {
         body: "Ledger looks clean!",
         created: 1_700_000_060,
         silent: false,
-        outcomes: [],
+        outcomes: [
+          { kind: "notified", handle: "@patrick", label: "Patrick" },
+          { kind: "silent", handle: "@alice-chen", label: "Alice Chen" },
+        ],
       },
       {
         id: "post-4",
@@ -343,9 +346,20 @@ async function main(): Promise<void> {
     assert(host.querySelector(".threads-wa-bubble.is-agent .threads-wa-agent-pill")?.textContent === "Agent", "agent message displays Agent pill badge");
     assert(host.querySelector(".threads-msg.is-grouped") !== null, "consecutive messages from same sender within 3m collapse into grouped turn");
 
-    // Both post-2 (answered by post-3) and post-4 (currently live working) have their stale queued outcomes retired
+    // Both post-2 (answered by post-3) and post-4 (currently live working) have their stale queued outcomes retired,
+    // and routine `notified` outcomes stay hidden while non-default outcomes (`silent`) remain visible
     const remainingQueued = Array.from(host.querySelectorAll('.threads-outcome[data-kind="queued"]'));
     equal(remainingQueued.length, 0, "retires stale @bookkeeper · queued pills when answered or actively working");
+    equal(
+      host.querySelectorAll('.threads-outcome[data-kind="notified"]').length,
+      0,
+      "suppresses noisy @user · notified pills",
+    );
+    equal(
+      host.querySelectorAll('.threads-outcome[data-kind="silent"]').length,
+      1,
+      "preserves non-default outcome pills such as silent",
+    );
 
     const liveWorking = host.querySelector(".threads-live-working");
     assert(

@@ -477,10 +477,10 @@ async function main(): Promise<void> {
   await flush();
   assert(calls.some((c) => c.method === "DELETE" && c.path === "/api/human-threads/rooms/room-1/members/human/human-bob"), "Confirm invokes DELETE /members/human/human-bob");
 
-  // /note toggle + @mention autocomplete inside Channels composer
+  // Channels composer omits the /note button while preserving @mention autocomplete & inline /note prefix
   const noteBtn = host.querySelector<HTMLButtonElement>(".composer-silent-toggle");
   const textarea = host.querySelector<HTMLTextAreaElement>("textarea.app-chat-textarea");
-  assert(noteBtn !== null && textarea !== null, "Channels composer renders /note toggle and textarea");
+  assert(noteBtn === null && textarea !== null, "Channels composer omits /note toggle button");
   const taSetter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!;
   await React.act(async () => {
     taSetter.call(textarea!, "check @de");
@@ -495,16 +495,18 @@ async function main(): Promise<void> {
   });
   await flush();
   assert(textarea!.value === "check @dev ", "Enter completes active @mention candidate");
-  await React.act(async () => { noteBtn!.click(); });
+  await React.act(async () => {
+    taSetter.call(textarea!, "/note check @dev ");
+    textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   await flush();
-  assert(noteBtn!.getAttribute("aria-pressed") === "true", "/note toggle marks aria-pressed=true");
   await React.act(async () => {
     textarea!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   });
   await flush();
   assert(
     calls.some((c) => c.method === "POST" && c.path === "/api/human-threads/rooms/room-1/posts" && (c.body as { silent?: boolean; body?: string }).silent === true),
-    "submitting with /note toggled sends silent: true",
+    "submitting with /note prefix sends silent: true",
   );
 
   // 4. NewHumanConversation: DM badge + searchable multi-pick Select without checkboxes
