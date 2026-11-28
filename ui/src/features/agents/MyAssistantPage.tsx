@@ -576,7 +576,7 @@ export default function MyAssistantPage({
           </div>
         )}
         {editing && canEditIdentity && ownIdentity !== null && (
-          <form className="ap-inline-edit" data-identity-inline-edit="" onSubmit={(event) => void saveInlineEdit(event)}>
+          <form noValidate className="ap-inline-edit" data-identity-inline-edit="" onSubmit={(event) => void saveInlineEdit(event)}>
             <div className="ap-inline-head">
               <b>{t("Edit assistant profile")}</b>
               <button

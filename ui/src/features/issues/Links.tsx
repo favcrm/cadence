@@ -102,7 +102,7 @@ export function Links({
         ))}
       </dl>
       {!readOnly && (
-        <form
+        <form noValidate
           className="issue-link-form"
           onSubmit={(e) => {
             e.preventDefault();

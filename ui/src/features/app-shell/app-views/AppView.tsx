@@ -156,7 +156,7 @@ function FormView({ view }: { view: AppViewView }) {
   const fields = view.previewOf ?? [];
   const uid = useId();
   return (
-    <form
+    <form noValidate
       className="av-form"
       aria-label={`${view.title} preview`}
       onSubmit={(e) => e.preventDefault()}

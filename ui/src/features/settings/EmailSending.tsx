@@ -912,7 +912,7 @@ function OriginCard({ viewer }: { viewer: Viewer }) {
         </p>
       )}
       {canWrite && (
-        <form
+        <form noValidate
           className="crm-field-row"
           onSubmit={(e) => {
             e.preventDefault();

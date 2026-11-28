@@ -460,7 +460,7 @@ export default function CredentialEntry({ requestId }: { requestId: string }) {
             {back}
           </div>
         ) : (
-          <form
+          <form noValidate
             className="cred-entry-form"
             autoComplete="off"
             onSubmit={(event) => {

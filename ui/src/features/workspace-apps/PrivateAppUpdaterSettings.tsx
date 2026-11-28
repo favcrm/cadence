@@ -186,7 +186,7 @@ export function PrivateAppUpdaterSettings({
           {snapshot.profiles.size === 0 ? (
             <p className="wa-muted">{t("No active agent profiles are available.")}</p>
           ) : (
-            <form className="wa-stack" onSubmit={(event) => { event.preventDefault(); void grant(); }}>
+            <form noValidate className="wa-stack" onSubmit={(event) => { event.preventDefault(); void grant(); }}>
               <label className="text-label text-ink-200">
                 {t("Updater agent")}
                 <select

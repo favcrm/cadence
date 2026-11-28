@@ -1478,7 +1478,7 @@ function HandleSection({ c }: { c: TabContext }) {
 
   return (
     <Panel title="Mention handle">
-      <form
+      <form noValidate
         className="rc-fld"
         onSubmit={(e) => {
           e.preventDefault();

@@ -281,7 +281,7 @@ export default function CollectionPane({
         </div>
       )}
       {publish && (
-        <form className="wk-collection-docs" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <form noValidate className="wk-collection-docs" onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <h2 className="wk-dialog-title">{t("Document accountability")}</h2>
           {draft.documents.map((doc, index) => (
             <fieldset key={doc.path} className="wk-collection-edit">
@@ -381,7 +381,7 @@ function CorrectionReview({
       </ul>
       {item.status !== "pending" && <p>{t("Reviewer reason")}: {item.review_reason ?? t("Unknown")}</p>}
       {item.status === "pending" && canReview && (
-        <form onSubmit={(event) => { event.preventDefault(); void decide("reject"); }}>
+        <form noValidate onSubmit={(event) => { event.preventDefault(); void decide("reject"); }}>
           {item.current === false && <Note warn>{t("The cited source changed. This request cannot be accepted.")}</Note>}
           {item.current === null && <Note warn>{t("Currentness is unknown. This request cannot be accepted.")}</Note>}
           <label>

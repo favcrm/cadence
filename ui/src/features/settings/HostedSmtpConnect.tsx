@@ -110,7 +110,7 @@ export default function HostedSmtpConnect({
   };
 
   return (
-    <form
+    <form noValidate
       className="grid gap-3 min-w-0"
       aria-label={t("Connect your email")}
       autoComplete="off"

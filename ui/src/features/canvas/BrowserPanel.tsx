@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 import { useTranslate } from "../../lib/locale";
+import { validateWebUrl } from "../../lib/urlInput";
 import { IconClose } from "../../ui/icons";
 import { useCanvas } from "./canvasStore";
 import { EmptyState } from "../app-shell/shared/States";
@@ -329,6 +330,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
   const b = useBrowserTab();
   const [viewer, setViewer] = useState<ViewerState>({ phase: "idle" });
   const [startUrl, setStartUrl] = useState("");
+  const [urlError, setUrlError] = useState<string | null>(null);
   const [preview, setPreview] = useState<BrowserPreview | null>(null);
   const attempt = useRef(0);
   const frames = useRef(0);
@@ -569,7 +571,20 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
   const onStart = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (starting) return;
-    if (await startBrowserSession(startUrl)) void openView();
+    const trimmed = startUrl.trim();
+    if (trimmed !== "") {
+      const checked = validateWebUrl(trimmed, { allowHttp: true });
+      if (!checked.ok) {
+        setUrlError(t(checked.error));
+        return;
+      }
+      setUrlError(null);
+      setStartUrl(checked.url);
+      if (await startBrowserSession(checked.url)) void openView();
+      return;
+    }
+    setUrlError(null);
+    if (await startBrowserSession("")) void openView();
   };
   const onTakeover = async () => {
     if (takingOver) return;
@@ -668,31 +683,64 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
           nothing typed into a view that is going away reaches the page. */}
       <div className="cv-body bz-body" data-canvas-body data-frame={(showFrame || showPreview) || undefined}>
         {!live ? (
-          <div className="bz-empty">
-            <EmptyState title={b.action === "quota_limit" ? t("Workspace browser limit reached") : phase === "ended" ? t("Session ended") : t("No browser session")}>
-              {b.action === "quota_limit" ? t("Stop an active session or wait for idle close.") : undefined}
-            </EmptyState>
-            <form className="bz-launch" onSubmit={(e) => void onStart(e)}>
-              <input
-                type="url"
-                className="bz-url-input"
-                value={startUrl}
-                onChange={(e) => setStartUrl(e.target.value)}
-                placeholder="https://…"
-                aria-label={t("Starting URL")}
-                disabled={starting}
-              />
-              <button
-                type="submit"
-                className="btn btn-sm btn-primary"
-                data-bz-act="start"
-                aria-disabled={starting || undefined}
-                aria-busy={starting || undefined}
-              >
-                {starting ? <span className="btn-spin" aria-hidden /> : null}
-                <span>{t("Start browser")}</span>
-              </button>
-            </form>
+          <div className="bz-empty" data-phase={phase} data-limit={b.action === "quota_limit" || undefined}>
+            <span className="bz-empty-icon" aria-hidden="true">
+              <GlobeIcon size={18} />
+            </span>
+            <EmptyState title={b.action === "quota_limit" ? t("Workspace browser limit reached") : phase === "ended" ? t("Session ended") : t("No browser session")} />
+            <p className="bz-empty-sub">
+              {b.action === "quota_limit"
+                ? t("Stop an active session or wait for idle close.")
+                : phase === "ended"
+                  ? t("Enter a site to open a fresh session.")
+                  : t("Open a live browser you and your assistant can share.")}
+            </p>
+            <div className="bz-launch-wrap">
+              <form className="bz-launch" noValidate onSubmit={(e) => void onStart(e)}>
+                <div className="bz-url-field">
+                  <span className="bz-url-prefix" aria-hidden="true">
+                    <GlobeIcon size={13} />
+                  </span>
+                  <input
+                    type="url"
+                    inputMode="url"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    className="bz-url-input"
+                    value={startUrl}
+                    onChange={(e) => {
+                      setStartUrl(e.target.value);
+                      if (urlError !== null) setUrlError(null);
+                    }}
+                    placeholder="example.com"
+                    aria-label={t("Starting URL")}
+                    aria-invalid={urlError !== null || undefined}
+                    aria-describedby={urlError !== null ? "bz-url-err" : "bz-url-hint"}
+                    disabled={starting}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="btn btn-sm btn-primary"
+                  data-bz-act="start"
+                  aria-disabled={starting || undefined}
+                  aria-busy={starting || undefined}
+                >
+                  {starting ? <span className="btn-spin" aria-hidden /> : null}
+                  <span>{t("Start browser")}</span>
+                </button>
+              </form>
+              {urlError !== null ? (
+                <p id="bz-url-err" className="bz-url-error" role="alert">
+                  {urlError}
+                </p>
+              ) : (
+                <p id="bz-url-hint" className="bz-launch-hint">
+                  {t("https:// is added automatically · leave blank for a new tab")}
+                </p>
+              )}
+            </div>
             {quota ? (
               <p className="bz-quota">
                 {`${quota.active} / ${quota.limit} ${t("active")}`}

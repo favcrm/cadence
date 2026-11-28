@@ -1,4 +1,5 @@
 import { ApiError, errorMessage } from "../../lib/apiError";
+import { normalizeUrlInput } from "../../lib/urlInput";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { privateFetch, usingPrivateOperation } from "../../lib/privateSession";
 
@@ -163,13 +164,13 @@ export type StartBrowserResult =
 /** `POST /api/browser/start`: user-initiated start into human handoff (`human_used=1`). */
 export function startBrowser(conversation: string, url?: string): Promise<StartBrowserResult> {
   return bounded(VIEW_TIMEOUT_MS, (signal) => usingPrivateOperation(undefined, async (op) => {
-    const trimmed = url?.trim();
+    const normalized = url ? normalizeUrlInput(url) : "";
     const init: RequestInit = {
       method: "POST",
-      headers: { ...sessionHeaders(), ...(trimmed ? { "Content-Type": "application/json" } : {}) },
+      headers: { ...sessionHeaders(), ...(normalized ? { "Content-Type": "application/json" } : {}) },
       cache: "no-store",
       signal,
-      ...(trimmed ? { body: JSON.stringify({ url: trimmed }) } : {}),
+      ...(normalized ? { body: JSON.stringify({ url: normalized }) } : {}),
     };
     const resp = await privateFetch(route("/start", conversation), init, op);
     if (resp.status === 404 || resp.status === 405) return { kind: "unsupported" } as const;

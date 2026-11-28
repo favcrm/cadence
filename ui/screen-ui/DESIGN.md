@@ -199,3 +199,8 @@ separate bridge receiver and frame-kit delivery contracts.
   - `StatusPill` (`StatusPillProps`, `StatusTone`) renders status badges (`neutral`, `ok`, `warn`, `fail`, `info`, `accent`) against `--color-ok`, `--color-warn`, `--color-fail`, `--color-info`, and `--color-accent`.
   - `StagedApprovalBanner` (`StagedApprovalBannerProps`, `StagedApprovalTone`) presents staged confirmation / refusal context (`warn`, `info`, `fail`) with accessible `region`/`alert` roles and Discard / Confirm actions.
   - `LocaleBridgeProvider` and `useScreenLocale` bind `bridge.getState().snapshot?.presentationLocale` (falling back to `context?.locale` when provided, with optional `messages` catalog or `translate` callback) into `LocaleTextProvider` / `useTranslate` without importing board runtime locale bundles.
+
+## Forms and URL inputs
+
+- **Disable native HTML5 validation:** Every `<form>` under `ui/src/` must set `noValidate` (enforced by `ui/scripts/check-forms.mjs` during `bun run build`) and render explicit inline `role="alert"` validation instead of browser-native popup tooltips.
+- **Forgiving URL inputs:** Normalize user-entered URLs with `normalizeUrlInput` (`ui/src/lib/urlInput.ts`), auto-prepending `https://` when the scheme is omitted (`favcrm.io` -> `https://favcrm.io`) while refusing unsafe protocols (`javascript:`, `data:`, `file:`) and disallowed plain `http://` schemes via explicit JS validation.

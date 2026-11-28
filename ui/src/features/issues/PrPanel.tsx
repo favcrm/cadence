@@ -1,7 +1,9 @@
 import SafeLink from "../../ui/SafeLink";
 import { useRef, useState } from "react";
 import { api } from "../../lib/api";
+import { useTranslate } from "../../lib/locale";
 import { fmtTime } from "../../lib/fmt";
+import { validateWebUrl } from "../../lib/urlInput";
 import type { IssueDetail } from "../../lib/types";
 import Button from "../../ui/Button";
 import Md from "../../ui/Md";
@@ -20,9 +22,11 @@ export function PrPanel({
   onWrite: Props["onWrite"];
   onError: Props["onError"];
 }) {
+  const t = useTranslate();
   const pr = prRef(detail.refs);
   const reports = detail.reports ?? [];
   const [url, setUrl] = useState("");
+  const [urlError, setUrlError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   return (
@@ -55,17 +59,24 @@ export function PrPanel({
             {!readOnly && (
               <form
                 className="issue-pr-form"
+                noValidate
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const target = url.trim();
-                  if (!target || pending.current || readOnly) return;
+                  if (pending.current || readOnly) return;
+                  const checked = validateWebUrl(url, { allowHttp: false });
+                  if (!checked.ok) {
+                    setUrlError(t(checked.error));
+                    return;
+                  }
+                  setUrlError(null);
+                  setUrl(checked.url);
                   pending.current = true;
                   setBusy(true);
                   try {
                     const result = await api.addRef(
                       detail.id,
                       "pr",
-                      { url: target },
+                      { url: checked.url },
                       undefined,
                       detail.rev,
                     );
@@ -87,10 +98,19 @@ export function PrPanel({
                     required
                     disabled={busy}
                     value={url}
-                    onChange={(e) => setUrl(e.target.value)}
+                    aria-invalid={urlError !== null || undefined}
+                    onChange={(e) => {
+                      setUrl(e.target.value);
+                      if (urlError !== null) setUrlError(null);
+                    }}
                     placeholder="https://github.com/…/pull/1"
                   />
                 </label>
+                {urlError !== null && (
+                  <p className="text-label text-fail m-0" role="alert">
+                    {urlError}
+                  </p>
+                )}
                 <Button type="submit" loading={busy} disabled={!url.trim()}>
                   Add PR
                 </Button>

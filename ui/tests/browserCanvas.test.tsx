@@ -2205,6 +2205,36 @@ for (const next of ["ended", "none"] as const) {
   await m.unmount();
 }
 
+{
+  // ===== CAD-2899: noValidate, inline URL error & auto-prepend https:// =====
+  const m = await start({ state: "none", signedIn: false, url: null, instructions: null, quota: { active: 0, limit: 2 } });
+  await openTab(m);
+  const launchForm = el(m.host, "form.bz-launch") as HTMLFormElement | null;
+  assert(launchForm !== null && launchForm.noValidate === true, "Browser launch form disables native HTML5 validation");
+  const urlInput = el(m.host, "input.bz-url-input") as HTMLInputElement | null;
+  assert(urlInput !== null && urlInput.type === "url", "Browser URL input keeps url type under noValidate");
+
+  const setUrl = async (val: string) => {
+    await React.act(async () => {
+      Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(urlInput!, val);
+      urlInput!.dispatchEvent(new win.Event("input", { bubbles: true }));
+    });
+    await settle();
+  };
+
+  await setUrl("javascript:alert(1)");
+  await click(btn(m, "start")!);
+  equal(board.starts, 0, "invalid URL does not call POST /api/browser/start");
+  const errEl = el(m.host, "#bz-url-err");
+  assert(errEl !== null && errEl.getAttribute("role") === "alert" && text(errEl).length > 0, "invalid URL renders inline role=alert error");
+
+  await setUrl("favcrm.io");
+  await click(btn(m, "start")!);
+  equal(board.starts, 1, "scheme-less URL submits POST /api/browser/start");
+  equal(board.body.url, "https://favcrm.io", "scheme-less URL auto-prepends https://");
+  assert(el(m.host, "#bz-url-err") === null, "valid submit clears inline URL error");
+  await m.unmount();
+}
 console.log("browser canvas tests passed");
 }
 main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

@@ -1634,7 +1634,7 @@ export default function WorkspaceApp({
                       setActionError(null);
                     }}>{t("Edit saved defaults")}</Button>
                   </div>}
-                  <form
+                  <form noValidate
                     className="wa-stack"
                     onSubmit={(event) => {
                       event.preventDefault();

@@ -117,7 +117,7 @@ export function AppAgentSettings({ installId, installedDigest, busy }: { install
           t("The app or selection changed. Review the current setting before saving again.") :
           t("The save could not be confirmed. Check the current setting before trying again.")
       }</p>}
-      {snapshot && <form className="wa-stack" onSubmit={event => { event.preventDefault(); void save(); }}>
+      {snapshot && <form noValidate className="wa-stack" onSubmit={event => { event.preventDefault(); void save(); }}>
         <p className="wa-muted">{snapshot.binding.stale ? t("The previous selection is no longer current. Choose an active profile or clear it.") : snapshot.binding.agent ?
           t("Current agent: {name}").replace("{name}", () => snapshot.binding.agent!.name) : t("No default agent is selected.")}</p>
         {snapshot.profiles.size === 0 && <p className="wa-muted">{t("No active agent profiles are available.")}</p>}

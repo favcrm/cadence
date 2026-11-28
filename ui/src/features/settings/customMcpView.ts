@@ -1,5 +1,6 @@
 import { ApiError } from "../../lib/apiError";
 import { fmtTime } from "../../lib/fmt";
+import { normalizeUrlInput } from "../../lib/urlInput";
 import type {
   CustomMcpAuthKind,
   CustomMcpCheckOutcome,
@@ -163,7 +164,7 @@ function isPublicIpv6(raw: string): boolean {
 
 /** Allowlist-of-shapes UX pre-check matching `validateCustomMcpEndpoint` (server remains authoritative). */
 export function validateCustomMcpUrlInput(raw: string): string | null {
-  const trimmed = raw.trim();
+  const trimmed = normalizeUrlInput(raw);
   if (!trimmed) return "Enter the server's https:// MCP endpoint URL.";
   if (trimmed.length > 2048 || /[\u0000-\u0020\u007f]/.test(trimmed)) {
     return "Endpoint URL is invalid.";

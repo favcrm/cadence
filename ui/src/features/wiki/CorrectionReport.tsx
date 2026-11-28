@@ -55,7 +55,7 @@ export default function CorrectionReport({ question, answer }: { question: strin
       {!open ? (
         <Button onClick={() => setOpen(true)}>{t("Report a correction")}</Button>
       ) : (
-        <form className="wk-review card" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+        <form noValidate className="wk-review card" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
           <h2 className="wk-dialog-title">{t("Report a correction")}</h2>
           <p className="kicker">{t("Only the visible question, answer and shared-collection citations below are sent.")}</p>
           <p><span className="slabel">{t("Reported question")}</span></p>

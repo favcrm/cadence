@@ -278,7 +278,7 @@ export default function HostedLocalAssignmentCard({
       )}
 
       {(expanded === "retry" && allowRetry) || (expanded === "resume" && allowResume) ? (
-        <form
+        <form noValidate
           className="border-t border-ink-800 pt-2.5 grid gap-2.5"
           data-testid={
             expanded === "retry" ? "hosted-assignment-retry-form" : "hosted-assignment-resume-form"

@@ -97,7 +97,7 @@ export default function NewIssueForm({
       });
   };
   return (
-    <form className="card board-new-issue mb-4 p-4 border-accent/40 reveal" onSubmit={submit} onKeyDown={(event) => {
+    <form noValidate className="card board-new-issue mb-4 p-4 border-accent/40 reveal" onSubmit={submit} onKeyDown={(event) => {
       // The shared Select closes its own open list on Escape and stops the
       // event there, so that Escape never reaches this form. Only Escape in
       // Title cancels the draft; elsewhere (a closed Select, another field)

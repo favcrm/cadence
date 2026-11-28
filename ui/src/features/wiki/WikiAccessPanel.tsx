@@ -259,7 +259,7 @@ export default function WikiAccessPanel({
                 )}
               </div>
 
-              <form
+              <form noValidate
                 className="flex flex-wrap items-end gap-2 pt-2 border-t border-ink-700"
                 data-wiki-access-form
                 onSubmit={(e) => void addGrant(e)}

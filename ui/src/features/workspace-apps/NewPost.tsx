@@ -180,7 +180,7 @@ export function NewPost({
       closeLabel={t("Close {title}").replace("{title}", () => t("New post"))}
       onClose={onClose}
     >
-      <form className="wa-stack" onSubmit={submit}>
+      <form noValidate className="wa-stack" onSubmit={submit}>
         <p className="wa-muted">
           {sourceChoice ? t("Review the chosen retained Instagram post before making a new caption. An image option appears when a draft provider is bound.") : t("Paste the facts your team should use. You’ll review the frozen plan")}
           {!sourceChoice && t(" before the writer starts. Releasing the accepted text is a separate decision.")}

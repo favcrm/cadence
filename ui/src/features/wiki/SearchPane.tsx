@@ -87,7 +87,7 @@ export default function SearchPane({
             </button>
           ))}
       </>}>
-        <form
+        <form noValidate
           className="wk-sinput"
           onSubmit={(e) => {
             e.preventDefault();

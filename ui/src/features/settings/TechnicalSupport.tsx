@@ -165,7 +165,7 @@ export default function TechnicalSupport({ search }: { search: string }) {
         </section>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(16rem,1fr)] items-start">
-          <form className="card p-5 grid gap-4" onSubmit={submit} method="post" action="/api/support/cases">
+          <form noValidate className="card p-5 grid gap-4" onSubmit={submit} method="post" action="/api/support/cases">
             <h2 className="text-body font-semibold">{t("New request")}</h2>
             {saved && <div role="status" className="bg-ink-800 rounded-md p-3"><strong>{t("Request received")}</strong><p><Link href={`/settings/support?case=${encodeURIComponent(saved.id)}`} className="underline num">{saved.id}</Link> · {status(saved.status)}</p></div>}
             <label className="grid gap-1 text-secondary font-medium">{t("Subject")} <input name="subject" className="field w-full" required maxLength={100} value={subject} disabled={saving} onChange={(e) => change({ subject: e.target.value })} /></label>
