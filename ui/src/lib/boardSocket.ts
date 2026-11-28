@@ -25,7 +25,8 @@ const MAX_CLIENT_FRAME_BYTES = 38_000;
 
 type SocketTarget =
   | { kind: "board"; entities: boolean; acceptDegraded: boolean }
-  | { kind: "thread"; alias: "master"; conversation?: string; after?: number };
+  | { kind: "thread"; alias: "master"; conversation?: string; after?: number }
+  | { kind: "human_threads" };
 
 type ServerFrame =
   | { v: 1; type: "welcome"; build: string }
@@ -56,6 +57,7 @@ interface PendingCommand {
 type TimerHandle = ReturnType<typeof setTimeout>;
 
 let unsupportedUntil = 0;
+let humanThreadsUnsupportedUntil = 0;
 let nextSeq = 0;
 
 function nextId(prefix: string): string {
@@ -135,6 +137,14 @@ function parseBoardSocketTarget(url: string): SocketTarget | null {
       ...(conversation !== undefined ? { conversation } : {}),
       ...(after !== undefined ? { after } : {}),
     };
+  }
+
+  if (path === "/api/human-threads/stream") {
+    if (Date.now() < humanThreadsUnsupportedUntil) return null;
+    for (const key of params.keys()) {
+      if (key !== "after") return null;
+    }
+    return { kind: "human_threads" };
   }
 
   return null;
@@ -251,25 +261,35 @@ class SharedBoardSocket {
   private sendSubscribe(sub: ActiveSubscription): void {
     if (sub.subscribeSent || !this.isReady()) return;
     sub.subscribeSent = true;
-    const sent =
-      sub.target.kind === "board"
-        ? this.sendJson({
-            v: 1,
-            id: sub.subId,
-            subId: sub.subId,
-            type: "subscribe_board",
-            entities: sub.target.entities,
-            acceptDegraded: sub.target.acceptDegraded,
-          })
-        : this.sendJson({
-            v: 1,
-            id: sub.subId,
-            subId: sub.subId,
-            type: "subscribe_thread",
-            alias: sub.target.alias,
-            ...(sub.target.conversation !== undefined ? { conversation: sub.target.conversation } : {}),
-            ...(sub.target.after !== undefined ? { after: sub.target.after } : {}),
-          });
+    let payload: Record<string, unknown>;
+    if (sub.target.kind === "board") {
+      payload = {
+        v: 1,
+        id: sub.subId,
+        subId: sub.subId,
+        type: "subscribe_board",
+        entities: sub.target.entities,
+        acceptDegraded: sub.target.acceptDegraded,
+      };
+    } else if (sub.target.kind === "human_threads") {
+      payload = {
+        v: 1,
+        id: sub.subId,
+        subId: sub.subId,
+        type: "subscribe_human_threads",
+      };
+    } else {
+      payload = {
+        v: 1,
+        id: sub.subId,
+        subId: sub.subId,
+        type: "subscribe_thread",
+        alias: sub.target.alias,
+        ...(sub.target.conversation !== undefined ? { conversation: sub.target.conversation } : {}),
+        ...(sub.target.after !== undefined ? { after: sub.target.after } : {}),
+      };
+    }
+    const sent = this.sendJson(payload);
     if (!sent) {
       this.subscriptions.delete(sub.subId);
       queueMicrotask(() => sub.onStreamClosed());
@@ -378,7 +398,12 @@ class SharedBoardSocket {
           const sub = this.subscriptions.get(frame.id);
           if (sub) {
             this.subscriptions.delete(frame.id);
-            sub.onStreamError(400, frame.code);
+            if (sub.target.kind === "human_threads" && frame.code === "unknown_command") {
+              humanThreadsUnsupportedUntil = Date.now() + UNSUPPORTED_COOLDOWN_MS;
+              sub.onFallbackToHttp();
+            } else {
+              sub.onStreamError(400, frame.code);
+            }
             this.scheduleIdleCheck();
           }
         }
