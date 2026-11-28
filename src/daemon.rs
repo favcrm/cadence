@@ -339,6 +339,8 @@ mod platform_rpc;
 mod pm_activity_rpc;
 #[path = "daemon/portable_replace_rpc.rs"]
 mod portable_replace_rpc;
+#[path = "daemon/private_delivery_proof.rs"]
+mod private_delivery_proof;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "daemon/protected_runtime.rs"]
 pub(crate) mod protected_runtime;
