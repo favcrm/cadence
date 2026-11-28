@@ -4,6 +4,7 @@ use super::identity::scope_allows_issue;
 use super::job_events_opaque;
 use super::job_kickoff::{JobIssueSnapshot, JobKickoff};
 use super::*;
+use crate::delivery::private::{PrivateResult, VerifiedJobOrigin};
 use cadence_core::board_api::{
     JOB_EVENTS_OPERATOR_SCOPE_ACK, JOB_EVENTS_SCOPE_ACK, READER_SCOPE_FIELD,
 };
@@ -56,6 +57,34 @@ struct PrivateDispatchProof {
     binding: PrivateDispatchBinding,
     sha: Option<String>,
     body: String,
+}
+
+impl PrivateDispatchProof {
+    fn verified_origin(&self, ctx: &PrivateJobContext, task: &str) -> Result<VerifiedJobOrigin> {
+        VerifiedJobOrigin::for_dispatch(
+            &ctx.job,
+            task,
+            self.binding.revision,
+            &self.binding.message.id,
+            &ctx.issue,
+            &ctx.request,
+            &self.binding.project,
+        )
+    }
+
+    fn into_result(self, timestamp: impl FnOnce() -> i64) -> PrivateResult {
+        let message = self.binding.message.id;
+        let digest =
+            crate::delivery::private::result_digest(&message, self.sha.as_deref(), &self.body);
+        PrivateResult {
+            message,
+            revision: self.binding.revision,
+            sha: self.sha,
+            body: self.body,
+            digest,
+            at: timestamp(),
+        }
+    }
 }
 
 impl Shared {
@@ -1346,10 +1375,7 @@ impl Shared {
         job_id: &str,
         task: &store::Task,
         message: &store::Message,
-    ) -> Result<(
-        crate::delivery::private::VerifiedJobOrigin,
-        crate::delivery::private::PrivateResult,
-    )> {
+    ) -> Result<(VerifiedJobOrigin, PrivateResult)> {
         if task.job_id != job_id {
             return Err(Error::rejected(
                 "private delivery: the task does not belong to the named job",
@@ -1361,28 +1387,8 @@ impl Shared {
         let events = self.store.task_history_events(job_id, &task.id)?;
         let binding = self.private_dispatch_binding(&ctx, &task.id, &message.id, &events)?;
         let proof = self.private_dispatch_proof(&ctx, &task.id, binding, &events)?;
-        let origin = crate::delivery::private::VerifiedJobOrigin::for_dispatch(
-            &ctx.job,
-            &task.id,
-            proof.binding.revision,
-            &message.id,
-            &ctx.issue,
-            &ctx.request,
-            &proof.binding.project,
-        )?;
-        let result = crate::delivery::private::PrivateResult {
-            message: message.id.clone(),
-            revision: proof.binding.revision,
-            digest: crate::delivery::private::result_digest(
-                &message.id,
-                proof.sha.as_deref(),
-                &proof.body,
-            ),
-            sha: proof.sha,
-            body: proof.body,
-            at: 0,
-        };
-        Ok((origin, result))
+        let origin = proof.verified_origin(&ctx, &task.id)?;
+        Ok((origin, proof.into_result(|| 0)))
     }
 
     /// Open (idempotently) the ledger entry for a proven origin, keeping
@@ -1514,29 +1520,10 @@ impl Shared {
             return Ok(false);
         }
         let proof = self.private_dispatch_proof(&ctx, &task.id, binding, &events)?;
-        let origin = crate::delivery::private::VerifiedJobOrigin::for_dispatch(
-            &ctx.job,
-            &task.id,
-            proof.binding.revision,
-            dispatch,
-            &ctx.issue,
-            &ctx.request,
-            &proof.binding.project,
-        )?;
+        let origin = proof.verified_origin(&ctx, &task.id)?;
         let id = origin.delivery_id();
         self.open_private_ledger(origin)?;
-        let result = crate::delivery::private::PrivateResult {
-            message: dispatch.to_string(),
-            revision: proof.binding.revision,
-            digest: crate::delivery::private::result_digest(
-                dispatch,
-                proof.sha.as_deref(),
-                &proof.body,
-            ),
-            sha: proof.sha,
-            body: proof.body,
-            at: crate::issue::time::now_epoch(),
-        };
+        let result = proof.into_result(crate::issue::time::now_epoch);
         crate::delivery::private::append_result(&self.state_dir, &id, result)?;
         Ok(true)
     }
@@ -1673,15 +1660,7 @@ impl Shared {
                     continue;
                 }
             };
-            let origin = match crate::delivery::private::VerifiedJobOrigin::for_dispatch(
-                &ctx.job,
-                &task.id,
-                proof.binding.revision,
-                &message.id,
-                &ctx.issue,
-                &ctx.request,
-                &proof.binding.project,
-            ) {
+            let origin = match proof.verified_origin(&ctx, &task.id) {
                 Ok(origin) => origin,
                 Err(error) => {
                     unavailable.push(json!({
@@ -1693,18 +1672,7 @@ impl Shared {
             };
             let id = origin.delivery_id();
             self.open_private_ledger(origin)?;
-            let result = crate::delivery::private::PrivateResult {
-                message: message.id.clone(),
-                revision: proof.binding.revision,
-                digest: crate::delivery::private::result_digest(
-                    &message.id,
-                    proof.sha.as_deref(),
-                    &proof.body,
-                ),
-                sha: proof.sha,
-                body: proof.body,
-                at: crate::issue::time::now_epoch(),
-            };
+            let result = proof.into_result(crate::issue::time::now_epoch);
             crate::delivery::private::append_result(&self.state_dir, &id, result)?;
             reconciled += 1;
         }
