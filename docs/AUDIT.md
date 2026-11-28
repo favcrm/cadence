@@ -93,8 +93,18 @@ or receipt that names one is refused) and its `reviewer` is the `agent_ap_<id>`
 subject of the filing agent profile. A receipt for such a verdict has the same
 shape as an owner-attested one with `github_login` null. The hosted read asks
 for these rows with `include_agent_reviews: true`; a board that refuses the
-field is read again without it and shows no agent rows. Any other
-`identity_source` is refused, never read as owner-attested.
+field is read again without it and shows no agent rows.
+
+Assigned-review row shape (CAD-2905): a hosted row with
+`identity_source: "assigned-review"` has no `github_login` (null or absent; a
+row that names one is refused) and carries the assigned `reviewer` subject.
+It may carry assignment metadata (`assignment_id`, `assignment_slot`, and
+integer `assignment_generation >= 1`) and/or workflow run metadata (`run_id`,
+`run_attempt`, `workflow_sha`, `jti`, `base_sha`); if any field in either
+metadata group is present and non-null, all fields in that group are required
+and validated fail-closed. Filing receipts remain restricted to
+`owner-attested` and `agent-profile`. Any other `identity_source` is refused,
+never read as owner-attested.
 
 The document says where it came from: `origin` is `local` for the
 note parse and `hosted` for the org's record, and the merge gate applies the
