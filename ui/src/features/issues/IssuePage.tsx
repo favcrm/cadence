@@ -487,7 +487,7 @@ function PageBody({
               onOpen={onOpen}
             >
               {editingDescription ? (
-                <form className="grid gap-2" onSubmit={(event) => {
+                <form noValidate className="grid gap-2" onSubmit={(event) => {
                   event.preventDefault();
                   void saveDescription();
                 }}>

@@ -2631,7 +2631,7 @@ export function RotateForm({
   };
 
   return (
-    <form
+    <form noValidate
       className="mt-3 space-y-2 border-t border-ink-700 pt-3"
       aria-label={t("rotate {connectionLabel}").replace("{connectionLabel}", () => String(connectionLabel(row) ?? ""))}
       onSubmit={(e) => {
@@ -3325,7 +3325,7 @@ export function AddConnection({
           )}
         </p>
       ) : (
-        <form
+        <form noValidate
           className="mt-2 space-y-4"
           onSubmit={(e) => {
             e.preventDefault();

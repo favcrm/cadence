@@ -92,7 +92,7 @@ export default function NewAgentDialog({
         </>
       }
     >
-      <form
+      <form noValidate
         id="new-agent-form"
         className="agents-drawer-body flex flex-col gap-4"
         onSubmit={(event) => {

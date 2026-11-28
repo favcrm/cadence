@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../lib/apiError";
 import { onPrivateReadsPaused, onPrivateSessionReset, privateReadsAllowed, privateSessionGeneration } from "../../lib/privateSession";
 import { useTranslate } from "../../lib/locale";
+import { normalizeUrlInput } from "../../lib/urlInput";
 import Button from "../../ui/Button";
 import { AppGlyph } from "../explorer/shared";
 import { installedAppHref } from "../apps/appViewModel";
@@ -117,12 +118,16 @@ export function PrivateAppDialog({ installation, reviewId, onClose, onInstalled 
   };
   const check = async () => {
     if ((source === "upload" ? !file : !githubUrl.trim()) || inFlight.current) return;
+    const normalizedGithubUrl = source === "github" ? normalizeUrlInput(githubUrl) : "";
+    if (source === "github" && normalizedGithubUrl !== githubUrl) {
+      setGithubUrl(normalizedGithubUrl);
+    }
     const current = epoch.current;
     const generation = privateSessionGeneration();
     inFlight.current = true;
     setBusy("check"); setError(null); setErrorRequestId(null); setReview(null); setCheckedFile(null); setProvenance(null); setConsent(false);
     try {
-      const fetched = source === "github" ? await fetchGithubPrivateApp(githubUrl.trim()) : null;
+      const fetched = source === "github" ? await fetchGithubPrivateApp(normalizedGithubUrl) : null;
       if (epoch.current !== current || !privateReadsAllowed() || privateSessionGeneration() !== generation ||
           (fetched && fetched.sessionGeneration !== generation)) return;
       const selected = fetched?.file ?? file;
@@ -130,7 +135,7 @@ export function PrivateAppDialog({ installation, reviewId, onClose, onInstalled 
       const checked = await checkPrivateApp(selected, target);
       if (epoch.current !== current || !privateReadsAllowed() || privateSessionGeneration() !== generation) return;
       setCheckedFile(selected);
-      setProvenance(fetched ? { url: githubUrl.trim(), digest: fetched.digest } : null);
+      setProvenance(fetched ? { url: normalizedGithubUrl, digest: fetched.digest } : null);
       setReview(checked);
     } catch (cause) {
       if (epoch.current !== current || !privateReadsAllowed() || privateSessionGeneration() !== generation) return;

@@ -212,7 +212,7 @@ export default function AddToChannelDialog({
           icon={<IconClose />}
         />
       </div>
-      <form className="threads-add-dialog-form" onSubmit={(event) => void handleSubmit(event)}>
+      <form noValidate className="threads-add-dialog-form" onSubmit={(event) => void handleSubmit(event)}>
         <div className="threads-add-tabs" role="tablist" aria-label={t("Member type")}>
           <button
             type="button"

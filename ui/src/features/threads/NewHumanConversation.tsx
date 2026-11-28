@@ -166,7 +166,7 @@ export default function NewHumanConversation({
 
   const count = selected.length + selectedAgents.length;
   return (
-    <form
+    <form noValidate
       className="threads-create-form"
       aria-label={t(group ? "New channel" : "New direct message")}
       onSubmit={(event) => {

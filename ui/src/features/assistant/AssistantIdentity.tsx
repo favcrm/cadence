@@ -706,7 +706,7 @@ export function AssistantBootstrapCard({
         </div>
       </div>
 
-      <form className="assistant-edit" onSubmit={(event) => void submit(event)}>
+      <form noValidate className="assistant-edit" onSubmit={(event) => void submit(event)}>
         <fieldset className="assistant-looks" disabled={busy !== null || unsupported}>
           <legend className="text-label text-ink-300">{t("Avatar")}</legend>
           <div className="assistant-look-grid">
@@ -883,7 +883,7 @@ function WorkspaceIdentityEditor({ actor, identity }: { actor: AssistantActorVal
   };
 
   return (
-    <form className="assistant-edit" onSubmit={(event) => void submit(event)}>
+    <form noValidate className="assistant-edit" onSubmit={(event) => void submit(event)}>
       <p className="text-label text-ink-400">
         {t("Operator-only edit. Your personal assistant keeps its own name and preferences.")}
       </p>

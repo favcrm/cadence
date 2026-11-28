@@ -52,7 +52,9 @@ function assert(cond: unknown, what: string): asserts cond {
 
 // 1. SSRF URL validation UX pre-check.
 assert(validateCustomMcpUrlInput("https://mcp.stripe.com/v1/mcp") === null, "public https accepted");
+assert(validateCustomMcpUrlInput("mcp.stripe.com/v1/mcp") === null, "scheme-less public host auto-prepends https://");
 assert(validateCustomMcpUrlInput("http://mcp.stripe.com/v1/mcp") !== null, "http rejected");
+assert(validateCustomMcpUrlInput("javascript:alert(1)") !== null, "javascript rejected");
 assert(validateCustomMcpUrlInput("https://user:pass@mcp.stripe.com/") !== null, "embedded creds rejected");
 assert(validateCustomMcpUrlInput("https://localhost:8443/mcp") !== null, "localhost rejected");
 assert(validateCustomMcpUrlInput("https://127.0.0.1/mcp") !== null, "loopback v4 rejected");

@@ -275,7 +275,7 @@ export default function FolderPane({
       </div>
 
       {dialog && (
-        <form
+        <form noValidate
           className="wk-dialog card"
           onSubmit={(e) => {
             e.preventDefault();

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api } from "../../lib/api";
 import { routinesApi } from "../agents/routinesApi";
 import { useTranslate } from "../../lib/locale";
+import { normalizeUrlInput } from "../../lib/urlInput";
 import { resources } from "../../lib/resources";
 import { useMaybeResource } from "../../lib/useResource";
 import type {
@@ -109,7 +110,7 @@ export function CustomMcpConnectDrawer({
 
   let urlError = validateCustomMcpUrlInput(endpointUrl);
   if (!urlError && setup?.editEndpoint) {
-    const edited = new URL(endpointUrl.trim());
+    const edited = new URL(normalizeUrlInput(endpointUrl));
     if (edited.origin !== new URL(setup.endpointUrl).origin) {
       urlError = "Use the same server origin, or request a new setup card.";
     } else if (edited.search || edited.hash) {
@@ -202,7 +203,7 @@ export function CustomMcpConnectDrawer({
           </div>
         </div>
       ) : (
-        <form className="space-y-3 min-w-0" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <form noValidate className="space-y-3 min-w-0" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           <div>
             <label htmlFor={`${baseId}-name`} className="text-label font-medium text-ink-200">{t("Server name")}</label>
             <input id={`${baseId}-name`} type="text" maxLength={80} required autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Billing MCP" className="field w-full mt-1" disabled={busy} readOnly={!!setup} />
@@ -554,13 +555,15 @@ export function CustomMcpInspectDrawer({
   });
 
   const importGuide = () => {
-    const urlErr = validateCustomMcpUrlInput(importUrl);
+    const normalizedImportUrl = normalizeUrlInput(importUrl);
+    const urlErr = validateCustomMcpUrlInput(normalizedImportUrl);
     if (urlErr !== null) {
       if (canEdit && !busyAction) setFeedback({ ok: false, text: t(urlErr) });
       return;
     }
+    if (normalizedImportUrl !== importUrl) setImportUrl(normalizedImportUrl);
     return runAction("import-guide", async () => {
-      const res = await api.customMcpImportGuide(connection.id, importUrl.trim());
+      const res = await api.customMcpImportGuide(connection.id, normalizedImportUrl);
       setGuideDraft(res.markdown);
       setGuideSource(res.source_url);
       setFeedback({ ok: true, text: t("Imported Markdown draft for review — click Save agent guide to apply.") });
@@ -1038,7 +1041,7 @@ export function CustomMcpInspectDrawer({
               </Button>
             </div>
           ) : (
-            <form className="space-y-2.5" onSubmit={(e) => { e.preventDefault(); void submitRotate(); }}>
+            <form noValidate className="space-y-2.5" onSubmit={(e) => { e.preventDefault(); void submitRotate(); }}>
               <span className="slabel">{t("Rotate credentials")}</span>
               <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("Credential type")}>
                 {(["bearer", "header", "none"] as const).map((kindOpt) => (

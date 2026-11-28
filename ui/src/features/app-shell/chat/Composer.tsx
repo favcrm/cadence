@@ -1087,7 +1087,7 @@ export default function Composer({
 
   if (compact) {
     return (
-      <form
+      <form noValidate
         className={className}
         {...formProps}
         data-dropping={dropping || undefined}
@@ -1126,7 +1126,7 @@ export default function Composer({
   }
 
   return (
-    <form
+    <form noValidate
       className={className}
       data-blocked={block ? "" : undefined}
       data-dropping={dropping || undefined}

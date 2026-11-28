@@ -581,7 +581,7 @@ export default function Security({
             </div>
 
             {pwOpen && (
-              <form className="security-panel" onSubmit={submitPassword}>
+              <form noValidate className="security-panel" onSubmit={submitPassword}>
                 {state.hasPassword && (
                   <div className="security-field">
                     <div className="security-label-row">
@@ -790,7 +790,7 @@ export default function Security({
             )}
 
             {tfaPanel === "enable-password" && (
-              <form
+              <form noValidate
                 className="security-panel"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -840,7 +840,7 @@ export default function Security({
             )}
 
             {tfaPanel === "verify" && setup && (
-              <form className="security-panel" onSubmit={submitVerifyTwoFactor}>
+              <form noValidate className="security-panel" onSubmit={submitVerifyTwoFactor}>
                 <p className="text-secondary text-ink-200">
                   {t("Scan this QR code with your authenticator app, or enter the setup key manually.")}
                 </p>
@@ -926,7 +926,7 @@ export default function Security({
             )}
 
             {tfaPanel === "regen" && (
-              <form className="security-panel" onSubmit={submitRegenerateBackupCodes}>
+              <form noValidate className="security-panel" onSubmit={submitRegenerateBackupCodes}>
                 <p className="text-secondary text-ink-200">
                   {t("Generating new backup codes invalidates all unused previous codes.")}
                 </p>
@@ -971,7 +971,7 @@ export default function Security({
             )}
 
             {tfaPanel === "disable" && (
-              <form className="security-panel" onSubmit={submitDisableTwoFactor}>
+              <form noValidate className="security-panel" onSubmit={submitDisableTwoFactor}>
                 <p className="text-secondary text-ink-200">
                   {t("Disabling two-factor authentication removes authenticator and backup-code protection from your account.")}
                 </p>

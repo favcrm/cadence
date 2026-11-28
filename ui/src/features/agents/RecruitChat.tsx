@@ -183,7 +183,7 @@ function Chat({ conversation, showDecisions }: { conversation: string; showDecis
         {items.map(bubble)}
       </div>
       {showDecisions && <ConversationDecisions conversation={conversation} revision={`${streamRevision}:${lastSeq(thread.data) ?? 0}`} />}
-      <form className="compose" onSubmit={submit} data-composer="">
+      <form noValidate className="compose" onSubmit={submit} data-composer="">
         <input
           className="field"
           value={draft}

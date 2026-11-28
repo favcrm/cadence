@@ -80,7 +80,7 @@ export function SourceImport({ installId, contextId, bindingDigest, workers, man
       closeLabel={t("Close {title}").replace("{title}", () => t("Find Instagram source"))}
       onClose={onClose}
     >
-      <form className="wa-stack" onSubmit={submit}>
+      <form noValidate className="wa-stack" onSubmit={submit}>
         <p className="wa-muted">{host
           ? t("Read recent public posts through this app’s Instagram source connection. This click starts the read — no team and no separate plan approval.")
           : t("Read recent public posts through this app’s Instagram source connection. You approve the frozen plan before a worker starts.")}</p>

@@ -420,7 +420,7 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
         ) : null}
       </header>
       {saveOpen && tab.kind === "html" && state.status === "ready" ? (
-        <form className="p-3 border-b border-ink-800 bg-ink-950/60 grid gap-2 text-label min-w-0 overflow-x-hidden" onSubmit={submitSaveTemplate} data-save-as-template>
+        <form noValidate className="p-3 border-b border-ink-800 bg-ink-950/60 grid gap-2 text-label min-w-0 overflow-x-hidden" onSubmit={submitSaveTemplate} data-save-as-template>
           <div className="flex items-center justify-between gap-2 min-w-0">
             <strong>{t("Save as Template")}</strong>
             <button type="button" className="btn btn-ghost" onClick={() => setSaveOpen(false)}>{t("Cancel")}</button>

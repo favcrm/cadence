@@ -1705,7 +1705,7 @@ function NewThread({ agents, current, onOpen, onCancel, writeBlock }: {
   const id = useId();
   const t = useTranslate();
   return (
-    <form className="threads-create-form" aria-label={t("New thread")} onSubmit={(event) => {
+    <form noValidate className="threads-create-form" aria-label={t("New thread")} onSubmit={(event) => {
       event.preventDefault();
       if (writeBlock === null && agents.includes(alias)) onOpen(alias);
     }}>
@@ -2015,7 +2015,7 @@ function ContextPanel({
         )}
       </ul>
       {isGroup && (
-        <form
+        <form noValidate
           className="threads-add"
           onSubmit={(e) => {
             e.preventDefault();
@@ -2117,7 +2117,7 @@ function NewGroup({ writeBlock, onCreated, onCancel, onBusy }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <form className="threads-create-form" onSubmit={(event) => {
+    <form noValidate className="threads-create-form" onSubmit={(event) => {
       event.preventDefault();
       if (pending || writeBlock !== null || source.trim() === "") return;
       setError(null);

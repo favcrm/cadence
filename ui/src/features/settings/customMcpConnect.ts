@@ -1,4 +1,5 @@
 import { api } from "../../lib/api";
+import { normalizeUrlInput } from "../../lib/urlInput";
 import type {
   CustomMcpAuthKind,
   CustomMcpConnectionSummary,
@@ -103,10 +104,11 @@ export async function submitCustomMcpConnect(
       ? `${window.location.origin}/settings/connections`
       : undefined;
 
+  const trimmedUrl = normalizeUrlInput(input.endpointUrl);
   try {
     const reply = await api.customMcpCreate({
       name: trimmedName,
-      endpoint_url: input.endpointUrl.trim(),
+      endpoint_url: trimmedUrl,
       auth_kind: isSetupFlow && input.authKind === "auto" ? "oauth" : input.authKind,
       visibility: input.visibility,
       ...(requiredScopes ? { required_scopes: requiredScopes } : {}),
@@ -145,7 +147,6 @@ export async function submitCustomMcpConnect(
           };
         }
       }
-      const trimmedUrl = input.endpointUrl.trim();
       return {
         ok: true,
         kind: "oauth_redirect",

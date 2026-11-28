@@ -421,7 +421,7 @@ function ManagedLibraryPane({ root, restricted, archived, navHref, fileHref }: {
           : root === "" && <Button href={navHref({ ...route, protectedFiles: true, archived: true })}>{t("Restricted files")}</Button>}
       </div>
       {restricted && (
-        <form className="wk-sinput" onSubmit={(event) => {
+        <form noValidate className="wk-sinput" onSubmit={(event) => {
           event.preventDefault();
           const value = new FormData(event.currentTarget).get("q");
           setQuery(typeof value === "string" ? value.trim() : "");
@@ -581,7 +581,7 @@ function BrowsePane({
   };
 
   const newRow = creating && (
-    <form
+    <form noValidate
       className="wk-newrow"
       onSubmit={(e) => {
         e.preventDefault();

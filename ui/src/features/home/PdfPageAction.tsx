@@ -202,7 +202,7 @@ function PdfPageDialog({ source, target, close }: {
       title={t("Attach pages as images")}
       onClose={close}
     >
-      <form className="grid gap-3" onSubmit={(event) => void submit(event)}>
+      <form noValidate className="grid gap-3" onSubmit={(event) => void submit(event)}>
         <div className="flex items-center justify-between gap-2">
           <p className="m-0 min-w-0 truncate" title={original.file.name}>{original.file.name}</p>
           <Button size="sm" onClick={() => openAttachmentInTab(original.file.id, original.conversation)}>

@@ -324,7 +324,7 @@ export default function RunLauncher({
           </div>
         </div>
       ) : (
-        <form className="wa-stack" onSubmit={submit}>
+        <form noValidate className="wa-stack" onSubmit={submit}>
           <p className="wa-muted">
             {t("Add your details for {context}. You can review everything before starting.").replace("{context}", () => context?.config.label ?? t("this scope"))}
           </p>

@@ -391,7 +391,7 @@ export function SkillDraftForm({
   };
 
   return (
-    <form id={formId} className="sk-form" onSubmit={submit}>
+    <form noValidate id={formId} className="sk-form" onSubmit={submit}>
       {mode === "create" && (
         <div className="sk-field">
           <label htmlFor={`${baseId}-name`}>{t("Skill name")}</label>

@@ -180,7 +180,7 @@ export default function ChatCsvImport({
         {t("Paste a small customer CSV — review each row, then Confirm to import it with the assistant. Nothing imports until you Confirm.")}
       </p>
       {preview === null && (
-        <form
+        <form noValidate
           className="grid gap-2"
           aria-label={t("CSV source")}
           onSubmit={(e) => {

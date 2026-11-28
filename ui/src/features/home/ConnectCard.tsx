@@ -497,7 +497,7 @@ function CustomMcpSetupConfirmModal({
             </div>
           </div>
         ) : (
-          <form
+          <form noValidate
             className="space-y-3 min-w-0"
             onSubmit={(e) => {
               e.preventDefault();
