@@ -246,6 +246,21 @@ async function main() {
     assert(lastArchiveBody?.confirmation === "alpha", "expected exact key confirmation sent");
     assert(lastArchiveBody?.expected_revision === 0, "expected revision 0");
     assert(container.textContent?.includes("Restore project"), "expected 1-click Restore button");
+  });
+
+  // 1-click restore works without re-typing key and preserves prior-runs note.
+  assert(
+    container.textContent?.includes("Prior runs are not restarted"),
+    "expected no-restart explanation on archived project",
+  );
+  const accessNav = Array.from(container.querySelectorAll(".settings-subnav button")).find((b) =>
+    b.textContent?.includes("Project access"),
+  ) as HTMLButtonElement | undefined;
+  assert(accessNav, "expected Project access nav button");
+  await act(async () => {
+    accessNav.click();
+  });
+  await settle(() => {
     assert(
       container.textContent?.includes(
         "This project is archived. Restore it before changing its access policy.",
@@ -259,12 +274,13 @@ async function main() {
       "Save policy must be omitted while archived",
     );
   });
-
-  // 1-click restore works without re-typing key and preserves prior-runs note.
-  assert(
-    container.textContent?.includes("Prior runs are not restarted"),
-    "expected no-restart explanation on archived project",
-  );
+  const generalNav = Array.from(container.querySelectorAll(".settings-subnav button")).find((b) =>
+    b.textContent?.includes("General"),
+  ) as HTMLButtonElement | undefined;
+  assert(generalNav, "expected General nav button");
+  await act(async () => {
+    generalNav.click();
+  });
   const restoreBtn = Array.from(container.querySelectorAll("button")).find((b) =>
     b.textContent?.includes("Restore project"),
   );
@@ -302,6 +318,15 @@ async function main() {
   await settle(() => {
     assert(!container.textContent?.includes("Project lifecycle"), "403 must omit lifecycle card");
     assert(!container.querySelector("[role='alert']"), "403 must not show error alert");
+  });
+  const accessNavLocked = Array.from(container.querySelectorAll(".settings-subnav button")).find((b) =>
+    b.textContent?.includes("Project access"),
+  ) as HTMLButtonElement | undefined;
+  assert(accessNavLocked, "expected Project access nav button on archived 403");
+  await act(async () => {
+    accessNavLocked.click();
+  });
+  await settle(() => {
     assert(
       container.textContent?.includes(
         "This project is archived. Restore it before changing its access policy.",

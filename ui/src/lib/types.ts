@@ -309,6 +309,61 @@ export type ProjectPreset =
   | "software"
   | "operations";
 
+export type ReviewWorkflowEvidenceKind = "standards" | "spec-security" | "general";
+
+export type ReviewWorkflowAction = "enqueue_pr" | "accept_artifact";
+
+export interface ReviewWorkflowSlot {
+  key: string;
+  profile: string;
+  brief: string;
+  evidence_kind?: ReviewWorkflowEvidenceKind;
+}
+
+export interface ReviewWorkflowStage {
+  slots: ReviewWorkflowSlot[];
+}
+
+export interface ProjectReviewWorkflow {
+  stages: ReviewWorkflowStage[];
+  action: ReviewWorkflowAction;
+}
+
+export interface ProjectAssignedReviews {
+  overridable_slots: string[];
+  default_profile?: string;
+}
+
+export interface ProjectReviewWorkflowProfile {
+  id: string;
+  name: string;
+  role: string;
+  status: string;
+}
+
+export interface ProjectReviewWorkflowResponse {
+  state: "recorded" | "not_stored";
+  project: string;
+  revision: number | null;
+  repos: string[];
+  delivery: string | null;
+  assigned_reviews: ProjectAssignedReviews | null;
+  review_workflow: ProjectReviewWorkflow | null;
+  profiles: ProjectReviewWorkflowProfile[];
+  my_role: "workspace_owner" | "owner" | "member" | "viewer";
+  can_manage: boolean;
+}
+
+export type ProjectReviewWorkflowLookup =
+  | ProjectReviewWorkflowResponse
+  | { state: "unsupported"; project: string };
+
+export interface SaveProjectReviewWorkflowInput {
+  expected_revision: number | null;
+  review_workflow: ProjectReviewWorkflow | null;
+  assigned_reviews?: ProjectAssignedReviews | null;
+}
+
 export interface CreateProjectInput {
   name?: string;
   key?: string;

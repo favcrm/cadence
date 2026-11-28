@@ -85,6 +85,7 @@ async function main() {
     React.createElement(ProjectSettings, { project: "sample", block: null, hosted: true, onToast: (text: string) => toasts.push(text) }))));
   const button = (text: string) => Array.from(host.querySelectorAll("button")).find((item) => item.textContent?.trim() === text) as HTMLButtonElement | undefined;
   const selector = () => host.querySelector<HTMLButtonElement>('[aria-label="Grant a workspace member"]');
+  await act(async () => button("Team & Access")?.click());
   await settle(() => assert(selector() && button("Save policy"), "private settings and roster render"));
 
   async function choose(name: string) {

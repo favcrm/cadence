@@ -32,6 +32,7 @@ import type {
   OutboxItem,
   Overview,
   Project,
+  ProjectReviewWorkflowLookup,
   WorkflowRow,
 } from "./types";
 
@@ -209,6 +210,17 @@ export const resources = {
    *  hosted answer different shapes (CAD-2255), validated by policyContract. */
   projectPolicy: cache.family<string, unknown>("projectPolicy", (project) =>
     api.projectPolicy(project),
+  ),
+  /** `GET /api/projects/<key>/review-workflow` (AOS-823, hosted). */
+  projectReviewWorkflow: cache.family<string, ProjectReviewWorkflowLookup>(
+    "projectReviewWorkflow",
+    (project) =>
+      api.projectReviewWorkflow(project).catch((error: unknown) => {
+        if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
+          return { state: "unsupported", project };
+        }
+        throw error;
+      }),
   ),
   /** `GET /api/agents` — agent rows, task bindings and `by_issue`. */
   agents: cache.resource<AgentsPayload>("agents", () => api.agents().then(normalizeAgentsPayload), {

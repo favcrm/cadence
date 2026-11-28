@@ -46,6 +46,7 @@ import type { DocumentStage } from "../features/documents/documentsClient";
  */
 
 export type ProjectSection = "overview" | "timeline" | "issues" | "plan" | "epics" | "milestones" | "context" | "workflows" | "documents" | "settings";
+export type ProjectSettingsTab = "general" | "review" | "team";
 /** `members` is hosted-only (CAD-2115): a native board serves no tenant member
  *  list, so nothing links there. `matchRoute` still parses the URL — dropping
  *  it would turn a stale link into "nothing lives here"; `settingsRedirect`
@@ -81,7 +82,7 @@ export type ConnectionPage =
 
 export type Route =
   | { screen: "home"; privateChat?: true; actionId?: string }
-  | { screen: "projects"; slug: string | null; section: ProjectSection; archived?: boolean; stage?: DocumentStageFilter }
+  | { screen: "projects"; slug: string | null; section: ProjectSection; archived?: boolean; stage?: DocumentStageFilter; settingsTab?: ProjectSettingsTab }
   | { screen: "issue"; project: string; id: string; tab: IssueTab }
   | { screen: "apps"; project: string | null; name: string | null }
   | { screen: "appsExplore" }
@@ -509,6 +510,12 @@ export function readLocation(pathname: string, search: string, storedView?: Proj
       };
     }
   }
+  if (route.screen === "projects" && route.slug !== null && route.section === "settings") {
+    const rawTab = q.get("tab");
+    if (rawTab === "review" || rawTab === "team") {
+      route = { ...route, settingsTab: rawTab };
+    }
+  }
   if (route.screen === "home") {
     const privateChat = q.get("chat") === "assistant";
     const rawAction = q.get("action")?.trim();
@@ -580,6 +587,9 @@ function scopedRoute(route: Route, project: string): Route {
     ...(slug === null && section === "overview" && route.archived ? { archived: true } : {}),
     ...(slug !== null && section === "documents" && route.archived ? { archived: true } : {}),
     ...(slug !== null && section === "documents" && !route.archived && route.stage ? { stage: route.stage } : {}),
+    ...(slug !== null && section === "settings" && route.settingsTab && route.settingsTab !== "general"
+      ? { settingsTab: route.settingsTab }
+      : {}),
   };
 }
 
@@ -720,6 +730,8 @@ export function locationHref(loc: AppLocation, search = "", from: Route | null =
     } else if (route.slug !== null && route.section === "documents") {
       if (route.archived) q.set("archived", "1");
       else if (route.stage) q.set("stage", route.stage);
+    } else if (route.slug !== null && route.section === "settings") {
+      if (route.settingsTab && route.settingsTab !== "general") q.set("tab", route.settingsTab);
     }
   } else if (projectFilter(route) && loc.project !== "all") {
     q.set("project", loc.project);
@@ -816,6 +828,9 @@ export function goTo(current: AppLocation, route: Route): AppLocation {
         ...(slug === null && section === "overview" && route.archived ? { archived: true } : {}),
         ...(slug !== null && section === "documents" && route.archived ? { archived: true } : {}),
         ...(slug !== null && section === "documents" && !route.archived && route.stage ? { stage: route.stage } : {}),
+        ...(slug !== null && section === "settings" && route.settingsTab && route.settingsTab !== "general"
+          ? { settingsTab: route.settingsTab }
+          : {}),
       },
       project: slug ?? "all",
     };

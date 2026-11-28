@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ResourceState } from "../../lib/cache";
 import { prefetchIssue, resources } from "../../lib/resources";
+import { useQuery } from "../../lib/useResource";
 import { readTeamMembers, type TeamMember } from "../../lib/teamRoster";
 import type { CreateProjectResponse, IssueCard, Project } from "../../lib/types";
 import { navigate } from "../../lib/useLocation";
@@ -13,10 +14,53 @@ import { projectSummary } from "./overview";
 import NewProjectModal from "./NewProjectModal";
 import { canManageProjectPolicy, isProjectViewer, type PolicyView } from "./policyContract";
 import { projectDisplayName, projectPresetLabel } from "./projectCreate";
+import { summarizeWorkflow } from "./reviewWorkflowModel";
 import ProjectMilestoneSummary from "./ProjectMilestoneSummary";
 import { useLocale } from "../../lib/locale";
 
 const path = (project: string, section = "overview") => project === "all" ? `/projects${section === "issues" ? "?view=list" : ""}` : `/projects/${encodeURIComponent(project)}${section === "overview" ? "" : `/${section}`}`;
+
+function OverviewReviewWorkflowCard({ project }: { project: string }) {
+  const { t } = useLocale();
+  const state = useQuery(resources.projectReviewWorkflow(project));
+  if (state.status !== "ok" || !state.data || state.data.state === "unsupported") return null;
+  const data = state.data;
+  const summary = summarizeWorkflow(data.review_workflow, data.profiles);
+  const href = `${path(project, "settings")}?tab=review`;
+  return (
+    <section className="project-summary-card" aria-label={t("Review workflow")}>
+      <div className="flex items-baseline justify-between mb-2">
+        <h2 className="text-section text-ink-100 font-semibold">{t("Review workflow")}</h2>
+        <Link className="lnk text-label" href={href}>
+          {data.can_manage ? t("Configure") : t("View")} ↗
+        </Link>
+      </div>
+      {!summary.configured ? (
+        <p className="text-label text-ink-400 m-0">
+          {t("Default workspace review rules apply until customized.")}
+        </p>
+      ) : (
+        <div className="grid gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-micro text-ink-400">
+            <span className="prw-overview-action">{t(summary.actionLabel)}</span>
+            <span>
+              {summary.stageCount} {summary.stageCount === 1 ? t("stage") : t("stages")} ·{" "}
+              {summary.slotCount} {summary.slotCount === 1 ? t("pass") : t("passes")}
+            </span>
+          </div>
+          <ul className="prw-overview-slots">
+            {summary.slots.map((slot) => (
+              <li key={`${slot.stage}-${slot.key}`} className="prw-overview-slot">
+                <span className="font-mono text-micro text-ink-200">{slot.key}</span>
+                <span className="text-micro text-ink-400">{slot.profileName}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
 export default function ProjectsOverview({
   project,
   projects,
@@ -136,7 +180,7 @@ export default function ProjectsOverview({
               <span className="ps-role-pill is-viewer">{t("Read-only Viewer")}</span>
             )}
             {canManageTeam && (
-              <Link className="lnk" href={path(project, "settings")}>
+              <Link className="lnk" href={`${path(project, "settings")}?tab=team`}>
                 {t("Manage team")}
               </Link>
             )}
@@ -358,7 +402,7 @@ export default function ProjectsOverview({
         </li>)}</ul>
         {issues.data && summary.focus.length === 0 && <p className="text-label text-ink-500 py-5">{t("No open work in this project.")}</p>}
       </section>
-      <div className="space-y-5"><section className="project-summary-card" aria-label={t("Active initiatives")}><div className="flex items-baseline justify-between mb-3"><h2 className="text-section text-ink-100 font-semibold">{t("Active initiatives")}</h2><Link className="lnk text-label" href={path(project, "plan")}>{t("See all")} ↗</Link></div>
+      <div className="space-y-5">{hosted && !all && <OverviewReviewWorkflowCard project={project} />}<section className="project-summary-card" aria-label={t("Active initiatives")}><div className="flex items-baseline justify-between mb-3"><h2 className="text-section text-ink-100 font-semibold">{t("Active initiatives")}</h2><Link className="lnk text-label" href={path(project, "plan")}>{t("See all")} ↗</Link></div>
         {summary.epics.slice().sort((a, b) => Number(b.work?.health?.state === "at_risk") - Number(a.work?.health?.state === "at_risk")).slice(0, 3).map((epic) => <div className="project-epic" key={epic.id}><button className="text-left text-secondary text-ink-200 hover:text-accent" onClick={() => onOpenIssue(epic.id)}>{epic.title}</button><div className="my-2 flex gap-2"><span className="num text-micro text-ink-500">{epic.id}</span><HealthBadge view={healthView(epic.work?.health, undefined, t)} /></div><ProgressBar view={progressView(epic.work?.progress, t)} tone={healthView(epic.work?.health, undefined, t).tone} t={t} /></div>)}
         {issues.data && summary.epics.length === 0 && <p className="text-label text-ink-500 m-0">{t("No active initiatives yet.")}</p>}
       </section><section className="project-summary-card"><h2 className="text-section text-ink-100 font-semibold mb-3">{t("Explore this project")}</h2><div className="project-section-links">{([

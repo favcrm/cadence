@@ -1,6 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import {
+  CheckListIcon,
+  SlidersHorizontalIcon,
+  UserMultiple02Icon,
+} from "@hugeicons/core-free-icons";
 import { api } from "../../lib/api";
 import { ApiError } from "../../lib/apiError";
+import type { ProjectSettingsTab } from "../../lib/router";
 import type { Project, ProjectLifecycle } from "../../lib/types";
 import { privateSessionGeneration } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
@@ -10,7 +17,9 @@ import { readTeamMembers, type TeamMember } from "../../lib/teamRoster";
 import { objectField } from "../../lib/wire";
 import { ResourceGate, StaleChip } from "../../ui/ResourceStatus";
 import Select from "../../ui/Select";
+import "../settings/settings-layout.css";
 import { ProjectDetailsCard } from "./ProjectDetailsCard";
+import { ProjectReviewWorkflow } from "./ProjectReviewWorkflow";
 import { projectDisplayName } from "./projectCreate";
 import { cliCommand, type PolicyDraft } from "./policyView";
 import {
@@ -70,6 +79,8 @@ export default function ProjectSettings({
   sessionBlock,
   archived,
   hosted,
+  tab,
+  onSelectTab,
   onToast,
   openIssuesCount,
   onLifecycleChange,
@@ -84,11 +95,21 @@ export default function ProjectSettings({
   archived?: boolean;
   /** The board's own claim from `/api/meta`; null when it has not answered. */
   hosted: boolean | null;
+  tab?: ProjectSettingsTab;
+  onSelectTab?: (tab: ProjectSettingsTab) => void;
   onToast: (text: string) => void;
   openIssuesCount?: number;
   onLifecycleChange?: (lifecycle: ProjectLifecycle) => void;
 }) {
   const { t, formatNumber } = useLocale();
+  const [activeTab, setActiveTab] = useState<ProjectSettingsTab>(tab ?? "general");
+  useEffect(() => {
+    if (tab !== undefined) setActiveTab(tab);
+  }, [tab]);
+  const selectTab = (next: ProjectSettingsTab) => {
+    setActiveTab(next);
+    onSelectTab?.(next);
+  };
   const [resolvedProject, setResolvedProject] = useState<Project | null>(projectInfo ?? null);
   useEffect(() => {
     setResolvedProject(projectInfo ?? null);
@@ -467,6 +488,26 @@ export default function ProjectSettings({
       : (block ??
         (isArchived ? t("This project is archived. Restore it before editing its details.") : null));
   const displayName = projectDisplayName(resolvedProject ?? projectInfo ?? { key: project });
+  const effectiveTab: ProjectSettingsTab =
+    hosted !== true && activeTab === "review" ? "general" : activeTab;
+  const line = (icon: typeof SlidersHorizontalIcon) => (
+    <HugeiconsIcon icon={icon} size={16} strokeWidth={1.7} aria-hidden="true" />
+  );
+  const navItems: Array<{
+    id: ProjectSettingsTab;
+    label: string;
+    icon: typeof SlidersHorizontalIcon;
+  }> = [
+    { id: "general", label: t("General"), icon: SlidersHorizontalIcon },
+    ...(hosted === true
+      ? [{ id: "review" as const, label: t("Review & Delivery"), icon: CheckListIcon }]
+      : []),
+    {
+      id: "team",
+      label: hosted === true ? t("Team & Access") : t("Project access"),
+      icon: UserMultiple02Icon,
+    },
+  ];
 
   return (
     <main className="project-overview px-4 lg:px-8 py-6 min-w-0">
@@ -474,27 +515,74 @@ export default function ProjectSettings({
         <div>
           <div className="slabel">{t("Project settings")}</div>
           <h1>{displayName}</h1>
-          <p>{t("Who can see this project, and who can open it.")}</p>
+          <p>{t("Manage details, review workflow, and team access for this project.")}</p>
         </div>
       </header>
-      {hosted === true && (
-        <ProjectDetailsCard
-          projectKey={project}
-          projectInfo={projectInfo}
-          readOnlyReason={detailsReadOnlyReason}
-          onProjectResolved={setResolvedProject}
-          onToast={onToast}
-        />
-      )}
-      <ResourceGate
-        state={state}
-        loading={t("Reading the project policy…")}
-        failed={t("The project policy could not be loaded")}
-        onRetry={() => void resource.refresh()}
-      />
-      <StaleChip state={state} />
+      <div className="settings-layout ps-settings-layout">
+        <nav className="settings-subnav" aria-label={t("Project settings sections")}>
+          <p className="settings-subnav-title">{t("Settings")}</p>
+          <div className="settings-subnav-group">
+            <p className="settings-subnav-label">{t("Project")}</p>
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="navlink"
+                aria-current={effectiveTab === item.id ? "page" : undefined}
+                onClick={() => selectTab(item.id)}
+              >
+                <span className="settings-subnav-icon" aria-hidden="true">
+                  {line(item.icon)}
+                </span>
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </nav>
+        <div className="settings-content">
+          {effectiveTab === "general" && hosted === true && (
+            <ProjectDetailsCard
+              projectKey={project}
+              projectInfo={projectInfo}
+              readOnlyReason={detailsReadOnlyReason}
+              onProjectResolved={setResolvedProject}
+              onToast={onToast}
+            />
+          )}
+          {effectiveTab === "general" &&
+            hosted !== true &&
+            lifecycle.kind !== "ready" &&
+            lifecycle.kind !== "error" && (
+              <section className="project-summary-card max-w-2xl" aria-label={t("General")}>
+                <div className="slabel">{t("Project details")}</div>
+                <p className="mt-2 text-secondary text-ink-300 m-0">
+                  {displayName} ({resolvedProject?.prefix ?? projectInfo?.prefix ?? project})
+                </p>
+                <p className="mt-1 text-label text-ink-500 m-0">
+                  {t("Manage workspace visibility and member grants under Project access.")}
+                </p>
+              </section>
+            )}
+          {effectiveTab === "review" && hosted === true && (
+            <ProjectReviewWorkflow
+              project={project}
+              preset={resolvedProject?.preset ?? projectInfo?.preset}
+              archived={isArchived}
+              sessionBlock={effectiveSessionBlock}
+              onToast={onToast}
+            />
+          )}
+          {effectiveTab === "team" && (
+            <>
+              <ResourceGate
+                state={state}
+                loading={t("Reading the project policy…")}
+                failed={t("The project policy could not be loaded")}
+                onRetry={() => void resource.refresh()}
+              />
+              <StaleChip state={state} />
 
-      {!hasAnswer ? null : unreadable ? (
+              {!hasAnswer ? null : unreadable ? (
         <section className="project-summary-card max-w-2xl" role="alert">
           <div className="slabel">{sharesHeading}</div>
           <p className="mt-2 text-secondary text-fail">
@@ -877,8 +965,12 @@ export default function ProjectSettings({
               )}
             </>
           )}
+        </>
+      )}
+            </>
+          )}
 
-          {lifecycle.kind === "error" && (
+          {effectiveTab === "general" && lifecycle.kind === "error" && (
             <section className="project-summary-card mt-4 max-w-2xl" aria-label={t("Project lifecycle")}>
               <div className="slabel">{t("Project lifecycle")}</div>
               <p className="mt-2 text-label text-fail" role="alert">{lifecycle.message}</p>
@@ -892,7 +984,7 @@ export default function ProjectSettings({
             </section>
           )}
 
-          {lifecycle.kind === "ready" && (
+          {effectiveTab === "general" && lifecycle.kind === "ready" && (
             <section className="project-summary-card mt-4 max-w-2xl" aria-label={t("Project lifecycle")}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="slabel">{t("Project lifecycle")}</div>
@@ -1074,8 +1166,8 @@ export default function ProjectSettings({
               )}
             </section>
           )}
-        </>
-      )}
+        </div>
+      </div>
     </main>
   );
 }

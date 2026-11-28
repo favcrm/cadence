@@ -1712,6 +1712,15 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             sessionBlock={block}
             archived={viewedProjectArchived}
             hosted={meta ? meta.hosted === true || meta.session?.origin === "public" : null}
+            tab={route.settingsTab ?? "general"}
+            onSelectTab={(nextTab) =>
+              goRoute({
+                screen: "projects",
+                slug: route.slug,
+                section: "settings",
+                ...(nextTab !== "general" ? { settingsTab: nextTab } : {}),
+              })
+            }
             openIssuesCount={
               issues.filter(
                 (card) =>

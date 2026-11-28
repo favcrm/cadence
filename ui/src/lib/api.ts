@@ -91,6 +91,8 @@ import type {
   UpdateProjectResponse,
   ProjectContext,
   ProjectLifecycle,
+  ProjectReviewWorkflowResponse,
+  SaveProjectReviewWorkflowInput,
   ArchivedProjectsPayload,
   ContextRole,
   ThreadRef,
@@ -905,6 +907,15 @@ export const api = {
     },
   ) =>
     put<unknown>(`/api/projects/${encodeURIComponent(project)}/policy`, req),
+  projectReviewWorkflow: (project: string) =>
+    get<ProjectReviewWorkflowResponse>(
+      `/api/projects/${encodeURIComponent(project)}/review-workflow`,
+    ),
+  saveProjectReviewWorkflow: (project: string, req: SaveProjectReviewWorkflowInput) =>
+    put<ProjectReviewWorkflowResponse>(
+      `/api/projects/${encodeURIComponent(project)}/review-workflow`,
+      req,
+    ),
   projectContext: (project: string, role: ContextRole = "pm", expectedRevision?: string) => {
     const query = new URLSearchParams({ role });
     if (expectedRevision) query.set("expected_revision", expectedRevision);
