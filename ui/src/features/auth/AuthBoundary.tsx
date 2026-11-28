@@ -1,4 +1,4 @@
-import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../../lib/api";
 import { useLocale } from "../../lib/locale";
 import { allowPrivateReads, pausePrivateReads, privateSessionGeneration, resetPrivateSession } from "../../lib/privateSession";
@@ -9,6 +9,7 @@ import { Logo } from "../../ui/Logo";
 import Button from "../../ui/Button";
 import ThemeToggle from "../../ui/ThemeToggle";
 import LocalLanguage from "../../ui/LocalLanguage";
+import AgentAvatar, { type AvatarLook } from "../agents/AgentAvatar";
 import DeviceSignIn from "./DeviceSignIn";
 import Login from "./Login";
 import { SIGN_IN_COMMAND, sessionAdmissible } from "./gate";
@@ -61,6 +62,8 @@ export default function AuthBoundary({ children }: {
   const [state, setState] = useState<BoundaryState>({ status: "checking", meta: null, accepted: null, generation: privateSessionGeneration(), hosted: hostedOrigin(typeof window === "undefined" ? null : window.location.hostname) });
   const stateRef = useRef(state);
   const [loginExchanged, setLoginExchanged] = useState(false);
+  const [checkingVisible, setCheckingVisible] = useState(false);
+  const [hopBean, setHopBean] = useState<AvatarLook | null>(null);
   const identity = useRef<string | null>(rememberedIdentity());
   const credential = useRef(sessionKey());
   const sequence = useRef(0);
@@ -339,9 +342,20 @@ export default function AuthBoundary({ children }: {
     return () => window.removeEventListener("hashchange", freshLink);
   }, []);
 
+  useEffect(() => {
+    if (state.status !== "checking") {
+      setCheckingVisible(true);
+      return;
+    }
+    setCheckingVisible(false);
+    const timer = window.setTimeout(() => { setCheckingVisible(true); }, 200);
+    return () => window.clearTimeout(timer);
+  }, [state.status]);
+
   const hosted = state.hosted;
   const hostedLogin = `/__platform/login?to=${encodeURIComponent(new URL(loginRoute ? returnDestination() : safeReturnPath(href) ?? "/", location.origin).href)}`;
   const checking = state.status === "checking" || state.status === "signingout";
+  const graceHidden = state.status === "checking" && !checkingVisible;
   const switchLogin = `${hostedLogin}&mode=switch`;
   const copy: Record<Exclude<Status, "ready">, { eyebrow: string; heading: string; text: string; icon: "lock" | "alert" | "shield" | "clock" }> = {
     checking: { eyebrow: !state.meta || hosted ? "Secure workspace" : "Local Cadence UI", heading: "Checking your session", text: !state.meta || hosted ? "Just a moment while we verify your access. Your workspace stays private until the check is complete." : "Verifying this browser’s session with the local Cadence daemon. Nothing from your workspace is shown before access is confirmed.", icon: "lock" },
@@ -355,6 +369,18 @@ export default function AuthBoundary({ children }: {
   };
   const gate = copy[state.status === "ready" ? "checking" : state.status];
   const showGate = state.status !== "ready" || loginRoute;
+  const specialistSlug: AvatarLook =
+    state.status === "refused" ? "guard"
+      : state.status === "unavailable" || state.status === "logoutunknown" ? "support"
+        : "operations";
+  const specialistTone =
+    state.status === "refused" ? " tone-fail"
+      : state.status === "unavailable" || state.status === "logoutunknown" ? " tone-warn"
+        : "";
+  const specialistBadgeTone =
+    state.status === "refused" ? " is-fail"
+      : state.status === "unavailable" || state.status === "logoutunknown" ? " is-warn"
+        : "";
   return (
     <div data-auth-state={state.status}>
       {showGate && <div className="auth-public">
@@ -363,12 +389,32 @@ export default function AuthBoundary({ children }: {
           <div className="auth-header-tools"><span className="auth-private-label"><GateIcon kind="lock" />{t(hosted ? "Hosted workspace" : state.meta ? "Local board" : "Private board")}</span><LocalLanguage /><ThemeToggle /></div>
         </header>
         <main className="auth-stage">
-          {loginRoute && !loginExchanged ? <Login onSignedIn={onSignedIn} /> : <section className="auth-card" aria-labelledby="auth-title" aria-busy={checking}>
-            <div className={`auth-state-icon${state.status === "unavailable" ? " auth-warn" : ""}`} aria-hidden="true">{checking ? <span className="auth-loader" /> : <GateIcon kind={gate.icon} />}</div>
+          {loginRoute && !loginExchanged ? <Login onSignedIn={onSignedIn} /> : <section className={`auth-card${graceHidden ? " auth-card-grace" : ""}`} aria-labelledby="auth-title" aria-busy={checking}>
+            {hosted ? (
+              checking ? <HostedCrewStage t={t} hopBean={hopBean} onHop={(slug) => setHopBean(slug)} onHopEnd={() => setHopBean(null)} /> : (
+                <div className="auth-bean-stage" aria-hidden="true">
+                  <div className={`auth-solo-bean-tile${specialistTone}`}>
+                    <AgentAvatar slug={specialistSlug} size={60} />
+                    <span className={`auth-solo-bean-badge${specialistBadgeTone}`}><GateIcon kind={gate.icon} /></span>
+                  </div>
+                </div>
+              )
+            ) : (
+              <div className={`auth-state-icon${state.status === "unavailable" ? " auth-warn" : ""}`} aria-hidden="true">{checking ? <span className="auth-loader" /> : <GateIcon kind={gate.icon} />}</div>
+            )}
             <p className="auth-eyebrow">{t(gate.eyebrow)}</p>
             <h1 id="auth-title" ref={title} tabIndex={-1}>{t(gate.heading)}</h1>
             <p className="auth-intro">{t(gate.text)}</p>
-            {checking ? <p role="status" className="auth-session-line">{t(hosted ? "Verifying session & workspace access" : "Confirming this browser’s local session")}</p> : <div className="auth-actions">
+            {checking ? (
+              hosted ? (
+                <p role="status" className="auth-session-line auth-session-pill">
+                  <span className="auth-pulse-dot" aria-hidden="true" />
+                  <span>{t("Verifying session & workspace access")}</span>
+                </p>
+              ) : (
+                <p role="status" className="auth-session-line">{t("Confirming this browser’s local session")}</p>
+              )
+            ) : <div className="auth-actions">
               {state.status === "logoutunknown" ? <>
                 <Button variant="primary" full onClick={() => { void closeSession(true).catch(() => undefined); }}>{t("Retry sign-out")}</Button>
                 <button className="auth-back-link" onClick={() => { retryFocus.current = true; void recheck(true); }}>{t("Verify session and return")}</button>
@@ -396,6 +442,85 @@ export default function AuthBoundary({ children }: {
         <footer className="auth-public-footer"><GateIcon kind="lock" />{t(hosted ? "Protected by AgenticOS" : "Browser-bound Cadence session")}</footer>
       </div>}
       {state.accepted !== null && !loginRoute && <Activity key={state.generation} mode={showGate ? "hidden" : "visible"}>{children(state.accepted, recheck)}</Activity>}
+    </div>
+  );
+}
+
+const HOSTED_CREW: ReadonlyArray<{ look: AvatarLook; cls: string; size: number; label: string }> = [
+  { look: "support", cls: "is-outer", size: 58, label: "@support · Inbox" },
+  { look: "designer", cls: "is-flank", size: 68, label: "@designer · Creative" },
+  { look: "operations", cls: "is-center", size: 84, label: "@ops · Coordinator" },
+  { look: "bookkeeper", cls: "is-flank", size: 68, label: "@bookkeeper · Ledger" },
+  { look: "guard", cls: "is-outer", size: 58, label: "@guard · Security" },
+];
+
+function HostedCrewStage({
+  t,
+  hopBean,
+  onHop,
+  onHopEnd,
+}: {
+  t: (text: string) => string;
+  hopBean: AvatarLook | null;
+  onHop: (slug: AvatarLook) => void;
+  onHopEnd: () => void;
+}) {
+  const glowId = useId().replace(/[^a-zA-Z0-9]/g, "");
+  return (
+    <div className="auth-bean-stage">
+      <div className="auth-bean-crew-wrap">
+        <div className="auth-bean-stage-bg" aria-hidden="true">
+          <svg className="auth-bean-scene-svg" viewBox="0 0 400 148" preserveAspectRatio="none">
+            <defs>
+              <radialGradient id={`auth-glow-${glowId}`} cx="38%" cy="62%" r="54%">
+                <stop offset="0%" className="auth-spot-stop-center" />
+                <stop offset="52%" className="auth-spot-stop-mid" />
+                <stop offset="100%" stopColor="transparent" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <rect width="400" height="148" fill={`url(#auth-glow-${glowId})`} />
+            <path className="auth-scene-arc" d="M 42 104 Q 108 32 172 62" strokeWidth="1.6" strokeDasharray="5 6" strokeLinecap="round" fill="none" />
+            <path className="auth-scene-arc" d="M 192 56 Q 272 22 332 46" strokeWidth="1.6" strokeDasharray="5 6" strokeLinecap="round" fill="none" />
+            <path className="auth-scene-hill-1" d="M -10 112 Q 86 92 184 110 Q 282 126 410 100 L 410 156 L -10 156 Z" />
+            <path className="auth-scene-ridge" d="M -10 112 Q 86 92 184 110 Q 282 126 410 100" strokeWidth="1.2" fill="none" />
+            <path className="auth-scene-hill-2" d="M -10 126 Q 94 112 204 128 Q 312 142 410 118 L 410 156 L -10 156 Z" />
+            <path className="auth-scene-ridge" d="M -10 126 Q 94 112 204 128 Q 312 142 410 118" strokeWidth="1.2" fill="none" />
+            <circle className="auth-scene-spark s1" cx="76" cy="36" r="2" />
+            <circle className="auth-scene-spark s2" cx="242" cy="28" r="1.8" />
+            <circle className="auth-scene-spark s3" cx="294" cy="64" r="1.6" />
+          </svg>
+        </div>
+        <div className="auth-bean-crew-row">
+          {HOSTED_CREW.map((member) => {
+            const label = t(member.label);
+            return (
+              <button
+                key={member.look}
+                type="button"
+                className={`auth-crew-slot ${member.cls}`}
+                data-bean={member.look}
+                aria-label={label}
+                onClick={() => onHop(member.look)}
+              >
+                <span className="auth-bean-role-tip" aria-hidden="true">{label}</span>
+                <span
+                  className={`auth-crew-slot-inner${hopBean === member.look ? " is-hop" : ""}`}
+                  onAnimationEnd={(event) => {
+                    if (event.animationName === "auth-bean-click-hop") onHopEnd();
+                  }}
+                >
+                  <AgentAvatar slug={member.look} bare size={member.size} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="auth-stage-checklist" aria-hidden="true">
+          <div className="auth-chk-row r1"><span className="auth-chk-box"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 L5 8.8 L9.6 3.4" /></svg></span><span className="auth-chk-bar" /></div>
+          <div className="auth-chk-row r2"><span className="auth-chk-box"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 L5 8.8 L9.6 3.4" /></svg></span><span className="auth-chk-bar" /></div>
+          <div className="auth-chk-row r3"><span className="auth-chk-box"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 L5 8.8 L9.6 3.4" /></svg></span><span className="auth-chk-bar" /></div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -651,6 +651,11 @@ Object.assign(zhTW, {
   "Download file": "下載檔案",
   "The one-use link is exchanged for this browser’s session. Your workspace opens only after access is verified.": "此一次性連結會交換為此瀏覽器的工作階段。只有驗證存取權限後，才會開啟工作區。",
   "Run a fresh sign-in command on the computer running Cadence. Each link works once and belongs to this browser.": "請在執行 Cadence 的電腦上重新執行登入指令。每個連結僅能使用一次，且僅供此瀏覽器使用。",
+  "@support · Inbox": "@support · 客服",
+  "@designer · Creative": "@designer · 設計",
+  "@ops · Coordinator": "@ops · 協調員",
+  "@bookkeeper · Ledger": "@bookkeeper · 會計",
+  "@guard · Security": "@guard · 保安",
 });
 
 function validLocale(value: unknown): value is Locale {
