@@ -37,6 +37,7 @@ import Plan from "./features/projects/Plan";
 import Timeline from "./features/projects/Timeline";
 import MasterPermissions from "./features/settings/MasterPermissions";
 import CanvasDrawer from "./features/canvas/CanvasDrawer";
+import { openIssueView } from "./features/canvas/canvasStore";
 import { onBrowserAlert } from "./features/canvas/browserStore";
 import Memory from "./features/settings/Memory";
 import Members from "./features/settings/Members";
@@ -964,6 +965,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   }, []);
   const openIssue = useCallback((id: string) => openWorkItem(id, "issue"), [openWorkItem]);
   const openHomeWork = useCallback((id: string) => openWorkItem(id, "home"), [openWorkItem]);
+  const openHomeChatIssue = useCallback((id: string) => { openIssueView({ issue: id }); }, []);
   const openThreadsWork = useCallback((id: string) => openWorkItem(id, "threads"), [openWorkItem]);
   const closeIssue = useCallback(() => update((c) => ({ ...c, openId: null })), []);
   const rememberPersonal = useCallback((id: string) => {
@@ -1544,7 +1546,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             templateReviewCanApprove={templateReviewCanApprove}
             overview={overviewState}
             documentFollowUps={documentFollowUps}
-            onOpenIssue={openHomeWork}
+            onOpenIssue={openHomeChatIssue}
             onOpenDecision={openDecision}
             decisions={decisionsOn}
             permissionsHref={hrefFor({ screen: "settings", section: "permissions" })}

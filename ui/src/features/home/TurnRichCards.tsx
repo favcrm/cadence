@@ -5,7 +5,7 @@ import Link from "../../ui/Link";
 import SafeLink from "../../ui/SafeLink";
 import { StagedSourceContext, type StagedSource } from "../../ui/StagedChip";
 import { TurnCard, type CardDensity, type CardTone } from "../../ui/TurnCard";
-import { openArtifact } from "../canvas/canvasStore";
+import { openArtifact, openProjectView } from "../canvas/canvasStore";
 import { artifactRef } from "../canvas/feed";
 import { useImageConversation } from "../canvas/imageConversation";
 import { stagedChipView } from "../decisions/stagedRef";
@@ -43,6 +43,7 @@ const APP_RECORD_ID = /^[a-z0-9_-]{1,64}$/;
 
 const KIND_LABEL: Record<TurnSource["kind"], string> = {
   wiki: "Wiki",
+  project: "Project",
   issue: "Issue",
   attachment: "Attachment",
   artifact: "Artifact",
@@ -91,6 +92,8 @@ function SourceChip({
       );
     case "web":
       return <SafeLink {...attrs} href={source.target}>{body}</SafeLink>;
+    case "project":
+      return <button type="button" {...attrs} onClick={() => openProjectView({ project: source.target, title: source.label })}>{body}</button>;
     case "issue":
       return onOpenIssue ? (
         <button type="button" {...attrs} onClick={() => onOpenIssue(source.target)}>{body}</button>

@@ -7,7 +7,7 @@
 import type { StagedOutcome, StagedWrite } from "../decisions/stagedWrite";
 import { toolApprovalDecisionId, toolSteps, type ThreadEntry } from "./thread";
 
-export type TurnSourceKind = "wiki" | "issue" | "attachment" | "artifact" | "web" | "app";
+export type TurnSourceKind = "wiki" | "project" | "issue" | "attachment" | "artifact" | "web" | "app";
 
 export interface TurnSource {
   kind: TurnSourceKind;
@@ -86,7 +86,17 @@ function sourceOf(name: string, args: Record<string, unknown>, summary?: string)
       return path ? { kind: "wiki", key: `wiki:${path}`, label: path, target: path } : null;
     }
     case "board_read_issue": {
-      const id = str(args.id) ?? str(args.issue);
+      const id = str(args.issueId) ?? str(args.id) ?? str(args.issue);
+      return id ? { kind: "issue", key: `issue:${id}`, label: id, target: id } : null;
+    }
+    case "board_list_issues": {
+      const project = str(args.project);
+      return project ? { kind: "project", key: `project:${project}`, label: project, target: project } : null;
+    }
+    case "board_canvas_open": {
+      const project = str(args.project);
+      if (project) return { kind: "project", key: `project:${project}`, label: project, target: project };
+      const id = str(args.issue_id);
       return id ? { kind: "issue", key: `issue:${id}`, label: id, target: id } : null;
     }
     case "chat_attachment_read": {

@@ -18,7 +18,7 @@ import { unwrapHarnessText } from "./turnText";
  */
 
 export type ThreadRole = "operator" | "agent" | "system";
-export type ThreadKind = "message" | "assistant_text" | "tool_call" | "tool_result" | "turn_result" | "artifact" | "image_job" | "video_job" | "hire_proposal" | "ticket_proposal" | "surface" | "connect_ref" | "record_ref" | "view_ref" | "share_request" | "access_request" | "context_receipt";
+export type ThreadKind = "message" | "assistant_text" | "tool_call" | "tool_result" | "turn_result" | "artifact" | "image_job" | "video_job" | "hire_proposal" | "ticket_proposal" | "surface" | "connect_ref" | "record_ref" | "view_ref" | "project_ref" | "issue_ref" | "share_request" | "access_request" | "context_receipt";
 
 /** One stored entry (`thread_read` / the stream's `entry` frame). */
 export interface ThreadEntry {
@@ -372,6 +372,8 @@ export type ThreadItem =
   | { type: "connect"; key: string; entry: ThreadEntry }
   | { type: "record"; key: string; entry: ThreadEntry }
   | { type: "view"; key: string; entry: ThreadEntry }
+  | { type: "project"; key: string; entry: ThreadEntry }
+  | { type: "issue"; key: string; entry: ThreadEntry }
   | { type: "share"; key: string; entry: ThreadEntry }
   | { type: "access"; key: string; entry: ThreadEntry }
   | { type: "context_receipt"; key: string; entry: ThreadEntry }
@@ -414,7 +416,7 @@ export function formStatus(seq: number, entries: ThreadEntry[], pending: Pending
 const TOOL_KINDS = new Set(["tool_call", "tool_result"]);
 
 /** The item type of an entry kind that is a card in a turn; null otherwise. */
-const cardType = (kind: string): "artifact" | "image" | "video" | "connect" | "record" | "view" | "share" | "access" | "context_receipt" | null =>
+const cardType = (kind: string): "artifact" | "image" | "video" | "connect" | "record" | "view" | "project" | "issue" | "share" | "access" | "context_receipt" | null =>
   kind === "artifact"
     ? "artifact"
     : kind === "image_job"
@@ -427,7 +429,11 @@ const cardType = (kind: string): "artifact" | "image" | "video" | "connect" | "r
             ? "record"
             : kind === "view_ref"
               ? "view"
-              : kind === "share_request"
+              : kind === "project_ref"
+                ? "project"
+                : kind === "issue_ref"
+                  ? "issue"
+                  : kind === "share_request"
                 ? "share"
                 : kind === "access_request"
                   ? "access"
@@ -504,6 +510,12 @@ export function threadItems(state: ThreadState | null, homeToolApprovals = false
     } else if (entry.kind === "view_ref") {
       // CAD-2475: the host's canvas view card — a reference to an app screen, never its content.
       items.push({ type: "view", key, entry });
+    } else if (entry.kind === "project_ref") {
+      // CAD-2913: the host's project reference card — opens Project Canvas.
+      items.push({ type: "project", key, entry });
+    } else if (entry.kind === "issue_ref") {
+      // CAD-2913: the host's issue reference card — opens Issue Canvas.
+      items.push({ type: "issue", key, entry });
     } else if (entry.kind === "share_request") {
       // AOS-711 (CAD-2705): the member's request for an owner-only report — the host's card.
       items.push({ type: "share", key, entry });

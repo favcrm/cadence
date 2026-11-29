@@ -38,13 +38,24 @@ import { appViewId, appViewRef, appViewTitle, applyRoutePatch, sameRoute, type A
 import type { RoutePatch } from "../workspace-apps/screen/screenRoute";
 import type { RecordViewRef } from "./recordView";
 import {
+  issueViewId,
+  normalizeIssueView,
+  normalizeProjectView,
+  projectViewId,
+  TRAY_SNAPS,
+  type IssueViewRef,
+  type ProjectViewRef,
+  type TraySnap,
+} from "./boardView";
+import type { IssueRefTab, ProjectRefFilter, ProjectRefSection } from "../home/chatCards";
+import {
   addPane, chooseMode, clampShare, clearSavedLayouts, dropPane, livePanes, readLayout, removePane, replacePane, writeLayout,
   MAX_PANES, type DropZone, type LayoutMode, type PaneLayout, type Placement,
 } from "./canvasLayout";
 
 export type ArtifactKind = "md" | "pdf" | "html" | "image" | "csv" | "docx" | "xlsx" | "pptx";
 /** A tab's kind includes views that are not versioned artifacts. */
-export type TabKind = ArtifactKind | "app" | "record" | "workbook";
+export type TabKind = ArtifactKind | "app" | "record" | "workbook" | "project" | "issue";
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["md", "pdf", "html", "image", "csv", "docx", "xlsx", "pptx"];
 
 /** What a thread card carries — never the content. */
@@ -75,6 +86,10 @@ export interface CanvasTab {
   app?: AppViewRef;
   /** Set exactly for a record view. */
   record?: RecordViewRef;
+  /** Set exactly for a project view. */
+  project?: ProjectViewRef;
+  /** Set exactly for an issue view. */
+  issue?: IssueViewRef;
   /** A retained chat attachment, not an artifact ID or URL. */
   workbook?: { id: string; conversation: string };
   title: string;
@@ -95,7 +110,11 @@ export interface CanvasTab {
 
 export type ArtifactTab = CanvasTab & { kind: ArtifactKind };
 export const isArtifactTab = (tab: CanvasTab): tab is ArtifactTab =>
-  tab.kind !== "app" && tab.kind !== "record" && tab.kind !== "workbook";
+  tab.kind !== "app" &&
+  tab.kind !== "record" &&
+  tab.kind !== "workbook" &&
+  tab.kind !== "project" &&
+  tab.kind !== "issue";
 
 /** The turn running in the thread, and what it is changing in the canvas. */
 export interface Working {
@@ -170,6 +189,24 @@ export interface FeedRecord {
   turn: string | null;
 }
 
+/** A `project_ref` card in the conversation (CAD-2913). */
+export interface FeedProject {
+  key: string;
+  ref: ProjectViewRef;
+  live: boolean;
+  operatorTurn: boolean;
+  turn: string | null;
+}
+
+/** An `issue_ref` card in the conversation (CAD-2913). */
+export interface FeedIssue {
+  key: string;
+  ref: IssueViewRef;
+  live: boolean;
+  operatorTurn: boolean;
+  turn: string | null;
+}
+
 export interface FeedInput {
   conversation: string | null;
   surface: Surface;
@@ -179,6 +216,10 @@ export interface FeedInput {
   views?: FeedView[];
   /** `detail` record cards (CAD-2543); absent: none. */
   records?: FeedRecord[];
+  /** `project_ref` cards (CAD-2913); absent: none. */
+  projects?: FeedProject[];
+  /** `issue_ref` cards (CAD-2913); absent: none. */
+  issues?: FeedIssue[];
   /** Moves the live app page to a route (CAD-2512). */
   showHere?: (route: AppViewRef["route"]) => void;
   working: Working | null;
@@ -393,6 +434,28 @@ export function feedCanvas(input: FeedInput): void {
     if (!tabs.some((t) => t.id === record.ref.id)) tabs = [...tabs, recordTab(record.ref)];
     show(record.ref.id);
   }
+  for (const project of input.projects ?? []) {
+    if (seen.has(project.key) || held(project)) continue;
+    seen.add(project.key);
+    if (input.autoOpen === false || !project.live || !project.operatorTurn || !project.turn || autoOpened.has(project.turn) || closedTurns.has(project.turn)) continue;
+    autoOpened.add(project.turn);
+    const id = projectViewId(project.ref.project);
+    tabs = tabs.some((t) => t.id === id)
+      ? tabs.map((t) => (t.id === id && t.project ? { ...t, title: project.ref.title, project: project.ref } : t))
+      : [...tabs, projectTab(id, project.ref)];
+    show(id);
+  }
+  for (const issue of input.issues ?? []) {
+    if (seen.has(issue.key) || held(issue)) continue;
+    seen.add(issue.key);
+    if (input.autoOpen === false || !issue.live || !issue.operatorTurn || !issue.turn || autoOpened.has(issue.turn) || closedTurns.has(issue.turn)) continue;
+    autoOpened.add(issue.turn);
+    const id = issueViewId(issue.ref.issue);
+    tabs = tabs.some((t) => t.id === id)
+      ? tabs.map((t) => (t.id === id && t.issue ? { ...t, title: issue.ref.title, issue: issue.ref } : t))
+      : [...tabs, issueTab(id, issue.ref)];
+    show(id);
+  }
   if (tabs.length === 0) {
     open = false;
     active = null;
@@ -434,6 +497,176 @@ function appTab(id: string, ref: AppViewRef): CanvasTab {
 
 function recordTab(ref: RecordViewRef): CanvasTab {
   return { id: ref.id, kind: "record", title: ref.title, record: ref, latest: 1, selected: 1, follow: false, versions: {}, turn: null };
+}
+
+function projectTab(id: string, ref: ProjectViewRef): CanvasTab {
+  return { id, kind: "project", title: ref.title, project: ref, latest: 1, selected: 1, follow: false, versions: {}, turn: null };
+}
+
+function issueTab(id: string, ref: IssueViewRef): CanvasTab {
+  return { id, kind: "issue", title: ref.title, issue: ref, latest: 1, selected: 1, follow: false, versions: {}, turn: null };
+}
+
+/** Open (or focus) a project inside the Canvas drawer. */
+export function openProjectView(input: {
+  project: string;
+  title?: string;
+  section?: ProjectRefSection;
+  filter?: ProjectRefFilter;
+  issueId?: string | null;
+}): boolean {
+  const ref = normalizeProjectView(input);
+  if (!ref) return false;
+  const id = projectViewId(ref.project);
+  const hasExplicitView =
+    input.section !== undefined || input.filter !== undefined || input.issueId !== undefined;
+  const tabs = state.tabs.some((t) => t.id === id)
+    ? state.tabs.map((t) => {
+        if (t.id !== id || !t.project) return t;
+        const next: ProjectViewRef = hasExplicitView
+          ? {
+              project: ref.project,
+              title: input.title?.trim() ? ref.title : t.project.title,
+              section: input.section ?? t.project.section,
+              filter: input.filter ?? t.project.filter,
+              issueId: input.issueId !== undefined ? ref.issueId : t.project.issueId,
+            }
+          : {
+              ...t.project,
+              title: input.title?.trim() ? ref.title : t.project.title,
+            };
+        return { ...t, title: next.title, project: next };
+      })
+    : [...state.tabs, projectTab(id, ref)];
+  set({ ...state, tabs, ...present(tabs, state.active, state.lastOpened, state.layout, id), lastOpened: id, open: true });
+  artifactFocused("user");
+  return true;
+}
+
+/** Open (or focus) an issue inside the Canvas drawer. */
+export function openIssueView(input: {
+  issue: string;
+  project?: string | null;
+  title?: string;
+  tab?: IssueRefTab;
+  trayArtifactId?: string | null;
+}): boolean {
+  const ref = normalizeIssueView(input);
+  if (!ref) return false;
+  const id = issueViewId(ref.issue);
+  const tabs = state.tabs.some((t) => t.id === id)
+    ? state.tabs.map((t) => {
+        if (t.id !== id || !t.issue) return t;
+        const next: IssueViewRef = {
+          ...t.issue,
+          project: input.project !== undefined ? ref.project : t.issue.project,
+          title: input.title?.trim() ? ref.title : t.issue.title,
+          tab: input.tab !== undefined ? ref.tab : t.issue.tab,
+          trayArtifactId:
+            input.trayArtifactId !== undefined ? ref.trayArtifactId : t.issue.trayArtifactId,
+        };
+        return { ...t, title: next.title, issue: next };
+      })
+    : [...state.tabs, issueTab(id, ref)];
+  set({ ...state, tabs, ...present(tabs, state.active, state.lastOpened, state.layout, id), lastOpened: id, open: true });
+  artifactFocused("user");
+  return true;
+}
+
+export function setProjectViewSection(tabId: string, section: ProjectRefSection): void {
+  set({
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.id === tabId && t.project ? { ...t, project: { ...t.project, section } } : t,
+    ),
+  });
+}
+
+export function setProjectViewFilter(tabId: string, filter: ProjectRefFilter): void {
+  set({
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.id === tabId && t.project ? { ...t, project: { ...t.project, filter } } : t,
+    ),
+  });
+}
+
+export function openProjectDrillInIssue(tabId: string, issueId: string): void {
+  const normalized = normalizeIssueView({ issue: issueId });
+  if (!normalized) return;
+  set({
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.id === tabId && t.project
+        ? { ...t, project: { ...t.project, issueId: normalized.issue } }
+        : t,
+    ),
+  });
+}
+
+export function closeProjectDrillInIssue(tabId: string): void {
+  set({
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.id === tabId && t.project && t.project.issueId !== null
+        ? { ...t, project: { ...t.project, issueId: null } }
+        : t,
+    ),
+  });
+}
+
+export function setIssueViewTab(tabId: string, tab: IssueRefTab): void {
+  set({
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.id === tabId && t.issue ? { ...t, issue: { ...t.issue, tab } } : t,
+    ),
+  });
+}
+
+export function setIssueTrayArtifact(
+  tabId: string,
+  artifactId: string | null,
+  snap?: TraySnap,
+): void {
+  const nextSnap = snap && (TRAY_SNAPS as readonly string[]).includes(snap) ? snap : undefined;
+  set({
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.id === tabId && t.issue
+        ? {
+            ...t,
+            issue: {
+              ...t.issue,
+              trayArtifactId: artifactId,
+              traySnap: nextSnap ?? (artifactId ? "peek" : t.issue.traySnap),
+              ...(artifactId === null ? { swapped: false } : {}),
+            },
+          }
+        : t,
+    ),
+  });
+}
+
+export function setIssueTraySnap(tabId: string, snap: TraySnap): void {
+  if (!(TRAY_SNAPS as readonly string[]).includes(snap)) return;
+  set({
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.id === tabId && t.issue ? { ...t, issue: { ...t.issue, traySnap: snap } } : t,
+    ),
+  });
+}
+
+export function swapIssueTray(tabId: string): void {
+  set({
+    ...state,
+    tabs: state.tabs.map((t) =>
+      t.id === tabId && t.issue && t.issue.trayArtifactId !== null
+        ? { ...t, issue: { ...t.issue, swapped: !t.issue.swapped } }
+        : t,
+    ),
+  });
 }
 
 /** Open (or focus) a `detail` record card's reader from the card. */
@@ -666,7 +899,9 @@ export function defaultWidth(kind: TabKind, viewport: number): number {
 function defaultRange(kind: TabKind): [number, number, number] {
   // The sheet scrolls horizontally, so its default can leave room for chat at 1024px.
   if (kind === "workbook") return [0.45, MIN_WIDTH, 960];
-  return kind === "app" || kind === "html" || kind === "csv" || kind === "pdf" ? [0.55, 560, 960] : [0.45, 480, 760];
+  return kind === "app" || kind === "html" || kind === "csv" || kind === "pdf" || kind === "project" || kind === "issue"
+    ? [0.55, 560, 960]
+    : [0.45, 480, 760];
 }
 
 /** The default width, held to its kind's floor even where 60% of the

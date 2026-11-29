@@ -677,3 +677,105 @@ export function viewCardAppView(model: ViewCardModel, scope: ViewScope = HOME_VI
   });
   return ref;
 }
+
+// ---- project_ref & issue_ref (CAD-2913; agenticos-v2 AOS-828) ----
+
+export const PROJECT_REF_KEY = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const PROJECT_REF_SECTIONS = ["overview", "issues", "milestones", "board"] as const;
+export const PROJECT_REF_FILTERS = ["all", "blocked", "review", "p1"] as const;
+export const ISSUE_REF_ID = /^[A-Z][A-Z0-9_-]{0,31}-[0-9]+$/;
+export const ISSUE_REF_TABS = ["overview", "evidence", "approvals", "activity"] as const;
+export const ARTIFACT_REF_ID = /^art-[A-Za-z0-9]+$/;
+
+export type ProjectRefSection = (typeof PROJECT_REF_SECTIONS)[number];
+export type ProjectRefFilter = (typeof PROJECT_REF_FILTERS)[number];
+export type IssueRefTab = (typeof ISSUE_REF_TABS)[number];
+
+export interface ProjectCardModel {
+  project: string;
+  title: string;
+  section?: ProjectRefSection;
+  filter?: ProjectRefFilter;
+  issueId: string | null;
+}
+
+export interface IssueCardModel {
+  issue: string;
+  project: string;
+  title: string;
+  tab?: IssueRefTab;
+  trayArtifactId: string | null;
+}
+
+/** Strict like the contract: unknown keys, bad grammar or invalid enums yield null (the text line shows). */
+export function parseProjectRef(entry: ThreadEntry): ProjectCardModel | null {
+  const p = payloadOf(entry, "project_ref");
+  if (!p) return null;
+  const optional = ["section", "filter", "issue_id"].filter((key) =>
+    Object.prototype.hasOwnProperty.call(p, key),
+  );
+  if (!exactKeys(p, ["v", "project", "title", ...optional])) return null;
+  const { project, title, section, filter, issue_id } = p;
+  if (typeof project !== "string" || !PROJECT_REF_KEY.test(project)) return null;
+  if (!plainField(title, 120)) return null;
+  if (
+    optional.includes("section") &&
+    (typeof section !== "string" || !(PROJECT_REF_SECTIONS as readonly string[]).includes(section))
+  ) {
+    return null;
+  }
+  if (
+    optional.includes("filter") &&
+    (typeof filter !== "string" || !(PROJECT_REF_FILTERS as readonly string[]).includes(filter))
+  ) {
+    return null;
+  }
+  if (
+    optional.includes("issue_id") &&
+    issue_id !== null &&
+    (typeof issue_id !== "string" || !ISSUE_REF_ID.test(issue_id))
+  ) {
+    return null;
+  }
+  return {
+    project,
+    title,
+    ...(optional.includes("section") ? { section: section as ProjectRefSection } : {}),
+    ...(optional.includes("filter") ? { filter: filter as ProjectRefFilter } : {}),
+    issueId: typeof issue_id === "string" ? issue_id : null,
+  };
+}
+
+/** Strict like the contract: unknown keys, bad grammar or invalid enums yield null (the text line shows). */
+export function parseIssueRef(entry: ThreadEntry): IssueCardModel | null {
+  const p = payloadOf(entry, "issue_ref");
+  if (!p) return null;
+  const optional = ["tab", "tray_artifact_id"].filter((key) =>
+    Object.prototype.hasOwnProperty.call(p, key),
+  );
+  if (!exactKeys(p, ["v", "issue", "project", "title", ...optional])) return null;
+  const { issue, project, title, tab, tray_artifact_id } = p;
+  if (typeof issue !== "string" || !ISSUE_REF_ID.test(issue)) return null;
+  if (typeof project !== "string" || !PROJECT_REF_KEY.test(project)) return null;
+  if (!plainField(title, 200)) return null;
+  if (
+    optional.includes("tab") &&
+    (typeof tab !== "string" || !(ISSUE_REF_TABS as readonly string[]).includes(tab))
+  ) {
+    return null;
+  }
+  if (
+    optional.includes("tray_artifact_id") &&
+    tray_artifact_id !== null &&
+    (typeof tray_artifact_id !== "string" || !ARTIFACT_REF_ID.test(tray_artifact_id))
+  ) {
+    return null;
+  }
+  return {
+    issue,
+    project,
+    title,
+    ...(optional.includes("tab") ? { tab: tab as IssueRefTab } : {}),
+    trayArtifactId: typeof tray_artifact_id === "string" ? tray_artifact_id : null,
+  };
+}

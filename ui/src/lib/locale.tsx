@@ -5298,3 +5298,46 @@ const CAD2907_ZHTW: Record<string, string> = {
 for (const [key, value] of Object.entries(CAD2907_ZHTW)) {
   if (!(key in zhTW)) zhTW[key] = value;
 }
+
+const CAD2913_ZHTW: Record<string, string> = {
+  "Focused in canvas": "已在畫布中聚焦",
+  "Triage blocked": "處理受阻項目",
+  "Inspect in project": "在專案中檢視",
+  "Open project": "開啟專案",
+  "Open issue": "開啟議題",
+  "Healthy": "健康",
+  "At risk": "有風險",
+  "Project card": "專案卡片",
+  "Issue card": "議題卡片",
+  "You do not have permission to view this project.": "你沒有檢視此專案的權限。",
+  "This project is unavailable or archived.": "此專案無法使用或已封存。",
+  "You do not have permission to view this issue.": "你沒有檢視此議題的權限。",
+  "This issue could not be found.": "找不到此議題。",
+  "Reference tray": "參考拖曳列",
+  "Min": "最小化",
+  "Peek": "預覽",
+  "Full": "全高",
+  "Swap": "切換",
+  "Close tray": "關閉參考列",
+  "Back to project": "返回專案",
+  "Previous issue": "上一個議題",
+  "Next issue": "下一個議題",
+  "Issue queue": "議題佇列",
+  "Project sections": "專案分頁",
+  "Issue sections": "議題分頁",
+  "Filter issues": "篩選議題",
+  "In Review": "審核中",
+  "No matching issues.": "沒有符合的議題。",
+  "Blocked attention": "受阻項目",
+  "Backlog / Ready": "待辦 / 就緒",
+  "Review / Done": "審核 / 完成",
+  "Reference specs": "參考規格",
+  "Preview in tray": "於參考列預覽",
+  "Reference artifact": "參考文件",
+  "Loading reference…": "載入參考中…",
+  "Loading issue…": "載入議題中…",
+  "Spec": "規格",
+};
+for (const [key, value] of Object.entries(CAD2913_ZHTW)) {
+  if (!(key in zhTW)) zhTW[key] = value;
+}

@@ -1,0 +1,150 @@
+[
+  {
+    "case": "unknown payload key",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened Q4 Mobile Launch (mob) in the canvas",
+      "payload": {
+        "v": 1,
+        "project": "mob",
+        "title": "Q4 Mobile Launch",
+        "url": "https://example.test/projects/mob"
+      }
+    }
+  },
+  {
+    "case": "wrong version",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened Q4 Mobile Launch (mob) in the canvas",
+      "payload": {
+        "v": 2,
+        "project": "mob",
+        "title": "Q4 Mobile Launch"
+      }
+    }
+  },
+  {
+    "case": "uppercase project key",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened Q4 Mobile Launch (MOB) in the canvas",
+      "payload": {
+        "v": 1,
+        "project": "MOB",
+        "title": "Q4 Mobile Launch"
+      }
+    }
+  },
+  {
+    "case": "project key with path traversal",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened Q4 Mobile Launch (mob) in the canvas",
+      "payload": {
+        "v": 1,
+        "project": "../mob",
+        "title": "Q4 Mobile Launch"
+      }
+    }
+  },
+  {
+    "case": "title with control character",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened Q4 Mobile Launch (mob) in the canvas",
+      "payload": {
+        "v": 1,
+        "project": "mob",
+        "title": "Q4\nMobile Launch"
+      }
+    }
+  },
+  {
+    "case": "title over 120 characters",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened project in the canvas",
+      "payload": {
+        "v": 1,
+        "project": "mob",
+        "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  },
+  {
+    "case": "unknown section",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened Q4 Mobile Launch (mob) in the canvas",
+      "payload": {
+        "v": 1,
+        "project": "mob",
+        "title": "Q4 Mobile Launch",
+        "section": "settings"
+      }
+    }
+  },
+  {
+    "case": "unknown filter",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened Q4 Mobile Launch (mob) in the canvas",
+      "payload": {
+        "v": 1,
+        "project": "mob",
+        "title": "Q4 Mobile Launch",
+        "filter": "done"
+      }
+    }
+  },
+  {
+    "case": "malformed issue_id",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened Q4 Mobile Launch (mob) in the canvas",
+      "payload": {
+        "v": 1,
+        "project": "mob",
+        "title": "Q4 Mobile Launch",
+        "issue_id": "mob-418"
+      }
+    }
+  },
+  {
+    "case": "wrong kind",
+    "entry": {
+      "role": "agent",
+      "kind": "view_ref",
+      "text": "Opened Q4 Mobile Launch (mob) in the canvas",
+      "payload": {
+        "v": 1,
+        "project": "mob",
+        "title": "Q4 Mobile Launch"
+      }
+    }
+  },
+  {
+    "case": "unknown entry key",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened Q4 Mobile Launch (mob) in the canvas",
+      "html": "<b>x</b>",
+      "payload": {
+        "v": 1,
+        "project": "mob",
+        "title": "Q4 Mobile Launch"
+      }
+    }
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "role": "agent",
+  "kind": "project_ref",
+  "text": "Opened Q4 Mobile Launch (mob) in the canvas",
+  "payload": {
+    "v": 1,
+    "project": "mob",
+    "title": "Q4 Mobile Launch",
+    "section": "issues",
+    "filter": "blocked",
+    "issue_id": "MOB-418"
+  }
+}
