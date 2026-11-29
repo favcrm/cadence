@@ -16,17 +16,25 @@ import { acceptanceItems, issuePath, prRef, timelineRows } from "../issues/model
 import { KIND_LABEL } from "./ArtifactCard";
 import ArtifactView, { useArtifactBytes } from "./ArtifactView";
 import { makeAskRef } from "./askRefs";
-import { isIssueBlocked, resolveIssueAccess, type IssueViewRef, type TraySnap } from "./boardView";
 import {
+  detectTrayArtifactKind,
+  isIssueBlocked,
+  normalizeIssueCanvasTab,
+  resolveIssueAccess,
+  resolveTrayArtifactLabel,
+  type IssueCanvasTab,
+  type IssueViewRef,
+  type TraySnap,
+} from "./boardView";
+import {
+  openArtifact,
   openProjectView,
   setIssueTrayArtifact,
   setIssueTraySnap,
   setIssueViewTab,
-  swapIssueTray,
 } from "./canvasStore";
 
 const IMG_EXT = /\.(png|jpe?g|gif|webp)$/i;
-const ISSUE_TABS: readonly IssueRefTab[] = ["overview", "evidence", "approvals", "activity"];
 
 export interface EmbeddedProjectContext {
   projectTitle: string;
@@ -44,16 +52,10 @@ function TrayArtifactContent({
   conversation,
   artifactId,
   title,
-  composerKey,
-  sheet,
-  onCloseCanvas,
 }: {
   conversation: string | null;
   artifactId: string;
   title: string;
-  composerKey: string | null;
-  sheet: boolean;
-  onCloseCanvas: () => void;
 }) {
   const { t } = useLocale();
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -80,40 +82,10 @@ function TrayArtifactContent({
       </p>
     );
   }
-  const kind = state.data.mime.includes("pdf")
-    ? "pdf"
-    : state.data.mime.includes("html")
-      ? "html"
-      : state.data.mime.includes("csv")
-        ? "csv"
-        : state.data.mime.startsWith("image/")
-          ? "image"
-          : "md";
-
-  const askArtifact = () => {
-    if (!composerKey) return;
-    setComposerRefs(composerKey, [
-      makeAskRef({ artifact: artifactId, version: 1, title, passage: "" }),
-    ]);
-    requestComposerFocus(composerKey);
-    if (sheet) onCloseCanvas();
-  };
+  const kind = detectTrayArtifactKind(state.data.mime, title);
 
   return (
     <div className="cv-tray-artifact">
-      <div className="cv-tray-artifact-bar">
-        <span className="arttype num">{KIND_LABEL[kind]}</span>
-        <span className="text-micro text-ink-400 num">{artifactId}</span>
-        <button
-          type="button"
-          className="btn btn-ghost ml-auto"
-          disabled={!composerKey}
-          onClick={askArtifact}
-          data-tray-ask-artifact
-        >
-          {t("Ask to change")}
-        </button>
-      </div>
       <ArtifactView kind={kind} title={title} data={state.data} contentRef={contentRef} />
     </div>
   );
@@ -167,22 +139,21 @@ export default function IssueViewBody({
   const [localTab, setLocalTab] = useState<IssueRefTab>(view.tab);
   const [localTrayArtifact, setLocalTrayArtifact] = useState<string | null>(view.trayArtifactId);
   const [localTraySnap, setLocalTraySnap] = useState<TraySnap>(view.traySnap);
-  const [localSwapped, setLocalSwapped] = useState<boolean>(view.swapped);
 
-  const activeTab = embedded ? localTab : view.tab;
+  const rawTab = embedded ? localTab : view.tab;
+  const activeTab: IssueCanvasTab = normalizeIssueCanvasTab(rawTab);
   const trayArtifactId = embedded ? localTrayArtifact : view.trayArtifactId;
   const traySnap = embedded ? localTraySnap : view.traySnap;
-  const swapped = embedded ? localSwapped : view.swapped;
 
-  const setTab = (next: IssueRefTab) => {
-    if (embedded) setLocalTab(next);
-    else if (tabId) setIssueViewTab(tabId, next);
+  const setCanvasTab = (next: IssueCanvasTab) => {
+    const wireTab: IssueRefTab = next === "activity" ? "activity" : "overview";
+    if (embedded) setLocalTab(wireTab);
+    else if (tabId) setIssueViewTab(tabId, wireTab);
   };
   const setTrayArtifact = (artId: string | null, snap: TraySnap = "peek") => {
     if (embedded) {
       setLocalTrayArtifact(artId);
       setLocalTraySnap(snap);
-      if (artId === null) setLocalSwapped(false);
     } else if (tabId) {
       setIssueTrayArtifact(tabId, artId, snap);
     }
@@ -191,13 +162,6 @@ export default function IssueViewBody({
     if (embedded) setLocalTraySnap(snap);
     else if (tabId) setIssueTraySnap(tabId, snap);
   };
-  const toggleSwap = () => {
-    if (embedded) {
-      if (localTrayArtifact !== null) setLocalSwapped((v) => !v);
-    } else if (tabId) {
-      swapIssueTray(tabId);
-    }
-  };
 
   const title = detail?.title?.trim() || view.title;
   const projectKey = detail?.project || view.project;
@@ -205,6 +169,8 @@ export default function IssueViewBody({
   const pr = detail ? prRef(detail.refs ?? []) : null;
   const items = useMemo(() => acceptanceItems(detail?.body ?? ""), [detail?.body]);
   const deliverableArts = useMemo(() => issueDeliverableRefs(detail), [detail]);
+  const trayLabel = trayArtifactId ? resolveTrayArtifactLabel(detail, trayArtifactId) : "";
+  const trayKind = trayArtifactId ? detectTrayArtifactKind("", trayLabel) : "md";
 
   const askAboutIssue = () => {
     if (!composerKey || restricted) return;
@@ -218,132 +184,133 @@ export default function IssueViewBody({
     if (sheet) onClose();
   };
 
-  const tabLabels: Record<IssueRefTab, string> = {
-    overview: t("Overview"),
-    evidence: t("Evidence"),
-    approvals: t("Approvals"),
-    activity: t("Activity"),
+  const askTrayArtifact = () => {
+    if (!composerKey || !trayArtifactId) return;
+    setComposerRefs(composerKey, [
+      makeAskRef({ artifact: trayArtifactId, version: 1, title: trayLabel, passage: "" }),
+    ]);
+    requestComposerFocus(composerKey);
+    if (sheet) onClose();
   };
 
-  const head = (
-    <header className="cv-head cv-board-head" data-issue-canvas-head>
-      {embedded ? (
+  const drillSheetBar = embedded ? (
+    <div className="cv-sheet-crumb-bar" data-issue-drill-bar>
+      <button
+        type="button"
+        className="btn btn-ghost cv-sheet-back"
+        onClick={embedded.onBack}
+        data-sheet-back
+      >
+        ← {embedded.projectTitle}
+      </button>
+      <div className="cv-doc-actions">
+        {embedded.queue && embedded.queue.total > 0 ? (
+          <div className="cv-queue-stepper" data-queue-stepper role="group" aria-label={t("Issue queue")}>
+            <button
+              type="button"
+              className="cv-iconbtn"
+              disabled={!embedded.queue.prevId}
+              aria-label={t("Previous issue")}
+              onClick={() => embedded.queue?.prevId && embedded.onSelectIssue?.(embedded.queue.prevId)}
+              data-queue-prev
+            >
+              ‹
+            </button>
+            <span className="num text-micro text-ink-300" data-queue-pos>
+              {embedded.queue.index} / {embedded.queue.total}
+            </span>
+            <button
+              type="button"
+              className="cv-iconbtn"
+              disabled={!embedded.queue.nextId}
+              aria-label={t("Next issue")}
+              onClick={() => embedded.queue?.nextId && embedded.onSelectIssue?.(embedded.queue.nextId)}
+              data-queue-next
+            >
+              ›
+            </button>
+          </div>
+        ) : null}
         <button
           type="button"
-          className="btn btn-ghost cv-sheet-back"
+          className="cv-iconbtn"
           onClick={embedded.onBack}
-          data-sheet-back
+          aria-label={t("Back to project")}
         >
-          ← {embedded.projectTitle}
+          <IconClose size={12} />
         </button>
-      ) : sheet ? (
+      </div>
+    </div>
+  ) : null;
+
+  const docControls = (
+    <div className="cv-doc-actions">
+      {!restricted ? (
         <button
           type="button"
-          className="cv-iconbtn cv-back"
-          onClick={onClose}
-          aria-label={t("Back to chat")}
+          className="btn btn-ghost"
+          disabled={!composerKey}
+          onClick={askAboutIssue}
+          data-issue-ask
         >
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="m15 18-6-6 6-6" />
+          {t("Ask about this")}
+        </button>
+      ) : null}
+      {!restricted && projectKey ? (
+        <Link className="btn btn-ghost" href={issuePath(projectKey, view.issue)}>
+          {t("Open issue")} ↗
+        </Link>
+      ) : null}
+      {!embedded && !sheet ? (
+        <button
+          type="button"
+          className="cv-iconbtn"
+          onClick={onExpand}
+          disabled={!canExpand}
+          aria-pressed={expanded}
+          aria-label={t(expanded ? "Collapse canvas" : "Expand canvas")}
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
           </svg>
         </button>
       ) : null}
-      <div className="cv-title-group">
-        <span className="arttype num cv-issue-badge">{view.issue}</span>
-        <span className="cv-title">
-          <b title={title}>{restricted ? view.issue : title}</b>
-          {!restricted && projectKey ? (
-            <span className="cv-appview-sub num">{projectKey}</span>
-          ) : null}
-        </span>
-      </div>
-      {embedded?.queue && embedded.queue.total > 0 ? (
-        <div className="cv-queue-stepper" data-queue-stepper role="group" aria-label={t("Issue queue")}>
-          <button
-            type="button"
-            className="cv-iconbtn"
-            disabled={!embedded.queue.prevId}
-            aria-label={t("Previous issue")}
-            onClick={() => embedded.queue?.prevId && embedded.onSelectIssue?.(embedded.queue.prevId)}
-            data-queue-prev
-          >
-            ‹
-          </button>
-          <span className="num text-micro text-ink-300" data-queue-pos>
-            {embedded.queue.index} / {embedded.queue.total}
-          </span>
-          <button
-            type="button"
-            className="cv-iconbtn"
-            disabled={!embedded.queue.nextId}
-            aria-label={t("Next issue")}
-            onClick={() => embedded.queue?.nextId && embedded.onSelectIssue?.(embedded.queue.nextId)}
-            data-queue-next
-          >
-            ›
-          </button>
-        </div>
+      {!embedded ? (
+        <button
+          type="button"
+          className="cv-iconbtn cv-board-close"
+          onClick={onPaneClose ?? onClose}
+          aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}
+        >
+          <IconClose size={12} />
+        </button>
       ) : null}
-      <div className="cv-board-actions">
-        {!restricted ? (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={!composerKey}
-            onClick={askAboutIssue}
-            data-issue-ask
-          >
-            {t("Ask about this")}
-          </button>
-        ) : null}
-        {!embedded && !restricted && projectKey ? (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() =>
-              openProjectView({ project: projectKey, section: "issues", issueId: view.issue })
-            }
-            data-issue-inspect-project
-          >
-            {t("Inspect in project")}
-          </button>
-        ) : null}
-        {!restricted && projectKey ? (
-          <Link className="btn btn-ghost" href={issuePath(projectKey, view.issue)}>
-            {t("Open issue")} ↗
-          </Link>
-        ) : null}
-        {!embedded && !sheet ? (
-          <button
-            type="button"
-            className="cv-iconbtn"
-            onClick={onExpand}
-            disabled={!canExpand}
-            aria-pressed={expanded}
-            aria-label={t(expanded ? "Collapse canvas" : "Expand canvas")}
-          >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
-            </svg>
-          </button>
-        ) : null}
-      </div>
-      <button
-        type="button"
-        className="cv-iconbtn cv-board-close"
-        onClick={embedded ? embedded.onBack : (onPaneClose ?? onClose)}
-        aria-label={t(embedded ? "Back to project" : onPaneClose ? "Close pane" : "Close canvas")}
-      >
-        <IconClose size={12} />
-      </button>
-    </header>
+    </div>
   );
 
   if (restricted) {
     return (
       <div className="cv-board-wrap" data-issue-view={view.issue} data-access-state={restricted}>
-        {head}
-        <div className="cv-body cv-board-body">
+        {drillSheetBar}
+        <div className="cv-board-scroll cv-doc-scroll">
+          <div className="cv-doc-crumb-row" data-issue-canvas-head>
+            <div className="cv-doc-crumb">
+              {!embedded && sheet ? (
+                <button
+                  type="button"
+                  className="cv-iconbtn cv-back"
+                  onClick={onClose}
+                  aria-label={t("Back to chat")}
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                </button>
+              ) : null}
+              <span className="num">{view.issue}</span>
+            </div>
+            {docControls}
+          </div>
           <div className="cv-board-empty" role="status">
             <strong>{restricted === "denied" ? t("No access") : t("Not found")}</strong>
             <p className="text-label text-ink-400 m-0">
@@ -357,11 +324,58 @@ export default function IssueViewBody({
     );
   }
 
+  const artifacts = detail?.artifacts ?? [];
+  const approvalHeads = detail?.approvals?.heads ?? [];
+  const activityRows = detail ? timelineRows(detail, []) : [];
+
   const issuePrimaryContent = (
-    <div className="cv-board-scroll">
-      <div className="cv-board-subbar">
+    <div className="cv-board-scroll cv-doc-scroll">
+      <div className="cv-doc-crumb-row" data-issue-canvas-head>
+        <div className="cv-doc-crumb">
+          {!embedded && sheet ? (
+            <button
+              type="button"
+              className="cv-iconbtn cv-back"
+              onClick={onClose}
+              aria-label={t("Back to chat")}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+          ) : null}
+          <span className="cv-doc-id num">{view.issue}</span>
+          {projectKey ? (
+            <>
+              <span>·</span>
+              {!embedded ? (
+                <button
+                  type="button"
+                  className="lnk num text-micro"
+                  onClick={() =>
+                    openProjectView({ project: projectKey, section: "issues", issueId: view.issue })
+                  }
+                  data-issue-inspect-project
+                  title={t("Inspect in project")}
+                >
+                  {projectKey}
+                </button>
+              ) : (
+                <span className="num">{projectKey}</span>
+              )}
+            </>
+          ) : null}
+        </div>
+        {docControls}
+      </div>
+
+      <h1 className="cv-doc-title" title={title}>
+        {title}
+      </h1>
+
+      <div className="cv-doc-meta">
         {detail ? (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <>
             <span className={`chip num ${PRIORITY_CHIP[detail.priority] ?? "bg-ink-800 text-ink-300"}`}>
               {detail.priority}
             </span>
@@ -371,33 +385,54 @@ export default function IssueViewBody({
             {blocked ? <span className="chip bg-fail/15 text-fail">{t("Blocked")}</span> : null}
             {detail.owner ? <span className="text-micro text-ink-400">{detail.owner}</span> : null}
             {pr ? <span className="num text-micro text-ink-300">· {pr.label}</span> : null}
-          </div>
+          </>
         ) : (
-          <span className="text-micro text-ink-400">{t("Loading issue…")}</span>
+          <span className="text-micro text-ink-400" role="status">
+            {t("Loading issue…")}
+          </span>
         )}
-        <div className="cv-seg-tabs" role="tablist" aria-label={t("Issue sections")}>
-          {ISSUE_TABS.map((id) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === id}
-              className="cv-seg-tab"
-              data-issue-tab={id}
-              onClick={() => setTab(id)}
-            >
-              {tabLabels[id]}
-            </button>
-          ))}
-        </div>
       </div>
 
-      {activeTab === "overview" ? (
-        <div className="cv-board-panel" data-issue-panel="overview">
+      <div className="cv-subtabs" role="tablist" aria-label={t("Issue sections")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "details"}
+          className="cv-subtab"
+          data-issue-tab="details"
+          onClick={() => setCanvasTab("details")}
+        >
+          {t("Details")}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "activity"}
+          className="cv-subtab"
+          data-issue-tab="activity"
+          onClick={() => setCanvasTab("activity")}
+        >
+          {t("Activity")}
+          {detail && activityRows.length > 0 ? ` (${activityRows.length})` : ""}
+        </button>
+      </div>
+
+      {activeTab === "details" ? (
+        <div className="cv-board-panel" data-issue-panel="details">
           {blocked && detail?.blocked_reason ? (
             <div className="cv-board-warn">
               <strong>{t("Blocked")}:</strong> {detail.blocked_reason}
             </div>
+          ) : null}
+          {detail?.body ? (
+            <section className="cv-board-section">
+              <Md
+                text={detail.body}
+                onOpen={(id) =>
+                  embedded?.onSelectIssue ? embedded.onSelectIssue(id) : undefined
+                }
+              />
+            </section>
           ) : null}
           {items.length > 0 ? (
             <section className="cv-board-section">
@@ -412,80 +447,39 @@ export default function IssueViewBody({
               </ul>
             </section>
           ) : null}
-          {detail?.body ? (
-            <section className="cv-board-section">
-              <Md
-                text={detail.body}
-                onOpen={(id) =>
-                  embedded?.onSelectIssue ? embedded.onSelectIssue(id) : undefined
-                }
-              />
-            </section>
-          ) : detail === null ? (
-            <p className="text-label text-ink-400 m-0">{t("Loading issue…")}</p>
-          ) : null}
-          {deliverableArts.length > 0 ? (
+          {deliverableArts.length > 0 || artifacts.length > 0 ? (
             <section className="cv-board-section">
               <h4 className="cv-board-h">{t("Reference specs")}</h4>
-              <div className="flex flex-wrap gap-2">
-                {deliverableArts.map((artId) => (
-                  <button
-                    key={artId}
-                    type="button"
-                    className="btn btn-ghost num"
-                    data-dock-artifact={artId}
-                    onClick={() => setTrayArtifact(artId, "peek")}
-                  >
-                    {artId}
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : null}
-        </div>
-      ) : null}
-
-      {activeTab === "evidence" ? (
-        <div className="cv-board-panel" data-issue-panel="evidence">
-          {detail ? (
-            <>
-              <Evidence
-                id={detail.id}
-                images={(detail.artifacts ?? []).filter((f) => IMG_EXT.test(f.name))}
-                files={(detail.artifacts ?? []).filter((f) => !IMG_EXT.test(f.name))}
-                readOnly
-              />
               {deliverableArts.length > 0 ? (
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2">
                   {deliverableArts.map((artId) => (
                     <button
                       key={artId}
                       type="button"
                       className="btn btn-ghost num"
+                      data-dock-artifact={artId}
                       onClick={() => setTrayArtifact(artId, "peek")}
                     >
-                      {t("Preview in tray")}: {artId}
+                      {resolveTrayArtifactLabel(detail, artId)}
                     </button>
                   ))}
                 </div>
               ) : null}
-            </>
-          ) : (
-            <p className="text-label text-ink-400 m-0">{t("Evidence is listed once the item loads.")}</p>
-          )}
-        </div>
-      ) : null}
-
-      {activeTab === "approvals" ? (
-        <div className="cv-board-panel" data-issue-panel="approvals">
-          {detail ? (
-            (detail.approvals?.heads ?? []).length === 0 ? (
-              <p className="text-label text-ink-400 m-0">
-                {t("No approval heads are recorded on this item.")}
-              </p>
-            ) : (
+              {detail && artifacts.length > 0 ? (
+                <Evidence
+                  id={detail.id}
+                  images={artifacts.filter((f) => IMG_EXT.test(f.name))}
+                  files={artifacts.filter((f) => !IMG_EXT.test(f.name))}
+                  readOnly
+                />
+              ) : null}
+            </section>
+          ) : null}
+          {approvalHeads.length > 0 ? (
+            <section className="cv-board-section" data-issue-approvals>
+              <h4 className="cv-board-h">{t("Approvals")}</h4>
               <ul className="cv-simple-list">
-                {(detail.approvals?.heads ?? []).map((headRow) => (
+                {approvalHeads.map((headRow) => (
                   <li key={`${headRow.repo}#${headRow.pr}@${headRow.head_sha}`}>
                     <span className="num text-ink-100">
                       {headRow.repo} #{headRow.pr}
@@ -498,23 +492,21 @@ export default function IssueViewBody({
                   </li>
                 ))}
               </ul>
-            )
-          ) : (
-            <p className="text-label text-ink-400 m-0">{t("Approvals are listed once the item loads.")}</p>
-          )}
+            </section>
+          ) : null}
         </div>
       ) : null}
 
       {activeTab === "activity" ? (
         <div className="cv-board-panel" data-issue-panel="activity">
           {detail ? (
-            timelineRows(detail, []).length === 0 ? (
+            activityRows.length === 0 ? (
               <p className="text-label text-ink-400 m-0">
                 {t("No activity is recorded on this issue.")}
               </p>
             ) : (
               <ul className="cv-simple-list">
-                {timelineRows(detail, []).slice(0, 30).map((row, idx) => (
+                {activityRows.slice(0, 30).map((row, idx) => (
                   <li key={idx}>
                     <span className="text-ink-200">{row.title}</span>
                     {row.at ? (
@@ -533,71 +525,66 @@ export default function IssueViewBody({
     </div>
   );
 
-  const trayArtifactContent = trayArtifactId ? (
-    <TrayArtifactContent
-      conversation={conversation}
-      artifactId={trayArtifactId}
-      title={trayArtifactId}
-      composerKey={composerKey}
-      sheet={sheet}
-      onCloseCanvas={onClose}
-    />
-  ) : null;
-
   return (
-    <div
-      className="cv-board-wrap"
-      data-issue-view={view.issue}
-      data-swapped={swapped || undefined}
-    >
-      {head}
+    <div className="cv-board-wrap" data-issue-view={view.issue}>
+      {drillSheetBar}
       <div className="cv-board-split-host">
-        <div className="cv-board-primary" data-primary-pane={swapped ? "artifact" : "issue"}>
-          {swapped && trayArtifactContent ? trayArtifactContent : issuePrimaryContent}
+        <div className="cv-board-primary" data-primary-pane="issue">
+          {issuePrimaryContent}
         </div>
         {trayArtifactId ? (
           <section
             className="cv-tray"
             data-reference-tray
             data-snap={traySnap}
-            data-tray-pane={swapped ? "issue" : "artifact"}
+            data-tray-pane="artifact"
             aria-label={t("Reference tray")}
           >
             <header className="cv-tray-head">
-              <span className="cv-tray-title">
-                {swapped ? (
-                  <>
-                    <span className="arttype num">{view.issue}</span>
-                    <span>{title}</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="arttype">{t("Spec")}</span>
-                    <span className="num">{trayArtifactId}</span>
-                  </>
-                )}
-              </span>
+              <button
+                type="button"
+                className="cv-tray-title"
+                onClick={() => setTraySnap(traySnap === "min" ? "peek" : "min")}
+                aria-expanded={traySnap !== "min"}
+                data-tray-toggle-collapse
+                title={trayLabel}
+              >
+                <span className="arttype num">{KIND_LABEL[trayKind] ?? t("Spec")}</span>
+                <span className="cv-tray-filename">{trayLabel}</span>
+              </button>
               <div className="cv-tray-controls">
-                {(["min", "peek", "full"] as const).map((snap) => (
-                  <button
-                    key={snap}
-                    type="button"
-                    className="cv-tray-btn"
-                    aria-pressed={traySnap === snap}
-                    data-tray-snap={snap}
-                    onClick={() => setTraySnap(snap)}
-                  >
-                    {snap === "min" ? t("Min") : snap === "peek" ? t("Peek") : t("Full")}
-                  </button>
-                ))}
                 <button
                   type="button"
                   className="cv-tray-btn"
-                  data-tray-swap
-                  aria-pressed={swapped}
-                  onClick={toggleSwap}
+                  data-tray-snap={traySnap === "full" ? "peek" : "full"}
+                  aria-pressed={traySnap === "full"}
+                  onClick={() => setTraySnap(traySnap === "full" ? "peek" : "full")}
                 >
-                  {t("Swap")} ⇅
+                  {traySnap === "full" ? t("Restore") : t("Maximize")}
+                </button>
+                <button
+                  type="button"
+                  className="cv-tray-btn"
+                  data-tray-open-tab
+                  onClick={() =>
+                    openArtifact({
+                      id: trayArtifactId,
+                      version: 1,
+                      kind: trayKind,
+                      title: trayLabel,
+                    })
+                  }
+                >
+                  {t("Open in tab")} ↗
+                </button>
+                <button
+                  type="button"
+                  className="cv-tray-btn"
+                  disabled={!composerKey}
+                  onClick={askTrayArtifact}
+                  data-tray-ask-artifact
+                >
+                  {t("Ask")}
                 </button>
                 <button
                   type="button"
@@ -612,7 +599,11 @@ export default function IssueViewBody({
             </header>
             {traySnap !== "min" ? (
               <div className="cv-tray-body">
-                {swapped ? issuePrimaryContent : trayArtifactContent}
+                <TrayArtifactContent
+                  conversation={conversation}
+                  artifactId={trayArtifactId}
+                  title={trayLabel}
+                />
               </div>
             ) : null}
           </section>

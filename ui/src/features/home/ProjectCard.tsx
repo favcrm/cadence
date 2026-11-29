@@ -1,7 +1,8 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
+import { useMilestonesEnabled } from "../../lib/boardCapabilities";
 import { useTranslate } from "../../lib/locale";
 import { resources } from "../../lib/resources";
-import { useQuery } from "../../lib/useResource";
+import { useQuery, useResource } from "../../lib/useResource";
 import { TurnCard, type CardDensity, type CardStatus } from "../../ui/TurnCard";
 import {
   cardAccessState,
@@ -54,10 +55,15 @@ function ProjectCardLoaded({
 }) {
   const t = useTranslate();
   const canvas = useCanvas();
+  const milestonesEnabled = useMilestonesEnabled();
 
   const projectsState = useQuery(resources.projects);
   const issuesState = useQuery(resources.issues);
-  const milestonesState = useQuery(resources.milestones(model.project));
+  const milestonesResource = resources.milestones(model.project);
+  const milestonesState = useResource(milestonesResource);
+  useEffect(() => {
+    if (milestonesEnabled) void milestonesResource.revalidate();
+  }, [milestonesEnabled, milestonesResource]);
 
   const stats = useMemo(
     () => projectStats(issuesState.data ?? [], model.project),
@@ -71,7 +77,7 @@ function ProjectCardLoaded({
   const { projectRow, access } = resolveProjectAccess(
     model.project,
     projectsState,
-    milestonesState,
+    milestonesEnabled ? milestonesState : null,
   );
 
   const tabId = projectViewId(model.project);
@@ -81,7 +87,7 @@ function ProjectCardLoaded({
 
   const status: CardStatus | undefined =
     state === "showing"
-      ? { text: t("Focused in canvas"), tone: "ok" }
+      ? { text: t("In canvas"), tone: "ok" }
       : state === "denied"
         ? { text: t("No access"), tone: "warn" }
         : state === "missing"
@@ -101,10 +107,11 @@ function ProjectCardLoaded({
         ? "warn"
         : "ok";
 
-  const activeMilestone =
-    (milestonesState.data ?? []).find((m) => m.status === "active") ??
-    (milestonesState.data ?? [])[0] ??
-    null;
+  const activeMilestone = milestonesEnabled
+    ? (milestonesState.data ?? []).find((m) => m.status === "active") ??
+      (milestonesState.data ?? [])[0] ??
+      null
+    : null;
 
   const restricted = state === "denied" || state === "missing";
 

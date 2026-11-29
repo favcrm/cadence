@@ -82,6 +82,7 @@ import Button from "./ui/Button";
 import PageState from "./ui/PageState";
 import { wikiAvailable } from "./lib/wikiAvailable";
 import { boardSupports } from "./lib/capabilities";
+import { MilestonesEnabled } from "./lib/boardCapabilities";
 import SectionTabs from "./ui/SectionTabs";
 import StatusChips from "./ui/StatusChips";
 import AccountMenu from "./ui/AccountMenu";
@@ -343,6 +344,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
     (screen === "home" ? "home" : screen === "myWork" ? "myWork" : screen === "threads" ? "threads" : "issue");
   const myWorkOn = boardSupports(meta, "my_work");
   const milestonesOn = boardSupports(meta, "milestones");
+  const milestonesReady = meta !== null && milestonesOn;
   const workflowsOn = boardSupports(meta, "workflows");
   const workConversationsOn = boardSupports(meta, "work_conversations");
   const humanThreadsOn = boardSupports(meta, "human_threads");
@@ -1317,6 +1319,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
         ? "The access check could not confirm this session — hiring stays off until it answers."
         : "Checking write access…"
       : hireBlock(meta)}>
+    <MilestonesEnabled.Provider value={milestonesReady}>
     <div
       data-app-shell
       data-sidebar-collapsed={sidebarCollapsed || undefined}
@@ -2158,8 +2161,9 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
       )}
 
       <Toast msg={toast} />
-      <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} />
+      <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady} />
     </div>
+    </MilestonesEnabled.Provider>
     </HireBlock.Provider>
     </WriteGate.Provider>
   );

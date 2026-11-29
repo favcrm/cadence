@@ -71,6 +71,7 @@ async function main() {
   const { createRoot } = require("react-dom/client") as typeof import("react-dom/client");
   const { act } = require("react") as typeof import("react");
   const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
+  const { MilestonesEnabled } = require("../src/lib/boardCapabilities") as typeof import("../src/lib/boardCapabilities");
   const { resources } = require("../src/lib/resources") as typeof import("../src/lib/resources");
   const { parseIssueRef, parseProjectRef } = require("../src/features/home/chatCards") as typeof import("../src/features/home/chatCards");
   const { asEntry, mergePage, threadItems } = require("../src/features/home/thread") as typeof import("../src/features/home/thread");
@@ -246,9 +247,11 @@ async function main() {
   };
 
   let mode: "ok" | "denied" | "missing" = "ok";
+  let milestonesFetchCount = 0;
   const origFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.includes("/api/milestones")) milestonesFetchCount += 1;
     if (mode === "denied") {
       return new Response(JSON.stringify({ error: "Forbidden: 403 no access" }), { status: 403 });
     }
@@ -319,16 +322,18 @@ async function main() {
     });
     equal([canvasSnapshot().open, canvasSnapshot().active], [true, "project:mob"], "TurnSources project chip opens project canvas");
 
-    // Project card moves to Focused in canvas (`showing`).
+    // Project card moves to In canvas (`showing`).
     await flush();
     const projEl = container.querySelector('[data-kind="project_ref"]')!;
     equal(projEl.getAttribute("data-card-state"), "showing", "project card shows showing when focused");
+    check(projEl.textContent?.includes("In canvas") ?? false, "project card shows compact In canvas badge");
 
-    // Issue Open -> Issue card moves to Focused in canvas (`showing`).
+    // Issue Open -> Issue card moves to In canvas (`showing`).
     openIssueView({ issue: "MOB-418", project: "mob", title: issueRow.title });
     await flush();
     const issueEl = container.querySelector('[data-kind="issue_ref"]')!;
     equal(issueEl.getAttribute("data-card-state"), "showing", "issue card shows showing when focused");
+    check(issueEl.textContent?.includes("In canvas") ?? false, "issue card shows compact In canvas badge");
 
     // 4b. Denied (403 No access): zero metrics/issues/links exposed.
     mode = "denied";
@@ -405,6 +410,30 @@ async function main() {
     await flush();
     check(container.innerHTML.includes('data-card-state="missing"'), "404 shows missing state");
     check(container.innerHTML.includes("chatcard-line"), "malformed payload renders plain text line");
+
+    // 4d. Milestones disabled capability skips /api/milestones fetch and hides milestone line.
+    mode = "ok";
+    resources.milestones("mob").reset();
+    milestonesFetchCount = 0;
+    await act(async () => {
+      root.render(
+        React.createElement(
+          LocaleProvider,
+          null,
+          React.createElement(
+            MilestonesEnabled.Provider,
+            { value: false },
+            React.createElement(
+              "div",
+              { key: "no-milestones" },
+              React.createElement(ProjectCard, { entry: entryOf(validProj) }),
+            ),
+          ),
+        ),
+      );
+    });
+    await flush();
+    equal(milestonesFetchCount, 0, "ProjectCard skips /api/milestones when MilestonesEnabled is false");
 
     // Keep unused import check satisfied cleanly.
     void openProjectView;

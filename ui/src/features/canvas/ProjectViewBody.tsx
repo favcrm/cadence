@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useLocale } from "../../lib/locale";
 import { resources } from "../../lib/resources";
-import { useQuery } from "../../lib/useResource";
+import { useQuery, useResource } from "../../lib/useResource";
 import { IconClose } from "../../ui/icons";
 import Link from "../../ui/Link";
 import { requestComposerFocus, setComposerDraft, composerDraftState } from "../app-shell/chat/composerStore";
@@ -9,7 +9,6 @@ import type { ProjectRefFilter, ProjectRefSection } from "../home/chatCards";
 import { appendComposerDraft } from "../home/composerFill";
 import { PRIORITY_CHIP, STATUS_CHIP } from "../issues/chips";
 import Milestones from "../projects/Milestones";
-import { checkpointDate, checkpointLabel, currentCheckpoints } from "../projects/roadmap";
 import {
   filterProjectIssues,
   isIssueBlocked,
@@ -27,7 +26,6 @@ import {
 } from "./canvasStore";
 import IssueViewBody from "./IssueViewBody";
 
-const SECTIONS: readonly ProjectRefSection[] = ["overview", "issues", "milestones", "board"];
 const FILTERS: readonly ProjectRefFilter[] = ["all", "blocked", "review", "p1"];
 
 export default function ProjectViewBody({
@@ -41,6 +39,7 @@ export default function ProjectViewBody({
   onExpand,
   onClose,
   onPaneClose,
+  milestonesEnabled = true,
 }: {
   tabId: string;
   view: ProjectViewRef;
@@ -52,17 +51,22 @@ export default function ProjectViewBody({
   onExpand: () => void;
   onClose: () => void;
   onPaneClose?: () => void;
+  milestonesEnabled?: boolean;
 }) {
-  const { locale, t, formatNumber } = useLocale();
+  const { t, formatNumber } = useLocale();
   const canvas = useCanvas();
   const projectsState = useQuery(resources.projects);
   const issuesState = useQuery(resources.issues);
-  const milestonesState = useQuery(resources.milestones(view.project));
+  const milestonesResource = resources.milestones(view.project);
+  const milestonesState = useResource(milestonesResource);
+  useEffect(() => {
+    if (milestonesEnabled) void milestonesResource.revalidate();
+  }, [milestonesEnabled, milestonesResource]);
 
   const { projectRow, restricted } = resolveProjectAccess(
     view.project,
     projectsState,
-    milestonesState,
+    milestonesEnabled ? milestonesState : null,
   );
 
   const displayTitle = projectRow?.name?.trim() || view.title;
@@ -72,12 +76,6 @@ export default function ProjectViewBody({
     () => filterProjectIssues(allIssues, view.project, view.filter),
     [allIssues, view.project, view.filter],
   );
-  const blockedIssues = useMemo(
-    () => filterProjectIssues(allIssues, view.project, "blocked"),
-    [allIssues, view.project],
-  );
-  const milestones = milestonesState.data ?? [];
-  const activeMilestones = useMemo(() => currentCheckpoints(milestones), [milestones]);
 
   // Layered Escape: PDF overlay (if open) closes first via PdfOverlayDrawer/CanvasDrawer;
   // otherwise Escape peels off the drill-in Issue sheet before Canvas itself collapses/closes.
@@ -106,12 +104,23 @@ export default function ProjectViewBody({
     if (sheet) onClose();
   };
 
-  const sectionLabels: Record<ProjectRefSection, string> = {
-    overview: t("Overview"),
-    issues: t("Issues"),
-    milestones: t("Milestones"),
-    board: t("Board"),
-  };
+  const activeMode: "issues" | "board" | "milestones" =
+    view.section === "board"
+      ? "board"
+      : view.section === "milestones" && milestonesEnabled
+        ? "milestones"
+        : "issues";
+
+  const viewTabs: readonly { id: ProjectRefSection; label: string }[] = milestonesEnabled
+    ? [
+        { id: "issues", label: t("List") },
+        { id: "board", label: t("Board") },
+        { id: "milestones", label: t("Milestones") },
+      ]
+    : [
+        { id: "issues", label: t("List") },
+        { id: "board", label: t("Board") },
+      ];
 
   const filterLabels: Record<ProjectRefFilter, string> = {
     all: t("All"),
@@ -122,65 +131,38 @@ export default function ProjectViewBody({
 
   const queueStep = drillIssueId ? stepQueueIssue(filteredIssues, drillIssueId) : null;
 
-  const head = (
-    <header className="cv-head cv-board-head" data-project-canvas-head>
-      {sheet ? (
+  const chromeControls = (
+    <div className="cv-doc-actions">
+      {!restricted ? (
         <button
           type="button"
-          className="cv-iconbtn cv-back"
-          onClick={onClose}
-          aria-label={t("Back to chat")}
+          className="btn btn-ghost"
+          disabled={!composerKey}
+          onClick={askAboutProject}
+          data-project-ask
         >
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="m15 18-6-6 6-6" />
+          {t("Ask about this")}
+        </button>
+      ) : null}
+      {!restricted ? (
+        <Link className="btn btn-ghost" href={`/projects/${encodeURIComponent(view.project)}`}>
+          {t("Open project")} ↗
+        </Link>
+      ) : null}
+      {!sheet ? (
+        <button
+          type="button"
+          className="cv-iconbtn"
+          onClick={onExpand}
+          disabled={!canExpand}
+          aria-pressed={expanded}
+          aria-label={t(expanded ? "Collapse canvas" : "Expand canvas")}
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
           </svg>
         </button>
       ) : null}
-      <div className="cv-title-group">
-        <span className="arttype num cv-proj-badge">
-          {projectRow?.prefix ?? view.project.toUpperCase()}
-        </span>
-        <span className="cv-title">
-          <b title={displayTitle}>{restricted ? view.project : displayTitle}</b>
-          {!restricted ? (
-            <span className="cv-appview-sub num">
-              {stats.total} {t("issues")} · {stats.progressPct}%
-            </span>
-          ) : null}
-        </span>
-      </div>
-      <div className="cv-board-actions">
-        {!restricted ? (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={!composerKey}
-            onClick={askAboutProject}
-            data-project-ask
-          >
-            {t("Ask about this")}
-          </button>
-        ) : null}
-        {!restricted ? (
-          <Link className="btn btn-ghost" href={`/projects/${encodeURIComponent(view.project)}`}>
-            {t("Open project")} ↗
-          </Link>
-        ) : null}
-        {!sheet ? (
-          <button
-            type="button"
-            className="cv-iconbtn"
-            onClick={onExpand}
-            disabled={!canExpand}
-            aria-pressed={expanded}
-            aria-label={t(expanded ? "Collapse canvas" : "Expand canvas")}
-          >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
-            </svg>
-          </button>
-        ) : null}
-      </div>
       <button
         type="button"
         className="cv-iconbtn cv-board-close"
@@ -189,14 +171,31 @@ export default function ProjectViewBody({
       >
         <IconClose size={12} />
       </button>
-    </header>
+    </div>
   );
 
   if (restricted) {
     return (
       <div className="cv-board-wrap" data-project-view={view.project} data-access-state={restricted}>
-        {head}
-        <div className="cv-body cv-board-body">
+        <div className="cv-board-scroll cv-doc-scroll">
+          <div className="cv-doc-crumb-row">
+            <div className="cv-doc-crumb">
+              {sheet ? (
+                <button
+                  type="button"
+                  className="cv-iconbtn cv-back"
+                  onClick={onClose}
+                  aria-label={t("Back to chat")}
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                </button>
+              ) : null}
+              <span className="num">{view.project}</span>
+            </div>
+            {chromeControls}
+          </div>
           <div className="cv-board-empty" role="status">
             <strong>{restricted === "denied" ? t("No access") : t("Not found")}</strong>
             <p className="text-label text-ink-400 m-0">
@@ -212,92 +211,56 @@ export default function ProjectViewBody({
 
   return (
     <div className="cv-board-wrap" data-project-view={view.project}>
-      {head}
-      <div className="cv-project-tabs" role="tablist" aria-label={t("Project sections")}>
-        {SECTIONS.map((sec) => (
-          <button
-            key={sec}
-            type="button"
-            role="tab"
-            aria-selected={view.section === sec}
-            className="cv-seg-tab"
-            data-project-section={sec}
-            onClick={() => setProjectViewSection(tabId, sec)}
-          >
-            {sectionLabels[sec]}
-          </button>
-        ))}
-      </div>
-
-      <div className="cv-board-scroll">
-        {view.section === "overview" ? (
-          <div className="cv-board-panel" data-project-panel="overview">
-            {projectRow?.goal ? <p className="text-label text-ink-200 m-0">{projectRow.goal}</p> : null}
-            <div className="cv-stat-grid num">
-              <div className="cv-stat-cell">
-                <span>{t("Open")}</span>
-                <strong>{stats.open}</strong>
-              </div>
-              <div className="cv-stat-cell">
-                <span>{t("Doing")}</span>
-                <strong>{stats.doing}</strong>
-              </div>
-              <div className="cv-stat-cell">
-                <span>{t("Review")}</span>
-                <strong>{stats.review}</strong>
-              </div>
-              <div className="cv-stat-cell">
-                <span>{t("Blocked")}</span>
-                <strong className={stats.blocked > 0 ? "text-fail" : undefined}>{stats.blocked}</strong>
-              </div>
-            </div>
-
-            {blockedIssues.length > 0 ? (
-              <section className="cv-board-section">
-                <h4 className="cv-board-h">{t("Blocked attention")}</h4>
-                <div className="cv-issue-list">
-                  {blockedIssues.map((issue) => (
-                    <button
-                      key={issue.id}
-                      type="button"
-                      className="cv-issue-row"
-                      data-open-drill={issue.id}
-                      onClick={() => openProjectDrillInIssue(tabId, issue.id)}
-                    >
-                      <span className="num text-ink-300">{issue.id}</span>
-                      <span className="cv-issue-row-title">{issue.title}</span>
-                      <span className={`chip num ${PRIORITY_CHIP[issue.priority] ?? ""}`}>
-                        {issue.priority}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </section>
+      <div className="cv-board-scroll cv-doc-scroll">
+        <div className="cv-doc-crumb-row" data-project-canvas-head>
+          <div className="cv-doc-crumb">
+            {sheet ? (
+              <button
+                type="button"
+                className="cv-iconbtn cv-back"
+                onClick={onClose}
+                aria-label={t("Back to chat")}
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+              </button>
             ) : null}
-
-            {activeMilestones.length > 0 ? (
-              <section className="cv-board-section">
-                <h4 className="cv-board-h">{t("Delivery checkpoints")}</h4>
-                <ul className="cv-simple-list">
-                  {activeMilestones.map((ms) => (
-                    <li key={ms.id}>
-                      <strong>{ms.title ?? ms.id}</strong>{" "}
-                      <span className="text-micro text-ink-400">
-                        · {checkpointLabel(ms, t)}
-                        {checkpointDate(ms.target_date, locale)
-                          ? ` · ${checkpointDate(ms.target_date, locale)}`
-                          : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
+            <span className="cv-doc-id num">{projectRow?.prefix ?? view.project.toUpperCase()}</span>
+            <span>·</span>
+            <span className="num">{view.project}</span>
           </div>
-        ) : null}
+          {chromeControls}
+        </div>
 
-        {view.section === "issues" ? (
-          <div className="cv-board-panel" data-project-panel="issues">
+        <h1 className="cv-doc-title" title={displayTitle}>
+          {displayTitle}
+        </h1>
+        {projectRow?.goal ? <p className="text-label text-ink-300 m-0">{projectRow.goal}</p> : null}
+
+        <div className="cv-stat-strip num" data-project-stat-strip>
+          <span>
+            <strong>{stats.progressPct}%</strong> {t("complete")}
+          </span>
+          <span className="cv-stat-bar" aria-hidden>
+            <span style={{ width: `${stats.progressPct}%` }} />
+          </span>
+          <span>
+            <strong>{stats.open}</strong> {t("open")}
+          </span>
+          <span>
+            <strong>{stats.doing}</strong> {t("doing")}
+          </span>
+          <span>
+            <strong>{stats.review}</strong> {t("review")}
+          </span>
+          <span className={stats.blocked > 0 ? "text-fail" : undefined}>
+            <strong>{stats.blocked}</strong> {t("blocked")}
+          </span>
+        </div>
+
+        <div className="cv-ctrl-row">
+          {activeMode === "issues" ? (
             <div className="cv-filter-bar" role="group" aria-label={t("Filter issues")}>
               {FILTERS.map((flt) => (
                 <button
@@ -311,33 +274,59 @@ export default function ProjectViewBody({
                   {filterLabels[flt]}
                 </button>
               ))}
-              <span className="num text-micro text-ink-400 ml-auto">
+              <span className="num text-micro text-ink-400">
                 {formatNumber(filteredIssues.length)}
               </span>
             </div>
+          ) : (
+            <span className="num text-micro text-ink-400">
+              {stats.total} {t("issues")}
+            </span>
+          )}
+          <div className="cv-seg-tabs ml-auto" role="tablist" aria-label={t("Project sections")}>
+            {viewTabs.map((sec) => (
+              <button
+                key={sec.id}
+                type="button"
+                role="tab"
+                aria-selected={activeMode === sec.id}
+                className="cv-seg-tab"
+                data-project-section={sec.id}
+                onClick={() => setProjectViewSection(tabId, sec.id)}
+              >
+                {sec.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {activeMode === "issues" ? (
+          <div className="cv-board-panel" data-project-panel="issues">
             {filteredIssues.length === 0 ? (
               <p className="text-label text-ink-400 m-0">{t("No matching issues.")}</p>
             ) : (
-              <div className="cv-issue-list">
+              <div className="cv-hairline-list">
                 {filteredIssues.map((issue) => (
                   <button
                     key={issue.id}
                     type="button"
-                    className="cv-issue-row"
+                    className="cv-hairline-row"
                     data-open-drill={issue.id}
                     onClick={() => openProjectDrillInIssue(tabId, issue.id)}
                   >
-                    <span className="num text-ink-300">{issue.id}</span>
-                    <span className="cv-issue-row-title">{issue.title}</span>
-                    <span className={`chip num ${PRIORITY_CHIP[issue.priority] ?? ""}`}>
-                      {issue.priority}
+                    <span className="cv-hairline-id num">{issue.id}</span>
+                    <span className="cv-hairline-title">{issue.title}</span>
+                    <span className="cv-hairline-meta">
+                      {isIssueBlocked(issue) ? (
+                        <span className="chip bg-fail/15 text-fail">{t("Blocked")}</span>
+                      ) : null}
+                      <span className={`chip num ${PRIORITY_CHIP[issue.priority] ?? ""}`}>
+                        {issue.priority}
+                      </span>
+                      <span className={`chip ${STATUS_CHIP[issue.status] ?? ""}`}>
+                        {t(issue.status)}
+                      </span>
                     </span>
-                    <span className={`chip ${STATUS_CHIP[issue.status] ?? ""}`}>
-                      {t(issue.status)}
-                    </span>
-                    {isIssueBlocked(issue) ? (
-                      <span className="chip bg-fail/15 text-fail">{t("Blocked")}</span>
-                    ) : null}
                   </button>
                 ))}
               </div>
@@ -345,7 +334,7 @@ export default function ProjectViewBody({
           </div>
         ) : null}
 
-        {view.section === "milestones" ? (
+        {activeMode === "milestones" ? (
           <div className="cv-board-panel" data-project-panel="milestones">
             <Milestones
               project={view.project}
@@ -356,7 +345,7 @@ export default function ProjectViewBody({
           </div>
         ) : null}
 
-        {view.section === "board" ? (
+        {activeMode === "board" ? (
           <div className="cv-board-panel cv-mini-board" data-project-panel="board">
             {(
               [
