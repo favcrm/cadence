@@ -32,12 +32,13 @@ export default function PdfOverlayDrawer({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const menuBtnRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(
+    typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  );
 
   useEffect(() => {
-    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prev = previousFocusRef.current;
     return () => {
-      const prev = previousFocusRef.current;
       if (prev && prev.isConnected) {
         prev.focus({ preventScroll: true });
       }

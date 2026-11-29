@@ -1,5 +1,4 @@
 declare function require(name: string): any;
-declare const process: any;
 export {};
 
 function ok(cond: unknown, why: string): void {
@@ -11,7 +10,7 @@ function equal<T>(a: T, e: T, why: string): void {
   }
 }
 
-async function main() {
+function run() {
   const { Window } = require("happy-dom");
   const win = new Window({ url: "http://localhost/" });
   for (const name of [
@@ -56,8 +55,6 @@ async function main() {
   const { LocaleTextProvider } = require("../src/lib/localeText") as typeof import("../src/lib/localeText");
   const canvasStore = require("../src/features/canvas/canvasStore") as typeof import("../src/features/canvas/canvasStore");
   const PdfOverlayDrawer = (require("../src/features/canvas/PdfOverlayDrawer") as typeof import("../src/features/canvas/PdfOverlayDrawer")).default;
-
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   // 1. canvasStore pdfOverlay lifecycle
   canvasStore.resetCanvas("c-pdf", "k", "app");
@@ -151,12 +148,15 @@ async function main() {
   equal(dialog!.querySelector(".cv-pdf-menu-pop"), null, "first Escape closes overflow menu");
   equal(closedCount, 0, "first Escape does not close the drawer");
 
-  // Second Escape closes drawer without leaving Escape unhandled for parent handlers
-  await React.act(async () => {
+  // Second Escape marks closing & transitionend completes close without leaving Escape unhandled
+  React.act(() => {
     window.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    await sleep(300);
   });
   window.removeEventListener("keydown", parentHandler);
+  ok(dialog!.hasAttribute("data-closing"), "second Escape starts drawer close transition");
+  React.act(() => {
+    dialog!.dispatchEvent(new win.Event("transitionend", { bubbles: true }));
+  });
   equal(closedCount, 1, "second Escape invokes onClose");
   equal(parentSawUnhandledEscape, false, "Escape marks event handled so parent Escape handlers stay idle");
 
@@ -168,11 +168,16 @@ async function main() {
   opener.focus();
   const root2 = createRoot(host);
   renderOverlay(root2);
+  const dialog2 = document.body.querySelector<HTMLElement>('[role="dialog"][data-pdf-overlay]');
+  ok(dialog2, "second dialog instance renders");
   const scrim = document.body.querySelector<HTMLElement>(".s-drawer-scrim.cv-pdf-scrim");
   ok(scrim, "DrawerShell board scrim renders");
-  await React.act(async () => {
+  React.act(() => {
     scrim!.click();
-    await sleep(300);
+  });
+  ok(dialog2!.hasAttribute("data-closing"), "scrim click starts drawer close transition");
+  React.act(() => {
+    dialog2!.dispatchEvent(new win.Event("transitionend", { bubbles: true }));
   });
   equal(closedCount, 2, "scrim click invokes onClose");
 
@@ -184,7 +189,4 @@ async function main() {
   host.remove();
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+run();

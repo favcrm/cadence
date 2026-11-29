@@ -551,8 +551,8 @@ button.cv-saved:hover { color: var(--color-ink-100); border-color: var(--color-i
 .cv-pdf-zoom { display: inline-flex; align-items: center; gap: 4px; }
 .cv-pdf-zoom-val { min-width: 3rem; text-align: center; color: var(--color-ink-200); }
 .cv-pdf-overlay-btn { margin-left: auto; }
-.cv-pdf-pages { display: grid; justify-items: center; gap: 14px; overflow: auto; flex: 1; min-height: 0; padding: 8px 4px; }
-.cv-pdf-page { border-radius: 6px; overflow: hidden; border: 1px solid var(--color-ink-700); background: #fff; box-shadow: 0 4px 18px rgb(0 0 0 / 24%); max-width: 100%; }
+.cv-pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 14px; overflow: auto; flex: 1; min-height: 0; padding: 8px 4px; }
+.cv-pdf-page { flex: none; border-radius: 6px; overflow: hidden; border: 1px solid var(--color-ink-700); background: #fff; box-shadow: 0 4px 18px rgb(0 0 0 / 24%); max-width: 100%; }
 .cv-pdf-page canvas { display: block; max-width: 100%; height: auto !important; }
 .cv-pdf-fallback { display: grid; gap: 6px; align-content: start; padding: 8px 2px; }
 
@@ -603,6 +603,7 @@ button.cv-saved:hover { color: var(--color-ink-100); border-color: var(--color-i
 .s-drawer.cv-pdf-drawer-shell[data-scrim="board"] .s-drawer-body {
   padding: 0;
   overflow: hidden;
+  scrollbar-gutter: auto;
   display: flex;
   flex-direction: column;
   background: color-mix(in srgb, var(--color-ink-950) 86%, var(--color-ink-800));
