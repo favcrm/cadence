@@ -127,6 +127,12 @@ pub(crate) fn member_agent_row(row: &Value) -> Value {
 
 /// The fleet payload for a non-operator: every row rebuilt.
 pub(crate) fn redact_agents_payload(payload: &mut Value) {
+    if let Some(obj) = payload.as_object_mut() {
+        // `feed_items` is built from the unscoped operator snapshot in
+        // `read_model::served_agents`; drop it so non-operators never see
+        // foreign assistants or private jobs via `/api/agents`.
+        obj.remove("feed_items");
+    }
     if let Some(rows) = payload["agents"].as_array_mut() {
         for row in rows.iter_mut() {
             *row = member_agent_row(row);

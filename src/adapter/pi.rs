@@ -2834,8 +2834,12 @@ mod cad1814_tests {
     fn cad2092_pi_worker_command_exposes_only_selected_skills_and_filters_disabled_tools() {
         let root = tempfile::tempdir().unwrap();
         let state = root.path().join("s");
+        let tracker = root.path().join("pm");
         std::fs::create_dir_all(&state).unwrap();
-        let env = ProviderEnv::refusing_providers();
+        crate::issue::Pm::init(&tracker).unwrap();
+        let store = Arc::new(crate::store::Store::open(&state.join("cadence.sqlite3")).unwrap());
+        store.import_legacy_settings(&tracker).unwrap();
+        let env = ProviderEnv::refusing_providers().with_settings_store(store);
         env.set("HOME", root.path().to_str().unwrap());
         env.set("CADENCE_PI_COMMAND", "/bin/false");
         let agent = Agent {

@@ -71,6 +71,8 @@ fn id(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
+const ALLOW_TEST_HTTP: bool = cfg!(any(test, feature = "test-seam"));
+
 fn origin(value: &str, allow_test_http: bool) -> Result<String> {
     let uri: ureq::http::Uri = value.parse().map_err(|_| reject("Invalid origin"))?;
     let authority = uri
@@ -171,8 +173,8 @@ impl Enrollment {
 
     fn valid(&self, at: u64) -> Result<()> {
         if self.version != VERSION
-            || origin(&self.issuer, cfg!(test)).is_err()
-            || origin(&self.audience, cfg!(test)).is_err()
+            || origin(&self.issuer, ALLOW_TEST_HTTP).is_err()
+            || origin(&self.audience, ALLOW_TEST_HTTP).is_err()
             || ![
                 &self.organization_id,
                 &self.subject_id,
@@ -722,7 +724,7 @@ fn require_trusted_issuer(dir: &Path, issuer: &str) -> Result<()> {
     file.take(2049).read_to_end(&mut bytes)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| reject("Invalid trusted issuer pin"))?;
     let pinned = text.strip_suffix('\n').unwrap_or(text);
-    if pinned.len() > 2048 || origin(pinned, cfg!(test))?.as_str() != issuer {
+    if pinned.len() > 2048 || origin(pinned, ALLOW_TEST_HTTP)?.as_str() != issuer {
         return Err(reject("Issuer differs from operator trust pin"));
     }
     Ok(())
@@ -780,7 +782,7 @@ fn read_access_ingress(dir: &Path, issuer: &str) -> Result<Option<AccessIngress>
     }
     let access: AccessIngress = serde_json::from_slice(&bytes)
         .map_err(|_| reject("Invalid hosted Access ingress configuration"))?;
-    if origin(&access.issuer, cfg!(test))?.as_str() != issuer
+    if origin(&access.issuer, ALLOW_TEST_HTTP)?.as_str() != issuer
         || !access_header(&access.client_id)
         || !access_header(&access.client_secret)
     {
@@ -1017,7 +1019,7 @@ pub(crate) fn validate_account_image_destination(
     issuer: &str,
     audience: &str,
 ) -> Result<()> {
-    origin(audience, cfg!(test))?;
+    origin(audience, ALLOW_TEST_HTTP)?;
     validate_cli_session_pin(dir, issuer)
 }
 
@@ -1232,7 +1234,7 @@ pub fn web_issuer_request(
     if !web_management_path(path) {
         return Err(reject("Publish Web path refused"));
     }
-    let issuer = origin(issuer, cfg!(test))?;
+    let issuer = origin(issuer, ALLOW_TEST_HTTP)?;
     private_dir(dir, false)?;
     require_login_issuer(dir, &issuer)?;
     let access = read_access_ingress(dir, &issuer)?;
@@ -2176,7 +2178,7 @@ fn post_with_access(
         return Err(reject("Hosted Access ingress path refused"));
     }
     if access.is_some() {
-        origin(issuer, cfg!(test))?;
+        origin(issuer, ALLOW_TEST_HTTP)?;
     }
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
@@ -2419,7 +2421,7 @@ fn post_public_with_access(
         return Err(reject("Hosted Access ingress path refused"));
     }
     if access.is_some() {
-        origin(issuer, cfg!(test))?;
+        origin(issuer, ALLOW_TEST_HTTP)?;
     }
     let builder = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
@@ -2589,8 +2591,8 @@ fn enroll_browser_with(
     show_code: impl FnOnce(&str, &str) -> Result<()>,
     runtime: &mut dyn LoginRuntime,
 ) -> Result<EnrollmentInfo> {
-    let issuer = origin(issuer, cfg!(test))?;
-    let audience = origin(audience, cfg!(test))?;
+    let issuer = origin(issuer, ALLOW_TEST_HTTP)?;
+    let audience = origin(audience, ALLOW_TEST_HTTP)?;
     if !id(org) || !id(client_agent) {
         return Err(reject("Invalid hosted browser enrollment request"));
     }
@@ -3144,7 +3146,7 @@ pub fn login_portal_first_run(
     dir: &Path,
     show_code: impl FnOnce(&str, &str) -> Result<()>,
 ) -> Result<LoginGrant> {
-    let issuer = origin(issuer, cfg!(test))?;
+    let issuer = origin(issuer, ALLOW_TEST_HTTP)?;
     login_device_flow(
         &issuer,
         None,
@@ -3174,7 +3176,7 @@ pub fn login_portal_scoped(
     cloud_agent: bool,
     audit_approve: bool,
 ) -> Result<LoginGrant> {
-    let issuer = origin(issuer, cfg!(test))?;
+    let issuer = origin(issuer, ALLOW_TEST_HTTP)?;
     login_device_flow_with(
         &issuer,
         None,
@@ -3203,7 +3205,7 @@ pub fn login_portal_assistant(
     dir: &Path,
     show_code: impl FnOnce(&str, &str) -> Result<()>,
 ) -> Result<LoginGrant> {
-    let issuer = origin(issuer, cfg!(test))?;
+    let issuer = origin(issuer, ALLOW_TEST_HTTP)?;
     login_device_flow_with(
         &issuer,
         None,
@@ -3292,7 +3294,7 @@ fn register_portal_scoped_with(
     scope: LoginScope,
     runtime: &mut dyn LoginRuntime,
 ) -> Result<LoginGrant> {
-    let issuer = origin(issuer, cfg!(test))?;
+    let issuer = origin(issuer, ALLOW_TEST_HTTP)?;
     if let Some(name) = name {
         if name.is_empty() || name.len() > 80 || name.chars().any(char::is_control) {
             return Err(reject("Invalid workspace name"));
@@ -3378,7 +3380,7 @@ fn login_browser_with(
     show_code: impl FnOnce(&str, &str) -> Result<()>,
     runtime: &mut dyn LoginRuntime,
 ) -> Result<LoginGrant> {
-    let issuer = origin(issuer, cfg!(test))?;
+    let issuer = origin(issuer, ALLOW_TEST_HTTP)?;
     if !id(org) || !slug(slug_value) {
         return Err(reject("Invalid hosted login request"));
     }
@@ -3556,8 +3558,8 @@ pub fn enroll(
     service_token: &str,
     dir: &Path,
 ) -> Result<EnrollmentInfo> {
-    let issuer = origin(issuer, cfg!(test))?;
-    let audience = origin(audience, cfg!(test))?;
+    let issuer = origin(issuer, ALLOW_TEST_HTTP)?;
+    let audience = origin(audience, ALLOW_TEST_HTTP)?;
     if !id(org) || !id(client_agent) || !token(service_token, "hcs_") {
         return Err(reject("Invalid hosted enrollment request"));
     }

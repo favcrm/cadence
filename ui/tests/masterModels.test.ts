@@ -85,9 +85,9 @@ equal(restingStatus("waiting_input"), null, "an unlisted state is not rounded up
 // CAD-2027: a hosted board offers what it says it can run, and help.
 {
   const names = (hosted: boolean | null, advertised?: string[]) => offeredCommands(hosted, advertised).map((c) => c.name);
-  equal(names(true, []), ["help"], "a hosted board advertising nothing offers help alone");
-  equal(names(true), ["help"], "a hosted board whose state is unread offers help alone");
-  equal(names(true, ["stop", "new", "forged"]), ["help", "new", "stop"], "a hosted board offers known verbs it advertises");
+  equal(names(true, []), ["help", "skills"], "a hosted board advertising nothing offers help and workspace skills");
+  equal(names(true), ["help", "skills"], "a hosted board whose state is unread offers help and workspace skills");
+  equal(names(true, ["stop", "new", "forged"]), ["help", "new", "stop", "skills"], "a hosted board offers known verbs it advertises");
   equal(names(false, []).length, SLASH_COMMANDS.length, "a native board keeps the full list whatever its provider advertises");
   equal(
     names(null, []),

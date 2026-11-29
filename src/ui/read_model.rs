@@ -1680,6 +1680,9 @@ impl Model {
             }
         }
         if !snap.failed && (jobs || agents || error_moved) {
+            let rows = agent_rows(&snap);
+            diff_frames("agent", &w.rows, &rows, frames);
+            w.rows = fps(&rows);
             // Bindings and totals can move without an agent row moving.
             let served = self.served_agents(&snap);
             // The frame is shared by every stream reader, and the profile's
@@ -1698,9 +1701,6 @@ impl Model {
                     "stale": served["stale"], "refresh_error": served["refresh_error"],
                 }),
             ));
-            let rows = agent_rows(&snap);
-            diff_frames("agent", &w.rows, &rows, frames);
-            w.rows = fps(&rows);
         }
         if issues || delivery {
             let (projects, overview) = self.aggregate_fps();
