@@ -5226,3 +5226,21 @@ const CAD2888_ZHTW: Record<string, string> = {
 for (const [key, value] of Object.entries(CAD2888_ZHTW)) {
   if (!(key in zhTW)) zhTW[key] = value;
 }
+
+const CAD2907_ZHTW: Record<string, string> = {
+  "Queued for @{alias}": "已為 @{alias} 排隊",
+  "Received by @{alias}": "@{alias} 已接收",
+  "Could not reply": "無法回覆",
+  "couldn't reach agent session": "無法連線至代理程式工作階段",
+  "timed out before replying": "回覆逾時",
+  "hit an error while replying": "回覆時發生錯誤",
+  "returned an empty reply": "傳回了空白回覆",
+  "paused waiting for input": "已暫停並等待輸入",
+  "could not reply": "無法回覆",
+  "Standby · replies on @mention": "待命中 · 提及 @時回覆",
+  "Working…": "處理中…",
+  "Replying…": "回覆中…",
+};
+for (const [key, value] of Object.entries(CAD2907_ZHTW)) {
+  if (!(key in zhTW)) zhTW[key] = value;
+}

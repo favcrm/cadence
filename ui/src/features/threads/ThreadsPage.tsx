@@ -249,6 +249,7 @@ export default function ThreadsPage({
         canManage={humanState.canManage}
         agentChainCount={humanState.agentChainCount}
         agentChainLimit={humanState.agentChainLimit}
+        activeAgents={humanState.activeAgents}
         people={people.people}
         peopleError={people.error}
         agents={agents.agents}

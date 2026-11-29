@@ -1803,8 +1803,67 @@ textarea.agentform-input { height: auto; width: 100%; }
   color: var(--color-accent);
   font-weight: 500;
 }
+.op-mention[data-mention-status] {
+  display: inline-flex;
+  align-items: center;
+  gap: .24rem;
+  line-height: 1.35;
+  vertical-align: baseline;
+}
+.op-mention[data-mention-status="failed"] {
+  background: color-mix(in srgb, var(--color-fail) 14%, transparent);
+  color: var(--color-fail);
+}
+.op-mention-ind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+.op-mention-spinner {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  border: 1.6px solid currentColor;
+  border-right-color: transparent;
+  display: inline-block;
+  animation: op-mention-spin .8s linear infinite;
+}
+.op-mention-tick {
+  color: inherit;
+}
+.op-mention-bang {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+@keyframes op-mention-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes op-mention-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .42; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .op-mention-spinner {
+    animation: op-mention-pulse 1.4s ease-in-out infinite;
+    border-right-color: currentColor;
+  }
+}
 [data-chat-message="user"] .op-mention {
   background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+[data-chat-message="user"] .op-mention[data-mention-status="failed"] {
+  background: color-mix(in srgb, var(--color-fail) 16%, transparent);
 }
 [data-chat-message="user"] .op-pre {
   margin: .5rem -.25rem 0;

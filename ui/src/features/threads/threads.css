@@ -605,6 +605,12 @@
   gap: 0.6rem;
   min-width: 0;
 }
+.threads-person-copy {
+  display: grid;
+  gap: 0.06rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .threads-person-name,
 .threads-person > span:last-child {
   min-width: 0;
@@ -612,6 +618,39 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1.4;
+}
+.threads-agent-standby {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.66rem;
+  line-height: 1.25;
+  color: var(--color-ink-400);
+  min-width: 0;
+}
+.threads-agent-standby[data-state="busy"] {
+  color: var(--color-info);
+  font-weight: 500;
+}
+.threads-agent-standby-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--color-ok);
+}
+.threads-agent-standby[data-state="busy"] .threads-agent-standby-dot {
+  background: var(--color-info);
+  animation: standby-pulse 1.1s ease-in-out infinite;
+}
+@keyframes standby-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .threads-agent-standby[data-state="busy"] .threads-agent-standby-dot {
+    animation: none;
+  }
 }
 .threads-avatar {
   display: grid;
@@ -981,14 +1020,41 @@
 }
 .threads-audit-event {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
   padding: 0.5rem 0.75rem;
   margin: 0.25rem auto;
   font-size: var(--text-micro);
   color: var(--color-ink-400);
   text-align: center;
+}
+.threads-audit-event.is-agent-failure {
+  color: var(--color-fail);
+}
+.threads-event-code {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.625rem;
+  color: var(--color-ink-400);
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-850);
+  padding: 0.04rem 0.35rem;
+  border-radius: 0.28rem;
+}
+.threads-event-retry {
+  appearance: none;
+  padding: 0.1rem 0.48rem;
+  border-radius: 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-ink-700));
+  background: var(--color-ink-850);
+  color: var(--color-accent-400, var(--color-accent));
+  font-size: var(--text-micro);
+  font-weight: 500;
+  cursor: pointer;
+}
+.threads-event-retry:hover {
+  background: var(--color-ink-800);
 }
 .threads-silent-row {
   display: flex;
