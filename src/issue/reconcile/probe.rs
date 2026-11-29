@@ -160,19 +160,7 @@ pub(super) enum Verdict<'a> {
 fn lane_tip(root: &Path, branch: &str) -> Option<(String, bool)> {
     finish::branch_tip(root, branch)
         .map(|t| (t, true))
-        .or_else(|| {
-            finish::git(
-                root,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    &format!("refs/remotes/origin/{branch}"),
-                ],
-            )
-            .ok()
-            .map(|t| (t, false))
-        })
+        .or_else(|| finish::tracking_tip(root, branch).map(|t| (t, false)))
 }
 
 /// The note-driven arm's freshness check (CAD-823): a notes-derived
@@ -288,22 +276,27 @@ fn lane_integration(project: &project::Project, root: &Path, branch: &str) -> Op
 pub(super) struct LaneTarget<'a> {
     root: &'a Path,
     branch: &'a str,
-    into: String,
+    into: Option<String>,
     oid: Option<String>,
     tip: Option<String>,
 }
 
 impl LaneTarget<'_> {
     pub(super) fn still_current(&self, project: &project::Project) -> bool {
-        lane_integration(project, self.root, self.branch).as_deref() == Some(self.into.as_str())
-            && finish::merge_target_oid(self.root, &self.into) == self.oid
+        lane_integration(project, self.root, self.branch) == self.into
+            && self
+                .into
+                .as_deref()
+                .and_then(|into| finish::merge_target_oid(self.root, into))
+                == self.oid
             && lane_tip(self.root, self.branch).map(|(oid, _)| oid) == self.tip
     }
 
     fn covers_linked(&self, pr: &Pr) -> bool {
-        self.tip
+        self.into
             .as_deref()
-            .is_some_and(|tip| covers(self.root, &self.into, Some(tip), pr))
+            .zip(self.tip.as_deref())
+            .is_some_and(|(into, tip)| covers(self.root, into, Some(tip), pr))
     }
 }
 
@@ -318,7 +311,7 @@ pub(super) fn classify<'a>(
         return (Verdict::Skip("no-refs"), json!({}));
     }
     let mut detail_lanes = Vec::new();
-    let mut targets = Vec::new();
+    let mut targets = Vec::with_capacity(p.lanes.len());
     let mut merged: Option<(&'static str, String, Option<u64>)> = None;
     let mut open_pr: Option<u64> = None;
     let mut closed_pr = false;
@@ -340,7 +333,6 @@ pub(super) fn classify<'a>(
         let tip_pair = lane_tip(root, branch);
         let tip = tip_pair.as_ref().map(|(tip, _)| tip.as_str());
         has_live_lane |= tip.is_some();
-        let mut branch_merged = false;
         let mut row = json!({
             "branch": branch,
             "tip": tip,
@@ -401,7 +393,6 @@ pub(super) fn classify<'a>(
                     prs.iter()
                         .find(|pr| pr.state == "merged" && covers(root, into, tip, pr))
                 }) {
-                    branch_merged = true;
                     merged_at = merged_at.max(pr.merged_at);
                     merged.get_or_insert(("pr", branch.clone(), Some(pr.number)));
                 } else if into.is_none() {
@@ -409,15 +400,14 @@ pub(super) fn classify<'a>(
                 }
             }
         }
-        if let Some(into) = into.filter(|_| tip.is_some() || branch_merged) {
-            targets.push(LaneTarget {
-                root,
-                branch,
-                into,
-                oid,
-                tip: tip_pair.map(|(tip, _)| tip),
-            });
-        }
+        // A linked PR can also depend on a recorded lane's tip being absent.
+        targets.push(LaneTarget {
+            root,
+            branch,
+            into,
+            oid,
+            tip: tip_pair.map(|(tip, _)| tip),
+        });
         detail_lanes.push(row);
     }
     for url in &p.pr_urls {

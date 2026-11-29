@@ -48,7 +48,7 @@ pub(crate) fn branch_tip(root: &Path, branch: &str) -> Option<String> {
     if branch.is_empty() {
         return None;
     }
-    git(
+    git_local(
         root,
         &[
             "rev-parse",
@@ -94,7 +94,7 @@ pub(crate) fn not_started(root: &Path, branch: &str, tip: &str) -> bool {
 
 /// The tracking tip once: `rev-parse refs/remotes/origin/<branch>`.
 pub(crate) fn tracking_tip(root: &Path, branch: &str) -> Option<String> {
-    git(
+    git_local(
         root,
         &[
             "rev-parse",
@@ -343,13 +343,13 @@ mod tests {
         (tmp, root, tip)
     }
 
-    fn evidence(tip: &str, remote: Option<&str>) -> Evidence {
+    fn evidence(root: &Path, tip: &str, remote: Option<&str>) -> Evidence {
         Evidence {
             state: Branch::Open {
                 tip: tip.to_string(),
             },
-            into: Some("main".to_string()),
-            into_sha: None,
+            into: Some("refs/heads/main".to_string()),
+            into_sha: Some(merge_target_oid(root, "refs/heads/main").unwrap()),
             remote_tip: remote.map(str::to_string),
             remote_cmp: true,
             remote_note: None,
@@ -363,7 +363,7 @@ mod tests {
     fn a_pushed_squash_merged_lane_still_releases() {
         let (_tmp, root, tip) = squash_merged_lane();
         assert_eq!(merge_rule(&root, "cadence/lane", &tip, "main"), None);
-        let ev = evidence(&tip, Some(&tip));
+        let ev = evidence(&root, &tip, Some(&tip));
         let (how, deletable, block) = survivability(&ev, &root, "cadence/lane");
         assert_eq!(how, None);
         assert_eq!(deletable.as_deref(), Some(tip.as_str()));
@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn a_squash_merged_lane_with_no_unique_content_releases() {
         let (_tmp, root, tip) = squash_merged_lane();
-        let ev = evidence(&tip, None);
+        let ev = evidence(&root, &tip, None);
         let (how, deletable, block) = survivability(&ev, &root, "cadence/lane");
         assert_eq!(how, None);
         assert_eq!(deletable.as_deref(), Some(tip.as_str()));
@@ -394,7 +394,7 @@ mod tests {
         git(&root, &["add", "only-here.txt"]).unwrap();
         git(&root, &["commit", "-m", "work only on the lane"]).unwrap();
         let tip = git(&root, &["rev-parse", "HEAD"]).unwrap();
-        let ev = evidence(&tip, None);
+        let ev = evidence(&root, &tip, None);
         let (how, deletable, block) = survivability(&ev, &root, "cadence/lane");
         assert_eq!(how, None);
         assert_eq!(deletable, None);

@@ -1,5 +1,6 @@
 //! Git and merge-evidence probes for `issue finish`.
 
+use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 
 use super::hosted::github_slug;
@@ -12,7 +13,26 @@ pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// the same bounded probes for its merge classification.
 #[doc(hidden)]
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = git_out(dir, args, &[])?;
+    git_with_env(dir, args, &[])
+}
+
+/// Ref probes used under the tracker lock must not lazily fetch from a
+/// promisor remote, including on Git versions that ignore GIT_NO_LAZY_FETCH.
+pub(super) fn git_local(dir: &Path, args: &[&str]) -> Result<String> {
+    git_with_env(
+        dir,
+        args,
+        &[
+            ("GIT_OPTIONAL_LOCKS", OsStr::new("0")),
+            ("GIT_NO_LAZY_FETCH", OsStr::new("1")),
+            ("GIT_ALLOW_PROTOCOL", OsStr::new("")),
+            ("GIT_TERMINAL_PROMPT", OsStr::new("0")),
+        ],
+    )
+}
+
+fn git_with_env(dir: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> Result<String> {
+    let out = git_out(dir, args, env)?;
     if !out.status.success() {
         return Err(Error::rejected(format!(
             "git {} failed in {}: {}",
@@ -53,7 +73,7 @@ pub(crate) fn git_branch(dir: &Path) -> Result<Option<String>> {
 }
 
 /// Raw bounded git output for probes that need stdout on any exit.
-pub(crate) fn git_out(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Result<Output> {
+pub(crate) fn git_out(dir: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> Result<Output> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir).args(args);
     for (k, v) in env {
@@ -117,7 +137,7 @@ pub(crate) fn target_branch(into: &str) -> &str {
 
 /// Resolve this exact local ref, not a similarly named tag or path.
 pub(crate) fn merge_target_oid(root: &Path, into: &str) -> Option<String> {
-    git(root, &["show-ref", "--hash", "--verify", into]).ok()
+    git_local(root, &["show-ref", "--hash", "--verify", into]).ok()
 }
 
 pub(crate) fn ancestor(root: &Path, branch: &str, into: &str) -> bool {
@@ -227,7 +247,7 @@ pub(crate) fn patch_applied(root: &Path, tip: &str, into: &str) -> bool {
         return false;
     };
     let index = tmp.path().join("index");
-    let env = [("GIT_INDEX_FILE", index.as_path())];
+    let env = [("GIT_INDEX_FILE", index.as_os_str())];
     // git_out is Ok on any exit status — the check is the exit code.
     let seeded = git_out(root, &["read-tree", into], &env)
         .map(|o| o.status.success())
@@ -373,8 +393,8 @@ mod tests {
         // and the block that keeps the lane.
         let ev = Evidence {
             state: Branch::Open { tip: tip.clone() },
-            into: Some("main".to_string()),
-            into_sha: None,
+            into: Some("refs/heads/main".to_string()),
+            into_sha: Some(merge_target_oid(&root, "refs/heads/main").unwrap()),
             remote_tip: None,
             remote_cmp: true,
             remote_note: None,
