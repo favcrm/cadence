@@ -856,3 +856,408 @@ fn frozen_kernel_abi_accepts_the_listed_kernels_and_refuses_the_rest() {
         assert!(!supported_kernel_abi(release), "{release}");
     }
 }
+
+/// CAD-2915 independent acceptance check for the Linux `do_exit()` TOCTOU on
+/// `/proc/<pid>/fd` `PermissionDenied` (`EACCES`): only a process confirmed dead
+/// (`Z`/`X`) or gone on re-check resolves cleanly, while any still-live
+/// own-UID process with unexplained `PermissionDenied` on `fd/` or `status`
+/// still refuses deletion and any lane holder is still named.
+#[cfg(all(test, target_os = "linux"))]
+mod cad2915_acceptance {
+    use super::*;
+    use std::ffi::CString;
+    use std::io::Write;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::time::{Duration, Instant};
+    use tempfile::{Builder, TempDir};
+
+    struct ModeGuard {
+        path: PathBuf,
+        restore: u32,
+    }
+
+    impl ModeGuard {
+        fn lock(path: PathBuf, mode: u32, restore: u32) -> Self {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            Self { path, restore }
+        }
+    }
+
+    impl Drop for ModeGuard {
+        fn drop(&mut self) {
+            let _ =
+                std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(self.restore));
+        }
+    }
+
+    fn write_fifo_once(path: &Path, payload: &str, cancel: &AtomicBool) -> io::Result<()> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+        }
+        let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+        }
+        file.write_all(payload.as_bytes())?;
+        drop(file);
+        Ok(())
+    }
+
+    fn wait_for_close_nowrite(
+        inotify_fd: &OwnedFd,
+        wd: libc::c_int,
+        cancel: &AtomicBool,
+    ) -> io::Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "timed out waiting for FIFO reader close (IN_CLOSE_NOWRITE)",
+                ));
+            }
+            let timeout_ms = i32::try_from(remaining.as_millis().max(1)).unwrap_or(i32::MAX);
+            let mut pfd = libc::pollfd {
+                fd: inotify_fd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: `pfd` points to one initialized `pollfd` valid for the call.
+            let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+            if rc < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(err);
+            }
+            if rc == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "timed out waiting for FIFO reader close (IN_CLOSE_NOWRITE)",
+                ));
+            }
+            if (pfd.revents & libc::POLLIN) == 0 {
+                return Err(io::Error::other(format!(
+                    "inotify poll returned unexpected revents: {:#x}",
+                    pfd.revents
+                )));
+            }
+            let mut buf = [0u8; 1024];
+            // SAFETY: `buf` is a writable stack buffer of `buf.len()` bytes for `inotify_fd`.
+            let n =
+                unsafe { libc::read(inotify_fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+            if n < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(err);
+            }
+            let n = n as usize;
+            if n == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "inotify fd reached unexpected EOF",
+                ));
+            }
+            let hdr_size = std::mem::size_of::<libc::inotify_event>();
+            let mut offset = 0usize;
+            while offset + hdr_size <= n {
+                // SAFETY: `offset + hdr_size <= n` guarantees `buf[offset..]` holds one `inotify_event`.
+                let event = unsafe {
+                    std::ptr::read_unaligned(buf.as_ptr().add(offset).cast::<libc::inotify_event>())
+                };
+                if (event.mask & (libc::IN_Q_OVERFLOW | libc::IN_IGNORED)) != 0 {
+                    return Err(io::Error::other(format!(
+                        "inotify watch lost event or was removed: {:#x}",
+                        event.mask
+                    )));
+                }
+                if event.wd == wd && (event.mask & libc::IN_CLOSE_NOWRITE) != 0 {
+                    return Ok(());
+                }
+                offset += hdr_size + event.len as usize;
+            }
+        }
+    }
+
+    struct FifoStatusWriter {
+        path: PathBuf,
+        cancel: Arc<AtomicBool>,
+        done_rx: mpsc::Receiver<()>,
+        handle: Option<std::thread::JoinHandle<io::Result<()>>>,
+    }
+
+    impl FifoStatusWriter {
+        fn spawn(path: PathBuf, first: String, second: String) -> Self {
+            let c_path = CString::new(path.as_os_str().as_bytes())
+                .expect("FIFO status path contains interior NUL");
+            // SAFETY: `inotify_init1` takes flags only and returns a new fd or -1.
+            let raw_inotify = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+            assert!(
+                raw_inotify >= 0,
+                "inotify_init1 failed: {}",
+                io::Error::last_os_error()
+            );
+            // SAFETY: `raw_inotify` is a newly opened fd owned exclusively by `inotify_fd`.
+            let inotify_fd = unsafe { OwnedFd::from_raw_fd(raw_inotify) };
+            // SAFETY: `inotify_fd` is open and `c_path` is a valid NUL-terminated path.
+            let wd = unsafe {
+                libc::inotify_add_watch(
+                    inotify_fd.as_raw_fd(),
+                    c_path.as_ptr(),
+                    libc::IN_CLOSE_NOWRITE,
+                )
+            };
+            assert!(
+                wd >= 0,
+                "inotify_add_watch failed: {}",
+                io::Error::last_os_error()
+            );
+
+            let cancel = Arc::new(AtomicBool::new(false));
+            let (done_tx, done_rx) = mpsc::channel();
+            let thread_path = path.clone();
+            let thread_cancel = Arc::clone(&cancel);
+            let handle = std::thread::spawn(move || -> io::Result<()> {
+                let _watch_fd = inotify_fd;
+                write_fifo_once(&thread_path, &first, &thread_cancel)?;
+                wait_for_close_nowrite(&_watch_fd, wd, &thread_cancel)?;
+                write_fifo_once(&thread_path, &second, &thread_cancel)?;
+                let _ = done_tx.send(());
+                Ok(())
+            });
+            Self {
+                path,
+                cancel,
+                done_rx,
+                handle: Some(handle),
+            }
+        }
+
+        fn finish(mut self) {
+            match self.done_rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!("FIFO status writer did not complete both reads within 5s");
+                }
+            }
+            let res = self
+                .handle
+                .take()
+                .expect("writer handle present")
+                .join()
+                .expect("FIFO status writer thread panicked");
+            res.expect("FIFO status writer failed");
+        }
+    }
+
+    impl Drop for FifoStatusWriter {
+        fn drop(&mut self) {
+            if let Some(handle) = self.handle.take() {
+                self.cancel.store(true, Ordering::Release);
+                let unblock = std::fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&self.path);
+                // Close the non-blocking reader immediately so both a blocked
+                // O_WRONLY open and an IN_CLOSE_NOWRITE wait wake before join.
+                drop(unblock);
+                let _ = handle.join();
+            }
+        }
+    }
+
+    struct Fixture {
+        _root: TempDir,
+        proc_root: PathBuf,
+        lane: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = Builder::new().prefix("c2915u-").tempdir_in("/tmp").unwrap();
+            let proc_root = root.path().join("proc");
+            let lane = root.path().join("lane");
+            std::fs::create_dir_all(&lane).unwrap();
+            std::fs::create_dir_all(proc_root.join("self/ns")).unwrap();
+            std::fs::create_dir_all(proc_root.join("2/ns")).unwrap();
+            let canon = proc_root.canonicalize().unwrap();
+            std::fs::write(
+                proc_root.join("self/mountinfo"),
+                format!(
+                    "1 23 0:55 / {} rw,nosuid,nodev,noexec,relatime - proc proc rw\n",
+                    canon.display()
+                ),
+            )
+            .unwrap();
+            std::fs::write(proc_root.join("self/kernel-release"), "7.0.0\n").unwrap();
+            std::fs::write(
+                proc_root.join("2/stat"),
+                "2 (kthreadd) S 0 0 0 0 -1 2097152 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+            )
+            .unwrap();
+            symlink("pid:[42]", proc_root.join("self/ns/pid")).unwrap();
+            symlink("pid:[42]", proc_root.join("2/ns/pid")).unwrap();
+            std::fs::write(
+                proc_root.join("self/status"),
+                "Name:\tt\nState:\tR (running)\nNSpid:\t7\nCapPrm:\t0000000000000000\n",
+            )
+            .unwrap();
+            let fixture = Self {
+                _root: root,
+                proc_root,
+                lane,
+            };
+            fixture.process(2, Path::new("/"), &[], "S (sleeping)");
+            fixture
+        }
+
+        fn status_text(state: &str) -> String {
+            let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+            format!(
+                "Name:\tfixture\nState:\t{state}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nGid:\t{gid}\t{gid}\t{gid}\t{gid}\nGroups:\t{gid}\nCapEff:\t0000000000000000\nCapPrm:\t0000000000000000\n"
+            )
+        }
+
+        fn process(&self, pid: u32, cwd: &Path, fds: &[&Path], state: &str) -> PathBuf {
+            let dir = self.proc_root.join(pid.to_string());
+            std::fs::create_dir_all(dir.join("fd")).unwrap();
+            std::fs::write(dir.join("status"), Self::status_text(state)).unwrap();
+            symlink(cwd, dir.join("cwd")).unwrap();
+            for (i, fd) in fds.iter().enumerate() {
+                symlink(fd, dir.join("fd").join((3 + i).to_string())).unwrap();
+            }
+            dir
+        }
+
+        fn fifo_process(&self, pid: u32, cwd: &Path) -> PathBuf {
+            let dir = self.proc_root.join(pid.to_string());
+            std::fs::create_dir_all(dir.join("fd")).unwrap();
+            symlink(cwd, dir.join("cwd")).unwrap();
+            let status_path = dir.join("status");
+            let c_path = CString::new(status_path.as_os_str().as_bytes()).unwrap();
+            let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+            assert_eq!(rc, 0, "mkfifo failed: {}", io::Error::last_os_error());
+            dir
+        }
+
+        fn lane_canon(&self) -> PathBuf {
+            self.lane.canonicalize().unwrap()
+        }
+
+        fn scan(&self) -> ProcessUse {
+            process_use_under_from_proc_root(&self.lane, &self.proc_root).unwrap()
+        }
+    }
+
+    #[test]
+    fn live_own_uid_unexplained_fd_eacces_refuses_and_keeps_sibling_holder() {
+        let p = Fixture::new();
+        let lane_canon = p.lane_canon();
+        p.process(931, Path::new("/"), &[&lane_canon], "S (sleeping)");
+        let live_eacces = p.process(930, Path::new("/"), &[], "S (sleeping)");
+        let fd_guard = ModeGuard::lock(live_eacces.join("fd"), 0o000, 0o700);
+        let uses = p.scan();
+        drop(fd_guard);
+        assert!(
+            uses.enumeration_error.is_some(),
+            "unexplained fd EACCES on live own-UID process must refuse"
+        );
+        assert!(
+            uses.fd.contains(&931),
+            "sibling lane holder must remain named: {:?}",
+            uses.fd
+        );
+        assert!(
+            !uses.excused.contains(&930),
+            "live own-UID process must not be excused: {:?}",
+            uses.excused
+        );
+    }
+
+    #[test]
+    fn live_own_uid_cwd_holder_with_fd_eacces_is_named_and_refuses() {
+        let p = Fixture::new();
+        let lane_canon = p.lane_canon();
+        let cwd_holder = p.process(932, &lane_canon, &[], "S (sleeping)");
+        let fd_guard = ModeGuard::lock(cwd_holder.join("fd"), 0o000, 0o700);
+        let uses = p.scan();
+        drop(fd_guard);
+        assert!(
+            uses.enumeration_error.is_some(),
+            "live own-UID cwd holder with fd EACCES must refuse"
+        );
+        assert!(
+            uses.cwd.contains(&932),
+            "cwd lane holder must remain named: {:?}",
+            uses.cwd
+        );
+        assert!(
+            !uses.excused.contains(&932),
+            "lane holder must not be excused: {:?}",
+            uses.excused
+        );
+    }
+
+    #[test]
+    fn unreadable_status_eacces_refuses_and_is_never_policy_excused() {
+        let p = Fixture::new();
+        let status_eacces = p.process(933, Path::new("/"), &[], "S (sleeping)");
+        let status_guard = ModeGuard::lock(status_eacces.join("status"), 0o000, 0o644);
+        let uses = p.scan();
+        drop(status_guard);
+        assert!(
+            uses.enumeration_error.is_some(),
+            "EACCES on /proc/<pid>/status must refuse"
+        );
+        assert!(
+            !uses.excused.contains(&933),
+            "unreadable status must never be policy-excused: {:?}",
+            uses.excused
+        );
+    }
+
+    #[test]
+    fn exiting_own_uid_becoming_zombie_on_recheck_resolves_cleanly_and_keeps_holder() {
+        let p = Fixture::new();
+        let lane_canon = p.lane_canon();
+        p.process(935, Path::new("/"), &[&lane_canon], "S (sleeping)");
+        let exiting = p.fifo_process(934, Path::new("/"));
+        let fd_guard = ModeGuard::lock(exiting.join("fd"), 0o000, 0o700);
+        let writer = FifoStatusWriter::spawn(
+            exiting.join("status"),
+            Fixture::status_text("S (sleeping)"),
+            Fixture::status_text("Z (zombie)"),
+        );
+        let uses = p.scan();
+        writer.finish();
+        drop(fd_guard);
+        assert!(
+            uses.enumeration_error.is_none(),
+            "confirmed zombie on re-check should resolve cleanly: {:?}",
+            uses.enumeration_error
+        );
+        assert!(
+            !uses.cwd.contains(&934) && !uses.fd.contains(&934) && !uses.excused.contains(&934),
+            "exiting zombie pid must not appear in cwd/fd/excused: cwd={:?} fd={:?} excused={:?}",
+            uses.cwd,
+            uses.fd,
+            uses.excused
+        );
+        assert_eq!(
+            uses.fd,
+            vec![935],
+            "separate live lane holder must remain named"
+        );
+    }
+}
