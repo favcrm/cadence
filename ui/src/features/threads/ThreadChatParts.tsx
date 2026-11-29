@@ -103,6 +103,7 @@ export function ChannelTurn({
   markdown,
   inlineFormat,
   mentionStatus,
+  mentionNames,
   attachments,
   after,
   onOpenIssue,
@@ -119,6 +120,7 @@ export function ChannelTurn({
   markdown?: boolean;
   inlineFormat?: boolean;
   mentionStatus?: ReadonlyMap<string, MentionBadgeStatus>;
+  mentionNames?: readonly string[];
   attachments?: ReactNode;
   after?: ReactNode;
   onOpenIssue?: (id: string) => void;
@@ -171,10 +173,20 @@ export function ChannelTurn({
                 }`}
               >
                 {(me || inlineFormat) && typeof children === "string" ? (
-                  <OperatorText text={readableAnswer(children)} mentionStatus={mentionStatus} />
+                  <OperatorText
+                    text={readableAnswer(children)}
+                    mentionStatus={mentionStatus}
+                    mentionNames={mentionNames}
+                  />
                 ) : markdown && typeof children === "string" ? (
                   <div className="answer-body issue-reader">
-                    <Md text={children} idTokens onOpen={onOpenIssue} knownIssue={knownIssue} />
+                    <Md
+                      text={children}
+                      idTokens
+                      onOpen={onOpenIssue}
+                      knownIssue={knownIssue}
+                      mentionNames={mentionNames}
+                    />
                   </div>
                 ) : (
                   children

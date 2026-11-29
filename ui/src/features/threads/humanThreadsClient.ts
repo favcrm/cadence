@@ -25,6 +25,9 @@ export interface HumanRoomSummary {
   creator: string;
   created: number;
   unread: number;
+  last_post_preview?: string | null;
+  last_post_at?: number | null;
+  last_post_sender?: string | null;
 }
 
 export interface HumanMember {

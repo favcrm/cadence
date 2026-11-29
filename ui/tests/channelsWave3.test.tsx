@@ -103,12 +103,12 @@ async function main(): Promise<void> {
   const { LocaleProvider } = require<typeof LocaleModule>("../src/lib/locale");
   const { allowPrivateReads, resetPrivateSession } = require<typeof SessionModule>("../src/lib/privateSession");
   const { setSessionKey } = require<typeof SessionKeyModule>("../src/lib/sessionKey");
-  const { setComposerContent } = require<typeof ComposerStoreModule>("../src/features/app-shell/chat/composerStore");
+  const { composerDraftState, setComposerContent } = require<typeof ComposerStoreModule>("../src/features/app-shell/chat/composerStore");
   const {
     createHumanThreadsStreamStore,
     parseHumanThreadsPreviewFrame,
   } = require<typeof StreamModule>("../src/features/threads/humanThreadsStream");
-  const { HumanRoomTimeline, HumanContextPanel } = require<typeof HumanThreadsModule>("../src/features/threads/HumanThreads");
+  const { HumanRoomRows, HumanRoomTimeline, HumanContextPanel } = require<typeof HumanThreadsModule>("../src/features/threads/HumanThreads");
 
   setSessionKey("channels-wave3-test");
   allowPrivateReads();
@@ -507,6 +507,104 @@ async function main(): Promise<void> {
     for (let i = 0; i < 5; i += 1) await flushUi();
 
     equal(memberAdditions, [{ human_subject: "sub-bob" }], "unified Add dialog calls addHumanMember with human_subject");
+
+    // 4. CAD-2910 UX polish: Thinking… placeholder, quick-mention chips, rail click, and sidebar previews
+    // (a) Thinking… fallback when working agent has no explicit step
+    roomPage = {
+      ...roomPage,
+      events: [],
+      active_agents: [
+        { id: "uid-bookkeeper", alias: "bookkeeper", look: "bookkeeper", state: "working", started_at: 1_700_000_091_000 },
+      ],
+    };
+    await React.act(async () => {
+      root.render(
+        React.createElement(LocaleProvider, null,
+          React.createElement(HumanRoomTimeline, {
+            id: "grp_wave3",
+            me,
+            refresh: 2,
+            onState: () => {},
+            onOpenContext: () => {},
+            onChanged: () => {},
+            isDm: false,
+            roomTitle: "finance-ops",
+            people,
+          }),
+        ),
+      );
+    });
+    for (let i = 0; i < 4; i += 1) await flushUi();
+    assert(
+      (host.querySelector(".threads-live-status")?.textContent ?? "").includes("Thinking…"),
+      "shows Thinking… status before streamed tokens arrive",
+    );
+
+    // (b) Quick-mention chip inserts @bookkeeper cleanly into composerStore
+    setComposerContent("threads-human:grp_wave3", "Check", []);
+    const quickChip = host.querySelector<HTMLButtonElement>(".threads-quick-mention-chip");
+    assert(quickChip !== null && (quickChip.textContent ?? "").includes("@bookkeeper"), "renders @bookkeeper quick-mention chip");
+    await React.act(async () => {
+      quickChip.click();
+    });
+    equal(composerDraftState("threads-human:grp_wave3").text, "Check @bookkeeper ", "quick-mention chip appends spaced @bookkeeper ");
+
+    // (c) Right-rail member click inserts @alice-chen without self click button
+    const railMentionBtns = Array.from(ctxHost.querySelectorAll<HTMLButtonElement>(".threads-member-mention-btn"));
+    assert(railMentionBtns.length >= 2, "renders clickable mention buttons for teammate and shared agent (excluding self)");
+    const aliceBtn = railMentionBtns.find((btn) => (btn.textContent ?? "").includes("Alice Chen"));
+    assert(aliceBtn !== undefined, "Alice Chen teammate row is clickable to mention");
+    await React.act(async () => {
+      aliceBtn.click();
+    });
+    equal(composerDraftState("threads-human:grp_wave3").text, "Check @bookkeeper @alice-chen ", "right-rail click inserts @alice-chen ");
+
+    // (d) Sidebar HumanRoomRows renders last_post_preview + fallback label + allRoomPreviews stability
+    const streamSnapStore = createHumanThreadsStreamStore();
+    assert(streamSnapStore.allRoomPreviews().size === 0, "empty allRoomPreviews returns empty map");
+    streamSnapStore.applyPreviewFrame({ room: "grp_wave3", agent_id: "uid-bk", alias: "bookkeeper", state: "streaming", text: "Hello" });
+    assert(streamSnapStore.allRoomPreviews() === streamSnapStore.allRoomPreviews(), "allRoomPreviews preserves referential stability");
+    assert(streamSnapStore.allRoomPreviews().get("grp_wave3")?.length === 1, "allRoomPreviews exposes active room preview");
+
+    const sidebarHost = document.createElement("ul");
+    document.body.append(sidebarHost);
+    const sidebarRoot = createRoot(sidebarHost);
+    await React.act(async () => {
+      sidebarRoot.render(
+        React.createElement(LocaleProvider, null,
+          React.createElement(HumanRoomRows, {
+            rooms: [
+              {
+                id: "grp_wave3",
+                kind: "mixed_group",
+                title: "Finance Ops",
+                creator: "h-me",
+                created: 100,
+                unread: 2,
+                last_post_preview: "Reconciled October ledger",
+                last_post_sender: "Alice Chen",
+                last_post_at: 1_700_000_120,
+              },
+              {
+                id: "dm_1",
+                kind: "dm",
+                title: "Bob Lin",
+                creator: "h-me",
+                created: 100,
+                unread: 0,
+              },
+            ],
+            openId: "dm_1",
+            hrefFor: (id) => `/threads?h=${id}`,
+          }),
+        ),
+      );
+    });
+    const sidebarText = sidebarHost.textContent ?? "";
+    assert(sidebarText.includes("Alice Chen: Reconciled October ledger"), "sidebar renders last_post_sender + last_post_preview");
+    assert(sidebarText.includes("DM"), "sidebar falls back to kind label when preview is absent");
+    await React.act(async () => sidebarRoot.unmount());
+    sidebarHost.remove();
   } finally {
     await React.act(async () => {
       ctxRoot.unmount();

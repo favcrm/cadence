@@ -38,6 +38,7 @@ export const HUMAN_POLL_MS = 20_000;
 const VALID_SCOPES = new Set<string>(["rooms", "room", "notifications"]);
 const VALID_PREVIEW_STATES = new Set<string>(["queued", "working", "streaming", "clear"]);
 const EMPTY_PREVIEWS: readonly ChannelLivePreview[] = [];
+const EMPTY_ALL_PREVIEWS: ReadonlyMap<string, readonly ChannelLivePreview[]> = new Map();
 
 export function parseHumanThreadsFrame(
   raw: string,
@@ -104,6 +105,7 @@ export interface HumanThreadsStreamStore {
   subscribe: (listener: (msg: HumanThreadsPushMessage) => void) => () => void;
   subscribePreviews: (listener: () => void) => () => void;
   previewsForRoom: (roomId: string | null) => readonly ChannelLivePreview[];
+  allRoomPreviews: () => ReadonlyMap<string, readonly ChannelLivePreview[]>;
   applyPreviewFrame: (frame: HumanThreadsPreviewFrame) => void;
   clearRoomPreviews: (roomId: string) => void;
   isLive: () => boolean;
@@ -117,6 +119,7 @@ export function createHumanThreadsStreamStore(
   const previewListeners = new Set<() => void>();
   const previewsByRoom = new Map<string, Map<string, ChannelLivePreview>>();
   const roomSnapshots = new Map<string, readonly ChannelLivePreview[]>();
+  let allRoomsSnapshot: ReadonlyMap<string, readonly ChannelLivePreview[]> = EMPTY_ALL_PREVIEWS;
   let sub: SseSubscription | null = null;
   let status: "idle" | "live" | "degraded" | "stopped" = "idle";
   let openedOnce = false;
@@ -137,16 +140,22 @@ export function createHumanThreadsStreamStore(
     else setTimeout(flush, 16);
   };
 
+  const invalidateAllSnapshot = () => {
+    allRoomsSnapshot = EMPTY_ALL_PREVIEWS;
+  };
+
   const clearAllPreviews = () => {
     if (previewsByRoom.size === 0) return;
     previewsByRoom.clear();
     roomSnapshots.clear();
+    invalidateAllSnapshot();
     notifyPreviews();
   };
 
   const clearRoomPreviews = (roomId: string) => {
     if (!previewsByRoom.delete(roomId)) return;
     roomSnapshots.delete(roomId);
+    invalidateAllSnapshot();
     notifyPreviews();
   };
 
@@ -156,6 +165,7 @@ export function createHumanThreadsStreamStore(
       if (!roomMap || !roomMap.delete(frame.agent_id)) return;
       if (roomMap.size === 0) previewsByRoom.delete(frame.room);
       roomSnapshots.delete(frame.room);
+      invalidateAllSnapshot();
       notifyPreviews();
       return;
     }
@@ -183,6 +193,7 @@ export function createHumanThreadsStreamStore(
           : {}),
     });
     roomSnapshots.delete(frame.room);
+    invalidateAllSnapshot();
     notifyPreviews();
   };
 
@@ -195,6 +206,18 @@ export function createHumanThreadsStreamStore(
     const snapshot = [...roomMap.values()];
     roomSnapshots.set(roomId, snapshot);
     return snapshot;
+  };
+
+  const allRoomPreviews = (): ReadonlyMap<string, readonly ChannelLivePreview[]> => {
+    if (previewsByRoom.size === 0) return EMPTY_ALL_PREVIEWS;
+    if (allRoomsSnapshot.size > 0) return allRoomsSnapshot;
+    const map = new Map<string, readonly ChannelLivePreview[]>();
+    for (const roomId of previewsByRoom.keys()) {
+      const snap = previewsForRoom(roomId);
+      if (snap.length > 0) map.set(roomId, snap);
+    }
+    allRoomsSnapshot = map.size > 0 ? map : EMPTY_ALL_PREVIEWS;
+    return allRoomsSnapshot;
   };
 
   const closeStream = () => {
@@ -269,6 +292,7 @@ export function createHumanThreadsStreamStore(
       };
     },
     previewsForRoom,
+    allRoomPreviews,
     applyPreviewFrame,
     clearRoomPreviews,
     isLive() {
@@ -296,8 +320,20 @@ export function clearChannelRoomPreviews(roomId: string): void {
 }
 
 const serverPreviewSnapshot = (): readonly ChannelLivePreview[] => EMPTY_PREVIEWS;
+const serverAllPreviewsSnapshot = (): ReadonlyMap<string, readonly ChannelLivePreview[]> =>
+  EMPTY_ALL_PREVIEWS;
+const getAllPreviewsSnapshot = (): ReadonlyMap<string, readonly ChannelLivePreview[]> =>
+  defaultStore.allRoomPreviews();
 
 export function useChannelRoomPreviews(roomId: string | null): readonly ChannelLivePreview[] {
   const getSnapshot = useCallback(() => defaultStore.previewsForRoom(roomId), [roomId]);
   return useSyncExternalStore(defaultStore.subscribePreviews, getSnapshot, serverPreviewSnapshot);
+}
+
+export function useAllChannelRoomPreviews(): ReadonlyMap<string, readonly ChannelLivePreview[]> {
+  return useSyncExternalStore(
+    defaultStore.subscribePreviews,
+    getAllPreviewsSnapshot,
+    serverAllPreviewsSnapshot,
+  );
 }

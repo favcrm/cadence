@@ -14,6 +14,7 @@ import type * as NotificationToastModule from "../src/features/threads/Notificat
 import type * as PeopleModule from "../src/features/mentions/useWorkspacePeople";
 import type * as RolesModule from "../src/features/agents/agentRoles";
 import type * as PartsModule from "../src/features/threads/ThreadChatParts";
+import type * as ThreadViewModule from "../src/features/home/ThreadView";
 import type * as ClientModule from "../src/features/threads/humanThreadsClient";
 import type * as LocaleModule from "../src/lib/locale";
 import type * as SessionModule from "../src/lib/privateSession";
@@ -99,6 +100,7 @@ async function main(): Promise<void> {
     applyMention,
     filterMentionCandidates,
     findActiveMention,
+    findMentionSpans,
     slugifyHandle,
     splitComposerHighlights,
     startsWithNote,
@@ -111,7 +113,8 @@ async function main(): Promise<void> {
   const { HumanContextPanel, HumanRoomTimeline } = require<typeof HumanThreadsModule>("../src/features/threads/HumanThreads");
   const NewHumanConversation = require<typeof NewConvModule>("../src/features/threads/NewHumanConversation").default;
   const { NotificationToastProvider } = require<typeof NotificationToastModule>("../src/features/threads/NotificationToast");
-  const { ThreadComposerFrame } = require<typeof PartsModule>("../src/features/threads/ThreadChatParts");
+  const { ChannelTurn, ThreadComposerFrame } = require<typeof PartsModule>("../src/features/threads/ThreadChatParts");
+  const { OperatorText } = require<typeof ThreadViewModule>("../src/features/home/ThreadView");
   const { LocaleProvider, translateUiText } = require<typeof LocaleModule>("../src/lib/locale");
   const { allowPrivateReads, resetPrivateSession } = require<typeof SessionModule>("../src/lib/privateSession");
   const { setSessionKey } = require<typeof SessionKeyModule>("../src/lib/sessionKey");
@@ -449,7 +452,7 @@ async function main(): Promise<void> {
 
   // Remove ConfirmDialog: role=alertdialog, target card, Cancel focus default + Escape keep member; Confirm sends DELETE
   const bobRow = Array.from(host.querySelectorAll<HTMLElement>("[data-roster-humans] li")).find((li) => li.textContent?.includes("Bob"));
-  const bobRemove = bobRow?.querySelector<HTMLButtonElement>("button");
+  const bobRemove = bobRow?.querySelector<HTMLButtonElement>(".threads-remove-btn");
   assert(bobRemove !== null, "Bob has Remove action for channel manager");
   await React.act(async () => { bobRemove!.click(); });
   await flush();
@@ -863,6 +866,56 @@ async function main(): Promise<void> {
       ]),
     `expected leading command + active human/agent mentions only, got ${JSON.stringify(spans)}`,
   );
+
+  // 11. CAD-2910 Full-name @mentions match multi-word knownNames intact without splitting.
+  equal(
+    findMentionSpans(
+      "Ping @Chris Chiang, vs @Chris Chiang2 and email@Chris Chiang.test and @bookkeeper",
+      ["Chris Chiang", "Mei Lin"],
+    ).map((m) => ({ raw: m.raw, handle: m.handle })),
+    [
+      { raw: "@Chris Chiang", handle: "chris-chiang" },
+      { raw: "@Chris", handle: "Chris" },
+      { raw: "@bookkeeper", handle: "bookkeeper" },
+    ],
+    "matches full multi-word display names longest-first while preserving trailing handle and email boundaries",
+  );
+  const fullMentionHost = document.createElement("div");
+  document.body.append(fullMentionHost);
+  const fullMentionRoot = createRoot(fullMentionHost);
+  await React.act(async () => {
+    fullMentionRoot.render(
+      React.createElement(LocaleProvider, null,
+        React.createElement(ChannelTurn, {
+          who: "bookkeeper",
+          me: false,
+          senderKind: "agent",
+          inlineFormat: true,
+          mentionNames: ["Chris Chiang"],
+          children: "Hi @Chris Chiang I checked the ledger.",
+        }),
+        React.createElement(OperatorText, {
+          text: "Thanks @Chris Chiang",
+          mentionNames: ["Chris Chiang"],
+        }),
+      ),
+    );
+  });
+  await flush();
+  const fullBadges = Array.from(fullMentionHost.querySelectorAll(".op-mention")).map((el) => ({
+    text: el.textContent,
+    handle: el.getAttribute("data-mention"),
+  }));
+  equal(
+    fullBadges,
+    [
+      { text: "@Chris Chiang", handle: "chris-chiang" },
+      { text: "@Chris Chiang", handle: "chris-chiang" },
+    ],
+    "renders intact @Chris Chiang mention badges via ChannelTurn and OperatorText",
+  );
+  await React.act(async () => fullMentionRoot.unmount());
+  fullMentionHost.remove();
 
   host.remove();
   resetPrivateSession();

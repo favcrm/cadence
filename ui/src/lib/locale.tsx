@@ -5240,6 +5240,12 @@ const CAD2907_ZHTW: Record<string, string> = {
   "Standby · replies on @mention": "待命中 · 提及 @時回覆",
   "Working…": "處理中…",
   "Replying…": "回覆中…",
+  "Thinking…": "思考中…",
+  "replying…": "回覆中…",
+  "thinking…": "思考中…",
+  "queued…": "排隊中…",
+  "Quick mention": "快速提及",
+  "Insert @mention": "插入 @提及",
 };
 for (const [key, value] of Object.entries(CAD2907_ZHTW)) {
   if (!(key in zhTW)) zhTW[key] = value;

@@ -40,9 +40,9 @@ function push(out: Inline[], token: Inline): void {
   else if (token.kind !== "text" || token.text !== "") out.push(token);
 }
 
-function pushTextWithMentions(out: Inline[], text: string): void {
+function pushTextWithMentions(out: Inline[], text: string, mentionNames?: readonly string[]): void {
   if (!text) return;
-  const mentions = findMentionSpans(text);
+  const mentions = findMentionSpans(text, mentionNames);
   if (mentions.length === 0) {
     push(out, { kind: "text", text });
     return;
@@ -56,30 +56,30 @@ function pushTextWithMentions(out: Inline[], text: string): void {
   if (at < text.length) push(out, { kind: "text", text: text.slice(at) });
 }
 
-function rich(text: string, out: Inline[]): void {
+function rich(text: string, out: Inline[], mentionNames?: readonly string[]): void {
   let at = 0;
   for (const m of text.matchAll(RICH)) {
-    pushTextWithMentions(out, text.slice(at, m.index));
+    pushTextWithMentions(out, text.slice(at, m.index), mentionNames);
     if (m[1] !== undefined) push(out, { kind: "link", text: m[1], href: m[2] });
     else if (m[3] !== undefined) push(out, { kind: "link", text: m[3], href: m[3] });
     else if (m[4] !== undefined) push(out, { kind: "strong", text: m[4] });
     else push(out, { kind: "em", text: m[5] ?? m[6] });
     at = m.index + m[0].length;
   }
-  pushTextWithMentions(out, text.slice(at));
+  pushTextWithMentions(out, text.slice(at), mentionNames);
 }
 
 /** The operator's text as inline tokens. Concatenating every token's
  *  source would give the text back; an unmatched marker stays literal. */
-export function inlineTokens(text: string): Inline[] {
+export function inlineTokens(text: string, mentionNames?: readonly string[]): Inline[] {
   const out: Inline[] = [];
   let at = 0;
   for (const m of text.matchAll(CODE)) {
-    rich(text.slice(at, m.index), out);
+    rich(text.slice(at, m.index), out, mentionNames);
     push(out, { kind: "code", text: m[1] });
     at = m.index + m[0].length;
   }
-  rich(text.slice(at), out);
+  rich(text.slice(at), out, mentionNames);
   return out;
 }
 
