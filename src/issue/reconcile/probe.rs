@@ -267,12 +267,13 @@ pub(super) fn probe(issue: &board::Issue) -> Probe {
     }
 }
 
-/// Did merged PR `pr` cover `tip`? Same rule as `finish::pr_merged`:
-/// the recorded head IS the tip, or the tip is its ancestor (local
-/// branch behind the merged head). Coverage is provable only against
-/// a local object — a deleted branch accepts the merge at face value:
-/// there is no unprotected work left to lose.
-fn covers(root: &Path, tip: Option<&str>, pr: &Pr) -> bool {
+/// Does this PR land on the expected base and cover the lane's work?
+/// Reconcile accepts a local tip behind the merged head, but only when
+/// Git can prove that ancestry. An absent branch has no work to protect.
+fn covers(root: &Path, into: Option<&str>, tip: Option<&str>, pr: &Pr) -> bool {
+    if into.is_some_and(|base| pr.base != base.strip_prefix("origin/").unwrap_or(base)) {
+        return false;
+    }
     match tip {
         None => true,
         Some(t) => {
@@ -289,6 +290,7 @@ pub(super) fn classify(p: &Probe, pr_list: PrLookup<'_>, pr_view: PrView<'_>) ->
         return (Verdict::Skip("no-refs"), json!({}));
     }
     let mut detail_lanes = Vec::new();
+    let mut linked_pr_lanes = Vec::new();
     let mut merged: Option<(&'static str, String, Option<u64>, Option<i64>)> = None;
     let mut open_pr: Option<u64> = None;
     let mut closed_pr = false;
@@ -302,7 +304,7 @@ pub(super) fn classify(p: &Probe, pr_list: PrLookup<'_>, pr_view: PrView<'_>) ->
     for (branch, root) in &p.lanes {
         let into = finish::default_ref(root);
         let tip_pair = lane_tip(root, branch);
-        let tip = tip_pair.as_ref().map(|(t, _)| t.clone());
+        let tip = tip_pair.as_ref().map(|(tip, _)| tip.as_str());
         let mut row = json!({
             "branch": branch,
             "tip": tip,
@@ -326,7 +328,7 @@ pub(super) fn classify(p: &Probe, pr_list: PrLookup<'_>, pr_view: PrView<'_>) ->
         if !started {
             row["local"] = json!("not-started");
             saw_not_started = true;
-        } else if let (Some(t), Some(into)) = (&tip, &into) {
+        } else if let (Some(t), Some(into)) = (tip, into.as_deref()) {
             // Local merge evidence — ancestry | cherry | patch | pr.
             if let Some(how) = finish::merged_claim(root, branch, t, into) {
                 row["local"] = json!(how);
@@ -350,21 +352,18 @@ pub(super) fn classify(p: &Probe, pr_list: PrLookup<'_>, pr_view: PrView<'_>) ->
                     open_pr.get_or_insert(pr.number);
                 }
                 closed_pr |= prs.iter().any(|pr| pr.state == "closed");
-                let base_ok = |pr: &&Pr| {
-                    into.as_deref()
-                        .map(|i| pr.base == i.strip_prefix("origin/").unwrap_or(i))
-                        .unwrap_or(true)
-                };
                 if let Some(pr) = prs
                     .iter()
                     .filter(|pr| pr.state == "merged")
-                    .filter(base_ok)
-                    .find(|pr| covers(root, tip.as_deref(), pr))
+                    .find(|pr| covers(root, into.as_deref(), tip, pr))
                 {
                     merged_at = merged_at.max(pr.merged_at);
                     merged.get_or_insert(("pr", branch.clone(), Some(pr.number), pr.merged_at));
                 }
             }
+        }
+        if let Some((tip, _)) = tip_pair.filter(|_| !p.pr_urls.is_empty()) {
+            linked_pr_lanes.push((root.as_path(), tip, into));
         }
         detail_lanes.push(row);
     }
@@ -384,6 +383,14 @@ pub(super) fn classify(p: &Probe, pr_list: PrLookup<'_>, pr_view: PrView<'_>) ->
                         }
                         "closed" => closed_pr = true,
                         "merged" => {
+                            // A linked merge does not prove delivery of later lane work.
+                            if !linked_pr_lanes.is_empty()
+                                && !linked_pr_lanes.iter().any(|(root, tip, into)| {
+                                    covers(root, into.as_deref(), Some(tip.as_str()), &pr)
+                                })
+                            {
+                                continue;
+                            }
                             merged_at = merged_at.max(pr.merged_at);
                             merged.get_or_insert((
                                 "pr",
