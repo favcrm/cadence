@@ -5301,6 +5301,15 @@ for (const [key, value] of Object.entries(CAD2907_ZHTW)) {
 
 const CAD2913_ZHTW: Record<string, string> = {
   "Focused in canvas": "已在畫布中聚焦",
+  "In canvas": "在畫布中",
+  "complete": "完成",
+  "Details": "詳情",
+  "Maximize": "最大化",
+  "Restore": "還原",
+  "Open in tab": "在新分頁開啟",
+  "List": "列表",
+  "Board": "看板",
+  "Ask": "詢問",
   "Triage blocked": "處理受阻項目",
   "Inspect in project": "在專案中檢視",
   "Open project": "開啟專案",

@@ -81,7 +81,7 @@ function ProjectCardLoaded({
 
   const status: CardStatus | undefined =
     state === "showing"
-      ? { text: t("Focused in canvas"), tone: "ok" }
+      ? { text: t("In canvas"), tone: "ok" }
       : state === "denied"
         ? { text: t("No access"), tone: "warn" }
         : state === "missing"

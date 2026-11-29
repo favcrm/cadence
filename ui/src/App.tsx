@@ -2158,7 +2158,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
       )}
 
       <Toast msg={toast} />
-      <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} />
+      <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesOn} />
     </div>
     </HireBlock.Provider>
     </WriteGate.Provider>

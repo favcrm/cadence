@@ -497,7 +497,15 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
  * (see `drawerLayout`); resizable by pointer and arrow keys; Esc closes; no
  * scrim, no focus trap.
  */
-export default function CanvasDrawer({ hosted = false, templateReviewEnabled = false }: { hosted?: boolean; templateReviewEnabled?: boolean }) {
+export default function CanvasDrawer({
+  hosted = false,
+  templateReviewEnabled = false,
+  milestonesEnabled = true,
+}: {
+  hosted?: boolean;
+  templateReviewEnabled?: boolean;
+  milestonesEnabled?: boolean;
+}) {
   const t = useTranslate();
   const canvas = useCanvas();
   const browser = useBrowserTab();
@@ -813,7 +821,7 @@ export default function CanvasDrawer({ hosted = false, templateReviewEnabled = f
                 onDragEnd={() => setDragged(null)}
               >
                 <button type="button" role="tab" aria-selected={on} className="cv-tab-label" onClick={() => focusTab(x.id)}>
-                  {x.app ? <span className="cv-mark"><AppGlyph name={x.app.appLabel ?? x.app.tag} size="xs" /></span> : x.project ? <span className="arttype cv-tab-kind num">PRJ</span> : x.issue ? <span className="arttype cv-tab-kind num">{x.issue.issue}</span> : null}
+                  {x.app ? <span className="cv-mark"><AppGlyph name={x.app.appLabel ?? x.app.tag} size="xs" /></span> : x.project ? <span className="cv-tab-kind num">PRJ</span> : x.issue ? <span className="cv-tab-kind num">ISS</span> : null}
                   <span className="cv-tab-title">{x.title}</span>
                 </button>
                 <button type="button" className="cv-tab-close" aria-label={`${t("Close")} ${x.title}`} onClick={() => {
@@ -950,6 +958,7 @@ export default function CanvasDrawer({ hosted = false, templateReviewEnabled = f
                 onExpand={() => setExpanded((v) => !v)}
                 onClose={closeAll}
                 onPaneClose={paneClose}
+                milestonesEnabled={milestonesEnabled}
               />
             ) : x.issue ? (
               <IssueViewBody

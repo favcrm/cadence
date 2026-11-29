@@ -4,6 +4,7 @@
  */
 import type { ResourceState } from "../../lib/cache";
 import type { IssueCard, IssueDetail, MilestoneRow, Project } from "../../lib/types";
+import type { ArtifactKind } from "./canvasStore";
 import {
   ARTIFACT_REF_ID,
   ISSUE_REF_ID,
@@ -213,7 +214,7 @@ export function cardAccessState(access: ResourceAccess, place: CardAccessPlace):
 export function resolveProjectAccess(
   projectKey: string,
   projectsState: ResourceState<Project[]>,
-  milestonesState: ResourceState<MilestoneRow[]>,
+  milestonesState?: ResourceState<MilestoneRow[]> | null,
 ): { projectRow: Project | null; access: ResourceAccess; restricted: RestrictedAccess } {
   const projectRow = projectsState.data?.find((p) => p.key === projectKey) ?? null;
   const projectsLoaded =
@@ -222,7 +223,7 @@ export function resolveProjectAccess(
     projectsState.status === "stale";
   const policyErr =
     classifyProjectError(projectsState.error, projectsState.discarded) ??
-    classifyProjectError(milestonesState.error, milestonesState.discarded);
+    classifyProjectError(milestonesState?.error, milestonesState?.discarded);
 
   const access: ResourceAccess =
     policyErr === "denied"
@@ -257,4 +258,48 @@ export function resolveIssueAccess(
   const restricted: RestrictedAccess =
     access === "denied" ? "denied" : access === "missing" ? "missing" : null;
   return { detail, access, restricted };
+}
+
+export type IssueCanvasTab = "details" | "activity";
+
+export function normalizeIssueCanvasTab(tab: IssueRefTab): IssueCanvasTab {
+  return tab === "activity" ? "activity" : "details";
+}
+
+export function resolveTrayArtifactLabel(
+  detail: IssueDetail | null,
+  artifactId: string,
+): string {
+  for (const row of detail?.local_assignment?.assignments ?? []) {
+    if (
+      row.deliverable?.type === "artifact" &&
+      row.deliverable.ref === artifactId &&
+      row.deliverable.title?.trim()
+    ) {
+      return row.deliverable.title.trim();
+    }
+  }
+  const matched = (detail?.artifacts ?? []).find((item) => item.name.includes(artifactId));
+  if (matched) {
+    const cleaned = matched.name
+      .replace(/^hosted:/, "")
+      .replace(`--${artifactId}`, "")
+      .replace(`-${artifactId}`, "")
+      .replace(artifactId, "")
+      .replace(/--+/g, "-")
+      .replace(/^-|-$/g, "")
+      .trim();
+    if (cleaned) return cleaned;
+  }
+  return artifactId;
+}
+
+export function detectTrayArtifactKind(mime: string, label = ""): ArtifactKind {
+  const lowMime = mime.toLowerCase();
+  const lowLabel = label.toLowerCase();
+  if (lowMime.includes("pdf") || lowLabel.endsWith(".pdf")) return "pdf";
+  if (lowMime.includes("html") || lowLabel.endsWith(".html") || lowLabel.endsWith(".htm")) return "html";
+  if (lowMime.includes("csv") || lowLabel.endsWith(".csv")) return "csv";
+  if (lowMime.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/.test(lowLabel)) return "image";
+  return "md";
 }

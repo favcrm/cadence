@@ -73,10 +73,12 @@ async function main() {
   const {
     filterProjectIssues,
     issueViewId,
+    normalizeIssueCanvasTab,
     normalizeIssueView,
     normalizeProjectView,
     projectStats,
     projectViewId,
+    resolveTrayArtifactLabel,
     stepQueueIssue,
   } = require("../src/features/canvas/boardView") as typeof import("../src/features/canvas/boardView");
   const {
@@ -212,6 +214,19 @@ async function main() {
     { total: 3, done: 1, open: 2, doing: 1, review: 1, blocked: 2, progressPct: 33, health: "blocked" },
     "projectStats calculation",
   );
+  equal(normalizeIssueCanvasTab("evidence"), "details", "evidence normalizes to details");
+  equal(normalizeIssueCanvasTab("activity"), "activity", "activity normalizes to activity");
+  equal(
+    resolveTrayArtifactLabel(
+      {
+        ...detailOf(issues[0]!),
+        artifacts: [{ name: "hosted:Customer-Recovery-Proposal--art-spec01-v2.pdf", size: 629 }],
+      },
+      "art-spec01",
+    ),
+    "Customer-Recovery-Proposal-v2.pdf",
+    "resolveTrayArtifactLabel extracts clean human filename from hosted artifact name",
+  );
 
   // 2. Store transitions for project, drill-in, issue tray, snap, swap.
   resetCanvas("c1", "comp1", "home");
@@ -230,12 +245,13 @@ async function main() {
   equal([iTab?.traySnap, iTab?.swapped], ["full", true], "tray snap and swap update store");
 
   // 3. Rendered ProjectViewBody drill-in sheet, queue stepper, peek strip, and Escape layering + IssueViewBody tray controls.
+  let mob101Detail = detailOf(issues[0]!);
   const origFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("/api/projects")) return new Response(JSON.stringify({ projects: [projRow] }), { status: 200 });
     if (url.includes("/api/milestones")) return new Response(JSON.stringify({ milestones }), { status: 200 });
-    if (url.includes("/api/issues/MOB-101")) return new Response(JSON.stringify(detailOf(issues[0]!)), { status: 200 });
+    if (url.includes("/api/issues/MOB-101")) return new Response(JSON.stringify(mob101Detail), { status: 200 });
     if (url.includes("/api/issues/MOB-102")) return new Response(JSON.stringify(detailOf(issues[1]!)), { status: 200 });
     if (url.includes("/api/issues")) return new Response(JSON.stringify({ issues, refresh_error: false }), { status: 200 });
     if (url.includes("/artifacts/art-spec01")) {
@@ -256,7 +272,7 @@ async function main() {
     });
   };
 
-  function ProjectHarness() {
+  function ProjectHarness({ milestonesEnabled = true }: { milestonesEnabled?: boolean }) {
     const canvas = useCanvas();
     const tab = canvas.tabs.find((t) => t.id === pTabId);
     if (!tab?.project) return null;
@@ -273,6 +289,7 @@ async function main() {
         canExpand: true,
         onExpand: () => {},
         onClose: closeDrawer,
+        milestonesEnabled,
       }),
     );
   }
@@ -339,19 +356,41 @@ async function main() {
     equal(canvasSnapshot().tabs.find((t) => t.id === pTabId)?.project?.issueId, null, "Escape clears drill-in issueId");
     check(container.querySelector("[data-project-drill-layer]") === null, "drill-in sheet unmounted after Escape");
 
-    // Reopen via row click, close via left peek strip.
+    // Reopen via row click, close via left peek strip; verify summary strip + hairline rows + disabled milestones gate.
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-open-drill="MOB-101"]')!.click();
     });
     await flush();
     check(container.querySelector('[data-project-drill-sheet="MOB-101"]') !== null, "row click opens drill-in sheet");
+    check(container.querySelector("[data-issue-drill-bar]") !== null, "drill-in renders 36px breadcrumb strip");
     await act(async () => {
       container.querySelector<HTMLElement>("[data-project-peek-strip]")!.click();
     });
     await flush();
     check(container.querySelector("[data-project-drill-layer]") === null, "peek strip click closes drill-in sheet");
+    check(container.querySelector("[data-project-stat-strip]") !== null, "project renders inline summary strip");
+    check(container.querySelectorAll(".cv-hairline-row").length >= 2, "project renders flat hairline issue rows");
 
-    // Standalone IssueViewBody with reference tray: Min / Peek / Full, Swap, and Ask about this.
+    openProjectView({ project: "mob", section: "milestones" });
+    await act(async () => {
+      root.render(React.createElement(ProjectHarness, { milestonesEnabled: false }));
+    });
+    await flush();
+    check(
+      container.querySelector('[data-project-section="milestones"]') === null,
+      "hides Milestones tab when milestonesEnabled=false",
+    );
+    check(
+      container.querySelector('[data-project-panel="issues"]') !== null,
+      "falls back to queue when milestones unavailable",
+    );
+
+    // Standalone IssueViewBody with chromeless single-bar reference tray: collapse/maximize/open-in-tab and Ask about this.
+    mob101Detail = {
+      ...detailOf(issues[0]!),
+      artifacts: [{ name: "hosted:Retry-Spec--art-spec01-v2.md", size: 120 }],
+    };
+    resources.issue("MOB-101").write(() => mob101Detail);
     openIssueView({
       issue: "MOB-101",
       project: "mob",
@@ -363,30 +402,91 @@ async function main() {
     });
     await flush();
 
+    check(container.querySelector(".cv-tray-artifact-bar") === null, "chromeless tray omits duplicate inner bar");
+    check(
+      container.querySelector(".cv-tray-filename")?.textContent?.includes("Retry-Spec-v2.md") ?? false,
+      "tray header displays clean human filename",
+    );
+    check(container.querySelector('[data-issue-tab="details"]') !== null, "issue consolidates into Details tab");
+    check(container.querySelector('[data-issue-tab="activity"]') !== null, "issue provides Activity tab");
+
     equal(container.querySelector("[data-reference-tray]")?.getAttribute("data-snap"), "peek", "tray defaults to peek");
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-tray-snap="min"]')!.click();
+      container.querySelector<HTMLButtonElement>("[data-tray-toggle-collapse]")!.click();
     });
     await flush();
-    equal(container.querySelector("[data-reference-tray]")?.getAttribute("data-snap"), "min", "tray snaps to min");
+    equal(container.querySelector("[data-reference-tray]")?.getAttribute("data-snap"), "min", "tray title click collapses to min");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-tray-toggle-collapse]")!.click();
+    });
+    await flush();
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-tray-snap="full"]')!.click();
     });
     await flush();
-    equal(container.querySelector("[data-reference-tray]")?.getAttribute("data-snap"), "full", "tray snaps to full");
+    equal(container.querySelector("[data-reference-tray]")?.getAttribute("data-snap"), "full", "tray maximizes to full");
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-tray-swap]")!.click();
+      container.querySelector<HTMLButtonElement>("[data-tray-ask-artifact]")!.click();
+    });
+    check(
+      composerDraftState("comp1").refs.some(
+        (r) => r.kind === "artifact" && r.id.startsWith("art-spec01@"),
+      ),
+      "tray Ask adds artifact ref to composer",
+    );
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("[data-tray-open-tab]")!.click();
     });
     await flush();
-    equal(container.querySelector("[data-primary-pane]")?.getAttribute("data-primary-pane"), "artifact", "Swap promotes artifact to primary pane");
-    equal(container.querySelector("[data-tray-pane]")?.getAttribute("data-tray-pane"), "issue", "Swap moves issue into bottom tray");
+    equal(canvasSnapshot().active, "art-spec01", "Open in tab promotes tray artifact to its own Canvas tab");
 
+    openIssueView({
+      issue: "MOB-101",
+      project: "mob",
+      title: "Fix retry timeout",
+      trayArtifactId: "art-spec01",
+    });
+    await flush();
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-issue-ask]")!.click();
     });
     const draft = composerDraftState("comp1");
     check(draft.refs.some((r) => r.kind === "issue" && r.id === "MOB-101"), "Ask about this adds issue ref to composer");
+
+    // Verify unloaded issue renders single Loading issue… notice.
+    resources.issue("MOB-999").reset();
+    openIssueView({ issue: "MOB-999", project: "mob", title: "Loading check" });
+    await act(async () => {
+      root.render(
+        React.createElement(
+          LocaleProvider,
+          null,
+          React.createElement(IssueViewBody, {
+            tabId: issueViewId("MOB-999"),
+            view: {
+              issue: "MOB-999",
+              project: "mob",
+              title: "Loading check",
+              tab: "overview",
+              trayArtifactId: null,
+              traySnap: "peek",
+              swapped: false,
+            },
+            conversation: "c1",
+            composerKey: "comp1",
+            sheet: false,
+            expanded: false,
+            canExpand: true,
+            onExpand: () => {},
+            onClose: closeDrawer,
+          }),
+        ),
+      );
+    });
+    const loadingMatches = container.textContent?.match(/Loading issue/g) ?? [];
+    equal(loadingMatches.length, 1, "unloaded issue shows single Loading issue indicator");
   } finally {
     await act(async () => {
       root.unmount();
