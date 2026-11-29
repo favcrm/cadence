@@ -510,19 +510,11 @@ export default function ProjectSettings({
   ];
 
   return (
-    <main className="project-overview px-4 lg:px-8 py-6 min-w-0">
-      <header className="project-page-heading">
-        <div>
-          <div className="slabel">{t("Project settings")}</div>
-          <h1>{displayName}</h1>
-          <p>{t("Manage details, review workflow, and team access for this project.")}</p>
-        </div>
-      </header>
+    <main className="ps-settings-shell px-4 lg:px-8 pt-5 pb-8 min-w-0">
+      <h1 className="sr-only">{displayName}</h1>
       <div className="settings-layout ps-settings-layout">
         <nav className="settings-subnav" aria-label={t("Project settings sections")}>
-          <p className="settings-subnav-title">{t("Settings")}</p>
           <div className="settings-subnav-group">
-            <p className="settings-subnav-label">{t("Project")}</p>
             {navItems.map((item) => (
               <button
                 key={item.id}
