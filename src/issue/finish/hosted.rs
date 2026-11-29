@@ -35,11 +35,12 @@ pub fn release_hosted_lane(
         wt_name: path.file_name().map(|n| n.to_string_lossy().into_owned()),
         branch: branch.to_string(),
         root: root.to_path_buf(),
+        configured_base: None,
         msg_refs: std::collections::HashSet::new(),
         cargo_target: None,
     };
-    // Without `origin/HEAD`, native falls back to the main checkout's current
-    // branch, so "merged" could mean a feature branch. Hosted refuses that.
+    // Hosted cleanup requires its own origin/HEAD proof, not a native
+    // project base or the main checkout's current branch.
     if git(
         root,
         &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
@@ -99,7 +100,7 @@ pub fn release_hosted_lane(
     // These checks run after both coordination and lifecycle locks are held,
     // immediately before the lifecycle record enters `releasing`.
     let final_checks = || {
-        if let Some(reason) = stale_evidence_reason(root, branch, &ev) {
+        if let Some(reason) = stale_evidence_reason(root, branch, &ev, || default_ref(root)) {
             return Err(Error::rejected(reason));
         }
         let view = daemon_view(state_dir);

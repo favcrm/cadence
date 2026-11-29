@@ -65,7 +65,7 @@ use resolve::*;
 pub use activity::with_probe_timeout;
 pub(crate) use activity::{comm_of, daemon_view, lane_in_use, DaemonView};
 pub(crate) use evidence::{branch_tip, not_started};
-pub(crate) use git::{default_ref, git_branch, merged_claim};
+pub(crate) use git::{default_ref, git_branch, merged_claim, native_merge_target, target_branch};
 #[doc(hidden)]
 pub use git::{git, merge_rule};
 pub(crate) use guard::cwd_holder_aliases;
@@ -102,6 +102,7 @@ mod tests {
             wt_name: None,
             branch: "side".to_string(),
             root: PathBuf::new(),
+            configured_base: None,
             msg_refs: HashSet::new(),
             cargo_target: None,
         }
@@ -271,26 +272,26 @@ mod tests {
         t.root = r.to_path_buf();
         // No remote configured — tracking tip is absent, compared.
         let ev = evidence(&t, false);
-        assert!(stale_evidence_reason(r, "side", &ev).is_none());
+        assert!(stale_evidence_reason(r, "side", &ev, || t.merge_target()).is_none());
         // Branch tip moved mid-probe — stale.
         std::fs::write(r.join("f"), "two").unwrap();
         git(r, &["commit", "-qam", "two"]).unwrap();
         git(r, &["branch", "-f", "side", "HEAD"]).unwrap();
-        let moved = stale_evidence_reason(r, "side", &ev).unwrap();
+        let moved = stale_evidence_reason(r, "side", &ev, || t.merge_target()).unwrap();
         assert!(moved.contains("tip moved"), "{moved}");
         // A tracking-ref move is stale only when remote_cmp says the
         // probe proved it — a fetch that could not prove the remote
         // skips the compare.
         git(r, &["update-ref", "refs/remotes/origin/side", "HEAD"]).unwrap();
-        assert!(stale_evidence_reason(r, "side", &ev).is_some());
+        assert!(stale_evidence_reason(r, "side", &ev, || t.merge_target()).is_some());
         // Re-probe fresh (everything matches now), then clear
         // remote_cmp — the same tracking state must not refuse.
         let mut ev_no_cmp = evidence(&t, false);
-        assert!(stale_evidence_reason(r, "side", &ev_no_cmp).is_none());
+        assert!(stale_evidence_reason(r, "side", &ev_no_cmp, || t.merge_target()).is_none());
         ev_no_cmp.remote_cmp = false;
         ev_no_cmp.remote_tip = None;
         assert!(
-            stale_evidence_reason(r, "side", &ev_no_cmp).is_none(),
+            stale_evidence_reason(r, "side", &ev_no_cmp, || t.merge_target()).is_none(),
             "an unproven remote must not produce a stale-tracking refusal"
         );
     }

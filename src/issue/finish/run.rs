@@ -647,7 +647,9 @@ pub(crate) fn run(
     // concurrent fetch updated — also makes it stale. A remote-side
     // move the tracking ref cannot see is covered by the leased
     // delete below, not this check.
-    if let Some(reason) = stale_evidence_reason(&target.root, &target.branch, &probe.ev) {
+    if let Some(reason) = stale_evidence_reason(&target.root, &target.branch, &probe.ev, || {
+        target.merge_target()
+    }) {
         return Err(Error::rejected(reason));
     }
     let excused_pids = revalidate_live_process_use(

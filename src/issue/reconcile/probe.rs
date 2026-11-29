@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::issue::{board, finish, line_times::LineTimes, model, project, time};
+use crate::issue::{board, finish, line_times::LineTimes, model, project, start, time};
 use crate::worktree::layout;
 
 /// One GitHub PR row relevant to an issue lane.
@@ -134,7 +134,7 @@ pub(super) struct Probe {
     claim_at: Option<i64>,
     /// `(branch, repo root)` — one per branch ref + implied worktree
     /// branch, deduped; roots resolved via `assumed_root`/`repo_identity`.
-    lanes: Vec<(String, PathBuf)>,
+    pub(super) lanes: Vec<(String, PathBuf)>,
     /// `ref pr:` urls — evidence without a local lane.
     pr_urls: Vec<String>,
     /// A root GitHub could run in for url probes (any lane's root).
@@ -271,7 +271,7 @@ pub(super) fn probe(issue: &board::Issue) -> Probe {
 /// Reconcile accepts a local tip behind the merged head, but only when
 /// Git can prove that ancestry. An absent branch has no work to protect.
 fn covers(root: &Path, into: Option<&str>, tip: Option<&str>, pr: &Pr) -> bool {
-    if into.is_some_and(|base| pr.base != base.strip_prefix("origin/").unwrap_or(base)) {
+    if into.map_or(tip.is_some(), |base| pr.base != finish::target_branch(base)) {
         return false;
     }
     match tip {
@@ -285,7 +285,12 @@ fn covers(root: &Path, into: Option<&str>, tip: Option<&str>, pr: &Pr) -> bool {
 }
 
 /// The full evidence pass for one issue's lanes and pr refs.
-pub(super) fn classify(p: &Probe, pr_list: PrLookup<'_>, pr_view: PrView<'_>) -> (Verdict, Value) {
+pub(super) fn classify(
+    p: &Probe,
+    project: Option<&project::Project>,
+    pr_list: PrLookup<'_>,
+    pr_view: PrView<'_>,
+) -> (Verdict, Value) {
     if p.lanes.is_empty() && p.pr_urls.is_empty() {
         return (Verdict::Skip("no-refs"), json!({}));
     }
@@ -297,12 +302,16 @@ pub(super) fn classify(p: &Probe, pr_list: PrLookup<'_>, pr_view: PrView<'_>) ->
     let mut merged_at: Option<i64> = None;
     let mut saw_unmerged = false;
     let mut saw_not_started = false;
+    let mut target_unverified = false;
     // Every ref whose GitHub probe could not answer (CAD-1755): one
     // successful probe never vouches for another ref's PR state.
     let mut unverified: Vec<String> = Vec::new();
 
     for (branch, root) in &p.lanes {
-        let into = finish::default_ref(root);
+        let into = project.and_then(|project| {
+            let configured = start::configured_integration(project, root).ok()?;
+            finish::native_merge_target(root, branch, configured)
+        });
         let tip_pair = lane_tip(root, branch);
         let tip = tip_pair.as_ref().map(|(tip, _)| tip.as_str());
         let mut row = json!({
@@ -325,6 +334,10 @@ pub(super) fn classify(p: &Probe, pr_list: PrLookup<'_>, pr_view: PrView<'_>) ->
             }
             _ => true,
         };
+        if started && tip.is_some() && into.is_none() {
+            target_unverified = true;
+            row["integration_target"] = json!("unverified");
+        }
         if !started {
             row["local"] = json!("not-started");
             saw_not_started = true;
@@ -413,6 +426,9 @@ pub(super) fn classify(p: &Probe, pr_list: PrLookup<'_>, pr_view: PrView<'_>) ->
         detail["unverified"] = json!(unverified);
     }
     let verdict = match merged {
+        _ if target_unverified && open_pr.is_none() => {
+            Verdict::Held("integration-target-unverified")
+        }
         Some((how, lane, pr, _)) => {
             if open_pr.is_some() {
                 Verdict::Held("open-pr")

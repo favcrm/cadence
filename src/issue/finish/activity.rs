@@ -271,6 +271,7 @@ pub(crate) fn lane_in_use(
         wt_name,
         branch: String::new(),
         root: PathBuf::new(),
+        configured_base: None,
         cargo_target: None,
     };
     let (mut blocks, deferred) =

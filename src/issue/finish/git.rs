@@ -77,6 +77,44 @@ pub(crate) fn default_ref(root: &Path) -> Option<String> {
     git(root, &["symbolic-ref", "--short", "HEAD"]).ok()
 }
 
+pub(crate) const INTEGRATION_UNVERIFIED: &str =
+    "integration target unverified — set repos[].base or restore origin/HEAD";
+
+/// Only local authority: safe to recompute under the tracker lock.
+/// An exact PR can prove a named target even before its commit is fetched.
+pub(crate) fn native_merge_target(
+    root: &Path,
+    lane: &str,
+    configured: Option<&str>,
+) -> Option<String> {
+    let into = if let Some(base) = configured {
+        format!(
+            "refs/remotes/origin/{}",
+            start::integration_branch(base).ok()?
+        )
+    } else if let Ok(head) = git(
+        root,
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    ) {
+        head.starts_with("refs/remotes/origin/").then_some(head)?
+    } else {
+        if git(root, &["remote"]).ok()?.lines().any(|r| r == "origin") {
+            return None;
+        }
+        let head = git(root, &["symbolic-ref", "--quiet", "HEAD"]).ok()?;
+        head.starts_with("refs/heads/").then_some(head)?
+    };
+    (target_branch(&into) != lane).then_some(into)
+}
+
+/// The literal branch name in GitHub's PR evidence.
+pub(crate) fn target_branch(into: &str) -> &str {
+    into.strip_prefix("refs/remotes/origin/")
+        .or_else(|| into.strip_prefix("refs/heads/"))
+        .or_else(|| into.strip_prefix("origin/"))
+        .unwrap_or(into)
+}
+
 pub(crate) fn ancestor(root: &Path, branch: &str, into: &str) -> bool {
     git(root, &["merge-base", "--is-ancestor", branch, into]).is_ok()
 }
@@ -209,9 +247,7 @@ pub(crate) fn pr_merged(root: &Path, branch: &str, tip: &str, into: &str) -> boo
     let Some(slug) = github_slug(&url) else {
         return false;
     };
-    // `into` may be a remote-tracking name ("origin/main") — the PR
-    // base is a bare branch name.
-    let base_name = into.strip_prefix("origin/").unwrap_or(into);
+    let base_name = target_branch(into);
     let mut cmd = Command::new("gh");
     cmd.args([
         "-R",

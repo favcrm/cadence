@@ -115,7 +115,7 @@ pub(crate) fn tracking_tip(root: &Path, branch: &str) -> Option<String> {
 /// a stale tracking ref is never read as evidence.
 pub(crate) fn evidence(t: &Target, remote: bool) -> Evidence {
     let tip = branch_tip(&t.root, &t.branch);
-    let into = default_ref(&t.root);
+    let into = t.merge_target();
     let into_sha = into
         .as_deref()
         .and_then(|d| git(&t.root, &["rev-parse", "--verify", "--quiet", d]).ok());
@@ -214,11 +214,15 @@ pub(crate) fn survivability(
                     None,
                     Some(Block {
                         tag: "unmerged-unpushed".to_string(),
-                        reason: format!(
-                            "Branch '{branch}' is neither merged into the default \
-                             branch nor pushed — its work would be lost. Merge or \
-                             push it, or pass --force"
-                        ),
+                        reason: if ev.into.is_none() {
+                            format!("Branch '{branch}' is unpushed: {INTEGRATION_UNVERIFIED}")
+                        } else {
+                            format!(
+                                "Branch '{branch}' is neither merged into the integration \
+                                 branch nor pushed — its work would be lost. Merge or \
+                                 push it, or pass --force"
+                            )
+                        },
                     }),
                 )
             }
@@ -233,7 +237,12 @@ pub(crate) fn survivability(
 /// stale: refuse with "retry" rather than re-run network checks
 /// while holding writers out. A remote-side move the tracking ref
 /// cannot see is covered by the leased delete instead.
-pub(crate) fn stale_evidence_reason(root: &Path, branch: &str, ev: &Evidence) -> Option<String> {
+pub(crate) fn stale_evidence_reason(
+    root: &Path,
+    branch: &str,
+    ev: &Evidence,
+    current_target: impl FnOnce() -> Option<String>,
+) -> Option<String> {
     if !branch.is_empty() {
         let tip_now = branch_tip(root, branch);
         let ev_tip = match &ev.state {
@@ -249,15 +258,15 @@ pub(crate) fn stale_evidence_reason(root: &Path, branch: &str, ev: &Evidence) ->
             return Some(format!("'origin/{branch}' moved during finish — retry"));
         }
     }
-    let into_now = default_ref(root);
+    let into_now = current_target();
     if into_now != ev.into {
-        return Some("the default branch changed during finish — retry".to_string());
+        return Some("the integration target changed during finish — retry".to_string());
     }
     let into_sha_now = into_now
         .as_deref()
         .and_then(|d| git(root, &["rev-parse", "--verify", "--quiet", d]).ok());
     if into_sha_now != ev.into_sha {
-        return Some("the default branch moved during finish — retry".to_string());
+        return Some("the integration target moved during finish — retry".to_string());
     }
     None
 }

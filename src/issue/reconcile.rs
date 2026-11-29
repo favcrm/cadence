@@ -30,14 +30,14 @@
 //! issue to itself unbounded (the CAD-1021 reclaim pass is the bounded
 //! exception: `finish::with_probe_timeout` caps each probe).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
-use crate::issue::{board, finish, line_times::LineTimes, model, start, time, write, Pm};
+use crate::issue::{board, finish, line_times::LineTimes, model, project, start, time, write, Pm};
 
 mod probe;
 
@@ -517,6 +517,7 @@ fn classify_candidates(
     rows: &mut Vec<Value>,
 ) -> ClassifySummary {
     let mut summary = ClassifySummary::default();
+    let mut projects = HashMap::new();
     for v in &board.views {
         let f = &v.issue.front;
         if !is_in_flight(&f.status)
@@ -551,7 +552,16 @@ fn classify_candidates(
             // resumes strictly after it instead of repeating the prefix.
             summary.last_classified = Some(p.id.clone());
         }
-        let (verdict, detail) = classify(&p, deps.pr_list, deps.pr_view);
+        let project = if p.lanes.is_empty() {
+            None
+        } else {
+            let key = v.issue.project.as_str();
+            projects
+                .entry(key)
+                .or_insert_with(|| project::load(&pm.dir.join(key).join("project.yaml")).ok())
+                .as_ref()
+        };
+        let (verdict, detail) = classify(&p, project, deps.pr_list, deps.pr_view);
         let mut row = json!({"issue": p.id, "status": p.status});
         row["detail"] = detail;
         match verdict {
@@ -1315,6 +1325,97 @@ mod tests {
             out["rows"][0]["outcome"] == "open" || out["rows"][0]["outcome"] == "held",
             "{out}"
         );
+    }
+
+    #[test]
+    fn linked_squash_pr_must_target_declared_base_not_checkout() {
+        let rig = rig();
+        let id = put_issue(&rig, 70, None);
+        fs::write(
+            rig.pm.dir.join(&rig.key).join("project.yaml"),
+            format!(
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    base: main\n",
+                rig.repo.display()
+            ),
+        )
+        .unwrap();
+        // A local origin with no origin/HEAD, and a checkout unrelated to
+        // both the lane and its configured integration branch.
+        let origin = rig._tmp.path().join("origin.git");
+        git(&rig.repo, &["init", "--bare", origin.to_str().unwrap()]);
+        git(
+            &rig.repo,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        lane(&rig.repo, false);
+        git(&rig.repo, &["checkout", "-qb", "unrelated"]);
+        let head = git(&rig.repo, &["rev-parse", "cadence/lane"]);
+        let url = "https://github.com/example/repo/pull/70";
+        let dir = rig.pm.dir.join(&rig.key).join(&id);
+        let (mut front, body) = write::load_front(&dir).unwrap();
+        front.refs.push(Ref {
+            kind: "pr".to_string(),
+            url: Some(url.to_string()),
+            path: None,
+            label: None,
+            closed: None,
+            worktree: None,
+            cargo_target: None,
+            agent: None,
+        });
+        write::save_front(&dir, &front, &body).unwrap();
+        let wrong_base = |_: &Path, _: &str| {
+            GhProbe::Ok(vec![Pr {
+                number: 70,
+                state: "merged".to_string(),
+                merged_at: Some(1),
+                head_oid: head.clone(),
+                base: "unrelated".to_string(),
+            }])
+        };
+        let state = rig._tmp.path().join("state");
+        fs::create_dir_all(&state).unwrap();
+        let out = run_inner(
+            &rig.pm,
+            None,
+            true,
+            "op",
+            Some(&state),
+            1,
+            None,
+            &no_gh,
+            &wrong_base,
+            None,
+        )
+        .unwrap();
+        assert_ne!(out["rows"][0]["outcome"], "would-close", "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+        assert!(
+            out["cleanup_deferred"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(id)),
+            "{out}"
+        );
+        assert!(
+            out["finish"]["rows"].as_array().unwrap().is_empty(),
+            "{out}"
+        );
+
+        // Only the PR base changes; exact-head squash evidence must be
+        // accepted even though main has not fetched the merge.
+        let correct_base = |_: &Path, _: &str| {
+            GhProbe::Ok(vec![Pr {
+                number: 70,
+                state: "merged".to_string(),
+                merged_at: Some(1),
+                head_oid: head.clone(),
+                base: "main".to_string(),
+            }])
+        };
+        let out = sweep(&rig, true, &no_gh, &correct_base);
+        assert_eq!(out["rows"][0]["outcome"], "would-close", "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
     }
 
     /// CAD-823 follow-up (Devin Review on #597): a ticket whose file

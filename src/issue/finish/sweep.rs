@@ -179,6 +179,7 @@ pub(crate) fn sweep_row(
         Branch::Gone if t.branch.is_empty() => Some("no branch ref"),
         Branch::Gone => Some("branch missing"),
         Branch::NotStarted { .. } => Some("not started"),
+        Branch::Open { .. } if ev.into.is_none() => Some(INTEGRATION_UNVERIFIED),
         Branch::Open { .. } => Some("unmerged"),
         Branch::Merged { .. } => None,
     };

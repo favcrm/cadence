@@ -334,6 +334,10 @@ fn fetch_integration(root: &Path, base: &str) -> Result<()> {
 
 /// `staging` and `origin/staging` both mean `origin/staging`.
 fn normalize_integration(spec: &str) -> Result<String> {
+    Ok(format!("origin/{}", integration_branch(spec)?))
+}
+
+pub(crate) fn integration_branch(spec: &str) -> Result<&str> {
     let spec = spec.trim();
     let branch = spec
         .strip_prefix("refs/remotes/origin/")
@@ -346,7 +350,7 @@ fn normalize_integration(spec: &str) -> Result<String> {
              as 'staging' or 'origin/staging'"
         )));
     }
-    Ok(format!("origin/{branch}"))
+    Ok(branch)
 }
 
 fn valid_remote(name: &str) -> bool {

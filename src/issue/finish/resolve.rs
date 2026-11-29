@@ -9,8 +9,15 @@ pub(crate) struct Target {
     pub(crate) wt_name: Option<String>,
     pub(crate) branch: String,
     pub(crate) root: PathBuf,
+    pub(super) configured_base: Option<String>,
     pub(crate) msg_refs: std::collections::HashSet<String>,
     pub(crate) cargo_target: Option<String>,
+}
+
+impl Target {
+    pub(super) fn merge_target(&self) -> Option<String> {
+        native_merge_target(&self.root, &self.branch, self.configured_base.as_deref())
+    }
 }
 
 pub(crate) fn verify_checkout_ownership(
@@ -336,6 +343,7 @@ pub(crate) fn resolve(pm: &Pm, id: &str, pick: Option<&Path>) -> Result<Resolve>
     // A closed ref — a dispatch whose send failed — bound nothing and
     // counts for no check.
     let msg_refs = bound_msg_refs(&front, wt_name.as_deref(), wt_dir.as_deref());
+    let configured_base = start::configured_integration(&_project, &root)?.map(str::to_owned);
     Ok(Resolve::Target(Box::new(Target {
         front,
         dir,
@@ -343,6 +351,7 @@ pub(crate) fn resolve(pm: &Pm, id: &str, pick: Option<&Path>) -> Result<Resolve>
         wt_name,
         branch,
         root,
+        configured_base,
         msg_refs,
         cargo_target,
     })))
