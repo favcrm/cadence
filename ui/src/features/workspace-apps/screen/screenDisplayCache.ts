@@ -1,4 +1,5 @@
 import { Resource } from "../../../lib/cache";
+import { onPrivateSessionReset } from "../../../lib/privateSession";
 import { PUSH_BYTES_MAX, pushBytes, type ActionArgs, type ReadObservation, type ScreenPush } from "./screenProtocol";
 
 const READS = new Set([
@@ -58,6 +59,19 @@ let purgeGen = 0;
 let hydratedSession: string | null = null;
 let hydrateInFlight: { key: string; promise: Promise<void> } | null = null;
 let dbConnection: { factory: IDBFactory; promise: Promise<IDBDatabase | null> } | null = null;
+let pendingPersist: Promise<void> = Promise.resolve();
+
+function trackPersist(task: Promise<void>): void {
+  pendingPersist = pendingPersist.then(() => task, () => task);
+}
+
+function awaitTx(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+    tx.onabort = () => resolve();
+  });
+}
 
 function openDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
@@ -153,11 +167,13 @@ async function persistPutAndEvict(row: PersistedEntry, evicted: string[], expect
   if (!db || purgeGen !== expectedGen) return;
   try {
     const tx = db.transaction(STORE, "readwrite");
+    const done = awaitTx(tx);
     const store = tx.objectStore(STORE);
     store.put(row);
     for (const k of evicted) {
       if (k !== row.key) store.delete(k);
     }
+    await done;
   } catch {
     // Best-effort host display persistence; memory cache remains authoritative.
   }
@@ -169,8 +185,10 @@ async function persistDeleteKeys(keys: string[], expectedGen: number): Promise<v
   if (!db || purgeGen !== expectedGen) return;
   try {
     const tx = db.transaction(STORE, "readwrite");
+    const done = awaitTx(tx);
     const store = tx.objectStore(STORE);
     for (const k of keys) store.delete(k);
+    await done;
   } catch {
     // Ignore IDB failures.
   }
@@ -181,6 +199,7 @@ async function persistDeleteDomain(domain: string, expectedGen: number): Promise
   if (!db || purgeGen !== expectedGen) return;
   try {
     const tx = db.transaction(STORE, "readwrite");
+    const done = awaitTx(tx);
     const store = tx.objectStore(STORE);
     const req = store.getAll();
     req.onsuccess = () => {
@@ -192,6 +211,7 @@ async function persistDeleteDomain(domain: string, expectedGen: number): Promise
         }
       }
     };
+    await done;
   } catch {
     // Ignore IDB failures.
   }
@@ -202,7 +222,9 @@ async function persistClear(): Promise<void> {
   if (!db) return;
   try {
     const tx = db.transaction(STORE, "readwrite");
+    const done = awaitTx(tx);
     tx.objectStore(STORE).clear();
+    await done;
   } catch {
     // Ignore IDB failures.
   }
@@ -234,8 +256,10 @@ export function purgeDisplayCache(): void {
   hydratedSession = null;
   hydrateInFlight = null;
   epochFloor = ++epochCounter;
-  void persistClear();
+  trackPersist(persistClear());
 }
+
+onPrivateSessionReset(purgeDisplayCache);
 
 export async function hydrateDisplaySession(key: string): Promise<void> {
   admitDisplaySession(key);
@@ -283,7 +307,7 @@ export async function hydrateDisplaySession(key: string): Promise<void> {
       if ((epochs.get(item.domain) ?? epochFloor) !== startFloor) continue;
       insertMemoryEntry(item.key, item.scope, item.domain, item.operation, item.args, item.data, item.size, item.savedAt);
     }
-    if (staleKeys.length) void persistDeleteKeys(staleKeys, startGen);
+    if (staleKeys.length) trackPersist(persistDeleteKeys(staleKeys, startGen));
     hydratedSession = key;
   })();
 
@@ -309,10 +333,10 @@ export function invalidateDisplay(domain: string): void {
     entries.clear();
     epochs.clear();
     epochFloor = ++epochCounter;
-    void persistClear();
+    trackPersist(persistClear());
     return;
   }
-  void persistDeleteDomain(domain, purgeGen);
+  trackPersist(persistDeleteDomain(domain, purgeGen));
 }
 
 export function observeRead(scope: string, sessionKey: string, domain: string, operation: string, args: ActionArgs, data: unknown, epoch: number): void {
@@ -325,11 +349,11 @@ export function observeRead(scope: string, sessionKey: string, domain: string, o
   const key = canonical([scope, operation, args]);
   const savedAt = Date.now();
   const evicted = insertMemoryEntry(key, scope, domain, operation, copy.args, copy.data, size, savedAt);
-  void persistPutAndEvict(
+  trackPersist(persistPutAndEvict(
     { key, session: sessionKey, scope, domain, operation, args: copy.args, data: copy.data, size, savedAt },
     evicted,
     purgeGen,
-  );
+  ));
 }
 
 export function withReadObservations(push: ScreenPush, scope: string, rights: readonly string[]): ScreenPush {
@@ -346,6 +370,11 @@ export function withReadObservations(push: ScreenPush, scope: string, rights: re
 export const displayPlanKey = (args: ActionArgs): string =>
   canonical({ csv_text: args.csv_text, preview_token: args.preview_token, request_id: args.request_id, decisions: args.decisions ?? [] });
 
+/** Test-only helper to await in-flight IndexedDB persistence transactions deterministically. */
+export function flushDisplayPersistenceForTests(): Promise<void> {
+  return pendingPersist;
+}
+
 /** Test-only helper to simulate a browser reload while preserving IndexedDB contents. */
 export function resetDisplayCacheMemoryForTests(): void {
   entries.clear();
@@ -355,4 +384,5 @@ export function resetDisplayCacheMemoryForTests(): void {
   hydrateInFlight = null;
   epochFloor = ++epochCounter;
   dbConnection = null;
+  pendingPersist = Promise.resolve();
 }

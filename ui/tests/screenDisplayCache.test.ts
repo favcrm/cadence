@@ -1,8 +1,14 @@
 import type * as FakeIndexedDB from "fake-indexeddb";
 declare function require<T>(name: string): T;
 import {
+  allowPrivateReads,
+  privateReadsAllowed,
+  resetPrivateSession,
+} from "../src/lib/privateSession";
+import {
   admitDisplaySession,
   displayEpoch,
+  flushDisplayPersistenceForTests,
   hydrateDisplaySession,
   invalidateDisplay,
   observeRead,
@@ -23,10 +29,6 @@ const assert = {
   },
 };
 
-const flushMicrotasks = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 25));
-};
-
 const digest = `sha256:${"a".repeat(64)}`;
 const basePush: ScreenPush = {
   v: 1,
@@ -44,6 +46,7 @@ const basePush: ScreenPush = {
 
 async function run(): Promise<void> {
   const savedIndexedDB = globalThis.indexedDB;
+  const originallyAllowed = privateReadsAllowed();
   Object.defineProperty(globalThis, "indexedDB", { value: fakeIndexedDB, configurable: true });
   try {
     const scopeA = "scope-a".padEnd(64, "0");
@@ -57,7 +60,7 @@ async function run(): Promise<void> {
     observeRead(scopeA, sessionA, domain, "whatsapp.conversations.list", { limit: 25 }, { conversations: [{ conversationId: "c1" }], cursor: null }, ep);
     observeRead(scopeA, sessionA, domain, "whatsapp.messages", { conversation_id: "c1", limit: 50 }, { messages: [{ id: "m1" }], cursor: null }, ep);
     observeRead(scopeA, sessionA, domain, "records.show", { record_id: "waba_settings" }, { record: { id: "waba_settings" } }, ep);
-    await flushMicrotasks();
+    await flushDisplayPersistenceForTests();
 
     const full = withReadObservations(basePush, scopeA, ["whatsapp.conversations.list", "whatsapp.messages", "records.show"]);
     assert.equal(full.read_observations?.length, 3, "Tier 1 replays WABA conversations, messages, and settings");
@@ -74,18 +77,18 @@ async function run(): Promise<void> {
 
     // 3. Domain invalidation removes entries from both memory and IndexedDB.
     invalidateDisplay(domain);
-    await flushMicrotasks();
+    await flushDisplayPersistenceForTests();
     resetDisplayCacheMemoryForTests();
     await hydrateDisplaySession(sessionA);
     assert.equal(withReadObservations(basePush, scopeA, ["whatsapp.conversations.list"]).read_observations?.length, 0, "Invalidated domain does not resurrect from IndexedDB");
 
     // 4. Cold-boot under a different session returns 0 entries AND sweeps prior session's rows from IndexedDB.
     observeRead(scopeA, sessionA, domain, "whatsapp.conversations.list", { limit: 25 }, { conversations: [{ conversationId: "c2" }], cursor: null }, displayEpoch(domain));
-    await flushMicrotasks();
+    await flushDisplayPersistenceForTests();
     resetDisplayCacheMemoryForTests();
     await hydrateDisplaySession(sessionB);
     assert.equal(withReadObservations(basePush, scopeA, ["whatsapp.conversations.list"]).read_observations?.length, 0, "Cold-boot sessionB never sees sessionA IndexedDB entries");
-    await flushMicrotasks();
+    await flushDisplayPersistenceForTests();
     resetDisplayCacheMemoryForTests();
     await hydrateDisplaySession(sessionA);
     assert.equal(withReadObservations(basePush, scopeA, ["whatsapp.conversations.list"]).read_observations?.length, 0, "sessionB hydration swept sessionA rows from IndexedDB");
@@ -93,9 +96,9 @@ async function run(): Promise<void> {
     // 4b. Live session switch wipes IndexedDB immediately.
     await hydrateDisplaySession(sessionA);
     observeRead(scopeA, sessionA, domain, "whatsapp.conversations.list", { limit: 25 }, { conversations: [{ conversationId: "c2b" }], cursor: null }, displayEpoch(domain));
-    await flushMicrotasks();
+    await flushDisplayPersistenceForTests();
     admitDisplaySession(sessionB);
-    await flushMicrotasks();
+    await flushDisplayPersistenceForTests();
     resetDisplayCacheMemoryForTests();
     await hydrateDisplaySession(sessionA);
     assert.equal(withReadObservations(basePush, scopeA, ["whatsapp.conversations.list"]).read_observations?.length, 0, "Live session switch purged prior IndexedDB entries");
@@ -103,12 +106,23 @@ async function run(): Promise<void> {
     // 5. Explicit purgeDisplayCache clears IndexedDB.
     await hydrateDisplaySession(sessionB);
     observeRead(scopeA, sessionB, domain, "whatsapp.conversations.list", { limit: 25 }, { conversations: [{ conversationId: "c3" }], cursor: null }, displayEpoch(domain));
-    await flushMicrotasks();
+    await flushDisplayPersistenceForTests();
     purgeDisplayCache();
-    await flushMicrotasks();
+    await flushDisplayPersistenceForTests();
     resetDisplayCacheMemoryForTests();
     await hydrateDisplaySession(sessionB);
     assert.equal(withReadObservations(basePush, scopeA, ["whatsapp.conversations.list"]).read_observations?.length, 0, "purgeDisplayCache cleared IndexedDB");
+
+    // 5b. resetPrivateSession (401 board_session_required / session loss on cold reload) purges IndexedDB even when session is null.
+    await hydrateDisplaySession(sessionB);
+    observeRead(scopeA, sessionB, domain, "whatsapp.conversations.list", { limit: 25 }, { conversations: [{ conversationId: "c3b" }], cursor: null }, displayEpoch(domain));
+    await flushDisplayPersistenceForTests();
+    resetDisplayCacheMemoryForTests();
+    resetPrivateSession();
+    await flushDisplayPersistenceForTests();
+    resetDisplayCacheMemoryForTests();
+    await hydrateDisplaySession(sessionB);
+    assert.equal(withReadObservations(basePush, scopeA, ["whatsapp.conversations.list"]).read_observations?.length, 0, "resetPrivateSession purged IndexedDB across cold reload");
 
     // 6. Missing indexedDB fails open without throwing.
     Object.defineProperty(globalThis, "indexedDB", { value: undefined, configurable: true });
@@ -118,6 +132,7 @@ async function run(): Promise<void> {
     assert.equal(withReadObservations(basePush, scopeA, ["whatsapp.conversations.list"]).read_observations?.length, 1, "Memory cache keeps working when indexedDB is unavailable");
   } finally {
     Object.defineProperty(globalThis, "indexedDB", { value: savedIndexedDB, configurable: true });
+    if (originallyAllowed) allowPrivateReads();
   }
   console.log("screen display cache Tier 1 + Tier 2 checks passed");
 }
