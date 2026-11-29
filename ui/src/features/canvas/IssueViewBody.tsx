@@ -1,36 +1,33 @@
-import { useMemo, useRef, useState } from "react";
-import { fmtTime } from "../../lib/fmt";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { fmtBytes, fmtTime } from "../../lib/fmt";
 import { useLocale } from "../../lib/locale";
 import { resources } from "../../lib/resources";
 import { useQuery } from "../../lib/useResource";
-import type { IssueDetail } from "../../lib/types";
 import { IconClose } from "../../ui/icons";
 import Link from "../../ui/Link";
 import Md from "../../ui/Md";
 import { composerDraftState, requestComposerFocus, setComposerDraft, setComposerRefs } from "../app-shell/chat/composerStore";
-import { ARTIFACT_REF_ID, type IssueRefTab } from "../home/chatCards";
+import type { IssueRefTab } from "../home/chatCards";
 import { appendComposerDraft } from "../home/composerFill";
 import { PRIORITY_CHIP, STATUS_CHIP } from "../issues/chips";
 import { Evidence } from "../issues/Evidence";
 import { acceptanceItems, issuePath, prRef, timelineRows } from "../issues/model";
 import { KIND_LABEL } from "./ArtifactCard";
-import ArtifactView, { useArtifactBytes } from "./ArtifactView";
-import { makeAskRef } from "./askRefs";
 import {
   detectTrayArtifactKind,
+  extractIssueArtifactLinks,
   isIssueBlocked,
   normalizeIssueCanvasTab,
   resolveIssueAccess,
   resolveTrayArtifactLabel,
+  type IssueArtifactLink,
   type IssueCanvasTab,
   type IssueViewRef,
-  type TraySnap,
 } from "./boardView";
 import {
+  ensureArtifactTab,
   openArtifact,
   openProjectView,
-  setIssueTrayArtifact,
-  setIssueTraySnap,
   setIssueViewTab,
 } from "./canvasStore";
 
@@ -48,68 +45,9 @@ export interface EmbeddedProjectContext {
   };
 }
 
-function TrayArtifactContent({
-  conversation,
-  artifactId,
-  title,
-}: {
-  conversation: string | null;
-  artifactId: string;
-  title: string;
-}) {
-  const { t } = useLocale();
-  const contentRef = useRef<HTMLDivElement | null>(null);
-  const state = useArtifactBytes(conversation ?? "", artifactId, 1);
-
-  if (!conversation) {
-    return (
-      <p className="text-label text-ink-400 m-0 p-3">
-        {t("Reference artifact")} <span className="num">{artifactId}</span>
-      </p>
-    );
-  }
-  if (state.status === "loading") {
-    return (
-      <p className="text-label text-ink-400 m-0 p-3" role="status">
-        {t("Loading reference…")}
-      </p>
-    );
-  }
-  if (state.status === "failed") {
-    return (
-      <p className="text-label text-fail m-0 p-3" role="alert">
-        {state.error}
-      </p>
-    );
-  }
-  const kind = detectTrayArtifactKind(state.data.mime, title);
-
-  return (
-    <div className="cv-tray-artifact">
-      <ArtifactView kind={kind} title={title} data={state.data} contentRef={contentRef} />
-    </div>
-  );
-}
-
-function issueDeliverableRefs(detail: IssueDetail | null): string[] {
-  if (!detail) return [];
-  const found = new Set<string>();
-  for (const row of detail.local_assignment?.assignments ?? []) {
-    if (row.deliverable?.type === "artifact" && ARTIFACT_REF_ID.test(row.deliverable.ref)) {
-      found.add(row.deliverable.ref);
-    }
-  }
-  const matches = (detail.body ?? "").match(/\bart-[A-Za-z0-9]+\b/g) ?? [];
-  for (const m of matches) {
-    if (ARTIFACT_REF_ID.test(m)) found.add(m);
-  }
-  return [...found];
-}
-
 export default function IssueViewBody({
   tabId,
   view,
-  conversation,
   composerKey,
   sheet,
   expanded,
@@ -121,7 +59,6 @@ export default function IssueViewBody({
 }: {
   tabId?: string;
   view: IssueViewRef;
-  conversation: string | null;
   composerKey: string | null;
   sheet: boolean;
   expanded: boolean;
@@ -133,34 +70,18 @@ export default function IssueViewBody({
 }) {
   const { t, formatRelativeTime } = useLocale();
   const issueState = useQuery(resources.issue(view.issue));
-  const { detail, restricted } = resolveIssueAccess(view.issue, issueState);
+  const { detail, access, restricted } = resolveIssueAccess(view.issue, issueState);
 
-  // Embedded mode keeps tab/tray state local so it does not mutate standalone issue tabs.
+  // Embedded mode keeps tab state local so it does not mutate standalone issue tabs.
   const [localTab, setLocalTab] = useState<IssueRefTab>(view.tab);
-  const [localTrayArtifact, setLocalTrayArtifact] = useState<string | null>(view.trayArtifactId);
-  const [localTraySnap, setLocalTraySnap] = useState<TraySnap>(view.traySnap);
 
   const rawTab = embedded ? localTab : view.tab;
   const activeTab: IssueCanvasTab = normalizeIssueCanvasTab(rawTab);
-  const trayArtifactId = embedded ? localTrayArtifact : view.trayArtifactId;
-  const traySnap = embedded ? localTraySnap : view.traySnap;
 
   const setCanvasTab = (next: IssueCanvasTab) => {
     const wireTab: IssueRefTab = next === "activity" ? "activity" : "overview";
     if (embedded) setLocalTab(wireTab);
     else if (tabId) setIssueViewTab(tabId, wireTab);
-  };
-  const setTrayArtifact = (artId: string | null, snap: TraySnap = "peek") => {
-    if (embedded) {
-      setLocalTrayArtifact(artId);
-      setLocalTraySnap(snap);
-    } else if (tabId) {
-      setIssueTrayArtifact(tabId, artId, snap);
-    }
-  };
-  const setTraySnap = (snap: TraySnap) => {
-    if (embedded) setLocalTraySnap(snap);
-    else if (tabId) setIssueTraySnap(tabId, snap);
   };
 
   const title = detail?.title?.trim() || view.title;
@@ -168,9 +89,42 @@ export default function IssueViewBody({
   const blocked = detail ? isIssueBlocked(detail) : false;
   const pr = detail ? prRef(detail.refs ?? []) : null;
   const items = useMemo(() => acceptanceItems(detail?.body ?? ""), [detail?.body]);
-  const deliverableArts = useMemo(() => issueDeliverableRefs(detail), [detail]);
-  const trayLabel = trayArtifactId ? resolveTrayArtifactLabel(detail, trayArtifactId) : "";
-  const trayKind = trayArtifactId ? detectTrayArtifactKind("", trayLabel) : "md";
+  const linkedArtifacts = useMemo(
+    () => extractIssueArtifactLinks(detail, view.trayArtifactId),
+    [detail, view.trayArtifactId],
+  );
+  const linkedRawNames = useMemo(
+    () => new Set(linkedArtifacts.map((item) => item.rawName).filter((n): n is string => Boolean(n))),
+    [linkedArtifacts],
+  );
+
+  const ensuredRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (embedded || !view.trayArtifactId || restricted || access === "checking") return;
+    const artId = view.trayArtifactId;
+    const key = `${view.issue}::${artId}`;
+    if (ensuredRef.current.has(key)) return;
+    ensuredRef.current.add(key);
+    const label = resolveTrayArtifactLabel(detail, artId);
+    ensureArtifactTab({
+      id: artId,
+      version: 1,
+      kind: detectTrayArtifactKind("", label),
+      title: label,
+      sourceIssue: { issue: view.issue, project: projectKey, title },
+    });
+  }, [access, detail, embedded, projectKey, restricted, title, view.issue, view.trayArtifactId]);
+
+  const openLinkedArtifact = (item: IssueArtifactLink) => {
+    openArtifact({
+      id: item.id,
+      version: 1,
+      kind: item.kind,
+      title: item.label,
+      ...(item.size !== undefined ? { bytes: item.size } : {}),
+      sourceIssue: { issue: view.issue, project: projectKey, title },
+    });
+  };
 
   const askAboutIssue = () => {
     if (!composerKey || restricted) return;
@@ -180,15 +134,6 @@ export default function IssueViewBody({
     if (!cur.includes(view.issue)) {
       setComposerDraft(composerKey, appendComposerDraft(cur, lead));
     }
-    requestComposerFocus(composerKey);
-    if (sheet) onClose();
-  };
-
-  const askTrayArtifact = () => {
-    if (!composerKey || !trayArtifactId) return;
-    setComposerRefs(composerKey, [
-      makeAskRef({ artifact: trayArtifactId, version: 1, title: trayLabel, passage: "" }),
-    ]);
     requestComposerFocus(composerKey);
     if (sheet) onClose();
   };
@@ -447,34 +392,49 @@ export default function IssueViewBody({
               </ul>
             </section>
           ) : null}
-          {deliverableArts.length > 0 || artifacts.length > 0 ? (
-            <section className="cv-board-section">
-              <h4 className="cv-board-h">{t("Reference specs")}</h4>
-              {deliverableArts.length > 0 ? (
-                <div className="flex flex-wrap gap-2">
-                  {deliverableArts.map((artId) => (
-                    <button
-                      key={artId}
-                      type="button"
-                      className="btn btn-ghost num"
-                      data-dock-artifact={artId}
-                      onClick={() => setTrayArtifact(artId, "peek")}
-                    >
-                      {resolveTrayArtifactLabel(detail, artId)}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              {detail && artifacts.length > 0 ? (
-                <Evidence
-                  id={detail.id}
-                  images={artifacts.filter((f) => IMG_EXT.test(f.name))}
-                  files={artifacts.filter((f) => !IMG_EXT.test(f.name))}
-                  readOnly
-                />
-              ) : null}
-            </section>
-          ) : null}
+          {(() => {
+            const imageArtifacts = artifacts.filter((f) => IMG_EXT.test(f.name));
+            const extraFiles = artifacts.filter(
+              (f) => !IMG_EXT.test(f.name) && !linkedRawNames.has(f.name),
+            );
+            const hasEvidence = detail !== null && (imageArtifacts.length > 0 || extraFiles.length > 0);
+            if (linkedArtifacts.length === 0 && !hasEvidence) return null;
+            return (
+              <section className="cv-board-section">
+                <h4 className="cv-board-h">{t("Artifacts & reference docs")}</h4>
+                {linkedArtifacts.length > 0 ? (
+                  <div className="cv-art-list" data-issue-artifact-list>
+                    {linkedArtifacts.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="cv-art-row"
+                        data-open-artifact-tab={item.id}
+                        onClick={() => openLinkedArtifact(item)}
+                      >
+                        <span className="cv-art-kind num">
+                          {KIND_LABEL[item.kind] ?? t("Spec")}
+                        </span>
+                        <span className="cv-art-name">{item.label}</span>
+                        {item.size !== undefined ? (
+                          <span className="cv-art-size num">{fmtBytes(item.size)}</span>
+                        ) : null}
+                        <span className="cv-art-cta">{t("Read in tab")} →</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                {hasEvidence ? (
+                  <Evidence
+                    id={detail.id}
+                    images={imageArtifacts}
+                    files={extraFiles}
+                    readOnly
+                  />
+                ) : null}
+              </section>
+            );
+          })()}
           {approvalHeads.length > 0 ? (
             <section className="cv-board-section" data-issue-approvals>
               <h4 className="cv-board-h">{t("Approvals")}</h4>
@@ -528,87 +488,7 @@ export default function IssueViewBody({
   return (
     <div className="cv-board-wrap" data-issue-view={view.issue}>
       {drillSheetBar}
-      <div className="cv-board-split-host">
-        <div className="cv-board-primary" data-primary-pane="issue">
-          {issuePrimaryContent}
-        </div>
-        {trayArtifactId ? (
-          <section
-            className="cv-tray"
-            data-reference-tray
-            data-snap={traySnap}
-            data-tray-pane="artifact"
-            aria-label={t("Reference tray")}
-          >
-            <header className="cv-tray-head">
-              <button
-                type="button"
-                className="cv-tray-title"
-                onClick={() => setTraySnap(traySnap === "min" ? "peek" : "min")}
-                aria-expanded={traySnap !== "min"}
-                data-tray-toggle-collapse
-                title={trayLabel}
-              >
-                <span className="arttype num">{KIND_LABEL[trayKind] ?? t("Spec")}</span>
-                <span className="cv-tray-filename">{trayLabel}</span>
-              </button>
-              <div className="cv-tray-controls">
-                <button
-                  type="button"
-                  className="cv-tray-btn"
-                  data-tray-snap={traySnap === "full" ? "peek" : "full"}
-                  aria-pressed={traySnap === "full"}
-                  onClick={() => setTraySnap(traySnap === "full" ? "peek" : "full")}
-                >
-                  {traySnap === "full" ? t("Restore") : t("Maximize")}
-                </button>
-                <button
-                  type="button"
-                  className="cv-tray-btn"
-                  data-tray-open-tab
-                  onClick={() =>
-                    openArtifact({
-                      id: trayArtifactId,
-                      version: 1,
-                      kind: trayKind,
-                      title: trayLabel,
-                    })
-                  }
-                >
-                  {t("Open in tab")} ↗
-                </button>
-                <button
-                  type="button"
-                  className="cv-tray-btn"
-                  disabled={!composerKey}
-                  onClick={askTrayArtifact}
-                  data-tray-ask-artifact
-                >
-                  {t("Ask")}
-                </button>
-                <button
-                  type="button"
-                  className="cv-iconbtn"
-                  aria-label={t("Close tray")}
-                  onClick={() => setTrayArtifact(null)}
-                  data-tray-close
-                >
-                  <IconClose size={10} />
-                </button>
-              </div>
-            </header>
-            {traySnap !== "min" ? (
-              <div className="cv-tray-body">
-                <TrayArtifactContent
-                  conversation={conversation}
-                  artifactId={trayArtifactId}
-                  title={trayLabel}
-                />
-              </div>
-            ) : null}
-          </section>
-        ) : null}
-      </div>
+      {issuePrimaryContent}
     </div>
   );
 }

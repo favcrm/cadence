@@ -31,7 +31,6 @@ const FILTERS: readonly ProjectRefFilter[] = ["all", "blocked", "review", "p1"];
 export default function ProjectViewBody({
   tabId,
   view,
-  conversation,
   composerKey,
   sheet,
   expanded,
@@ -43,7 +42,6 @@ export default function ProjectViewBody({
 }: {
   tabId: string;
   view: ProjectViewRef;
-  conversation: string | null;
   composerKey: string | null;
   sheet: boolean;
   expanded: boolean;
@@ -414,10 +412,7 @@ export default function ProjectViewBody({
                 title: allIssues.find((i) => i.id === drillIssueId)?.title ?? drillIssueId,
                 tab: "overview",
                 trayArtifactId: null,
-                traySnap: "peek",
-                swapped: false,
               }}
-              conversation={conversation}
               composerKey={composerKey}
               sheet={sheet}
               expanded={expanded}

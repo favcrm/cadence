@@ -42,10 +42,8 @@ import {
   normalizeIssueView,
   normalizeProjectView,
   projectViewId,
-  TRAY_SNAPS,
   type IssueViewRef,
   type ProjectViewRef,
-  type TraySnap,
 } from "./boardView";
 import type { IssueRefTab, ProjectRefFilter, ProjectRefSection } from "../home/chatCards";
 import {
@@ -66,6 +64,12 @@ export interface TranscriptViewRef {
 export const TRANSCRIPT_TAB_PREFIX = "transcript:";
 export const transcriptViewId = (sessionId: string): string => `${TRANSCRIPT_TAB_PREFIX}${sessionId}`;
 
+/** Link back to an owning ticket when an artifact was opened from an Issue Canvas. */
+export interface SourceIssueLink {
+  issue: string;
+  project?: string | null;
+  title?: string;
+}
 /** What a thread card carries — never the content. */
 export interface ArtifactRef {
   id: string;
@@ -78,6 +82,8 @@ export interface ArtifactRef {
   digest?: string;
   /** A generated image's shape (`16:9`), shown on its overlay; absent otherwise. */
   aspect?: string;
+  /** Issue that surfaced this artifact, rendered as a back chip in CanvasDrawer. */
+  sourceIssue?: SourceIssueLink;
 }
 
 /** What the board knows of one stored version (from its thread card). */
@@ -100,6 +106,8 @@ export interface CanvasTab {
   issue?: IssueViewRef;
   /** Set exactly for a live meeting transcript view (CAD-2924). */
   transcript?: TranscriptViewRef;
+  /** Set when opened from an issue reference row or tray reference. */
+  sourceIssue?: SourceIssueLink;
   /** A retained chat attachment, not an artifact ID or URL. */
   workbook?: { id: string; conversation: string };
   title: string;
@@ -326,6 +334,7 @@ function newTab(ref: ArtifactRef, turn: string | null): CanvasTab {
     title: ref.title,
     bytes: ref.bytes,
     ...(ref.aspect ? { aspect: ref.aspect } : {}),
+    ...(ref.sourceIssue ? { sourceIssue: ref.sourceIssue } : {}),
     latest: ref.version,
     selected: ref.version,
     follow: true,
@@ -336,12 +345,15 @@ function newTab(ref: ArtifactRef, turn: string | null): CanvasTab {
 
 function withVersion(t: CanvasTab, ref: ArtifactRef, turn: string | null): CanvasTab {
   const newer = ref.version > t.latest;
+  const resolvedLabel = Boolean(ref.title && ref.title !== ref.id && (t.title === t.id || newer));
   return {
     ...t,
     versions: { ...t.versions, [ref.version]: { bytes: ref.bytes, digest: ref.digest } },
     ...(ref.aspect && !t.aspect ? { aspect: ref.aspect } : {}),
+    ...(ref.sourceIssue ? { sourceIssue: ref.sourceIssue } : {}),
+    ...(resolvedLabel ? { title: ref.title, kind: ref.kind } : {}),
     ...(newer
-      ? { title: ref.title, bytes: ref.bytes, latest: ref.version, selected: t.follow ? ref.version : t.selected, turn }
+      ? { title: ref.title, kind: ref.kind, bytes: ref.bytes, latest: ref.version, selected: t.follow ? ref.version : t.selected, turn }
       : {}),
   };
 }
@@ -484,22 +496,40 @@ export function feedCanvas(input: FeedInput): void {
   set({ ...state, tabs, open, active, layout, lastOpened, composerKey, working, surface: input.surface });
 }
 
-/** Open (or focus) an artifact from its card. */
-export function openArtifact(ref: ArtifactRef): void {
+function upsertArtifactTab(ref: ArtifactRef, preserveSelected: boolean): CanvasTab[] {
   const existing = state.tabs.find((t) => t.id === ref.id);
-  const tabs = existing
+  return existing
     ? state.tabs.map((t) =>
         t.id !== ref.id || t.app
           ? t
           : {
               ...withVersion(t, ref, t.turn),
-              selected: ref.version,
-              follow: ref.version >= Math.max(t.latest, ref.version),
+              ...(preserveSelected
+                ? {}
+                : {
+                    selected: ref.version,
+                    follow: ref.version >= Math.max(t.latest, ref.version),
+                  }),
             },
       )
     : [...state.tabs, newTab(ref, null)];
+}
+
+/** Open (or focus) an artifact from its card or issue link row. */
+export function openArtifact(ref: ArtifactRef, options?: { focus?: boolean }): void {
+  const focus = options?.focus !== false;
+  const tabs = upsertArtifactTab(ref, !focus);
+  if (!focus) {
+    set({ ...state, tabs });
+    return;
+  }
   set({ ...state, tabs, ...present(tabs, state.active, state.lastOpened, state.layout, ref.id), lastOpened: ref.id, open: true });
   artifactFocused("user");
+}
+
+/** Add or refresh a sibling artifact tab in the strip without shifting focus away from the active tab. */
+export function ensureArtifactTab(ref: ArtifactRef): void {
+  openArtifact(ref, { focus: false });
 }
 
 function appTab(id: string, ref: AppViewRef): CanvasTab {
@@ -675,51 +705,6 @@ export function setIssueViewTab(tabId: string, tab: IssueRefTab): void {
     ...state,
     tabs: state.tabs.map((t) =>
       t.id === tabId && t.issue ? { ...t, issue: { ...t.issue, tab } } : t,
-    ),
-  });
-}
-
-export function setIssueTrayArtifact(
-  tabId: string,
-  artifactId: string | null,
-  snap?: TraySnap,
-): void {
-  const nextSnap = snap && (TRAY_SNAPS as readonly string[]).includes(snap) ? snap : undefined;
-  set({
-    ...state,
-    tabs: state.tabs.map((t) =>
-      t.id === tabId && t.issue
-        ? {
-            ...t,
-            issue: {
-              ...t.issue,
-              trayArtifactId: artifactId,
-              traySnap: nextSnap ?? (artifactId ? "peek" : t.issue.traySnap),
-              ...(artifactId === null ? { swapped: false } : {}),
-            },
-          }
-        : t,
-    ),
-  });
-}
-
-export function setIssueTraySnap(tabId: string, snap: TraySnap): void {
-  if (!(TRAY_SNAPS as readonly string[]).includes(snap)) return;
-  set({
-    ...state,
-    tabs: state.tabs.map((t) =>
-      t.id === tabId && t.issue ? { ...t, issue: { ...t.issue, traySnap: snap } } : t,
-    ),
-  });
-}
-
-export function swapIssueTray(tabId: string): void {
-  set({
-    ...state,
-    tabs: state.tabs.map((t) =>
-      t.id === tabId && t.issue && t.issue.trayArtifactId !== null
-        ? { ...t, issue: { ...t.issue, swapped: !t.issue.swapped } }
-        : t,
     ),
   });
 }
