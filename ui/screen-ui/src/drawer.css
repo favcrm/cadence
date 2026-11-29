@@ -162,6 +162,14 @@
   gap: 0.3rem;
   margin-top: 0.45rem;
 }
+.s-drawer-head-actions,
+.crm-drawer-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: none;
+  position: relative;
+}
 /* 32px: the smallest close/icon target that still fits a 375px drawer header
    (CAD-2705 Browser QA measured 30px before). */
 .s-drawer-top .btn-icon,
