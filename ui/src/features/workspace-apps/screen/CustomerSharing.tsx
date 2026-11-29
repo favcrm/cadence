@@ -334,8 +334,8 @@ function SharingDialog({ actionToken, recordId, onClose }: { actionToken: string
           : "Workspace-wide read access will be removed. The owner and explicit grants are kept.")}</p>}
         <dl className="wa-customer-sharing-summary">
           <div><dt>{t("Customer")}</dt><dd>{review.page.name || recordId}</dd></div>
+          {review.page.name && <div><dt>{t("Customer ID")}</dt><dd><bdi>{recordId}</bdi></dd></div>}
           {review.change.kind === "visibility" ? <>
-            {review.page.name && <div><dt>{t("Customer ID")}</dt><dd><bdi>{recordId}</bdi></dd></div>}
             <div><dt>{t("Current visibility")}</dt><dd>{t(visibilityLabel(review.page.policy.visibility))}</dd></div>
             <div><dt>{t("New visibility")}</dt><dd>{t(visibilityLabel(review.change.to))}</dd></div>
             <div><dt>{t("Customer owner")}</dt><dd><bdi>{review.ownerId}</bdi></dd></div>
