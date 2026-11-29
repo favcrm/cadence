@@ -5313,10 +5313,37 @@ button.turnsource:hover {
 .ctx-diff-rem { color: var(--color-warn); }
 .ctx-receipt-err { margin: 0; }
 
-/* CAD-2904: Project Settings layout & Review & Delivery workflow */
+/* CAD-2904 / CAD-2912: Project Settings floating compact nav & Review & Delivery workflow */
+.ps-settings-shell {
+  width: 100%;
+  max-width: var(--board-project-width);
+  margin: 0;
+}
 .ps-settings-layout {
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+  min-height: auto;
   padding: 0;
-  gap: 1.5rem;
+}
+.ps-settings-layout > .settings-subnav {
+  position: sticky;
+  top: 4.5rem;
+  padding: 8px;
+  border: 0;
+  border-radius: 0.625rem;
+  background: var(--color-ink-875);
+}
+@media (max-width: 960px) {
+  .ps-settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .ps-settings-layout > .settings-subnav {
+    position: static;
+    padding: 6px;
+    border-bottom: 0;
+  }
 }
 .prw-card {
   display: grid;
