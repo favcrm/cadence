@@ -334,12 +334,17 @@ function OperatorInline({
   text,
   command,
   mentionStatus,
+  mentionNames,
 }: {
   text: string;
   command?: string;
   mentionStatus?: ReadonlyMap<string, MentionBadgeStatus>;
+  mentionNames?: readonly string[];
 }) {
-  const tokens = useMemo(() => inlineTokens(command ? text.slice(command.length) : text), [text, command]);
+  const tokens = useMemo(
+    () => inlineTokens(command ? text.slice(command.length) : text, mentionNames),
+    [text, command, mentionNames],
+  );
   return (
     <span className="whitespace-pre-wrap">
       {command && <code className="op-code" data-skill-command="">{command}</code>}
@@ -360,10 +365,12 @@ export function OperatorText({
   text,
   highlightSkillCommand = false,
   mentionStatus,
+  mentionNames,
 }: {
   text: string;
   highlightSkillCommand?: boolean;
   mentionStatus?: ReadonlyMap<string, MentionBadgeStatus>;
+  mentionNames?: readonly string[];
 }) {
   const t = useTranslate();
   const parts = useMemo(() => segments(text), [text]);
@@ -383,6 +390,7 @@ export function OperatorText({
         text={s.text}
         command={i === 0 ? command : undefined}
         mentionStatus={mentionStatus}
+        mentionNames={mentionNames}
       />
     ),
   );

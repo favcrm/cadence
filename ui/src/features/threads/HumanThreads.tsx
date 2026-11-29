@@ -7,6 +7,11 @@ import { IconArrowDown } from "../../ui/icons";
 import Link from "../../ui/Link";
 import Md, { healStreamingMarkdown } from "../../ui/Md";
 import Composer from "../app-shell/chat/Composer";
+import {
+  composerDraftState,
+  requestComposerFocus,
+  setComposerDraft,
+} from "../app-shell/chat/composerStore";
 import ConfirmDialog from "../app-shell/shared/ConfirmDialog";
 import { newMessageId } from "../home/thread";
 import CredentialRequestList from "../connections/CredentialRequestCard";
@@ -32,6 +37,7 @@ import {
   HUMAN_POLL_MS,
   isHumanThreadsStreamLive,
   subscribeHumanThreadsStream,
+  useAllChannelRoomPreviews,
   useChannelRoomPreviews,
 } from "./humanThreadsStream";
 import {
@@ -319,6 +325,17 @@ export function DetailsPanelSkeleton() {
   );
 }
 
+/** Append `@handle ` cleanly to the room's composer draft and focus it (CAD-2910). */
+export function insertChannelMention(roomId: string, rawHandle: string): void {
+  const handle = rawHandle.replace(/^@+/, "").trim();
+  if (!handle) return;
+  const key = `threads-human:${roomId}`;
+  const current = composerDraftState(key).text;
+  const needsSpace = current.length > 0 && !/\s$/.test(current);
+  setComposerDraft(key, `${current}${needsSpace ? " " : ""}@${handle} `);
+  requestComposerFocus(key);
+}
+
 /** Client-routed channel & DM rows in the left sidebar. */
 export function HumanRoomRows({
   rooms,
@@ -330,11 +347,30 @@ export function HumanRoomRows({
   hrefFor: (id: string) => string;
 }) {
   const t = useTranslate();
+  const allPreviews = useAllChannelRoomPreviews();
   return (
     <>
       {rooms.map((room) => {
         const title = room.title.trim() || (room.kind === "dm" ? t("Direct message") : t("Channel"));
         const isDm = room.kind === "dm";
+        const roomPreviews = allPreviews.get(room.id) ?? [];
+        const live =
+          roomPreviews.find((entry) => entry.state === "streaming") ??
+          roomPreviews.find((entry) => entry.state === "working") ??
+          roomPreviews[0];
+        const liveSuffix = live
+          ? t(
+              live.state === "streaming"
+                ? "replying…"
+                : live.state === "queued"
+                  ? "queued…"
+                  : "thinking…",
+            )
+          : null;
+        const previewText = room.last_post_preview?.trim() || "";
+        const hasPreview = previewText.length > 0;
+        const previewPrefix =
+          !isDm && room.last_post_sender?.trim() ? `${room.last_post_sender.trim()}: ` : "";
         return (
           <li key={room.id}>
             <Link
@@ -353,10 +389,27 @@ export function HumanRoomRows({
                   <span className="threads-unread-pill" aria-label={`${room.unread} ${t("unread")}`}>
                     {room.unread}
                   </span>
-                ) : (
+                ) : room.last_post_at ? (
+                  <time className="threads-row-time num">{fmtTime(room.last_post_at)}</time>
+                ) : !live ? (
                   <span className="threads-row-kind">{t(KIND_LABEL[room.kind])}</span>
-                )}
+                ) : null}
               </span>
+              {live && liveSuffix ? (
+                <span className="threads-row-sub">
+                  <span className="threads-row-live">
+                    <span className="threads-row-live-dot" aria-hidden="true" />
+                    @{cleanAgentAlias(live.alias)} {liveSuffix}
+                  </span>
+                </span>
+              ) : hasPreview ? (
+                <span className="threads-row-sub">
+                  <span className="threads-row-preview">
+                    {previewPrefix}
+                    {previewText}
+                  </span>
+                </span>
+              ) : null}
             </Link>
           </li>
         );
@@ -961,6 +1014,15 @@ export function HumanRoomTimeline({
     return map;
   }, [currentPage?.posts, agentIdentity]);
 
+  const roomMentionNames = useMemo(
+    () => (currentPage?.members ?? []).map((m) => m.label),
+    [currentPage?.members],
+  );
+  const sharedAgents = useMemo(
+    () => (currentPage?.members ?? []).filter((m) => m.kind === "agent"),
+    [currentPage?.members],
+  );
+
   const liveAgents = useMemo(() => {
     type LiveAgentView = {
       id: string;
@@ -1327,6 +1389,7 @@ export function HumanRoomTimeline({
                   markdown={isAgent && !mine}
                   inlineFormat={!isAgent}
                   mentionStatus={mentionStatusByPostId.get(p.id)}
+                  mentionNames={roomMentionNames}
                   attachments={
                     p.attachments && p.attachments.length > 0 ? (
                       <ChannelAttachments attachments={p.attachments} mine={mine} />
@@ -1369,6 +1432,7 @@ export function HumanRoomTimeline({
                 senderKind="human"
                 status={pending.status}
                 inlineFormat
+                mentionNames={roomMentionNames}
                 after={
                   pending.status === "failed" ? (
                     <div className="threads-pending-actions" role="status">
@@ -1424,7 +1488,7 @@ export function HumanRoomTimeline({
                   {hasPreview ? (
                     <div className="answer threads-live-stream">
                       <div className="answer-body issue-reader">
-                        <Md text={healed} idTokens />
+                        <Md text={healed} idTokens mentionNames={roomMentionNames} />
                         <span className="preview-caret" aria-hidden />
                       </div>
                     </div>
@@ -1432,7 +1496,7 @@ export function HumanRoomTimeline({
                     <div className="threads-live-working">
                       <span className="workdot live" aria-hidden />
                       <span className="threads-live-status">
-                        {agent.step || t(agent.state === "queued" ? "Queued…" : "Working…")}
+                        {agent.step || t(agent.state === "queued" ? "Queued…" : "Thinking…")}
                       </span>
                       <span className="threads-live-elapsed num">{secs}s</span>
                     </div>
@@ -1494,10 +1558,29 @@ export function HumanRoomTimeline({
             }
             className="card p-2.5 relative"
           />
-          {!isDm && (
-            <p className="threads-dock-hint">
-              {t("Mention @name to notify or @agent to run")}
-            </p>
+          {!isDm && !denied && (
+            <div className="threads-composer-foot">
+              {sharedAgents.length > 0 && (
+                <div className="threads-quick-mentions" role="group" aria-label={t("Quick mention")}>
+                  {sharedAgents.map((agent) => {
+                    const aliasClean = cleanAgentAlias(agent.label);
+                    return (
+                      <button
+                        key={agent.id}
+                        type="button"
+                        className="threads-quick-mention-chip"
+                        onClick={() => insertChannelMention(id, aliasClean)}
+                      >
+                        @{aliasClean}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="threads-dock-hint">
+                {t("Mention @name to notify or @agent to run")}
+              </p>
+            </div>
           )}
         </div>
       </div>
@@ -1679,30 +1762,46 @@ export function HumanContextPanel({
         : liveState === "queued" || liveState === "working"
           ? t("Working…")
           : t("Standby · replies on @mention");
+    const mentionHandle = m.kind === "agent" ? aliasClean : slugifyHandle(m.label) || m.label;
+    const canMentionClick = m.kind === "agent" || m.id !== me.id;
+    const personBody = (
+      <span className="threads-person">
+        <MemberAvatar
+          kind={m.kind}
+          label={m.label}
+          look={lookForMember(m)}
+          size={26}
+        />
+        {m.kind === "agent" ? (
+          <div className="threads-person-copy">
+            <span className="threads-person-name">{displayLabel}</span>
+            <span
+              className="threads-agent-standby"
+              data-state={liveState ? "busy" : "standby"}
+            >
+              <span className="threads-agent-standby-dot" aria-hidden="true" />
+              <span>{standbyLabel}</span>
+            </span>
+          </div>
+        ) : (
+          <span className="threads-person-name">{displayLabel}</span>
+        )}
+      </span>
+    );
     return (
       <li key={`${m.kind}:${m.id}`} data-kind={m.kind}>
-        <span className="threads-person">
-          <MemberAvatar
-            kind={m.kind}
-            label={m.label}
-            look={lookForMember(m)}
-            size={26}
-          />
-          {m.kind === "agent" ? (
-            <div className="threads-person-copy">
-              <span className="threads-person-name">{displayLabel}</span>
-              <span
-                className="threads-agent-standby"
-                data-state={liveState ? "busy" : "standby"}
-              >
-                <span className="threads-agent-standby-dot" aria-hidden="true" />
-                <span>{standbyLabel}</span>
-              </span>
-            </div>
-          ) : (
-            <span className="threads-person-name">{displayLabel}</span>
-          )}
-        </span>
+        {canMentionClick ? (
+          <button
+            type="button"
+            className="threads-member-mention-btn"
+            title={t("Insert @mention")}
+            onClick={() => insertChannelMention(room.id, mentionHandle)}
+          >
+            {personBody}
+          </button>
+        ) : (
+          personBody
+        )}
         {canRemove && (
           <Button
             variant="ghost"

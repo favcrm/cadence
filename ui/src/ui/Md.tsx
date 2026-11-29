@@ -1,4 +1,4 @@
-import { createContext, isValidElement, useContext, useState, type ReactNode } from "react";
+import { createContext, isValidElement, useContext, useMemo, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { citationSpans, isWikiRevisionHref, wikiLinkHref, wikiRevisionHref } from "../features/wiki/citations";
@@ -234,17 +234,17 @@ function linkifyCitations(node: MdNode): void {
 
 const remarkWikiCitations = () => (tree: MdNode) => linkifyCitations(tree);
 
-function highlightMentions(node: MdNode): void {
+function highlightMentions(node: MdNode, mentionNames?: readonly string[]): void {
   const kids = node.children;
   if (!kids || node.type === "link" || node.type === "linkReference") return;
   const out: MdNode[] = [];
   for (const kid of kids) {
     if (kid.type !== "text" || !kid.value) {
-      highlightMentions(kid);
+      highlightMentions(kid, mentionNames);
       out.push(kid);
       continue;
     }
-    const spans = findMentionSpans(kid.value);
+    const spans = findMentionSpans(kid.value, mentionNames);
     if (spans.length === 0) {
       out.push(kid);
       continue;
@@ -268,6 +268,8 @@ function highlightMentions(node: MdNode): void {
 }
 
 const remarkMentions = () => (tree: MdNode) => highlightMentions(tree);
+const remarkMentionsWith = (mentionNames: readonly string[]) => () => (tree: MdNode) =>
+  highlightMentions(tree, mentionNames);
 
 // CAD-2363: in an assistant answer, a long hex identifier in running text
 // becomes an inline-code node, which the `code` component paints as a short
@@ -554,6 +556,7 @@ export default function Md({
   idTokens = false,
   knownIssue,
   focusableTables = false,
+  mentionNames,
 }: {
   text: string;
   onOpen?: (id: string) => void;
@@ -565,7 +568,20 @@ export default function Md({
   idTokens?: boolean;
   /** Modal Markdown previews need explicit keyboard targets for horizontal scrolling. */
   focusableTables?: boolean;
+  /** Known multi-word participant display names so full-name `@mentions` highlight whole. */
+  mentionNames?: readonly string[];
 }) {
+  const multiWordKey = (mentionNames ?? [])
+    .map((n) => n.trim())
+    .filter((n) => n.includes(" "))
+    .join("\u0000");
+  const plugins = useMemo(() => {
+    const base = wikiPage !== undefined ? PAGE_PLUGINS : idTokens ? ID_PLUGINS : PLUGINS;
+    if (!multiWordKey) return base;
+    const names = multiWordKey.split("\u0000");
+    return base.map((plugin) => (plugin === remarkMentions ? remarkMentionsWith(names) : plugin));
+  }, [wikiPage, idTokens, multiWordKey]);
+
   const components =
     knownIssue && onOpen && wikiPage === undefined
       ? knownComponents(onOpen, knownIssue, idTokens)
@@ -574,7 +590,7 @@ export default function Md({
     <Markdown
       // GFM (CAD-551): tables, task lists, strikethrough, autolinks —
       // the providers' answers lean on them.
-      remarkPlugins={wikiPage !== undefined ? PAGE_PLUGINS : idTokens ? ID_PLUGINS : PLUGINS}
+      remarkPlugins={plugins}
       // `issue:` ids and pinned wiki revisions are ours; everything else
       // takes react-markdown's safe transform (no `javascript:` and friends).
       urlTransform={(url) => (url.startsWith("issue:") || url.startsWith("wiki-rev:") ? url : defaultUrlTransform(url))}

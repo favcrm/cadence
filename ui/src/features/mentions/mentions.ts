@@ -80,21 +80,94 @@ export interface MentionSpan {
 /**
  * Find boundary-safe `@handle` spans inside prose, skipping email-style
  * `name@domain` occurrences where `@` immediately follows a word char or `.`.
+ * When `knownNames` includes multi-word display names (e.g. `"Chris Chiang"`),
+ * longest-first case-insensitive boundary-safe full-name matches win over a
+ * partial first-word handle match.
  */
-export function findMentionSpans(text: string): MentionSpan[] {
+export function findMentionSpans(text: string, knownNames?: readonly string[]): MentionSpan[] {
+  const multiWord = (knownNames ?? [])
+    .map((name) => name.trim().replace(/\s+/g, " "))
+    .filter((name) => name.includes(" "));
+  const normalizedNames: Array<{ lower: string; length: number; handle: string }> = [];
+  if (multiWord.length > 0) {
+    const seen = new Set<string>();
+    for (const name of multiWord.sort((a, b) => b.length - a.length)) {
+      const lower = name.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      normalizedNames.push({
+        lower,
+        length: name.length,
+        handle: slugifyHandle(name) || lower,
+      });
+    }
+  }
+
+  if (normalizedNames.length === 0) {
+    const out: MentionSpan[] = [];
+    for (const m of text.matchAll(MENTION_TOKEN)) {
+      const start = m.index ?? 0;
+      const prev = start > 0 ? text[start - 1] : undefined;
+      if (!isBoundaryBeforeAt(prev)) continue;
+      const handle = m[1] ?? "";
+      if (!handle) continue;
+      out.push({
+        start,
+        end: start + m[0].length,
+        raw: m[0],
+        handle,
+      });
+    }
+    return out;
+  }
+
   const out: MentionSpan[] = [];
-  for (const m of text.matchAll(MENTION_TOKEN)) {
-    const start = m.index ?? 0;
-    const prev = start > 0 ? text[start - 1] : undefined;
-    if (!isBoundaryBeforeAt(prev)) continue;
-    const handle = m[1] ?? "";
-    if (!handle) continue;
-    out.push({
-      start,
-      end: start + m[0].length,
-      raw: m[0],
-      handle,
-    });
+  let cursor = 0;
+  while (cursor < text.length) {
+    const atIndex = text.indexOf("@", cursor);
+    if (atIndex < 0) break;
+    const prev = atIndex > 0 ? text[atIndex - 1] : undefined;
+    if (!isBoundaryBeforeAt(prev)) {
+      cursor = atIndex + 1;
+      continue;
+    }
+
+    let matched: MentionSpan | null = null;
+    for (const entry of normalizedNames) {
+      const candidateEnd = atIndex + 1 + entry.length;
+      if (candidateEnd > text.length) continue;
+      if (text.slice(atIndex + 1, candidateEnd).toLowerCase() !== entry.lower) continue;
+      const next = candidateEnd < text.length ? text[candidateEnd] : undefined;
+      if (next !== undefined && isHandleChar(next)) continue;
+      matched = {
+        start: atIndex,
+        end: candidateEnd,
+        raw: text.slice(atIndex, candidateEnd),
+        handle: entry.handle,
+      };
+      break;
+    }
+
+    if (matched) {
+      out.push(matched);
+      cursor = matched.end;
+      continue;
+    }
+
+    MENTION_TOKEN.lastIndex = atIndex;
+    const single = MENTION_TOKEN.exec(text);
+    MENTION_TOKEN.lastIndex = 0;
+    if (single && single.index === atIndex && single[1]) {
+      out.push({
+        start: atIndex,
+        end: atIndex + single[0].length,
+        raw: single[0],
+        handle: single[1],
+      });
+      cursor = atIndex + single[0].length;
+    } else {
+      cursor = atIndex + 1;
+    }
   }
   return out;
 }
