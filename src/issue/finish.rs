@@ -65,7 +65,10 @@ use resolve::*;
 pub use activity::with_probe_timeout;
 pub(crate) use activity::{comm_of, daemon_view, lane_in_use, DaemonView};
 pub(crate) use evidence::{branch_tip, not_started};
-pub(crate) use git::{default_ref, git_branch, merged_claim, native_merge_target, target_branch};
+pub(crate) use git::{
+    content_hint, default_ref, git_branch, merge_rule_at, merge_target_oid, merged_claim,
+    native_merge_target, target_branch,
+};
 #[doc(hidden)]
 pub use git::{git, merge_rule};
 pub(crate) use guard::cwd_holder_aliases;

@@ -23,7 +23,7 @@ pub struct Pr {
     /// The PR's recorded head commit — the coverage check binds the
     /// merge to exactly this commit, like `finish::pr_merged`.
     pub head_oid: String,
-    /// PR base branch — only merges into the repo's default ref count.
+    /// PR base branch — for lane evidence this must match the integration target.
     pub base: String,
 }
 
@@ -142,13 +142,8 @@ pub(super) struct Probe {
 }
 
 /// Resolved verdict for one issue — `reason` is the human/log string.
-pub(super) enum Verdict {
-    Close {
-        how: &'static str,
-        branch: String,
-        pr: Option<u64>,
-        merged_at: Option<i64>,
-    },
+pub(super) enum Verdict<'a> {
+    Close(super::CloseEvidence<'a>),
     /// Merged evidence exists but a live signal blocks the flip.
     Held(&'static str),
     /// PRs exist, all closed unmerged, nothing merged — parked work.
@@ -270,8 +265,8 @@ pub(super) fn probe(issue: &board::Issue) -> Probe {
 /// Does this PR land on the expected base and cover the lane's work?
 /// Reconcile accepts a local tip behind the merged head, but only when
 /// Git can prove that ancestry. An absent branch has no work to protect.
-fn covers(root: &Path, into: Option<&str>, tip: Option<&str>, pr: &Pr) -> bool {
-    if into.map_or(tip.is_some(), |base| pr.base != finish::target_branch(base)) {
+fn covers(root: &Path, into: &str, tip: Option<&str>, pr: &Pr) -> bool {
+    if pr.base != finish::target_branch(into) {
         return false;
     }
     match tip {
@@ -284,36 +279,68 @@ fn covers(root: &Path, into: Option<&str>, tip: Option<&str>, pr: &Pr) -> bool {
     }
 }
 
+fn lane_integration(project: &project::Project, root: &Path, branch: &str) -> Option<String> {
+    let configured = start::configured_integration(project, root).ok()?;
+    finish::native_merge_target(root, branch, configured)
+}
+
+/// The local inputs used to classify a lane, kept for the locked status write.
+pub(super) struct LaneTarget<'a> {
+    root: &'a Path,
+    branch: &'a str,
+    into: String,
+    oid: Option<String>,
+    tip: Option<String>,
+}
+
+impl LaneTarget<'_> {
+    pub(super) fn still_current(&self, project: &project::Project) -> bool {
+        lane_integration(project, self.root, self.branch).as_deref() == Some(self.into.as_str())
+            && finish::merge_target_oid(self.root, &self.into) == self.oid
+            && lane_tip(self.root, self.branch).map(|(oid, _)| oid) == self.tip
+    }
+
+    fn covers_linked(&self, pr: &Pr) -> bool {
+        self.tip
+            .as_deref()
+            .is_some_and(|tip| covers(self.root, &self.into, Some(tip), pr))
+    }
+}
+
 /// The full evidence pass for one issue's lanes and pr refs.
-pub(super) fn classify(
-    p: &Probe,
+pub(super) fn classify<'a>(
+    p: &'a Probe,
     project: Option<&project::Project>,
     pr_list: PrLookup<'_>,
     pr_view: PrView<'_>,
-) -> (Verdict, Value) {
+) -> (Verdict<'a>, Value) {
     if p.lanes.is_empty() && p.pr_urls.is_empty() {
         return (Verdict::Skip("no-refs"), json!({}));
     }
     let mut detail_lanes = Vec::new();
-    let mut linked_pr_lanes = Vec::new();
-    let mut merged: Option<(&'static str, String, Option<u64>, Option<i64>)> = None;
+    let mut targets = Vec::new();
+    let mut merged: Option<(&'static str, String, Option<u64>)> = None;
     let mut open_pr: Option<u64> = None;
     let mut closed_pr = false;
     let mut merged_at: Option<i64> = None;
     let mut saw_unmerged = false;
     let mut saw_not_started = false;
     let mut target_unverified = false;
+    let mut has_live_lane = false;
+    let mut unverified_branch_merge = false;
     // Every ref whose GitHub probe could not answer (CAD-1755): one
     // successful probe never vouches for another ref's PR state.
     let mut unverified: Vec<String> = Vec::new();
 
     for (branch, root) in &p.lanes {
-        let into = project.and_then(|project| {
-            let configured = start::configured_integration(project, root).ok()?;
-            finish::native_merge_target(root, branch, configured)
-        });
+        let into = project.and_then(|project| lane_integration(project, root, branch));
+        let oid = into
+            .as_deref()
+            .and_then(|into| finish::merge_target_oid(root, into));
         let tip_pair = lane_tip(root, branch);
         let tip = tip_pair.as_ref().map(|(tip, _)| tip.as_str());
+        has_live_lane |= tip.is_some();
+        let mut branch_merged = false;
         let mut row = json!({
             "branch": branch,
             "tip": tip,
@@ -326,10 +353,10 @@ pub(super) fn classify(
         // `Branch::NotStarted`; the same check runs here first. A
         // remote-only tip has no reflog to fork from — `rev-list`
         // counts its contribution over the default branch instead.
-        let started = match (&tip_pair, &into) {
+        let started = match (&tip_pair, oid.as_deref()) {
             (Some((t, true)), _) => !finish::not_started(root, branch, t),
-            (Some((t, false)), Some(into)) => {
-                finish::git(root, &["rev-list", "--count", &format!("{into}..{t}")])
+            (Some((t, false)), Some(oid)) => {
+                finish::git(root, &["rev-list", "--count", &format!("{oid}..{t}")])
                     .is_ok_and(|n| n != "0")
             }
             _ => true,
@@ -343,9 +370,14 @@ pub(super) fn classify(
             saw_not_started = true;
         } else if let (Some(t), Some(into)) = (tip, into.as_deref()) {
             // Local merge evidence — ancestry | cherry | patch | pr.
-            if let Some(how) = finish::merged_claim(root, branch, t, into) {
+            let local =
+                finish::merge_rule_at(root, branch, t, into, oid.as_deref()).or_else(|| {
+                    oid.as_deref()
+                        .and_then(|rev| finish::content_hint(root, t, rev))
+                });
+            if let Some(how) = local {
                 row["local"] = json!(how);
-                merged.get_or_insert((how, branch.clone(), None, None));
+                merged.get_or_insert((how, branch.clone(), None));
             } else {
                 saw_unmerged = true;
             }
@@ -365,18 +397,26 @@ pub(super) fn classify(
                     open_pr.get_or_insert(pr.number);
                 }
                 closed_pr |= prs.iter().any(|pr| pr.state == "closed");
-                if let Some(pr) = prs
-                    .iter()
-                    .filter(|pr| pr.state == "merged")
-                    .find(|pr| covers(root, into.as_deref(), tip, pr))
-                {
+                if let Some(pr) = into.as_deref().and_then(|into| {
+                    prs.iter()
+                        .find(|pr| pr.state == "merged" && covers(root, into, tip, pr))
+                }) {
+                    branch_merged = true;
                     merged_at = merged_at.max(pr.merged_at);
-                    merged.get_or_insert(("pr", branch.clone(), Some(pr.number), pr.merged_at));
+                    merged.get_or_insert(("pr", branch.clone(), Some(pr.number)));
+                } else if into.is_none() {
+                    unverified_branch_merge |= prs.iter().any(|pr| pr.state == "merged");
                 }
             }
         }
-        if let Some((tip, _)) = tip_pair.filter(|_| !p.pr_urls.is_empty()) {
-            linked_pr_lanes.push((root.as_path(), tip, into));
+        if let Some(into) = into.filter(|_| tip.is_some() || branch_merged) {
+            targets.push(LaneTarget {
+                root,
+                branch,
+                into,
+                oid,
+                tip: tip_pair.map(|(tip, _)| tip),
+            });
         }
         detail_lanes.push(row);
     }
@@ -397,20 +437,12 @@ pub(super) fn classify(
                         "closed" => closed_pr = true,
                         "merged" => {
                             // A linked merge does not prove delivery of later lane work.
-                            if !linked_pr_lanes.is_empty()
-                                && !linked_pr_lanes.iter().any(|(root, tip, into)| {
-                                    covers(root, into.as_deref(), Some(tip.as_str()), &pr)
-                                })
+                            if has_live_lane && !targets.iter().any(|lane| lane.covers_linked(&pr))
                             {
                                 continue;
                             }
                             merged_at = merged_at.max(pr.merged_at);
-                            merged.get_or_insert((
-                                "pr",
-                                url.clone(),
-                                Some(pr.number),
-                                pr.merged_at,
-                            ));
+                            merged.get_or_insert(("pr", url.clone(), Some(pr.number)));
                         }
                         _ => {}
                     }
@@ -425,11 +457,22 @@ pub(super) fn classify(
     if !unverified.is_empty() {
         detail["unverified"] = json!(unverified);
     }
+    let close = |how, branch, pr| {
+        Verdict::Close(super::CloseEvidence {
+            how,
+            branch,
+            pr,
+            merged_at,
+            targets,
+        })
+    };
     let verdict = match merged {
-        _ if target_unverified && open_pr.is_none() => {
+        _ if (target_unverified || (unverified_branch_merge && merged.is_none()))
+            && open_pr.is_none() =>
+        {
             Verdict::Held("integration-target-unverified")
         }
-        Some((how, lane, pr, _)) => {
+        Some((how, lane, pr)) => {
             if open_pr.is_some() {
                 Verdict::Held("open-pr")
             } else if !unverified.is_empty() {
@@ -442,20 +485,10 @@ pub(super) fn classify(
                 match merged_at {
                     Some(at) if claim > at => Verdict::Held("post-merge-claim"),
                     None => Verdict::Held("claim-undated"),
-                    _ => Verdict::Close {
-                        how,
-                        branch: lane,
-                        pr,
-                        merged_at,
-                    },
+                    _ => close(how, lane, pr),
                 }
             } else {
-                Verdict::Close {
-                    how,
-                    branch: lane,
-                    pr,
-                    merged_at,
-                }
+                close(how, lane, pr)
             }
         }
         None => {

@@ -115,6 +115,11 @@ pub(crate) fn target_branch(into: &str) -> &str {
         .unwrap_or(into)
 }
 
+/// Resolve this exact local ref, not a similarly named tag or path.
+pub(crate) fn merge_target_oid(root: &Path, into: &str) -> Option<String> {
+    git(root, &["show-ref", "--hash", "--verify", into]).ok()
+}
+
 pub(crate) fn ancestor(root: &Path, branch: &str, into: &str) -> bool {
     git(root, &["merge-base", "--is-ancestor", branch, into]).is_ok()
 }
@@ -126,8 +131,12 @@ pub(crate) fn ancestor(root: &Path, branch: &str, into: &str) -> bool {
 /// mode-only change, a net-zero edit, a merge driver) leave two
 /// different trees and refuse.
 pub(crate) fn same_tree(root: &Path, tip: &str, into: &str) -> bool {
-    git_out(root, &["diff", "--quiet", "--no-ext-diff", tip, into], &[])
-        .is_ok_and(|out| out.status.success())
+    git_out(
+        root,
+        &["diff", "--quiet", "--no-ext-diff", tip, into, "--"],
+        &[],
+    )
+    .is_ok_and(|out| out.status.success())
 }
 
 /// Why `tip` survives deletion, checked in order: plain ancestry of
@@ -144,7 +153,19 @@ pub(crate) fn same_tree(root: &Path, tip: &str, into: &str) -> bool {
 /// is reported as `merged_by`.
 #[doc(hidden)]
 pub fn merge_rule(root: &Path, pr_head: &str, tip: &str, into: &str) -> Option<&'static str> {
-    if ancestor(root, tip, into) {
+    merge_rule_at(root, pr_head, tip, into, Some(into))
+}
+
+/// Local ancestry uses the captured revision. An exact PR uses the base
+/// branch name and can still prove delivery before the target is fetched.
+pub(crate) fn merge_rule_at(
+    root: &Path,
+    pr_head: &str,
+    tip: &str,
+    into: &str,
+    revision: Option<&str>,
+) -> Option<&'static str> {
+    if revision.is_some_and(|rev| ancestor(root, tip, rev)) {
         return Some("ancestry");
     }
     if pr_merged(root, pr_head, tip, into) {

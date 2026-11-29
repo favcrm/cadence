@@ -133,7 +133,16 @@ fn probe_finish_unlocked(ctx: &FinishCtx<'_>, view: &DaemonView) -> Result<Probe
             .remote_tip
             .as_deref()
             .zip(ev.into.as_deref())
-            .is_some_and(|(r, into)| merge_rule(&target.root, &target.branch, r, into).is_some());
+            .is_some_and(|(r, into)| {
+                merge_rule_at(
+                    &target.root,
+                    &target.branch,
+                    r,
+                    into,
+                    ev.into_sha.as_deref(),
+                )
+                .is_some()
+            });
     // The per-worktree guard + dirty + survivability, evaluated once.
     // `--force` records every block it bypasses; without it the first
     // block refuses, naming its pid or message id.

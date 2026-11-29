@@ -115,16 +115,13 @@ pub(crate) fn tracking_tip(root: &Path, branch: &str) -> Option<String> {
 /// a stale tracking ref is never read as evidence.
 pub(crate) fn evidence(t: &Target, remote: bool) -> Evidence {
     let tip = branch_tip(&t.root, &t.branch);
-    let into = t.merge_target();
-    let into_sha = into
-        .as_deref()
-        .and_then(|d| git(&t.root, &["rev-parse", "--verify", "--quiet", d]).ok());
+    let (into, into_sha) = t.merge_target();
     let state = match tip {
         None => Branch::Gone,
         Some(tip) if not_started(&t.root, &t.branch, &tip) => Branch::NotStarted { tip },
         Some(tip) => match into
             .as_deref()
-            .and_then(|d| merge_rule(&t.root, &t.branch, &tip, d))
+            .and_then(|into| merge_rule_at(&t.root, &t.branch, &tip, into, into_sha.as_deref()))
         {
             Some(how) => Branch::Merged { how, tip },
             None => Branch::Open { tip },
@@ -201,7 +198,7 @@ pub(crate) fn survivability(
             // (repeated lines, a mode-only change, a net-zero edit, a
             // merge driver) leave two different trees, which refuse.
             let landed = ev
-                .into
+                .into_sha
                 .as_deref()
                 .is_some_and(|into| same_tree(root, tip, into));
             if pushed || landed {
@@ -241,7 +238,7 @@ pub(crate) fn stale_evidence_reason(
     root: &Path,
     branch: &str,
     ev: &Evidence,
-    current_target: impl FnOnce() -> Option<String>,
+    current_target: impl FnOnce() -> (Option<String>, Option<String>),
 ) -> Option<String> {
     if !branch.is_empty() {
         let tip_now = branch_tip(root, branch);
@@ -258,13 +255,10 @@ pub(crate) fn stale_evidence_reason(
             return Some(format!("'origin/{branch}' moved during finish — retry"));
         }
     }
-    let into_now = current_target();
+    let (into_now, into_sha_now) = current_target();
     if into_now != ev.into {
         return Some("the integration target changed during finish — retry".to_string());
     }
-    let into_sha_now = into_now
-        .as_deref()
-        .and_then(|d| git(root, &["rev-parse", "--verify", "--quiet", d]).ok());
     if into_sha_now != ev.into_sha {
         return Some("the integration target moved during finish — retry".to_string());
     }

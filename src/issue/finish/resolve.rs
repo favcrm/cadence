@@ -15,8 +15,12 @@ pub(crate) struct Target {
 }
 
 impl Target {
-    pub(super) fn merge_target(&self) -> Option<String> {
-        native_merge_target(&self.root, &self.branch, self.configured_base.as_deref())
+    pub(super) fn merge_target(&self) -> (Option<String>, Option<String>) {
+        let into = native_merge_target(&self.root, &self.branch, self.configured_base.as_deref());
+        let oid = into
+            .as_deref()
+            .and_then(|into| merge_target_oid(&self.root, into));
+        (into, oid)
     }
 }
 

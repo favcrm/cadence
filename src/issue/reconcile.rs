@@ -11,7 +11,7 @@
 //! - a recorded `pr:` ref (`gh pr view <url>`) that reports merged
 //! - a `branch`/worktree ref whose branch a merged GitHub PR covered
 //!   (`gh pr list --head`), head-commit checked like `pr_merged`
-//! - a branch tip `merge_rule` proves landed on the default branch
+//! - a branch tip that landed on the verified integration branch
 //!   (ancestry | pr, or a cherry/patch content guess — which closes the
 //!   issue only; `finish` never deletes on a guess, CAD-2181)
 //!
@@ -315,11 +315,12 @@ struct ClassifySummary {
     last_classified: Option<String>,
 }
 
-struct CloseEvidence {
+struct CloseEvidence<'a> {
     how: &'static str,
     branch: String,
     pr: Option<u64>,
     merged_at: Option<i64>,
+    targets: Vec<probe::LaneTarget<'a>>,
 }
 
 enum CloseTransition {
@@ -583,24 +584,11 @@ fn classify_candidates(
                 row["reason"] = json!(why);
                 summary.held.push(p.id.clone());
             }
-            Verdict::Close {
-                how,
-                branch,
-                pr,
-                merged_at,
-            } => {
-                let ev = CloseEvidence {
-                    how,
-                    branch,
-                    pr,
-                    merged_at,
-                };
-                match apply_close_verdict(pm, scope, deps, &p, ev, &mut row) {
-                    CloseTransition::Closed => summary.done.push(p.id.clone()),
-                    CloseTransition::Failed => summary.errors.push(p.id.clone()),
-                    CloseTransition::Unchanged => {}
-                }
-            }
+            Verdict::Close(ev) => match apply_close_verdict(pm, scope, deps, &p, ev, &mut row) {
+                CloseTransition::Closed => summary.done.push(p.id.clone()),
+                CloseTransition::Failed => summary.errors.push(p.id.clone()),
+                CloseTransition::Unchanged => {}
+            },
         }
         rows.push(row);
     }
@@ -612,7 +600,7 @@ fn apply_close_verdict(
     scope: &ReconcileScope<'_>,
     deps: &ReconcileDeps<'_>,
     p: &probe::Probe,
-    ev: CloseEvidence,
+    ev: CloseEvidence<'_>,
     row: &mut Value,
 ) -> CloseTransition {
     let why = match (ev.pr, ev.merged_at) {
@@ -631,17 +619,31 @@ fn apply_close_verdict(
         row["outcome"] = json!("would-close");
         return CloseTransition::Unchanged;
     }
-    match write::mark_done_on_merge_waiting_with(
-        pm,
-        &p.id,
-        &why,
-        scope.actor,
-        Some(&p.status),
-        deps.close_lock_deadline
-            .map(|d| d.saturating_duration_since(deps.clock.now()))
-            .unwrap_or(Duration::ZERO),
-        deps.clock,
-    ) {
+    let wait = deps
+        .close_lock_deadline
+        .map(|d| d.saturating_duration_since(deps.clock.now()))
+        .unwrap_or(Duration::ZERO);
+    let result = write::lock_for_done_write(pm, &p.id, wait, deps.clock).and_then(|lock| {
+        write::mark_done_on_merge_locked_if(
+            pm,
+            &lock,
+            &p.id,
+            &why,
+            scope.actor,
+            Some(&p.status),
+            |project| {
+                if ev.targets.iter().all(|lane| lane.still_current(project)) {
+                    Ok(())
+                } else {
+                    Err(Error::rejected(
+                        "lane tip or integration target changed during reconcile — retry",
+                    ))
+                }
+            },
+        )
+        .map_err(|failure| failure.error)
+    });
+    match result {
         Ok(None) => {
             row["outcome"] = json!("closed");
             CloseTransition::Closed
@@ -1416,6 +1418,76 @@ mod tests {
         let out = sweep(&rig, true, &no_gh, &correct_base);
         assert_eq!(out["rows"][0]["outcome"], "would-close", "{out}");
         assert_eq!(status(&rig, &id), "doing", "{out}");
+    }
+
+    #[test]
+    fn changed_declared_target_cannot_commit_reconcile_close() {
+        let rig = rig();
+        let id = put_issue(&rig, 71, None);
+        let project = rig.pm.dir.join(&rig.key).join("project.yaml");
+        let project_with_base = |base: &str| {
+            format!(
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    base: {base}\n",
+                rig.repo.display()
+            )
+        };
+        fs::write(&project, project_with_base("main")).unwrap();
+        let origin = rig._tmp.path().join("origin.git");
+        git(&rig.repo, &["init", "--bare", origin.to_str().unwrap()]);
+        git(
+            &rig.repo,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        lane(&rig.repo, false);
+        git(&rig.repo, &["branch", "release"]);
+        let head = git(&rig.repo, &["rev-parse", "cadence/lane"]);
+        let url = "https://github.com/example/repo/pull/71";
+        let dir = rig.pm.dir.join(&rig.key).join(&id);
+        let (mut front, body) = write::load_front(&dir).unwrap();
+        front.refs.push(Ref {
+            kind: "pr".to_string(),
+            url: Some(url.to_string()),
+            path: None,
+            label: None,
+            closed: None,
+            worktree: None,
+            cargo_target: None,
+            agent: None,
+        });
+        write::save_front(&dir, &front, &body).unwrap();
+        pm_commit(&rig, &id, 1_790_553_600);
+        let tracker_head = git(&rig.pm.dir, &["rev-parse", "HEAD"]);
+        let no_listed_prs = |_: &Path, _: &str| GhProbe::Ok(vec![]);
+        let matching_pr = || {
+            GhProbe::Ok(vec![Pr {
+                number: 71,
+                state: "merged".to_string(),
+                merged_at: Some(1),
+                head_oid: head.clone(),
+                base: "main".to_string(),
+            }])
+        };
+        let control = |_: &Path, _: &str| matching_pr();
+        let out = sweep(&rig, true, &no_listed_prs, &control);
+        assert_eq!(out["rows"][0]["outcome"], "would-close", "{out}");
+
+        // The old target was captured before the linked PR lookup; change
+        // the declaration while supplying that same positive evidence.
+        let consulted = std::cell::Cell::new(false);
+        let moved_target = |_: &Path, _: &str| {
+            consulted.set(true);
+            fs::write(&project, project_with_base("release")).unwrap();
+            matching_pr()
+        };
+        let out = sweep(&rig, false, &no_listed_prs, &moved_target);
+        assert!(consulted.get(), "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+        assert!(out["done"].as_array().unwrap().is_empty(), "{out}");
+        assert_eq!(
+            git(&rig.pm.dir, &["rev-parse", "HEAD"]),
+            tracker_head,
+            "{out}"
+        );
     }
 
     /// CAD-823 follow-up (Devin Review on #597): a ticket whose file

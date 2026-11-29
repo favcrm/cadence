@@ -54,7 +54,14 @@ pub fn release_hosted_lane(
     }
     let view = daemon_view(state_dir);
     // Our own evidence, never native `merge_rule`: no content inference.
-    let into = default_ref(root);
+    let merge_target = || {
+        let into = default_ref(root);
+        let oid = into
+            .as_deref()
+            .and_then(|d| git(root, &["rev-parse", "--verify", "--quiet", d]).ok());
+        (into, oid)
+    };
+    let (into, into_sha) = merge_target();
     let tip_now = branch_tip(root, branch);
     let verdict = match &tip_now {
         Some(tip) => hosted_evidence(root, branch, tip, into.as_deref(), prs),
@@ -71,9 +78,7 @@ pub fn release_hosted_lane(
     };
     let ev = Evidence {
         state,
-        into_sha: into
-            .as_deref()
-            .and_then(|d| git(root, &["rev-parse", "--verify", "--quiet", d]).ok()),
+        into_sha,
         into,
         remote_tip: tracking_tip(root, branch),
         remote_cmp: false,
@@ -100,7 +105,7 @@ pub fn release_hosted_lane(
     // These checks run after both coordination and lifecycle locks are held,
     // immediately before the lifecycle record enters `releasing`.
     let final_checks = || {
-        if let Some(reason) = stale_evidence_reason(root, branch, &ev, || default_ref(root)) {
+        if let Some(reason) = stale_evidence_reason(root, branch, &ev, merge_target) {
             return Err(Error::rejected(reason));
         }
         let view = daemon_view(state_dir);
