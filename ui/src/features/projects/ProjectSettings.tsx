@@ -1247,35 +1247,17 @@ export default function ProjectSettings({
               )}
               {hosted === true &&
                 !locked &&
-                accessModal?.kind === "edit_agent" &&
-                (() => {
-                  const prof =
-                    agentRoster?.find((item) => item.id === accessModal.agentId) ?? null;
-                  const workflowLookup = resources.projectReviewWorkflow(project).get().data;
-                  const cachedWf =
-                    workflowLookup && workflowLookup.state !== "unsupported"
-                      ? workflowLookup.review_workflow
-                      : null;
-                  const usedInPasses: string[] = [];
-                  cachedWf?.stages.forEach((stage, stageIdx) => {
-                    stage.slots.forEach((slot) => {
-                      if (slot.profile === accessModal.agentId) {
-                        usedInPasses.push(`${t("Stage")} ${stageIdx + 1} · ${slot.key}`);
-                      }
-                    });
-                  });
-                  return (
-                    <EditAgentModal
-                      agentId={accessModal.agentId}
-                      profile={prof}
-                      rosterKnown={agentRosterKnown}
-                      usedInPasses={usedInPasses}
-                      busy={adding || busy}
-                      onRemove={removeAgentGrant}
-                      onClose={() => setAccessModal(null)}
-                    />
-                  );
-                })()}
+                accessModal?.kind === "edit_agent" && (
+                  <EditAgentModal
+                    project={project}
+                    agentId={accessModal.agentId}
+                    profile={agentRoster?.find((item) => item.id === accessModal.agentId) ?? null}
+                    rosterKnown={agentRosterKnown}
+                    busy={adding || busy}
+                    onRemove={removeAgentGrant}
+                    onClose={() => setAccessModal(null)}
+                  />
+                )}
 
               {hosted === false && (
                 <section className="card mt-4 max-w-2xl p-5" aria-label={t("Same change from the CLI")}>

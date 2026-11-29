@@ -114,6 +114,15 @@ async function main() {
   await act(async () => button("Save policy")!.click());
   await settle(() => assert(sent, "the policy save is pending"));
   assert(addMemberTrigger()?.disabled, "a pending save cannot open another member grant");
+  const alexRow = Array.from(host.querySelectorAll(".ps-entity-row")).find((item) =>
+    item.textContent?.includes("Alex"),
+  ) as HTMLElement | undefined;
+  assert(alexRow, "first verified member row is present");
+  await act(async () => alexRow.click());
+  assert(
+    document.querySelector('[role="dialog"]') === null,
+    "a pending save cannot open member edit/remove modal or remove a grant",
+  );
   assert(JSON.stringify(sent!.grants) === JSON.stringify(["usr_a", "usr_b"]), "the saved policy contains both verified members");
   assert(sent!.if_rev === "1", "the saved policy pins the revision that was read");
   policy.grants = [...sent!.grants];

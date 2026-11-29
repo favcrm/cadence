@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type React from "react";
 import { useLocale } from "../../lib/locale";
+import { resources } from "../../lib/resources";
 import type { TeamMember, WorkspaceAgentProfile } from "../../lib/teamRoster";
+import { useQuery } from "../../lib/useResource";
 import { IconAgents } from "../../ui/icons";
 import type { ProjectMemberEntry, ProjectMemberRole } from "./policyContract";
 
@@ -554,25 +556,36 @@ export function AddAgentModal({
 }
 
 export function EditAgentModal({
+  project,
   agentId,
   profile,
   rosterKnown,
-  usedInPasses,
   busy,
   onRemove,
   onClose,
 }: {
+  project: string;
   agentId: string;
   profile: WorkspaceAgentProfile | null;
   rosterKnown: boolean;
-  usedInPasses: readonly string[];
   busy: boolean;
   onRemove: (agentId: string) => void;
   onClose: () => void;
 }) {
   const { t } = useLocale();
+  const workflowState = useQuery(resources.projectReviewWorkflow(project));
   const displayName = profile?.name || agentId;
   const inactive = rosterKnown && !profile;
+  const usedInPasses: string[] = [];
+  if (workflowState.data && workflowState.data.state !== "unsupported") {
+    workflowState.data.review_workflow?.stages.forEach((stage, stageIdx) => {
+      stage.slots.forEach((slot) => {
+        if (slot.profile === agentId) {
+          usedInPasses.push(`${t("Stage")} ${stageIdx + 1} · ${slot.key}`);
+        }
+      });
+    });
+  }
 
   return (
     <ModalShell
@@ -627,9 +640,13 @@ export function EditAgentModal({
 
       <div className="ps-modal-callout">
         <strong className="block text-ink-100 mb-0.5">{t("Review & Delivery impact")}</strong>
-        {usedInPasses.length > 0
-          ? `${t("Assigned to")}: ${usedInPasses.join(", ")}. ${t("Removing project access will block saving or running those passes until updated.")}`
-          : t("Not currently assigned to any Review & Delivery pass on this project.")}
+        {workflowState.status === "loading" && workflowState.data === null
+          ? t("Checking Review & Delivery passes…")
+          : workflowState.status === "failed" && workflowState.data === null
+            ? t("Review & Delivery dependency status unavailable.")
+            : usedInPasses.length > 0
+              ? `${t("Assigned to")}: ${usedInPasses.join(", ")}. ${t("Removing project access will block saving or running those passes until updated.")}`
+              : t("Not currently assigned to any Review & Delivery pass on this project.")}
       </div>
     </ModalShell>
   );

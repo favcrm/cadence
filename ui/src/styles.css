@@ -4246,10 +4246,10 @@ button.refchip:hover {
   border-radius: 0.75rem;
   border: 1px solid var(--color-ink-700);
   background: var(--color-ink-850);
-  box-shadow: 0 24px 60px rgb(0 0 0 / 0.45);
+  box-shadow: 0 24px 60px var(--color-scrim);
   overflow: hidden;
 }
-.ps-modal-panel:focus {
+.ps-modal-panel:focus:not(:focus-visible) {
   outline: none;
 }
 .ps-modal-head {

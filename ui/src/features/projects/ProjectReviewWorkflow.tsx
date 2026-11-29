@@ -494,7 +494,7 @@ export function ProjectReviewWorkflow({
       {privateAgentGrants !== null && (
         <div
           className={`prw-access-notice${accessWarn ? " is-warn" : ""}`}
-          role={accessWarn ? "status" : "note"}
+          role={accessWarn ? "status" : undefined}
         >
           <div className="prw-access-copy">
             <strong className={`text-label ${accessWarn ? "text-warn" : "text-ink-200"}`}>

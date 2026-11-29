@@ -1915,6 +1915,8 @@ Object.assign(zhTW, {
   "Remove access": "移除存取權",
   "This profile is archived or inactive. The board rejects saving a policy while an inactive agent remains granted — remove access before saving.": "此代理設定已封存或停用。若仍包含停用的代理授權，看板將拒絕儲存原則 — 儲存前請先移除存取權。",
   "Review & Delivery impact": "對審查與交付的影響",
+  "Checking Review & Delivery passes…": "正在檢查審查與交付關卡…",
+  "Review & Delivery dependency status unavailable.": "目前無法取得審查與交付的相依狀態。",
   "Assigned to": "指派於",
   "Removing project access will block saving or running those passes until updated.": "移除專案存取權後，在更新設定前將無法儲存或執行這些審查關卡。",
   "Not currently assigned to any Review & Delivery pass on this project.": "目前未指派至此專案的任何審查與交付關卡。",
