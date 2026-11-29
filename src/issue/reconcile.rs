@@ -1308,6 +1308,7 @@ mod tests {
         git(&rig.repo, &["checkout", "-q", "cadence/lane"]);
         fs::write(rig.repo.join("f"), "three").unwrap();
         git(&rig.repo, &["commit", "-qam", "later work"]);
+        git(&rig.repo, &["checkout", "-q", "main"]);
         let out = sweep(&rig, false, &no_gh, &pv);
         assert_eq!(status(&rig, &id), "doing", "{out}");
         assert!(
