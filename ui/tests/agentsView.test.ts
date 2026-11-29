@@ -45,7 +45,6 @@ const { createRoot } =
   require("react-dom/client") as typeof import("react-dom/client");
 const { seatStatus } = require("../src/features/agents/SeatCard") as typeof import("../src/features/agents/SeatCard");
 const { profileMatchesFilter, profileMatchesSearch, profileWork } = require("../src/features/agents/agentView") as typeof import("../src/features/agents/agentView");
-const { BUNDLED_SKILLS } = require("../src/features/agents/agentTabModel") as typeof import("../src/features/agents/agentTabModel");
 const Agents = (
   require("../src/features/agents/Agents") as typeof import("../src/features/agents/Agents")
 ).default;
@@ -465,7 +464,7 @@ async function main() {
   tab = "skills";
   await render();
   assert(!document.querySelector("[data-drawer]"), "the settings drawer closes with its section");
-  assert(host.querySelectorAll(".ap-mrow").length === BUNDLED_SKILLS.length, "skills are rows");
+  assert(host.querySelectorAll(".ap-mrow").length === 7, "skills are rows");
   await React.act(() => host.querySelector<HTMLElement>(".ap-mrow")!.click());
   assert(document.querySelector("[data-drawer='agent-item']")?.textContent?.includes("Source"), "a row opens one drawer with its details");
   assert(!host.querySelector(".ap-rows")?.textContent?.includes("Source"), "details live in the drawer, not the row");

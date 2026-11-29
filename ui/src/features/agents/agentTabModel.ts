@@ -36,7 +36,6 @@ export const BUNDLED_SKILLS = [
   { name: "incident-response", line: "Contain and close out incidents across teams", required: false },
   { name: "deliverable-qa", line: "Independent browser and visual QA before release", required: false },
   { name: "cadence-app-dev", line: "Build, audit and package sandboxed Cadence apps", required: false },
-  { name: "meeting-minutes", line: "Stage meeting capture cards and draft timestamp-cited minutes", required: false },
 ] as const;
 
 export type HistoryFilter = "all" | "turns" | "messages" | "reports" | "memory";

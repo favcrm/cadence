@@ -141,6 +141,7 @@ async function main() {
   let pausedCalls = 0;
   let resumedCalls = 0;
   let chunk1Attempt = 0;
+  let transcribeSuccessCount = 0;
   const sentMessages: { text: string; conversation?: string }[] = [];
   const quotePayloads: unknown[] = [];
 
@@ -179,12 +180,14 @@ async function main() {
           if (chunk1Attempt === 1) {
             return { ok: false, status: 429, body: { code: "rate_limited", error: "busy" } };
           }
+          transcribeSuccessCount += 1;
           return {
             ok: true,
             status: 200,
             body: { text: "Alice owns the iOS release checklist by Friday.", duration_ms: 10000, repeated: false },
           };
         }
+        transcribeSuccessCount += 1;
         return {
           ok: true,
           status: 200,
@@ -202,8 +205,14 @@ async function main() {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  const flush = async () => {
-    await new Promise((r) => setTimeout(r, 15));
+  const waitUntil = async (ready: () => boolean, what: string) => {
+    for (let i = 0; i < 64 && !ready(); i++) {
+      await Promise.resolve();
+    }
+    // Drain one extra microtask turn after the awaited condition settles so store/DOM updates finish.
+    await Promise.resolve();
+    await Promise.resolve();
+    check(ready(), what);
   };
 
   try {
@@ -260,7 +269,7 @@ async function main() {
     check(startBtn !== null, "Start button present");
     await act(async () => {
       startBtn!.click();
-      await flush();
+      await waitUntil(() => canvasSnapshot().open, "Start click opens Canvas");
     });
     equal(quotePayloads, [{ session_id: "mc_7a91b2c3d4e5f60718293a4b" }], "preflights /api/chat-audio/quote");
 
@@ -288,7 +297,7 @@ async function main() {
         wavBytes: new Uint8Array([4, 5, 6]),
         base64: "BAUG",
       });
-      await flush();
+      await waitUntil(() => transcribeSuccessCount >= 1, "Segment 0 transcription settles");
     });
     await renderView();
 
@@ -306,7 +315,7 @@ async function main() {
     // Stop & draft -> segment 1 fails first (429), moves to ready so retry works
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-mc-stop]")!.click();
-      await flush();
+      await waitUntil(() => chunk1Attempt === 1, "Stop dispatches segment 1 failure");
     });
     await renderView();
 
@@ -326,7 +335,7 @@ async function main() {
     check(inlineRetry !== null, "Inline Retry button shown for failed chunk 1");
     await act(async () => {
       inlineRetry!.click();
-      await flush();
+      await waitUntil(() => transcribeSuccessCount >= 2, "Inline retry completes segment 1");
     });
     await renderView();
     check(
@@ -357,7 +366,7 @@ async function main() {
     // Draft minutes now that both chunks succeeded
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-mc-submit]")!.click();
-      await flush();
+      await waitUntil(() => sentMessages.length === 1, "Draft minutes sends transcript");
     });
     check(sentMessages.length === 1, "Draft minutes sends 1 consolidated message");
     check(
