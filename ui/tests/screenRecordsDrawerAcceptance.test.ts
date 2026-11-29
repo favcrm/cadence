@@ -139,6 +139,12 @@ async function main() {
       assert(sharingVisible() === !readOnly, readOnly
         ? "a read-only outlet cannot open customer sharing"
         : "a normal outlet follows its selected customer, not the unrelated board URL");
+      if (!readOnly) {
+        assert((await recordView.send("open-sharing-drawer", "screen.drawer.open", { surface: "customer" }))?.ok === true, "the legacy customer drawer opens");
+        assert(!sharingVisible(), "the legacy drawer does not present the sharing control");
+        assert((await recordView.send("close-sharing-drawer", "screen.drawer.close", {}))?.ok === true, "the legacy customer drawer closes");
+        assert(sharingVisible(), "returning to the outlet restores the sharing control for the selected customer");
+      }
     } finally { await recordView.close(); }
   }
   assert(requests.every(path => path === `/api/app-installations/${receipt.install_id}/screens/main/mount` || path === "/api/app-screen-tools/revoke"), `no presentation path used a records backend endpoint: ${JSON.stringify(requests)}`);

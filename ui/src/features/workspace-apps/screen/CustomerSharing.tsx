@@ -200,7 +200,7 @@ function SharingDialog({ actionToken, recordId, onClose }: { actionToken: string
   const [state, setState] = useState<State>({ kind: "loading" });
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
-  const [revokeUnavailable, setRevokeUnavailable] = useState(false);
+  const [revokeIssue, setRevokeIssue] = useState<"unsupported" | "retry" | null>(null);
   const [visibilityIssue, setVisibilityIssue] = useState<"unsupported" | "retry" | null>(null);
   const [editing, setEditing] = useState(false);
   const [grantError, setGrantError] = useState<"target" | "unsupported" | null>(null);
@@ -234,6 +234,7 @@ function SharingDialog({ actionToken, recordId, onClose }: { actionToken: string
     setRequest({ page });
     setEditing(false);
     setGrantError(null);
+    setRevokeIssue(null);
     setVisibilityIssue(null);
   };
   const perform = async (run: (signal: AbortSignal) => Promise<void>) => {
@@ -252,6 +253,7 @@ function SharingDialog({ actionToken, recordId, onClose }: { actionToken: string
   };
   const prepare = (page: SharingPage, change: Change, button: HTMLElement) => perform(async (signal) => {
     setGrantError(null);
+    if (change.kind === "revoke") setRevokeIssue(null);
     if (change.kind === "visibility") setVisibilityIssue(null);
     const result = await sharingRequest(`${change.kind}-prepare`, actionToken, recordId, {
       policy_id: page.policy.id, revision: page.policy.revision,
@@ -273,11 +275,10 @@ function SharingDialog({ actionToken, recordId, onClose }: { actionToken: string
         (result?.status === 404 && object(result.body) && result.body.code === "not_found")) {
       setState({ kind: "unavailable" });
     } else {
-      if (change.kind === "revoke") setRevokeUnavailable(true);
-      else if (change.kind === "visibility") {
-        const unsupported = result?.status === 404 || result?.status === 501;
-        setVisibilityIssue(unsupported ? "unsupported" : "retry");
-      } else setGrantError(result?.status === 409 && object(result.body) && result.body.code === "sharing_target_unavailable"
+      const unsupported = result?.status === 404 || result?.status === 501;
+      if (change.kind === "revoke") setRevokeIssue(unsupported ? "unsupported" : "retry");
+      else if (change.kind === "visibility") setVisibilityIssue(unsupported ? "unsupported" : "retry");
+      else setGrantError(result?.status === 409 && object(result.body) && result.body.code === "sharing_target_unavailable"
         ? "target" : "unsupported");
     }
   });
@@ -378,14 +379,16 @@ function SharingDialog({ actionToken, recordId, onClose }: { actionToken: string
           {content.grants.map(grant => <li key={grant.id}>
             <div>{t(grantKinds[grant.kind])}<bdi>{grant.subject_id}</bdi></div>
             <span>{t(grant.permission === "read" ? "Can view" : "Can edit")}</span>
-            {!revokeUnavailable && <Button disabled={busy || editing} onClick={(event) => void prepare(content, { kind: "revoke", recipient: grant }, event.currentTarget)}>{t("Revoke access")}</Button>}
+            {revokeIssue !== "unsupported" && <Button disabled={busy || editing} onClick={(event) => void prepare(content, { kind: "revoke", recipient: grant }, event.currentTarget)}>{t("Revoke access")}</Button>}
           </li>)}
         </ul>}
         <div className="wa-customer-sharing-state">
           {request.page && <Button disabled={busy || editing} onClick={() => load()}>{t("First page")}</Button>}
           {next && <Button disabled={busy || editing} onClick={() => load({ policy_id: content.policy.id, revision: content.policy.revision, cursor: next })}>{t("Next grants")}</Button>}
         </div>
-        {revokeUnavailable && <p className="wa-customer-sharing-note" role="status">{t("Removing access is unavailable. You can still view existing grants.")}</p>}
+        {revokeIssue && <p className="wa-customer-sharing-note" role="status">{t(revokeIssue === "unsupported"
+          ? "Removing access is unavailable. You can still view existing grants."
+          : "Could not prepare the removal. Try again.")}</p>}
       </div>}
     </WorkspaceDialog>
   );

@@ -2026,6 +2026,7 @@ Object.assign(zhTW, {
   "Confirm removal": "確認撤銷",
   "Other grants or workspace visibility may still allow access.": "其他授權或工作區可見設定仍可能允許存取。",
   "Removing access is unavailable. You can still view existing grants.": "目前無法撤銷存取權，但仍可檢視現有授權。",
+  "Could not prepare the removal. Try again.": "無法準備撤銷存取權，請再試一次。",
   "Make workspace-visible": "開放工作區檢視",
   "Make private": "設為私人",
   "Review visibility change": "檢視可見範圍變更",

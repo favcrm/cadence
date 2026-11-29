@@ -1126,7 +1126,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   // token; the token goes into the mount POST and nowhere else.
   const drawerToken = primary ? actionTokenRef.current : null;
   const liveReceipt = mounted.current;
-  const sharingRoute = primary && !readOnly && state === "ready" && overlay === null &&
+  const sharingRoute = primary && !readOnly && presentation !== "drawer" && state === "ready" && overlay === null &&
     projection.installation.name === "crm" && liveReceipt?.host_contract === "screen-records.v1" &&
     liveReceipt.operations?.includes("records.show")
     ? frameRoute(liveReceipt.navigation, liveReceipt.tag, { href, route })
