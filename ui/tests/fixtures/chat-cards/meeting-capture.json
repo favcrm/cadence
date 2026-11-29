@@ -1,0 +1,12 @@
+{
+  "role": "agent",
+  "kind": "meeting_capture",
+  "text": "Meeting Capture ready: Q4 Retail Launch Sync",
+  "payload": {
+    "v": 1,
+    "session_id": "mc_7a91b2c3d4e5f60718293a4b",
+    "title": "Q4 Retail Launch Sync",
+    "language": "zh-HK",
+    "untrusted": true
+  }
+}

@@ -12,7 +12,9 @@
 import type { ThreadRef } from "../../lib/types";
 
 export const ASK_KIND = "artifact";
+export const TRANSCRIPT_REF_KIND = "transcript";
 const ID = /^(art-[A-Za-z0-9]+)@v(\d+)#\d+$/;
+const TRANSCRIPT_ID = /^(mc_[0-9a-f]{16,32})@(\d+)#\d+$/;
 
 interface AskInfo {
   artifact: string;
@@ -22,7 +24,16 @@ interface AskInfo {
   passage: string;
 }
 
+interface TranscriptAskInfo {
+  sessionId: string;
+  title: string;
+  timestamp: string;
+  offsetMs: number;
+  passage: string;
+}
+
 const known = new Map<string, AskInfo>();
+const knownTranscripts = new Map<string, TranscriptAskInfo>();
 let counter = 0;
 
 export function makeAskRef(info: AskInfo): ThreadRef {
@@ -31,14 +42,34 @@ export function makeAskRef(info: AskInfo): ThreadRef {
   return { kind: ASK_KIND, id };
 }
 
+export function makeTranscriptRef(info: TranscriptAskInfo): ThreadRef {
+  const id = `${info.sessionId}@${Math.max(0, Math.round(info.offsetMs))}#${++counter}`;
+  knownTranscripts.set(id, info);
+  return { kind: TRANSCRIPT_REF_KIND, id };
+}
+
 export function parseAskRef(ref: ThreadRef): { artifact: string; version: number } | null {
   if (ref.kind !== ASK_KIND) return null;
   const m = ID.exec(ref.id);
   return m ? { artifact: m[1], version: Number(m[2]) } : null;
 }
 
-/** The chip's text: the passage and version (“passage” · v2), else the artifact. */
+export function parseTranscriptRef(ref: ThreadRef): { sessionId: string; offsetMs: number } | null {
+  if (ref.kind !== TRANSCRIPT_REF_KIND) return null;
+  const m = TRANSCRIPT_ID.exec(ref.id);
+  return m ? { sessionId: m[1], offsetMs: Number(m[2]) } : null;
+}
+
+/** The chip's text: the passage and version (“passage” · v2), else the artifact or cited transcript segment. */
 export function askLabel(ref: ThreadRef): string {
+  const transcript = parseTranscriptRef(ref);
+  if (transcript) {
+    const info = knownTranscripts.get(ref.id);
+    if (!info) return `[${Math.floor(transcript.offsetMs / 1000)}s]`;
+    const quote = info.passage.replace(/\s+/g, " ").trim();
+    const short = quote ? `“${quote.slice(0, 44)}${quote.length > 44 ? "…" : ""}”` : info.title;
+    return `[${info.timestamp}] ${short}`;
+  }
   const parsed = parseAskRef(ref);
   if (!parsed) return `${ref.kind}:${ref.id}`;
   const info = known.get(ref.id);
@@ -48,16 +79,33 @@ export function askLabel(ref: ThreadRef): string {
 
 /** True when a draft cites an artifact (the composer asks what to change). */
 export function citesArtifact(refs: readonly ThreadRef[]): boolean {
-  return refs.some((r) => r.kind === ASK_KIND);
+  return refs.some((r) => r.kind === ASK_KIND || r.kind === TRANSCRIPT_REF_KIND);
 }
 
 /**
- * The body the master receives: one header per artifact reference (id,
- * version, title) with the quoted passage, then the operator's own words.
+ * The body the master receives: one header per artifact or transcript reference
+ * with the quoted passage, then the operator's own words.
  */
 export function askBody(body: string, refs: readonly ThreadRef[]): string {
   const blocks: string[] = [];
   for (const ref of refs) {
+    const transcript = parseTranscriptRef(ref);
+    if (transcript) {
+      const info = knownTranscripts.get(ref.id);
+      const title = info?.title ? ` "${info.title}"` : "";
+      const ts = info?.timestamp ?? "00:00";
+      if (info?.passage) {
+        blocks.push(
+          `From meeting transcript${title} (${transcript.sessionId}) at [${ts}]:\n${info.passage
+            .split("\n")
+            .map((l) => `> ${l}`)
+            .join("\n")}`,
+        );
+      } else {
+        blocks.push(`From meeting transcript${title} (${transcript.sessionId}) at [${ts}]:`);
+      }
+      continue;
+    }
     const parsed = parseAskRef(ref);
     if (!parsed) continue;
     const info = known.get(ref.id);

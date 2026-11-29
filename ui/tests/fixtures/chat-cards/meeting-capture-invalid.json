@@ -1,0 +1,101 @@
+[
+  {
+    "case": "invalid session_id prefix",
+    "entry": {
+      "role": "agent",
+      "kind": "meeting_capture",
+      "text": "Meeting Capture ready: Q4 Sync",
+      "payload": {
+        "v": 1,
+        "session_id": "sess_7a91b2c3d4e5f60718293a4b",
+        "title": "Q4 Sync",
+        "untrusted": true
+      }
+    }
+  },
+  {
+    "case": "missing untrusted literal",
+    "entry": {
+      "role": "agent",
+      "kind": "meeting_capture",
+      "text": "Meeting Capture ready: Q4 Sync",
+      "payload": {
+        "v": 1,
+        "session_id": "mc_7a91b2c3d4e5f60718293a4b",
+        "title": "Q4 Sync"
+      }
+    }
+  },
+  {
+    "case": "invalid language hint",
+    "entry": {
+      "role": "agent",
+      "kind": "meeting_capture",
+      "text": "Meeting Capture ready: Q4 Sync",
+      "payload": {
+        "v": 1,
+        "session_id": "mc_7a91b2c3d4e5f60718293a4b",
+        "title": "Q4 Sync",
+        "language": "cantonese",
+        "untrusted": true
+      }
+    }
+  },
+  {
+    "case": "empty title",
+    "entry": {
+      "role": "agent",
+      "kind": "meeting_capture",
+      "text": "Meeting Capture ready",
+      "payload": {
+        "v": 1,
+        "session_id": "mc_7a91b2c3d4e5f60718293a4b",
+        "title": "",
+        "untrusted": true
+      }
+    }
+  },
+  {
+    "case": "title with control character",
+    "entry": {
+      "role": "agent",
+      "kind": "meeting_capture",
+      "text": "Meeting Capture ready",
+      "payload": {
+        "v": 1,
+        "session_id": "mc_7a91b2c3d4e5f60718293a4b",
+        "title": "Q4\u0007Sync",
+        "untrusted": true
+      }
+    }
+  },
+  {
+    "case": "extra unknown field",
+    "entry": {
+      "role": "agent",
+      "kind": "meeting_capture",
+      "text": "Meeting Capture ready: Q4 Sync",
+      "payload": {
+        "v": 1,
+        "session_id": "mc_7a91b2c3d4e5f60718293a4b",
+        "title": "Q4 Sync",
+        "audio_url": "https://evil.example/audio.wav",
+        "untrusted": true
+      }
+    }
+  },
+  {
+    "case": "wrong kind",
+    "entry": {
+      "role": "agent",
+      "kind": "view_ref",
+      "text": "Meeting Capture ready: Q4 Sync",
+      "payload": {
+        "v": 1,
+        "session_id": "mc_7a91b2c3d4e5f60718293a4b",
+        "title": "Q4 Sync",
+        "untrusted": true
+      }
+    }
+  }
+]

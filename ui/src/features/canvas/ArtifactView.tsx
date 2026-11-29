@@ -187,6 +187,7 @@ export default function ArtifactView({
   focusablePreview = false,
   aspect,
   onOpenInWorks,
+  onJumpTimestamp,
 }: {
   kind: ArtifactKind;
   title: string;
@@ -199,12 +200,14 @@ export default function ArtifactView({
   aspect?: string;
   /** Open this Office file directly in an editable Works tab. */
   onOpenInWorks?: () => void;
+  /** CAD-2924: jump to `[MM:SS]` inside a linked meeting transcript Canvas tab. */
+  onJumpTimestamp?: (offsetMs: number) => void;
 }) {
   switch (kind) {
     case "md":
       return (
         <div ref={contentRef} className="canvas-doc issue-reader text-secondary text-ink-200 break-words min-w-0" data-artifact-view="md">
-          <Md text={decode(data)} focusableTables={focusablePreview} />
+          <Md text={decode(data)} focusableTables={focusablePreview} onJumpTimestamp={onJumpTimestamp} />
         </div>
       );
     case "csv":

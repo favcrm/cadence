@@ -4561,7 +4561,10 @@ impl Shared {
 }
 
 fn allowed_assistant_skills(agent: Option<&crate::store::Agent>) -> Vec<String> {
-    let mut skills = vec!["assistant-memory".to_string()];
+    let mut skills = vec![
+        "assistant-memory".to_string(),
+        "meeting-minutes".to_string(),
+    ];
     if let Some(list) = agent
         .and_then(|a| a.params.as_ref())
         .and_then(|p| p.get("skills"))

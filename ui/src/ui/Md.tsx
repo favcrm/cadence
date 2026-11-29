@@ -201,6 +201,41 @@ function linkifyChildren(node: MdNode): void {
   node.children = out;
 }
 
+const TIMESTAMP_CITE = /\[(?:(\d{1,2}):)?(\d{2}):(\d{2})\]/g;
+
+function timestampMatchMs(match: RegExpMatchArray): number | null {
+  const hours = match[1] ? Number(match[1]) : 0;
+  const mins = Number(match[2]);
+  const secs = Number(match[3]);
+  if (mins >= 60 || secs >= 60) return null;
+  return (hours * 3600 + mins * 60 + secs) * 1000;
+}
+
+function linkifyTimestamps(node: MdNode): void {
+  const kids = node.children;
+  if (!kids || node.type === "link" || node.type === "linkReference" || node.type === "code" || node.type === "inlineCode") return;
+  const out: MdNode[] = [];
+  for (const kid of kids) {
+    if (kid.type !== "text" || !kid.value) {
+      linkifyTimestamps(kid);
+      out.push(kid);
+      continue;
+    }
+    let last = 0;
+    for (const m of kid.value.matchAll(TIMESTAMP_CITE)) {
+      const ms = timestampMatchMs(m);
+      if (ms === null || m.index === undefined) continue;
+      if (m.index > last) out.push({ type: "text", value: kid.value.slice(last, m.index) });
+      out.push({ type: "link", url: `ts:${ms}`, children: [{ type: "text", value: m[0] }] });
+      last = m.index + m[0].length;
+    }
+    out.push(last === 0 ? kid : { type: "text", value: kid.value.slice(last) });
+  }
+  node.children = out;
+}
+
+const remarkTimestampLinks = () => (tree: MdNode) => linkifyTimestamps(tree);
+
 function linkifyCitations(node: MdNode): void {
   const kids = node.children;
   if (!kids || node.type === "link" || node.type === "linkReference") return;
@@ -444,7 +479,13 @@ function withFocusableTables(components: Components): Components {
   return focusable;
 }
 
-function buildComponents(onOpen?: (id: string) => void, wikiPage?: string, ids = false, knownIssue?: (id: string) => boolean): Components {
+function buildComponents(
+  onOpen?: (id: string) => void,
+  wikiPage?: string,
+  ids = false,
+  knownIssue?: (id: string) => boolean,
+  onJumpTimestamp?: (offsetMs: number) => void,
+): Components {
   return {
     ...(ids
       ? {
@@ -476,7 +517,21 @@ function buildComponents(onOpen?: (id: string) => void, wikiPage?: string, ids =
     a: ({ href, children }) => {
       const issueId = href?.startsWith("issue:") ? href.slice(6) : null;
       const revisionHref = href?.startsWith("wiki-rev:") ? href.slice("wiki-rev:".length) : null;
+      const tsMatch = onJumpTimestamp && href ? /^ts:(\d+)$/.exec(href) : null;
       const nested = <InLinkContext.Provider value={true}>{children}</InLinkContext.Provider>;
+      if (tsMatch && onJumpTimestamp) {
+        const ms = Number(tsMatch[1]);
+        return (
+          <button
+            type="button"
+            className="lnk num md-ts-jump"
+            data-ts-ms={ms}
+            onClick={() => onJumpTimestamp(ms)}
+          >
+            {nested}
+          </button>
+        );
+      }
       const pageHref = wikiPage !== undefined && href && issueId === null && revisionHref === null ? wikiLinkHref(wikiPage, href) : null;
       if (pageHref !== null) return <Link className="lnk" href={pageHref}>{nested}</Link>;
       if (revisionHref !== null) {
@@ -512,7 +567,24 @@ function buildComponents(onOpen?: (id: string) => void, wikiPage?: string, ids =
   };
 }
 
-export function componentsFor(onOpen?: (id: string) => void, wikiPage?: string, ids = false): Components {
+const tsHandlerComponents = new WeakMap<object, Components>();
+
+export function componentsFor(
+  onOpen?: (id: string) => void,
+  wikiPage?: string,
+  ids = false,
+  onJumpTimestamp?: (offsetMs: number) => void,
+): Components {
+  if (onJumpTimestamp && wikiPage === undefined && !onOpen && !ids) {
+    const cachedTs = tsHandlerComponents.get(onJumpTimestamp);
+    if (cachedTs) return cachedTs;
+    const builtTs = buildComponents(undefined, undefined, false, undefined, onJumpTimestamp);
+    tsHandlerComponents.set(onJumpTimestamp, builtTs);
+    return builtTs;
+  }
+  if (onJumpTimestamp) {
+    return buildComponents(onOpen, wikiPage, ids, undefined, onJumpTimestamp);
+  }
   if (ids) {
     if (!onOpen) return (idComponents ??= buildComponents(undefined, undefined, true));
     const cachedIds = idHandlerComponents.get(onOpen);
@@ -552,6 +624,7 @@ const ID_PLUGINS = [...PLUGINS, remarkIdTokens];
 export default function Md({
   text,
   onOpen,
+  onJumpTimestamp,
   wikiPage,
   idTokens = false,
   knownIssue,
@@ -560,6 +633,8 @@ export default function Md({
 }: {
   text: string;
   onOpen?: (id: string) => void;
+  /** CAD-2924: clickable `[MM:SS]` timestamp jump in Meeting Minutes Canvas artifacts. */
+  onJumpTimestamp?: (offsetMs: number) => void;
   /** CAD-2387: when set, only an id it accepts becomes a link; others stay plain. */
   knownIssue?: (id: string) => boolean;
   /** CAD-1915: set only by the wiki page view — its links resolve against this path. */
@@ -575,25 +650,33 @@ export default function Md({
     .map((n) => n.trim())
     .filter((n) => n.includes(" "))
     .join("\u0000");
+  const hasTsJump = onJumpTimestamp !== undefined;
   const plugins = useMemo(() => {
-    const base = wikiPage !== undefined ? PAGE_PLUGINS : idTokens ? ID_PLUGINS : PLUGINS;
+    let base = wikiPage !== undefined ? PAGE_PLUGINS : idTokens ? ID_PLUGINS : PLUGINS;
+    if (hasTsJump) base = [...base, remarkTimestampLinks];
     if (!multiWordKey) return base;
     const names = multiWordKey.split("\u0000");
     return base.map((plugin) => (plugin === remarkMentions ? remarkMentionsWith(names) : plugin));
-  }, [wikiPage, idTokens, multiWordKey]);
+  }, [wikiPage, idTokens, multiWordKey, hasTsJump]);
 
   const components =
-    knownIssue && onOpen && wikiPage === undefined
+    knownIssue && onOpen && wikiPage === undefined && !onJumpTimestamp
       ? knownComponents(onOpen, knownIssue, idTokens)
-      : componentsFor(onOpen, wikiPage, idTokens && wikiPage === undefined);
+      : componentsFor(onOpen, wikiPage, idTokens && wikiPage === undefined, onJumpTimestamp);
   return (
     <Markdown
       // GFM (CAD-551): tables, task lists, strikethrough, autolinks —
       // the providers' answers lean on them.
       remarkPlugins={plugins}
-      // `issue:` ids and pinned wiki revisions are ours; everything else
+      // `issue:`, `wiki-rev:`, and optional `ts:` jump links are ours; everything else
       // takes react-markdown's safe transform (no `javascript:` and friends).
-      urlTransform={(url) => (url.startsWith("issue:") || url.startsWith("wiki-rev:") ? url : defaultUrlTransform(url))}
+      urlTransform={(url) =>
+        url.startsWith("issue:") ||
+        url.startsWith("wiki-rev:") ||
+        (hasTsJump && /^ts:\d+$/.test(url))
+          ? url
+          : defaultUrlTransform(url)
+      }
       components={focusableTables ? withFocusableTables(components) : components}
     >
       {text}

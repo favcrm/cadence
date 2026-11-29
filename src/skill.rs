@@ -181,9 +181,17 @@ const ASSISTANT_MEMORY: BundledSkill = BundledSkill {
     )],
 };
 
+const MEETING_MINUTES: BundledSkill = BundledSkill {
+    name: "meeting-minutes",
+    files: &[(
+        "SKILL.md",
+        include_str!("../skills/meeting-minutes/SKILL.md"),
+    )],
+};
+
 pub const REQUIRED_SKILL: &str = CADENCE.name;
 
-pub const SKILL_NAMES: [&str; 8] = [
+pub const SKILL_NAMES: [&str; 9] = [
     CADENCE.name,
     BUSINESS_DOCUMENTS.name,
     COMPANY_OUTPUTS.name,
@@ -192,6 +200,7 @@ pub const SKILL_NAMES: [&str; 8] = [
     DELIVERABLE_QA.name,
     CADENCE_APP_DEV.name,
     ASSISTANT_MEMORY.name,
+    MEETING_MINUTES.name,
 ];
 
 /// Short one-line description for each bundled skill, matching the agent page UI.
@@ -205,6 +214,7 @@ pub fn bundled_line(name: &str) -> &'static str {
         "deliverable-qa" => "Independent browser and visual QA before release",
         "cadence-app-dev" => "Build, audit and package sandboxed Cadence apps",
         "assistant-memory" => "Personal SOUL.md, MEMORY.md and memory search discipline",
+        "meeting-minutes" => "Stage meeting capture cards and draft timestamp-cited minutes",
         _ => "Bundled skill",
     }
 }
@@ -219,6 +229,7 @@ fn bundle_by_name(name: &str) -> Option<&'static BundledSkill> {
         "deliverable-qa" => Some(&DELIVERABLE_QA),
         "cadence-app-dev" => Some(&CADENCE_APP_DEV),
         "assistant-memory" => Some(&ASSISTANT_MEMORY),
+        "meeting-minutes" => Some(&MEETING_MINUTES),
         _ => None,
     }
 }
@@ -408,6 +419,7 @@ pub(super) fn selected(target: Option<&str>) -> Result<&'static [BundledSkill]> 
             DELIVERABLE_QA,
             CADENCE_APP_DEV,
             ASSISTANT_MEMORY,
+            MEETING_MINUTES,
         ]),
         Some("cadence") => Ok(&[CADENCE]),
         Some("business-documents") => Ok(&[BUSINESS_DOCUMENTS]),
@@ -417,6 +429,7 @@ pub(super) fn selected(target: Option<&str>) -> Result<&'static [BundledSkill]> 
         Some("deliverable-qa") => Ok(&[DELIVERABLE_QA]),
         Some("cadence-app-dev") => Ok(&[CADENCE_APP_DEV]),
         Some("assistant-memory") => Ok(&[ASSISTANT_MEMORY]),
+        Some("meeting-minutes") => Ok(&[MEETING_MINUTES]),
         Some(name) => Err(Error::rejected(format!(
             "unknown bundled skill {name:?}; expected {}",
             SKILL_NAMES.join(", ")
@@ -826,6 +839,18 @@ mod tests {
             ShowOutput::File(text) => {
                 assert!(text.contains("cadence assist memory search"));
                 assert!(text.contains("cadence assist soul set"));
+            }
+            ShowOutput::Manifest(_) => panic!("file expected"),
+        }
+    }
+
+    #[test]
+    fn meeting_minutes_bundle_registers_and_shows() {
+        assert!(SKILL_NAMES.contains(&"meeting-minutes"));
+        match show("meeting-minutes", Some("SKILL.md")).unwrap() {
+            ShowOutput::File(text) => {
+                assert!(text.contains("meeting_capture"));
+                assert!(text.contains("artifact_put"));
             }
             ShowOutput::Manifest(_) => panic!("file expected"),
         }
