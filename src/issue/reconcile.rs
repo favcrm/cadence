@@ -1269,6 +1269,54 @@ mod tests {
         assert_eq!(status(&rig, &id), "done", "{out}");
     }
 
+    #[test]
+    fn recorded_merged_pr_does_not_close_a_lane_with_later_work() {
+        let rig = rig();
+        let id = put_issue(&rig, 10, None);
+        lane(&rig.repo, false);
+        let delivered_head = git(&rig.repo, &["rev-parse", "cadence/lane"]);
+        let url = "https://github.com/favcrm/cadence/pull/10";
+        let dir = rig.pm.dir.join(&rig.key).join(&id);
+        let (mut front, body) = write::load_front(&dir).unwrap();
+        front.refs.push(Ref {
+            kind: "pr".to_string(),
+            url: Some(url.to_string()),
+            path: None,
+            label: None,
+            closed: None,
+            worktree: None,
+            cargo_target: None,
+            agent: None,
+        });
+        write::save_front(&dir, &front, &body).unwrap();
+        // The local main has not fetched the squash merge: the recorded
+        // PR, not local ancestry or a branch lookup, supplies the evidence.
+        let pv = |_: &Path, actual_url: &str| {
+            assert_eq!(actual_url, url);
+            GhProbe::Ok(vec![Pr {
+                number: 10,
+                state: "merged".to_string(),
+                merged_at: Some(1),
+                head_oid: delivered_head.clone(),
+                base: "main".to_string(),
+            }])
+        };
+        let out = sweep(&rig, true, &no_gh, &pv);
+        assert_eq!(out["rows"][0]["outcome"], "would-close", "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+
+        git(&rig.repo, &["checkout", "-q", "cadence/lane"]);
+        fs::write(rig.repo.join("f"), "three").unwrap();
+        git(&rig.repo, &["commit", "-qam", "later work"]);
+        git(&rig.repo, &["checkout", "-q", "main"]);
+        let out = sweep(&rig, false, &no_gh, &pv);
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+        assert!(
+            out["rows"][0]["outcome"] == "open" || out["rows"][0]["outcome"] == "held",
+            "{out}"
+        );
+    }
+
     /// CAD-823 follow-up (Devin Review on #597): a ticket whose file
     /// never left `backlog` still closes when its notes derive
     /// `review` and the lane merged — a verdict can no longer fake

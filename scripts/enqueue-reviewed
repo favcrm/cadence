@@ -2339,8 +2339,8 @@ def post_evidence(args, repo, evidence):
     body = evidence_body(evidence)
     if any(c.get("body") == body for c in evidence["comments"]):
         return []
-    rc, out, err = run(["cadence", "issue", "comment", evidence["issue"], "--file", "-"],
-                       input_text=body)
+    rc, out, err = run(["cadence", "issue", "comment", evidence["issue"], "--file", "-",
+                        "--author", "cadence-enqueue-reviewed"], input_text=body)
     if rc != 0:
         return [f"evidence comment failed (rc {rc}): {(err or out).strip()[:200]}"]
     return []
