@@ -157,7 +157,7 @@ function AddAccess({ busy, onReview, onClose }: {
     duplicates.set(name, (duplicates.get(name) ?? 0) + 1);
   }
   return (
-    <form ref={form} className="wa-sharing-form" aria-label={t("Add or edit access")} onSubmit={(event) => {
+    <form noValidate ref={form} className="wa-sharing-form" aria-label={t("Add or edit access")} onSubmit={(event) => {
       event.preventDefault();
       const member = members?.find((row) => row.userId === memberId);
       const button = event.currentTarget.querySelector<HTMLButtonElement>("button[type=submit]");
@@ -187,7 +187,7 @@ function AddAccess({ busy, onReview, onClose }: {
           <option value="read">{t("Can view")}</option>
           <option value="write">{t("Can edit")}</option>
         </select>
-        <Button type="submit" variant="primary" loading={busy}>{t("Review change")}</Button>
+        <Button type="submit" variant="primary" disabled={!memberId} loading={busy}>{t("Review change")}</Button>
       </>}
       <Button disabled={busy} onClick={onClose}>{t("Back")}</Button>
     </form>
