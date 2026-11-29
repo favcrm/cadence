@@ -11,6 +11,7 @@ import { displayUiNotice, type UiNotice } from "../../lib/uiNotice";
 import Button from "../../ui/Button";
 import Select from "../../ui/Select";
 import ConfirmDialog from "../app-shell/shared/ConfirmDialog";
+import DrawerShell from "../app-shell/shared/DrawerShell";
 import NewHumanConversation from "./NewHumanConversation";
 import { isShareableAgent } from "../mentions/candidates";
 import Link from "../../ui/Link";
@@ -20,7 +21,7 @@ import { IssueRefLink, OpenWorkItem } from "./IssueRefLink";
 import WorkContext, { type RosterRead } from "./WorkContext";
 import { canvasFollow, conversationAssignees, sameOutputRead, type OutputRead } from "./threadsContext";
 import { canvasSnapshot, feedCanvas, resetCanvas } from "../canvas/canvasStore";
-import { IconClose, IconRefresh, IconSearch, IconThreads } from "../../ui/icons";
+import { IconClose, IconPanelRight, IconRefresh, IconSearch, IconThreads } from "../../ui/icons";
 import type { Agent } from "../../lib/types";
 import Composer from "../app-shell/chat/Composer";
 import { attachItems, removeAttach, setComposerContent } from "../app-shell/chat/composerStore";
@@ -83,9 +84,8 @@ import "./threads.css";
 
 /**
  * Threads (CAD-818): one board page for agent, operator and group
- * conversations. Inbox variant 1: list | timeline | participants rail.
- * The participant roster lives only in the rail; below the desktop width
- * the same panel opens in a native dialog (Context).
+ * conversations: floating borderless channel list + spacious conversation
+ * pane + shared full-height DrawerShell for details/participants.
  *
  * Authority is the daemon's. The page only issues operator requests and
  * shows what the daemon answers. Agent pairs are read-only; a per-message
@@ -184,25 +184,10 @@ export default function ThreadsPage({
     legacy: false,
   });
   const [query, setQuery] = useState("");
-  const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window === "undefined" || typeof window.matchMedia !== "function"
-      ? true
-      : window.matchMedia("(min-width: 1280px)").matches,
-  );
-  const [desktopContextOpen, setDesktopContextOpen] = useState(true);
-  const [mobileContextOpen, setMobileContextOpen] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(min-width: 1280px)");
-    const sync = () => setIsDesktop(media.matches);
-    sync();
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
-  const toggleContext = useCallback(() => {
-    if (isDesktop) setDesktopContextOpen((v) => !v);
-    else setMobileContextOpen((v) => !v);
-  }, [isDesktop]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const toggleContext = useCallback(() => setDetailsOpen((v) => !v), []);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMode, setCreateMode] = useState<"direct" | "group" | "project" | "agent">("direct");
   const [createBusy, setCreateBusy] = useState(false);
@@ -254,18 +239,20 @@ export default function ThreadsPage({
         peopleError={people.error}
         agents={agents.agents}
         boardAgents={agentsState.data?.agents ?? null}
+        hideRoomHeader
+        onMentionInserted={() => setDetailsOpen(false)}
         onChanged={() => {
           setHumanRefresh((n) => n + 1);
           void humanRooms.reload();
         }}
         onOpened={(id) => {
-          setMobileContextOpen(false);
+          setDetailsOpen(false);
           void humanRooms.reload();
           navigate(humanHref(id), { replace: true });
         }}
       />
     ) : human.loading || (human.me !== null && humanRooms.error === null && !humanState?.denied) ? (
-      <DetailsPanelSkeleton />
+      <DetailsPanelSkeleton hideRoomHeader />
     ) : null
   ) : null;
 
@@ -320,6 +307,9 @@ export default function ThreadsPage({
 
   const open = rows.find((r) => r.id === url.conversation) ?? null;
   const openConversation = open?.id ?? null;
+  useEffect(() => {
+    setDetailsOpen(false);
+  }, [humanId, openConversation]);
   const [outputRead, setOutputRead] = useState<{ forId: string | null; read: OutputRead }>({
     forId: null,
     read: { kind: "loading" },
@@ -497,9 +487,7 @@ export default function ThreadsPage({
       outputRead={outputRead.forId === open.id ? outputRead.read : { kind: "loading" }}
       composerKey={composerKey}
       onBeforeOpen={() => {
-        const dialog = document.querySelector<HTMLDialogElement>("dialog.threads-context-sheet");
-        if (dialog?.open) dialog.close();
-        setMobileContextOpen(false);
+        setDetailsOpen(false);
       }}
       onArtifactOpen={() => { threadsOwnsCanvas.current = true; }}
     />
@@ -518,6 +506,26 @@ export default function ThreadsPage({
     url.kind !== "all" ||
     url.project !== null ||
     url.agent !== null;
+  const searchVisible = searchOpen || query.trim() !== "";
+  const detailsTitle = humanId && humanRoom
+    ? humanRoom.title.trim() || (humanRoom.kind === "dm" ? t("Direct message") : t("Channel"))
+    : open
+      ? conversationTitle(open, t)
+      : t("Details");
+  const detailsAvatar = humanId && humanRoom
+    ? (humanRoom.kind === "dm" ? "@" : "#")
+    : open
+      ? "#"
+      : undefined;
+  const detailsSubtitle = humanId && humanRoom
+    ? humanRoom.kind === "dm"
+      ? t("Direct message")
+      : humanState?.members
+        ? `${humanState.members.length} ${t(humanState.members.length === 1 ? "member" : "members")}`
+        : t("Channel")
+    : open
+      ? t(KIND_LABEL[open.kind])
+      : undefined;
 
   const page = (
     <section className="threads-page" aria-labelledby="threads-title">
@@ -528,6 +536,23 @@ export default function ThreadsPage({
             <Button
               variant="ghost"
               size="sm"
+              icon={<IconSearch size={13} />}
+              className={searchVisible ? "threads-list-icon-btn is-open" : "threads-list-icon-btn"}
+              aria-expanded={searchVisible}
+              aria-label={t("Search conversations")}
+              onClick={() => {
+                if (searchOpen && query.trim() === "") {
+                  setSearchOpen(false);
+                } else {
+                  setSearchOpen(true);
+                  window.requestAnimationFrame(() => searchInputRef.current?.focus());
+                }
+              }}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="threads-list-icon-btn"
               onClick={() => {
                 if (operator && workConversationsEnabled) void loadList();
                 if (human.me) void humanRooms.reload();
@@ -543,16 +568,22 @@ export default function ThreadsPage({
               {t("Add")}
             </Button>
           </div>
-          <label className="threads-search">
-            <IconSearch size={13} />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t("Search conversations")}
-              aria-label={t("Search conversations")}
-            />
-          </label>
+          {searchVisible && (
+            <label className="threads-search">
+              <IconSearch size={13} />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && query.trim() === "") setSearchOpen(false);
+                }}
+                placeholder={t("Search conversations")}
+                aria-label={t("Search conversations")}
+              />
+            </label>
+          )}
           {list.legacy && operator && workConversationsEnabled ? (
             <p className="threads-note">{t("This daemon predates Channels. Update it to see agent conversations.")}</p>
           ) : list.error ? (
@@ -612,7 +643,7 @@ export default function ThreadsPage({
                 onState={onHumanState}
                 onBack={onBackToList}
                 onOpenContext={toggleContext}
-                detailsOpen={isDesktop ? desktopContextOpen : mobileContextOpen}
+                detailsOpen={detailsOpen}
                 onChanged={humanRooms.reload}
                 isDm={humanRoom?.kind === "dm"}
                 roomTitle={humanRoom?.title}
@@ -649,7 +680,7 @@ export default function ThreadsPage({
               agents={agentsState.data?.agents ?? null}
               onBack={onBackToList}
               onOpenContext={toggleContext}
-              detailsOpen={isDesktop ? desktopContextOpen : mobileContextOpen}
+              detailsOpen={detailsOpen}
               onChanged={() => void loadList()}
               openDm={openDm}
               reply={dmReplyIntent}
@@ -709,25 +740,21 @@ export default function ThreadsPage({
             </div>
           )}
         </main>
-
-        {/* The one roster: the collapsible rail on desktop, or a modal sheet below xl. */}
-        <aside
-          className={desktopContextOpen ? "threads-context" : "threads-context is-collapsed"}
-          hidden={!desktopContextOpen}
-          aria-label={t("Context")}
-        >
-          {isDesktop && desktopContextOpen ? context : null}
-        </aside>
       </div>
-      {(open || humanId) && (
-        <SheetDialog
-          open={!isDesktop && mobileContextOpen}
-          title="Details"
-          className="threads-context-sheet"
-          onClose={() => setMobileContextOpen(false)}
+      {(open || humanId) && detailsOpen && (
+        <DrawerShell
+          kind="threads-details"
+          label={detailsTitle}
+          scrim="board"
+          size="sm"
+          modal
+          avatar={detailsAvatar}
+          title={detailsTitle}
+          subtitle={detailsSubtitle}
+          onClose={() => setDetailsOpen(false)}
         >
-          {!isDesktop && mobileContextOpen ? context : null}
-        </SheetDialog>
+          {context}
+        </DrawerShell>
       )}
       <SheetDialog open={createOpen} title="New conversation" className="threads-create-sheet"
         busy={createBusy} onClose={() => setCreateOpen(false)}>
@@ -1140,6 +1167,7 @@ function Timeline({
           <Button
             variant="ghost"
             size="sm"
+            icon={<IconPanelRight size={14} />}
             onClick={onOpenContext}
             aria-expanded={detailsOpen}
             className="threads-context-toggle"

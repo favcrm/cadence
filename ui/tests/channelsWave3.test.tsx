@@ -454,6 +454,7 @@ async function main(): Promise<void> {
     equal(postedPayloads[2]!.body, "@bookkeeper double check Q4", "failure Retry replays exact failed prompt body");
 
     // 3. HumanContextPanel removes inline selects and uses section + Add buttons opening unified modal
+    let mentionInsertedCalls = 0;
     await React.act(async () => {
       ctxRoot.render(
         React.createElement(LocaleProvider, null,
@@ -468,6 +469,9 @@ async function main(): Promise<void> {
             people,
             peopleError: null,
             agents,
+            onMentionInserted: () => {
+              mentionInsertedCalls += 1;
+            },
             onChanged: () => {},
             onOpened: () => {},
           }),
@@ -540,24 +544,28 @@ async function main(): Promise<void> {
       "shows Thinking… status before streamed tokens arrive",
     );
 
-    // (b) Quick-mention chip inserts @bookkeeper cleanly into composerStore
-    setComposerContent("threads-human:grp_wave3", "Check", []);
-    const quickChip = host.querySelector<HTMLButtonElement>(".threads-quick-mention-chip");
-    assert(quickChip !== null && (quickChip.textContent ?? "").includes("@bookkeeper"), "renders @bookkeeper quick-mention chip");
-    await React.act(async () => {
-      quickChip.click();
-    });
-    equal(composerDraftState("threads-human:grp_wave3").text, "Check @bookkeeper ", "quick-mention chip appends spaced @bookkeeper ");
+    // (b) CAD-2921: composer renders cleanly with zero agent badges / helper row underneath
+    assert(
+      host.querySelector(".threads-quick-mentions") === null &&
+        host.querySelector(".threads-quick-mention-chip") === null &&
+        host.querySelector(".threads-composer-foot") === null,
+      "composer renders cleanly with no quick-mention chips or helper row below the composer",
+    );
 
-    // (c) Right-rail member click inserts @alice-chen without self click button
+    // (c) Details panel member click inserts @bookkeeper / @alice-chen without self click button and triggers onMentionInserted
+    setComposerContent("threads-human:grp_wave3", "Check", []);
     const railMentionBtns = Array.from(ctxHost.querySelectorAll<HTMLButtonElement>(".threads-member-mention-btn"));
     assert(railMentionBtns.length >= 2, "renders clickable mention buttons for teammate and shared agent (excluding self)");
+    const bookkeeperBtn = railMentionBtns.find((btn) => (btn.textContent ?? "").includes("@bookkeeper"));
     const aliceBtn = railMentionBtns.find((btn) => (btn.textContent ?? "").includes("Alice Chen"));
+    assert(bookkeeperBtn !== undefined, "Bookkeeper agent row is clickable to mention in Details drawer");
     assert(aliceBtn !== undefined, "Alice Chen teammate row is clickable to mention");
     await React.act(async () => {
+      bookkeeperBtn.click();
       aliceBtn.click();
     });
-    equal(composerDraftState("threads-human:grp_wave3").text, "Check @bookkeeper @alice-chen ", "right-rail click inserts @alice-chen ");
+    equal(composerDraftState("threads-human:grp_wave3").text, "Check @bookkeeper @alice-chen ", "Details drawer click inserts @bookkeeper and @alice-chen ");
+    equal(mentionInsertedCalls, 2, "inserting mention from Details drawer notifies parent so the drawer can close");
 
     // (d) Sidebar HumanRoomRows renders last_post_preview + fallback label + allRoomPreviews stability
     const streamSnapStore = createHumanThreadsStreamStore();
