@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import Md from "../src/ui/Md";
+import Md, { componentsFor } from "../src/ui/Md";
 
 /**
  * CAD-1037: bare issue ids become `issue:` links in prose only. Fenced
@@ -66,8 +66,8 @@ equal(ref.includes("issue:"), false, "no issue: target in a reference link");
 // The `a` component only opens well-formed ids (CAD-1070).
 type El = { type: unknown; props: Record<string, any> };
 function anchor(href: string, onOpen: (id: string) => void): El | null {
-  const el = Md({ text: "x", onOpen }) as unknown as El;
-  return el.props.components.a({ href, children: "x" });
+  const a = componentsFor(onOpen).a as (props: { href: string; children: string }) => El | null;
+  return a({ href, children: "x" });
 }
 const opened: string[] = [];
 const good = anchor("issue:CAD-12", (id) => opened.push(id)) as El;
@@ -76,8 +76,7 @@ good.props.onClick();
 equal(opened, ["CAD-12"], "valid id reaches onOpen");
 
 // No handler: the id is plain text, never a dead button.
-const noHandler = Md({ text: "x" }) as unknown as El;
-const plain = noHandler.props.components.a({ href: "issue:CAD-12", children: "x" }) as El;
+const plain = (componentsFor().a as (props: { href: string; children: string }) => El)({ href: "issue:CAD-12", children: "x" });
 equal(plain.type, "span", "issue id without a handler renders text");
 equal(plain.props.children, "x", "issue id text is kept");
 for (const bad of ["issue:javascript:alert(1)", "issue:", "issue:cad-12", "issue:CAD-12/../x", "issue:CAD-12 ", "issue:A-1", "issue:../CAD-12", "issue:xCAD-12", "issue:CAD-1234567890"]) {

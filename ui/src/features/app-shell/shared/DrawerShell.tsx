@@ -83,6 +83,8 @@ export interface DrawerShellProps {
   subtitle?: ReactNode;
   avatar?: ReactNode;
   pills?: ReactNode;
+  /** Optional header controls placed right before the close button. */
+  headerActions?: ReactNode;
   /** Plain warning copy; rendered as a strip with no controls. */
   warning?: ReactNode;
   /** Single-view body when `tabs` are not provided. */
@@ -237,6 +239,7 @@ export default function DrawerShell(props: DrawerShellProps) {
     subtitle,
     avatar,
     pills,
+    headerActions,
     warning,
     children,
     tabs = [],
@@ -612,6 +615,9 @@ export default function DrawerShell(props: DrawerShellProps) {
               {subtitle != null && <div className="s-drawer-sub crm-drawer-sub">{subtitle}</div>}
               {pills != null && <div className="s-drawer-pills crm-drawer-pills">{pills}</div>}
             </div>
+            {headerActions != null && (
+              <div className="s-drawer-head-actions crm-drawer-head-actions">{headerActions}</div>
+            )}
             <button
               type="button"
               className="s-drawer-close btn btn-sm btn-ghost btn-icon"

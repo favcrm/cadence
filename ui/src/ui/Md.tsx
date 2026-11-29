@@ -512,7 +512,7 @@ function buildComponents(onOpen?: (id: string) => void, wikiPage?: string, ids =
   };
 }
 
-function componentsFor(onOpen?: (id: string) => void, wikiPage?: string, ids = false): Components {
+export function componentsFor(onOpen?: (id: string) => void, wikiPage?: string, ids = false): Components {
   if (ids) {
     if (!onOpen) return (idComponents ??= buildComponents(undefined, undefined, true));
     const cachedIds = idHandlerComponents.get(onOpen);

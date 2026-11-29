@@ -647,11 +647,7 @@ export default function CanvasDrawer({ hosted = false, templateReviewEnabled = f
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (canvas.pdfOverlay) {
-        e.preventDefault();
-        closePdfOverlay();
-        return;
-      }
+      if (canvas.pdfOverlay) return;
       if (!expanded) {
         closeAll();
         return;
