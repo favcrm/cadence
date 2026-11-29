@@ -535,7 +535,9 @@ async function main() {
     return id;
   }) as unknown as typeof setTimeout;
   (globalThis as Record<string, unknown>).clearTimeout = ((id: unknown) => {
-    pendingTimers.delete(id);
+    if (!pendingTimers.delete(id)) {
+      realClearTimeout(id as ReturnType<typeof setTimeout>);
+    }
   }) as unknown as typeof clearTimeout;
   try {
     await act(async () => {
