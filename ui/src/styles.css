@@ -5359,6 +5359,12 @@ button.turnsource:hover {
 .prw-card .settings-row {
   padding: 0.65rem 0.85rem;
 }
+.prw-card .settings-row:not(.prw-action-row) {
+  flex-wrap: wrap;
+}
+.prw-card .settings-row:not(.prw-action-row) > .settings-row-text {
+  flex: 1 1 12rem;
+}
 .settings-row.prw-action-row {
   display: grid;
   gap: 0.6rem;
@@ -5385,7 +5391,7 @@ button.turnsource:hover {
   cursor: pointer;
   transition: border-color 0.12s ease, background-color 0.12s ease;
 }
-.prw-choice:hover:not(:disabled) {
+.prw-choice:hover:not(:disabled):not(.is-active) {
   border-color: var(--color-ink-600);
 }
 .prw-choice:focus-visible {
@@ -5555,9 +5561,6 @@ button.turnsource:hover {
   background: var(--color-ink-900);
 }
 @media (width < 640px) {
-  .prw-card .settings-row:not(.prw-action-row) {
-    flex-wrap: wrap;
-  }
   .prw-action-choices {
     grid-template-columns: minmax(0, 1fr);
   }
