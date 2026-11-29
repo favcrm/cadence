@@ -13,6 +13,7 @@ pub(super) mod issue_query;
 mod issue_text;
 mod media_artifact;
 mod merge_gate;
+mod review_assignments;
 
 use super::*;
 #[cfg(test)]
@@ -700,44 +701,31 @@ fn verb_for(
                     repo,
                 },
         } => {
-            use cadence_agent::delivery::hosted_gate::{valid_project_key, valid_repo};
-
-            if !valid_project_key(project) || project.ends_with('-') {
-                return Err(Error::rejected(
-                    "--project must be a lowercase project key without leading or trailing hyphens — nothing was sent",
-                ));
-            }
-            if *pr == 0 {
-                return Err(Error::rejected("--pr must be positive — nothing was sent"));
-            }
-            if head.len() != 40
-                || !head
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            {
-                return Err(Error::rejected(
-                    "--head must be a full 40-character lowercase hex SHA — nothing was sent",
-                ));
-            }
-            let repo = match repo {
-                Some(repo) => repo.clone(),
-                None => cadence_ops::audit::origin_slug(&std::env::current_dir()?).ok_or_else(|| {
-                    Error::rejected(
-                        "no github.com origin remote in the cwd — pass --repo owner/name; nothing was sent",
-                    )
-                })?,
-            };
-            if !valid_repo(&repo) {
-                return Err(Error::rejected(
-                    "--repo must be owner/name — nothing was sent",
-                ));
-            }
-            args.insert("project".into(), json!(project));
-            args.insert("issue".into(), json!(id));
-            args.insert("repo".into(), json!(repo));
-            args.insert("pr".into(), json!(pr));
-            args.insert("head".into(), json!(head));
+            args = review_assignments::selector(id, project, repo.as_deref(), *pr, head)?;
             args.insert("action".into(), json!("dispatch"));
+            "review_assignments_write"
+        }
+        Commands::Issue {
+            action:
+                cadence_agent::issue::cli::IssueAction::RetryReview {
+                    id,
+                    project,
+                    repo,
+                    pr,
+                    head,
+                    assignment_id,
+                    generation,
+                },
+        } => {
+            args = review_assignments::retry_args(
+                id,
+                project,
+                repo,
+                *pr,
+                head,
+                assignment_id,
+                *generation,
+            )?;
             "review_assignments_write"
         }
         Commands::Issue {
@@ -3573,7 +3561,7 @@ where
         .ok_or_else(|| Error::rejected("invalid wake timeout"))?;
     let edits_issue_text =
         verb == "issue_set" && issue_text::resolve(&target, &mut args, deadline, wake_timeout)?;
-    let send = |args| {
+    let call = |verb: &str, args| {
         cadence_agent::remote_cli::call_verb(
             &target,
             verb,
@@ -3583,10 +3571,14 @@ where
             eprint_line,
         )
     };
+    let send = |args| call(verb, args);
     let result = match &command {
         Commands::Issue { action } if verb == issue_query::VERB => {
             issue_query::call(action, args, &target.org, send)
         }
+        Commands::Issue {
+            action: cadence_agent::issue::cli::IssueAction::RetryReview { .. },
+        } => review_assignments::retry(args, call),
         _ => send(args),
     };
     let out = match result {

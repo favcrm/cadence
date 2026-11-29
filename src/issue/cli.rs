@@ -654,6 +654,24 @@ pub enum IssueAction {
         #[arg(long)]
         repo: Option<String>,
     },
+    /// Retry one refused or cancelled hosted review attempt on an exact PR head.
+    RetryReview {
+        id: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        repo: String,
+        #[arg(long)]
+        pr: u64,
+        #[arg(long)]
+        head: String,
+        /// The assignment ID from the previous hosted receipt.
+        #[arg(long)]
+        assignment_id: String,
+        /// The generation of that attempt, not the next generation.
+        #[arg(long)]
+        generation: u64,
+    },
     /// Leave a message for a role on a ticket (hosted orgs). It is stored for
     /// whoever holds that role to read: nothing wakes a session or proves a read.
     Say {
@@ -1209,6 +1227,7 @@ pub fn run(action: &IssueAction, state_dir: &std::path::Path) -> Result<i32> {
         | IssueAction::Artifact { .. }
         | IssueAction::Review { .. }
         | IssueAction::RequestReview { .. }
+        | IssueAction::RetryReview { .. }
         | IssueAction::Say { .. }
         | IssueAction::Messages { .. }
         | IssueAction::MessagesRead { .. } => links::run(action, state_dir),
