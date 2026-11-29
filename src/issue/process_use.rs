@@ -919,9 +919,23 @@ fn inspect_process_status(status: &str) -> io::Result<bool> {
 }
 
 #[cfg(target_os = "linux")]
+fn is_resolvable_pid_error(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn is_pid_disappeared_error(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+}
+
+#[cfg(target_os = "linux")]
 struct PendingPidError {
     kind: io::ErrorKind,
     only_gone_resolves: bool,
+    allow_policy_recheck: bool,
     operation: &'static str,
     message: String,
 }
@@ -932,40 +946,52 @@ fn remember_pid_error(
     what: &'static str,
     error: io::Error,
     allow_zombie_resolution: bool,
+    allow_policy_recheck: bool,
 ) {
     let kind = error.kind();
-    let only_gone_resolves = kind == io::ErrorKind::NotFound && !allow_zombie_resolution;
+    let only_gone_resolves = is_resolvable_pid_error(kind) && !allow_zombie_resolution;
+    let allow_policy_recheck = kind == io::ErrorKind::PermissionDenied && allow_policy_recheck;
     match pending {
         None => {
             *pending = Some(PendingPidError {
                 kind,
                 only_gone_resolves,
+                allow_policy_recheck,
                 operation: what,
                 message: error.to_string(),
             });
         }
         Some(previous)
-            if previous.kind == io::ErrorKind::NotFound && kind != io::ErrorKind::NotFound =>
+            if is_resolvable_pid_error(previous.kind) && !is_resolvable_pid_error(kind) =>
         {
             *previous = PendingPidError {
                 kind,
                 only_gone_resolves,
+                allow_policy_recheck,
                 operation: what,
                 message: error.to_string(),
             };
         }
         Some(previous)
-            if previous.kind == io::ErrorKind::NotFound && kind == io::ErrorKind::NotFound =>
+            if is_resolvable_pid_error(previous.kind) && is_resolvable_pid_error(kind) =>
         {
             previous.only_gone_resolves |= only_gone_resolves;
+            previous.allow_policy_recheck &= allow_policy_recheck;
+            if previous.kind == io::ErrorKind::NotFound && kind == io::ErrorKind::PermissionDenied {
+                previous.kind = kind;
+                previous.operation = what;
+                previous.message = error.to_string();
+            }
         }
         Some(_) => {}
     }
 }
 
 #[cfg(target_os = "linux")]
-fn process_status(view: &ProcView, pid: u32) -> io::Result<bool> {
-    inspect_process_status(&view.read_pid_status(pid)?)
+fn process_status_text(view: &ProcView, pid: u32) -> io::Result<(String, bool)> {
+    let status = view.read_pid_status(pid)?;
+    let live = inspect_process_status(&status)?;
+    Ok((status, live))
 }
 
 #[cfg(target_os = "linux")]
@@ -983,7 +1009,16 @@ fn pid_is_gone_or_dead(view: &ProcView, pid: u32, allow_zombie: bool) -> io::Res
         Ok(_) => {}
     }
     if allow_zombie {
-        Ok(!process_status(view, pid)?)
+        match process_status_text(view, pid) {
+            Ok((_, live)) => Ok(!live),
+            Err(error) if is_pid_disappeared_error(&error) => {
+                match std::fs::symlink_metadata(&proc_dir) {
+                    Err(meta_err) if meta_err.kind() == io::ErrorKind::NotFound => Ok(true),
+                    _ => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
     } else {
         Ok(false)
     }
@@ -1005,24 +1040,56 @@ fn aggregate_pid_error(use_: &mut ProcessUse, pid: u32, pending: Option<PendingP
 fn finish_pid_scan(
     view: &ProcView,
     pid: u32,
+    caller: Caller,
     use_: &mut ProcessUse,
     mut pending: Option<PendingPidError>,
 ) {
-    if let Some(allow_zombie) = pending
+    if let Some((allow_zombie, allow_policy_recheck)) = pending
         .as_ref()
-        .filter(|error| error.kind == io::ErrorKind::NotFound)
-        .map(|error| !error.only_gone_resolves)
+        .filter(|error| is_resolvable_pid_error(error.kind))
+        .map(|error| (!error.only_gone_resolves, error.allow_policy_recheck))
     {
+        let proc_dir = view.scan_root.join(pid.to_string());
+        let clear_disappeared = |pending: &mut Option<PendingPidError>, use_: &mut ProcessUse| {
+            *pending = None;
+            use_.cwd.retain(|holder| *holder != pid);
+            use_.fd.retain(|holder| *holder != pid);
+        };
         match pid_is_gone_or_dead(view, pid, allow_zombie) {
-            Ok(true) => {
-                pending = None;
-                use_.cwd.retain(|holder| *holder != pid);
-                use_.fd.retain(|holder| *holder != pid);
+            Ok(true) => clear_disappeared(&mut pending, use_),
+            Ok(false) if allow_policy_recheck => {
+                let fresh_cwd_owner = std::fs::symlink_metadata(proc_dir.join("cwd"))
+                    .ok()
+                    .map(|metadata| (metadata.uid(), metadata.gid()));
+                match process_status_text(view, pid) {
+                    Ok((_, false)) if allow_zombie => clear_disappeared(&mut pending, use_),
+                    Ok((fresh_status, true))
+                        if policy_denies_read(&fresh_status, caller, fresh_cwd_owner) =>
+                    {
+                        pending = None;
+                        if !use_.excused.contains(&pid) {
+                            use_.excused.push(pid);
+                        }
+                    }
+                    Err(err) if is_pid_disappeared_error(&err) => {
+                        if matches!(
+                            std::fs::symlink_metadata(&proc_dir),
+                            Err(meta_err) if meta_err.kind() == io::ErrorKind::NotFound
+                        ) {
+                            clear_disappeared(&mut pending, use_);
+                        }
+                    }
+                    _ => {}
+                }
             }
             Ok(false) => {}
-            Err(error) => {
-                remember_pid_error(&mut pending, "confirm process disappearance", error, true)
-            }
+            Err(error) => remember_pid_error(
+                &mut pending,
+                "confirm process disappearance",
+                error,
+                true,
+                false,
+            ),
         }
     }
     aggregate_pid_error(use_, pid, pending);
@@ -1040,8 +1107,8 @@ fn inspect_pid(view: &ProcView, dir: &Path, pid: u32, use_: &mut ProcessUse, cal
     match std::fs::symlink_metadata(&proc_dir) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return,
         Err(error) => {
-            remember_pid_error(&mut pending, "inspect proc entry", error, false);
-            finish_pid_scan(view, pid, use_, pending);
+            remember_pid_error(&mut pending, "inspect proc entry", error, false, false);
+            finish_pid_scan(view, pid, caller, use_, pending);
             return;
         }
         Ok(metadata) if !metadata.is_dir() => {
@@ -1053,8 +1120,9 @@ fn inspect_pid(view: &ProcView, dir: &Path, pid: u32, use_: &mut ProcessUse, cal
                     "numeric proc entry is not a directory",
                 ),
                 false,
+                false,
             );
-            finish_pid_scan(view, pid, use_, pending);
+            finish_pid_scan(view, pid, caller, use_, pending);
             return;
         }
         Ok(_) => {}
@@ -1066,8 +1134,14 @@ fn inspect_pid(view: &ProcView, dir: &Path, pid: u32, use_: &mut ProcessUse, cal
         Ok((_, false)) => return,
         Ok((status, true)) => status,
         Err(error) => {
-            remember_pid_error(&mut pending, "establish process identity", error, true);
-            finish_pid_scan(view, pid, use_, pending);
+            remember_pid_error(
+                &mut pending,
+                "establish process identity",
+                error,
+                true,
+                false,
+            );
+            finish_pid_scan(view, pid, caller, use_, pending);
             return;
         }
     };
@@ -1093,7 +1167,7 @@ fn inspect_pid(view: &ProcView, dir: &Path, pid: u32, use_: &mut ProcessUse, cal
         Ok(cwd) if cwd.starts_with(dir) => use_.cwd.push(pid),
         Ok(_) => {}
         Err(error) if unreadable_by_policy(&error) => {}
-        Err(error) => remember_pid_error(&mut pending, "inspect cwd", error, true),
+        Err(error) => remember_pid_error(&mut pending, "inspect cwd", error, true, true),
     }
     match std::fs::read_dir(proc_dir.join("fd")) {
         Ok(fds) => {
@@ -1102,11 +1176,13 @@ fn inspect_pid(view: &ProcView, dir: &Path, pid: u32, use_: &mut ProcessUse, cal
                 let fd = match fd {
                     Ok(fd) => fd,
                     Err(error) => {
+                        let perm = error.kind() == io::ErrorKind::PermissionDenied;
                         remember_pid_error(
                             &mut pending,
                             "enumerate file descriptors",
                             error,
-                            false,
+                            perm,
+                            perm,
                         );
                         continue;
                     }
@@ -1132,6 +1208,7 @@ fn inspect_pid(view: &ProcView, dir: &Path, pid: u32, use_: &mut ProcessUse, cal
                                     "confirm file descriptor entry disappearance",
                                     metadata_error,
                                     false,
+                                    false,
                                 ),
                                 Ok(_) if attempts < FD_REREAD_ATTEMPTS => continue,
                                 Ok(_) => remember_pid_error(
@@ -1139,16 +1216,21 @@ fn inspect_pid(view: &ProcView, dir: &Path, pid: u32, use_: &mut ProcessUse, cal
                                     "inspect file descriptor",
                                     error,
                                     false,
+                                    false,
                                 ),
                             }
                         }
                         Err(error) if unreadable_by_policy(&error) => {}
-                        Err(error) => remember_pid_error(
-                            &mut pending,
-                            "inspect file descriptor",
-                            error,
-                            false,
-                        ),
+                        Err(error) => {
+                            let perm = error.kind() == io::ErrorKind::PermissionDenied;
+                            remember_pid_error(
+                                &mut pending,
+                                "inspect file descriptor",
+                                error,
+                                perm,
+                                perm,
+                            );
+                        }
                     }
                     break;
                 }
@@ -1161,12 +1243,18 @@ fn inspect_pid(view: &ProcView, dir: &Path, pid: u32, use_: &mut ProcessUse, cal
             }
         }
         Err(error) if unreadable_by_policy(&error) => {}
-        Err(error) => remember_pid_error(&mut pending, "enumerate file descriptors", error, true),
+        Err(error) => remember_pid_error(
+            &mut pending,
+            "enumerate file descriptors",
+            error,
+            true,
+            true,
+        ),
     }
     if excused.get() && !use_.excused.contains(&pid) {
         use_.excused.push(pid);
     }
-    finish_pid_scan(view, pid, use_, pending);
+    finish_pid_scan(view, pid, caller, use_, pending);
 }
 
 #[doc(hidden)]
