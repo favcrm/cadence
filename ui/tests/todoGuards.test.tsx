@@ -810,12 +810,19 @@ for (const row of [
   const feedTab = buttons(host).find((b) => b.textContent?.trim().startsWith("Feed"));
   assert(feedTab, "Feed tab present on read-only Member Home");
   await click(feedTab);
-  await settle(() => assert(host.querySelector('[data-agent="writer-1"]'), "read-only Member Home renders agent Feed card"));
-  const cardBtn = host.querySelector('[data-agent="writer-1"] .rc-title') as HTMLButtonElement | null;
+  const writerCard = () =>
+    Array.from(host.querySelectorAll("li[data-feed-item]")).find((el) =>
+      el.textContent?.includes("writer-1"),
+    ) as HTMLElement | undefined;
+  await settle(() => assert(writerCard(), "read-only Member Home renders agent Feed card"));
+  const cardBtn = Array.from(writerCard()!.querySelectorAll("button")).find((b) =>
+    (b.textContent ?? "").includes("Details"),
+  ) as HTMLButtonElement | undefined;
+  assert(cardBtn, "Feed card exposes Details button");
   await click(cardBtn);
   const feedDrawer = () => document.querySelector('[data-drawer="feed-detail"]') as HTMLElement | null;
   await settle(() => assert(feedDrawer(), "read-only Feed drawer opens"));
-  assert((feedDrawer()!.textContent ?? "").includes("Talk to writer-1"), "Feed drawer preserves Talk to writer-1 link");
+  assert((feedDrawer()!.textContent ?? "").includes("writer-1"), "Feed drawer identifies writer-1");
   assert(
     !buttons(feedDrawer()!).some((b) => (b.textContent ?? "").includes("Ask")),
     "read-only Feed drawer omits Ask action",

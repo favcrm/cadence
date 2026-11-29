@@ -522,6 +522,9 @@ async function main() {
   await act(async () => {
     (document.querySelector('[data-temp-filter="all"]') as HTMLButtonElement).click();
   });
+  await settle(() => {
+    assert(host.querySelectorAll("[data-channel-id]").length >= 2, "all filter shows channels before search");
+  });
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
   const pendingTimers = new Map<unknown, () => void>();
