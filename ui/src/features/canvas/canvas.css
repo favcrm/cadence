@@ -602,17 +602,20 @@ button.cv-saved:hover { color: var(--color-ink-100); border-color: var(--color-i
 
 .cv-tab-kind { width: auto; min-width: 26px; height: 18px; padding: 0 5px; font-size: 10px; }
 .cv-board-wrap { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.cv-board-head { gap: 8px; }
-.cv-proj-badge, .cv-issue-badge { width: auto; min-width: 34px; padding: 0 8px; font-size: var(--text-micro); }
-.cv-board-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.cv-board-head { flex-wrap: wrap; gap: 6px 8px; }
+.cv-title-group { display: flex; align-items: center; gap: 8px; flex: 1 1 160px; min-width: 0; }
+.cv-title-group .cv-title { flex: 1 1 0; min-width: 0; }
+.cv-proj-badge, .cv-issue-badge { width: auto; min-width: 34px; padding: 0 8px; font-size: var(--text-micro); flex-shrink: 0; }
+.cv-board-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: auto; }
+.cv-board-close { flex-shrink: 0; }
 .cv-project-tabs { display: flex; gap: 4px; padding: 8px 14px; border-bottom: 1px solid var(--color-ink-800); background: var(--color-ink-850); overflow-x: auto; }
 .cv-seg-tabs { display: inline-flex; gap: 4px; background: var(--color-ink-850); padding: 2px; border-radius: 7px; border: 1px solid var(--color-ink-800); }
 .cv-seg-tab { border: 0; background: transparent; color: var(--color-ink-400); padding: 4px 9px; border-radius: 5px; font-size: var(--text-micro); cursor: pointer; white-space: nowrap; }
 .cv-seg-tab[aria-selected="true"] { background: var(--color-ink-700); color: var(--color-ink-100); font-weight: 500; }
-.cv-board-scroll { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.cv-board-scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 .cv-board-subbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.cv-board-panel { display: grid; gap: 12px; align-content: start; }
-.cv-board-section { display: grid; gap: 6px; }
+.cv-board-panel { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.cv-board-section { display: grid; gap: 6px; min-width: 0; }
 .cv-board-h { margin: 0; font-size: var(--text-micro); text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-ink-400); }
 .cv-board-warn { padding: 8px 10px; border-radius: 7px; border: 1px solid color-mix(in srgb, var(--color-fail) 40%, transparent); background: color-mix(in srgb, var(--color-fail) 10%, transparent); color: var(--color-ink-200); font-size: var(--text-label); }
 .cv-board-empty { margin: auto; max-width: 360px; text-align: center; display: grid; gap: 6px; padding: 20px; }
@@ -623,10 +626,10 @@ button.cv-saved:hover { color: var(--color-ink-100); border-color: var(--color-i
 .cv-filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cv-filter-chip { border: 1px solid var(--color-ink-700); background: var(--color-ink-850); color: var(--color-ink-300); padding: 3px 9px; border-radius: 999px; font-size: var(--text-micro); cursor: pointer; }
 .cv-filter-chip[aria-pressed="true"] { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 16%, transparent); color: var(--color-ink-100); }
-.cv-issue-list { display: grid; gap: 4px; }
-.cv-issue-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 1px solid var(--color-ink-800); border-radius: 7px; background: var(--color-ink-850); text-align: left; cursor: pointer; }
+.cv-issue-list { display: grid; gap: 6px; min-width: 0; }
+.cv-issue-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--color-ink-800); border-radius: 7px; background: var(--color-ink-850); text-align: left; cursor: pointer; }
 .cv-issue-row:hover { border-color: var(--color-ink-600); background: var(--color-ink-800); }
-.cv-issue-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-100); font-size: var(--text-label); }
+.cv-issue-row-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-100); font-size: var(--text-label); }
 .cv-mini-board { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .cv-board-col { display: grid; gap: 6px; align-content: start; padding: 8px; border-radius: 8px; background: var(--color-ink-850); border: 1px solid var(--color-ink-800); }
 .cv-board-col-head { display: flex; justify-content: space-between; font-size: var(--text-micro); color: var(--color-ink-300); font-weight: 500; }
@@ -648,11 +651,13 @@ button.cv-saved:hover { color: var(--color-ink-100); border-color: var(--color-i
   align-items: flex-start;
   justify-content: center;
   padding-top: 18px;
-  background: rgb(10 12 16 / 54%);
-  backdrop-filter: blur(2px);
+  background: var(--color-ink-850);
+  border-right: 1px solid var(--color-ink-700);
+  color: var(--color-ink-200);
   cursor: pointer;
 }
-.cv-peek-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; letter-spacing: 0.08em; color: var(--color-ink-300); }
+.cv-peek-strip:hover { background: var(--color-ink-800); color: var(--color-ink-100); }
+.cv-peek-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; color: inherit; }
 .cv-sheet-panel {
   flex: 1;
   min-width: 0;
@@ -687,6 +692,14 @@ button.cv-saved:hover { color: var(--color-ink-100); border-color: var(--color-i
   .cv-sheet-panel { border-left: 0; }
   .cv-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cv-mini-board { grid-template-columns: minmax(0, 1fr); }
+  .cv-board-head .cv-board-close { margin-left: auto; }
+  .cv-board-head .cv-board-actions { order: 6; flex: 1 0 100%; margin-left: 0; padding-top: 2px; }
+  .cv-sheet-panel .cv-board-head .cv-sheet-back { order: 1; }
+  .cv-sheet-panel .cv-board-head .cv-queue-stepper { order: 2; margin-left: auto; }
+  .cv-sheet-panel .cv-board-head .cv-board-close { order: 3; margin-left: 0; }
+  .cv-sheet-panel .cv-board-head .cv-title-group { order: 4; flex: 1 0 100%; margin-top: 2px; }
+  .cv-issue-row { flex-wrap: wrap; gap: 6px; }
+  .cv-issue-row-title { order: 2; flex: 1 0 100%; white-space: normal; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cv-sheet-panel { animation: none; }

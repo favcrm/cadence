@@ -258,13 +258,15 @@ export default function IssueViewBody({
           </svg>
         </button>
       ) : null}
-      <span className="arttype num cv-issue-badge">{view.issue}</span>
-      <span className="cv-title">
-        <b title={title}>{restricted ? view.issue : title}</b>
-        {!restricted && projectKey ? (
-          <span className="cv-appview-sub num">{projectKey}</span>
-        ) : null}
-      </span>
+      <div className="cv-title-group">
+        <span className="arttype num cv-issue-badge">{view.issue}</span>
+        <span className="cv-title">
+          <b title={title}>{restricted ? view.issue : title}</b>
+          {!restricted && projectKey ? (
+            <span className="cv-appview-sub num">{projectKey}</span>
+          ) : null}
+        </span>
+      </div>
       {embedded?.queue && embedded.queue.total > 0 ? (
         <div className="cv-queue-stepper" data-queue-stepper role="group" aria-label={t("Issue queue")}>
           <button
@@ -335,15 +337,15 @@ export default function IssueViewBody({
             </svg>
           </button>
         ) : null}
-        <button
-          type="button"
-          className="cv-iconbtn"
-          onClick={embedded ? embedded.onBack : (onPaneClose ?? onClose)}
-          aria-label={t(embedded ? "Back to project" : onPaneClose ? "Close pane" : "Close canvas")}
-        >
-          <IconClose size={12} />
-        </button>
       </div>
+      <button
+        type="button"
+        className="cv-iconbtn cv-board-close"
+        onClick={embedded ? embedded.onBack : (onPaneClose ?? onClose)}
+        aria-label={t(embedded ? "Back to project" : onPaneClose ? "Close pane" : "Close canvas")}
+      >
+        <IconClose size={12} />
+      </button>
     </header>
   );
 

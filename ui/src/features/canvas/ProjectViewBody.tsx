@@ -147,17 +147,19 @@ export default function ProjectViewBody({
           </svg>
         </button>
       ) : null}
-      <span className="arttype num cv-proj-badge">
-        {projectRow?.prefix ?? view.project.toUpperCase()}
-      </span>
-      <span className="cv-title">
-        <b title={displayTitle}>{restricted ? view.project : displayTitle}</b>
-        {!restricted ? (
-          <span className="cv-appview-sub num">
-            {stats.total} {t("issues")} · {stats.progressPct}%
-          </span>
-        ) : null}
-      </span>
+      <div className="cv-title-group">
+        <span className="arttype num cv-proj-badge">
+          {projectRow?.prefix ?? view.project.toUpperCase()}
+        </span>
+        <span className="cv-title">
+          <b title={displayTitle}>{restricted ? view.project : displayTitle}</b>
+          {!restricted ? (
+            <span className="cv-appview-sub num">
+              {stats.total} {t("issues")} · {stats.progressPct}%
+            </span>
+          ) : null}
+        </span>
+      </div>
       <div className="cv-board-actions">
         {!restricted ? (
           <button
@@ -189,15 +191,15 @@ export default function ProjectViewBody({
             </svg>
           </button>
         ) : null}
-        <button
-          type="button"
-          className="cv-iconbtn"
-          onClick={onPaneClose ?? onClose}
-          aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}
-        >
-          <IconClose size={12} />
-        </button>
       </div>
+      <button
+        type="button"
+        className="cv-iconbtn cv-board-close"
+        onClick={onPaneClose ?? onClose}
+        aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}
+      >
+        <IconClose size={12} />
+      </button>
     </header>
   );
 
