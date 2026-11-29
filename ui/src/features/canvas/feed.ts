@@ -5,14 +5,17 @@
  * parsed from message text, tool output or URLs.
  */
 import { useEffect, useRef } from "react";
-import { HOME_VIEW_SCOPE, parseViewRef, recordCardView, viewCardAppView, viewHere, type ViewScope } from "../home/chatCards";
+import { HOME_VIEW_SCOPE, parseIssueRef, parseProjectRef, parseViewRef, recordCardView, viewCardAppView, viewHere, type ViewScope } from "../home/chatCards";
 import { isArtifactPutCall, toolSteps, type ThreadItem } from "../home/thread";
+import { normalizeIssueView, normalizeProjectView } from "./boardView";
 import {
   ARTIFACT_KINDS,
   feedCanvas,
   type ArtifactKind,
   type ArtifactRef,
   type FeedCard,
+  type FeedIssue,
+  type FeedProject,
   type FeedRecord,
   type FeedView,
   type Surface,
@@ -50,6 +53,8 @@ export interface FeedParts {
   cards: FeedCard[];
   views: FeedView[];
   records: FeedRecord[];
+  projects: FeedProject[];
+  issues: FeedIssue[];
   working: Working | null;
   turn: string | null;
 }
@@ -75,6 +80,8 @@ export function feedParts(items: ThreadItem[], liveAfter: number, running: strin
   const cards: FeedCard[] = [];
   const views: FeedView[] = [];
   const records: FeedRecord[] = [];
+  const projects: FeedProject[] = [];
+  const issues: FeedIssue[] = [];
   for (const item of items) {
     if (item.type === "record") {
       const ref = recordCardView(item.entry);
@@ -87,6 +94,20 @@ export function feedParts(items: ThreadItem[], liveAfter: number, running: strin
       const ref = model && viewCardAppView(model, viewScope);
       const message = item.entry.message ?? null;
       if (ref) views.push({ key: `view:${item.key}`, ref, ...(model?.placement ? { placement: model.placement } : {}), ...(model && viewHere(model, viewScope) ? { here: true as const } : {}), live: item.entry.seq > liveAfter, operatorTurn: message !== null && operatorTurns.has(message), turn: message });
+      continue;
+    }
+    if (item.type === "project") {
+      const model = parseProjectRef(item.entry);
+      const ref = model ? normalizeProjectView(model) : null;
+      const message = item.entry.message ?? null;
+      if (ref) projects.push({ key: `project:${item.key}`, ref, live: item.entry.seq > liveAfter, operatorTurn: message !== null && operatorTurns.has(message), turn: message });
+      continue;
+    }
+    if (item.type === "issue") {
+      const model = parseIssueRef(item.entry);
+      const ref = model ? normalizeIssueView(model) : null;
+      const message = item.entry.message ?? null;
+      if (ref) issues.push({ key: `issue:${item.key}`, ref, live: item.entry.seq > liveAfter, operatorTurn: message !== null && operatorTurns.has(message), turn: message });
       continue;
     }
     if (item.type !== "artifact") continue;
@@ -118,7 +139,7 @@ export function feedParts(items: ThreadItem[], liveAfter: number, running: strin
     }
     working = { turn, updating: [...updating] };
   }
-  return { cards, views, records, working, turn };
+  return { cards, views, records, projects, issues, working, turn };
 }
 
 /** The highest stored seq among the items — the mount watermark. */

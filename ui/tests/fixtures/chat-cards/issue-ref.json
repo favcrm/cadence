@@ -1,0 +1,13 @@
+{
+  "role": "agent",
+  "kind": "issue_ref",
+  "text": "Opened MOB-418 in the canvas (mob)",
+  "payload": {
+    "v": 1,
+    "issue": "MOB-418",
+    "project": "mob",
+    "title": "Fix Apple Pay timeout on slow 3G retry",
+    "tab": "overview",
+    "tray_artifact_id": "art-spec01"
+  }
+}

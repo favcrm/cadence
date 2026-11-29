@@ -1,0 +1,183 @@
+/**
+ * CAD-2913: Canvas tab view models and pure queue/stat helpers for `project`
+ * and `issue` drawers. No React so the unit tests load it directly.
+ */
+import type { IssueCard } from "../../lib/types";
+import {
+  ARTIFACT_REF_ID,
+  ISSUE_REF_ID,
+  ISSUE_REF_TABS,
+  PROJECT_REF_FILTERS,
+  PROJECT_REF_KEY,
+  PROJECT_REF_SECTIONS,
+  type IssueRefTab,
+  type ProjectRefFilter,
+  type ProjectRefSection,
+} from "../home/chatCards";
+
+export type TraySnap = "min" | "peek" | "full";
+export const TRAY_SNAPS: readonly TraySnap[] = ["min", "peek", "full"];
+
+export interface ProjectViewRef {
+  project: string;
+  title: string;
+  section: ProjectRefSection;
+  filter: ProjectRefFilter;
+  issueId: string | null;
+}
+
+export interface IssueViewRef {
+  issue: string;
+  project: string | null;
+  title: string;
+  tab: IssueRefTab;
+  trayArtifactId: string | null;
+  traySnap: TraySnap;
+  swapped: boolean;
+}
+
+export const projectViewId = (project: string): string => `project:${project}`;
+export const issueViewId = (issue: string): string => `issue:${issue}`;
+
+export function normalizeProjectView(input: {
+  project: string;
+  title?: string;
+  section?: ProjectRefSection;
+  filter?: ProjectRefFilter;
+  issueId?: string | null;
+}): ProjectViewRef | null {
+  const project = input.project.trim();
+  if (!PROJECT_REF_KEY.test(project)) return null;
+  const title = input.title?.trim() ? input.title.trim().slice(0, 120) : project;
+  const section: ProjectRefSection =
+    input.section && (PROJECT_REF_SECTIONS as readonly string[]).includes(input.section)
+      ? input.section
+      : "overview";
+  const filter: ProjectRefFilter =
+    input.filter && (PROJECT_REF_FILTERS as readonly string[]).includes(input.filter)
+      ? input.filter
+      : "all";
+  const issueId =
+    typeof input.issueId === "string" && ISSUE_REF_ID.test(input.issueId) ? input.issueId : null;
+  return { project, title, section, filter, issueId };
+}
+
+export function normalizeIssueView(input: {
+  issue: string;
+  project?: string | null;
+  title?: string;
+  tab?: IssueRefTab;
+  trayArtifactId?: string | null;
+  traySnap?: TraySnap;
+  swapped?: boolean;
+}): IssueViewRef | null {
+  const issue = input.issue.trim();
+  if (!ISSUE_REF_ID.test(issue)) return null;
+  const project =
+    typeof input.project === "string" && PROJECT_REF_KEY.test(input.project.trim())
+      ? input.project.trim()
+      : null;
+  const title = input.title?.trim() ? input.title.trim().slice(0, 200) : issue;
+  const tab: IssueRefTab =
+    input.tab && (ISSUE_REF_TABS as readonly string[]).includes(input.tab)
+      ? input.tab
+      : "overview";
+  const trayArtifactId =
+    typeof input.trayArtifactId === "string" && ARTIFACT_REF_ID.test(input.trayArtifactId)
+      ? input.trayArtifactId
+      : null;
+  const traySnap: TraySnap =
+    input.traySnap && (TRAY_SNAPS as readonly string[]).includes(input.traySnap)
+      ? input.traySnap
+      : "peek";
+  return {
+    issue,
+    project,
+    title,
+    tab,
+    trayArtifactId,
+    traySnap,
+    swapped: Boolean(input.swapped),
+  };
+}
+
+export function isIssueBlocked(issue: Pick<IssueCard, "blocked" | "blocked_by">): boolean {
+  return Boolean(issue.blocked) || (Array.isArray(issue.blocked_by) && issue.blocked_by.length > 0);
+}
+
+export function filterProjectIssues(
+  issues: readonly IssueCard[],
+  project: string,
+  filter: ProjectRefFilter,
+): IssueCard[] {
+  const scoped = issues.filter((issue) => issue.project === project && issue.status !== "dropped");
+  switch (filter) {
+    case "all":
+      return scoped;
+    case "blocked":
+      return scoped.filter((issue) => isIssueBlocked(issue));
+    case "review":
+      return scoped.filter((issue) => issue.status === "review");
+    case "p1":
+      return scoped.filter((issue) => issue.priority === "P0" || issue.priority === "P1");
+  }
+}
+
+export interface QueueStepResult {
+  index: number;
+  total: number;
+  nextId: string | null;
+  prevId: string | null;
+}
+
+export function stepQueueIssue(
+  queue: readonly IssueCard[],
+  currentId: string,
+): QueueStepResult {
+  const total = queue.length;
+  if (total === 0) return { index: 0, total: 0, nextId: null, prevId: null };
+  const idx = queue.findIndex((issue) => issue.id === currentId);
+  if (idx < 0) return { index: 0, total, nextId: queue[0]!.id, prevId: null };
+  return {
+    index: idx + 1,
+    total,
+    prevId: idx > 0 ? queue[idx - 1]!.id : null,
+    nextId: idx + 1 < total ? queue[idx + 1]!.id : null,
+  };
+}
+
+export type ProjectHealthSummary = "healthy" | "at_risk" | "blocked";
+
+export interface ProjectStats {
+  total: number;
+  done: number;
+  open: number;
+  doing: number;
+  review: number;
+  blocked: number;
+  progressPct: number;
+  health: ProjectHealthSummary;
+}
+
+export function projectStats(issues: readonly IssueCard[], project: string): ProjectStats {
+  const scoped = issues.filter((issue) => issue.project === project && issue.status !== "dropped");
+  const total = scoped.length;
+  let done = 0;
+  let open = 0;
+  let doing = 0;
+  let review = 0;
+  let blocked = 0;
+  for (const issue of scoped) {
+    if (isIssueBlocked(issue)) blocked += 1;
+    if (issue.status === "done") done += 1;
+    else {
+      open += 1;
+      if (issue.status === "doing") doing += 1;
+      if (issue.status === "review") review += 1;
+    }
+  }
+  const progressPct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const health: ProjectHealthSummary =
+    blocked > 0 ? "blocked" : total > 0 && review > 0 && doing === 0 ? "at_risk" : "healthy";
+  return { total, done, open, doing, review, blocked, progressPct, health };
+}

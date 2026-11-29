@@ -19,6 +19,8 @@ import ArtifactView, { downloadName, htmlFrameDocument, saveBytes, useArtifactBy
 import { KIND_LABEL, sizeLabel } from "./ArtifactCard";
 import { makeAskRef } from "./askRefs";
 import AppViewBody from "./AppViewBody";
+import IssueViewBody from "./IssueViewBody";
+import ProjectViewBody from "./ProjectViewBody";
 import RecordViewBody from "./RecordViewBody";
 import WorksCanvasLauncher, { findWorksApp } from "./WorksCanvasLauncher";
 import WorkbookPreview from "./workbook/WorkbookPreview";
@@ -815,7 +817,7 @@ export default function CanvasDrawer({ hosted = false, templateReviewEnabled = f
                 onDragEnd={() => setDragged(null)}
               >
                 <button type="button" role="tab" aria-selected={on} className="cv-tab-label" onClick={() => focusTab(x.id)}>
-                  {x.app ? <span className="cv-mark"><AppGlyph name={x.app.appLabel ?? x.app.tag} size="xs" /></span> : null}
+                  {x.app ? <span className="cv-mark"><AppGlyph name={x.app.appLabel ?? x.app.tag} size="xs" /></span> : x.project ? <span className="arttype cv-tab-kind num">PRJ</span> : x.issue ? <span className="arttype cv-tab-kind num">{x.issue.issue}</span> : null}
                   <span className="cv-tab-title">{x.title}</span>
                 </button>
                 <button type="button" className="cv-tab-close" aria-label={`${t("Close")} ${x.title}`} onClick={() => {
@@ -939,6 +941,34 @@ export default function CanvasDrawer({ hosted = false, templateReviewEnabled = f
                   <WorkbookPreview key={x.id} href={attachmentHref(x.workbook.id, x.workbook.conversation)} title={x.title} />
                 </div>
               </>
+            ) : x.project ? (
+              <ProjectViewBody
+                key={x.id}
+                tabId={x.id}
+                view={x.project}
+                conversation={canvas.conversation ?? conversation}
+                composerKey={canvas.composerKey}
+                sheet={sheet}
+                expanded={expanded}
+                canExpand={canExpand}
+                onExpand={() => setExpanded((v) => !v)}
+                onClose={closeAll}
+                onPaneClose={paneClose}
+              />
+            ) : x.issue ? (
+              <IssueViewBody
+                key={x.id}
+                tabId={x.id}
+                view={x.issue}
+                conversation={canvas.conversation ?? conversation}
+                composerKey={canvas.composerKey}
+                sheet={sheet}
+                expanded={expanded}
+                canExpand={canExpand}
+                onExpand={() => setExpanded((v) => !v)}
+                onClose={closeAll}
+                onPaneClose={paneClose}
+              />
             ) : x.record ? (
               <RecordViewBody
                 key={x.id}

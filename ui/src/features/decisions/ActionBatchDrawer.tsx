@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
-import { canvasSnapshot, feedCanvas, openArtifact } from "../canvas/canvasStore";
+import { canvasSnapshot, feedCanvas, isArtifactTab, openArtifact } from "../canvas/canvasStore";
 import {
   fetchActionBatchDetail,
   type ActionBatchItemStatus,
@@ -248,7 +248,7 @@ export default function ActionBatchDrawer({
     openArtifact({
       id: batch.previewArtifactId,
       version: existing?.latest ?? 1,
-      kind: existing?.kind && existing.kind !== "app" && existing.kind !== "record" && existing.kind !== "workbook" ? existing.kind : "html",
+      kind: existing && isArtifactTab(existing) ? existing.kind : "html",
       title: existing?.title || visible(batch.title),
     });
     onClose();

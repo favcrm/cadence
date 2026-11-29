@@ -1,0 +1,160 @@
+[
+  {
+    "case": "unknown payload key",
+    "entry": {
+      "role": "agent",
+      "kind": "issue_ref",
+      "text": "Opened MOB-418 in the canvas (mob)",
+      "payload": {
+        "v": 1,
+        "issue": "MOB-418",
+        "project": "mob",
+        "title": "Fix Apple Pay timeout on slow 3G retry",
+        "url": "https://example.test/projects/mob/issues/MOB-418"
+      }
+    }
+  },
+  {
+    "case": "wrong version",
+    "entry": {
+      "role": "agent",
+      "kind": "issue_ref",
+      "text": "Opened MOB-418 in the canvas (mob)",
+      "payload": {
+        "v": 2,
+        "issue": "MOB-418",
+        "project": "mob",
+        "title": "Fix Apple Pay timeout on slow 3G retry"
+      }
+    }
+  },
+  {
+    "case": "lowercase issue id",
+    "entry": {
+      "role": "agent",
+      "kind": "issue_ref",
+      "text": "Opened mob-418 in the canvas (mob)",
+      "payload": {
+        "v": 1,
+        "issue": "mob-418",
+        "project": "mob",
+        "title": "Fix Apple Pay timeout on slow 3G retry"
+      }
+    }
+  },
+  {
+    "case": "issue id without numeric suffix",
+    "entry": {
+      "role": "agent",
+      "kind": "issue_ref",
+      "text": "Opened MOB-abc in the canvas (mob)",
+      "payload": {
+        "v": 1,
+        "issue": "MOB-abc",
+        "project": "mob",
+        "title": "Fix Apple Pay timeout on slow 3G retry"
+      }
+    }
+  },
+  {
+    "case": "uppercase project key",
+    "entry": {
+      "role": "agent",
+      "kind": "issue_ref",
+      "text": "Opened MOB-418 in the canvas (MOB)",
+      "payload": {
+        "v": 1,
+        "issue": "MOB-418",
+        "project": "MOB",
+        "title": "Fix Apple Pay timeout on slow 3G retry"
+      }
+    }
+  },
+  {
+    "case": "title over 200 characters",
+    "entry": {
+      "role": "agent",
+      "kind": "issue_ref",
+      "text": "Opened MOB-418 in the canvas (mob)",
+      "payload": {
+        "v": 1,
+        "issue": "MOB-418",
+        "project": "mob",
+        "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  },
+  {
+    "case": "title with control character",
+    "entry": {
+      "role": "agent",
+      "kind": "issue_ref",
+      "text": "Opened MOB-418 in the canvas (mob)",
+      "payload": {
+        "v": 1,
+        "issue": "MOB-418",
+        "project": "mob",
+        "title": "Fix\tApple Pay timeout"
+      }
+    }
+  },
+  {
+    "case": "unknown tab",
+    "entry": {
+      "role": "agent",
+      "kind": "issue_ref",
+      "text": "Opened MOB-418 in the canvas (mob)",
+      "payload": {
+        "v": 1,
+        "issue": "MOB-418",
+        "project": "mob",
+        "title": "Fix Apple Pay timeout on slow 3G retry",
+        "tab": "code"
+      }
+    }
+  },
+  {
+    "case": "malformed tray_artifact_id",
+    "entry": {
+      "role": "agent",
+      "kind": "issue_ref",
+      "text": "Opened MOB-418 in the canvas (mob)",
+      "payload": {
+        "v": 1,
+        "issue": "MOB-418",
+        "project": "mob",
+        "title": "Fix Apple Pay timeout on slow 3G retry",
+        "tray_artifact_id": "spec-01"
+      }
+    }
+  },
+  {
+    "case": "wrong kind",
+    "entry": {
+      "role": "agent",
+      "kind": "project_ref",
+      "text": "Opened MOB-418 in the canvas (mob)",
+      "payload": {
+        "v": 1,
+        "issue": "MOB-418",
+        "project": "mob",
+        "title": "Fix Apple Pay timeout on slow 3G retry"
+      }
+    }
+  },
+  {
+    "case": "unknown entry key",
+    "entry": {
+      "role": "agent",
+      "kind": "issue_ref",
+      "text": "Opened MOB-418 in the canvas (mob)",
+      "html": "<b>x</b>",
+      "payload": {
+        "v": 1,
+        "issue": "MOB-418",
+        "project": "mob",
+        "title": "Fix Apple Pay timeout on slow 3G retry"
+      }
+    }
+  }
+]
