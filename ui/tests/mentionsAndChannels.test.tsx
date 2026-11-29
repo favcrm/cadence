@@ -826,8 +826,9 @@ async function main(): Promise<void> {
   assert(
     openedDrawer !== null &&
       openedDrawer.getAttribute("data-scrim") === "board" &&
+      openedDrawer.querySelector(".s-drawer-grab-pill") !== null &&
       pageDetailsBtn.getAttribute("aria-expanded") === "true",
-    "Clicking Details opens full-height shared DrawerShell (scrim=board)",
+    "Clicking Details opens full-height shared DrawerShell (scrim=board) with mobile bottom-sheet grab pill",
   );
   const drawerCloseBtn = openedDrawer?.querySelector(".s-drawer-close") as HTMLButtonElement | null;
   assert(drawerCloseBtn !== null && drawerCloseBtn !== undefined, "DrawerShell renders close button");
