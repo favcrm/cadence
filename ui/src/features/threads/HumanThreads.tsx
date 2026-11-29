@@ -3,7 +3,7 @@ import { ApiError } from "../../lib/api";
 import { fmtTime } from "../../lib/fmt";
 import { useLocaleTag, useTranslate } from "../../lib/locale";
 import Button from "../../ui/Button";
-import { IconArrowDown } from "../../ui/icons";
+import { IconArrowDown, IconPanelRight } from "../../ui/icons";
 import Link from "../../ui/Link";
 import Md, { healStreamingMarkdown } from "../../ui/Md";
 import Composer from "../app-shell/chat/Composer";
@@ -289,18 +289,20 @@ export function ChannelTimelineSkeleton() {
   );
 }
 
-export function DetailsPanelSkeleton() {
+export function DetailsPanelSkeleton({ hideRoomHeader = false }: { hideRoomHeader?: boolean } = {}) {
   const t = useTranslate();
   return (
     <div className="threads-context-body threads-skel-group" role="status" aria-busy="true">
       <span className="sr-only">{t("Loading participants…")}</span>
-      <div className="threads-context-room" aria-hidden="true">
-        <span className="threads-skel threads-skel-pulse" style={{ width: "2rem", height: "2rem", borderRadius: "0.45rem" }} />
-        <div className="threads-skel-lines" style={{ flex: 1 }}>
-          <span className="threads-skel threads-skel-pulse" style={{ width: "62%", height: "0.85rem" }} />
-          <span className="threads-skel threads-skel-pulse" style={{ width: "42%", height: "0.68rem" }} />
+      {!hideRoomHeader && (
+        <div className="threads-context-room" aria-hidden="true">
+          <span className="threads-skel threads-skel-pulse" style={{ width: "2rem", height: "2rem", borderRadius: "0.45rem" }} />
+          <div className="threads-skel-lines" style={{ flex: 1 }}>
+            <span className="threads-skel threads-skel-pulse" style={{ width: "62%", height: "0.85rem" }} />
+            <span className="threads-skel threads-skel-pulse" style={{ width: "42%", height: "0.68rem" }} />
+          </div>
         </div>
-      </div>
+      )}
       <div className="threads-context-section" aria-hidden="true">
         <span className="threads-skel threads-skel-pulse" style={{ width: "4.8rem", height: "0.68rem", marginBottom: "0.55rem" }} />
         <div className="threads-skel-roster">
@@ -1018,10 +1020,6 @@ export function HumanRoomTimeline({
     () => (currentPage?.members ?? []).map((m) => m.label),
     [currentPage?.members],
   );
-  const sharedAgents = useMemo(
-    () => (currentPage?.members ?? []).filter((m) => m.kind === "agent"),
-    [currentPage?.members],
-  );
 
   const liveAgents = useMemo(() => {
     type LiveAgentView = {
@@ -1263,6 +1261,7 @@ export function HumanRoomTimeline({
           <Button
             variant="ghost"
             size="sm"
+            icon={<IconPanelRight size={14} />}
             onClick={onOpenContext}
             aria-expanded={detailsOpen}
             className="threads-context-toggle"
@@ -1558,30 +1557,6 @@ export function HumanRoomTimeline({
             }
             className="card p-2.5 relative"
           />
-          {!isDm && !denied && (
-            <div className="threads-composer-foot">
-              {sharedAgents.length > 0 && (
-                <div className="threads-quick-mentions" role="group" aria-label={t("Quick mention")}>
-                  {sharedAgents.map((agent) => {
-                    const aliasClean = cleanAgentAlias(agent.label);
-                    return (
-                      <button
-                        key={agent.id}
-                        type="button"
-                        className="threads-quick-mention-chip"
-                        onClick={() => insertChannelMention(id, aliasClean)}
-                      >
-                        @{aliasClean}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              <p className="threads-dock-hint">
-                {t("Mention @name to notify or @agent to run")}
-              </p>
-            </div>
-          )}
         </div>
       </div>
       {!isDm && inviteOpen && (
@@ -1628,6 +1603,8 @@ export function HumanContextPanel({
   peopleError,
   agents,
   boardAgents,
+  hideRoomHeader = false,
+  onMentionInserted,
   onChanged,
   onOpened,
 }: {
@@ -1643,6 +1620,8 @@ export function HumanContextPanel({
   peopleError: string | null;
   agents: HumanAgent[] | null;
   boardAgents?: readonly BoardAgentHint[] | null;
+  hideRoomHeader?: boolean;
+  onMentionInserted?: () => void;
   onChanged: () => void;
   onOpened: (id: string) => void;
 }) {
@@ -1795,7 +1774,10 @@ export function HumanContextPanel({
             type="button"
             className="threads-member-mention-btn"
             title={t("Insert @mention")}
-            onClick={() => insertChannelMention(room.id, mentionHandle)}
+            onClick={() => {
+              insertChannelMention(room.id, mentionHandle);
+              onMentionInserted?.();
+            }}
           >
             {personBody}
           </button>
@@ -1821,19 +1803,21 @@ export function HumanContextPanel({
 
   return (
     <div className="threads-context-body">
-      <div className="threads-context-room">
-        <span className="threads-context-room-badge" aria-hidden="true">
-          {room.kind === "dm" ? "@" : "#"}
-        </span>
-        <div className="threads-context-room-meta">
-          <strong className="threads-context-room-title">{roomTitle}</strong>
-          <span className="threads-context-room-sub">
-            {room.kind === "dm"
-              ? t("Direct message")
-              : `${members.length} ${t(members.length === 1 ? "member" : "members")}`}
+      {!hideRoomHeader && (
+        <div className="threads-context-room">
+          <span className="threads-context-room-badge" aria-hidden="true">
+            {room.kind === "dm" ? "@" : "#"}
           </span>
+          <div className="threads-context-room-meta">
+            <strong className="threads-context-room-title">{roomTitle}</strong>
+            <span className="threads-context-room-sub">
+              {room.kind === "dm"
+                ? t("Direct message")
+                : `${members.length} ${t(members.length === 1 ? "member" : "members")}`}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       <section className="threads-context-section" aria-label={t("Teammates")}>
         <div className="threads-context-heading">

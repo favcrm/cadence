@@ -811,6 +811,43 @@ async function main(): Promise<void> {
     sidebarText.includes("Release Sync") && !sidebarText.includes("Loading conversations…"),
     "Hosted Channels sidebar does not get stuck displaying 'Loading conversations…' above channels",
   );
+  assert(
+    host.querySelector(".threads-context") === null &&
+      win.document.body.querySelector('.s-drawer[data-drawer="threads-details"]') === null,
+    "CAD-2921 removes 3rd-column threads-context rail and starts with DrawerShell closed",
+  );
+  const pageDetailsBtn = host.querySelector<HTMLButtonElement>(".threads-context-toggle");
+  assert(pageDetailsBtn !== null && pageDetailsBtn.getAttribute("aria-expanded") === "false", "Details button starts collapsed");
+  await React.act(async () => {
+    pageDetailsBtn.click();
+  });
+  await flush();
+  const openedDrawer = win.document.body.querySelector('.s-drawer[data-drawer="threads-details"]') as HTMLElement | null;
+  assert(
+    openedDrawer !== null &&
+      openedDrawer.getAttribute("data-scrim") === "board" &&
+      openedDrawer.querySelector(".s-drawer-grab-pill") !== null &&
+      pageDetailsBtn.getAttribute("aria-expanded") === "true",
+    "Clicking Details opens full-height shared DrawerShell (scrim=board) with mobile bottom-sheet grab pill",
+  );
+  const drawerCloseBtn = openedDrawer?.querySelector(".s-drawer-close") as HTMLButtonElement | null;
+  assert(drawerCloseBtn !== null && drawerCloseBtn !== undefined, "DrawerShell renders close button");
+  await React.act(async () => {
+    drawerCloseBtn.click();
+  });
+  await flush();
+  // In jsdom CSS transition does not fire transitionend automatically; simulate it so useDrawerClose unmounts cleanly.
+  const closingDrawer = win.document.body.querySelector('.s-drawer[data-drawer="threads-details"]') as HTMLElement | null;
+  if (closingDrawer) {
+    await React.act(async () => {
+      closingDrawer.dispatchEvent(new Event("transitionend", { bubbles: true }));
+    });
+    await flush();
+  }
+  assert(
+    win.document.body.querySelector('.s-drawer[data-drawer="threads-details"]') === null,
+    "Closing DrawerShell unmounts threads-details drawer",
+  );
 
   // 9. CAD-2840 Non-operator member (operator=false) transitions from pending /me to resolved without crashing React #310,
   //    sets data-open state for narrow navigation, and renders the Channels back button inside the room header.
