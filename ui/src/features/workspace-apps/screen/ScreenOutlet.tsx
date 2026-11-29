@@ -19,7 +19,7 @@ import { appliedFrameTheme, onAppliedThemeChange, type FrameTheme } from "../../
 import { downscaleToDataUrl } from "./screenAssets";
 import { registerNavigationGuard, useHref } from "../../../lib/useLocation";
 import { recordServices, object, exact, type HostCommand } from "./screenServices";
-import { admitDisplaySession, purgeDisplayCache, withReadObservations } from "./screenDisplayCache";
+import { hydrateDisplaySession, purgeDisplayCache, withReadObservations } from "./screenDisplayCache";
 import InertPreviewLayer, { type InertPreview } from "./InertPreviewLayer";
 import { frameRoute, parseRoutePatch, type RoutePatch } from "./screenRoute";
 import {
@@ -608,7 +608,9 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         mounted.current = receipt;
         navigationCallbacks.current.onMounted?.({ hostContract: receipt.host_contract ?? null });
         if (receipt.host_contract === "screen-records.v1") {
-          admitDisplaySession(receipt.display_session_key!);
+          await hydrateDisplaySession(receipt.display_session_key!);
+          session.assertCurrent();
+          if (!isCurrent() || !container.current) return;
           setRemoteImages(receipt.remote_images ?? []);
           services = recordServices(receipt, JSON.stringify([current.install_id, current.context_id]), {
             current: isCurrent,
