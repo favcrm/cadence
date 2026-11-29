@@ -216,7 +216,7 @@ async function main(): Promise<void> {
         id: "post-2",
         read_cursor: "csc1_post2",
         sender: { id: "human-bob", label: "Bob" },
-        body: "@dev @maya status?",
+        body: "@dev @qa @maya status?",
         created: 1700000200,
         silent: false,
         outcomes: [
@@ -390,10 +390,12 @@ async function main(): Promise<void> {
   assert(host.querySelector(".threads-composer-dock") !== null, "floating composer dock is rendered");
   assert(host.textContent?.includes("Silent note"), "silent post displays Silent note tag");
   assert(
-    !host.textContent?.includes("@dev · queued")
-      && host.textContent?.includes("@qa · queued")
+    host.querySelectorAll('.threads-outcome[data-kind="queued"]').length === 0
+      && host.querySelector('[data-post-id="post-2"] [data-mention="dev"]')?.getAttribute("data-mention-status") === "received"
+      && host.querySelector('[data-post-id="post-2"] [data-mention="qa"]')?.getAttribute("data-mention-status") === "queued"
+      && !host.querySelector('[data-post-id="post-2"] [data-mention="maya"]')?.hasAttribute("data-mention-status")
       && host.textContent?.includes("@maya · blocked in DM"),
-    "retires answered @dev · queued pill while preserving unanswered @qa · queued and @maya · blocked in DM pills",
+    "replaces @queued pills with inline mention status (received tick on answered @dev, queued spinner on @qa) while keeping @maya · blocked in DM",
   );
   assert(host.textContent?.includes("Mei added @dev"), "renders interleaved channel audit event");
   assert(host.textContent?.includes("Channel paused after consecutive agent turns"), "renders Human-Turn Brake banner at chain limit");

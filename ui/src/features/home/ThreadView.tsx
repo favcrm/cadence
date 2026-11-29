@@ -25,6 +25,7 @@ import { ViewCard } from "./ViewCard";
 import { AccessRequestCard } from "./AccessRequestCard";
 import { ShareRequestCard } from "./ShareRequestCard";
 import { ACTION_MARK } from "./formModel";
+import type { MentionBadgeStatus } from "../threads/mentionStatus";
 import { foldable, formReceipt, inlineTokens, lineCount, segments, type Inline } from "./operatorText";
 import { elapsedSecs, errorReason, formatElapsed, resultCount, toolKey, toolLabel, toolSubject } from "./turnText";
 import {
@@ -250,8 +251,47 @@ export function Bubble({
   );
 }
 
+function MentionStatusGlyph({ status }: { status: MentionBadgeStatus }) {
+  if (status.state === "queued") {
+    return (
+      <span className="op-mention-ind" aria-hidden="true">
+        <span className="op-mention-spinner" />
+      </span>
+    );
+  }
+  if (status.state === "failed") {
+    return (
+      <span className="op-mention-ind" aria-hidden="true">
+        <span className="op-mention-bang">!</span>
+      </span>
+    );
+  }
+  return (
+    <span className="op-mention-ind op-mention-tick" aria-hidden="true">
+      <svg
+        width="11"
+        height="11"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M2.2 6.4L4.9 9.1L9.8 3.2" />
+      </svg>
+    </span>
+  );
+}
+
 /** One inline token as React text — never markup (CAD-2362). */
-function InlineToken({ token }: { token: Inline }) {
+function InlineToken({
+  token,
+  mentionStatus,
+}: {
+  token: Inline;
+  mentionStatus?: ReadonlyMap<string, MentionBadgeStatus>;
+}) {
   switch (token.kind) {
     case "code":
       return <code className="op-code">{token.text}</code>;
@@ -265,25 +305,46 @@ function InlineToken({ token }: { token: Inline }) {
           {token.text}
         </a>
       );
-    case "mention":
+    case "mention": {
+      const status = mentionStatus?.get(token.handle);
       return (
-        <span className="op-mention" data-mention={token.handle}>
-          {token.text}
+        <span
+          className="op-mention"
+          data-mention={token.handle}
+          data-mention-status={status?.state}
+          title={status?.label}
+        >
+          <span>{token.text}</span>
+          {status ? (
+            <>
+              <MentionStatusGlyph status={status} />
+              <span className="sr-only">{` (${status.label})`}</span>
+            </>
+          ) : null}
         </span>
       );
+    }
     default:
       return <>{token.text}</>;
   }
 }
 
 /** Operator prose with its inline marks, line breaks as typed. */
-function OperatorInline({ text, command }: { text: string; command?: string }) {
+function OperatorInline({
+  text,
+  command,
+  mentionStatus,
+}: {
+  text: string;
+  command?: string;
+  mentionStatus?: ReadonlyMap<string, MentionBadgeStatus>;
+}) {
   const tokens = useMemo(() => inlineTokens(command ? text.slice(command.length) : text), [text, command]);
   return (
     <span className="whitespace-pre-wrap">
       {command && <code className="op-code" data-skill-command="">{command}</code>}
       {tokens.map((tok, i) => (
-        <InlineToken key={i} token={tok} />
+        <InlineToken key={i} token={tok} mentionStatus={mentionStatus} />
       ))}
     </span>
   );
@@ -295,7 +356,15 @@ function OperatorInline({ text, command }: { text: string; command?: string }) {
  * message folded after `FOLD_LINES` lines with its line count, Show all and
  * Copy. Copy takes the text as written (a form answer's readable lines).
  */
-export function OperatorText({ text, highlightSkillCommand = false }: { text: string; highlightSkillCommand?: boolean }) {
+export function OperatorText({
+  text,
+  highlightSkillCommand = false,
+  mentionStatus,
+}: {
+  text: string;
+  highlightSkillCommand?: boolean;
+  mentionStatus?: ReadonlyMap<string, MentionBadgeStatus>;
+}) {
   const t = useTranslate();
   const parts = useMemo(() => segments(text), [text]);
   const fold = useMemo(() => foldable(parts), [parts]);
@@ -309,7 +378,12 @@ export function OperatorText({ text, highlightSkillCommand = false }: { text: st
         {s.text}
       </pre>
     ) : (
-      <OperatorInline key={i} text={s.text} command={i === 0 ? command : undefined} />
+      <OperatorInline
+        key={i}
+        text={s.text}
+        command={i === 0 ? command : undefined}
+        mentionStatus={mentionStatus}
+      />
     ),
   );
   if (!fold) return <>{body}</>;

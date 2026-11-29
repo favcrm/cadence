@@ -22,6 +22,11 @@ import ChannelAttachments from "./ChannelAttachments";
 import { ChannelTurn } from "./ThreadChatParts";
 import { findFirstUnreadPostId } from "./channelsUnread";
 import {
+  cleanAgentAlias,
+  parseAgentFailureEvent,
+  resolveTimelineMentionStatuses,
+} from "./mentionStatus";
+import {
   clearChannelRoomPreviews,
   HUMAN_LIVE_POLL_MS,
   HUMAN_POLL_MS,
@@ -79,6 +84,7 @@ export interface HumanRoomState {
   canManage: boolean;
   agentChainCount: number;
   agentChainLimit: number;
+  activeAgents?: HumanActiveAgent[];
 }
 
 function isDenial(e: unknown): boolean {
@@ -194,11 +200,6 @@ export interface BoardAgentHint {
   alias: string;
   look?: string | null;
   params?: Record<string, unknown> | null;
-}
-
-function cleanAgentAlias(label: string): string {
-  const trimmed = label.trim();
-  return trimmed.startsWith("@") ? trimmed.slice(1) : trimmed;
 }
 
 function resolveBoardAgentLook(agent: BoardAgentHint): string | undefined {
@@ -413,40 +414,17 @@ function senderIdentityKey(sender: HumanPost["sender"]): string {
 
 function MentionOutcomes({
   outcomes,
-  postCreated,
-  latestAgentPostAt,
-  activeAgentAliases,
 }: {
   outcomes: MentionOutcome[];
-  postCreated?: number;
-  latestAgentPostAt?: ReadonlyMap<string, number>;
-  activeAgentAliases?: ReadonlySet<string>;
 }) {
   const t = useTranslate();
   const visible = useMemo(
-    () =>
-      outcomes.filter((o) => {
-        if (o.kind === "notified") return false;
-        if (o.kind !== "queued") return true;
-        const alias = cleanAgentAlias(o.handle).toLowerCase();
-        if (activeAgentAliases?.has(alias)) return false;
-        const answeredAt = latestAgentPostAt?.get(alias);
-        if (
-          answeredAt !== undefined &&
-          postCreated !== undefined &&
-          toEpochMs(answeredAt) > toEpochMs(postCreated)
-        ) {
-          return false;
-        }
-        return true;
-      }),
-    [outcomes, postCreated, latestAgentPostAt, activeAgentAliases],
+    () => outcomes.filter((o) => o.kind !== "notified" && o.kind !== "queued"),
+    [outcomes],
   );
   if (visible.length === 0) return null;
   const labelFor = (o: MentionOutcome) => {
     switch (o.kind) {
-      case "queued":
-        return `${o.handle} · ${t("queued")}`;
       case "silent":
         return `${o.handle} · ${t("silent")}`;
       case "blocked_dm":
@@ -613,6 +591,7 @@ export function HumanRoomTimeline({
         canManage: next.can_manage,
         agentChainCount: next.agent_chain_count,
         agentChainLimit: next.agent_chain_limit,
+        activeAgents: next.active_agents ?? [],
       });
     } catch (e) {
       if (n !== latest.current) return;
@@ -1044,6 +1023,33 @@ export function HumanRoomTimeline({
     return set;
   }, [liveAgents]);
 
+  const annotatedTimeline = useMemo(() => {
+    return timelineItems.map((item) => {
+      if (item.kind === "event") {
+        return { kind: "event" as const, key: item.key, event: item.event };
+      }
+      const p = item.post;
+      const senderClean = cleanAgentAlias(p.sender.label);
+      const isAgent =
+        p.sender.kind === "agent" ||
+        (p.sender.kind !== "human" &&
+          (agentIdentity.byId.has(p.sender.id ?? "") ||
+            agentIdentity.byAlias.has(senderClean.toLowerCase())));
+      return { kind: "post" as const, key: item.key, post: p, isAgent, senderClean };
+    });
+  }, [timelineItems, agentIdentity]);
+
+  const { mentionStatusByPostId, retryBodyByEventId } = useMemo(
+    () =>
+      resolveTimelineMentionStatuses({
+        items: annotatedTimeline,
+        activeAgentAliases,
+        myId: me.id,
+        t,
+      }),
+    [annotatedTimeline, activeAgentAliases, me.id, t],
+  );
+
   useEffect(() => {
     if (liveAgents.length === 0) return;
     setNowMs(Date.now());
@@ -1108,6 +1114,26 @@ export function HumanRoomTimeline({
         current.map((item) => (item.client_id === entry.client_id ? next : item)),
       );
       sendPendingPost(next);
+    },
+    [sendPendingPost],
+  );
+
+  const submitPostBody = useCallback(
+    (body: string, attachmentIds: string[] = []) => {
+      setSendError(null);
+      const entry: PendingChannelPost = {
+        client_id: crypto.randomUUID(),
+        body,
+        silent: startsWithNote(body),
+        attachmentIds,
+        created: Math.floor(Date.now() / 1000),
+        status: "sending",
+      };
+      setUnreadBoundaryId(null);
+      pinnedToTailRef.current = true;
+      setPendingNewCount(0);
+      setPendingPosts((current) => [...current, entry]);
+      sendPendingPost(entry);
     },
     [sendPendingPost],
   );
@@ -1215,8 +1241,30 @@ export function HumanRoomTimeline({
             </Button>
           </div>
         )}
-        {timelineItems.map((item, idx) => {
+        {annotatedTimeline.map((item, idx) => {
           if (item.kind === "event") {
+            const failure = parseAgentFailureEvent(item.event.text);
+            const retryBody = failure ? retryBodyByEventId.get(item.event.id) : undefined;
+            if (failure) {
+              return (
+                <div key={item.key} className="threads-audit-event is-agent-failure" role="note">
+                  <span>
+                    @{failure.alias} {t(failure.reasonKey)}
+                  </span>
+                  <code className="threads-event-code">{failure.code}</code>
+                  <time className="num">{fmtTime(item.event.created)}</time>
+                  {retryBody && !denied && !brakePaused && (
+                    <button
+                      type="button"
+                      className="threads-event-retry"
+                      onClick={() => submitPostBody(retryBody)}
+                    >
+                      {t("Retry")}
+                    </button>
+                  )}
+                </div>
+              );
+            }
             return (
               <div key={item.key} className="threads-audit-event" role="note">
                 <span>{item.event.text}</span>
@@ -1226,12 +1274,9 @@ export function HumanRoomTimeline({
           }
           const p = item.post;
           const mine = p.sender.id === me.id;
-          const senderClean = cleanAgentAlias(p.sender.label);
+          const { isAgent, senderClean } = item;
           const agentById = p.sender.id ? agentIdentity.byId.get(p.sender.id) : undefined;
           const agentByAlias = agentIdentity.byAlias.get(senderClean.toLowerCase());
-          const isAgent =
-            p.sender.kind === "agent" ||
-            (p.sender.kind !== "human" && (agentById !== undefined || agentByAlias !== undefined));
           const senderLook = isAgent ? (agentById?.look ?? agentByAlias?.look) : undefined;
           const who = mine
             ? t("You")
@@ -1239,7 +1284,7 @@ export function HumanRoomTimeline({
               ? `@${senderClean || p.sender.label}`
               : p.sender.label;
           const showUnreadDivider = unreadBoundaryId === p.id;
-          const prevItem = idx > 0 ? timelineItems[idx - 1] : undefined;
+          const prevItem = idx > 0 ? annotatedTimeline[idx - 1] : undefined;
           const isGrouped =
             prevItem?.kind === "post" &&
             !showUnreadDivider &&
@@ -1281,6 +1326,7 @@ export function HumanRoomTimeline({
                   status={mine ? "sent" : undefined}
                   markdown={isAgent && !mine}
                   inlineFormat={!isAgent}
+                  mentionStatus={mentionStatusByPostId.get(p.id)}
                   attachments={
                     p.attachments && p.attachments.length > 0 ? (
                       <ChannelAttachments attachments={p.attachments} mine={mine} />
@@ -1299,12 +1345,7 @@ export function HumanRoomTimeline({
                 >
                   {p.body}
                 </ChannelTurn>
-                <MentionOutcomes
-                  outcomes={p.outcomes}
-                  postCreated={p.created}
-                  latestAgentPostAt={latestAgentPostAt}
-                  activeAgentAliases={activeAgentAliases}
-                />
+                <MentionOutcomes outcomes={p.outcomes} />
               </article>
             </div>
           );
@@ -1442,22 +1483,7 @@ export function HumanRoomTimeline({
             }}
             allowEmptyWithAttachments
             onSend={({ body, attachments }) => {
-              setSendError(null);
-              const isSilent = startsWithNote(body);
-              const attachmentIds = (attachments ?? []).map((att) => att.id);
-              const entry: PendingChannelPost = {
-                client_id: crypto.randomUUID(),
-                body,
-                silent: isSilent,
-                attachmentIds,
-                created: Math.floor(Date.now() / 1000),
-                status: "sending",
-              };
-              setUnreadBoundaryId(null);
-              pinnedToTailRef.current = true;
-              setPendingNewCount(0);
-              setPendingPosts((current) => [...current, entry]);
-              sendPendingPost(entry);
+              submitPostBody(body, (attachments ?? []).map((att) => att.id));
             }}
             refocusAfterSend
             ariaLabel={isDm ? t("Message this direct message…") : t("Message this channel… (@mention teammates or agents)")}
@@ -1514,6 +1540,7 @@ export function HumanContextPanel({
   canManage,
   agentChainCount = 0,
   agentChainLimit = 0,
+  activeAgents,
   people,
   peopleError,
   agents,
@@ -1528,6 +1555,7 @@ export function HumanContextPanel({
   canManage?: boolean;
   agentChainCount?: number;
   agentChainLimit?: number;
+  activeAgents?: readonly HumanActiveAgent[];
   people: HumanPerson[] | null;
   peopleError: string | null;
   agents: HumanAgent[] | null;
@@ -1543,6 +1571,18 @@ export function HumanContextPanel({
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const envelope = useRef<{ key: string; id: string } | null>(null);
+  const livePreviews = useChannelRoomPreviews(room.id);
+
+  const agentLiveStateByAlias = useMemo(() => {
+    const map = new Map<string, "queued" | "working" | "streaming">();
+    for (const a of activeAgents ?? []) {
+      map.set(cleanAgentAlias(a.alias).toLowerCase(), a.state);
+    }
+    for (const p of livePreviews) {
+      map.set(cleanAgentAlias(p.alias).toLowerCase(), p.state);
+    }
+    return map;
+  }, [activeAgents, livePreviews]);
 
   const agentLookLookup = useMemo(() => {
     const byUid = new Map<string, string>();
@@ -1630,7 +1670,15 @@ export function HumanContextPanel({
       isGroup &&
       mayManage &&
       ((m.kind === "human" && m.id !== room.creator && m.id !== me.id) || m.kind === "agent");
-    const displayLabel = m.kind === "agent" ? `@${cleanAgentAlias(m.label)}` : m.label;
+    const aliasClean = cleanAgentAlias(m.label);
+    const displayLabel = m.kind === "agent" ? `@${aliasClean}` : m.label;
+    const liveState = m.kind === "agent" ? agentLiveStateByAlias.get(aliasClean.toLowerCase()) : undefined;
+    const standbyLabel =
+      liveState === "streaming"
+        ? t("Replying…")
+        : liveState === "queued" || liveState === "working"
+          ? t("Working…")
+          : t("Standby · replies on @mention");
     return (
       <li key={`${m.kind}:${m.id}`} data-kind={m.kind}>
         <span className="threads-person">
@@ -1640,7 +1688,20 @@ export function HumanContextPanel({
             look={lookForMember(m)}
             size={26}
           />
-          <span className="threads-person-name">{displayLabel}</span>
+          {m.kind === "agent" ? (
+            <div className="threads-person-copy">
+              <span className="threads-person-name">{displayLabel}</span>
+              <span
+                className="threads-agent-standby"
+                data-state={liveState ? "busy" : "standby"}
+              >
+                <span className="threads-agent-standby-dot" aria-hidden="true" />
+                <span>{standbyLabel}</span>
+              </span>
+            </div>
+          ) : (
+            <span className="threads-person-name">{displayLabel}</span>
+          )}
         </span>
         {canRemove && (
           <Button

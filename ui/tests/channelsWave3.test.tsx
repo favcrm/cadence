@@ -346,10 +346,17 @@ async function main(): Promise<void> {
     assert(host.querySelector(".threads-wa-bubble.is-agent .threads-wa-agent-pill")?.textContent === "Agent", "agent message displays Agent pill badge");
     assert(host.querySelector(".threads-msg.is-grouped") !== null, "consecutive messages from same sender within 3m collapse into grouped turn");
 
-    // Both post-2 (answered by post-3) and post-4 (currently live working) have their stale queued outcomes retired,
-    // and routine `notified` outcomes stay hidden while non-default outcomes (`silent`) remain visible
+    // Both post-2 (answered by post-3) and post-4 (currently live working) drop separate @bookkeeper · queued pills;
+    // post-4's inline @bookkeeper badge gets Option A `received` checkmark while working,
+    // routine `notified` outcomes stay hidden, and non-default outcomes (`silent`) remain visible
     const remainingQueued = Array.from(host.querySelectorAll('.threads-outcome[data-kind="queued"]'));
-    equal(remainingQueued.length, 0, "retires stale @bookkeeper · queued pills when answered or actively working");
+    equal(remainingQueued.length, 0, "removes separate @bookkeeper · queued pills");
+    const post4Mention = host.querySelector('[data-post-id="post-4"] [data-mention="bookkeeper"]');
+    equal(
+      post4Mention?.getAttribute("data-mention-status"),
+      "received",
+      "Option A marks inline @bookkeeper badge received when agent is actively working",
+    );
     equal(
       host.querySelectorAll('.threads-outcome[data-kind="notified"]').length,
       0,
@@ -400,6 +407,52 @@ async function main(): Promise<void> {
     assert(host.querySelector(".threads-msg-pending") === null, "reconciles pending bubble cleanly after server post lands");
     assert((host.textContent ?? "").includes("Optimistic hello"), "reconciled post text remains visible in timeline");
 
+    // Failure event renders human-readable copy + inline failed mention + Retry button
+    roomPage = {
+      ...roomPage,
+      events: [{ id: "ev-fail-w3", text: "@bookkeeper could not reply (dispatch_failed)", created: 1_700_000_095 }],
+      active_agents: [],
+    };
+    await React.act(async () => {
+      root.render(
+        React.createElement(LocaleProvider, null,
+          React.createElement(HumanRoomTimeline, {
+            id: "grp_wave3",
+            me,
+            refresh: 1,
+            onState: () => {},
+            onOpenContext: () => {},
+            onChanged: () => {},
+            isDm: false,
+            roomTitle: "finance-ops",
+            people,
+          }),
+        ),
+      );
+    });
+    for (let i = 0; i < 6; i += 1) await flushUi();
+
+    equal(
+      host.querySelector('[data-post-id="post-4"] [data-mention="bookkeeper"]')?.getAttribute("data-mention-status"),
+      "failed",
+      "marks preceding @bookkeeper mention failed after dispatch_failed event",
+    );
+    const failEventEl = host.querySelector(".threads-audit-event.is-agent-failure");
+    assert(
+      failEventEl !== null &&
+        (failEventEl.textContent ?? "").includes("couldn't reach agent session") &&
+        (failEventEl.textContent ?? "").includes("dispatch_failed"),
+      "renders readable failure reason alongside error code tag",
+    );
+    const eventRetryBtn = failEventEl.querySelector<HTMLButtonElement>(".threads-event-retry");
+    assert(eventRetryBtn !== null, "offers one-click Retry button on unsettled failure by current user");
+    await React.act(async () => {
+      eventRetryBtn.click();
+    });
+    for (let i = 0; i < 6; i += 1) await flushUi();
+    equal(postedPayloads.length, 3, "clicking failure Retry re-posts failed prompt");
+    equal(postedPayloads[2]!.body, "@bookkeeper double check Q4", "failure Retry replays exact failed prompt body");
+
     // 3. HumanContextPanel removes inline selects and uses section + Add buttons opening unified modal
     await React.act(async () => {
       ctxRoot.render(
@@ -424,6 +477,10 @@ async function main(): Promise<void> {
     for (let i = 0; i < 4; i += 1) await flushUi();
 
     assert(ctxHost.querySelector(".threads-add-inline") === null, "inline select+Add forms removed from Details panel");
+    assert(
+      (ctxHost.querySelector("[data-roster-agents]")?.textContent ?? "").includes("Standby · replies on @mention"),
+      "Shared Agents row shows clear standby status in Details rail",
+    );
     const addButtons = Array.from(ctxHost.querySelectorAll<HTMLButtonElement>(".threads-section-add"));
     equal(addButtons.length, 2, "Teammates and Shared Agents headings each render a + Add button");
 

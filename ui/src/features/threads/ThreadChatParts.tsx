@@ -4,6 +4,7 @@ import Select from "../../ui/Select";
 import { Bubble, OperatorText } from "../home/ThreadView";
 import { readableAnswer } from "../home/operatorText";
 import Md from "../../ui/Md";
+import type { MentionBadgeStatus } from "./mentionStatus";
 import type { DeliveryState } from "./threadsClient";
 import { deliveryLabel } from "./threadsView";
 
@@ -101,6 +102,7 @@ export function ChannelTurn({
   status,
   markdown,
   inlineFormat,
+  mentionStatus,
   attachments,
   after,
   onOpenIssue,
@@ -116,6 +118,7 @@ export function ChannelTurn({
   status?: ChannelDeliveryStatus;
   markdown?: boolean;
   inlineFormat?: boolean;
+  mentionStatus?: ReadonlyMap<string, MentionBadgeStatus>;
   attachments?: ReactNode;
   after?: ReactNode;
   onOpenIssue?: (id: string) => void;
@@ -168,7 +171,7 @@ export function ChannelTurn({
                 }`}
               >
                 {(me || inlineFormat) && typeof children === "string" ? (
-                  <OperatorText text={readableAnswer(children)} />
+                  <OperatorText text={readableAnswer(children)} mentionStatus={mentionStatus} />
                 ) : markdown && typeof children === "string" ? (
                   <div className="answer-body issue-reader">
                     <Md text={children} idTokens onOpen={onOpenIssue} knownIssue={knownIssue} />
