@@ -14,6 +14,7 @@ import { useQuery } from "../../lib/useResource";
 import Select from "../../ui/Select";
 import SettingsDrawer from "../settings/SettingsDrawer";
 import "../settings/settings-layout.css";
+import type { PolicyView } from "./policyContract";
 import {
   MAX_BRIEF_LENGTH,
   SLOT_KEY_PATTERN,
@@ -54,12 +55,16 @@ export function ProjectReviewWorkflow({
   preset,
   archived = false,
   sessionBlock = null,
+  projectPolicy,
+  onOpenTeamAccess,
   onToast,
 }: {
   project: string;
   preset?: string | null;
   archived?: boolean;
   sessionBlock?: string | null;
+  projectPolicy?: PolicyView;
+  onOpenTeamAccess?: () => void;
   onToast: (text: string) => void;
 }) {
   const { t } = useLocale();
@@ -155,6 +160,15 @@ export function ProjectReviewWorkflow({
 
   const data = readyData;
   const canManage = data.can_manage && !archived && sessionBlock === null;
+  const privateAgentGrants =
+    projectPolicy?.kind === "recorded" &&
+    projectPolicy.visibility === "private" &&
+    projectPolicy.agentGrants !== undefined
+      ? new Set(projectPolicy.agentGrants)
+      : null;
+  const eligibleActiveProfiles = privateAgentGrants
+    ? activeProfiles.filter((p) => privateAgentGrants.has(p.id))
+    : activeProfiles;
   const dirty = isWorkflowDirty(draft, savedWorkflow);
   const workflowContext = {
     repos: data.repos,
@@ -166,12 +180,14 @@ export function ProjectReviewWorkflow({
   const validation = validateWorkflowDraft(draft, {
     ...workflowContext,
     profiles: data.profiles,
+    grantedAgentIds: privateAgentGrants,
     t,
   });
   const duplicateProfileSet = new Set([
     ...validation.duplicateStageOneProfiles,
     ...validation.duplicateWorkflowProfiles,
   ]);
+  const ungrantedProfileSet = new Set(validation.ungrantedProfiles);
 
   const openNewSlotDrawer = (defaultStage: number) => {
     const usedIds = new Set(
@@ -184,8 +200,8 @@ export function ProjectReviewWorkflow({
     );
     const preferredProfile =
       (defaultStage === 0 || draft?.action === "enqueue_pr"
-        ? activeProfiles.find((p) => !usedIds.has(p.id))
-        : activeProfiles[0]) ?? activeProfiles[0];
+        ? eligibleActiveProfiles.find((p) => !usedIds.has(p.id))
+        : eligibleActiveProfiles[0]) ?? eligibleActiveProfiles[0];
     setSlotForm({
       stageIndex: defaultStage,
       key: "",
@@ -216,7 +232,7 @@ export function ProjectReviewWorkflow({
     setSaveError(null);
     setDraft((prev) => {
       if (!prev) {
-        const seeded = presetSuggestedWorkflow(preset, profiles, workflowContext);
+        const seeded = presetSuggestedWorkflow(preset, eligibleActiveProfiles, workflowContext);
         return { ...seeded, action: nextAction };
       }
       return {
@@ -234,8 +250,9 @@ export function ProjectReviewWorkflow({
 
   const handleSeedPreset = () => {
     if (!canManage) return;
+    if (privateAgentGrants !== null && eligibleActiveProfiles.length === 0) return;
     setSaveError(null);
-    setDraft(presetSuggestedWorkflow(preset, profiles, workflowContext));
+    setDraft(presetSuggestedWorkflow(preset, eligibleActiveProfiles, workflowContext));
   };
 
   const applyDrawerSlot = () => {
@@ -409,19 +426,34 @@ export function ProjectReviewWorkflow({
   );
 
   const drawerProfileOptions = (() => {
-    const base = activeProfiles.map((p) => ({
+    const base = eligibleActiveProfiles.map((p) => ({
       value: p.id,
       label: `${p.name} (${p.role})`,
     }));
     if (slotForm?.profile && !base.some((opt) => opt.value === slotForm.profile)) {
       const existing = profileById.get(slotForm.profile);
+      const ungrantedSuffix =
+        privateAgentGrants !== null && !privateAgentGrants.has(slotForm.profile)
+          ? ` — ${t("no project access")}`
+          : "";
       base.unshift({
         value: slotForm.profile,
-        label: existing ? `${existing.name} (${existing.role})` : slotForm.profile,
+        label: existing
+          ? `${existing.name} (${existing.role})${ungrantedSuffix}`
+          : `${slotForm.profile}${ungrantedSuffix}`,
       });
     }
     return base;
   })();
+
+  const drawerProfileUngranted = Boolean(
+    privateAgentGrants !== null &&
+      slotForm?.profile &&
+      !privateAgentGrants.has(slotForm.profile),
+  );
+  const accessWarn =
+    privateAgentGrants !== null &&
+    (eligibleActiveProfiles.length === 0 || ungrantedProfileSet.size > 0);
 
   return (
     <section className="project-summary-card max-w-2xl prw-card" aria-label={t("Review & Delivery")}>
@@ -458,6 +490,30 @@ export function ProjectReviewWorkflow({
         <p className="text-label text-ink-400 m-0">
           {t("Only Workspace Owners can change this project's review workflow.")}
         </p>
+      )}
+      {privateAgentGrants !== null && (
+        <div
+          className={`prw-access-notice${accessWarn ? " is-warn" : ""}`}
+          role={accessWarn ? "status" : "note"}
+        >
+          <div className="prw-access-copy">
+            <strong className={`text-label ${accessWarn ? "text-warn" : "text-ink-200"}`}>
+              {eligibleActiveProfiles.length === 0
+                ? t("No agent profiles have access to this private project yet.")
+                : `${t("Only granted agent profiles can review this private project")} (${eligibleActiveProfiles.length}/${activeProfiles.length}).`}
+            </strong>
+            <span className="text-micro text-ink-400">
+              {eligibleActiveProfiles.length === 0
+                ? t("Grant at least one active reviewer profile in Team & Access before configuring or running review passes.")
+                : t("Passes using ungranted workspace profiles cannot be saved until granted in Team & Access.")}
+            </span>
+          </div>
+          {canManage && onOpenTeamAccess && (
+            <button type="button" className="btn btn-sm" onClick={onOpenTeamAccess}>
+              {t("Manage agent access")}
+            </button>
+          )}
+        </div>
       )}
 
       <div className="settings-rows" role="group" aria-label={t("Completion action")}>
@@ -517,7 +573,12 @@ export function ProjectReviewWorkflow({
             </div>
             {canManage && (
               <div className="prw-row-actions">
-                <button type="button" className="btn btn-sm btn-primary" onClick={handleSeedPreset}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={privateAgentGrants !== null && eligibleActiveProfiles.length === 0}
+                  onClick={handleSeedPreset}
+                >
                   {t("Seed preset defaults")}
                 </button>
                 <button
@@ -558,10 +619,22 @@ export function ProjectReviewWorkflow({
                   const isDupProfile =
                     duplicateProfileSet.has(slot.profile) &&
                     (draft.action === "enqueue_pr" || stageIndex === 0);
+                  const isUngranted = ungrantedProfileSet.has(slot.profile);
+                  const rowInvalid = isDupProfile || isUngranted;
                   return (
                     <div
                       key={`${stageIndex}-${slot.key}-${slotIndex}`}
-                      className={`settings-row prw-slot-row${isDupProfile ? " is-invalid" : ""}`}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${canManage ? t("Edit review pass") : t("Review pass details")}: ${slot.key}`}
+                      className={`settings-row prw-slot-row is-interactive${rowInvalid ? " is-invalid" : ""}`}
+                      onClick={() => openEditSlotDrawer(stageIndex, slotIndex)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openEditSlotDrawer(stageIndex, slotIndex);
+                        }
+                      }}
                     >
                       <div className="settings-row-text prw-slot-main">
                         <div className="prw-slot-title">
@@ -577,16 +650,12 @@ export function ProjectReviewWorkflow({
                           {isDupProfile && (
                             <span className="prw-warn-pill">{t("Duplicate Stage 1 profile")}</span>
                           )}
+                          {isUngranted && (
+                            <span className="prw-warn-pill">{t("No project access")}</span>
+                          )}
                         </div>
                         <small className="prw-slot-brief">{slot.brief}</small>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost"
-                        onClick={() => openEditSlotDrawer(stageIndex, slotIndex)}
-                      >
-                        {canManage ? t("Edit") : t("View")}
-                      </button>
                     </div>
                   );
                 })}
@@ -742,9 +811,13 @@ export function ProjectReviewWorkflow({
             <Select
               aria-label={t("Agent profile")}
               value={slotForm.profile}
-              disabled={!canManage || activeProfiles.length === 0}
+              disabled={!canManage || drawerProfileOptions.length === 0}
               placeholder={
-                activeProfiles.length === 0 ? t("No active profiles") : t("Choose agent profile")
+                privateAgentGrants !== null && eligibleActiveProfiles.length === 0
+                  ? t("No granted agent profiles")
+                  : activeProfiles.length === 0
+                    ? t("No active profiles")
+                    : t("Choose agent profile")
               }
               options={drawerProfileOptions}
               onChange={(val) =>
@@ -758,6 +831,34 @@ export function ProjectReviewWorkflow({
                   : t("Stage 1 passes must each use a distinct agent profile.")}
               </small>
             )}
+            {drawerProfileUngranted && (
+              <small className="sfield-error text-fail">
+                {t("This profile does not have access to this private project. Grant it in Team & Access or choose a granted profile.")}
+              </small>
+            )}
+            {!drawerProfileUngranted && privateAgentGrants !== null && eligibleActiveProfiles.length === 0 && (
+              <small className="sfield-error text-fail">
+                {t("No active workspace agent profiles are granted access to this private project yet.")}
+              </small>
+            )}
+            {canManage &&
+              onOpenTeamAccess &&
+              (drawerProfileUngranted ||
+                (privateAgentGrants !== null && eligibleActiveProfiles.length === 0)) && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setDrawerTarget(null);
+                      setSlotForm(null);
+                      onOpenTeamAccess();
+                    }}
+                  >
+                    {t("Manage agent access")}
+                  </button>
+                </div>
+              )}
           </div>
 
           {currentAction === "enqueue_pr" && (

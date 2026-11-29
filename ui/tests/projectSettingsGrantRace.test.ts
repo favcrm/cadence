@@ -83,33 +83,37 @@ async function main() {
   const toasts: string[] = [];
   await act(async () => root.render(React.createElement(LocaleProvider, null,
     React.createElement(ProjectSettings, { project: "sample", block: null, hosted: true, onToast: (text: string) => toasts.push(text) }))));
-  const button = (text: string) => Array.from(host.querySelectorAll("button")).find((item) => item.textContent?.trim() === text) as HTMLButtonElement | undefined;
-  const selector = () => host.querySelector<HTMLButtonElement>('[aria-label="Grant a workspace member"]');
+  const button = (text: string) =>
+    Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.trim() === text) as
+      | HTMLButtonElement
+      | undefined;
+  const addMemberTrigger = () => button("+ Add member");
   await act(async () => button("Team & Access")?.click());
-  await settle(() => assert(selector() && button("Save policy"), "private settings and roster render"));
+  await settle(() => assert(addMemberTrigger() && !addMemberTrigger()!.disabled, "private settings and roster render"));
 
-  async function choose(name: string) {
-    await act(async () => selector()!.click());
-    const option = Array.from(document.querySelectorAll('[role="option"]')).find((item) => item.textContent?.includes(name)) as HTMLElement | undefined;
-    assert(option, `${name} appears in the member roster`);
+  async function chooseInModal(name: string) {
+    await act(async () => addMemberTrigger()!.click());
+    const option = Array.from(document.querySelectorAll('[role="option"]')).find((item) =>
+      item.textContent?.includes(name),
+    ) as HTMLElement | undefined;
+    assert(option, `${name} appears in the member picker modal`);
     await act(async () => option.click());
   }
-  await choose("Alex");
-  await act(async () => button("Add")!.click());
+  await chooseInModal("Alex");
+  await act(async () => button("Add member")!.click());
   await settle(() => assert(host.textContent?.includes("usr_a"), "the first selected member is added"));
-  await choose("Blair");
+  await chooseInModal("Blair");
   holdRoster = true;
-  await act(async () => button("Add")!.click());
+  await act(async () => button("Add member")!.click());
   await settle(() => assert(rosterRequested, "the second membership check is pending"));
   assert(button("Save policy")?.disabled, "a pending add cannot be skipped by saving");
-  assert(selector()?.disabled, "selection cannot change during membership verification");
+  assert(button("Cancel")?.disabled, "modal cancel cannot close while membership verification is pending");
   await act(async () => rosterDeferred.resolve(json(roster)));
   await settle(() => assert(host.textContent?.includes("usr_b"), "the verified second member is added"));
   assert(!button("Save policy")?.disabled, "the resolved draft can be saved");
   await act(async () => button("Save policy")!.click());
   await settle(() => assert(sent, "the policy save is pending"));
-  assert(selector()?.disabled, "a pending save cannot accept another selected grant");
-  assert(Array.from(host.querySelectorAll("button")).filter((item) => item.textContent?.trim() === "Remove").every((item) => item.disabled), "a pending save cannot remove a grant");
+  assert(addMemberTrigger()?.disabled, "a pending save cannot open another member grant");
   assert(JSON.stringify(sent!.grants) === JSON.stringify(["usr_a", "usr_b"]), "the saved policy contains both verified members");
   assert(sent!.if_rev === "1", "the saved policy pins the revision that was read");
   policy.grants = [...sent!.grants];

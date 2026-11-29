@@ -224,6 +224,26 @@ async function main() {
   let lastSavedPayload: { expected_revision: number | null; review_workflow: ProjectReviewWorkflow | null } | null =
     null;
 
+  let policyRes: Record<string, unknown> = {
+    state: "ok",
+    project: "alpha",
+    visibility: "workspace-visible",
+    grants: [],
+    members: [],
+    revision: 1,
+    provenance: "hosted-owner-attested",
+    updated_by: "usr_ws",
+    updated_at: "2026-11-28T00:00:00Z",
+    private_available: true,
+    my_role: workflowRes.my_role,
+    capabilities: {
+      can_manage: workflowRes.can_manage,
+      can_write: true,
+      can_edit_details: workflowRes.can_manage,
+      can_archive: workflowRes.can_manage,
+    },
+  };
+
   const json = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), {
       status,
@@ -241,16 +261,7 @@ async function main() {
     }
     if (url.pathname === "/api/projects/alpha/policy" && method === "GET") {
       return json({
-        state: "ok",
-        project: "alpha",
-        visibility: "workspace-visible",
-        grants: [],
-        members: [],
-        revision: 1,
-        provenance: "hosted-owner-attested",
-        updated_by: "usr_ws",
-        updated_at: "2026-11-28T00:00:00Z",
-        private_available: true,
+        ...policyRes,
         my_role: workflowRes.my_role,
         capabilities: {
           can_manage: workflowRes.can_manage,
@@ -325,12 +336,14 @@ async function main() {
     assert(buttonByText("Save workflow"), "contextual Save workflow button appeared");
   });
 
-  // Open drawer for first slot & edit brief.
-  const editBtns = Array.from(host.querySelectorAll("button")).filter(
-    (b) => b.textContent?.trim() === "Edit",
+  // Open drawer by clicking the first clean pass row (no inline Edit button).
+  const slotRows = Array.from(host.querySelectorAll(".prw-slot-row")) as HTMLElement[];
+  assert(slotRows.length === 2, "expected two clickable slot rows");
+  assert(
+    Array.from(host.querySelectorAll(".prw-slot-row button")).length === 0,
+    "review pass rows must not render inline Edit buttons",
   );
-  assert(editBtns.length === 2, "expected Edit buttons for both slots");
-  await act(async () => editBtns[0]!.click());
+  await act(async () => slotRows[0]!.click());
   await settle(() => {
     assert(document.querySelector("textarea"), "SettingsDrawer opened with review brief textarea");
   });
@@ -412,7 +425,109 @@ async function main() {
       "expected read-only owner notice",
     );
     assert(buttonByText("Save workflow") === undefined, "non-owner cannot save workflow");
-    assert(buttonByText("View") !== undefined, "non-owner sees View drawer action");
+    assert(
+      host.querySelector('.prw-slot-row[aria-label^="Review pass details:"]') !== null,
+      "non-owner can click pass row to inspect details",
+    );
+  });
+
+  // 4b. Private project guides owner when a reviewer lacks agent_grants and scopes preset seeding.
+  const GRANT_BRAND = "ap_0195a8f2-4c1b-7d2a-9e10-3b2c1a4d5e6f";
+  const GRANT_FACT = "ap_0195b104-8d2e-7a11-8c33-9f4e2a1b0c55";
+  workflowRes = {
+    ...workflowRes,
+    my_role: "workspace_owner",
+    can_manage: true,
+    profiles: [
+      { id: GRANT_BRAND, name: "Nora", role: "brand", status: "active" },
+      { id: GRANT_FACT, name: "Leo", role: "editor", status: "active" },
+    ],
+    review_workflow: {
+      action: "accept_artifact",
+      stages: [
+        {
+          slots: [
+            { key: "brand-voice", profile: GRANT_BRAND, brief: "Check brand." },
+            { key: "fact-check", profile: GRANT_FACT, brief: "Check facts." },
+          ],
+        },
+      ],
+    },
+  };
+  policyRes = {
+    state: "ok",
+    project: "alpha",
+    visibility: "private",
+    grants: [],
+    members: [],
+    agent_grants: [GRANT_BRAND],
+    revision: 2,
+    provenance: "hosted-owner-attested",
+    updated_by: "usr_ws",
+    updated_at: "2026-11-28T00:00:00Z",
+    private_available: true,
+    my_role: "workspace_owner",
+    capabilities: { can_manage: true, can_write: true, can_edit_details: true, can_archive: true },
+  };
+  await act(async () => root.render(React.createElement("div")));
+  resources.projectPolicy("alpha").write(() => policyRes);
+  resources.projectReviewWorkflow("alpha").write(() => workflowRes);
+  await act(async () => {
+    root.render(
+      React.createElement(
+        LocaleProvider,
+        null,
+        React.createElement(ProjectSettings, {
+          project: "alpha",
+          projectInfo: projectMeta,
+          block: null,
+          sessionBlock: null,
+          hosted: true,
+          tab: "review",
+          onToast: () => {},
+        }),
+      ),
+    );
+  });
+  await settle(() => {
+    assert(
+      host.textContent?.includes("Only granted agent profiles can review this private project (1/2).") &&
+        host.textContent?.includes("No project access") &&
+        buttonByText("Manage agent access") !== undefined,
+      `expected private project agent_grants guidance, got: ${host.textContent}`,
+    );
+    assert(
+      host.querySelectorAll(".prw-slot-row.is-invalid").length === 1,
+      "ungranted pass row flagged invalid",
+    );
+  });
+
+  // Reset to default and verify Seed preset defaults only seeds granted profile (ap_brand).
+  await act(async () => buttonByText("Reset to default")!.click());
+  await act(async () => buttonByText("Seed preset defaults")!.click());
+  await settle(() => {
+    assert(
+      host.querySelectorAll(".prw-slot-row").length === 1 &&
+        host.textContent?.includes("Nora") &&
+        !host.textContent?.includes("Leo"),
+      "Seed preset defaults skips ungranted agent profiles",
+    );
+  });
+
+  // Zero granted agents disables Seed preset defaults and prompts Team & Access.
+  policyRes = {
+    ...policyRes,
+    agent_grants: [],
+    revision: 3,
+  };
+  resources.projectPolicy("alpha").write(() => policyRes);
+  await act(async () => buttonByText("Reset to default")!.click());
+  await settle(() => {
+    assert(
+      host.textContent?.includes("No agent profiles have access to this private project yet.") &&
+        buttonByText("Seed preset defaults")?.disabled === true,
+      "zero agent grants disables preset seeding with clear guidance",
+    );
   });
 
   // 5. 404/501 omits error alert gracefully.

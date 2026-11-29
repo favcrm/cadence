@@ -124,12 +124,22 @@ async function main() {
     issues: 1,
   };
 
+  const AGENT_STD = "ap_0195a8f2-4c1b-7d2a-9e10-3b2c1a4d5e6f";
+  const AGENT_SPEC = "ap_0195b104-8d2e-7a11-8c33-9f4e2a1b0c55";
+  const AGENT_ARCHIVED = "ap_01940011-2233-7444-8555-6677889900aa";
+
+  const agentProfiles = [
+    { id: AGENT_STD, alias: "Standards Reviewer", role: "reviewer", team_role: "reviewer", model: "inherit", runtimes: [] },
+    { id: AGENT_SPEC, alias: "Spec Auditor", role: "reviewer", team_role: "reviewer", model: "inherit", runtimes: [] },
+  ];
+
   type PolicyPayload = {
     state: "ok";
     project: string;
     visibility: "workspace-visible" | "private";
     grants: string[];
     members: Array<{ userId: string; role: "owner" | "member" | "viewer" }>;
+    agent_grants?: string[];
     revision: number;
     provenance: string;
     updated_by: string;
@@ -150,6 +160,7 @@ async function main() {
     visibility: "workspace-visible",
     grants: [],
     members: [{ userId: "usr_powner", role: "owner" }],
+    agent_grants: [],
     revision: 1,
     provenance: "hosted-owner-attested",
     updated_by: "usr_ws",
@@ -163,6 +174,8 @@ async function main() {
       can_archive: true,
     },
   };
+  let projectArchived = false;
+  let rawPolicyOverride: unknown = null;
 
   let lastPut: Record<string, unknown> | null = null;
   const json = (value: unknown, status = 200) =>
@@ -183,14 +196,26 @@ async function main() {
     if (url.pathname === "/api/team/members" && method === "GET") {
       return json({ members: rosterMembers });
     }
+    if (url.pathname === "/api/agents" && method === "GET") {
+      return json({
+        agents: [],
+        by_issue: {},
+        daemon: { reachable: true },
+        profiles: agentProfiles,
+        refresh_error: false,
+        snapshot_age_secs: 0,
+        stale: false,
+      });
+    }
     if (url.pathname === "/api/projects/alpha/policy" && method === "GET") {
-      return json(policy);
+      return json(rawPolicyOverride ?? policy);
     }
     if (url.pathname === "/api/projects/alpha/policy" && method === "PUT") {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         visibility: "workspace-visible" | "private";
         grants: string[];
         members?: Array<{ userId: string; role: "owner" | "member" | "viewer" }>;
+        agent_grants?: string[];
       };
       lastPut = body;
       policy = {
@@ -198,6 +223,7 @@ async function main() {
         visibility: body.visibility,
         grants: [...body.grants],
         members: body.members ? body.members.map((m) => ({ ...m })) : policy.members,
+        agent_grants: body.agent_grants ? [...body.agent_grants] : policy.agent_grants,
         revision: policy.revision + 1,
       };
       return json(policy);
@@ -206,10 +232,10 @@ async function main() {
       return json({
         archive_capability: "cad2255.project-archive.v1",
         project: "alpha",
-        archived: false,
+        archived: projectArchived,
         revision: 0,
-        archived_at: null,
-        archived_by: null,
+        archived_at: projectArchived ? "2026-11-28T01:00:00Z" : null,
+        archived_by: projectArchived ? "usr_ws" : null,
         changed_at: null,
         changed_by: null,
         blockers: [],
@@ -243,7 +269,7 @@ async function main() {
   });
 
   const buttonByText = (text: string) =>
-    Array.from(host.querySelectorAll("button")).find((btn) =>
+    Array.from(document.querySelectorAll("button")).find((btn) =>
       btn.textContent?.includes(text),
     ) as HTMLButtonElement | undefined;
 
@@ -267,27 +293,63 @@ async function main() {
     privateBtn.click();
   });
 
-  // Add Carol Wu as Viewer.
-  const memberSelect = host.querySelector<HTMLButtonElement>('[aria-label="Grant a workspace member"]');
-  const roleSelect = host.querySelector<HTMLButtonElement>('[aria-label="Project role"]');
-  assert(memberSelect && roleSelect, "expected member picker and role selector");
-  await act(async () => memberSelect.click());
+  // Rows remain clean without inline Edit buttons.
+  assert(
+    Array.from(host.querySelectorAll(".ps-entity-row button")).length === 0,
+    "clean rows must not render inline Edit buttons",
+  );
+
+  // Add Carol Wu as Viewer via Add project member modal.
+  await settle(() => {
+    assert(!buttonByText("Add member")?.disabled, "Add member button ready once roster loads");
+  });
+  await act(async () => buttonByText("Add member")!.click());
+  await settle(() => {
+    assert(document.querySelector('[role="dialog"]'), "Add project member modal opened");
+  });
   const carolOption = Array.from(document.querySelectorAll('[role="option"]')).find((el) =>
     el.textContent?.includes("Carol Wu"),
   ) as HTMLElement | undefined;
-  assert(carolOption, "Carol Wu appears in picker");
+  assert(carolOption, "Carol Wu appears in modal member list");
   await act(async () => carolOption.click());
-
-  await act(async () => roleSelect.click());
-  const viewerOption = Array.from(document.querySelectorAll('[role="option"]')).find(
-    (el) => el.textContent?.trim() === "Viewer",
+  const viewerRadio = Array.from(document.querySelectorAll('[role="radio"]')).find((el) =>
+    el.textContent?.includes("Viewer"),
   ) as HTMLElement | undefined;
-  assert(viewerOption, "Viewer role option exists");
-  await act(async () => viewerOption.click());
-
-  await act(async () => buttonByText("Add")!.click());
+  assert(viewerRadio, "Viewer role card exists in modal");
+  await act(async () => viewerRadio.click());
+  const confirmMemberBtn = Array.from(document.querySelectorAll('[role="dialog"] button')).find(
+    (b) => b.textContent?.trim() === "Add member",
+  ) as HTMLButtonElement | undefined;
+  assert(confirmMemberBtn && !confirmMemberBtn.disabled, "modal Add member button enabled");
+  await act(async () => confirmMemberBtn.click());
   await settle(() => {
     assert(host.textContent?.includes("Carol Wu"), "Carol Wu added to team roster");
+    assert(!document.querySelector('[role="dialog"]'), "Add member modal closed");
+  });
+
+  // Grant both active agent profiles via Grant agent access modal.
+  await settle(() => {
+    assert(!buttonByText("Add agent")?.disabled, "Add agent button ready once agent roster loads");
+  });
+  await act(async () => buttonByText("Add agent")!.click());
+  await settle(() => {
+    assert(document.querySelector('[role="dialog"]'), "Grant agent access modal opened");
+  });
+  for (const agentName of ["Standards Reviewer", "Spec Auditor"]) {
+    const opt = Array.from(document.querySelectorAll('[role="option"]')).find((el) =>
+      el.textContent?.includes(agentName),
+    ) as HTMLElement | undefined;
+    assert(opt, `${agentName} appears in Grant agent access modal`);
+    await act(async () => opt.click());
+  }
+  const grantAgentsBtn = buttonByText("Grant 2 agents");
+  assert(grantAgentsBtn && !grantAgentsBtn.disabled, "Grant 2 agents CTA updates with selection count");
+  await act(async () => grantAgentsBtn.click());
+  await settle(() => {
+    assert(
+      host.textContent?.includes("Standards Reviewer") && host.textContent?.includes("Spec Auditor"),
+      "granted agents appear in Agent access list",
+    );
   });
 
   const saveBtn = buttonByText("Save policy");
@@ -304,7 +366,48 @@ async function main() {
         ]),
       `unexpected saved members: ${JSON.stringify(lastPut.members)}`,
     );
+    assert(
+      JSON.stringify(lastPut.agent_grants) === JSON.stringify([AGENT_STD, AGENT_SPEC]),
+      `unexpected saved agent_grants: ${JSON.stringify(lastPut.agent_grants)}`,
+    );
     assert(toasts.includes("Project access saved."), "expected save toast");
+  });
+
+  // 1b. Inactive/archived agent warning + removal via Agent access details modal.
+  policy = {
+    ...policy,
+    agent_grants: [AGENT_STD, AGENT_ARCHIVED],
+    revision: policy.revision + 1,
+  };
+  resources.projectPolicy("alpha").write(() => policy);
+  await settle(() => {
+    assert(
+      host.textContent?.includes(AGENT_ARCHIVED) &&
+        host.textContent?.includes("not an active profile"),
+      "archived agent grant flagged with inactive badge",
+    );
+  });
+  const archivedRow = Array.from(host.querySelectorAll(".ps-entity-row")).find((el) =>
+    el.textContent?.includes(AGENT_ARCHIVED),
+  ) as HTMLElement | undefined;
+  assert(archivedRow, "archived agent row rendered");
+  await act(async () => archivedRow.click());
+  await settle(() => {
+    assert(
+      document.querySelector('[role="dialog"]')?.textContent?.includes("archived or inactive"),
+      "Agent access details modal warns about inactive profile",
+    );
+  });
+  await act(async () => buttonByText("Remove access")!.click());
+  await settle(() => {
+    assert(!host.textContent?.includes(AGENT_ARCHIVED), "archived agent removed from draft");
+  });
+  await act(async () => buttonByText("Save policy")!.click());
+  await settle(() => {
+    assert(
+      JSON.stringify(lastPut?.agent_grants) === JSON.stringify([AGENT_STD]),
+      "saving removes archived agent from agent_grants",
+    );
   });
 
   // 2. Non-workspace-owner Project Owner (`block="Only the operator..."`, `sessionBlock=null`)
@@ -351,10 +454,21 @@ async function main() {
       "last Project Owner safeguard notice shown",
     );
   });
-  const aliceRoleTrigger = host.querySelector<HTMLButtonElement>(
-    '[aria-label="Project role · Alice Chen"]',
-  );
-  assert(aliceRoleTrigger?.disabled === true, "last Project Owner role selector must be disabled");
+  const aliceRow = Array.from(host.querySelectorAll(".ps-entity-row")).find((el) =>
+    el.textContent?.includes("Alice Chen"),
+  ) as HTMLElement | undefined;
+  assert(aliceRow, "Alice Chen row exists");
+  await act(async () => aliceRow.click());
+  await settle(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    assert(dialog, "Edit member access modal opened");
+    const memberRadio = Array.from(dialog.querySelectorAll('[role="radio"]')).find((el) =>
+      el.textContent?.includes("Member"),
+    ) as HTMLButtonElement | undefined;
+    assert(memberRadio?.disabled === true, "last Project Owner cannot demote self in modal");
+    assert(buttonByText("Remove from project")?.disabled === true, "last Project Owner cannot remove self");
+  });
+  await act(async () => buttonByText("Cancel")?.click());
 
   // 3. Viewer (`my_role="viewer"`) sees read-only Viewer notice and no edit controls.
   policy = {
@@ -395,6 +509,7 @@ async function main() {
       "Viewer read-only message must appear",
     );
     assert(buttonByText("Save policy") === undefined, "Viewer cannot save policy");
+    assert(buttonByText("Add member") === undefined && buttonByText("Add agent") === undefined, "Viewer sees no add triggers");
   });
   await act(async () => buttonByText("General")?.click());
   await settle(() => {
@@ -444,11 +559,79 @@ async function main() {
     );
   });
 
-  // 5. zh-TW locale renders translated Project Team & Access UI cleanly.
+  // 5. Archived project locks Team & Access + Agent access controls.
+  projectArchived = true;
+  policy = {
+    ...policy,
+    my_role: "workspace_owner",
+    capabilities: { can_manage: true, can_write: true, can_edit_details: true, can_archive: true },
+  };
+  await act(async () => root.render(React.createElement("div")));
+  resources.projectPolicy("alpha").write(() => policy);
+  await act(async () => {
+    root.render(
+      React.createElement(
+        LocaleProvider,
+        null,
+        React.createElement(ProjectSettings, {
+          project: "alpha",
+          projectInfo: projectMeta,
+          block: null,
+          sessionBlock: null,
+          archived: true,
+          hosted: true,
+          onToast: () => {},
+        }),
+      ),
+    );
+  });
+  await act(async () => buttonByText("Team & Access")?.click());
+  await settle(() => {
+    assert(
+      host.textContent?.includes("This project is archived. Restore it before changing its access policy."),
+      "archived policy lock message shown",
+    );
+    assert(buttonByText("Add agent") === undefined && buttonByText("Save policy") === undefined, "archived project hides edit actions");
+  });
+  projectArchived = false;
+
+  // 6. Malformed agent_grants from server fails closed without displaying grants.
+  rawPolicyOverride = { ...policy, agent_grants: ["ap_not-a-uuid"] };
+  await act(async () => root.render(React.createElement("div")));
+  resources.projectPolicy("alpha").write(() => rawPolicyOverride);
+  await act(async () => {
+    root.render(
+      React.createElement(
+        LocaleProvider,
+        null,
+        React.createElement(ProjectSettings, {
+          project: "alpha",
+          projectInfo: projectMeta,
+          block: null,
+          sessionBlock: null,
+          hosted: true,
+          onToast: () => {},
+        }),
+      ),
+    );
+  });
+  await act(async () => buttonByText("Team & Access")?.click());
+  await settle(() => {
+    const alert = host.querySelector('[role="alert"]');
+    assert(
+      alert?.textContent?.includes("the policy agent_grants are malformed"),
+      `malformed agent_grants must fail closed, got: ${alert?.textContent}`,
+    );
+    assert(!host.textContent?.includes("Standards Reviewer"), "unreadable policy hides grants");
+  });
+  rawPolicyOverride = null;
+
+  // 7. zh-TW locale renders translated Project Team & Access UI cleanly.
   localStorage.setItem("cadence-locale", "zh-TW");
   await act(async () => {
     root.render(React.createElement("div"));
   });
+  resources.projectPolicy("alpha").write(() => policy);
   await act(async () => {
     root.render(
       React.createElement(
@@ -469,8 +652,9 @@ async function main() {
   await settle(() => {
     assert(
       host.textContent?.includes("專案團隊與存取權限") &&
-        host.textContent?.includes("工作區擁有者對所有專案一律保有完整存取權。"),
-      `expected zh-TW translations in Project Team UI, got: ${host.textContent}`,
+        host.textContent?.includes("工作區擁有者對所有專案一律保有完整存取權。") &&
+        host.textContent?.includes("代理存取權限"),
+      `expected zh-TW translations in Project Team & Agent access UI, got: ${host.textContent}`,
     );
   });
 
