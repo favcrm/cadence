@@ -5319,14 +5319,14 @@ button.turnsource:hover {
   max-width: var(--board-project-width);
   margin: 0;
 }
-.ps-settings-layout {
+.settings-layout.ps-settings-layout {
   grid-template-columns: 204px minmax(0, 1fr);
   gap: 1.25rem;
   align-items: start;
   min-height: auto;
   padding: 0;
 }
-.ps-settings-layout > .settings-subnav {
+.settings-layout.ps-settings-layout > .settings-subnav {
   position: sticky;
   top: 4.5rem;
   padding: 8px;
@@ -5335,11 +5335,11 @@ button.turnsource:hover {
   background: var(--color-ink-875);
 }
 @media (max-width: 960px) {
-  .ps-settings-layout {
+  .settings-layout.ps-settings-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
   }
-  .ps-settings-layout > .settings-subnav {
+  .settings-layout.ps-settings-layout > .settings-subnav {
     position: static;
     padding: 6px;
     border-bottom: 0;
