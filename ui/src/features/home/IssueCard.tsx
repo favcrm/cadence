@@ -2,26 +2,23 @@ import { useTranslate } from "../../lib/locale";
 import { resources } from "../../lib/resources";
 import { useQuery } from "../../lib/useResource";
 import { TurnCard, type CardDensity, type CardStatus } from "../../ui/TurnCard";
-import { issueViewId, isIssueBlocked } from "../canvas/boardView";
+import {
+  cardAccessState,
+  issueViewId,
+  isIssueBlocked,
+  resolveIssueAccess,
+  type CardAccessPlace,
+  type CardAccessState,
+} from "../canvas/boardView";
 import { openIssueView, openProjectView, useCanvas } from "../canvas/canvasStore";
 import { PRIORITY_CHIP, STATUS_CHIP } from "../issues/chips";
 import { prRef } from "../issues/model";
-import { classifyProjectError } from "./ProjectCard";
 import { parseIssueRef, plainText, type IssueCardModel } from "./chatCards";
 import type { ThreadEntry } from "./thread";
 
-export type IssuePlace = "showing" | "closed";
-export type IssueCardState = IssuePlace | "checking" | "denied" | "missing";
-
-export function issueCardState(
-  access: "checking" | "ok" | "denied" | "missing",
-  place: IssuePlace,
-): IssueCardState {
-  if (access === "denied") return "denied";
-  if (access === "missing") return "missing";
-  if (access === "checking") return "checking";
-  return place;
-}
+export type IssuePlace = CardAccessPlace;
+export type IssueCardState = CardAccessState;
+export const issueCardState = cardAccessState;
 
 /**
  * CAD-2913: Host `issue_ref` card in chat. Reference-only & navigation-only:
@@ -58,18 +55,7 @@ function IssueCardLoaded({
 
   const issueState = useQuery(resources.issue(model.issue));
 
-  const detail = issueState.data?.id === model.issue ? issueState.data : null;
-  const errKind = classifyProjectError(issueState.error, issueState.discarded);
-  const access: "checking" | "ok" | "denied" | "missing" =
-    errKind === "denied"
-      ? "denied"
-      : errKind === "missing"
-        ? "missing"
-        : detail !== null
-          ? "ok"
-          : issueState.status === "failed"
-            ? "missing"
-            : "checking";
+  const { detail, access } = resolveIssueAccess(model.issue, issueState);
 
   const tabId = issueViewId(model.issue);
   const place: IssuePlace = canvas.open && canvas.active === tabId ? "showing" : "closed";

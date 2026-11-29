@@ -3,38 +3,24 @@ import { useTranslate } from "../../lib/locale";
 import { resources } from "../../lib/resources";
 import { useQuery } from "../../lib/useResource";
 import { TurnCard, type CardDensity, type CardStatus } from "../../ui/TurnCard";
-import { filterProjectIssues, projectStats, projectViewId } from "../canvas/boardView";
+import {
+  cardAccessState,
+  classifyProjectError,
+  filterProjectIssues,
+  projectStats,
+  projectViewId,
+  resolveProjectAccess,
+  type CardAccessPlace,
+  type CardAccessState,
+} from "../canvas/boardView";
 import { openProjectView, useCanvas } from "../canvas/canvasStore";
 import { parseProjectRef, plainText, type ProjectCardModel } from "./chatCards";
 import type { ThreadEntry } from "./thread";
 
-export type ProjectPlace = "showing" | "closed";
-export type ProjectCardState = ProjectPlace | "checking" | "denied" | "missing";
-
-const DENIED_ERR = /\b(401|403)\b|unauthori[sz]ed|forbidden|no access|access denied/i;
-const MISSING_ERR = /\b404\b|not found|does not exist/i;
-
-export function classifyProjectError(
-  error: string | null | undefined,
-  discarded?: boolean,
-): "denied" | "missing" | null {
-  if (error) {
-    if (DENIED_ERR.test(error)) return "denied";
-    if (MISSING_ERR.test(error)) return "missing";
-  }
-  if (discarded) return "denied";
-  return null;
-}
-
-export function projectCardState(
-  access: "checking" | "ok" | "denied" | "missing",
-  place: ProjectPlace,
-): ProjectCardState {
-  if (access === "denied") return "denied";
-  if (access === "missing") return "missing";
-  if (access === "checking") return "checking";
-  return place;
-}
+export type ProjectPlace = CardAccessPlace;
+export type ProjectCardState = CardAccessState;
+export { classifyProjectError };
+export const projectCardState = cardAccessState;
 
 /**
  * CAD-2913: Host `project_ref` card in chat. Reference-only & navigation-only:
@@ -82,27 +68,11 @@ function ProjectCardLoaded({
     [issuesState.data, model.project],
   );
 
-  const projectRow = projectsState.data?.find((p) => p.key === model.project) ?? null;
-  const projectsLoaded =
-    projectsState.status === "ok" ||
-    projectsState.status === "empty" ||
-    projectsState.status === "stale";
-  const policyErr =
-    classifyProjectError(projectsState.error, projectsState.discarded) ??
-    classifyProjectError(milestonesState.error, milestonesState.discarded);
-
-  const access: "checking" | "ok" | "denied" | "missing" =
-    policyErr === "denied"
-      ? "denied"
-      : projectRow !== null
-        ? "ok"
-        : policyErr === "missing"
-          ? "missing"
-          : projectsLoaded
-            ? "missing"
-            : projectsState.status === "failed"
-              ? "missing"
-              : "checking";
+  const { projectRow, access } = resolveProjectAccess(
+    model.project,
+    projectsState,
+    milestonesState,
+  );
 
   const tabId = projectViewId(model.project);
   const place: ProjectPlace = canvas.open && canvas.active === tabId ? "showing" : "closed";

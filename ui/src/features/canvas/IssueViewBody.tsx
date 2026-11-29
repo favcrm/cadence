@@ -10,14 +10,13 @@ import Md from "../../ui/Md";
 import { composerDraftState, requestComposerFocus, setComposerDraft, setComposerRefs } from "../app-shell/chat/composerStore";
 import { ARTIFACT_REF_ID, type IssueRefTab } from "../home/chatCards";
 import { appendComposerDraft } from "../home/composerFill";
-import { classifyProjectError } from "../home/ProjectCard";
 import { PRIORITY_CHIP, STATUS_CHIP } from "../issues/chips";
 import { Evidence } from "../issues/Evidence";
 import { acceptanceItems, issuePath, prRef, timelineRows } from "../issues/model";
 import { KIND_LABEL } from "./ArtifactCard";
 import ArtifactView, { useArtifactBytes } from "./ArtifactView";
 import { makeAskRef } from "./askRefs";
-import { isIssueBlocked, type IssueViewRef, type TraySnap } from "./boardView";
+import { isIssueBlocked, resolveIssueAccess, type IssueViewRef, type TraySnap } from "./boardView";
 import {
   openProjectView,
   setIssueTrayArtifact,
@@ -30,7 +29,6 @@ const IMG_EXT = /\.(png|jpe?g|gif|webp)$/i;
 const ISSUE_TABS: readonly IssueRefTab[] = ["overview", "evidence", "approvals", "activity"];
 
 export interface EmbeddedProjectContext {
-  projectKey: string;
   projectTitle: string;
   onBack: () => void;
   onSelectIssue?: (issueId: string) => void;
@@ -163,7 +161,7 @@ export default function IssueViewBody({
 }) {
   const { t, formatRelativeTime } = useLocale();
   const issueState = useQuery(resources.issue(view.issue));
-  const detail = issueState.data?.id === view.issue ? issueState.data : null;
+  const { detail, restricted } = resolveIssueAccess(view.issue, issueState);
 
   // Embedded mode keeps tab/tray state local so it does not mutate standalone issue tabs.
   const [localTab, setLocalTab] = useState<IssueRefTab>(view.tab);
@@ -200,14 +198,6 @@ export default function IssueViewBody({
       swapIssueTray(tabId);
     }
   };
-
-  const errKind = classifyProjectError(issueState.error, issueState.discarded);
-  const restricted =
-    errKind === "denied"
-      ? "denied"
-      : errKind === "missing" || (!detail && issueState.status === "failed")
-        ? "missing"
-        : null;
 
   const title = detail?.title?.trim() || view.title;
   const projectKey = detail?.project || view.project;

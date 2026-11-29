@@ -2,7 +2,8 @@
  * CAD-2913: Canvas tab view models and pure queue/stat helpers for `project`
  * and `issue` drawers. No React so the unit tests load it directly.
  */
-import type { IssueCard } from "../../lib/types";
+import type { ResourceState } from "../../lib/cache";
+import type { IssueCard, IssueDetail, MilestoneRow, Project } from "../../lib/types";
 import {
   ARTIFACT_REF_ID,
   ISSUE_REF_ID,
@@ -180,4 +181,80 @@ export function projectStats(issues: readonly IssueCard[], project: string): Pro
   const health: ProjectHealthSummary =
     blocked > 0 ? "blocked" : total > 0 && review > 0 && doing === 0 ? "at_risk" : "healthy";
   return { total, done, open, doing, review, blocked, progressPct, health };
+}
+
+export type ResourceAccess = "checking" | "ok" | "denied" | "missing";
+export type RestrictedAccess = "denied" | "missing" | null;
+export type CardAccessPlace = "showing" | "closed";
+export type CardAccessState = CardAccessPlace | "checking" | "denied" | "missing";
+
+const DENIED_ERR = /\b(401|403)\b|unauthori[sz]ed|forbidden|no access|access denied/i;
+const MISSING_ERR = /\b404\b|not found|does not exist/i;
+
+export function classifyProjectError(
+  error: string | null | undefined,
+  discarded?: boolean,
+): "denied" | "missing" | null {
+  if (error) {
+    if (DENIED_ERR.test(error)) return "denied";
+    if (MISSING_ERR.test(error)) return "missing";
+  }
+  if (discarded) return "denied";
+  return null;
+}
+
+export function cardAccessState(access: ResourceAccess, place: CardAccessPlace): CardAccessState {
+  if (access === "denied") return "denied";
+  if (access === "missing") return "missing";
+  if (access === "checking") return "checking";
+  return place;
+}
+
+export function resolveProjectAccess(
+  projectKey: string,
+  projectsState: ResourceState<Project[]>,
+  milestonesState: ResourceState<MilestoneRow[]>,
+): { projectRow: Project | null; access: ResourceAccess; restricted: RestrictedAccess } {
+  const projectRow = projectsState.data?.find((p) => p.key === projectKey) ?? null;
+  const projectsLoaded =
+    projectsState.status === "ok" ||
+    projectsState.status === "empty" ||
+    projectsState.status === "stale";
+  const policyErr =
+    classifyProjectError(projectsState.error, projectsState.discarded) ??
+    classifyProjectError(milestonesState.error, milestonesState.discarded);
+
+  const access: ResourceAccess =
+    policyErr === "denied"
+      ? "denied"
+      : projectRow !== null
+        ? "ok"
+        : policyErr === "missing" || projectsLoaded || projectsState.status === "failed"
+          ? "missing"
+          : "checking";
+
+  const restricted: RestrictedAccess =
+    access === "denied" ? "denied" : access === "missing" ? "missing" : null;
+  return { projectRow, access, restricted };
+}
+
+export function resolveIssueAccess(
+  issueId: string,
+  issueState: ResourceState<IssueDetail>,
+): { detail: IssueDetail | null; access: ResourceAccess; restricted: RestrictedAccess } {
+  const detail = issueState.data?.id === issueId ? issueState.data : null;
+  const errKind = classifyProjectError(issueState.error, issueState.discarded);
+  const access: ResourceAccess =
+    errKind === "denied"
+      ? "denied"
+      : errKind === "missing"
+        ? "missing"
+        : detail !== null
+          ? "ok"
+          : issueState.status === "failed"
+            ? "missing"
+            : "checking";
+  const restricted: RestrictedAccess =
+    access === "denied" ? "denied" : access === "missing" ? "missing" : null;
+  return { detail, access, restricted };
 }

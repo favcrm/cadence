@@ -7,13 +7,14 @@ import Link from "../../ui/Link";
 import { requestComposerFocus, setComposerDraft, composerDraftState } from "../app-shell/chat/composerStore";
 import type { ProjectRefFilter, ProjectRefSection } from "../home/chatCards";
 import { appendComposerDraft } from "../home/composerFill";
-import { classifyProjectError } from "../home/ProjectCard";
 import { PRIORITY_CHIP, STATUS_CHIP } from "../issues/chips";
+import Milestones from "../projects/Milestones";
 import { checkpointDate, checkpointLabel, currentCheckpoints } from "../projects/roadmap";
 import {
   filterProjectIssues,
   isIssueBlocked,
   projectStats,
+  resolveProjectAccess,
   stepQueueIssue,
   type ProjectViewRef,
 } from "./boardView";
@@ -58,23 +59,11 @@ export default function ProjectViewBody({
   const issuesState = useQuery(resources.issues);
   const milestonesState = useQuery(resources.milestones(view.project));
 
-  const projectRow = projectsState.data?.find((p) => p.key === view.project) ?? null;
-  const projectsLoaded =
-    projectsState.status === "ok" ||
-    projectsState.status === "empty" ||
-    projectsState.status === "stale";
-  const errKind =
-    classifyProjectError(projectsState.error, projectsState.discarded) ??
-    classifyProjectError(milestonesState.error, milestonesState.discarded);
-
-  const restricted =
-    errKind === "denied"
-      ? "denied"
-      : projectRow !== null
-        ? null
-        : errKind === "missing" || projectsLoaded || projectsState.status === "failed"
-          ? "missing"
-          : null;
+  const { projectRow, restricted } = resolveProjectAccess(
+    view.project,
+    projectsState,
+    milestonesState,
+  );
 
   const displayTitle = projectRow?.name?.trim() || view.title;
   const allIssues = issuesState.data ?? [];
@@ -358,34 +347,12 @@ export default function ProjectViewBody({
 
         {view.section === "milestones" ? (
           <div className="cv-board-panel" data-project-panel="milestones">
-            {milestones.length === 0 ? (
-              <p className="text-label text-ink-400 m-0">{t("No active or planned checkpoints.")}</p>
-            ) : (
-              <ul className="cv-simple-list">
-                {milestones.map((ms) => (
-                  <li key={ms.id} className="cv-ms-card">
-                    <div className="flex items-center gap-2">
-                      <strong>{ms.title ?? ms.id}</strong>
-                      <span className="text-micro text-accent">{checkpointLabel(ms, t)}</span>
-                      <span className="num text-micro text-ink-400 ml-auto">
-                        {Math.round(ms.progress.ratio * 100)}%
-                      </span>
-                    </div>
-                    {ms.exit ? <p className="text-micro text-ink-400 m-0">{ms.exit}</p> : null}
-                    {ms.issues.slice(0, 5).map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="lnk num text-micro text-left"
-                        onClick={() => openProjectDrillInIssue(tabId, item.id)}
-                      >
-                        {item.id} · {item.title}
-                      </button>
-                    ))}
-                  </li>
-                ))}
-              </ul>
-            )}
+            <Milestones
+              project={view.project}
+              issues={issuesState}
+              onOpenIssue={(id) => openProjectDrillInIssue(tabId, id)}
+              embedded
+            />
           </div>
         ) : null}
 
@@ -469,7 +436,6 @@ export default function ProjectViewBody({
               onExpand={onExpand}
               onClose={() => closeProjectDrillInIssue(tabId)}
               embedded={{
-                projectKey: view.project,
                 projectTitle: displayTitle,
                 onBack: () => closeProjectDrillInIssue(tabId),
                 onSelectIssue: (id) => openProjectDrillInIssue(tabId, id),
