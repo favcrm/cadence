@@ -414,4 +414,99 @@ equal(
   "non-boolean private_available fails closed",
 );
 
+/* ---------------- CAD-2920: agent_grants fail-closed + round-trip -------- */
+
+const AGENT_1 = "ap_0195a8f2-4c1b-7d2a-9e10-3b2c1a4d5e6f";
+const AGENT_2 = "ap_0195b104-8d2e-7a11-8c33-9f4e2a1b0c55";
+
+const hostedWithAgentGrants = {
+  ...aos814WorkspaceVisible,
+  visibility: "private",
+  grants: ["usr_owner"],
+  agent_grants: [AGENT_1],
+};
+const agentView = readPolicy(hostedWithAgentGrants, true);
+equal(
+  agentView,
+  {
+    kind: "recorded",
+    visibility: "private",
+    grants: ["usr_owner"],
+    revision: 3,
+    privateOffered: true,
+    members: [
+      { userId: "usr_owner", role: "owner" },
+      { userId: "usr_viewer", role: "viewer" },
+    ],
+    agentGrants: [AGENT_1],
+    myRole: "workspace_owner",
+    capabilities: {
+      can_manage: true,
+      can_write: true,
+      can_edit_details: true,
+      can_archive: true,
+    },
+  },
+  "hosted policy decodes agent_grants alongside members",
+);
+
+const agentDraft = draftOf(agentView);
+equal(agentDraft?.agentGrants, [AGENT_1], "draftOf clones agentGrants");
+equal(draftDirty(agentView, agentDraft), false, "unchanged agentGrants draft is clean");
+equal(
+  draftDirty(agentView, { ...agentDraft!, agentGrants: [AGENT_1, AGENT_2] }),
+  true,
+  "adding an agentGrant marks draft dirty",
+);
+equal(
+  policyWrite(agentView, { ...agentDraft!, agentGrants: [AGENT_1, AGENT_2] }, true),
+  {
+    contract: "hosted",
+    visibility: "private",
+    grants: ["usr_owner", "usr_viewer"],
+    members: [
+      { userId: "usr_owner", role: "owner" },
+      { userId: "usr_viewer", role: "viewer" },
+    ],
+    agent_grants: [AGENT_1, AGENT_2],
+    if_rev: "3",
+  },
+  "policyWrite includes agent_grants when supported",
+);
+
+// Backward-compatible omission preserves undefined.
+const legacyDraft = draftOf(aos814View);
+equal(legacyDraft?.agentGrants, undefined, "omitted agent_grants stays undefined on draft");
+equal(
+  (policyWrite(aos814View, legacyDraft!, true) as { agent_grants?: string[] }).agent_grants,
+  undefined,
+  "legacy write omits agent_grants when server omitted it",
+);
+
+// Malformed agent_grants fail closed as unreadable.
+for (const [label, bad] of [
+  ["null", null],
+  ["string", AGENT_1],
+  ["non-string entry", [123]],
+  ["invalid id", ["ap_not-a-uuid"]],
+  ["duplicate id", [AGENT_1, AGENT_1]],
+  ["over 256 entries", Array.from({ length: 257 }, (_, i) => `ap_0195a8f2-4c1b-7d2a-9e10-${String(i).padStart(12, "0")}`)],
+] as const) {
+  equal(
+    readPolicy({ ...hostedWithAgentGrants, agent_grants: bad }, true).kind,
+    "unreadable",
+    `malformed agent_grants (${label}) fails closed`,
+  );
+}
+equal(
+  readPolicy({ ...hostedNoRow, agent_grants: [AGENT_1] }, true).kind,
+  "unreadable",
+  "not_stored carrying non-empty agent_grants fails closed",
+);
+equal(
+  readPolicy({ ...hostedNoRow, agent_grants: [] }, true),
+  { kind: "not_stored", agentGrants: [] },
+  "not_stored carrying empty agent_grants decodes cleanly",
+);
+
 console.log("project policy contract checks passed");

@@ -895,7 +895,8 @@ export const api = {
   ) =>
     post<unknown>(`/api/projects/${encodeURIComponent(project)}/policy`, req),
   /** `PUT /api/projects/<key>/policy` (AOS-530, hosted) — `grants` are
-   *  verified member subject ids and `if_rev` pins the stored revision
+   *  verified member subject ids, `agent_grants` are verified `ap_<uuid>`
+   *  agent profile ids, and `if_rev` pins the stored revision
    *  (`""` for a project with no row yet). */
   setProjectPolicyHosted: (
     project: string,
@@ -903,6 +904,7 @@ export const api = {
       visibility: "workspace-visible" | "private";
       grants: string[];
       members?: Array<{ userId: string; role: "owner" | "member" | "viewer" }>;
+      agent_grants?: string[];
       if_rev: string;
     },
   ) =>

@@ -289,7 +289,11 @@ export function presetSuggestedWorkflow(
       : defaults.defaultAction === "enqueue_pr" && canUseEnqueuePr(context)
         ? "enqueue_pr"
         : "accept_artifact";
-  const slots: ReviewWorkflowSlot[] = defaults.starterSlots.map((tpl, index) => {
+  const starter =
+    pool.length > 0 && pool.length < defaults.starterSlots.length
+      ? defaults.starterSlots.slice(0, pool.length)
+      : defaults.starterSlots;
+  const slots: ReviewWorkflowSlot[] = starter.map((tpl, index) => {
     const picked = pool[index % Math.max(pool.length, 1)];
     const profileId = picked?.id ?? "";
     return {
@@ -363,6 +367,7 @@ export interface WorkflowValidationResult {
   errors: string[];
   duplicateStageOneProfiles: string[];
   duplicateWorkflowProfiles: string[];
+  ungrantedProfiles: string[];
   prBlocked: boolean;
   artifactBlocked: boolean;
 }
@@ -374,6 +379,7 @@ export function validateWorkflowDraft(
     delivery: string | null;
     assigned_reviews?: ProjectAssignedReviews | null;
     profiles?: readonly ProjectReviewWorkflowProfile[];
+    grantedAgentIds?: ReadonlySet<string> | null;
     t?: TranslateFn;
   },
 ): WorkflowValidationResult {
@@ -384,6 +390,7 @@ export function validateWorkflowDraft(
       errors: [],
       duplicateStageOneProfiles: [],
       duplicateWorkflowProfiles: [],
+      ungrantedProfiles: [],
       prBlocked: false,
       artifactBlocked: false,
     };
@@ -408,6 +415,7 @@ export function validateWorkflowDraft(
       errors,
       duplicateStageOneProfiles: [],
       duplicateWorkflowProfiles: [],
+      ungrantedProfiles: [],
       prBlocked,
       artifactBlocked,
     };
@@ -416,6 +424,9 @@ export function validateWorkflowDraft(
   const activeSet = context.profiles
     ? new Set(context.profiles.filter((p) => p.status === "active").map((p) => p.id))
     : null;
+  const profileNameById = new Map((context.profiles ?? []).map((p) => [p.id, p.name]));
+  const grantedSet = context.grantedAgentIds ?? null;
+  const ungrantedSet = new Set<string>();
   const seenKeys = new Set<string>();
   const stageOneCounts = new Map<string, number>();
   const totalCounts = new Map<string, number>();
@@ -440,6 +451,12 @@ export function validateWorkflowDraft(
       } else {
         if (activeSet && !activeSet.has(profileId)) {
           errors.push(`${label}: ${tr("References an inactive or unknown agent profile.")}`);
+        } else if (grantedSet && !grantedSet.has(profileId)) {
+          ungrantedSet.add(profileId);
+          const profileLabel = profileNameById.get(profileId) ?? profileId;
+          errors.push(
+            `${label}: ${profileLabel} — ${tr("does not have access to this private project. Grant it in Team & Access or choose a granted profile.")}`,
+          );
         }
         totalCounts.set(profileId, (totalCounts.get(profileId) ?? 0) + 1);
         if (stageIdx === 0) {
@@ -476,6 +493,7 @@ export function validateWorkflowDraft(
     errors,
     duplicateStageOneProfiles,
     duplicateWorkflowProfiles,
+    ungrantedProfiles: Array.from(ungrantedSet),
     prBlocked,
     artifactBlocked,
   };

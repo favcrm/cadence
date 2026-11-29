@@ -13,11 +13,23 @@ import { privateSessionGeneration } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
 import { useQuery } from "../../lib/useResource";
 import { useLocale } from "../../lib/locale";
-import { readTeamMembers, type TeamMember } from "../../lib/teamRoster";
+import {
+  readTeamMembers,
+  readWorkspaceAgents,
+  type TeamMember,
+  type WorkspaceAgentProfile,
+} from "../../lib/teamRoster";
 import { objectField } from "../../lib/wire";
+import { IconAgents } from "../../ui/icons";
 import { ResourceGate, StaleChip } from "../../ui/ResourceStatus";
-import Select from "../../ui/Select";
 import "../settings/settings-layout.css";
+import {
+  AddAgentModal,
+  AddMemberModal,
+  EditAgentModal,
+  EditMemberModal,
+  memberInitials,
+} from "./ProjectAccessModals";
 import { ProjectDetailsCard } from "./ProjectDetailsCard";
 import { ProjectReviewWorkflow } from "./ProjectReviewWorkflow";
 import { projectDisplayName } from "./projectCreate";
@@ -32,6 +44,7 @@ import {
   policyWrite,
   privateRefused,
   readPolicy,
+  sameStringSet,
   type PolicyView,
   type ProjectMemberEntry,
   type ProjectMemberRole,
@@ -55,13 +68,17 @@ type LifecycleState =
   | { kind: "error"; message: string }
   | { kind: "ready"; data: ProjectLifecycle };
 
-const ROLE_VALUES: readonly ProjectMemberRole[] = ["owner", "member", "viewer"];
-
 function roleLabelKey(role: ProjectMemberRole): string {
   if (role === "owner") return "Project Owner";
   if (role === "viewer") return "Viewer";
   return "Member";
 }
+
+type AccessModalState =
+  | { kind: "add_member" }
+  | { kind: "edit_member"; userId: string }
+  | { kind: "add_agent" }
+  | { kind: "edit_agent"; agentId: string };
 
 function sameMemberSet(
   left: readonly ProjectMemberEntry[],
@@ -118,22 +135,23 @@ export default function ProjectSettings({
   const state = useQuery(resource);
   const [edits, setEdits] = useState<Draft | null>(null);
   const [handle, setHandle] = useState("");
-  const [picked, setPicked] = useState("");
-  const [pickedRole, setPickedRole] = useState<ProjectMemberRole>("member");
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [accessModal, setAccessModal] = useState<AccessModalState | null>(null);
   const [roster, setRoster] = useState<TeamMember[] | null>(null);
   const [rosterError, setRosterError] = useState<string | null>(null);
   const [rosterAttempt, setRosterAttempt] = useState(0);
+  const [agentRoster, setAgentRoster] = useState<WorkspaceAgentProfile[] | null>(null);
+  const [agentRosterError, setAgentRosterError] = useState<string | null>(null);
+  const [agentRosterAttempt, setAgentRosterAttempt] = useState(0);
   const [lifecycle, setLifecycle] = useState<LifecycleState>({ kind: "loading" });
   const [lifecycleAttempt, setLifecycleAttempt] = useState(0);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmInput, setConfirmInput] = useState("");
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [lifecycleError, setLifecycleError] = useState<string | null>(null);
-  const selectId = useId();
-  const roleSelectId = useId();
   const confirmId = useId();
 
   const view: PolicyView = useMemo(
@@ -141,6 +159,14 @@ export default function ProjectSettings({
     [state.data, hosted],
   );
   const version = view.kind === "recorded" ? view.revision : -1;
+  const effectiveTab: ProjectSettingsTab =
+    hosted !== true && activeTab === "review" ? "general" : activeTab;
+  const agentGrantsSupported =
+    hosted === true &&
+    (view.kind === "recorded"
+      ? view.agentGrants !== undefined
+      : view.kind === "not_stored" &&
+        (view.agentGrants !== undefined || view.privateOffered === true));
 
   // A new payload is a new baseline: pending edits belong to the revision they
   // were made against, not to whatever landed afterwards. The error stays —
@@ -150,9 +176,9 @@ export default function ProjectSettings({
   }, [project, version, view.kind]);
   useEffect(() => {
     setError(null);
+    setModalError(null);
+    setAccessModal(null);
     setHandle("");
-    setPicked("");
-    setPickedRole("member");
     setAdding(false);
     setBusy(false);
     setConfirmOpen(false);
@@ -213,6 +239,33 @@ export default function ProjectSettings({
     return () => abort.abort();
   }, [hosted, project, rosterAttempt]);
 
+  // Active workspace agent profiles for hosted agent_grants management.
+  useEffect(() => {
+    if (!agentGrantsSupported || effectiveTab !== "team") {
+      if (hosted !== true) {
+        setAgentRoster(null);
+        setAgentRosterError(null);
+      }
+      return;
+    }
+    const abort = new AbortController();
+    setAgentRosterError(null);
+    readWorkspaceAgents(abort.signal)
+      .then((rows) => {
+        if (abort.signal.aborted) return;
+        setAgentRoster(rows);
+        setAgentRosterError(null);
+      })
+      .catch((e: unknown) => {
+        if (abort.signal.aborted) return;
+        setAgentRoster(null);
+        setAgentRosterError(
+          e instanceof Error ? e.message : "the agent profile roster could not be read",
+        );
+      });
+    return () => abort.abort();
+  }, [agentGrantsSupported, effectiveTab, hosted, project, agentRosterAttempt]);
+
   // While the store has no answer yet, ResourceGate owns the screen: an
   // "unreadable" judgement here would blame the board for a request in flight.
   const hasAnswer = state.data !== null;
@@ -255,24 +308,16 @@ export default function ProjectSettings({
       : false;
   const pendingPrivate = privateRefused(view, draft, hosted === true);
   const hostedRosterKnown = roster !== null;
+  const agentRosterKnown = agentRoster !== null;
   const teamMembers = draft ? effectiveMembers(draft) : [];
   const teamMemberIds = new Set(teamMembers.map((entry) => entry.userId));
+  const agentGrants = draft?.agentGrants ?? [];
+  const grantedAgentIds = new Set(agentGrants);
   const ownerCount = teamMembers.filter((entry) => entry.role === "owner").length;
   const lastOwnerProtected = myRole === "owner" && ownerCount <= 1;
   const workspaceOwners = (roster ?? []).filter((member) => member.role === "owner");
-
-  const grantOptions = (roster ?? [])
-    .filter((row) => !teamMemberIds.has(row.userId))
-    .map((row) => ({
-      value: row.userId,
-      label: row.name.trim() || row.email || row.userId,
-      hint: row.name.trim() && row.email ? row.email : undefined,
-    }));
-
-  const roleOptions = ROLE_VALUES.map((role) => ({
-    value: role,
-    label: t(roleLabelKey(role)),
-  }));
+  const ungrantedMembers = (roster ?? []).filter((row) => !teamMemberIds.has(row.userId));
+  const ungrantedAgents = (agentRoster ?? []).filter((agent) => !grantedAgentIds.has(agent.id));
 
   function edit(next: Partial<Draft>) {
     if (!draft || adding || busy || locked) return;
@@ -290,53 +335,107 @@ export default function ProjectSettings({
     projectRef.current = { key: project, epoch: projectRef.current.epoch + 1 };
   useEffect(() => () => { projectRef.current.epoch += 1; }, []);
 
-  async function addGrant() {
-    if (!draft || locked || adding || busy) return;
-    if (hosted === true) {
-      const id = picked.trim();
-      if (!id) return;
-      const basis = JSON.stringify(draft);
-      const epoch = projectRef.current.epoch;
-      const generation = privateSessionGeneration();
-      const current = () => projectRef.current.epoch === epoch && privateSessionGeneration() === generation;
-      setAdding(true);
-      setError(null);
-      try {
-        // Membership is re-proved now, not taken from the mount: a removed
-        // member's id must not be written into the policy by a stale page.
-        const fresh = await readTeamMembers();
-        if (!current()) return;
-        setRoster(fresh);
-        setRosterError(null);
-        if (!fresh.some((row) => row.userId === id)) {
-          setError(t("That id is not a member of this workspace. Nothing was added."));
-          return;
-        }
-        if (JSON.stringify(draftRef.current) !== basis) {
-          setError(t("The policy changed while the member list was re-read. Nothing was added — review the list again."));
-          return;
-        }
-        setPicked("");
-        const nextRole = pickedRole;
-        setPickedRole("member");
-        const nextGrants = draft.grants.includes(id) ? draft.grants : [...draft.grants, id];
-        if (draft.members !== undefined || nextRole !== "member") {
-          const baseMembers = effectiveMembers(draft).filter((entry) => entry.userId !== id);
-          const nextMembers = [...baseMembers, { userId: id, role: nextRole }];
-          edit({ grants: nextGrants, members: nextMembers });
-        } else {
-          edit({ grants: nextGrants });
-        }
-      } catch (e) {
-        if (!current()) return;
-        setRoster(null);
-        setRosterError(e instanceof Error ? e.message : "the member roster could not be read");
-        setError(t("The member roster could not be re-read, so the grant was not added."));
-      } finally {
-        if (current()) setAdding(false);
+  async function addHostedMember(userId: string, role: ProjectMemberRole): Promise<boolean> {
+    if (!draft || locked || adding || busy || hosted !== true) return false;
+    const id = userId.trim();
+    if (!id) return false;
+    const basis = JSON.stringify(draft);
+    const epoch = projectRef.current.epoch;
+    const generation = privateSessionGeneration();
+    const current = () =>
+      projectRef.current.epoch === epoch && privateSessionGeneration() === generation;
+    setAdding(true);
+    setError(null);
+    setModalError(null);
+    try {
+      // Membership is re-proved now, not taken from the mount: a removed
+      // member's id must not be written into the policy by a stale page.
+      const fresh = await readTeamMembers();
+      if (!current()) return false;
+      setRoster(fresh);
+      setRosterError(null);
+      if (!fresh.some((row) => row.userId === id)) {
+        setModalError(t("That id is not a member of this workspace. Nothing was added."));
+        return false;
       }
-      return;
+      if (JSON.stringify(draftRef.current) !== basis) {
+        setModalError(
+          t("The policy changed while the member list was re-read. Nothing was added — review the list again."),
+        );
+        return false;
+      }
+      const nextGrants = draft.grants.includes(id) ? draft.grants : [...draft.grants, id];
+      if (draft.members !== undefined || role !== "member") {
+        const baseMembers = effectiveMembers(draft).filter((entry) => entry.userId !== id);
+        const nextMembers = [...baseMembers, { userId: id, role }];
+        edit({ grants: nextGrants, members: nextMembers });
+      } else {
+        edit({ grants: nextGrants });
+      }
+      return true;
+    } catch (e) {
+      if (!current()) return false;
+      setRoster(null);
+      setRosterError(e instanceof Error ? e.message : "the member roster could not be read");
+      setModalError(t("The member roster could not be re-read, so the grant was not added."));
+      return false;
+    } finally {
+      if (current()) setAdding(false);
     }
+  }
+
+  async function addHostedAgents(agentIds: string[]): Promise<boolean> {
+    if (!draft || locked || adding || busy || hosted !== true || agentIds.length === 0) return false;
+    const basis = JSON.stringify(draft);
+    const epoch = projectRef.current.epoch;
+    const generation = privateSessionGeneration();
+    const current = () =>
+      projectRef.current.epoch === epoch && privateSessionGeneration() === generation;
+    setAdding(true);
+    setError(null);
+    setModalError(null);
+    try {
+      const fresh = await readWorkspaceAgents();
+      if (!current()) return false;
+      setAgentRoster(fresh);
+      setAgentRosterError(null);
+      const activeIds = new Set(fresh.map((agent) => agent.id));
+      if (agentIds.some((id) => !activeIds.has(id))) {
+        setModalError(t("One or more selected agent profiles are no longer active. Nothing was added."));
+        return false;
+      }
+      if (JSON.stringify(draftRef.current) !== basis) {
+        setModalError(
+          t("The policy changed while the agent roster was re-read. Nothing was added — review the list again."),
+        );
+        return false;
+      }
+      const nextAgentGrants = [...(draft.agentGrants ?? [])];
+      for (const id of agentIds) {
+        if (!nextAgentGrants.includes(id)) nextAgentGrants.push(id);
+      }
+      edit({ agentGrants: nextAgentGrants });
+      return true;
+    } catch (e) {
+      if (!current()) return false;
+      setAgentRoster(null);
+      setAgentRosterError(
+        e instanceof Error ? e.message : "the agent profile roster could not be read",
+      );
+      setModalError(t("The agent profile roster could not be re-read, so no agent access was added."));
+      return false;
+    } finally {
+      if (current()) setAdding(false);
+    }
+  }
+
+  function removeAgentGrant(agentId: string) {
+    if (!draft || editingLocked) return;
+    edit({ agentGrants: (draft.agentGrants ?? []).filter((id) => id !== agentId) });
+  }
+
+  async function addNativeGrant() {
+    if (!draft || locked || adding || busy) return;
     const value = nativeGrant(handle);
     if (!value) {
       setError(t("A native grant is `operator` or `users/<handle>`. Nothing was added."));
@@ -416,6 +515,7 @@ export default function ProjectSettings({
               visibility: write.visibility,
               grants: write.grants,
               ...(write.members !== undefined ? { members: write.members } : {}),
+              ...(write.agent_grants !== undefined ? { agent_grants: write.agent_grants } : {}),
               if_rev: write.if_rev,
             });
       if (!current()) return;
@@ -445,6 +545,13 @@ export default function ProjectSettings({
       } else if (
         committed.grants.length !== draft.grants.length ||
         committed.grants.some((grant) => !draft.grants.includes(grant))
+      ) {
+        throw new Error("The board answered without a matching policy receipt.");
+      }
+      if (
+        write.contract === "hosted" &&
+        write.agent_grants !== undefined &&
+        !sameStringSet(committed.agentGrants ?? [], write.agent_grants)
       ) {
         throw new Error("The board answered without a matching policy receipt.");
       }
@@ -488,8 +595,6 @@ export default function ProjectSettings({
       : (block ??
         (isArchived ? t("This project is archived. Restore it before editing its details.") : null));
   const displayName = projectDisplayName(resolvedProject ?? projectInfo ?? { key: project });
-  const effectiveTab: ProjectSettingsTab =
-    hosted !== true && activeTab === "review" ? "general" : activeTab;
   const line = (icon: typeof SlidersHorizontalIcon) => (
     <HugeiconsIcon icon={icon} size={16} strokeWidth={1.7} aria-hidden="true" />
   );
@@ -561,6 +666,8 @@ export default function ProjectSettings({
               preset={resolvedProject?.preset ?? projectInfo?.preset}
               archived={isArchived}
               sessionBlock={effectiveSessionBlock}
+              projectPolicy={view}
+              onOpenTeamAccess={() => selectTab("team")}
               onToast={onToast}
             />
           )}
@@ -705,132 +812,252 @@ export default function ProjectSettings({
                 )}
 
                 {hosted === true ? (
-                  <div className="mt-5">
-                    <div className="slabel">{t("Project Team")}</div>
-                    <ul className="ps-team-list mt-2">
-                      {teamMembers.map((entry) => {
-                        const member = roster?.find((row) => row.userId === entry.userId) ?? null;
-                        const displayLabel =
-                          member?.name.trim() || member?.email || entry.userId;
-                        const subLabel = member?.email || entry.userId;
-                        const protectedOwner = lastOwnerProtected && entry.role === "owner";
-                        return (
-                          <li key={entry.userId} className="ps-team-row">
-                            <div className="ps-team-member-info">
-                              <div className="ps-team-member-name">
-                                <span className="truncate">{displayLabel}</span>
-                                {hostedRosterKnown && !member && (
-                                  <span className="chip bg-warn/10 text-warn">
-                                    {t("not a current member")}
-                                  </span>
-                                )}
+                  <>
+                    <div className="ps-section mt-5">
+                      <div className="ps-section-head">
+                        <div>
+                          <div className="ps-section-title-row">
+                            <span className="slabel">{t("Project Team")}</span>
+                            <span className="ps-count-badge">{teamMembers.length}</span>
+                          </div>
+                          <p className="mt-1 text-label text-ink-500 m-0">
+                            {draft.visibility === "private"
+                              ? t("Explicitly granted workspace members and their project roles.")
+                              : t("Members with explicit Project Owner or read-only Viewer overrides.")}
+                          </p>
+                        </div>
+                        {!locked && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={editingLocked || !hostedRosterKnown || ungrantedMembers.length === 0}
+                            onClick={() => {
+                              setModalError(null);
+                              setAccessModal({ kind: "add_member" });
+                            }}
+                          >
+                            + {t("Add member")}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="settings-rows" role="list" aria-label={t("Project Team")}>
+                        {teamMembers.map((entry) => {
+                          const member = roster?.find((row) => row.userId === entry.userId) ?? null;
+                          const displayLabel =
+                            member?.name.trim() || member?.email || entry.userId;
+                          const subLabel = member?.email || entry.userId;
+                          return (
+                            <div
+                              key={entry.userId}
+                              className={`ps-entity-row${!locked ? " is-interactive" : ""}`}
+                              role="listitem"
+                              tabIndex={!locked ? 0 : undefined}
+                              aria-label={
+                                !locked
+                                  ? `${t("Edit member access")}: ${displayLabel} (${t(roleLabelKey(entry.role))})`
+                                  : undefined
+                              }
+                              onClick={() => {
+                                if (editingLocked) return;
+                                setModalError(null);
+                                setAccessModal({ kind: "edit_member", userId: entry.userId });
+                              }}
+                              onKeyDown={(event) => {
+                                if (editingLocked) return;
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  setModalError(null);
+                                  setAccessModal({ kind: "edit_member", userId: entry.userId });
+                                }
+                              }}
+                            >
+                              <div className="ps-entity-main">
+                                <span className="ps-avatar" aria-hidden="true">
+                                  {memberInitials(displayLabel)}
+                                </span>
+                                <div className="ps-entity-text">
+                                  <div className="ps-entity-title">
+                                    <span className="truncate">{displayLabel}</span>
+                                    {hostedRosterKnown && !member && (
+                                      <span className="chip bg-warn/10 text-warn">
+                                        {t("not a current member")}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="num text-micro text-ink-500 break-all">
+                                    {subLabel}
+                                  </div>
+                                </div>
                               </div>
-                              <div className="num text-micro text-ink-500 break-all">
-                                {subLabel}
-                              </div>
-                            </div>
-                            <div className="ps-team-actions">
-                              {!locked ? (
-                                <>
-                                  <Select
-                                    size="sm"
-                                    className="ps-role-select"
-                                    value={entry.role}
-                                    onChange={(next) =>
-                                      changeMemberRole(entry.userId, next as ProjectMemberRole)
-                                    }
-                                    options={roleOptions}
-                                    disabled={editingLocked || protectedOwner}
-                                    aria-label={`${t("Project role")} · ${displayLabel}`}
-                                  />
-                                  <button
-                                    type="button"
-                                    className="btn btn-ghost btn-sm"
-                                    disabled={editingLocked || protectedOwner}
-                                    onClick={() => removeMember(entry.userId)}
-                                  >
-                                    {t("Remove")}
-                                  </button>
-                                </>
-                              ) : (
+                              <div className="ps-entity-meta">
                                 <span
                                   className={`ps-role-pill ${entry.role === "owner" ? "is-owner" : entry.role === "viewer" ? "is-viewer" : ""}`}
                                 >
                                   {t(roleLabelKey(entry.role))}
                                 </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {teamMembers.length === 0 && (
+                          <div className="ps-empty-row">
+                            {draft.visibility === "private"
+                              ? t("No additional project members yet — workspace owners can always open it.")
+                              : t("No project-specific roles assigned — all workspace members can edit.")}
+                          </div>
+                        )}
+                      </div>
+                      {lastOwnerProtected && !locked && (
+                        <p className="mt-2 text-label text-ink-500 m-0">
+                          {t("A project must keep at least one Project Owner.")}
+                        </p>
+                      )}
+                      {rosterError && (
+                        <p className="mt-2 flex flex-wrap items-center gap-2 text-label text-warn m-0" role="status">
+                          <span>
+                            {t("The member roster could not be read, so no member can be resolved to a person. Nothing was added.")}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => setRosterAttempt((count) => count + 1)}
+                          >
+                            {t("Retry roster")}
+                          </button>
+                        </p>
+                      )}
+                    </div>
+
+                    {agentGrantsSupported && (
+                      <div className="ps-section mt-5">
+                        <div className="ps-section-head">
+                          <div>
+                            <div className="ps-section-title-row">
+                              <span className="slabel">{t("Agent access")}</span>
+                              {(draft.visibility === "private" || agentGrants.length > 0) && (
+                                <span className="ps-count-badge">{agentGrants.length}</span>
                               )}
                             </div>
-                          </li>
-                        );
-                      })}
-                      {teamMembers.length === 0 && (
-                        <li className="text-label text-ink-500">
-                          {draft.visibility === "private"
-                            ? t("No additional project members yet — workspace owners can always open it.")
-                            : t("No project-specific roles assigned — all workspace members can edit.")}
-                        </li>
-                      )}
-                    </ul>
-                    {lastOwnerProtected && !locked && (
-                      <p className="mt-2 text-label text-ink-500">
-                        {t("A project must keep at least one Project Owner.")}
-                      </p>
-                    )}
+                            <p className="mt-1 text-label text-ink-500 m-0">
+                              {draft.visibility === "private"
+                                ? t("Only granted workspace agent profiles can view, claim, or review issues here.")
+                                : t("All active workspace agent profiles can access workspace-visible projects.")}
+                            </p>
+                          </div>
+                          {!locked && draft.visibility === "private" && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={
+                                editingLocked || !agentRosterKnown || ungrantedAgents.length === 0
+                              }
+                              onClick={() => {
+                                setModalError(null);
+                                setAccessModal({ kind: "add_agent" });
+                              }}
+                            >
+                              + {t("Add agent")}
+                            </button>
+                          )}
+                        </div>
 
-                    {!locked && (
-                      <div className="ps-team-add mt-3">
-                        <Select
-                          id={selectId}
-                          className="ps-grant-field"
-                          full
-                          value={picked}
-                          onChange={setPicked}
-                          options={grantOptions}
-                          placeholder={
-                            rosterError
-                              ? t("Member roster unavailable")
-                              : grantOptions.length === 0
-                                ? t("Every workspace member is already listed")
-                                : t("Add workspace member")
-                          }
-                          disabled={editingLocked || !hostedRosterKnown || grantOptions.length === 0}
-                          aria-label={t("Grant a workspace member")}
-                        />
-                        <Select
-                          id={roleSelectId}
-                          className="ps-role-field"
-                          full
-                          value={pickedRole}
-                          onChange={(value) => setPickedRole(value as ProjectMemberRole)}
-                          options={roleOptions}
-                          disabled={editingLocked}
-                          aria-label={t("Project role")}
-                        />
-                        <button
-                          type="button"
-                          className="btn"
-                          onClick={() => void addGrant()}
-                          disabled={!picked || !hostedRosterKnown || editingLocked}
-                        >
-                          {adding ? t("Adding…") : t("Add")}
-                        </button>
+                        {draft.visibility !== "private" && agentGrants.length > 0 && (
+                          <p className="text-label text-warn m-0">
+                            {t(
+                              "Stored agent grants do not restrict access while this project is workspace-visible. Remove any inactive profiles before saving.",
+                            )}
+                          </p>
+                        )}
+
+                        {(draft.visibility === "private" || agentGrants.length > 0) && (
+                          <div className="settings-rows" role="list" aria-label={t("Agent access")}>
+                            {agentGrants.map((agentId) => {
+                              const prof =
+                                agentRoster?.find((item) => item.id === agentId) ?? null;
+                              const displayName = prof?.name || agentId;
+                              const inactive = agentRosterKnown && !prof;
+                              return (
+                                <div
+                                  key={agentId}
+                                  className={`ps-entity-row${!locked ? " is-interactive" : ""}`}
+                                  role="listitem"
+                                  tabIndex={!locked ? 0 : undefined}
+                                  aria-label={
+                                    !locked
+                                      ? `${t("Agent access details")}: ${displayName}`
+                                      : undefined
+                                  }
+                                  onClick={() => {
+                                    if (editingLocked) return;
+                                    setModalError(null);
+                                    setAccessModal({ kind: "edit_agent", agentId });
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if (editingLocked) return;
+                                    if (event.key === "Enter" || event.key === " ") {
+                                      event.preventDefault();
+                                      setModalError(null);
+                                      setAccessModal({ kind: "edit_agent", agentId });
+                                    }
+                                  }}
+                                >
+                                  <div className="ps-entity-main">
+                                    <span
+                                      className={`ps-agent-badge${inactive ? " is-archived" : ""}`}
+                                      aria-hidden="true"
+                                    >
+                                      <IconAgents size={15} />
+                                    </span>
+                                    <div className="ps-entity-text">
+                                      <div className="ps-entity-title">
+                                        <span className="truncate">{displayName}</span>
+                                        {inactive && (
+                                          <span className="chip bg-warn/10 text-warn">
+                                            {t("not an active profile")}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="num text-micro text-ink-500 break-all">
+                                        {agentId}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="ps-entity-meta">
+                                    {prof?.role && (
+                                      <span className="ps-role-pill">{prof.role}</span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                            {agentGrants.length === 0 && (
+                              <div className="ps-empty-row">
+                                {t(
+                                  "No agent profiles granted yet — agents cannot open or review this private project.",
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {agentRosterError && draft.visibility === "private" && (
+                          <p className="mt-2 flex flex-wrap items-center gap-2 text-label text-warn m-0" role="status">
+                            <span>
+                              {t("The agent profile roster could not be read.")}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => setAgentRosterAttempt((count) => count + 1)}
+                            >
+                              {t("Retry agent roster")}
+                            </button>
+                          </p>
+                        )}
                       </div>
                     )}
-                    {rosterError && (
-                      <p className="mt-2 flex flex-wrap items-center gap-2 text-label text-warn" role="status">
-                        <span>
-                          {t("The member roster could not be read, so no member can be resolved to a person. Nothing was added.")}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => setRosterAttempt((count) => count + 1)}
-                        >
-                          {t("Retry roster")}
-                        </button>
-                      </p>
-                    )}
-                  </div>
+                  </>
                 ) : (
                   (draft.visibility === "private" || draft.grants.length > 0) && (
                     <div className="mt-5">
@@ -868,7 +1095,7 @@ export default function ProjectSettings({
                             onKeyDown={(event) => {
                               if (event.key === "Enter") {
                                 event.preventDefault();
-                                void addGrant();
+                                void addNativeGrant();
                               }
                             }}
                             placeholder="users/alex"
@@ -878,7 +1105,7 @@ export default function ProjectSettings({
                           <button
                             type="button"
                             className="btn"
-                            onClick={() => void addGrant()}
+                            onClick={() => void addNativeGrant()}
                             disabled={!handle.trim() || editingLocked}
                           >
                             {t("Add")}
@@ -925,7 +1152,35 @@ export default function ProjectSettings({
                     {error}
                   </p>
                 )}
-                {!locked && (
+                {!locked && hosted === true && dirty && (
+                  <div className="prw-savebar mt-4" role="region" aria-label={t("Unsaved policy changes")}>
+                    <span className="text-label text-ink-100 font-medium">
+                      {t("Unsaved policy changes")}
+                    </span>
+                    <div className="prw-savebar-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => {
+                          setError(null);
+                          setEdits(null);
+                        }}
+                        disabled={adding || busy}
+                      >
+                        {t("Discard")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => void save()}
+                        disabled={!dirty || adding || busy || pendingPrivate || hosted === null}
+                      >
+                        {busy ? t("Saving…") : t("Save policy")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {!locked && hosted !== true && (
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -943,6 +1198,66 @@ export default function ProjectSettings({
                   </div>
                 )}
               </section>
+
+              {hosted === true && !locked && accessModal?.kind === "add_member" && (
+                <AddMemberModal
+                  roster={roster ?? []}
+                  existingIds={teamMemberIds}
+                  busy={adding || busy}
+                  error={modalError}
+                  onAdd={addHostedMember}
+                  onClose={() => {
+                    setModalError(null);
+                    setAccessModal(null);
+                  }}
+                />
+              )}
+              {hosted === true &&
+                !locked &&
+                accessModal?.kind === "edit_member" &&
+                (() => {
+                  const target = teamMembers.find((entry) => entry.userId === accessModal.userId);
+                  if (!target) return null;
+                  const match = roster?.find((row) => row.userId === target.userId) ?? null;
+                  return (
+                    <EditMemberModal
+                      member={target}
+                      rosterMatch={match}
+                      rosterKnown={hostedRosterKnown}
+                      lastOwnerProtected={lastOwnerProtected}
+                      busy={adding || busy}
+                      onSaveRole={changeMemberRole}
+                      onRemove={removeMember}
+                      onClose={() => setAccessModal(null)}
+                    />
+                  );
+                })()}
+              {hosted === true && !locked && accessModal?.kind === "add_agent" && (
+                <AddAgentModal
+                  agents={agentRoster ?? []}
+                  grantedIds={grantedAgentIds}
+                  busy={adding || busy}
+                  error={modalError}
+                  onGrant={addHostedAgents}
+                  onClose={() => {
+                    setModalError(null);
+                    setAccessModal(null);
+                  }}
+                />
+              )}
+              {hosted === true &&
+                !locked &&
+                accessModal?.kind === "edit_agent" && (
+                  <EditAgentModal
+                    project={project}
+                    agentId={accessModal.agentId}
+                    profile={agentRoster?.find((item) => item.id === accessModal.agentId) ?? null}
+                    rosterKnown={agentRosterKnown}
+                    busy={adding || busy}
+                    onRemove={removeAgentGrant}
+                    onClose={() => setAccessModal(null)}
+                  />
+                )}
 
               {hosted === false && (
                 <section className="card mt-4 max-w-2xl p-5" aria-label={t("Same change from the CLI")}>

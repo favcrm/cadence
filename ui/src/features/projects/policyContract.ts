@@ -32,6 +32,12 @@ export interface ProjectMemberEntry {
   role: ProjectMemberRole;
 }
 
+/** Strict hosted agent profile id pattern (`ap_<uuid>`). */
+export const AGENT_PROFILE_ID =
+  /^ap_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const AGENT_GRANT_MAX = 256;
+
 export interface ProjectPolicyCapabilities {
   can_manage: boolean;
   can_write: boolean;
@@ -55,6 +61,8 @@ export type PolicyView =
       privateOffered: boolean | null;
       /** Hosted 3-role member list, when provided by AOS-814+. */
       members?: ProjectMemberEntry[];
+      /** Hosted granted agent profile ids (`ap_<uuid>`), when provided by backend. */
+      agentGrants?: string[];
       /** Caller's effective role on this project, when provided by AOS-814+. */
       myRole?: EffectiveProjectRole | null;
       /** Caller's project capability flags, when provided by AOS-814+. */
@@ -66,6 +74,7 @@ export type PolicyView =
   | {
       kind: "not_stored";
       privateOffered?: boolean | null;
+      agentGrants?: string[];
       myRole?: EffectiveProjectRole | null;
       capabilities?: ProjectPolicyCapabilities | null;
     }
@@ -77,6 +86,8 @@ export interface PolicyDraft {
   grants: string[];
   /** Hosted explicit 3-role member list (`owner`, `member`, `viewer`). */
   members?: ProjectMemberEntry[];
+  /** Hosted granted agent profile ids (`ap_<uuid>`). */
+  agentGrants?: string[];
 }
 
 export type PolicyWrite =
@@ -86,6 +97,7 @@ export type PolicyWrite =
       visibility: WireVisibility;
       grants: string[];
       members?: ProjectMemberEntry[];
+      agent_grants?: string[];
       if_rev: string;
     };
 
@@ -136,6 +148,21 @@ function membersOf(value: unknown): ProjectMemberEntry[] | undefined | null {
     if (!isProjectMemberRole(obj.role)) return null;
     seen.add(trimmed);
     out.push({ userId: trimmed, role: obj.role });
+  }
+  return out;
+}
+
+function agentGrantsOf(value: unknown): string[] | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > AGENT_GRANT_MAX) return null;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") return null;
+    const trimmed = entry.trim();
+    if (!AGENT_PROFILE_ID.test(trimmed) || seen.has(trimmed)) return null;
+    seen.add(trimmed);
+    out.push(trimmed);
   }
   return out;
 }
@@ -219,7 +246,7 @@ function readHosted(body: Record_): PolicyView {
     return { kind: "unreadable", reason: "capabilities is malformed" };
 
   if (body.state === "not_stored") {
-    // The documented no-row shape, plus optional AOS-814 metadata fields.
+    // The documented no-row shape, plus optional AOS-814 / agent_grants metadata fields.
     if (body.visibility !== null || body.revision !== null)
       return { kind: "unreadable", reason: "not_stored carried a visibility or revision" };
     const grants = body.grants === undefined ? [] : grantsOf(body.grants);
@@ -228,9 +255,13 @@ function readHosted(body: Record_): PolicyView {
     const members = membersOf(body.members);
     if (members === null || (members !== undefined && members.length > 0))
       return { kind: "unreadable", reason: "not_stored carried members" };
+    const agentGrants = agentGrantsOf(body.agent_grants);
+    if (agentGrants === null || (agentGrants !== undefined && agentGrants.length > 0))
+      return { kind: "unreadable", reason: "not_stored carried agent_grants" };
     return {
       kind: "not_stored",
       ...(privateFlag !== undefined ? { privateOffered: privateFlag } : {}),
+      ...(agentGrants !== undefined ? { agentGrants } : {}),
       ...(myRole !== undefined ? { myRole } : {}),
       ...(capabilities !== undefined ? { capabilities } : {}),
     };
@@ -248,6 +279,9 @@ function readHosted(body: Record_): PolicyView {
   const members = membersOf(body.members);
   if (members === null)
     return { kind: "unreadable", reason: "the policy members are malformed" };
+  const agentGrants = agentGrantsOf(body.agent_grants);
+  if (agentGrants === null)
+    return { kind: "unreadable", reason: "the policy agent_grants are malformed" };
 
   // AOS-814 sends explicit `private_available: true`; legacy hosted servers omit
   // it and only permit managing an already-private row.
@@ -259,6 +293,7 @@ function readHosted(body: Record_): PolicyView {
     revision,
     privateOffered,
     ...(members !== undefined ? { members } : {}),
+    ...(agentGrants !== undefined ? { agentGrants } : {}),
     ...(myRole !== undefined ? { myRole } : {}),
     ...(capabilities !== undefined ? { capabilities } : {}),
   };
@@ -279,6 +314,7 @@ export function draftOf(view: PolicyView): PolicyDraft | null {
       ...(view.members !== undefined
         ? { members: view.members.map((m) => ({ ...m })) }
         : {}),
+      ...(view.agentGrants !== undefined ? { agentGrants: [...view.agentGrants] } : {}),
     };
   }
   if (view.kind === "absent" || view.kind === "not_stored") {
@@ -286,6 +322,9 @@ export function draftOf(view: PolicyView): PolicyDraft | null {
       visibility: "workspace_visible",
       grants: [],
       ...(view.kind === "not_stored" && view.privateOffered === true ? { members: [] } : {}),
+      ...(view.kind === "not_stored" && (view.agentGrants !== undefined || view.privateOffered === true)
+        ? { agentGrants: [...(view.agentGrants ?? [])] }
+        : {}),
     };
   }
   return null;
@@ -353,10 +392,17 @@ export function policyWrite(
       visibility,
       grants: draft.visibility === "private" ? members.map((m) => m.userId) : [],
       members,
+      ...(draft.agentGrants !== undefined ? { agent_grants: [...draft.agentGrants] } : {}),
       if_rev: ifRev,
     };
   }
-  return { contract: "hosted", visibility, grants: draft.grants, if_rev: ifRev };
+  return {
+    contract: "hosted",
+    visibility,
+    grants: draft.grants,
+    ...(draft.agentGrants !== undefined ? { agent_grants: [...draft.agentGrants] } : {}),
+    if_rev: ifRev,
+  };
 }
 
 /** Native grant spelling the tracker's policy grammar accepts. */
@@ -401,6 +447,12 @@ function membersEqual(
   );
 }
 
+export function sameStringSet(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  const seen = new Set(left);
+  return seen.size === right.length && right.every((entry) => seen.has(entry));
+}
+
 /**
  * Does the draft differ from the record? An absent or unrecorded policy is
  * always a write: recording workspace-visible is itself a change.
@@ -410,6 +462,12 @@ export function draftDirty(view: PolicyView, draft: PolicyDraft | null): boolean
   if (view.kind === "absent" || view.kind === "not_stored") return true;
   if (view.kind !== "recorded") return false;
   if (draft.visibility !== view.visibility) return true;
+  if (
+    (draft.agentGrants !== undefined || view.agentGrants !== undefined) &&
+    !sameStringSet(draft.agentGrants ?? [], view.agentGrants ?? [])
+  ) {
+    return true;
+  }
   if (draft.members !== undefined || view.members !== undefined) {
     const baseMembers =
       view.members ?? view.grants.map((userId) => ({ userId, role: "member" as const }));
