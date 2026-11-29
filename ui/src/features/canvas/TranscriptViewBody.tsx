@@ -157,7 +157,7 @@ export default function TranscriptViewBody({
 
   return (
     <div className="cv-board-wrap" data-transcript-view data-session-id={view.sessionId}>
-      <header className="cv-head cv-board-head">
+      <header className="cv-head">
         {sheet ? (
           <button
             type="button"
@@ -170,62 +170,62 @@ export default function TranscriptViewBody({
             </svg>
           </button>
         ) : null}
-        <div className="cv-title-group">
-          <span className={`arttype cv-tr-badge num${isLive ? " is-live" : ""}`}>{pillLabel}</span>
-          <span className="cv-title">
-            <b title={session?.title ?? view.title}>{session?.title ?? view.title}</b>
-            <span className="cv-appview-sub num">{subParts.join(" · ")}</span>
-          </span>
-        </div>
-        <div className="cv-board-actions">
-          {!sheet && mdArtifactTab ? (
+        <span className={`arttype cv-tr-badge num${isLive ? " is-live" : ""}`}>{pillLabel}</span>
+        <span className="cv-title">
+          <b title={session?.title ?? view.title}>{session?.title ?? view.title}</b>
+          <span className="num">{subParts.join(" · ")}</span>
+        </span>
+        {!sheet ? (
+          <>
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
-              aria-pressed={isAlreadySplit}
-              onClick={() => splitTranscriptWithArtifact(tabId, mdArtifactTab.id)}
-              data-tr-split
+              className="cv-iconbtn"
+              onClick={onExpand}
+              disabled={!canExpand}
+              aria-pressed={expanded}
+              aria-label={t("Expand canvas")}
+              title={t("Expand canvas")}
             >
-              {t("Split with Minutes")}
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
+              </svg>
             </button>
-          ) : null}
-          {doneCount > 0 ? (
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={copyTranscript}
-              data-tr-copy
+              className="cv-iconbtn"
+              onClick={onPaneClose ?? onClose}
+              aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}
+              title={onPaneClose ? t("Close pane — the view stays in the tabs") : undefined}
             >
-              {copied ? t("Copied") : t("Copy")}
+              <IconClose size={12} />
             </button>
-          ) : null}
-          {!sheet ? (
-            <>
+          </>
+        ) : null}
+        {(!sheet && mdArtifactTab) || doneCount > 0 ? (
+          <div className="cv-tools">
+            {!sheet && mdArtifactTab ? (
               <button
                 type="button"
-                className="cv-iconbtn"
-                onClick={onExpand}
-                disabled={!canExpand}
-                aria-pressed={expanded}
-                aria-label={t("Expand canvas")}
-                title={t("Expand canvas")}
+                className="btn btn-ghost btn-sm"
+                aria-pressed={isAlreadySplit}
+                onClick={() => splitTranscriptWithArtifact(tabId, mdArtifactTab.id)}
+                data-tr-split
               >
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
-                </svg>
+                {t("Split with Minutes")}
               </button>
+            ) : null}
+            {doneCount > 0 ? (
               <button
                 type="button"
-                className="cv-iconbtn cv-board-close"
-                onClick={onPaneClose ?? onClose}
-                aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}
-                title={onPaneClose ? t("Close pane — the view stays in the tabs") : undefined}
+                className="btn btn-ghost btn-sm"
+                onClick={copyTranscript}
+                data-tr-copy
               >
-                <IconClose size={12} />
+                {copied ? t("Copied") : t("Copy")}
               </button>
-            </>
-          ) : null}
-        </div>
+            ) : null}
+          </div>
+        ) : null}
       </header>
 
       <div className="cv-tr-toolbar">

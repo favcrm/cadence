@@ -513,6 +513,14 @@ export default function CanvasDrawer({
   const canvas = useCanvas();
   const browser = useBrowserTab();
   const viewport = useViewport();
+  const linkedTranscriptSessionId =
+    canvas.tabs.find((candidate) => candidate.transcript !== undefined)?.transcript?.sessionId ?? null;
+  const linkedTranscriptSessionRef = useRef<string | null>(linkedTranscriptSessionId);
+  linkedTranscriptSessionRef.current = linkedTranscriptSessionId;
+  const handleJumpTranscriptTimestamp = useCallback((offsetMs: number) => {
+    const sessionId = linkedTranscriptSessionRef.current;
+    if (sessionId) jumpToTranscriptTimestamp(sessionId, offsetMs);
+  }, []);
   // The width the operator dragged to wins; until then each kind has its own.
   const [dragWidth, setDragWidth] = useState(readWidth);
   const [expanded, setExpanded] = useState(false);
@@ -884,10 +892,6 @@ export default function CanvasDrawer({
           onDragDone={() => setDragged(null)}
           renderBody={(x, paned) => {
             const paneClose = paned ? () => unpane(x.id) : undefined;
-            const linkedTranscript =
-              x.kind === "md"
-                ? canvas.tabs.find((candidate) => candidate.transcript !== undefined)?.transcript
-                : undefined;
             return isArtifactTab(x) ? (
               <Body
                 key={`${x.id}@${x.selected}`}
@@ -906,8 +910,8 @@ export default function CanvasDrawer({
                 htmlView={htmlViews[x.id] ?? "rendered"}
                 onHtmlView={(view) => setHtmlViews((views) => ({ ...views, [x.id]: view }))}
                 onJumpTimestamp={
-                  linkedTranscript
-                    ? (offsetMs) => jumpToTranscriptTimestamp(linkedTranscript.sessionId, offsetMs)
+                  x.kind === "md" && linkedTranscriptSessionId
+                    ? handleJumpTranscriptTimestamp
                     : undefined
                 }
               />

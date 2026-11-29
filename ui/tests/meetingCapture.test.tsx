@@ -87,7 +87,8 @@ async function main() {
   const { askBody, askLabel } = require("../src/features/canvas/askRefs") as typeof import("../src/features/canvas/askRefs");
   const { composerDraftState } = require("../src/features/app-shell/chat/composerStore") as typeof import("../src/features/app-shell/chat/composerStore");
   const TranscriptViewBody = require("../src/features/canvas/TranscriptViewBody").default as typeof import("../src/features/canvas/TranscriptViewBody").default;
-  const Md = require("../src/ui/Md").default as typeof import("../src/ui/Md").default;
+  const mdMod = require("../src/ui/Md") as typeof import("../src/ui/Md");
+  const Md = mdMod.default;
 
   const entryOf = (raw: Record<string, unknown>, seq = 1) => {
     const e = asEntry({ seq, ...raw });
@@ -376,6 +377,18 @@ async function main() {
       splitBtn!.click();
     });
     equal(canvasSnapshot().layout.mode, "split", "Split with Minutes enters Canvas split layout");
+
+    const headEl = container.querySelector<HTMLElement>("[data-transcript-view] > header.cv-head");
+    check(headEl !== null && !headEl.classList.contains("cv-board-head"), "Transcript header uses canonical .cv-head");
+    check(container.querySelector("[data-transcript-view] > header.cv-head > .cv-tr-badge") !== null, "Badge is direct child of .cv-head");
+    check(container.querySelector("[data-transcript-view] > header.cv-head > .cv-title") !== null, "Title is direct child of .cv-head");
+
+    const stableJump = (ms: number) => jumpToTranscriptTimestamp("mc_7a91b2c3d4e5f60718293a4b", ms);
+    equal(
+      mdMod.componentsFor(undefined, undefined, false, stableJump) === mdMod.componentsFor(undefined, undefined, false, stableJump),
+      true,
+      "componentsFor returns stable component map for identical onJumpTimestamp callback (prevents Split View mid-click remount)",
+    );
 
     equal(parseTimestampTokenMs("00:10"), 10000, "parseTimestampTokenMs parses MM:SS");
     const jumpBtn = container.querySelector<HTMLButtonElement>('.md-ts-jump[data-ts-ms="10000"]');

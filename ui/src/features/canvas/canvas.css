@@ -942,7 +942,7 @@ button.cv-saved:hover { color: var(--color-ink-100); border-color: var(--color-i
 .mc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .mc-error { margin: 0; }
 
-.cv-tr-badge { width: auto; min-width: 34px; padding: 0 7px; font-size: var(--text-micro); flex-shrink: 0; }
+.cv-tr-badge { display: inline-grid; width: auto; min-width: 36px; height: 40px; padding: 0 7px; font-size: var(--text-micro); flex-shrink: 0; }
 .cv-tr-badge.is-live {
   background: color-mix(in srgb, var(--color-fail) 18%, transparent);
   color: var(--color-fail);
