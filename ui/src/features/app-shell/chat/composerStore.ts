@@ -90,6 +90,7 @@ interface DraftCell {
   frame?: ComposerScope | null;
   text: string;
   refs: ThreadRef[];
+  issueSuggestion: boolean;
   libraryImage: LibraryImageState | null;
   version: number;
   /** The version one in-flight handoff reserved, or null. */
@@ -157,6 +158,7 @@ function newCell(family: Family, frame: ComposerScope | null | undefined): Draft
     frame,
     text: "",
     refs: EMPTY_REFS,
+    issueSuggestion: false,
     libraryImage: null,
     version: 0,
     reserved: null,
@@ -304,6 +306,7 @@ export function setComposerDraft(key: string, next: string): void {
   const cell = activeOf(familyFor(key));
   if (cell.text === next) return;
   cell.text = next;
+  cell.issueSuggestion = false;
   cell.version += 1;
   captureBinding(cell);
   publish(cell);
@@ -315,6 +318,7 @@ export function setComposerRefs(key: string, refs: ThreadRef[]): void {
   const cell = activeOf(familyFor(key));
   if (sameRefs(cell.refs, refs)) return;
   cell.refs = refs;
+  cell.issueSuggestion = false;
   cell.version += 1;
   captureBinding(cell);
   publish(cell);
@@ -323,10 +327,27 @@ export function setComposerRefs(key: string, refs: ThreadRef[]): void {
 
 /** Replace text and refs together (a seed) — one version, one render. */
 export function setComposerContent(key: string, text: string, refs: ThreadRef[]): void {
+  replaceComposerContent(key, text, refs, false);
+}
+
+/** Prepare the question and issue reference as one draft edit. Return the
+ * exact authored draft if changing its source needs a separate decision. */
+export function prepareComposerIssueFollowup(key: string, issue: string, question: string): ComposerDraft | null {
+  const cell = slotOf(key);
+  if (!cell || cell.issueSuggestion || (!cell.text && cell.refs.length === 0)) {
+    replaceComposerContent(key, question, [{ kind: "issue", id: issue }], true);
+    return null;
+  }
+  if (cell.refs.some((ref) => ref.kind === "issue" && ref.id === issue)) return null;
+  return cell.snapshot;
+}
+
+function replaceComposerContent(key: string, text: string, refs: ThreadRef[], issueSuggestion: boolean): void {
   const cell = activeOf(familyFor(key));
-  if (cell.text === text && sameRefs(cell.refs, refs)) return;
+  if (cell.text === text && sameRefs(cell.refs, refs) && cell.issueSuggestion === issueSuggestion) return;
   cell.text = text;
   cell.refs = refs;
+  cell.issueSuggestion = issueSuggestion;
   cell.version += 1;
   captureBinding(cell);
   publish(cell);
@@ -343,8 +364,7 @@ export function carryEarlyDraft(fromKey: string, toKey: string): void {
   const src = activeOf(from);
   if ((src.text === "" && src.refs.length === 0) || src.reserved !== null) return;
   if (hasIntent(activeOf(familyFor(toKey)))) return;
-  const { text, refs } = src;
-  setComposerContent(toKey, text, refs);
+  replaceComposerContent(toKey, src.text, src.refs, src.issueSuggestion);
   setComposerContent(fromKey, "", EMPTY_REFS);
 }
 
@@ -388,6 +408,7 @@ export function settleDraft(reservation: DraftReservation, accepted: boolean | "
   if (accepted && cell.libraryImage === held.libraryImage) cell.libraryImage = null;
   if (accepted && cell.version === held.version) {
     cell.text = "";
+    cell.issueSuggestion = false;
     if (accepted === true) cell.refs = EMPTY_REFS;
     cell.version += 1;
   }
@@ -871,18 +892,21 @@ export function moveComposerScope(from: string, to: string, subject?: string): b
 function swapBundles(a: DraftCell, b: DraftCell): void {
   const text = a.text;
   const refs = a.refs;
+  const issueSuggestion = a.issueSuggestion;
   const libraryImage = a.libraryImage;
   const version = a.version;
   const reserved = a.reserved;
   const binding = a.binding;
   a.text = b.text;
   a.refs = b.refs;
+  a.issueSuggestion = b.issueSuggestion;
   a.libraryImage = b.libraryImage;
   a.version = b.version;
   a.reserved = b.reserved;
   a.binding = b.binding;
   b.text = text;
   b.refs = refs;
+  b.issueSuggestion = issueSuggestion;
   b.libraryImage = libraryImage;
   b.version = version;
   b.reserved = reserved;
