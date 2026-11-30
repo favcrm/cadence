@@ -479,7 +479,7 @@ export default function ProjectFinancials({
                     </div>
                   </div>
                   <div className="flex gap-2">
-                    {!readOnly && b.direction === "vendor_bill" && b.status !== "approved" && (
+                    {!readOnly && b.direction === "vendor_bill" && b.status !== "approved_posted" && b.status !== "paid" && (
                       <Button
                         size="sm"
                         variant="primary"
@@ -489,7 +489,7 @@ export default function ProjectFinancials({
                         {t("Approve bill")}
                       </Button>
                     )}
-                    {!readOnly && b.direction === "client_invoice" && b.status === "scheduled" && (
+                    {!readOnly && b.direction === "client_invoice" && (b.status === "scheduled" || b.status === "ready_to_draft") && (
                       <Button
                         size="sm"
                         variant="ghost"

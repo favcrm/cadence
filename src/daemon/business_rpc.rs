@@ -61,8 +61,7 @@ impl Shared {
 
     /// Operator-only: update project display name, goal, preset, client, target_date, financials_enabled.
     pub(super) fn rpc_project_patch(&self, params: &Value, peer_pid: u32) -> Result<Value> {
-        reject_identity_fields(params, "project patch")?;
-        reject_operator_fields("project patch", params)?;
+        reject_forged_business_fields(params, "project patch")?;
         self.operator_connection("project patch", params, peer_pid)?;
         let key = required_str(params, "key")?;
         let patch = ProjectPatch {
@@ -81,8 +80,7 @@ impl Shared {
 
     /// Operator-only: insert or update a project milestone in PROJECT.md.
     pub(super) fn rpc_milestone_upsert(&self, params: &Value, peer_pid: u32) -> Result<Value> {
-        reject_identity_fields(params, "milestone upsert")?;
-        reject_operator_fields("milestone upsert", params)?;
+        reject_forged_business_fields(params, "milestone upsert")?;
         self.operator_connection("milestone upsert", params, peer_pid)?;
         let project = required_str(params, "project")?;
         let id = required_str(params, "id")?.to_string();
@@ -141,8 +139,7 @@ impl Shared {
         params: &Value,
         peer_pid: u32,
     ) -> Result<Value> {
-        reject_identity_fields(params, "deliverable decide")?;
-        reject_operator_fields("deliverable decide", params)?;
+        reject_forged_business_fields(params, "deliverable decide")?;
         self.operator_connection("deliverable decide", params, peer_pid)?;
         let id = required_str(params, "id")?;
         let decision = required_str(params, "decision")?;
@@ -193,8 +190,7 @@ impl Shared {
 
     /// Operator-only: upsert a project cost-code budget line.
     pub(super) fn rpc_project_budget_upsert(&self, params: &Value, peer_pid: u32) -> Result<Value> {
-        reject_identity_fields(params, "project budget")?;
-        reject_operator_fields("project budget", params)?;
+        reject_forged_business_fields(params, "project budget")?;
         self.operator_connection("project budget", params, peer_pid)?;
         let key = required_str(params, "project")?;
         self.admit_project(peer_pid, "project_budget_upsert", key, true)?;
@@ -237,8 +233,7 @@ impl Shared {
         params: &Value,
         peer_pid: u32,
     ) -> Result<Value> {
-        reject_identity_fields(params, "variation approve")?;
-        reject_operator_fields("variation approve", params)?;
+        reject_forged_business_fields(params, "variation approve")?;
         self.operator_connection("variation approve", params, peer_pid)?;
         let key = required_str(params, "project")?;
         self.admit_project(peer_pid, "project_variation_approve", key, true)?;
@@ -280,8 +275,7 @@ impl Shared {
         params: &Value,
         peer_pid: u32,
     ) -> Result<Value> {
-        reject_identity_fields(params, "vendor quote award")?;
-        reject_operator_fields("vendor quote award", params)?;
+        reject_forged_business_fields(params, "vendor quote award")?;
         self.operator_connection("vendor quote award", params, peer_pid)?;
         let key = required_str(params, "project")?;
         self.admit_project(peer_pid, "project_vendor_quote_award", key, true)?;
@@ -297,8 +291,7 @@ impl Shared {
         params: &Value,
         peer_pid: u32,
     ) -> Result<Value> {
-        reject_identity_fields(params, "client quote advance")?;
-        reject_operator_fields("client quote advance", params)?;
+        reject_forged_business_fields(params, "client quote advance")?;
         self.operator_connection("client quote advance", params, peer_pid)?;
         let key = required_str(params, "project")?;
         self.admit_project(peer_pid, "project_client_quote_advance", key, true)?;
@@ -354,8 +347,7 @@ impl Shared {
         params: &Value,
         peer_pid: u32,
     ) -> Result<Value> {
-        reject_identity_fields(params, "client invoice draft")?;
-        reject_operator_fields("client invoice draft", params)?;
+        reject_forged_business_fields(params, "client invoice draft")?;
         self.operator_connection("client invoice draft", params, peer_pid)?;
         let key = required_str(params, "project")?;
         self.admit_project(peer_pid, "project_client_invoice_draft", key, true)?;
@@ -371,8 +363,7 @@ impl Shared {
         params: &Value,
         peer_pid: u32,
     ) -> Result<Value> {
-        reject_identity_fields(params, "vendor bill approve")?;
-        reject_operator_fields("vendor bill approve", params)?;
+        reject_forged_business_fields(params, "vendor bill approve")?;
         self.operator_connection("vendor bill approve", params, peer_pid)?;
         let key = required_str(params, "project")?;
         self.admit_project(peer_pid, "project_vendor_bill_approve", key, true)?;
@@ -384,8 +375,7 @@ impl Shared {
 
     /// Operator-only: assign a vendor contact to a project roster.
     pub(super) fn rpc_project_vendor_assign(&self, params: &Value, peer_pid: u32) -> Result<Value> {
-        reject_identity_fields(params, "vendor assign")?;
-        reject_operator_fields("vendor assign", params)?;
+        reject_forged_business_fields(params, "vendor assign")?;
         self.operator_connection("vendor assign", params, peer_pid)?;
         let key = required_str(params, "project")?;
         self.admit_project(peer_pid, "project_vendor_assign", key, true)?;
@@ -407,8 +397,7 @@ impl Shared {
         params: &Value,
         peer_pid: u32,
     ) -> Result<Value> {
-        reject_identity_fields(params, "share link create")?;
-        reject_operator_fields("share link create", params)?;
+        reject_forged_business_fields(params, "share link create")?;
         self.operator_connection("share link create", params, peer_pid)?;
         let key = required_str(params, "project")?;
         self.admit_project(peer_pid, "project_share_link_create", key, true)?;
@@ -428,8 +417,7 @@ impl Shared {
         params: &Value,
         peer_pid: u32,
     ) -> Result<Value> {
-        reject_identity_fields(params, "share link revoke")?;
-        reject_operator_fields("share link revoke", params)?;
+        reject_forged_business_fields(params, "share link revoke")?;
         self.operator_connection("share link revoke", params, peer_pid)?;
         let key = required_str(params, "project")?;
         let id = required_str(params, "id")?;

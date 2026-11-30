@@ -47,7 +47,7 @@ CREATE INDEX IF NOT EXISTS project_variations_proj ON project_variations(project
 CREATE TABLE IF NOT EXISTS project_quotations(
     id TEXT PRIMARY KEY,
     project_key TEXT NOT NULL,
-    direction TEXT NOT NULL CHECK(direction IN ('client','vendor')),
+    direction TEXT NOT NULL CHECK(direction IN ('client_quote','vendor_quote')),
     title TEXT NOT NULL,
     vendor_name TEXT NOT NULL DEFAULT '',
     trade TEXT NOT NULL DEFAULT '',
@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS project_share_links(
     id TEXT PRIMARY KEY,
     project_key TEXT NOT NULL,
     task_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('signoff','vendor_upload')),
+    kind TEXT NOT NULL CHECK(kind IN ('client_signoff','vendor_upload')),
     version INTEGER NOT NULL DEFAULT 1,
     token_sha256 TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL CHECK(status IN ('active','revoked')),
@@ -500,16 +500,22 @@ impl Store {
         note: &str,
         task_id: Option<&str>,
     ) -> Result<Value> {
-        if direction != "client" && direction != "vendor" {
-            return Err(Error::rejected("direction must be 'client' or 'vendor'"));
-        }
+        let direction = match direction {
+            "client" | "client_quote" => "client_quote",
+            "vendor" | "vendor_quote" => "vendor_quote",
+            _ => {
+                return Err(Error::rejected(
+                    "direction must be 'client_quote' or 'vendor_quote'",
+                ))
+            }
+        };
         if title.trim().is_empty() || amount_minor <= 0 {
             return Err(Error::rejected(
                 "quotation requires title and positive amount_minor",
             ));
         }
         let id = new_row_id("qt");
-        let status = if direction == "client" {
+        let status = if direction == "client_quote" {
             "draft"
         } else {
             "comparing"
@@ -546,7 +552,7 @@ impl Store {
             let Some((dir, vendor, trade, code, amt, st)) = row else {
                 return Err(Error::rejected(format!("unknown quotation '{quote_id}'")));
             };
-            if dir != "vendor" || st != "comparing" {
+            if dir != "vendor_quote" || st != "comparing" {
                 return Err(Error::rejected(format!(
                     "quotation '{quote_id}' cannot be awarded (direction={dir}, status={st})"
                 )));
@@ -557,7 +563,7 @@ impl Store {
             )?;
             if !code.is_empty() {
                 tx.execute(
-                    "UPDATE project_quotations SET status='declined', decided_by=?1, decided_at=?2 WHERE project_key=?3 AND direction='vendor' AND cost_code=?4 AND id<>?5 AND status='comparing'",
+                    "UPDATE project_quotations SET status='declined', decided_by=?1, decided_at=?2 WHERE project_key=?3 AND direction='vendor_quote' AND cost_code=?4 AND id<>?5 AND status='comparing'",
                     params![actor, ts, project_key, code, quote_id],
                 )?;
                 tx.execute(
@@ -599,7 +605,7 @@ impl Store {
             let Some((dir, st)) = row else {
                 return Err(Error::rejected(format!("unknown quotation '{quote_id}'")));
             };
-            if dir != "client" {
+            if dir != "client_quote" {
                 return Err(Error::rejected("only client quotations can advance"));
             }
             let next = match st.as_str() {
@@ -792,11 +798,15 @@ impl Store {
         version: i64,
         actor: &str,
     ) -> Result<Value> {
-        if kind != "signoff" && kind != "vendor_upload" {
-            return Err(Error::rejected(
-                "share link kind must be 'signoff' or 'vendor_upload'",
-            ));
-        }
+        let kind = match kind {
+            "signoff" | "client_signoff" => "client_signoff",
+            "vendor_upload" => "vendor_upload",
+            _ => {
+                return Err(Error::rejected(
+                    "share link kind must be 'client_signoff' or 'vendor_upload'",
+                ))
+            }
+        };
         let id = new_row_id("shl");
         let raw_token = format!(
             "cad_shl_{}{}",
@@ -813,6 +823,7 @@ impl Store {
             )?;
             Ok(())
         })?;
+        let url = format!("/share/{id}?token={raw_token}");
         Ok(json!({
             "id": id,
             "project": project_key,
@@ -821,6 +832,7 @@ impl Store {
             "version": version,
             "status": "active",
             "token": raw_token,
+            "url": url,
         }))
     }
 
@@ -968,11 +980,14 @@ mod tests {
         let declined = vquotes.iter().find(|q| q["id"] == vq2["id"]).unwrap();
         assert_eq!(declined["status"], "declined");
 
-        // Share link stores only SHA-256 hash, never raw token.
+        // Share link accepts client_signoff, returns url, and stores only SHA-256 hash.
         let link = store
-            .create_share_link("harbour", "HTF-14", "signoff", 1, "operator")
+            .create_share_link("harbour", "HTF-14", "client_signoff", 1, "operator")
             .unwrap();
         let raw_token = link["token"].as_str().unwrap();
+        let url = link["url"].as_str().unwrap();
+        assert!(url.contains(raw_token));
+        assert_eq!(link["kind"], "client_signoff");
         let stored_hash: String = store
             .read_tx(|tx| {
                 tx.query_row(

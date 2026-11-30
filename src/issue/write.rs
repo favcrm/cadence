@@ -26,6 +26,27 @@ mod ticket;
 
 pub use deliverable::{decide_deliverable, submit_deliverable};
 
+/// Append non-empty checklist items as a `## Acceptance` `- [ ]` block.
+pub fn append_acceptance_checklist(body: Option<&str>, items: &[String]) -> Option<String> {
+    let base = body.map(str::trim).filter(|b| !b.is_empty());
+    let clean: Vec<&str> = items
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if clean.is_empty() {
+        return base.map(str::to_string);
+    }
+    let mut block = String::from("## Acceptance\n");
+    for item in clean {
+        block.push_str(&format!("- [ ] {item}\n"));
+    }
+    Some(match base {
+        Some(existing) => format!("{existing}\n\n{block}"),
+        None => block,
+    })
+}
+
 use done::check_done_evidence;
 #[cfg(test)]
 pub(crate) use done::mark_done_on_merge_waiting_with;

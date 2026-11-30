@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import Button from "../../ui/Button";
+import type { ThreadEntry } from "./thread";
 
 export interface DeliverableReviewCardData {
   kind: "deliverable_review";
@@ -273,4 +274,120 @@ export function ExternalSignoffLinkChatCard({
       ) : null}
     </div>
   );
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** Parse a business chat thread entry (`deliverable_review`, `budget_summary`, etc.) into a typed card model. */
+export function parseBusinessCard(entry: Pick<ThreadEntry, "kind" | "payload">): BusinessChatCard | null {
+  const p = entry.payload;
+  if (!p || typeof p !== "object") return null;
+  switch (entry.kind) {
+    case "deliverable_review": {
+      const issueId = str(p.issueId ?? p.issue_id);
+      const project = str(p.project);
+      const title = str(p.title);
+      const version = num(p.version);
+      const summary = str(p.summary);
+      if (!issueId || !project || !title || version === null || !summary) return null;
+      return {
+        kind: "deliverable_review",
+        issueId,
+        project,
+        title,
+        version,
+        summary,
+        ...(str(p.artifact) ? { artifact: str(p.artifact)! } : {}),
+      };
+    }
+    case "budget_summary": {
+      const project = str(p.project);
+      const budgetMinor = num(p.budgetMinor ?? p.budget_minor);
+      const committedMinor = num(p.committedMinor ?? p.committed_minor);
+      const actualMinor = num(p.actualMinor ?? p.actual_minor);
+      const marginPct = num(p.marginPct ?? p.forecast_margin_pct) ?? 0;
+      if (!project || budgetMinor === null || committedMinor === null || actualMinor === null) return null;
+      return {
+        kind: "budget_summary",
+        project,
+        currency: str(p.currency) ?? "HK$",
+        budgetMinor,
+        committedMinor,
+        actualMinor,
+        marginPct,
+      };
+    }
+    case "vendor_quote_compare": {
+      const project = str(p.project);
+      const trade = str(p.trade) ?? "";
+      const rawQuotes = Array.isArray(p.quotes) ? p.quotes : null;
+      if (!project || !rawQuotes) return null;
+      const quotes = rawQuotes
+        .map((q) => {
+          if (!q || typeof q !== "object") return null;
+          const rec = q as Record<string, unknown>;
+          const id = str(rec.id);
+          const vendor = str(rec.vendor ?? rec.vendor_name);
+          const amountMinor = num(rec.amountMinor ?? rec.amount_minor);
+          if (!id || !vendor || amountMinor === null) return null;
+          return { id, vendor, amountMinor, status: str(rec.status) ?? "comparing" };
+        })
+        .filter((q): q is NonNullable<typeof q> => q !== null);
+      if (quotes.length === 0) return null;
+      return { kind: "vendor_quote_compare", project, trade, currency: str(p.currency) ?? "HK$", quotes };
+    }
+    case "bill_match": {
+      const project = str(p.project);
+      const billId = str(p.billId ?? p.bill_id ?? p.id);
+      const vendor = str(p.vendor ?? p.vendor_name) ?? "";
+      const title = str(p.title);
+      const amountMinor = num(p.amountMinor ?? p.amount_minor);
+      if (!project || !billId || !title || amountMinor === null) return null;
+      return {
+        kind: "bill_match",
+        project,
+        billId,
+        vendor,
+        title,
+        currency: str(p.currency) ?? "HK$",
+        amountMinor,
+        poMatch: Boolean(p.poMatch ?? p.po_match),
+        verifiedMatch: Boolean(p.verifiedMatch ?? p.verified_match),
+      };
+    }
+    case "external_signoff_link": {
+      const project = str(p.project);
+      const linkId = str(p.linkId ?? p.link_id ?? p.id);
+      const taskId = str(p.taskId ?? p.task_id);
+      const url = str(p.url);
+      if (!project || !linkId || !taskId || !url) return null;
+      return { kind: "external_signoff_link", project, linkId, taskId, url };
+    }
+    default:
+      return null;
+  }
+}
+
+export function BusinessCardEntry({
+  entry,
+  readOnly = false,
+}: {
+  entry: ThreadEntry;
+  readOnly?: boolean;
+}) {
+  const card = parseBusinessCard(entry);
+  if (!card) return null;
+  switch (card.kind) {
+    case "deliverable_review":
+      return <DeliverableReviewChatCard card={card} readOnly={readOnly} />;
+    case "budget_summary":
+      return <BudgetSummaryChatCard card={card} />;
+    case "vendor_quote_compare":
+      return <VendorQuoteCompareChatCard card={card} readOnly={readOnly} />;
+    case "bill_match":
+      return <BillMatchChatCard card={card} readOnly={readOnly} />;
+    case "external_signoff_link":
+      return <ExternalSignoffLinkChatCard card={card} readOnly={readOnly} />;
+  }
 }

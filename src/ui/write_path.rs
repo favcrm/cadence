@@ -823,10 +823,14 @@ fn post_deliverable_submit(
         Ok(pm) => pm,
         Err(e) => return err_response(503, &e.to_string()),
     };
-    if let Ok(issue) = crate::issue::board::find_issue(&pm.dir, id) {
-        if super::project_policy::refused(&pm, &issue.project, actor) {
-            return err_response(404, "unknown issue");
+    match crate::issue::board::find_issue(&pm.dir, id) {
+        Ok(issue) => {
+            if super::project_policy::refused(&pm, &issue.project, actor) {
+                return err_response(404, "unknown issue");
+            }
         }
+        Err(Error::Rejected(_)) => return err_response(404, "unknown issue"),
+        Err(e) => return err_response(503, &e.to_string()),
     }
     match issue_write::submit_deliverable(&pm, id, &req.summary, req.artifact.as_deref(), actor) {
         Ok(out) => write_reply(&pm, state_dir, id, out, false),
@@ -2827,29 +2831,10 @@ pub(crate) fn write_route(
         // CAD-140: a blank body keeps `new_issue`'s default; a real one
         // is capped like `cadence report`'s (BODY_MAX) so a paste cannot
         // stuff the tracker through the board in one call.
-        let mut composed_body = req
-            .body
-            .as_deref()
-            .map(str::trim)
-            .filter(|b| !b.is_empty())
-            .map(str::to_string);
-        if let Some(items) = req.checklist.as_ref() {
-            let clean: Vec<&str> = items
-                .iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !clean.is_empty() {
-                let mut block = String::from("## Acceptance\n");
-                for item in clean {
-                    block.push_str(&format!("- [ ] {item}\n"));
-                }
-                composed_body = Some(match composed_body {
-                    Some(existing) => format!("{existing}\n\n{block}"),
-                    None => block,
-                });
-            }
-        }
+        let composed_body = issue_write::append_acceptance_checklist(
+            req.body.as_deref(),
+            req.checklist.as_deref().unwrap_or(&[]),
+        );
         let body = composed_body.as_deref();
         if body.is_some_and(|b| b.len() > crate::issue::report::BODY_MAX) {
             send(

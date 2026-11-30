@@ -22,6 +22,7 @@ import AppInstallCard from "./AppInstallCard";
 import { ConnectCard } from "./ConnectCard";
 import { ContextReceiptCard } from "./ContextReceiptCard";
 import { IssueCard } from "./IssueCard";
+import { BusinessCardEntry } from "./BusinessCards";
 import { MeetingCaptureCard } from "./MeetingCaptureCard";
 import { ProjectCard } from "./ProjectCard";
 import { RecordCard } from "./RecordCard";
@@ -585,6 +586,8 @@ export function ThreadItemView({
       return <ProjectCard entry={item.entry} density={density} />;
     case "issue":
       return <IssueCard entry={item.entry} density={density} />;
+    case "business_card":
+      return <BusinessCardEntry entry={item.entry} readOnly={readOnly} />;
     case "meeting_capture":
       return <MeetingCaptureCard entry={item.entry} density={density} />;
     case "app_install":
@@ -1523,6 +1526,8 @@ export function ThreadTurn({
               <div key={item.key} data-item-key={item.key} {...fadeProps}><ProjectCard entry={item.entry} density={density} /></div>
             ) : item.type === "issue" ? (
               <div key={item.key} data-item-key={item.key} {...fadeProps}><IssueCard entry={item.entry} density={density} /></div>
+            ) : item.type === "business_card" ? (
+              <div key={item.key} data-item-key={item.key} {...fadeProps}><BusinessCardEntry entry={item.entry} readOnly={readOnly} /></div>
             ) : item.type === "meeting_capture" ? (
               <div key={item.key} data-item-key={item.key} {...fadeProps}><MeetingCaptureCard entry={item.entry} density={density} /></div>
             ) : item.type === "app_install" ? (

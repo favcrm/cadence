@@ -1,6 +1,7 @@
 import { presetPresentation, formatPriorityLabel } from "../src/features/projects/presetModel";
 import { formatTicketOwner } from "../src/features/issues/ownerFormat";
 import { parseLegacyAgentResult } from "../src/features/issues/DeliverableCard";
+import { parseBusinessCard } from "../src/features/home/BusinessCards";
 import { matchRoute } from "../src/lib/router";
 
 function assertEq(actual: unknown, expected: unknown, label: string): void {
@@ -58,4 +59,34 @@ function assertEq(actual: unknown, expected: unknown, label: string): void {
     { screen: "projects", slug: "site-fitout", section: "financials" },
     "/projects/site-fitout/financials route",
   );
+}
+
+// 5. Business chat cards parse cleanly and reject malformed payloads.
+{
+  const dr = parseBusinessCard({
+    kind: "deliverable_review",
+    payload: { issue_id: "MKT-4", project: "brand", title: "Hero copy", version: 2, summary: "3 variants" },
+  });
+  assertEq(dr?.kind, "deliverable_review", "deliverable_review kind");
+  const bs = parseBusinessCard({
+    kind: "budget_summary",
+    payload: { project: "harbour", budget_minor: 500000, committed_minor: 300000, actual_minor: 150000, forecast_margin_pct: 22.5 },
+  });
+  assertEq(bs?.kind, "budget_summary", "budget_summary kind");
+  const vq = parseBusinessCard({
+    kind: "vendor_quote_compare",
+    payload: { project: "harbour", trade: "MEP", quotes: [{ id: "qt-1", vendor_name: "Kowloon MEP", amount_minor: 200000 }] },
+  });
+  assertEq(vq?.kind, "vendor_quote_compare", "vendor_quote_compare kind");
+  const bm = parseBusinessCard({
+    kind: "bill_match",
+    payload: { project: "harbour", bill_id: "inv-1", title: "Claim 1", amount_minor: 100000, po_match: true, verified_match: true },
+  });
+  assertEq(bm?.kind, "bill_match", "bill_match kind");
+  const sl = parseBusinessCard({
+    kind: "external_signoff_link",
+    payload: { project: "brand", link_id: "shl-1", task_id: "MKT-4", url: "/share/shl-1?token=abc" },
+  });
+  assertEq(sl?.kind, "external_signoff_link", "external_signoff_link kind");
+  assertEq(parseBusinessCard({ kind: "deliverable_review", payload: {} }), null, "malformed rejected");
 }

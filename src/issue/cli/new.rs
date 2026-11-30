@@ -37,7 +37,7 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
                 id.as_deref(),
                 status.as_deref(),
             )?;
-            let mut body = match file {
+            let body = match file {
                 // The refusal is the master's confinement (CAD-614): its
                 // body must be a file under master/tmp. Everyone else
                 // may pipe it.
@@ -55,23 +55,7 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
                 )?),
                 None => None,
             };
-            let clean_checks: Vec<&str> = checks
-                .iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !clean_checks.is_empty() {
-                let mut block = String::from("## Acceptance\n");
-                for item in clean_checks {
-                    block.push_str(&format!("- [ ] {item}\n"));
-                }
-                body = Some(match body {
-                    Some(existing) if !existing.trim().is_empty() => {
-                        format!("{existing}\n\n{block}")
-                    }
-                    _ => block,
-                });
-            }
+            let body = write::append_acceptance_checklist(body.as_deref(), checks);
             let pm = open_pm()?;
             let cwd = std::env::current_dir()?;
             let actor = if caller_is_master {
