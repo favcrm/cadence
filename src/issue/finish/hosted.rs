@@ -195,10 +195,10 @@ pub(crate) fn hosted_evidence(
     }
     let url = git(root, &["remote", "get-url", "origin"])
         .map_err(|_| "the repository has no origin remote".to_string())?;
-    let slug = github_slug(&url).ok_or_else(|| {
+    let slug = cadence_core::github::origin_slug(&url).ok_or_else(|| {
         "origin is not a github.com repository, so no merged PR can be checked".to_string()
     })?;
-    let rows = prs(&slug, branch)
+    let rows = prs(slug, branch)
         .ok_or_else(|| format!("could not ask GitHub (`gh`) for merged PRs of {slug}"))?;
     let base = into.strip_prefix("origin/").unwrap_or(into);
     let found = rows.as_array().is_some_and(|rows| {
@@ -216,53 +216,6 @@ pub(crate) fn hosted_evidence(
              PR in {slug}"
         ))
     }
-}
-
-/// `owner/repo` of an `origin` url on exactly `github.com` (or
-/// `ssh.github.com` over ssh): `git@github.com:o/r`, `ssh://git@github.com[:port]/o/r`,
-/// `https://[cred@]github.com/o/r`, with or without `.git`. Anything else is
-/// `None`: `notgithub.com`, `github.com.evil.example`, `git.corp.test/github.com/o/r`.
-pub(crate) fn github_slug(url: &str) -> Option<String> {
-    let url = url.trim();
-    let path = if let Some((_, path)) = url
-        .strip_prefix("git@")
-        .and_then(|ssh| ssh.split_once(':'))
-        .filter(|(host, _)| host.eq_ignore_ascii_case("github.com"))
-    {
-        path
-    } else {
-        let (scheme, rest) = url.split_once("://")?;
-        let (authority, path) = rest.split_once('/')?;
-        let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-        let (host, port) = hostport
-            .split_once(':')
-            .map_or((hostport, None), |(h, p)| (h, Some(p)));
-        if port.is_some_and(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
-            return None;
-        }
-        let allowed = match scheme {
-            "https" => host.eq_ignore_ascii_case("github.com"),
-            "ssh" => {
-                host.eq_ignore_ascii_case("github.com")
-                    || host.eq_ignore_ascii_case("ssh.github.com")
-            }
-            _ => false,
-        };
-        if !allowed {
-            return None;
-        }
-        path
-    };
-    let path = path.trim_end_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
-    let mut parts = path.split('/');
-    let (owner, repo) = (parts.next()?, parts.next()?);
-    let ok = |s: &str| {
-        !s.is_empty()
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    };
-    (parts.next().is_none() && ok(owner) && ok(repo)).then(|| format!("{owner}/{repo}"))
 }
 
 /// The real lookup: `gh pr list -R <slug> --head <branch> --state merged`.

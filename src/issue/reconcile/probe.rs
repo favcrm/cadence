@@ -349,12 +349,14 @@ impl LinkedTarget {
 }
 
 fn configured_repo_slug(remote: &str) -> Option<String> {
-    finish::github_slug(remote).or_else(|| {
-        let remote = project::normalize_remote(remote);
-        let (host, slug) = remote.split_once('/')?;
-        host.eq_ignore_ascii_case("github.com")
-            .then(|| slug.to_owned())
-    })
+    cadence_core::github::origin_slug(remote)
+        .map(str::to_owned)
+        .or_else(|| {
+            let remote = project::normalize_remote(remote);
+            let (host, slug) = remote.split_once('/')?;
+            host.eq_ignore_ascii_case("github.com")
+                .then(|| slug.to_owned())
+        })
 }
 
 fn declared_checkout_repos<'a>(
@@ -396,7 +398,10 @@ fn lane_repositories(
     project: Option<&project::Project>,
 ) -> (Option<String>, Option<String>) {
     let url = checkout_origin(root);
-    let origin = url.as_deref().and_then(finish::github_slug);
+    let origin = url
+        .as_deref()
+        .and_then(cadence_core::github::origin_slug)
+        .map(str::to_owned);
     let declared = project
         .filter(|_| origin.is_none() && url.as_deref().is_none_or(is_local_origin))
         .and_then(|project| declared_lane_repo(project, root));
@@ -436,7 +441,7 @@ fn missing_lane_is_target(
 fn linked_base(p: &Probe<'_>, project: &project::Project, slug: &str) -> Option<String> {
     let checkout_matches = |root: &Path, declared: bool| {
         checkout_origin(root).is_some_and(|origin| {
-            finish::github_slug(&origin).map_or_else(
+            cadence_core::github::origin_slug(&origin).map_or_else(
                 || declared && is_local_origin(&origin),
                 |repo| repo.eq_ignore_ascii_case(slug),
             )

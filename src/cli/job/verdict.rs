@@ -39,26 +39,9 @@ fn run_git(cwd: &Path, args: &[&str]) -> std::result::Result<String, String> {
     run_capped("git", &args, cwd)
 }
 
-/// Every `gh` invocation in the verdict bridge goes through here so
-/// tests can put a fake `gh` first on PATH.
-fn gh(cwd: &Path, args: &[String]) -> std::result::Result<String, String> {
+/// Every `gh` invocation in the verdict bridge goes through here.
+pub(super) fn gh(cwd: &Path, args: &[String]) -> std::result::Result<String, String> {
     run_capped("gh", args, cwd)
-}
-
-/// `owner/name` from a GitHub remote URL (`git@github.com:o/n.git`,
-/// `https://github.com/o/n`, `ssh://git@github.com/o/n`) — None for
-/// any other host.
-fn github_slug(url: &str) -> Option<String> {
-    let rest = url.split_once("github.com")?.1;
-    let rest = rest.strip_prefix([':', '/'])?;
-    let slug = rest.trim_end_matches('/').trim_end_matches(".git");
-    let mut parts = slug.split('/');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(owner), Some(name), None) if !owner.is_empty() && !name.is_empty() => {
-            Some(format!("{owner}/{name}"))
-        }
-        _ => None,
-    }
 }
 
 /// The repo the verdict checks run in: the job's recorded `repo`, or —
@@ -243,10 +226,11 @@ fn lookup_pr(
     slug: &str,
     branch: &str,
     pr: Option<u64>,
+    run_gh: &impl Fn(&Path, &[String]) -> std::result::Result<String, String>,
 ) -> std::result::Result<(i64, String), String> {
     match pr {
         Some(n) => {
-            let out = gh(
+            let out = run_gh(
                 repo,
                 &[
                     "pr".to_string(),
@@ -267,7 +251,7 @@ fn lookup_pr(
             Ok((n as i64, head))
         }
         None => {
-            let out = gh(
+            let out = run_gh(
                 repo,
                 &[
                     "pr".to_string(),
@@ -308,6 +292,7 @@ pub(super) fn verdict_status_post(
     verdict: &str,
     revision: i64,
     pr: Option<u64>,
+    run_gh: impl Fn(&Path, &[String]) -> std::result::Result<String, String>,
 ) -> Value {
     let reason = |r: String| json!({"posted": false, "reason": r});
     let branch = match task["branch"].as_str() {
@@ -319,14 +304,14 @@ pub(super) fn verdict_status_post(
         None => return reason("job has no repo".to_string()),
     };
     let origin = match run_git(&repo, &["remote", "get-url", "origin"]) {
-        Ok(u) => u.trim().to_string(),
+        Ok(u) => u,
         Err(_) => return reason("repo has no origin".to_string()),
     };
-    let slug = match github_slug(&origin) {
+    let slug = match cadence_core::github::origin_slug(&origin) {
         Some(s) => s,
-        None => return reason(format!("origin '{origin}' is not a GitHub remote")),
+        None => return reason("repo origin is not a supported GitHub remote".to_string()),
     };
-    let (number, head) = match lookup_pr(&repo, &slug, &branch, pr) {
+    let (number, head) = match lookup_pr(&repo, slug, &branch, pr, &run_gh) {
         Ok(found) => found,
         Err(r) => return reason(r),
     };
@@ -343,7 +328,7 @@ pub(super) fn verdict_status_post(
         .chars()
         .take(140)
         .collect();
-    match gh(
+    match run_gh(
         &repo,
         &[
             "api".to_string(),
@@ -362,3 +347,6 @@ pub(super) fn verdict_status_post(
         Err(e) => reason(format!("gh post failed: {e}")),
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,47 @@
+//! GitHub checkout origin parsing.
+
+/// `owner/repo` of an `origin` URL on exactly `github.com` (or
+/// `ssh.github.com` over ssh): `git@github.com:o/r`, `ssh://git@github.com[:port]/o/r`,
+/// `https://[cred@]github.com/o/r`, with or without `.git`. Other hosts and
+/// malformed paths return `None`.
+pub fn origin_slug(url: &str) -> Option<&str> {
+    let url = url.trim();
+    let path = if let Some((_, path)) = url
+        .strip_prefix("git@")
+        .and_then(|ssh| ssh.split_once(':'))
+        .filter(|(host, _)| host.eq_ignore_ascii_case("github.com"))
+    {
+        path
+    } else {
+        let (scheme, rest) = url.split_once("://")?;
+        let (authority, path) = rest.split_once('/')?;
+        let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        let (host, port) = hostport
+            .split_once(':')
+            .map_or((hostport, None), |(h, p)| (h, Some(p)));
+        if port.is_some_and(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
+            return None;
+        }
+        let allowed = match scheme {
+            "https" => host.eq_ignore_ascii_case("github.com"),
+            "ssh" => {
+                host.eq_ignore_ascii_case("github.com")
+                    || host.eq_ignore_ascii_case("ssh.github.com")
+            }
+            _ => false,
+        };
+        if !allowed {
+            return None;
+        }
+        path
+    };
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let (owner, repo) = path.split_once('/')?;
+    let ok = |s: &str| {
+        !matches!(s, "" | "." | "..")
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    (ok(owner) && ok(repo)).then_some(path)
+}

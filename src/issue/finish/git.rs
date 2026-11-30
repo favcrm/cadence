@@ -3,7 +3,6 @@
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 
-use super::hosted::github_slug;
 use super::*;
 
 pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -291,7 +290,7 @@ pub(crate) fn patch_applied(root: &Path, tip: &str, into: &str) -> bool {
 /// Resolve origin's GitHub repository using only local Git configuration.
 pub(crate) fn origin_github_slug(root: &Path) -> Option<String> {
     let url = git_local(root, &["remote", "get-url", "origin"]).ok()?;
-    github_slug(&url)
+    cadence_core::github::origin_slug(&url).map(str::to_owned)
 }
 
 /// A merged GitHub PR counts only when its recorded head commit is

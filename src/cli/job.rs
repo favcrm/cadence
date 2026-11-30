@@ -521,7 +521,7 @@ pub(super) fn run_job(state_dir: &Path, action: &JobAction) -> Result<i32> {
                     job
                 };
                 let revision = out["verdict"]["revision"].as_i64().unwrap_or(0);
-                verdict_status_post(&job, &view, sha, verdict, revision, *pr)
+                verdict_status_post(&job, &view, sha, verdict, revision, *pr, verdict::gh)
             };
             print_json(&out);
         }

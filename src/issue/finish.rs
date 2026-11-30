@@ -72,7 +72,6 @@ pub(crate) use git::{
 #[doc(hidden)]
 pub use git::{git, merge_rule};
 pub(crate) use guard::cwd_holder_aliases;
-pub(super) use hosted::github_slug;
 #[doc(hidden)]
 pub use hosted::{gh_merged_prs, release_hosted_lane};
 pub(crate) use run::{run, FinishArgs};
