@@ -463,10 +463,10 @@ pub fn mark_done_on_merge_locked(
     actor: &str,
     expect: Option<&str>,
 ) -> std::result::Result<Option<String>, DoneWriteFailure> {
-    mark_done_on_merge_locked_if(pm, lock, id, why, actor, expect, |_| Ok(()))
+    mark_done_on_merge_locked_if(pm, lock, id, why, actor, expect, |_, _| Ok(()))
 }
 
-/// Check the freshly loaded project after the status CAS and before any write.
+/// Check the freshly loaded project and issue after the status CAS and before any write.
 /// `validate` must be local; no network probes while holding the tracker lock.
 pub(crate) fn mark_done_on_merge_locked_if(
     pm: &Pm,
@@ -475,7 +475,7 @@ pub(crate) fn mark_done_on_merge_locked_if(
     why: &str,
     actor: &str,
     expect: Option<&str>,
-    validate: impl FnOnce(&project::Project) -> Result<()>,
+    validate: impl FnOnce(&project::Project, &model::Front) -> Result<()>,
 ) -> std::result::Result<Option<String>, DoneWriteFailure> {
     lock.check_tracker(pm)
         .map_err(|error| DoneWriteFailure { error, from: None })?;
@@ -490,7 +490,7 @@ pub(crate) fn mark_done_on_merge_locked_if(
         {
             return Ok(Some(front.status));
         }
-        validate(&project)?;
+        validate(&project, &front)?;
         crate::issue::plan::check_status_write(&pm.dir, &front, "done")?;
         front.status = "done".to_string();
         let file = dir.join("issue.md");

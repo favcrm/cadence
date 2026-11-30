@@ -585,7 +585,7 @@ fn classify_candidates(
                 row["reason"] = json!(why);
                 summary.held.push(p.id.clone());
             }
-            Verdict::Close(ev) => match apply_close_verdict(pm, scope, deps, &p, ev, &mut row) {
+            Verdict::Close(ev) => match apply_close_verdict(pm, scope, deps, &p, f, ev, &mut row) {
                 CloseTransition::Closed => summary.done.push(p.id.clone()),
                 CloseTransition::Failed => summary.errors.push(p.id.clone()),
                 CloseTransition::Unchanged => {}
@@ -596,11 +596,23 @@ fn classify_candidates(
     summary
 }
 
+fn delivery_refs(front: &model::Front) -> impl Iterator<Item = (&str, &str)> {
+    front.refs.iter().filter_map(|r| {
+        let target = match r.kind.as_str() {
+            "worktree" | "branch" => r.path.as_deref(),
+            "pr" => r.url.as_deref().or(r.path.as_deref()),
+            _ => None,
+        }?;
+        Some((r.kind.as_str(), target))
+    })
+}
+
 fn apply_close_verdict(
     pm: &Pm,
     scope: &ReconcileScope<'_>,
     deps: &ReconcileDeps<'_>,
     p: &probe::Probe,
+    before: &model::Front,
     ev: CloseEvidence<'_>,
     row: &mut Value,
 ) -> CloseTransition {
@@ -632,7 +644,14 @@ fn apply_close_verdict(
             &why,
             scope.actor,
             Some(&p.status),
-            |project| {
+            |project, current| {
+                if !delivery_refs(before).eq(delivery_refs(current))
+                    || before.claim.as_ref().map(|c| &c.at) != current.claim.as_ref().map(|c| &c.at)
+                {
+                    return Err(Error::rejected(
+                        "lane refs, PR refs, or claim changed during reconcile — retry",
+                    ));
+                }
                 if ev.targets.iter().all(|lane| lane.still_current(project))
                     && ev
                         .linked_targets
@@ -642,7 +661,7 @@ fn apply_close_verdict(
                     Ok(())
                 } else {
                     Err(Error::rejected(
-                        "lane tip or integration target changed during reconcile — retry",
+                        "lane tip or integration evidence changed during reconcile — retry",
                     ))
                 }
             },
@@ -997,7 +1016,7 @@ mod tests {
         }
     }
 
-    fn no_gh(_: &Path, _: &str) -> GhProbe {
+    fn no_gh(_: &Path, _: &str, _: Option<&str>) -> GhProbe {
         GhProbe::NoRemote
     }
     fn no_view(_: &Path, _: &str) -> GhProbe {
@@ -1154,7 +1173,7 @@ mod tests {
         let rig = rig();
         let id = put_issue(&rig, 3, Some("2026-09-25T10:00:00Z"));
         lane(&rig.repo, false); // local tip unmerged — gh carries the evidence
-        let pl = |_: &Path, _: &str| {
+        let pl = |_: &Path, _: &str, _: Option<&str>| {
             GhProbe::Ok(vec![Pr {
                 number: 42,
                 state: "merged".to_string(),
@@ -1172,7 +1191,7 @@ mod tests {
         let rig = rig();
         let id = put_issue(&rig, 4, Some("2026-09-27T10:00:00Z"));
         lane(&rig.repo, false);
-        let pl = |_: &Path, _: &str| {
+        let pl = |_: &Path, _: &str, _: Option<&str>| {
             GhProbe::Ok(vec![Pr {
                 number: 42,
                 state: "merged".to_string(),
@@ -1192,7 +1211,7 @@ mod tests {
         let rig = rig();
         let id = put_issue(&rig, 5, None);
         lane(&rig.repo, true); // merged AND an open follow-up PR
-        let pl = |_: &Path, _: &str| {
+        let pl = |_: &Path, _: &str, _: Option<&str>| {
             GhProbe::Ok(vec![
                 Pr {
                     number: 42,
@@ -1230,7 +1249,7 @@ mod tests {
         let rig = rig();
         let id = put_issue(&rig, 7, None);
         lane(&rig.repo, false);
-        let pl = |_: &Path, _: &str| {
+        let pl = |_: &Path, _: &str, _: Option<&str>| {
             GhProbe::Ok(vec![Pr {
                 number: 42,
                 state: "closed".to_string(),
@@ -1291,15 +1310,17 @@ mod tests {
             agent: None,
         });
         write::save_front(&dir, &front, "").unwrap();
-        let merged = |base: &'static str| move |_: &Path, url: &str| {
-            assert_eq!(url, "https://github.com/favcrm/cadence/pull/9");
-            GhProbe::Ok(vec![Pr {
-                number: 9,
-                state: "merged".to_string(),
-                merged_at: Some(1),
-                head_oid: "x".to_string(),
-                base: base.to_string(),
-            }])
+        let merged = |base: &'static str| {
+            move |_: &Path, url: &str| {
+                assert_eq!(url, "https://github.com/favcrm/cadence/pull/9");
+                GhProbe::Ok(vec![Pr {
+                    number: 9,
+                    state: "merged".to_string(),
+                    merged_at: Some(1),
+                    head_oid: "x".to_string(),
+                    base: base.to_string(),
+                }])
+            }
         };
         // A configured origin without a declared base or origin/HEAD
         // cannot establish which target the merge must reach.
@@ -1328,6 +1349,14 @@ mod tests {
     fn recorded_merged_pr_does_not_close_a_lane_with_later_work() {
         let rig = rig();
         let id = put_issue(&rig, 10, None);
+        fs::write(
+            rig.pm.dir.join(&rig.key).join("project.yaml"),
+            format!(
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    remote: https://github.com/favcrm/cadence\n    base: main\n",
+                rig.repo.display()
+            ),
+        )
+        .unwrap();
         lane(&rig.repo, false);
         let delivered_head = git(&rig.repo, &["rev-parse", "cadence/lane"]);
         let url = "https://github.com/favcrm/cadence/pull/10";
@@ -1379,7 +1408,7 @@ mod tests {
         fs::write(
             rig.pm.dir.join(&rig.key).join("project.yaml"),
             format!(
-                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    base: main\n",
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    remote: https://github.com/example/repo\n    base: main\n",
                 rig.repo.display()
             ),
         )
@@ -1458,8 +1487,47 @@ mod tests {
                 base: "main".to_string(),
             }])
         };
+        // A PR in another repository can have the same head and base;
+        // it must not prove delivery of this lane.
+        let (mut front, body) = write::load_front(&dir).unwrap();
+        front.refs.iter_mut().find(|r| r.kind == "pr").unwrap().url =
+            Some("https://github.com/other/repo/pull/70".to_string());
+        write::save_front(&dir, &front, &body).unwrap();
+        let out = sweep(&rig, false, &no_gh, &correct_base);
+        assert_ne!(out["rows"][0]["outcome"], "closed", "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+        front.refs.iter_mut().find(|r| r.kind == "pr").unwrap().url = Some(url.to_string());
+        write::save_front(&dir, &front, &body).unwrap();
+
         let out = sweep(&rig, true, &no_gh, &correct_base);
         assert_eq!(out["rows"][0]["outcome"], "would-close", "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+
+        // A recorded but absent lane cannot be its own integration target,
+        // including when the local origin is a file mirror of the named repo.
+        git(&rig.repo, &["branch", "-D", "cadence/lane"]);
+        let out = sweep(&rig, true, &no_gh, &correct_base);
+        assert_eq!(out["rows"][0]["outcome"], "would-close", "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+        fs::write(
+            rig.pm.dir.join(&rig.key).join("project.yaml"),
+            format!(
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    remote: https://github.com/example/repo\n    base: cadence/lane\n",
+                rig.repo.display()
+            ),
+        )
+        .unwrap();
+        let self_target = |_: &Path, _: &str| {
+            GhProbe::Ok(vec![Pr {
+                number: 70,
+                state: "merged".to_string(),
+                merged_at: Some(1),
+                head_oid: head.clone(),
+                base: "cadence/lane".to_string(),
+            }])
+        };
+        let out = sweep(&rig, false, &no_gh, &self_target);
+        assert_ne!(out["rows"][0]["outcome"], "closed", "{out}");
         assert_eq!(status(&rig, &id), "doing", "{out}");
     }
 
@@ -1550,7 +1618,7 @@ mod tests {
         let project = rig.pm.dir.join(&rig.key).join("project.yaml");
         let project_with_base = |base: &str| {
             format!(
-                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    base: {base}\n",
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    remote: https://github.com/example/repo\n    base: {base}\n",
                 rig.repo.display()
             )
         };
@@ -1580,7 +1648,7 @@ mod tests {
         write::save_front(&dir, &front, &body).unwrap();
         pm_commit(&rig, &id, 1_790_553_600);
         let tracker_head = git(&rig.pm.dir, &["rev-parse", "HEAD"]);
-        let no_listed_prs = |_: &Path, _: &str| GhProbe::Ok(vec![]);
+        let no_listed_prs = |_: &Path, _: &str, _: Option<&str>| GhProbe::Ok(vec![]);
         let matching_pr = || {
             GhProbe::Ok(vec![Pr {
                 number: 71,
@@ -1603,6 +1671,44 @@ mod tests {
             matching_pr()
         };
         let out = sweep(&rig, false, &no_listed_prs, &moved_target);
+        assert!(consulted.get(), "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+        assert!(out["done"].as_array().unwrap().is_empty(), "{out}");
+        assert_eq!(
+            git(&rig.pm.dir, &["rev-parse", "HEAD"]),
+            tracker_head,
+            "{out}"
+        );
+
+        // The issue can gain another lane while the PR lookup is in
+        // flight without changing status. The earlier evidence must
+        // not authorize a Done write for the new binding.
+        fs::write(&project, project_with_base("main")).unwrap();
+        let out = sweep(&rig, true, &no_listed_prs, &control);
+        assert_eq!(out["rows"][0]["outcome"], "would-close", "{out}");
+        let consulted = std::cell::Cell::new(false);
+        let moved_binding = |_: &Path, _: &str| {
+            consulted.set(true);
+            let (mut front, body) = write::load_front(&dir).unwrap();
+            let mut worktree = front
+                .refs
+                .iter()
+                .find(|r| r.kind == "worktree")
+                .unwrap()
+                .clone();
+            worktree.path = Some(rig.repo.join(".cadence/wt/new-lane").display().to_string());
+            let mut branch = front
+                .refs
+                .iter()
+                .find(|r| r.kind == "branch")
+                .unwrap()
+                .clone();
+            branch.path = Some("cadence/new-lane".to_string());
+            front.refs.extend([worktree, branch]);
+            write::save_front(&dir, &front, &body).unwrap();
+            matching_pr()
+        };
+        let out = sweep(&rig, false, &no_listed_prs, &moved_binding);
         assert!(consulted.get(), "{out}");
         assert_eq!(status(&rig, &id), "doing", "{out}");
         assert!(out["done"].as_array().unwrap().is_empty(), "{out}");

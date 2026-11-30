@@ -173,7 +173,21 @@ pub(crate) fn same_tree(root: &Path, tip: &str, into: &str) -> bool {
 /// is reported as `merged_by`.
 #[doc(hidden)]
 pub fn merge_rule(root: &Path, pr_head: &str, tip: &str, into: &str) -> Option<&'static str> {
-    merge_rule_at(root, pr_head, tip, into, Some(into))
+    merge_rule_at(root, pr_head, tip, into, Some(into)).map(|proof| proof.label())
+}
+
+pub(crate) enum MergeProof {
+    Ancestry,
+    Pr(String),
+}
+
+impl MergeProof {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::Ancestry => "ancestry",
+            Self::Pr(_) => "pr",
+        }
+    }
 }
 
 /// Local ancestry uses the captured revision. An exact PR uses the base
@@ -184,12 +198,12 @@ pub(crate) fn merge_rule_at(
     tip: &str,
     into: &str,
     revision: Option<&str>,
-) -> Option<&'static str> {
+) -> Option<MergeProof> {
     if revision.is_some_and(|rev| ancestor(root, tip, rev)) {
-        return Some("ancestry");
+        return Some(MergeProof::Ancestry);
     }
-    if pr_merged(root, pr_head, tip, into) {
-        return Some("pr");
+    if let Some(slug) = pr_merged(root, pr_head, tip, into) {
+        return Some(MergeProof::Pr(slug));
     }
     None
 }
@@ -274,6 +288,12 @@ pub(crate) fn patch_applied(root: &Path, tip: &str, into: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// Resolve origin's GitHub repository using only local Git configuration.
+pub(crate) fn origin_github_slug(root: &Path) -> Option<String> {
+    let url = git_local(root, &["remote", "get-url", "origin"]).ok()?;
+    github_slug(&url)
+}
+
 /// A merged GitHub PR counts only when its recorded head commit is
 /// exactly `tip` — the name alone is not evidence (a reused branch
 /// name), and a head that merely descends from or precedes `tip` does
@@ -281,13 +301,8 @@ pub(crate) fn patch_applied(root: &Path, tip: &str, into: &str) -> bool {
 /// origin's own GitHub repository (`-R <slug>`), never gh's default
 /// repo, and the PR's `baseRefName` must be the default ref. Any
 /// failure falls through: gh is a hint, never the only authority.
-pub(crate) fn pr_merged(root: &Path, branch: &str, tip: &str, into: &str) -> bool {
-    let Ok(url) = git(root, &["remote", "get-url", "origin"]) else {
-        return false;
-    };
-    let Some(slug) = github_slug(&url) else {
-        return false;
-    };
+fn pr_merged(root: &Path, branch: &str, tip: &str, into: &str) -> Option<String> {
+    let slug = origin_github_slug(root)?;
     let base_name = target_branch(into);
     let mut cmd = Command::new("gh");
     cmd.args([
@@ -305,22 +320,20 @@ pub(crate) fn pr_merged(root: &Path, branch: &str, tip: &str, into: &str) -> boo
         "10",
     ])
     .current_dir(root);
-    let Ok(out) = crate::gh_guard::run(&mut cmd, Duration::from_secs(10)) else {
-        return false;
-    };
+    let out = crate::gh_guard::run(&mut cmd, Duration::from_secs(10)).ok()?;
     if !out.status.success() {
-        return false;
+        return None;
     }
-    let Ok(prs) = serde_json::from_slice::<Value>(&out.stdout) else {
-        return false;
-    };
-    prs.as_array().is_some_and(|prs| {
-        prs.iter().any(|pr| {
-            pr["headRefOid"].as_str() == Some(tip)
-                && pr["baseRefName"].as_str() == Some(base_name)
-                && pr["mergedAt"].as_str().is_some_and(|t| !t.is_empty())
+    let prs = serde_json::from_slice::<Value>(&out.stdout).ok()?;
+    prs.as_array()
+        .is_some_and(|prs| {
+            prs.iter().any(|pr| {
+                pr["headRefOid"].as_str() == Some(tip)
+                    && pr["baseRefName"].as_str() == Some(base_name)
+                    && pr["mergedAt"].as_str().is_some_and(|t| !t.is_empty())
+            })
         })
-    })
+        .then_some(slug)
 }
 
 #[cfg(test)]
@@ -397,6 +410,7 @@ mod tests {
             into_sha: Some(merge_target_oid(&root, "refs/heads/main").unwrap()),
             remote_tip: None,
             remote_cmp: true,
+            pr_repo: None,
             remote_note: None,
         };
         let (how, deletable, block) = survivability(&ev, &root, "cadence/lane");

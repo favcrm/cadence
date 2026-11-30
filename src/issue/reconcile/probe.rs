@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::issue::{board, finish, line_times::LineTimes, model, project, start, task_report, time};
+use crate::issue::{
+    board, finish, line_times::LineTimes, model, project, start, task_report, time,
+};
 use crate::worktree::layout;
 
 /// One GitHub PR row relevant to an issue lane.
@@ -37,21 +39,20 @@ pub(super) enum GhProbe {
     Ok(Vec<Pr>),
 }
 
-/// The `gh pr list --head` lookup seam — tests inject answers.
-pub(super) type PrLookup<'a> = &'a dyn Fn(&Path, &str) -> GhProbe;
+/// The `gh pr list --head` lookup seam — scoped to the captured origin.
+pub(super) type PrLookup<'a> = &'a dyn Fn(&Path, &str, Option<&str>) -> GhProbe;
 /// The `gh pr view <url>` lookup seam for `ref pr:` targets.
 pub(super) type PrView<'a> = &'a dyn Fn(&Path, &str) -> GhProbe;
 
 /// Real `gh` lookups (bounded, like `finish::pr_merged`).
-pub(super) fn gh_list(root: &Path, branch: &str) -> GhProbe {
-    let Ok(url) = finish::git(root, &["remote", "get-url", "origin"]) else {
+pub(super) fn gh_list(root: &Path, branch: &str, repo: Option<&str>) -> GhProbe {
+    let Some(repo) = repo else {
         return GhProbe::NoRemote;
     };
-    if !url.contains("github.com") {
-        return GhProbe::NoRemote;
-    }
     let mut cmd = Command::new("gh");
     cmd.args([
+        "-R",
+        repo,
         "pr",
         "list",
         "--head",
@@ -279,6 +280,8 @@ pub(super) struct LaneTarget<'a> {
     into: Option<String>,
     oid: Option<String>,
     tip: Option<String>,
+    origin: Option<String>,
+    declared_repo: Option<String>,
 }
 
 impl LaneTarget<'_> {
@@ -290,9 +293,20 @@ impl LaneTarget<'_> {
                 .and_then(|into| finish::merge_target_oid(self.root, into))
                 == self.oid
             && lane_tip(self.root, self.branch).map(|(oid, _)| oid) == self.tip
+            && finish::origin_github_slug(self.root) == self.origin
+            && (self.declared_repo.is_none()
+                || declared_lane_repo(project, self.root) == self.declared_repo)
     }
 
-    fn covers_linked(&self, pr: &Pr) -> bool {
+    fn covers_linked(&self, repo: &str, pr: &Pr) -> bool {
+        if !self
+            .origin
+            .as_deref()
+            .or(self.declared_repo.as_deref())
+            .is_some_and(|lane_repo| lane_repo.eq_ignore_ascii_case(repo))
+        {
+            return false;
+        }
         self.into
             .as_deref()
             .zip(self.tip.as_deref())
@@ -307,27 +321,47 @@ pub(super) struct LinkedTarget {
 }
 
 impl LinkedTarget {
-    fn resolve(p: &Probe, project: &project::Project, url: &str) -> Option<Self> {
-        let (repo, _) = task_report::parse_pr_url(url).ok()?;
-        let branch = linked_base(p, project, &repo)?;
-        Some(Self { repo, branch })
-    }
-
     pub(super) fn still_current(&self, p: &Probe, project: &project::Project) -> bool {
         linked_base(p, project, &self.repo).as_deref() == Some(self.branch.as_str())
     }
 }
 
+fn configured_repo_slug(remote: &str) -> Option<String> {
+    finish::github_slug(remote).or_else(|| {
+        project::normalize_remote(remote)
+            .strip_prefix("github.com/")
+            .map(str::to_owned)
+    })
+}
+
+fn declared_checkout_repos<'a>(
+    project: &'a project::Project,
+    root: &Path,
+) -> impl Iterator<Item = String> + 'a {
+    let root = root.canonicalize().ok();
+    project.repos.iter().filter_map(move |repo| {
+        let remote = repo.remote.as_deref()?;
+        let path = project::expand_home(repo.path.as_deref()?)
+            .canonicalize()
+            .ok()?;
+        if path.as_path() != root.as_deref()? {
+            return None;
+        }
+        configured_repo_slug(remote)
+    })
+}
+
+fn declared_lane_repo(project: &project::Project, root: &Path) -> Option<String> {
+    let mut repos = declared_checkout_repos(project, root);
+    let repo = repos.next()?;
+    repos
+        .all(|other| other.eq_ignore_ascii_case(&repo))
+        .then_some(repo)
+}
+
 fn linked_base(p: &Probe, project: &project::Project, slug: &str) -> Option<String> {
-    let remote = format!("github.com/{slug}");
-    let matches_slug = |url: &str| {
-        finish::github_slug(url).is_some_and(|origin| origin.eq_ignore_ascii_case(slug))
-    };
     let checkout_matches = |root: &Path| {
-        finish::git(root, &["remote", "get-url", "origin"])
-            .ok()
-            .as_deref()
-            .is_some_and(matches_slug)
+        finish::origin_github_slug(root).is_some_and(|origin| origin.eq_ignore_ascii_case(slug))
     };
     let mut configured = None;
     let mut checkouts = Vec::new();
@@ -335,7 +369,7 @@ fn linked_base(p: &Probe, project: &project::Project, slug: &str) -> Option<Stri
         let named = repo
             .remote
             .as_deref()
-            .map(|r| matches_slug(r) || project::normalize_remote(r).eq_ignore_ascii_case(&remote));
+            .map(|r| configured_repo_slug(r).is_some_and(|repo| repo.eq_ignore_ascii_case(slug)));
         if named == Some(false) {
             continue;
         }
@@ -370,9 +404,12 @@ fn linked_base(p: &Probe, project: &project::Project, slug: &str) -> Option<Stri
             .map(PathBuf::as_path)
             .chain(recorded)
             .filter_map(|root| {
-                finish::git(root, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
-                    .ok()
-                    .filter(|r| r.starts_with("refs/remotes/origin/"))
+                finish::git(
+                    root,
+                    &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+                )
+                .ok()
+                .filter(|r| r.starts_with("refs/remotes/origin/"))
             });
         let reference = refs.next()?;
         if !refs.all(|r| r == reference) {
@@ -380,9 +417,12 @@ fn linked_base(p: &Probe, project: &project::Project, slug: &str) -> Option<Stri
         }
         finish::target_branch(&reference).to_owned()
     };
-    (!p.lanes
-        .iter()
-        .any(|(lane, root)| lane == &branch && checkout_matches(root)))
+    (!p.lanes.iter().any(|(lane, root)| {
+        lane == &branch
+            && (checkout_matches(root)
+                || declared_checkout_repos(project, root)
+                    .any(|repo| repo.eq_ignore_ascii_case(slug)))
+    }))
     .then_some(branch)
 }
 
@@ -413,6 +453,12 @@ pub(super) fn classify<'a>(
     let mut unverified: Vec<String> = Vec::new();
 
     for (branch, root) in &p.lanes {
+        let origin = finish::origin_github_slug(root);
+        let declared_repo = if origin.is_none() && !p.pr_urls.is_empty() {
+            project.and_then(|project| declared_lane_repo(project, root))
+        } else {
+            None
+        };
         let into = project.and_then(|project| lane_integration(project, root, branch));
         let oid = into
             .as_deref()
@@ -449,8 +495,15 @@ pub(super) fn classify<'a>(
             saw_not_started = true;
         } else if let (Some(t), Some(into)) = (tip, into.as_deref()) {
             // Local merge evidence — ancestry | cherry | patch | pr.
-            let local =
-                finish::merge_rule_at(root, branch, t, into, oid.as_deref()).or_else(|| {
+            let local = finish::merge_rule_at(root, branch, t, into, oid.as_deref())
+                .filter(|proof| match proof {
+                    finish::MergeProof::Ancestry => true,
+                    finish::MergeProof::Pr(repo) => origin
+                        .as_deref()
+                        .is_some_and(|origin| origin.eq_ignore_ascii_case(repo)),
+                })
+                .map(|proof| proof.label())
+                .or_else(|| {
                     oid.as_deref()
                         .and_then(|rev| finish::content_hint(root, t, rev))
                 });
@@ -461,7 +514,7 @@ pub(super) fn classify<'a>(
                 saw_unmerged = true;
             }
         }
-        match pr_list(root, branch) {
+        match pr_list(root, branch, origin.as_deref()) {
             GhProbe::NoRemote => row["prs"] = json!("no-remote"),
             GhProbe::Unreachable => {
                 unverified.push(branch.clone());
@@ -494,19 +547,28 @@ pub(super) fn classify<'a>(
             into,
             oid,
             tip: tip_pair.map(|(tip, _)| tip),
+            origin,
+            declared_repo,
         });
         detail_lanes.push(row);
     }
     let cwd = p.any_root.as_deref().unwrap_or_else(|| Path::new("."));
     for url in &p.pr_urls {
-        let target = if has_live_lane {
-            None
-        } else {
-            project.and_then(|project| LinkedTarget::resolve(p, project, url))
-        };
-        let mut used_target = false;
         match pr_view(cwd, url) {
             GhProbe::Ok(prs) => {
+                let repo = if prs.iter().any(|pr| pr.state == "merged") {
+                    task_report::parse_pr_url(url).ok().map(|(repo, _)| repo)
+                } else {
+                    None
+                };
+                let target = if has_live_lane {
+                    None
+                } else {
+                    repo.as_deref()
+                        .zip(project)
+                        .and_then(|(repo, project)| linked_base(p, project, repo))
+                };
+                let mut used_target = false;
                 for pr in prs {
                     match pr.state.as_str() {
                         "open" => {
@@ -515,16 +577,18 @@ pub(super) fn classify<'a>(
                         "closed" => closed_pr = true,
                         "merged" => {
                             if has_live_lane {
-                                // Require coverage of live work, not just a merged PR.
-                                if !targets.iter().any(|lane| lane.covers_linked(&pr)) {
+                                // A merge in another repository cannot cover this lane.
+                                if !repo.as_deref().is_some_and(|repo| {
+                                    targets.iter().any(|lane| lane.covers_linked(repo, &pr))
+                                }) {
                                     continue;
                                 }
                             } else {
-                                let Some(target) = &target else {
+                                let Some(branch) = &target else {
                                     unverified_target_merge = true;
                                     continue;
                                 };
-                                if pr.base != target.branch {
+                                if pr.base != *branch {
                                     saw_unmerged = true;
                                     continue;
                                 }
@@ -536,11 +600,13 @@ pub(super) fn classify<'a>(
                         _ => {}
                     }
                 }
+                if let Some((repo, branch)) = repo.zip(target).filter(|_| used_target) {
+                    linked_targets.push(LinkedTarget { repo, branch });
+                }
             }
             GhProbe::Unreachable => unverified.push(url.clone()),
             GhProbe::NoRemote => {}
         }
-        linked_targets.extend(target.filter(|_| used_target));
     }
 
     let mut detail = json!({"lanes": detail_lanes});

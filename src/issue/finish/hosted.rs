@@ -82,6 +82,7 @@ pub fn release_hosted_lane(
         into,
         remote_tip: tracking_tip(root, branch),
         remote_cmp: false,
+        pr_repo: None,
         remote_note: None,
     };
     // Removing the worktree deletes ignored files silently (this repo ignores

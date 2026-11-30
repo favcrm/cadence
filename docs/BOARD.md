@@ -1588,8 +1588,10 @@ command fetches the integration branch to guess where the work landed.
 For an issue with only a linked GitHub PR and no live lane, reconcile still
 requires a merge into that PR repository's integration branch. Register
 the checkout in `repos`, or declare its `remote` and `base` together
-when no checkout is available. A linked PR into a different branch
-does not close the issue.
+when no checkout is available. A linked PR must land in the lane's
+repository (when there is a live lane) and into the verified branch.
+Reconcile rechecks the ticket's refs and claim before writing `done`;
+native finish rechecks the repository when PR evidence covers a deletion.
 
 `issue finish` then runs `git worktree remove`, deletes the local branch (with
 `--remote` the remote one too), and lands one tracker commit

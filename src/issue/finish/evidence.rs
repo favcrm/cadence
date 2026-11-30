@@ -38,6 +38,7 @@ pub(crate) struct Evidence {
     pub(crate) state: Branch,
     pub(crate) into: Option<String>,
     pub(crate) into_sha: Option<String>,
+    pub(crate) pr_repo: Option<String>,
     pub(crate) remote_tip: Option<String>,
     pub(crate) remote_cmp: bool,
     pub(crate) remote_note: Option<String>,
@@ -116,6 +117,7 @@ pub(crate) fn tracking_tip(root: &Path, branch: &str) -> Option<String> {
 pub(crate) fn evidence(t: &Target, remote: bool) -> Evidence {
     let tip = branch_tip(&t.root, &t.branch);
     let (into, into_sha) = t.merge_target();
+    let mut pr_repo = None;
     let state = match tip {
         None => Branch::Gone,
         Some(tip) if not_started(&t.root, &t.branch, &tip) => Branch::NotStarted { tip },
@@ -123,7 +125,13 @@ pub(crate) fn evidence(t: &Target, remote: bool) -> Evidence {
             .as_deref()
             .and_then(|into| merge_rule_at(&t.root, &t.branch, &tip, into, into_sha.as_deref()))
         {
-            Some(how) => Branch::Merged { how, tip },
+            Some(proof) => {
+                let how = proof.label();
+                if let MergeProof::Pr(slug) = proof {
+                    pr_repo = Some(slug);
+                }
+                Branch::Merged { how, tip }
+            }
             None => Branch::Open { tip },
         },
     };
@@ -161,6 +169,7 @@ pub(crate) fn evidence(t: &Target, remote: bool) -> Evidence {
         state,
         into,
         into_sha,
+        pr_repo,
         remote_tip,
         remote_cmp,
         remote_note,
@@ -240,6 +249,13 @@ pub(crate) fn stale_evidence_reason(
     ev: &Evidence,
     current_target: impl FnOnce() -> (Option<String>, Option<String>),
 ) -> Option<String> {
+    if let Some(repo) = &ev.pr_repo {
+        if !origin_github_slug(root).is_some_and(|current| current.eq_ignore_ascii_case(repo)) {
+            return Some(
+                "origin GitHub repository changed or is unknown during finish — retry".to_string(),
+            );
+        }
+    }
     if !branch.is_empty() {
         let tip_now = branch_tip(root, branch);
         let ev_tip = match &ev.state {
@@ -352,6 +368,7 @@ mod tests {
             into_sha: Some(merge_target_oid(root, "refs/heads/main").unwrap()),
             remote_tip: remote.map(str::to_string),
             remote_cmp: true,
+            pr_repo: None,
             remote_note: None,
         }
     }
