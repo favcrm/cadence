@@ -5,6 +5,15 @@
  * SDK, its prompt sections and its hooks stay private to this package.
  */
 export { HostedSession } from "./hosted-session.ts";
+export {
+  historySearchTools,
+  readThreadWindow,
+  searchThreadHistory,
+  type HistorySearchHit,
+  type HistorySearchResult,
+  type HistoryWindowEntry,
+  type HistoryWindowResult,
+} from "./history-search.ts";
 export type {
   AppScope,
   AskResult,

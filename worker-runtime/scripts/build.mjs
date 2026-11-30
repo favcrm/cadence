@@ -90,6 +90,7 @@ const publicDeclarations = [
   "index.d.ts",
   "hosted-session.d.ts",
   "contract.d.ts",
+  "history-search.d.ts",
   "master.d.ts",
   "testing.d.ts",
   "tool-policy.d.ts",
