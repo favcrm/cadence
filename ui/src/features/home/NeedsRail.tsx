@@ -27,7 +27,6 @@ import {
   type FeedCategory,
   type FeedCategoryKey,
   type UnifiedTodoItem,
-  type RailTone,
 } from "./railModel";
 import { decisionReviewHead, nextDecisionToken, type HomeDecisionOpen } from "../../lib/workItems";
 import {
@@ -46,7 +45,7 @@ import type { HostedTemplateList, HostedTemplateRail } from "../templates/Hosted
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import Link from "../../ui/Link";
 import { HostedDeliveryActivityDrawer } from "./HostedMergeGate";
-import { deliveryTargetKey, useManagedDeliveryActivity } from "./useManagedDeliveryActivity";
+import { deliveryTargetKey, type ManagedDeliveryActivity } from "./useManagedDeliveryActivity";
 
 export { NeedMenu } from "./NeedMenu";
 
@@ -55,45 +54,8 @@ export type DocumentFollowUpState = DocumentFollowUps | { status: "loading" };
 const APPROVAL_PREVIEW = 3;
 const RAIL_WIDTH = 1100;
 type ActivityFilter = FeedCategory | "tickets" | "workspace";
-const NO_DELIVERY_TARGETS: readonly ManagedDeliveryTarget[] = [];
-
-type DeliveryCard = {
-  kind: "managed_delivery";
-  key: string;
-  target: ManagedDeliveryTarget;
-  head: string | null;
-  placement: "approval" | "attention" | "recent";
-  label: string;
-  tone: RailTone;
-  live?: boolean;
-  summary?: string;
-  at: number;
-};
-
-function deliveryCardStatus(
-  phase: string,
-  allPassed: boolean,
-  wasEjected: boolean,
-): Pick<DeliveryCard, "placement" | "label" | "tone" | "live" | "summary"> {
-  switch (phase) {
-    case "ready_for_approval": return { placement: "approval", label: "Ready for approval", tone: "warn" };
-    case "ready_to_queue": return { placement: "attention", label: "Ready to queue", tone: "info", summary: "Already approved" };
-    case "not_started": return { placement: "attention", label: "Start managed reviews", tone: "info" };
-    case "changes_requested": return { placement: "attention", label: "Review needs attention", tone: "warn" };
-    case "reviewing": return { placement: "recent", label: "Reviews in progress", tone: "info", live: true };
-    case "waiting_for_gate":
-      if (wasEjected) return { placement: "attention", label: "Removed from merge queue", tone: "warn" };
-      return allPassed
-        ? { placement: "recent", label: "Reviews finished", tone: "ok", summary: "Waiting for merge checks" }
-        : { placement: "recent", label: "Waiting for merge checks", tone: "muted" };
-    case "merge_requested": return { placement: "recent", label: "Merge requested", tone: "info" };
-    case "queued": return { placement: "recent", label: "Queued", tone: "ok" };
-    case "merged": return { placement: "recent", label: "Merged", tone: "ok" };
-    case "queue_unconfirmed": return { placement: "attention", label: "Queue status unconfirmed", tone: "warn" };
-    case "queue_unavailable": return { placement: "attention", label: "GitHub queue unavailable", tone: "warn" };
-    default: return { placement: "attention", label: "Delivery status unavailable", tone: "muted" };
-  }
-}
+type DeliveryCard = ManagedDeliveryActivity["cards"][number];
+const NO_DELIVERY_CARDS: readonly DeliveryCard[] = [];
 
 interface ActivityEntry {
   at: number;
@@ -110,6 +72,7 @@ function ageAt(at: number): string | undefined {
 export default function NeedsRail({
   overview,
   documentFollowUps,
+  managedDelivery,
   readOnly,
   canLocalDispatch = false,
   scopedHost = false,
@@ -133,6 +96,7 @@ export default function NeedsRail({
   /** Only Master Home supplies the existing operator overview. */
   overview?: ResourceState<Overview>;
   documentFollowUps?: DocumentFollowUpState;
+  managedDelivery?: ManagedDeliveryActivity;
   readOnly: boolean;
   canLocalDispatch?: boolean;
   scopedHost?: boolean;
@@ -171,50 +135,11 @@ export default function NeedsRail({
   const t = useTranslate();
   const privateHome = overview === undefined;
   const overviewData = overview?.data;
-  const targets = readOnly ? NO_DELIVERY_TARGETS : (overviewData?.managed_delivery_targets ?? NO_DELIVERY_TARGETS);
-  const { snapshots: deliverySnapshots, refresh: refreshDelivery } = useManagedDeliveryActivity(targets, (ready) => {
-    const first = ready[0]!;
-    onToast?.(
-      ready.length > 1
-        ? t("{count} pull requests need your decision in Activity.").replace("{count}", String(ready.length))
-        : t(first.phase === "ready_to_queue"
-          ? "{issue} is approved and ready to queue."
-          : "{issue} is ready for your approval.").replace("{issue}", first.issue),
-    );
-  });
-  const managedReadyHeads = useMemo(() => {
-    const heads = new Map<string, string>();
-    for (const target of targets) {
-      const snapshot = deliverySnapshots.get(deliveryTargetKey(target));
-      if (snapshot?.review.phase === "ready_for_approval" || snapshot?.review.phase === "ready_to_queue") {
-        heads.set(`${target.issue}\t${target.repo}#${target.pr}`, snapshot.head);
-      }
-    }
-    return heads;
-  }, [targets, deliverySnapshots]);
-  const deliveryCards: DeliveryCard[] = [];
-  let deliveryLoading = false;
-  for (const target of targets) {
-    const key = deliveryTargetKey(target);
-    const snapshot = deliverySnapshots.get(key);
-    if (snapshot === undefined) {
-      deliveryLoading = true;
-      continue;
-    }
-    const slots = snapshot?.review.slots ?? [];
-    const phase = snapshot?.review.phase ?? "unavailable";
-    let at = 0;
-    if (!["merged", "queued", "merge_requested"].includes(phase))
-      for (const slot of slots) at = Math.max(at, slot.at ?? 0);
-    deliveryCards.push({
-      kind: "managed_delivery",
-      key,
-      target,
-      head: snapshot?.head ?? null,
-      at,
-      ...deliveryCardStatus(phase, slots.length > 0 && slots.every((slot) => slot.status === "pass"), snapshot?.wasEjected ?? false),
-    });
-  }
+  const deliveryCards = !readOnly ? managedDelivery?.cards ?? NO_DELIVERY_CARDS : NO_DELIVERY_CARDS;
+  const deliveryLoading = !readOnly && managedDelivery?.loading === true;
+  const activeDeliveryTarget = deliveryTarget && !readOnly && managedDelivery?.targets.some(
+    (target) => deliveryTargetKey(target) === deliveryTargetKey(deliveryTarget),
+  ) ? deliveryTarget : null;
   const pendingDocuments = documentFollowUps?.status === "ready" && !readOnly ? documentFollowUps.pending : [];
   const recentDocuments = documentFollowUps?.status === "ready" ? documentFollowUps.recent : [];
   const split = todoSplit(overviewData?.needs_me);
@@ -229,9 +154,9 @@ export default function NeedsRail({
 
   const stagedCards = useMemo(() => staged.pending.map((w) => stagedNeed(w, t)), [staged.pending, t]);
   const todo = useMemo(() => withStaged(split.todo.filter((need) =>
-    need.action.type !== "merge" || !need.action.sha ||
-      managedReadyHeads.get(`${need.action.issue}\t${need.action.pr?.toLowerCase()}`) !== need.action.sha.toLowerCase(),
-  ), stagedCards), [split.todo, stagedCards, managedReadyHeads]);
+    need.action.type !== "merge" || readOnly ||
+      !managedDelivery?.replaces(need.action.issue, need.action.pr, need.action.sha),
+  ), stagedCards), [split.todo, stagedCards, readOnly, managedDelivery]);
 
   // The staged detail: the ids that were waiting when it opened, and where in them it is.
   const [review, setReview] = useState<{ queue: string[]; at: number } | null>(null);
@@ -244,7 +169,7 @@ export default function NeedsRail({
   };
   const closeDelivery = () => {
     setDeliveryTarget(null);
-    if (deliveryTarget) refreshDelivery(deliveryTarget);
+    if (activeDeliveryTarget) managedDelivery?.refresh(activeDeliveryTarget);
     restoreRailFocus(detailOpener.current);
   };
   const closeDrawerImmediate = () => setDrawerToken(null);
@@ -276,6 +201,12 @@ export default function NeedsRail({
       back?.focus({ preventScroll: true });
     }, 20);
   };
+
+  useLayoutEffect(() => {
+    if (!deliveryTarget || activeDeliveryTarget) return;
+    setDeliveryTarget(null);
+    restoreRailFocus(detailOpener.current);
+  }, [deliveryTarget, activeDeliveryTarget]);
 
   // An issue opened from the slide-over leaves Home — drop the drawer so
   // a stale overlay never hangs over the navigation.
@@ -417,7 +348,7 @@ export default function NeedsRail({
   const pending = unifiedTodos.filter((row) => row.kind !== "need" || !isDone(row.need));
   const approvals: (UnifiedTodoItem | DeliveryCard)[] = deliveryCards.filter((card) => card.placement === "approval");
   const attention: (UnifiedTodoItem | DeliveryCard)[] = deliveryCards.filter((card) => card.placement === "attention");
-  const deliveryWaiting = approvals.length + attention.length;
+  const deliveryWaiting = !readOnly ? managedDelivery?.pendingCount ?? 0 : 0;
   for (const row of pending) {
     const batch = row.kind === "need" && row.need.action.type === "staged" ? row.need.action.batch : null;
     if (row.category === "approvals" && batch?.status !== "running" && batch?.status !== "partial_failed") approvals.push(row);
@@ -820,8 +751,8 @@ export default function NeedsRail({
     for (const item of items) {
       const action = item.operator_action;
       const head = action?.head_sha ?? item.head_sha;
-      if (item.state === "action_required" && action?.kind === "delivery_enqueue" && head &&
-          managedReadyHeads.get(`${item.ticket_id}\t${item.pr_ref?.toLowerCase()}`) === head.toLowerCase()) continue;
+      if (!readOnly && item.state === "action_required" && action?.kind === "delivery_enqueue" &&
+          managedDelivery?.replaces(item.ticket_id, item.pr_ref, head)) continue;
       const at = activityTimeMs(item.updated_at);
       const row = (
         <li key={`agent:${item.id}`} className="needrow" data-feed-item={item.id} data-feed-state={item.state}>
@@ -1126,10 +1057,10 @@ export default function NeedsRail({
         onOpenIssue={openIssue}
         onClose={closeFeedDetail}
       />
-      {deliveryTarget && !readOnly && targets.some((target) => deliveryTargetKey(target) === deliveryTargetKey(deliveryTarget)) && (
+      {activeDeliveryTarget && (
         <HostedDeliveryActivityDrawer
-          key={`${deliveryTargetKey(deliveryTarget)}\t${deliveryTarget.head}`}
-          target={deliveryTarget}
+          key={`${deliveryTargetKey(activeDeliveryTarget)}\t${activeDeliveryTarget.head}`}
+          target={activeDeliveryTarget}
           readOnly={readOnly}
           onOpenIssue={onOpenIssue ? (issue) => {
             setDeliveryTarget(null);
@@ -1137,7 +1068,7 @@ export default function NeedsRail({
           } : undefined}
           onClose={closeDelivery}
           onChange={() => {
-            refreshDelivery(deliveryTarget);
+            managedDelivery?.refresh(activeDeliveryTarget);
             void resources.overview.revalidate();
           }}
         />

@@ -8,6 +8,8 @@ export {};
  */
 import type { Agent, AgentFeedItem, Overview } from "../src/lib/types";
 import type { ResourceState } from "../src/lib/cache";
+import type * as ManagedDeliveryModule from "../src/features/home/useManagedDeliveryActivity";
+import type * as TodoLocalModule from "../src/features/home/todoLocal";
 
 declare function require(name: string): any;
 
@@ -79,6 +81,8 @@ async function main() {
   const { resources } = require("../src/lib/resources") as typeof import("../src/lib/resources");
   const { allowPrivateReads, resetPrivateSession } = require("../src/lib/privateSession") as typeof import("../src/lib/privateSession");
   const NeedsRail = (require("../src/features/home/NeedsRail") as typeof import("../src/features/home/NeedsRail")).default;
+  const { useManagedDeliveryActivity } = require("../src/features/home/useManagedDeliveryActivity") as typeof ManagedDeliveryModule;
+  const { useHomeCount } = require("../src/features/home/todoLocal") as typeof TodoLocalModule;
   const {
     buildFallbackFeedItems,
     feedCategoriesForItem,
@@ -137,6 +141,7 @@ async function main() {
     assert(fallback.length === 1 && fallback[0].state === "unverifiable", "running + silent >= 240s decays to unverifiable");
 
     // 2. Mounted Home activity interaction
+    let compatibleGate = false;
     globalThis.fetch = (async (input: unknown) => {
       const pathname = new URL(String(input), "http://localhost").pathname;
       if (pathname === "/api/agents") {
@@ -156,8 +161,9 @@ async function main() {
           project: "cadence", issue: "CAD-2777", repo: "favcrm/cadence", pr: 2157,
           state: "ready",
           details: { head_sha: feedItems[0]!.head_sha, reasons: [] },
-          managed_review: { phase: "ready_to_queue", slots: [] },
+          managed_review: { phase: compatibleGate ? "not_started" : "ready_to_queue", slots: [] },
           // An incompatible response omits the drawer's checklist.
+          ...(compatibleGate ? { checklist: [] } : {}),
         });
       }
       return new Response(JSON.stringify({}), { headers: { "Content-Type": "application/json" } });
@@ -193,21 +199,27 @@ async function main() {
     document.body.append(host);
     const root = createRoot(host);
 
-    await React.act(async () => {
-      root.render(
-        React.createElement(
-          LocaleProvider,
-          null,
-          React.createElement(NeedsRail, {
-            overview,
-            readOnly: false,
-            streamDegraded: false,
-            onAskFeedItem: (item: AgentFeedItem) => asked.push(item),
-          }),
-        ),
+    function Probe({ data, streamDegraded }: { data: ResourceState<Overview>; streamDegraded: boolean }) {
+      const managedDelivery = useManagedDeliveryActivity(data.data?.managed_delivery_targets, true, () => {});
+      const homeCount = useHomeCount(data.data?.needs_me, 0, data.data, managedDelivery);
+      return React.createElement(React.Fragment, null,
+        React.createElement("output", { "aria-label": "Home count" }, homeCount),
+        React.createElement(NeedsRail, {
+          overview: data,
+          managedDelivery,
+          readOnly: false,
+          streamDegraded,
+          onAskFeedItem: (item: AgentFeedItem) => asked.push(item),
+        }),
       );
-    });
-    await flush();
+    }
+    async function renderProbe(data: ResourceState<Overview>, streamDegraded = false) {
+      await React.act(async () => {
+        root.render(React.createElement(LocaleProvider, null, React.createElement(Probe, { data, streamDegraded })));
+      });
+      await flush();
+    }
+    await renderProbe(overview);
 
     assert(!Array.from(host.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Feed"), "no Feed tab is needed to access activity");
 
@@ -263,22 +275,32 @@ async function main() {
     });
     assert(asked.length === 1 && asked[0].id === operatorItem.id, "drawer Ask callback receives the selected Feed item");
     // Rerender with streamDegraded=true -> shows Poll 15s badge.
-    await React.act(async () => {
-      root.render(
-        React.createElement(
-          LocaleProvider,
-          null,
-          React.createElement(NeedsRail, {
-            overview,
-            readOnly: false,
-            streamDegraded: true,
-            onAskFeedItem: (item: AgentFeedItem) => asked.push(item),
-          }),
-        ),
-      );
-    });
+    await renderProbe(overview, true);
     const pollPill = host.querySelector(".rail-stream-pill.warn");
     assert(pollPill?.textContent?.trim() === "Poll 15s", "streamDegraded flips indicator to Poll 15s");
+
+    const retired = { ...overview, data: { ...overview.data!, managed_delivery_targets: [] } };
+    await renderProbe(retired, true);
+    compatibleGate = true;
+    Object.defineProperty(win, "innerWidth", { value: 1440, configurable: true });
+    await renderProbe(overview, true);
+    const openDelivery = [...host.querySelectorAll<HTMLButtonElement>(".rc-title")]
+      .find((button) => button.textContent === "Hosted issue controls");
+    assert(openDelivery && !openDelivery.disabled, "a verified managed action is usable");
+    assert(host.querySelector(".needbtn .chip")?.textContent?.trim() === "1", "the rail launcher counts the managed-only action");
+    assert(host.querySelector('[aria-label="Home count"]')?.textContent === "1", "the Home badge counts the same action");
+    await React.act(async () => { openDelivery.focus(); openDelivery.click(); });
+    assert(document.querySelector('[data-drawer="delivery-activity"]'), "the action opens its delivery drawer");
+    const heading = host.querySelector<HTMLElement>("[data-home-activity-focus]");
+    assert(heading, "Activity heading exists");
+    const focused = require("node:events").once(heading, "focus", { signal: AbortSignal.timeout(500) });
+    await renderProbe(retired, true);
+    await focused;
+    assert(document.activeElement === heading, "retiring the selected card returns keyboard focus to Activity");
+    assert(!document.querySelector('[data-drawer="delivery-activity"]'), "retiring the selected card closes its drawer");
+    assert(host.querySelector('[aria-label="Home count"]')?.textContent === "0", "retirement removes the managed action from the badge");
+    await renderProbe(overview, true);
+    assert(!document.querySelector('[data-drawer="delivery-activity"]'), "a returning candidate does not reopen the retired selection");
 
     await React.act(async () => {
       root.unmount();

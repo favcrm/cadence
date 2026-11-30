@@ -731,23 +731,29 @@ async function main() {
   nextGateResponse = () => ({ status: 200, body: makeCard("merging", {
     managed_review: { phase: "queued", slots: [] },
   }) });
-  nextRevokeResponse = () => ({ status: 200, body: { state: "revoked", approval_id: "app_42", outcome: "stopped" } });
   requests.length = 0;
   {
     const view = await mountManaged();
-    await settle(() => assert(btn(document.body, "Stop merge"), "a queued managed PR keeps the owner revocation control"));
-    assert(!btn(document.body, "Send back…"), "managed cards do not offer a head-unpinned send-back");
-    await click(btn(document.body, "Stop merge"));
-    await setInput(document.body.querySelector<HTMLTextAreaElement>(".rv-sendback textarea"), "Wait for final check");
-    await click(btn(document.body, "Confirm stop merge"));
-    await settle(() => assert(document.body.textContent?.includes("Merge stopped and approval revoked."), "reports a confirmed managed stop"));
-    assert(requests.some((r) => r.path === "/api/approvals/app_42/revoke"), "revokes the pinned card's approval ID");
+    const manageLink = () => [...document.querySelectorAll<HTMLAnchorElement>("a")]
+      .find((link) => link.textContent === "Manage merge on GitHub");
+    await settle(() => assert(manageLink()?.href === "https://github.com/favcrm/cadence/pull/42", "a managed queue links to its live pull request"));
+    assert(!btn(document.body, "Stop merge") && !btn(document.body, "Send back…"), "the managed drawer offers no head-unpinned mutation");
+    const newer = makeCard("merging", { managed_review: { phase: "queued", slots: [] } });
+    nextGateResponse = () => ({ status: 200, body: { ...newer, details: { ...newer.details, head_sha: HEAD2 } } });
+    // Keep the original drawer open. A link to the live PR must not post to the board.
+    const link = manageLink()!;
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await React.act(async () => { link.click(); });
+    assert(!requests.some((r) => r.method === "POST" && r.path.startsWith("/api/approvals/")), "the stale drawer cannot stop a newer revision");
     await view.unmount();
   }
   {
     const view = await mountDecisionPanel(true, false);
-    await settle(() => assert(btn(view.host, "Stop merge"), "the retained decision drawer can still stop a managed approval"));
-    assert(!btn(view.host, "Send back…"), "the retained drawer does not introduce unpinned managed send-back");
+    await settle(() => assert(
+      [...view.host.querySelectorAll("a")].some((link) => link.textContent === "Manage merge on GitHub"),
+      "the retained decision drawer also directs managed stops to GitHub",
+    ));
+    assert(!btn(view.host, "Stop merge") && !btn(view.host, "Send back…"), "no managed mutation leaks through the older entry point");
     await view.unmount();
   }
   nextGateResponse = () => ({ status: 200, body: makeCard("needs_n", {

@@ -3100,6 +3100,7 @@ Object.assign(zhTW, {
   "Queue merge": "加入合併佇列",
   "Approve & queue": "核准並加入佇列",
   "Verify & queue": "驗證並加入佇列",
+  "Manage merge on GitHub": "在 GitHub 管理合併",
   "Open delivery activity to continue": "請開啟交付活動以繼續",
   "Managed delivery is unavailable.": "無法使用受管交付。",
   "Managed review run already accepted.": "已受理此審查。",

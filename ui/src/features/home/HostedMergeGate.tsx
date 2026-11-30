@@ -616,7 +616,7 @@ export function useHostedGateActions(params: {
   const revoke = useCallback(
     async (reason: string) => {
       const approvalId = card?.details.approval_id;
-      if (!card || !approvalId || block || busy) return;
+      if (!card || target || card.managed_review !== undefined || !approvalId || block || busy) return;
       setBusy("revoke");
       setError(null);
       setNotice(null);
@@ -637,7 +637,7 @@ export function useHostedGateActions(params: {
         setBusy(null);
       }
     },
-    [card, block, busy, gate, t],
+    [card, target, block, busy, gate, t],
   );
 
   const sendBack = useCallback(
@@ -750,9 +750,10 @@ export function HostedGateBody({
     );
   }
 
-  // The retained decision drawer can stop the displayed approval without offering new managed mutations.
-  const canStopMerge = card.can_revoke && card.details.approval_id && !readOnly &&
-    (!managed || (phase !== null && (targetMatches || (!showActions && !gate.loading && !gate.loadError))));
+  const canStopMerge = !managed && !readOnly && card.can_revoke && card.details.approval_id;
+  // GitHub's stop operation is PR-scoped, not conditional on the reviewed commit.
+  const manageMergeHref = managed && !readOnly &&
+    (card.can_revoke || phase === "queued" || phase === "merge_requested") ? card.pr_url : null;
 
   const badge = managed
     ? { label: MANAGED_PHASE_LABELS[phase ?? ""] ?? "Unavailable", tone: "accent" }
@@ -927,6 +928,11 @@ export function HostedGateBody({
               onSend={(reason) => void actions.revoke(reason)}
             />
           )}
+        </div>
+      )}
+      {manageMergeHref && (
+        <div className="rv-gate-inline-action">
+          <SafeLink className="lnk" href={manageMergeHref}>{t("Manage merge on GitHub")}</SafeLink>
         </div>
       )}
 

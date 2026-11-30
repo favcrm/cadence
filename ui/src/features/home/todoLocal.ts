@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { HostedLocalAssignmentTodo, NeedsMe, Overview } from "../../lib/types";
 import { onPrivateSessionReset } from "../../lib/privateSession";
 import { needFingerprint, todoCount, todoSplit, type HomeNeed } from "./needs";
+import type { ManagedDeliveryActivity } from "./useManagedDeliveryActivity";
 
 /**
  * What the operator did to To do cards before the server's overview
@@ -229,11 +230,12 @@ export function useTodoLocal(): TodoLocal {
   );
 }
 
-/** The sidebar's Home badge: pending To do items, less what the operator just settled. */
+/** The sidebar's Home badge uses the same pending managed actions as the rail. */
 export function useHomeCount(
   rows: NeedsMe[] | null | undefined,
   staged = 0,
   routines?: OverviewRoutines | null,
+  managedDelivery?: ManagedDeliveryActivity,
 ): number {
   const local = useTodoLocal();
   const needs = rows ? todoSplit(rows).todo : null;
@@ -256,7 +258,11 @@ export function useHomeCount(
   }, [localSig]);
   // Staged decisions (CAD-2186), pending routines (CAD-2317), and local assignment todos count together.
   return (
-    todoCount(rows, (n) => isSettled(local, n)) +
+    todoCount(rows, (need) => isSettled(local, need) || (
+      need.action.type === "merge" &&
+      managedDelivery?.replaces(need.action.issue, need.action.pr, need.action.sha) === true
+    )) +
+    (managedDelivery?.pendingCount ?? 0) +
     staged +
     pendingRoutineCount(routines, local) +
     pendingLocalAssignmentCount(localAssignments, local)

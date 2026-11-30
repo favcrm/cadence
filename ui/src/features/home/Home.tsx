@@ -50,6 +50,7 @@ import { atTail, jumpLabel, repinOnResize, showJumpPill, tailTop } from "./dock"
 import MasterChips from "./MasterChips";
 import ConversationIdCopy from "./ConversationIdCopy";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
+import type { ManagedDeliveryActivity } from "./useManagedDeliveryActivity";
 import { homeDecisions, useDecisions } from "../decisions/useDecisions";
 import { StagedSourceContext } from "../../ui/StagedChip";
 import { askDraft, type HomeNeed } from "./needs";
@@ -768,6 +769,7 @@ export default function Home({
   viewerIsMember = false,
   sessionId = null,
   overview,
+  managedDelivery,
   documentFollowUps,
   onOpenIssue,
   onToast,
@@ -814,6 +816,7 @@ export default function Home({
    *  re-login as another member never reads the previous chat. */
   sessionId?: string | null;
   overview: ResourceState<Overview>;
+  managedDelivery?: ManagedDeliveryActivity;
   documentFollowUps?: DocumentFollowUpState;
   onOpenIssue: (id: string) => void;
   onToast?: (msg: string) => void;
@@ -899,6 +902,7 @@ export default function Home({
         viewerSub={viewerSub}
         supportWorkspaceId={supportWorkspaceId}
         overview={overview}
+        managedDelivery={managedDelivery}
         documentFollowUps={documentFollowUps}
         onOpenIssue={onOpenIssue}
         onToast={onToast}
@@ -932,6 +936,7 @@ function MasterHome({
   viewerSub = null,
   supportWorkspaceId,
   overview,
+  managedDelivery,
   documentFollowUps,
   onOpenIssue,
   onToast,
@@ -964,6 +969,7 @@ function MasterHome({
   onClearDeepLinkAction?: () => void;
   operator?: boolean | null;
   overview: ResourceState<Overview>;
+  managedDelivery?: ManagedDeliveryActivity;
   documentFollowUps?: DocumentFollowUpState;
   onOpenIssue: (id: string) => void;
   onToast?: (msg: string) => void;
@@ -1741,6 +1747,7 @@ function MasterHome({
       <aside className="absolute rail:static min-w-0 rail:order-2 rail:h-full rail:min-h-0">
         <NeedsRail
           overview={overview}
+          managedDelivery={managedDelivery}
           documentFollowUps={documentFollowUps}
           templateRail={templateRail}
           templateCount={templateCount}
