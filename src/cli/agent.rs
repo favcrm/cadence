@@ -821,9 +821,12 @@ pub(crate) enum AgentAction {
         state: String,
         #[arg(long)]
         text: Option<String>,
-        /// 40 or 64 lowercase hex characters. Required for result.
-        #[arg(long)]
+        /// 40 or 64 lowercase hex characters. Required for a dev result.
+        #[arg(long, conflicts_with = "artifact")]
         head: Option<String>,
+        /// Exact issue-linked `hosted:` artifact reference for a repo-free result.
+        #[arg(long)]
+        artifact: Option<String>,
     },
     /// Save one optional legacy tool/publisher credential; does not activate tooling.
     Tool {
@@ -908,11 +911,13 @@ impl AgentAction {
                 state,
                 text,
                 head,
+                artifact,
             } => L::Report {
                 assignment: assignment.clone(),
                 state: state.clone(),
                 text: text.clone(),
                 head: head.clone(),
+                artifact: artifact.clone(),
             },
             Self::Tool { lane } => L::Tool { lane: lane.clone() },
             _ => return None,

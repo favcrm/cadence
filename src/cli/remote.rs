@@ -3285,6 +3285,7 @@ where
                 by,
                 take_over,
                 profile,
+                kind,
             },
     } = &command
     {
@@ -3309,6 +3310,7 @@ where
             name.as_deref(),
             profile.as_deref(),
             base.as_deref(),
+            kind.as_deref(),
             wake_timeout,
             local_state,
         );

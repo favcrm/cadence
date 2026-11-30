@@ -1070,8 +1070,8 @@ cadence --org acme issue start <issue-id> --repo /absolute/path/to/checkout --na
 cadence --org acme agent assignments
 ```
 
-Hosted `issue start` requires `--repo`, accepts only its supported local placement
-options, and claims through the hosted assignment coordinator; it is not an
+For repository work, hosted `issue start` requires `--repo`, accepts only its
+supported local placement options, and claims through the hosted assignment coordinator; it is not an
 unrestricted remote operator verb or a job launcher. Existing kickoff/member,
 claim and generation fences remain. A claim/queued receipt is not proof that
 execution or a result happened; inspect assignment/report state.
@@ -1098,6 +1098,22 @@ Profile claims depend on the deployed board and client versions. An older
 board may still require the member's registered default alias; report that
 refusal rather than borrowing an alias or assuming another board has the
 same behavior.
+
+For work that needs no checkout, claim it for the current profile session:
+
+```sh
+cadence --org acme issue start <issue-id> --profile ap_<profile-id> --kind business
+cadence --org acme agent report <assignment-id> --state result --artifact 'hosted:<qualified-artifact-name>'
+```
+
+Supported kinds are `research`, `design`, `business`, and `manual`. Do not
+combine `--kind` with `--repo`, `--name`, or `--base`. The receipt identifies
+the claim and generation; no branch, checkout, provider, or agent is launched.
+Save an issue-linked artifact first and use its exact `hosted:` reference.
+The CLI confirms that exact reference is visible on the issue before reporting
+the result. A report does not approve or publish the document. Older boards
+that cannot accept the kind or session claim refuse without a dev fallback.
+If a receipt is uncertain, inspect the assignment before retrying.
 
 `--base <ref>` cuts the lane from that ref and echoes it in the receipt; a branch
 base that origin carries resolves to origin's current tip, and an unreachable
