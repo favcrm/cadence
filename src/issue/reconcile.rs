@@ -321,6 +321,7 @@ struct CloseEvidence<'a> {
     pr: Option<u64>,
     merged_at: Option<i64>,
     targets: Vec<probe::LaneTarget<'a>>,
+    linked_targets: Vec<probe::LinkedTarget>,
 }
 
 enum CloseTransition {
@@ -553,14 +554,14 @@ fn classify_candidates(
             // resumes strictly after it instead of repeating the prefix.
             summary.last_classified = Some(p.id.clone());
         }
-        let project = if p.lanes.is_empty() {
-            None
-        } else {
+        let project = if evidence_bearing {
             let key = v.issue.project.as_str();
             projects
                 .entry(key)
                 .or_insert_with(|| project::load(&pm.dir.join(key).join("project.yaml")).ok())
                 .as_ref()
+        } else {
+            None
         };
         let (verdict, detail) = classify(&p, project, deps.pr_list, deps.pr_view);
         let mut row = json!({"issue": p.id, "status": p.status});
@@ -632,7 +633,12 @@ fn apply_close_verdict(
             scope.actor,
             Some(&p.status),
             |project| {
-                if ev.targets.iter().all(|lane| lane.still_current(project)) {
+                if ev.targets.iter().all(|lane| lane.still_current(project))
+                    && ev
+                        .linked_targets
+                        .iter()
+                        .all(|target| target.still_current(p, project))
+                {
                     Ok(())
                 } else {
                     Err(Error::rejected(
@@ -1251,6 +1257,24 @@ mod tests {
     #[test]
     fn ref_pr_url_merged_closes_without_lane() {
         let rig = rig();
+        git(
+            &rig.repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/favcrm/cadence.git",
+            ],
+        );
+        let project = rig.pm.dir.join(&rig.key).join("project.yaml");
+        fs::write(
+            &project,
+            format!(
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n",
+                rig.repo.display()
+            ),
+        )
+        .unwrap();
         let id = "CAD-9".to_string();
         let dir = rig.pm.dir.join(&rig.key).join(&id);
         fs::create_dir_all(&dir).unwrap();
@@ -1267,17 +1291,36 @@ mod tests {
             agent: None,
         });
         write::save_front(&dir, &front, "").unwrap();
-        let pv = |_: &Path, url: &str| {
-            assert!(url.ends_with("/9"));
+        let merged = |base: &'static str| move |_: &Path, url: &str| {
+            assert_eq!(url, "https://github.com/favcrm/cadence/pull/9");
             GhProbe::Ok(vec![Pr {
                 number: 9,
                 state: "merged".to_string(),
                 merged_at: Some(1),
                 head_oid: "x".to_string(),
-                base: "main".to_string(),
+                base: base.to_string(),
             }])
         };
-        let out = sweep(&rig, false, &no_gh, &pv);
+        // A configured origin without a declared base or origin/HEAD
+        // cannot establish which target the merge must reach.
+        let out = sweep(&rig, false, &no_gh, &merged("release"));
+        assert_ne!(out["rows"][0]["outcome"], "closed", "{out}");
+        assert_eq!(status(&rig, &id), "review", "{out}");
+
+        fs::write(
+            &project,
+            format!(
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    base: release\n",
+                rig.repo.display()
+            ),
+        )
+        .unwrap();
+        let out = sweep(&rig, false, &no_gh, &merged("main"));
+        assert_ne!(out["rows"][0]["outcome"], "closed", "{out}");
+        assert_eq!(status(&rig, &id), "review", "{out}");
+
+        let out = sweep(&rig, false, &no_gh, &merged("release"));
+        assert_eq!(out["rows"][0]["outcome"], "closed", "{out}");
         assert_eq!(status(&rig, &id), "done", "{out}");
     }
 
@@ -1418,6 +1461,86 @@ mod tests {
         let out = sweep(&rig, true, &no_gh, &correct_base);
         assert_eq!(out["rows"][0]["outcome"], "would-close", "{out}");
         assert_eq!(status(&rig, &id), "doing", "{out}");
+    }
+
+    #[test]
+    fn finish_sweep_requires_verified_target_for_live_lane() {
+        let rig = rig();
+        let id = put_issue(&rig, 72, None);
+        let project = rig.pm.dir.join(&rig.key).join("project.yaml");
+        let project_config = |base: &str| {
+            format!(
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n{base}",
+                rig.repo.display()
+            )
+        };
+        fs::write(&project, project_config("")).unwrap();
+        git(
+            &rig.repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/example/repo.git",
+            ],
+        );
+        lane(&rig.repo, true);
+        // Record the already-merged target locally without fetching or
+        // creating origin/HEAD. Only the project base changes below.
+        git(
+            &rig.repo,
+            &["update-ref", "refs/remotes/origin/main", "refs/heads/main"],
+        );
+        let checkout = rig.repo.join(".cadence/wt/lane");
+        fs::create_dir_all(checkout.parent().unwrap()).unwrap();
+        git(
+            &rig.repo,
+            &[
+                "worktree",
+                "add",
+                checkout.to_str().unwrap(),
+                "cadence/lane",
+            ],
+        );
+        // A fresh checkout is considered active; age its tracked file
+        // so the control reaches the finish guard as an idle lane.
+        fs::File::open(checkout.join("f"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let head = git(&rig.repo, &["rev-parse", "refs/heads/cadence/lane"]);
+        let state = rig._tmp.path().join("state");
+        fs::create_dir_all(&state).unwrap();
+
+        let out = finish::sweep_selected(&rig.pm, &[&id], false, true, "op", &state).unwrap();
+        assert_eq!(out["rows"][0]["outcome"], "skipped", "{out}");
+        assert_eq!(
+            out["rows"][0]["reason"],
+            "integration target unverified — set repos[].base or restore origin/HEAD",
+            "{out}"
+        );
+        assert!(checkout.is_dir());
+        assert_eq!(
+            git(&rig.repo, &["rev-parse", "refs/heads/cadence/lane"]),
+            head
+        );
+        let dir = rig.pm.dir.join(&rig.key).join(&id);
+        let (front, _) = write::load_front(&dir).unwrap();
+        for kind in ["worktree", "branch"] {
+            assert!(front
+                .refs
+                .iter()
+                .any(|r| r.kind == kind && r.closed != Some(true)));
+        }
+
+        fs::write(&project, project_config("    base: main\n")).unwrap();
+        let out = finish::sweep_selected(&rig.pm, &[&id], false, true, "op", &state).unwrap();
+        assert_eq!(out["rows"][0]["outcome"], "would-finish", "{out}");
+        assert!(checkout.is_dir());
+        assert_eq!(
+            git(&rig.repo, &["rev-parse", "refs/heads/cadence/lane"]),
+            head
+        );
     }
 
     #[test]

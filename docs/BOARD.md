@@ -1585,6 +1585,12 @@ GitHub PR can prove delivery before the integration commit is fetched;
 local ancestry and tree comparisons require the commit. Neither
 command fetches the integration branch to guess where the work landed.
 
+For an issue with only a linked GitHub PR and no live lane, reconcile still
+requires a merge into that PR repository's integration branch. Register
+the checkout in `repos`, or declare its `remote` and `base` together
+when no checkout is available. A linked PR into a different branch
+does not close the issue.
+
 `issue finish` then runs `git worktree remove`, deletes the local branch (with
 `--remote` the remote one too), and lands one tracker commit
 `<ID>: finish <branch>` that marks both refs `closed: true` — kept as

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::issue::{board, finish, line_times::LineTimes, model, project, start, time};
+use crate::issue::{board, finish, line_times::LineTimes, model, project, start, task_report, time};
 use crate::worktree::layout;
 
 /// One GitHub PR row relevant to an issue lane.
@@ -23,7 +23,7 @@ pub struct Pr {
     /// The PR's recorded head commit — the coverage check binds the
     /// merge to exactly this commit, like `finish::pr_merged`.
     pub head_oid: String,
-    /// PR base branch — for lane evidence this must match the integration target.
+    /// PR base branch — must match the integration target for merge evidence.
     pub base: String,
 }
 
@@ -300,6 +300,92 @@ impl LaneTarget<'_> {
     }
 }
 
+/// A linked PR without a live lane still needs the target of its own repository.
+pub(super) struct LinkedTarget {
+    repo: String,
+    branch: String,
+}
+
+impl LinkedTarget {
+    fn resolve(p: &Probe, project: &project::Project, url: &str) -> Option<Self> {
+        let (repo, _) = task_report::parse_pr_url(url).ok()?;
+        let branch = linked_base(p, project, &repo)?;
+        Some(Self { repo, branch })
+    }
+
+    pub(super) fn still_current(&self, p: &Probe, project: &project::Project) -> bool {
+        linked_base(p, project, &self.repo).as_deref() == Some(self.branch.as_str())
+    }
+}
+
+fn linked_base(p: &Probe, project: &project::Project, slug: &str) -> Option<String> {
+    let remote = format!("github.com/{slug}");
+    let matches_slug = |url: &str| {
+        finish::github_slug(url).is_some_and(|origin| origin.eq_ignore_ascii_case(slug))
+    };
+    let checkout_matches = |root: &Path| {
+        finish::git(root, &["remote", "get-url", "origin"])
+            .ok()
+            .as_deref()
+            .is_some_and(matches_slug)
+    };
+    let mut configured = None;
+    let mut checkouts = Vec::new();
+    for repo in &project.repos {
+        let named = repo
+            .remote
+            .as_deref()
+            .map(|r| matches_slug(r) || project::normalize_remote(r).eq_ignore_ascii_case(&remote));
+        if named == Some(false) {
+            continue;
+        }
+        let checkout = || {
+            repo.path
+                .as_deref()
+                .map(project::expand_home)
+                .filter(|root| checkout_matches(root))
+        };
+        if let Some(spec) = repo.base.as_deref() {
+            if named.unwrap_or_else(|| checkout().is_some()) {
+                let branch = start::integration_branch(spec).ok()?;
+                if configured.is_some_and(|other| other != branch) {
+                    return None;
+                }
+                configured = Some(branch);
+            }
+        } else {
+            checkouts.extend(checkout());
+        }
+    }
+    let branch = if let Some(branch) = configured {
+        branch.to_owned()
+    } else {
+        let recorded = p
+            .lanes
+            .iter()
+            .map(|(_, root)| root.as_path())
+            .filter(|root| checkout_matches(root));
+        let mut refs = checkouts
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(recorded)
+            .filter_map(|root| {
+                finish::git(root, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+                    .ok()
+                    .filter(|r| r.starts_with("refs/remotes/origin/"))
+            });
+        let reference = refs.next()?;
+        if !refs.all(|r| r == reference) {
+            return None;
+        }
+        finish::target_branch(&reference).to_owned()
+    };
+    (!p.lanes
+        .iter()
+        .any(|(lane, root)| lane == &branch && checkout_matches(root)))
+    .then_some(branch)
+}
+
 /// The full evidence pass for one issue's lanes and pr refs.
 pub(super) fn classify<'a>(
     p: &'a Probe,
@@ -312,6 +398,7 @@ pub(super) fn classify<'a>(
     }
     let mut detail_lanes = Vec::new();
     let mut targets = Vec::with_capacity(p.lanes.len());
+    let mut linked_targets = Vec::new();
     let mut merged: Option<(&'static str, String, Option<u64>)> = None;
     let mut open_pr: Option<u64> = None;
     let mut closed_pr = false;
@@ -320,7 +407,7 @@ pub(super) fn classify<'a>(
     let mut saw_not_started = false;
     let mut target_unverified = false;
     let mut has_live_lane = false;
-    let mut unverified_branch_merge = false;
+    let mut unverified_target_merge = false;
     // Every ref whose GitHub probe could not answer (CAD-1755): one
     // successful probe never vouches for another ref's PR state.
     let mut unverified: Vec<String> = Vec::new();
@@ -396,7 +483,7 @@ pub(super) fn classify<'a>(
                     merged_at = merged_at.max(pr.merged_at);
                     merged.get_or_insert(("pr", branch.clone(), Some(pr.number)));
                 } else if into.is_none() {
-                    unverified_branch_merge |= prs.iter().any(|pr| pr.state == "merged");
+                    unverified_target_merge |= prs.iter().any(|pr| pr.state == "merged");
                 }
             }
         }
@@ -410,14 +497,15 @@ pub(super) fn classify<'a>(
         });
         detail_lanes.push(row);
     }
+    let cwd = p.any_root.as_deref().unwrap_or_else(|| Path::new("."));
     for url in &p.pr_urls {
-        let cwd = p.any_root.clone().unwrap_or_else(|| {
-            p.lanes
-                .first()
-                .map(|(_, r)| r.clone())
-                .unwrap_or_else(|| PathBuf::from("."))
-        });
-        match pr_view(&cwd, url) {
+        let target = if has_live_lane {
+            None
+        } else {
+            project.and_then(|project| LinkedTarget::resolve(p, project, url))
+        };
+        let mut used_target = false;
+        match pr_view(cwd, url) {
             GhProbe::Ok(prs) => {
                 for pr in prs {
                     match pr.state.as_str() {
@@ -426,10 +514,21 @@ pub(super) fn classify<'a>(
                         }
                         "closed" => closed_pr = true,
                         "merged" => {
-                            // A linked merge does not prove delivery of later lane work.
-                            if has_live_lane && !targets.iter().any(|lane| lane.covers_linked(&pr))
-                            {
-                                continue;
+                            if has_live_lane {
+                                // Require coverage of live work, not just a merged PR.
+                                if !targets.iter().any(|lane| lane.covers_linked(&pr)) {
+                                    continue;
+                                }
+                            } else {
+                                let Some(target) = &target else {
+                                    unverified_target_merge = true;
+                                    continue;
+                                };
+                                if pr.base != target.branch {
+                                    saw_unmerged = true;
+                                    continue;
+                                }
+                                used_target = true;
                             }
                             merged_at = merged_at.max(pr.merged_at);
                             merged.get_or_insert(("pr", url.clone(), Some(pr.number)));
@@ -441,6 +540,7 @@ pub(super) fn classify<'a>(
             GhProbe::Unreachable => unverified.push(url.clone()),
             GhProbe::NoRemote => {}
         }
+        linked_targets.extend(target.filter(|_| used_target));
     }
 
     let mut detail = json!({"lanes": detail_lanes});
@@ -454,10 +554,11 @@ pub(super) fn classify<'a>(
             pr,
             merged_at,
             targets,
+            linked_targets,
         })
     };
     let verdict = match merged {
-        _ if (target_unverified || (unverified_branch_merge && merged.is_none()))
+        _ if (target_unverified || (unverified_target_merge && merged.is_none()))
             && open_pr.is_none() =>
         {
             Verdict::Held("integration-target-unverified")
