@@ -788,8 +788,8 @@ export default function Composer({
       let handoff: void | Promise<void>;
       try {
         handoff = onSend({
-          // A cited artifact is expanded into the body: refs are stored for the
-          // board, only the body reaches the agent.
+          // Refs are stored for the board; expand citation context into the
+          // body so it reaches the agent even when the transport only sends text.
           body: askBody(outgoing, refs),
           refs,
           // Only ready rows ride a send — gating above already withheld

@@ -7,11 +7,10 @@ import { IconClose } from "../../ui/icons";
 import Link from "../../ui/Link";
 import Md from "../../ui/Md";
 import {
-  composerDraftState,
+  confirmComposerIssueFollowup,
   prepareComposerIssueFollowup,
   requestComposerFocus,
-  setComposerRefs,
-  type ComposerDraft,
+  type ComposerIssueSourceChoice,
 } from "../app-shell/chat/composerStore";
 import type { IssueRefTab } from "../home/chatCards";
 import { PRIORITY_CHIP, STATUS_CHIP } from "../issues/chips";
@@ -78,7 +77,7 @@ export default function IssueViewBody({
   const issueState = useQuery(issueResource);
   const { detail, access, restricted } = resolveIssueAccess(view.issue, issueState);
 
-  const [sourceChoice, setSourceChoice] = useState<{ issue: string; key: string; draft: ComposerDraft } | null>(null);
+  const [sourceChoice, setSourceChoice] = useState<(ComposerIssueSourceChoice & { key: string }) | null>(null);
   const [sourceChoiceExpired, setSourceChoiceExpired] = useState(false);
   const choice = sourceChoice?.issue === view.issue && sourceChoice.key === composerKey ? sourceChoice : null;
   const choiceLabel = useId();
@@ -153,22 +152,18 @@ export default function IssueViewBody({
     if (!composerKey || !canCiteIssue(issueResource.get())) return;
     setSourceChoiceExpired(false);
     const question = t("What needs to happen next on {issue}?").replace("{issue}", view.issue);
-    const draft = prepareComposerIssueFollowup(composerKey, view.issue, question);
-    if (draft) setSourceChoice({ issue: view.issue, key: composerKey, draft });
-    else returnToComposer(composerKey);
+    const next = prepareComposerIssueFollowup(composerKey, view.issue, question);
+    setSourceChoice(next ? { ...next, key: composerKey } : null);
+    if (!next) returnToComposer(composerKey);
   };
 
   const finishSourceChoice = (accept: boolean) => {
     if (!choice) return;
     setSourceChoice(null);
-    if (accept) {
-      if (!canCiteIssue(issueResource.get()) || composerDraftState(choice.key) !== choice.draft) {
-        setSourceChoiceExpired(true);
-        askButton.current?.focus();
-        return;
-      }
-      const refs = choice.draft.refs.filter((ref) => ref.kind !== "issue");
-      setComposerRefs(choice.key, [...refs, { kind: "issue", id: choice.issue }]);
+    if (accept && (!canCiteIssue(issueResource.get()) || !confirmComposerIssueFollowup(choice.key, choice))) {
+      setSourceChoiceExpired(true);
+      askButton.current?.focus();
+      return;
     }
     returnToComposer(choice.key);
   };
@@ -359,7 +354,7 @@ export default function IssueViewBody({
               {t("Keep draft as is")}
             </button>
             <button type="button" className="btn btn-ghost" disabled={!canCite} onClick={() => finishSourceChoice(true)}>
-              {t(choice.draft.refs.some((ref) => ref.kind === "issue") ? "Replace issue source" : "Add issue source")}
+              {t(choice.replacing ? "Replace issue source" : "Add issue source")}
             </button>
           </div>
         </section>

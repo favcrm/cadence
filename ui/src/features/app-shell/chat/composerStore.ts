@@ -126,6 +126,9 @@ const queues = new Map<number, Queue>();
 let nextItemKey = 0;
 let nextGeneration = 0;
 let nextSlotId = 0;
+// A draft version travels with its bundle, including a saved-intent swap.
+// Distinct edited bundles must not present the same version in one slot.
+let nextDraftVersion = 0;
 /** The in-flight transport per row — remove cancels only its own. */
 const controllers = new Map<string, AbortController>();
 const appliedSeeds = new Map<string, object>();
@@ -307,7 +310,7 @@ export function setComposerDraft(key: string, next: string): void {
   if (cell.text === next) return;
   cell.text = next;
   cell.issueSuggestion = false;
-  cell.version += 1;
+  cell.version = ++nextDraftVersion;
   captureBinding(cell);
   publish(cell);
   pruneCell(cell);
@@ -318,8 +321,7 @@ export function setComposerRefs(key: string, refs: ThreadRef[]): void {
   const cell = activeOf(familyFor(key));
   if (sameRefs(cell.refs, refs)) return;
   cell.refs = refs;
-  cell.issueSuggestion = false;
-  cell.version += 1;
+  cell.version = ++nextDraftVersion;
   captureBinding(cell);
   publish(cell);
   pruneCell(cell);
@@ -330,16 +332,35 @@ export function setComposerContent(key: string, text: string, refs: ThreadRef[])
   replaceComposerContent(key, text, refs, false);
 }
 
-/** Prepare the question and issue reference as one draft edit. Return the
- * exact authored draft if changing its source needs a separate decision. */
-export function prepareComposerIssueFollowup(key: string, issue: string, question: string): ComposerDraft | null {
+export interface ComposerIssueSourceChoice {
+  slot: number;
+  version: number;
+  issue: string;
+  replacing: boolean;
+}
+
+function issueFollowupRefs(refs: readonly ThreadRef[], issue: string): ThreadRef[] {
+  return [...refs.filter((ref) => ref.kind !== "issue"), { kind: "issue", id: issue }];
+}
+
+/** Prepare the question and citation as one edit, or return the decision
+ * needed to change an authored draft without altering its text. */
+export function prepareComposerIssueFollowup(key: string, issue: string, question: string): ComposerIssueSourceChoice | null {
   const cell = slotOf(key);
   if (!cell || cell.issueSuggestion || (!cell.text && cell.refs.length === 0)) {
-    replaceComposerContent(key, question, [{ kind: "issue", id: issue }], true);
+    replaceComposerContent(key, question, issueFollowupRefs(cell?.refs ?? EMPTY_REFS, issue), true);
     return null;
   }
   if (cell.refs.some((ref) => ref.kind === "issue" && ref.id === issue)) return null;
-  return cell.snapshot;
+  return { slot: cell.id, version: cell.version, issue, replacing: cell.refs.some((ref) => ref.kind === "issue") };
+}
+
+/** Passive upload status changes republish a snapshot without editing its draft. */
+export function confirmComposerIssueFollowup(key: string, choice: ComposerIssueSourceChoice): boolean {
+  const cell = slotOf(key);
+  if (!cell || cell.id !== choice.slot || cell.version !== choice.version || cell.reserved !== null) return false;
+  setComposerRefs(key, issueFollowupRefs(cell.refs, choice.issue));
+  return true;
 }
 
 function replaceComposerContent(key: string, text: string, refs: ThreadRef[], issueSuggestion: boolean): void {
@@ -348,7 +369,7 @@ function replaceComposerContent(key: string, text: string, refs: ThreadRef[], is
   cell.text = text;
   cell.refs = refs;
   cell.issueSuggestion = issueSuggestion;
-  cell.version += 1;
+  cell.version = ++nextDraftVersion;
   captureBinding(cell);
   publish(cell);
   pruneCell(cell);
@@ -410,7 +431,7 @@ export function settleDraft(reservation: DraftReservation, accepted: boolean | "
     cell.text = "";
     cell.issueSuggestion = false;
     if (accepted === true) cell.refs = EMPTY_REFS;
-    cell.version += 1;
+    cell.version = ++nextDraftVersion;
   }
   captureBinding(cell);
   publish(cell);
@@ -1045,7 +1066,7 @@ export function beginLibraryImagePin(key: string): number | null {
   const pending = { state: "pending" as const, request: ++nextLibraryImageRequest };
   libraryImageRequests.set(pending.request, { cell, pending, previous });
   cell.libraryImage = pending;
-  cell.version += 1;
+  cell.version = ++nextDraftVersion;
   captureBinding(cell);
   publish(cell);
   return pending.request;
