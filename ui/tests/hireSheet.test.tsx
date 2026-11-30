@@ -126,13 +126,18 @@ async function main() {
   assert(text.includes("Marketing"), "shows Marketing category label");
   assert(text.includes("Recommended apps"), "shows Recommended apps heading");
   assert(text.includes("social-content · Read & draft · Installed"), "shows installed app status");
-  assert(text.includes("ads-studio · Read & draft · Install later"), "shows install-later app status");
-  assert(text.includes("calendar · Read-only · Install later"), "shows read-only access label");
+  assert(text.includes("ads-studio · Read & draft · Review & install"), "shows owner review & install link for missing app");
+  assert(text.includes("calendar · Read-only · Review & install"), "shows read-only access label on missing app link");
+  const adsLink = document.querySelector('a[data-install-recommended-app="ads-studio"]');
+  assert(adsLink?.getAttribute("href") === "/apps/catalog/ads-studio", "links missing ads-studio chip to catalog review page");
+  const calLink = document.querySelector('a[data-install-recommended-app="calendar"]');
+  assert(calLink?.getAttribute("href") === "/apps/catalog/calendar", "links missing calendar chip to catalog review page");
+  assert(document.querySelector('a[data-install-recommended-app="social-content"]') === null, "installed app stays non-link chip");
   assert(text.includes("Starter playbook seeded at hire"), "shows starter playbook chip");
   assert(text.includes("Disabled tool groups: mail, ops"), "shows disabled tool groups note");
   assert(!text.includes("planned"), "does not display stale planned chip");
 
-  // Verify zh-TW translations for all CAD-2857 HireSheet labels.
+  // Verify zh-TW translations for all CAD-2857 / CAD-2936 HireSheet & AppInstallCard labels.
   for (const label of [
     "Marketing",
     "Recommended apps",
@@ -140,6 +145,12 @@ async function main() {
     "Read-only",
     "Installed",
     "Install later",
+    "Hosted App",
+    "Not installed",
+    "Review & install",
+    "Browse Apps",
+    "View in Apps",
+    "Open app",
     "Starter playbook seeded at hire",
     "Owner approval required before external sends",
   ]) {

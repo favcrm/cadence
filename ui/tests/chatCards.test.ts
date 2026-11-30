@@ -1,5 +1,5 @@
 /** CAD-2443: connect_ref / record_ref parsing and layout, against the shared agenticos-v2 fixtures. */
-import { CELL_MAX_CHARS, cellText, dayKey, parseConnectRef, parseCustomMcpSetup, stripToolkitPrefix, parseInstant, parseRecordRef, plainText, recordLayout, splitAddress } from "../src/features/home/chatCards";
+import { CELL_MAX_CHARS, cellText, dayKey, parseAppInstallRef, parseConnectRef, parseCustomMcpSetup, stripToolkitPrefix, parseInstant, parseRecordRef, plainText, recordLayout, splitAddress } from "../src/features/home/chatCards";
 import { asEntry, mergePage, threadItems, threadRuns } from "../src/features/home/thread";
 
 export {};
@@ -264,5 +264,66 @@ const state = mergePage(null, {
 equal(threadItems(state).map((i) => i.type), ["operator", "tools", "connect", "record", "answer"], "kinds become items after the tool run");
 const runs = threadRuns(threadItems(state));
 equal(runs.length, 2, "the cards stay inside the assistant turn");
+
+// CAD-2936 (AOS-839): app_install_ref strict parser & turn grouping
+const validAppInstall = entryOf({
+  role: "agent",
+  kind: "app_install_ref",
+  text: "HR app is not installed yet.",
+  payload: { v: 1, app_key: "hr", app_label: "HR", reason: "Needed for leave checks.", owner_only: true },
+});
+equal(
+  parseAppInstallRef(validAppInstall),
+  { appKey: "hr", appLabel: "HR", reason: "Needed for leave checks.", ownerOnly: true },
+  "parses valid app_install_ref with reason",
+);
+equal(
+  parseAppInstallRef(
+    entryOf({
+      role: "agent",
+      kind: "app_install_ref",
+      text: "HR app is not installed yet.",
+      payload: { v: 1, app_key: "social-content", app_label: "Social Content", owner_only: true },
+    }),
+  ),
+  { appKey: "social-content", appLabel: "Social Content", ownerOnly: true },
+  "parses minimal app_install_ref without reason",
+);
+for (const [what, payload] of [
+  ["bad app_key", { v: 1, app_key: "HR/bad", app_label: "HR", owner_only: true }],
+  ["owner_only false", { v: 1, app_key: "hr", app_label: "HR", owner_only: false }],
+  ["extra url field", { v: 1, app_key: "hr", app_label: "HR", owner_only: true, url: "https://evil.test" }],
+  ["control char in reason", { v: 1, app_key: "hr", app_label: "HR", reason: "bad\u0007", owner_only: true }],
+  ["empty label", { v: 1, app_key: "hr", app_label: "   ", owner_only: true }],
+] as const) {
+  equal(
+    parseAppInstallRef(entryOf({ role: "agent", kind: "app_install_ref", text: "Install", payload })),
+    null,
+    `app_install_ref rejects ${what}`,
+  );
+}
+const installState = mergePage(null, {
+  thread: { id: "t2" },
+  entries: [
+    { seq: 1, role: "operator", kind: "message", text: "check hr", message: "m1" },
+    { seq: 2, role: "agent", kind: "tool_call", text: "app_describe", message: "m1" },
+    { seq: 3, role: "agent", kind: "tool_result", text: "refused", message: "m1" },
+    {
+      seq: 4,
+      role: "agent",
+      kind: "app_install_ref",
+      text: "HR app is not installed yet.",
+      payload: { v: 1, app_key: "hr", app_label: "HR", owner_only: true },
+      message: "m1",
+    },
+    { seq: 5, role: "agent", kind: "turn_result", text: "Please install HR.", message: "m1" },
+  ],
+});
+equal(
+  threadItems(installState).map((i) => i.type),
+  ["operator", "tools", "app_install", "answer"],
+  "app_install_ref becomes an app_install turn item",
+);
+equal(threadRuns(threadItems(installState)).length, 2, "app_install card stays inside the assistant turn");
 
 console.log("chat cards checks passed");
