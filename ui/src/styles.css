@@ -2396,6 +2396,9 @@ textarea.agentform-input { height: auto; width: 100%; }
   background: var(--color-ink-850);
   transition: background-color .14s ease;
 }
+.rail-card:has(.todo-batch-summary) {
+  height: auto;
+}
 .rail-card:has(.rc-title:enabled):hover {
   background: var(--color-ink-800);
 }

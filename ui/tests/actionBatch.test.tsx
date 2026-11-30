@@ -324,6 +324,9 @@ async function main() {
       const card = rail.cards()[0]!;
       assert(text(card).includes("Batch · 22"), "the compact card shows the batch size");
       assert(text(card).includes("Send Q4 renewal summary to 22 clients"), "the card identifies the batch");
+      const sampleChips = [...card.querySelectorAll(".todo-batch-chip")].map((chip) => text(chip));
+      assert(sampleChips.join(",") === "client-1@example.test,client-2@example.test,client-3@example.test", "the card previews exactly the first three recipients");
+      assert(text(card).includes("+19"), "the card shows how many recipients are not in its preview");
 
       await click(card.querySelector(".todo-hit"));
       await settle(() => assert(drawerEl() !== null, "Batch drawer opens"));
@@ -347,6 +350,7 @@ async function main() {
         const runningDrawer = drawerEl()!;
         assert(text(runningDrawer.querySelector("[data-batch-status]")).includes("5/22"), "Approving transitions drawer live to running 5/22");
         assert(runningDrawer.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow") === "5", "Progress bar updates to 5");
+        assert(rail.cards()[0]?.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow") === "5", "the Activity card itself exposes running progress");
       });
 
       // Server pauses at item #18 (`partial_failed`) -> refresh updates UI cleanly with Failed item #18 and Retry Failed Only button.
@@ -373,6 +377,8 @@ async function main() {
         assert(paused.querySelector("[data-batch-failures]") !== null, "Failed items section appears on partial_failed");
         assert(text(paused.querySelector("[data-batch-failures]")).includes("Timed out delivering report #18"), "Shows item #18 failure message");
         assert(paused.querySelector("[data-batch-retry]") !== null, "Shows Retry Failed Only button");
+        const progress = rail.cards()[0]?.querySelector('[role="progressbar"]');
+        assert(progress?.getAttribute("aria-valuenow") === "17" && progress.getAttribute("aria-valuemax") === "22", "the Activity card preserves paused batch progress");
       });
 
       // Retry Failed Only completes all 22 items and records the receipt in Recent activity.

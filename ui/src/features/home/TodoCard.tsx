@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { resources } from "../../lib/resources";
 import { useMaybeResource } from "../../lib/useResource";
 import { useTranslate } from "../../lib/locale";
-import { isolate } from "../decisions/stagedWrite";
+import { isolate, visible } from "../decisions/stagedWrite";
 import { ageWords, kindSpec, type HomeNeed } from "./needs";
 import { cleanPermissionInline } from "./permissionFormat";
 import { todoPresentation } from "./railModel";
@@ -73,10 +73,41 @@ export default function TodoCard({
             .replace("{total}", String(batch.totalCount))
         : t("Batch · {n}").replace("{n}", String(batch.totalCount))
     : t(pres.kindLabel);
+  const showProgress = batch && (batch.status === "running" || batch.status === "partial_failed" || batch.completedCount > 0);
+  const samples = batch?.status === "pending" && batch.sampleItems.length > 0 ? batch.sampleItems.slice(0, 3) : null;
+  const batchDetails = !done && batch && (showProgress || samples) ? (
+    <div className="todo-batch-summary">
+      {showProgress && (
+        <div
+          className="dx-batch-prog-track"
+          role="progressbar"
+          aria-label={t("Batch progress")}
+          aria-valuemin={0}
+          aria-valuemax={batch.totalCount}
+          aria-valuenow={batch.completedCount}
+        >
+          <div
+            className={`dx-batch-prog-fill${batch.failedCount > 0 ? " warn" : ""}`}
+            style={{ width: `${batch.totalCount > 0 ? Math.min(100, Math.round(batch.completedCount * 100 / batch.totalCount)) : 0}%` }}
+          />
+        </div>
+      )}
+      {samples && (
+        <div className="todo-batch-samples">
+          {samples.map((item) => (
+            <span key={item.itemKey} className="todo-batch-chip">
+              <bdi>{isolate(visible(item.recipient ?? item.label))}</bdi>
+            </span>
+          ))}
+          {batch.totalCount > samples.length && <span className="num">+{batch.totalCount - samples.length}</span>}
+        </div>
+      )}
+    </div>
+  ) : undefined;
   const summary = done
     ? doneText
     : action.type === "staged"
-      ? (stagedDetail ? <bdi>{isolate(stagedDetail)}</bdi> : undefined)
+      ? (stagedDetail ? <bdi>{isolate(batch ? visible(stagedDetail) : stagedDetail)}</bdi> : undefined)
       : action.type === "permission"
         ? cleanPermissionInline(action.argv)
         : action.type === "merge"
@@ -120,6 +151,7 @@ export default function TodoCard({
         disabled={done}
         title={<span className="todo-title" title={title}>{action.type === "staged" ? <bdi>{isolate(title)}</bdi> : title}</span>}
         summary={summary}
+        details={batchDetails}
         meta={projectMeta}
         external={stagedExternal}
         onOpen={(event) => {

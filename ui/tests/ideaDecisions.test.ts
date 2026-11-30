@@ -216,6 +216,40 @@ await settle(() => assert(document.querySelector('[data-drawer="review"]'), "mer
   assert(document.querySelector('[aria-label="What should change before this goes out?"]'), "send back asks why");
 }
 
+// Preserve the 390px containment check on the rendered Activity card. Happy DOM
+// does not lay out the page; load the shipped rules and inspect computed styles.
+const row = host.querySelector('[data-need="idea_plan"]')!;
+const cardBody = row.querySelector(".rc-body");
+assert(cardBody, "card text container is present");
+const fs = require("node:fs");
+const path = require("node:path");
+const proc = require("node:process");
+const css: string = fs.readFileSync(path.join(proc.cwd(), "src/styles.css"), "utf8");
+const shipped = [".needrow", ".needmenu", ".rc-body"].map((sel) => {
+  const match = css.match(new RegExp(`${sel.replace(/\./g, "\\.")}\\s*\\{([^}]*)\\}`));
+  assert(match, `shipped CSS block exists: ${sel}`);
+  return `${sel} {${match[1]}}`;
+}).join("\n");
+const style = document.createElement("style");
+style.textContent = shipped;
+document.head.append(style);
+const cs = (element: Element) => win.getComputedStyle(element);
+assert(/^0(?:px)?$/.test(cs(cardBody).getPropertyValue("min-width")), "card text can shrink on a phone");
+assert(cs(row).position === "relative", "need row positions its menu");
+const menuProbe = document.createElement("div");
+menuProbe.className = "needmenu";
+row.append(menuProbe);
+const menuCs = cs(menuProbe);
+assert(menuCs.position === "absolute", "overflow menu floats");
+assert(menuCs.right !== "" && menuCs.right !== "auto", "overflow menu anchors to the row's right edge");
+const minW = menuCs.getPropertyValue("min-width").trim();
+const minWidthPx = minW.endsWith("rem") ? parseFloat(minW) * 16 : parseFloat(minW);
+assert(!Number.isFinite(minWidthPx) || minWidthPx <= PASS_WIDTH, `overflow menu fits 390px (min-width: ${minW})`);
+const rowMinW = cs(row).getPropertyValue("min-width");
+assert(rowMinW === "" || /^0(?:px)?$/.test(rowMinW), `need rows take the rail's width (min-width: ${rowMinW})`);
+menuProbe.remove();
+style.remove();
+
 await React.act(async () => { root.unmount(); });
 console.log("idea decisions checks passed");
 }

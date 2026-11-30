@@ -10,6 +10,7 @@ export interface RailCardProps {
   age?: string;
   title: ReactNode;
   summary?: ReactNode;
+  details?: ReactNode;
   meta?: ReactNode;
   external?: boolean;
   onOpen: (event: MouseEvent<HTMLButtonElement>) => void;
@@ -30,6 +31,7 @@ export function RailCard({
   age,
   title,
   summary,
+  details,
   meta,
   external = false,
   onOpen,
@@ -64,6 +66,7 @@ export function RailCard({
           {meta != null && <> · <span className={`rc-meta${external ? " ext" : ""}`}>{meta}</span></>}
           {summary != null && <> · <span className="rc-summary">{summary}</span></>}
         </div>
+        {details}
       </div>
       <div className="rc-tail">
         {age && <span className="rc-age num" id={ageId}>{age}</span>}
