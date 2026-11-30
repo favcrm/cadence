@@ -18,6 +18,7 @@ import AttachmentMedia, { openAttachmentInTab } from "./AttachmentMedia";
 import PdfPageAction, { PdfPageTarget } from "./PdfPageAction";
 import { ThreadPermission } from "./PermissionCard";
 import AgentForm from "./AgentForm";
+import AppInstallCard from "./AppInstallCard";
 import { ConnectCard } from "./ConnectCard";
 import { ContextReceiptCard } from "./ContextReceiptCard";
 import { IssueCard } from "./IssueCard";
@@ -586,6 +587,8 @@ export function ThreadItemView({
       return <IssueCard entry={item.entry} density={density} />;
     case "meeting_capture":
       return <MeetingCaptureCard entry={item.entry} density={density} />;
+    case "app_install":
+      return <AppInstallCard entry={item.entry} density={density} />;
     case "share":
       return <ShareRequestCard entry={item.entry} density={density} />;
     case "access":
@@ -1522,6 +1525,8 @@ export function ThreadTurn({
               <div key={item.key} data-item-key={item.key} {...fadeProps}><IssueCard entry={item.entry} density={density} /></div>
             ) : item.type === "meeting_capture" ? (
               <div key={item.key} data-item-key={item.key} {...fadeProps}><MeetingCaptureCard entry={item.entry} density={density} /></div>
+            ) : item.type === "app_install" ? (
+              <div key={item.key} data-item-key={item.key} {...fadeProps}><AppInstallCard entry={item.entry} density={density} /></div>
             ) : item.type === "ticket" ? (
               <div key={item.key} data-item-key={item.key} {...fadeProps}>
                 <TicketProposalCard entry={item.entry} onOpenIssue={onOpenIssue} readOnly={readOnly} density={density} />

@@ -5,6 +5,7 @@ import { useTranslate } from "../../lib/locale";
 import { resources } from "../../lib/resources";
 import { useQuery } from "../../lib/useResource";
 import Button from "../../ui/Button";
+import Link from "../../ui/Link";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import { HireBlock } from "../auth/WriteGate";
 import type { HiredProfile, AgentRole, AgentRolesPayload } from "../../lib/types";
@@ -179,13 +180,29 @@ export default function HireSheet({
             <div className="rc-kst-row">
               {recommendedApps.map((app) => {
                 const accessLabel = app.access === "draft" ? t("Read & draft") : t("Read-only");
+                const isMissing = installedApps !== null && !installedApps.has(app.app_key);
                 const installLabel =
                   installedApps === null
                     ? null
-                    : installedApps.has(app.app_key)
-                      ? t("Installed")
-                      : t("Install later");
+                    : isMissing
+                      ? hireBlock === null
+                        ? t("Review & install")
+                        : t("Install later")
+                      : t("Installed");
                 const parts = [app.app_key, accessLabel, installLabel].filter(Boolean);
+                if (isMissing) {
+                  return (
+                    <Link
+                      key={app.app_key}
+                      href={`/apps/catalog/${encodeURIComponent(app.app_key)}`}
+                      className="rc-kst hover:underline"
+                      data-install-recommended-app={app.app_key}
+                      onClick={onClose}
+                    >
+                      {parts.join(" · ")} ↗
+                    </Link>
+                  );
+                }
                 return (
                   <span key={app.app_key} className="rc-kst">
                     {parts.join(" · ")}

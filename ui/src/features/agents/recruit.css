@@ -80,6 +80,7 @@
 .rc-fld .bad { color: var(--color-fail); font-size: var(--text-micro); }
 .rc-kst-row { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .rc-kst { border: 1px solid var(--color-ink-700); background: var(--color-ink-850); color: var(--color-ink-200); border-radius: 999px; padding: 0.15rem 0.65rem; font-size: var(--text-label); }
+a.rc-kst:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .rc-kst.planned { border-style: dashed; color: var(--color-ink-500); background: transparent; }
 .rc-note { margin: 0.4rem 0 0; color: var(--color-ink-500); font-size: var(--text-micro); }
 .rc-adv summary { cursor: pointer; color: var(--color-ink-400); font-size: var(--text-label); }

@@ -809,3 +809,35 @@ export function parseMeetingCapture(entry: ThreadEntry): MeetingCaptureCardModel
     ...(hasLanguage ? { language: language as string } : {}),
   };
 }
+
+// ---- app_install_ref (CAD-2936; agenticos-v2 AOS-839) ----
+
+export const APP_INSTALL_KEY = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const APP_INSTALL_LABEL_MAX = 80;
+export const APP_INSTALL_REASON_MAX = 200;
+
+export interface AppInstallCardModel {
+  appKey: string;
+  appLabel: string;
+  reason?: string;
+  ownerOnly: true;
+}
+
+/** Strict like the contract: unknown keys (e.g. url), bad app_key or owner_only !== true yield null. */
+export function parseAppInstallRef(entry: ThreadEntry): AppInstallCardModel | null {
+  const p = payloadOf(entry, "app_install_ref");
+  if (!p || p.v !== 1) return null;
+  const hasReason = Object.prototype.hasOwnProperty.call(p, "reason");
+  if (!exactKeys(p, ["v", "app_key", "app_label", "owner_only", ...(hasReason ? ["reason"] : [])])) return null;
+  const { app_key, app_label, reason, owner_only } = p;
+  if (owner_only !== true) return null;
+  if (typeof app_key !== "string" || !APP_INSTALL_KEY.test(app_key)) return null;
+  if (!plainField(app_label, APP_INSTALL_LABEL_MAX) || app_label.trim() === "") return null;
+  if (hasReason && (!plainField(reason, APP_INSTALL_REASON_MAX) || reason.trim() === "")) return null;
+  return {
+    appKey: app_key,
+    appLabel: app_label.trim(),
+    ...(hasReason ? { reason: (reason as string).trim() } : {}),
+    ownerOnly: true,
+  };
+}

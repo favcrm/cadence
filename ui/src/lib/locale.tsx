@@ -3456,6 +3456,12 @@ Object.assign(zhTW, {
   "Read-only": "只讀",
   "Installed": "已安裝",
   "Install later": "稍後安裝",
+  // CAD-2936: Traditional Chinese (zh-TW, also used for zh-HK/zh-MO via browserLocale()) strings for AppInstallCard & HireSheet.
+  // "Installed", "Not installed", "Review & install", and "Open app" are already defined earlier in zhTW.
+  "Hosted App": "託管應用程式",
+  "Browse Apps": "瀏覽應用程式",
+  "View in Apps": "在應用程式檢視",
+  "Only a workspace owner can install apps. Ask an owner to review it in Apps.": "只有工作區擁有者可以安裝應用程式，請通知擁有者在「應用程式」中審閱並安裝。",
   "Starter playbook seeded at hire": "聘用時預填初始工作手冊",
   "Bound apps restrict which workspace apps this specialist can call. Install missing apps anytime in Apps.": "已綁定的應用會限制此專員可呼叫的工作區應用；缺少的應用可隨時於「應用程式」安裝。",
   "Role skills and connected app skills load on demand in each session.": "角色技能與已連接的應用技能會在每個工作階段按需載入。",
