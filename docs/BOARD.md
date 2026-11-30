@@ -1590,6 +1590,8 @@ requires a merge into that PR repository's integration branch. Register
 the checkout in `repos`, or declare its `remote` and `base` together
 when no checkout is available. A linked PR must land in the lane's
 repository (when there is a live lane) and into the verified branch.
+A registered checkout using a local Git mirror as `origin` can use
+its local `origin/HEAD` if `remote` identifies the PR's repository.
 Reconcile rechecks the ticket's refs and claim before writing `done`;
 native finish rechecks the repository when PR evidence covers a deletion.
 

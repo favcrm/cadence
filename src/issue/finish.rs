@@ -340,7 +340,7 @@ mod tests {
                 "remote",
                 "set-url",
                 "origin",
-                "git@github.com:acme/repo-a.git",
+                "git@GITHUB.COM:acme/repo-a.git",
             ],
         )
         .unwrap();

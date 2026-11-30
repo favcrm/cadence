@@ -611,7 +611,7 @@ fn apply_close_verdict(
     pm: &Pm,
     scope: &ReconcileScope<'_>,
     deps: &ReconcileDeps<'_>,
-    p: &probe::Probe,
+    p: &probe::Probe<'_>,
     before: &model::Front,
     ev: CloseEvidence<'_>,
     row: &mut Value,
@@ -652,7 +652,8 @@ fn apply_close_verdict(
                         "lane refs, PR refs, or claim changed during reconcile — retry",
                     ));
                 }
-                if ev.targets.iter().all(|lane| lane.still_current(project))
+                if p.missing_checkouts_unchanged()
+                    && ev.targets.iter().all(|lane| lane.still_current(project))
                     && ev
                         .linked_targets
                         .iter()
@@ -1340,6 +1341,64 @@ mod tests {
         assert_ne!(out["rows"][0]["outcome"], "closed", "{out}");
         assert_eq!(status(&rig, &id), "review", "{out}");
 
+        // A declared GitHub identity can use a local mirror's origin/HEAD
+        // without fetching; an identifiable different GitHub origin cannot.
+        let mirror = rig._tmp.path().join("mirror.git");
+        git(&rig.repo, &["init", "--bare", mirror.to_str().unwrap()]);
+        git(
+            &rig.repo,
+            &["remote", "set-url", "origin", mirror.to_str().unwrap()],
+        );
+        git(
+            &rig.repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/release",
+            ],
+        );
+        fs::write(
+            &project,
+            format!(
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    remote: git@GITHUB.COM:favcrm/cadence.git\n",
+                rig.repo.display()
+            ),
+        )
+        .unwrap();
+        let out = sweep(&rig, true, &no_gh, &merged("release"));
+        assert_eq!(out["rows"][0]["outcome"], "would-close", "{out}");
+        assert_eq!(status(&rig, &id), "review", "{out}");
+        for origin in [
+            "https://github.com/other/repo.git",
+            "http://github.com:80/owner/other.git",
+        ] {
+            git(&rig.repo, &["remote", "set-url", "origin", origin]);
+            let out = sweep(&rig, true, &no_gh, &merged("release"));
+            assert_ne!(out["rows"][0]["outcome"], "would-close", "{out}");
+            assert_eq!(status(&rig, &id), "review", "{out}");
+        }
+        fs::write(
+            &project,
+            format!(
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    base: release\n",
+                rig.repo.display()
+            ),
+        )
+        .unwrap();
+        git(
+            &rig.repo,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/favcrm/cadence.git",
+            ],
+        );
+        git(
+            &rig.repo,
+            &["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"],
+        );
+
         let out = sweep(&rig, false, &no_gh, &merged("release"));
         assert_eq!(out["rows"][0]["outcome"], "closed", "{out}");
         assert_eq!(status(&rig, &id), "done", "{out}");
@@ -1528,6 +1587,39 @@ mod tests {
         };
         let out = sweep(&rig, false, &no_gh, &self_target);
         assert_ne!(out["rows"][0]["outcome"], "closed", "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+
+        // The recorded managed path remains authoritative even when its
+        // repo checkout has disappeared since the lane was recorded.
+        fs::rename(&rig.repo, rig._tmp.path().join("repo-moved")).unwrap();
+        let out = sweep(&rig, false, &no_gh, &self_target);
+        assert_ne!(out["rows"][0]["outcome"], "closed", "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+        fs::write(
+            rig.pm.dir.join(&rig.key).join("project.yaml"),
+            format!(
+                "key: cad\nprefix: CAD\nrepos:\n  - path: '{}'\n    remote: https://github.com/example/repo\n    base: main\n",
+                rig.repo.display()
+            ),
+        )
+        .unwrap();
+        let out = sweep(&rig, true, &no_gh, &correct_base);
+        assert_eq!(out["rows"][0]["outcome"], "would-close", "{out}");
+        assert_eq!(status(&rig, &id), "doing", "{out}");
+
+        // The same PR cannot authorize a write if the missing root
+        // reappears between probing and the locked Done transition.
+        let consulted = std::cell::Cell::new(false);
+        let restored_root = |cwd: &Path, actual_url: &str| {
+            consulted.set(true);
+            fs::rename(rig._tmp.path().join("repo-moved"), &rig.repo).unwrap();
+            correct_base(cwd, actual_url)
+        };
+        let out = sweep(&rig, false, &no_gh, &restored_root);
+        assert!(consulted.get(), "{out}");
+        assert!(rig.repo.is_dir());
+        assert_ne!(out["rows"][0]["outcome"], "closed", "{out}");
+        assert!(out["done"].as_array().unwrap().is_empty(), "{out}");
         assert_eq!(status(&rig, &id), "doing", "{out}");
     }
 

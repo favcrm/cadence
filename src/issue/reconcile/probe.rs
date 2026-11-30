@@ -129,17 +129,28 @@ pub(super) fn gh_view(cwd: &Path, url: &str) -> GhProbe {
 }
 
 /// Per-issue classification inputs, gathered before any write.
-pub(super) struct Probe {
+pub(super) struct Probe<'a> {
     pub(super) id: String,
     pub(super) status: String,
     claim_at: Option<i64>,
     /// `(branch, repo root)` — one per branch ref + implied worktree
     /// branch, deduped; roots resolved via `assumed_root`/`repo_identity`.
     pub(super) lanes: Vec<(String, PathBuf)>,
+    refs: &'a [model::Ref],
+    /// Managed lane paths that could not resolve to a usable repo root.
+    missing_worktrees: Vec<&'a Path>,
     /// `ref pr:` urls — evidence without a local lane.
     pr_urls: Vec<String>,
     /// A root GitHub could run in for url probes (any lane's root).
     any_root: Option<PathBuf>,
+}
+
+impl Probe<'_> {
+    pub(super) fn missing_checkouts_unchanged(&self) -> bool {
+        self.missing_worktrees
+            .iter()
+            .all(|lane| layout::root_of(lane).is_none())
+    }
 }
 
 /// Resolved verdict for one issue — `reason` is the human/log string.
@@ -184,10 +195,11 @@ pub(super) fn note_fresh(times: Option<&LineTimes>, v: &board::View) -> bool {
 }
 
 /// Everything one issue's refs say about its lanes, before evidence.
-pub(super) fn probe(issue: &board::Issue) -> Probe {
+pub(super) fn probe(issue: &board::Issue) -> Probe<'_> {
     let front = &issue.front;
     let mut lanes: Vec<(String, PathBuf)> = Vec::new();
     let mut roots: Vec<PathBuf> = Vec::new();
+    let mut missing_worktrees = Vec::new();
     let mut push_root = |p: Option<PathBuf>| {
         if let Some(p) = p {
             if !roots.iter().any(|r| r == &p) {
@@ -206,7 +218,11 @@ pub(super) fn probe(issue: &board::Issue) -> Probe {
                 continue;
             }
         }
-        push_root(layout::assumed_root(d));
+        let root = layout::assumed_root(d);
+        if root.is_none() && layout::recorded_root(d).is_some() {
+            missing_worktrees.push(d);
+        }
+        push_root(root);
     }
     let mut branch = |name: &str| {
         if model::check_ref_value(name).is_err() {
@@ -246,6 +262,8 @@ pub(super) fn probe(issue: &board::Issue) -> Probe {
         status: front.status.clone(),
         claim_at: front.claim.as_ref().and_then(|c| time::parse_iso(&c.at)),
         lanes,
+        refs: &front.refs,
+        missing_worktrees,
         pr_urls,
         any_root: roots.first().cloned(),
     }
@@ -293,9 +311,13 @@ impl LaneTarget<'_> {
                 .and_then(|into| finish::merge_target_oid(self.root, into))
                 == self.oid
             && lane_tip(self.root, self.branch).map(|(oid, _)| oid) == self.tip
-            && finish::origin_github_slug(self.root) == self.origin
-            && (self.declared_repo.is_none()
-                || declared_lane_repo(project, self.root) == self.declared_repo)
+            && self.repositories_unchanged(project)
+    }
+
+    fn repositories_unchanged(&self, project: &project::Project) -> bool {
+        let (origin, declared) =
+            lane_repositories(self.root, self.declared_repo.as_ref().map(|_| project));
+        origin == self.origin && declared == self.declared_repo
     }
 
     fn covers_linked(&self, repo: &str, pr: &Pr) -> bool {
@@ -321,34 +343,64 @@ pub(super) struct LinkedTarget {
 }
 
 impl LinkedTarget {
-    pub(super) fn still_current(&self, p: &Probe, project: &project::Project) -> bool {
+    pub(super) fn still_current(&self, p: &Probe<'_>, project: &project::Project) -> bool {
         linked_base(p, project, &self.repo).as_deref() == Some(self.branch.as_str())
     }
 }
 
 fn configured_repo_slug(remote: &str) -> Option<String> {
     finish::github_slug(remote).or_else(|| {
-        project::normalize_remote(remote)
-            .strip_prefix("github.com/")
-            .map(str::to_owned)
+        let remote = project::normalize_remote(remote);
+        let (host, slug) = remote.split_once('/')?;
+        host.eq_ignore_ascii_case("github.com")
+            .then(|| slug.to_owned())
     })
 }
 
 fn declared_checkout_repos<'a>(
     project: &'a project::Project,
-    root: &Path,
+    root: &'a Path,
 ) -> impl Iterator<Item = String> + 'a {
-    let root = root.canonicalize().ok();
+    let canonical_root = root.canonicalize().ok();
     project.repos.iter().filter_map(move |repo| {
         let remote = repo.remote.as_deref()?;
-        let path = project::expand_home(repo.path.as_deref()?)
-            .canonicalize()
-            .ok()?;
-        if path.as_path() != root.as_deref()? {
+        let path = project::expand_home(repo.path.as_deref()?);
+        let same_checkout = path.as_path() == root
+            || canonical_root.as_deref().is_some_and(|canonical| {
+                path.canonicalize()
+                    .is_ok_and(|path| path.as_path() == canonical)
+            });
+        if !same_checkout {
             return None;
         }
         configured_repo_slug(remote)
     })
+}
+
+fn checkout_origin(root: &Path) -> Option<String> {
+    finish::git(root, &["remote", "get-url", "origin"]).ok()
+}
+
+/// Git treats a colon before the first slash as transport, not a local path.
+fn is_local_origin(url: &str) -> bool {
+    url.starts_with("file:///")
+        || (!url.is_empty()
+            && url
+                .split('/')
+                .next()
+                .is_some_and(|head| !head.contains(':')))
+}
+
+fn lane_repositories(
+    root: &Path,
+    project: Option<&project::Project>,
+) -> (Option<String>, Option<String>) {
+    let url = checkout_origin(root);
+    let origin = url.as_deref().and_then(finish::github_slug);
+    let declared = project
+        .filter(|_| origin.is_none() && url.as_deref().is_none_or(is_local_origin))
+        .and_then(|project| declared_lane_repo(project, root));
+    (origin, declared)
 }
 
 fn declared_lane_repo(project: &project::Project, root: &Path) -> Option<String> {
@@ -359,9 +411,36 @@ fn declared_lane_repo(project: &project::Project, root: &Path) -> Option<String>
         .then_some(repo)
 }
 
-fn linked_base(p: &Probe, project: &project::Project, slug: &str) -> Option<String> {
-    let checkout_matches = |root: &Path| {
-        finish::origin_github_slug(root).is_some_and(|origin| origin.eq_ignore_ascii_case(slug))
+fn missing_lane_is_target(
+    p: &Probe<'_>,
+    project: &project::Project,
+    slug: &str,
+    branch: &str,
+) -> bool {
+    if p.missing_worktrees.is_empty() {
+        return false;
+    }
+    let explicit = p
+        .refs
+        .iter()
+        .any(|r| r.kind == "branch" && r.path.as_deref() == Some(branch));
+    let lane_name = layout::name_of_branch(branch).map(std::ffi::OsStr::new);
+    p.missing_worktrees.iter().any(|lane| {
+        (explicit || lane_name.is_some_and(|name| lane.file_name() == Some(name)))
+            && layout::recorded_root(lane).is_some_and(|root| {
+                declared_checkout_repos(project, root).any(|repo| repo.eq_ignore_ascii_case(slug))
+            })
+    })
+}
+
+fn linked_base(p: &Probe<'_>, project: &project::Project, slug: &str) -> Option<String> {
+    let checkout_matches = |root: &Path, declared: bool| {
+        checkout_origin(root).is_some_and(|origin| {
+            finish::github_slug(&origin).map_or_else(
+                || declared && is_local_origin(&origin),
+                |repo| repo.eq_ignore_ascii_case(slug),
+            )
+        })
     };
     let mut configured = None;
     let mut checkouts = Vec::new();
@@ -377,7 +456,7 @@ fn linked_base(p: &Probe, project: &project::Project, slug: &str) -> Option<Stri
             repo.path
                 .as_deref()
                 .map(project::expand_home)
-                .filter(|root| checkout_matches(root))
+                .filter(|root| checkout_matches(root, named == Some(true)))
         };
         if let Some(spec) = repo.base.as_deref() {
             if named.unwrap_or_else(|| checkout().is_some()) {
@@ -398,7 +477,7 @@ fn linked_base(p: &Probe, project: &project::Project, slug: &str) -> Option<Stri
             .lanes
             .iter()
             .map(|(_, root)| root.as_path())
-            .filter(|root| checkout_matches(root));
+            .filter(|root| checkout_matches(root, false));
         let mut refs = checkouts
             .iter()
             .map(PathBuf::as_path)
@@ -417,18 +496,18 @@ fn linked_base(p: &Probe, project: &project::Project, slug: &str) -> Option<Stri
         }
         finish::target_branch(&reference).to_owned()
     };
-    (!p.lanes.iter().any(|(lane, root)| {
+    let local_lane_is_target = p.lanes.iter().any(|(lane, root)| {
         lane == &branch
-            && (checkout_matches(root)
+            && (checkout_matches(root, false)
                 || declared_checkout_repos(project, root)
                     .any(|repo| repo.eq_ignore_ascii_case(slug)))
-    }))
-    .then_some(branch)
+    });
+    (!local_lane_is_target && !missing_lane_is_target(p, project, slug, &branch)).then_some(branch)
 }
 
 /// The full evidence pass for one issue's lanes and pr refs.
 pub(super) fn classify<'a>(
-    p: &'a Probe,
+    p: &'a Probe<'_>,
     project: Option<&project::Project>,
     pr_list: PrLookup<'_>,
     pr_view: PrView<'_>,
@@ -453,12 +532,8 @@ pub(super) fn classify<'a>(
     let mut unverified: Vec<String> = Vec::new();
 
     for (branch, root) in &p.lanes {
-        let origin = finish::origin_github_slug(root);
-        let declared_repo = if origin.is_none() && !p.pr_urls.is_empty() {
-            project.and_then(|project| declared_lane_repo(project, root))
-        } else {
-            None
-        };
+        let (origin, declared_repo) =
+            lane_repositories(root, project.filter(|_| !p.pr_urls.is_empty()));
         let into = project.and_then(|project| lane_integration(project, root, branch));
         let oid = into
             .as_deref()

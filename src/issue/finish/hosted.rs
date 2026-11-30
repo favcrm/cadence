@@ -224,8 +224,12 @@ pub(crate) fn hosted_evidence(
 /// `None`: `notgithub.com`, `github.com.evil.example`, `git.corp.test/github.com/o/r`.
 pub(crate) fn github_slug(url: &str) -> Option<String> {
     let url = url.trim();
-    let path = if let Some(rest) = url.strip_prefix("git@github.com:") {
-        rest
+    let path = if let Some((_, path)) = url
+        .strip_prefix("git@")
+        .and_then(|ssh| ssh.split_once(':'))
+        .filter(|(host, _)| host.eq_ignore_ascii_case("github.com"))
+    {
+        path
     } else {
         let (scheme, rest) = url.split_once("://")?;
         let (authority, path) = rest.split_once('/')?;
