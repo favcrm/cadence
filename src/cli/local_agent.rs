@@ -149,7 +149,7 @@ pub(super) fn hosted_finish(
 pub(super) fn run(
     target: &RemoteTarget,
     action: &LocalAgentAction,
-    _wake_timeout: u64,
+    wake_timeout: u64,
     local_state: Option<PathBuf>,
 ) -> Result<i32> {
     // These explicit hosted reads/writes need neither a coordinator ledger nor
@@ -352,6 +352,7 @@ pub(super) fn run(
                 text.as_deref(),
                 head.as_deref(),
                 artifact.as_deref(),
+                |issue, reference| verify_artifact(target, issue, reference, wake_timeout),
             )?;
             if *state == "result" {
                 // The assignment ends here; the ticket does not move on its own.
@@ -409,6 +410,54 @@ pub(super) fn run(
         LocalAgentAction::Tool { lane } => coord.authorize_tool(lane)?,
     };
     finish(&value)
+}
+
+fn verify_artifact(
+    target: &RemoteTarget,
+    issue: &str,
+    reference: &str,
+    wake_timeout: u64,
+) -> Result<()> {
+    if !reference
+        .strip_prefix("hosted:")
+        .is_some_and(cadence_agent::issue::model::valid_artifact_name)
+    {
+        return Err(Error::rejected(
+            "invalid hosted artifact reference; no result was sent",
+        ));
+    }
+    let mut args = serde_json::Map::new();
+    args.insert("id".into(), json!(issue));
+    let answer = cadence_agent::remote_cli::call_verb(
+        target,
+        "issue_show",
+        args,
+        std::time::Instant::now() + std::time::Duration::from_secs(wake_timeout),
+        wake_timeout,
+        cadence_agent::output::eprint_line,
+    )?;
+    let bad =
+        || Error::rejected("the exact artifact is not visible on this issue; no result was sent");
+    let cadence_agent::remote_cli::RemoteAnswer::Ok(body) = answer else {
+        return Err(bad());
+    };
+    if !body
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| id.eq_ignore_ascii_case(issue))
+        || !body
+            .get("artifacts")
+            .and_then(Value::as_array)
+            .is_some_and(|artifacts| {
+                artifacts.iter().any(|artifact| {
+                    artifact.get("name").and_then(Value::as_str) == Some(reference)
+                        && artifact.get("size").and_then(Value::as_u64).is_some()
+                })
+            })
+    {
+        return Err(bad());
+    }
+    Ok(())
 }
 
 pub(super) fn dispatch(target: &RemoteTarget, issue: &str, to: &str) -> Result<i32> {

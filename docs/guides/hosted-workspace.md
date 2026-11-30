@@ -1110,10 +1110,10 @@ Supported kinds are `research`, `design`, `business`, and `manual`. Do not
 combine `--kind` with `--repo`, `--name`, or `--base`. The receipt identifies
 the claim and generation; no branch, checkout, provider, or agent is launched.
 Save an issue-linked artifact first and use its exact `hosted:` reference.
-The result reports that reference; it does not itself approve or publish the
-document. Older boards that cannot accept the kind or session claim refuse
-without a dev fallback. If a receipt is uncertain, inspect the assignment before
-retrying.
+The CLI confirms that exact reference is visible on the issue before reporting
+the result. A report does not approve or publish the document. Older boards
+that cannot accept the kind or session claim refuse without a dev fallback.
+If a receipt is uncertain, inspect the assignment before retrying.
 
 `--base <ref>` cuts the lane from that ref and echoes it in the receipt; a branch
 base that origin carries resolves to origin's current tip, and an unreachable

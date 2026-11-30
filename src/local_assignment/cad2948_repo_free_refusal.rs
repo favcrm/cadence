@@ -75,3 +75,51 @@ fn explicit_repo_free_start_never_claims_a_different_work_kind() {
         assert_eq!(coord.http.creates, 1, "no retry as a different kind");
     }
 }
+
+#[test]
+fn a_matching_profile_does_not_grant_custody_of_another_repo_free_session() {
+    const PROFILE: &str = "ap_00000000-0000-4000-8000-000000000599";
+
+    struct OtherSession;
+
+    impl CoordHttp for OtherSession {
+        fn send(&mut self, method: &str, path: &str, _body: Option<&Value>) -> Result<Reply> {
+            assert_eq!(method, "GET", "the foreign claim must not be mutated");
+            let assignments = if path.ends_with("?state=running") {
+                json!([{
+                    "version": VERSION,
+                    "assignment_id": "hla_00000000-0000-4000-8000-000000000001",
+                    "organization_id": "ws_test",
+                    "issue_id": "QA-3",
+                    "action": "start",
+                    "execution": "local",
+                    "state": "running",
+                    "generation": 1,
+                    "claim_id": "hlc_00000000-0000-4000-8000-000000000002",
+                    "target": "usr_test",
+                    "created_by_subject_id": "usr_test",
+                    "client_agent_id": super::session_client_agent_id(PROFILE),
+                    "profile_id": PROFILE,
+                    "session_key": "00000000-0000-4000-8000-000000000003",
+                    "kind": "business",
+                    "guidance": null,
+                    "reported_head_sha": null,
+                    "text": null
+                }])
+            } else {
+                json!([])
+            };
+            Ok(Reply {
+                status: 200,
+                body: json!({"version": VERSION, "assignments": assignments}),
+            })
+        }
+    }
+
+    let state = tempfile::tempdir().unwrap();
+    fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let mut coord = Coordinator::new(OtherSession, "ws_test".into(), state.path().into()).unwrap();
+    coord.subject_id = Some("usr_test".into());
+
+    assert!(coord.start_repo_free("QA-3", PROFILE, "business").is_err());
+}
