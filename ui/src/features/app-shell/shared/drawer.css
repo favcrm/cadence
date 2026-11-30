@@ -398,6 +398,16 @@ button.chip:focus-visible {
   gap: 0.5rem;
   min-width: 0;
 }
+
+.rv-gate[data-managed] .rv-gate-check,
+.rv-gate[data-managed] .rv-gate-stepper {
+  border: 0;
+  background: var(--board-surface-card);
+}
+.rv-gate-confirm {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 480px) {
   .rv-gate-stepper {
     grid-template-columns: repeat(2, minmax(0, 1fr));

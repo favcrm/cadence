@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { resources } from "../../lib/resources";
 import { useMaybeResource } from "../../lib/useResource";
 import { useTranslate } from "../../lib/locale";
-import { isolate, visible } from "../decisions/stagedWrite";
+import { isolate } from "../decisions/stagedWrite";
 import { ageWords, kindSpec, type HomeNeed } from "./needs";
 import { cleanPermissionInline } from "./permissionFormat";
 import { todoPresentation } from "./railModel";
@@ -22,9 +22,7 @@ function useIssueTitle(need: HomeNeed): string | null {
 }
 
 /**
- * One unified read-first To do card: status dot, plain headline, meta line,
- * and one quiet cue (`Review ›` or `Inspect ›`). Every card opens its detail
- * drawer before any decision runs; zero inline action controls sit on the card.
+ * One pending action. Review and execution controls live in the drawer.
  */
 export default function TodoCard({
   need,
@@ -75,54 +73,12 @@ export default function TodoCard({
             .replace("{total}", String(batch.totalCount))
         : t("Batch · {n}").replace("{n}", String(batch.totalCount))
     : t(pres.kindLabel);
-  const batchPct =
-    batch && batch.totalCount > 0
-      ? Math.min(100, Math.round((batch.completedCount / batch.totalCount) * 100))
-      : 0;
-
   const summary = done
     ? doneText
-    : batch
-      ? (
-        <div className="todo-batch-summary">
-          {stagedDetail ? (
-            <span>
-              <bdi>{isolate(visible(stagedDetail))}</bdi>
-            </span>
-          ) : null}
-          {(batch.status === "running" || batch.status === "partial_failed" || batch.completedCount > 0) && (
-            <div
-              className="dx-batch-prog-track"
-              role="progressbar"
-              aria-label={t("Batch progress")}
-              aria-valuemin={0}
-              aria-valuemax={batch.totalCount}
-              aria-valuenow={batch.completedCount}
-            >
-              <div
-                className={`dx-batch-prog-fill${batch.failedCount > 0 ? " warn" : ""}`}
-                style={{ width: `${batchPct}%` }}
-              />
-            </div>
-          )}
-          {batch.status === "pending" && batch.sampleItems.length > 0 && (
-            <div className="todo-batch-samples">
-              {batch.sampleItems.slice(0, 3).map((item) => (
-                <span key={item.itemKey} className="todo-batch-chip">
-                  <bdi>{isolate(visible(item.recipient ?? item.label))}</bdi>
-                </span>
-              ))}
-              {batch.totalCount > 3 && (
-                <span className="num">+{batch.totalCount - 3}</span>
-              )}
-            </div>
-          )}
-        </div>
-      )
     : action.type === "staged"
       ? (stagedDetail ? <bdi>{isolate(stagedDetail)}</bdi> : undefined)
       : action.type === "permission"
-        ? <span className="font-mono text-micro">{cleanPermissionInline(action.argv)}</span>
+        ? cleanPermissionInline(action.argv)
         : action.type === "merge"
           ? action.verdict ?? need.summary ?? undefined
           : action.type === "answer"
@@ -140,20 +96,9 @@ export default function TodoCard({
         : stagedFooterAsker
           ? <bdi>{isolate(stagedFooterAsker)}</bdi>
           : undefined
-      : need.project && need.project !== "all" && need.project !== rawSource
-        ? need.project
-        : undefined;
-  const cue = done
-    ? t("Done")
-    : sending
-      ? t("Sending…")
-      : sent
-        ? t("Sent to Master")
-        : batch?.status === "partial_failed"
-          ? t("Retry")
-          : batch?.status === "running"
-            ? t("Progress")
-            : t(pres.cueLabel);
+      : [need.project && need.project !== "all" && need.project !== rawSource ? need.project : null, need.issue]
+          .filter(Boolean).join(" · ") || undefined;
+  const status = done ? t("Done") : sending ? t("Sending…") : sent ? t("Sent to Master") : batchKindLabel;
 
   return (
     <li
@@ -166,11 +111,9 @@ export default function TodoCard({
     >
       <RailCard
         className="todo-card"
-        bodyClassName="todo-main min-w-0"
         titleClassName="todo-hit"
-        metaClassName="todo-meta"
         tone={batchTone}
-        statusLabel={batchKindLabel}
+        statusLabel={status}
         source={action.type === "staged" && action.app ? <bdi>{isolate(rawSource)}</bdi> : rawSource}
         age={ageWords(need.age)}
         done={done}
@@ -179,7 +122,6 @@ export default function TodoCard({
         summary={summary}
         meta={projectMeta}
         external={stagedExternal}
-        cue={cue}
         onOpen={(event) => {
           if (done) return;
           onOpen(need, event.currentTarget);

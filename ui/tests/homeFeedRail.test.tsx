@@ -3,8 +3,8 @@ export {};
  * CAD-2786: Home right-panel Feed revamp tests:
  *  - parses shared AOS-759 fixture & orders attention_required -> working -> monitoring -> completed
  *  - maps running + silent_secs >= 240 to `unverifiable` in fallback projection
- *  - mounts NeedsRail (Feed tab) and verifies clean rest state, Command/Steps fold,
- *    Copy CLI feedback, Ask handoff, RailFeedDrawer detail view, and Live/Poll 15s pill.
+ *  - mounts the Home activity rail and verifies direct Feed access,
+ *    drawer command and clipboard feedback, Ask handoff, and Live/Poll 15s pill.
  */
 import type { Agent, AgentFeedItem, Overview } from "../src/lib/types";
 import type { ResourceState } from "../src/lib/cache";
@@ -136,7 +136,7 @@ async function main() {
     });
     assert(fallback.length === 1 && fallback[0].state === "unverifiable", "running + silent >= 240s decays to unverifiable");
 
-    // 2. Mounted NeedsRail -> Feed interaction
+    // 2. Mounted Home activity interaction
     globalThis.fetch = (async (input: unknown) => {
       const pathname = new URL(String(input), "http://localhost").pathname;
       if (pathname === "/api/agents") {
@@ -195,44 +195,33 @@ async function main() {
     });
     await flush();
 
-    // Switch to Feed tab
-    const feedTabBtn = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Feed"),
-    );
-    assert(feedTabBtn, "Feed tab button present");
-    await React.act(async () => {
-      feedTabBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-    await flush();
+    assert(!Array.from(host.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Feed"), "no Feed tab is needed to access activity");
 
     const livePill = host.querySelector(".rail-stream-pill");
     assert(livePill?.textContent?.trim() === "Live", `shows Live indicator (got ${livePill?.textContent})`);
 
-    // Clean rest state: advanced disclosures start collapsed
-    const cards = Array.from(host.querySelectorAll("li.rc2"));
-    assert(cards.length === feedItems.length, `renders all ${feedItems.length} feed cards`);
-    const firstFold = cards[0].querySelector(".adv-fold");
-    assert(firstFold?.getAttribute("aria-hidden") === "true", "advanced CLI fold starts collapsed at rest");
-
-    // Expand Command -> reveals operator CLI & switches aria-expanded
-    const expandBtn = Array.from(cards[0].querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Command"),
-    );
-    assert(expandBtn, "Command toggle button present on action_required card");
+    const cards = Array.from(host.querySelectorAll(".needsrail li[data-feed-item][data-feed-state]"));
+    assert(cards.length === feedItems.length, `renders all ${feedItems.length} feed cards directly`);
+    const operatorItem = feedItems.find((item) => item.operator_action?.command.includes("delivery enqueue"));
+    assert(operatorItem, "fixture includes an operator command");
+    const operatorCard = cards.find((card) => card.getAttribute("data-feed-state") === operatorItem.state);
+    assert(operatorCard, "operator activity is directly accessible");
+    const title = operatorCard.querySelector<HTMLButtonElement>(".rc-title");
+    assert(title, "operator activity has a title button");
     await React.act(async () => {
-      expandBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      title.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    assert(expandBtn.getAttribute("aria-expanded") === "true", "Command fold expands on click");
-    assert(
-      Boolean(cards[0].querySelector(".cmd-pre")?.textContent?.includes("delivery enqueue")),
-      "expanded CLI box contains exact operator command",
-    );
+    await flush();
+    const drawer = document.querySelector('[data-drawer="feed-detail"]');
+    assert(drawer, "activity opens the existing feed detail drawer");
+    assert(drawer.textContent?.includes("Operator-only terminal command"), "drawer displays the operator-only notice");
+    assert(drawer.querySelector(".cmd-pre")?.textContent?.includes("delivery enqueue"), "drawer displays the operator command");
 
-    // Copy CLI writes to clipboard cleanly and fails closed on clipboard error
-    const copyBtn = Array.from(cards[0].querySelectorAll("button")).find((b) =>
+    // Copy CLI writes to clipboard cleanly and fails closed on clipboard error.
+    const copyBtn = Array.from(drawer.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Copy CLI"),
     );
-    assert(copyBtn, "Copy CLI button present");
+    assert(copyBtn, "Copy CLI button present in drawer");
     await React.act(async () => {
       copyBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -251,33 +240,15 @@ async function main() {
     assert(copyBtn.textContent?.trim() === "Copy failed", `Copy CLI fails closed on error (got ${copyBtn.textContent})`);
     assert(!copyBtn.textContent?.includes("Copied"), "Failed clipboard write must never claim Copied");
 
-    // Ask button triggers onAskFeedItem on working item
-    const workingCard = cards.find((c) => c.getAttribute("data-feed-state") === "working");
-    assert(workingCard, "working card present");
-    const askBtn = Array.from(workingCard.querySelectorAll("button")).find((b) =>
-      b.textContent?.trim() === "Ask",
+    const askBtn = Array.from(drawer.querySelectorAll("button")).find((b) =>
+      b.textContent?.trim().startsWith("Ask "),
     );
-    assert(askBtn, "Ask button present on non-operator card");
+    assert(askBtn, "Ask button present in drawer");
     await React.act(async () => {
       askBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    assert(asked.length === 1 && asked[0].state === "working", "Ask callback receives the working Feed item");
-
-    // Details opens RailFeedDrawer with operator-only notice
-    const detailsBtn = Array.from(cards[0].querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Details"),
-    );
-    assert(detailsBtn, "Details button present");
-    await React.act(async () => {
-      detailsBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-    await flush();
-    assert(
-      Boolean(document.body.textContent?.includes("Operator-only terminal command")),
-      "RailFeedDrawer displays operator-only command panel",
-    );
-
-    // Rerender with streamDegraded=true -> shows Poll 15s badge
+    assert(asked.length === 1 && asked[0].id === operatorItem.id, "drawer Ask callback receives the selected Feed item");
+    // Rerender with streamDegraded=true -> shows Poll 15s badge.
     await React.act(async () => {
       root.render(
         React.createElement(

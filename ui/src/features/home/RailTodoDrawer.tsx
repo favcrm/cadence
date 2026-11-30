@@ -411,7 +411,7 @@ function NeedDrawerContent({
     <DrawerShell
       kind="todo-detail"
       label={t(pres.kindLabel)}
-      kicker={t("To do")}
+      kicker={t("Activity")}
       scrim="board"
       modal
       trapFocus
@@ -570,7 +570,7 @@ export default function RailTodoDrawer({
       <DrawerShell
         kind="todo-detail"
         label={t("Approval")}
-        kicker={t("To do")}
+        kicker={t("Activity")}
         scrim="board"
         modal
         trapFocus
@@ -634,7 +634,7 @@ export default function RailTodoDrawer({
       <DrawerShell
         kind="todo-detail"
         label={t("Approval")}
-        kicker={t("To do")}
+        kicker={t("Activity")}
         scrim="board"
         modal
         trapFocus
@@ -695,7 +695,7 @@ export default function RailTodoDrawer({
       <DrawerShell
         kind="todo-detail"
         label={t("Review")}
-        kicker={t("To do")}
+        kicker={t("Activity")}
         scrim="board"
         modal
         trapFocus
@@ -734,7 +734,7 @@ export default function RailTodoDrawer({
       <DrawerShell
         kind="todo-detail"
         label={t(pres.statusLabel)}
-        kicker={t("To do")}
+        kicker={t("Activity")}
         scrim="board"
         modal
         trapFocus
@@ -829,7 +829,7 @@ export default function RailTodoDrawer({
     <DrawerShell
       kind="todo-detail"
       label={t("Review")}
-      kicker={t("To do")}
+      kicker={t("Activity")}
       scrim="board"
       modal
       trapFocus

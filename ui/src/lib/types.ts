@@ -696,11 +696,21 @@ export interface HostedLocalAssignmentTodo {
   assignment: IssueAssignmentRow;
 }
 
+/** Live gate candidates, not decisions. Only the hosted owner's overview carries them. */
+export interface ManagedDeliveryTarget {
+  project: string;
+  issue: string;
+  repo: string;
+  pr: number;
+  title: string;
+}
+
 export interface Overview {
   needs_me: NeedsMe[];
   document_follow_ups?: DocumentFollowUps;
   /** AOS-764 / CAD-2806: owner-only latest blocked/failed/result local assignments per issue. */
   local_assignment_todos?: HostedLocalAssignmentTodo[];
+  managed_delivery_targets?: ManagedDeliveryTarget[];
   drift: Drift;
   projects: OverviewProject[];
   github: {

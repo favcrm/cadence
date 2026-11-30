@@ -25,7 +25,7 @@ export function feedBucketForState(state: AgentFeedState): FeedBucket {
   return "recent";
 }
 
-export function feedToneForState(state: AgentFeedState): RailTone | "muted" {
+export function feedToneForState(state: AgentFeedState): RailTone {
   if (state === "action_required" || state === "unverifiable") return "warn";
   if (state === "blocked" || state === "failed") return "fail";
   if (state === "working" || state === "monitoring") return "ok";

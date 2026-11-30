@@ -196,7 +196,7 @@ async function render(needs: unknown[], readOnly: boolean, opts: { keepLocal?: b
           opts.noBadge ? null : React.createElement(Badge, { needs: rows }),
           React.createElement(RailWithDetail, {
             overview, readOnly: ro, hosted: opts.hosted, onOpenIssue: () => {}, permissionsHref: "/settings/permissions",
-            onAsk: () => {}, onAskAgent: () => {},
+            onAsk: () => {},
           }),
         ),
       );
@@ -756,31 +756,36 @@ for (const row of [
   await midView.done();
 }
 
-// ---- 8. CAD-2590: To do category filter strip renders only when >1 category is present ----
+// A recent-activity filter must not hide actions, and an empty queue must not reserve space.
 {
   const single = await render([rows.stopped], false);
-  assert(
-    single.host.querySelector('[aria-label="Filter to do"]') === null,
-    "single-category To do rail omits filter strip",
-  );
+  assert(!single.host.querySelector('[aria-label="Pending approval"]'), "no empty approvals section");
+  assert(single.host.querySelector('[aria-label="Needs attention"] [data-need="stopped"]'), "stopped work still needs attention");
   await single.done();
 
-  const multi = await render([rows.merge, rows.stopped], false);
-  const filterGroup = multi.host.querySelector('[aria-label="Filter to do"]');
-  assert(filterGroup !== null, "multi-category To do rail renders filter strip");
-  assert(multi.host.querySelectorAll(".todo-card").length === 2, "All shows both cards");
-  const blockedPill = buttons(filterGroup).find((b) => b.textContent?.includes("Blocked"));
-  assert(blockedPill, "Blocked pill present when blocked card exists");
-  await click(blockedPill);
-  assert(multi.host.querySelectorAll(".todo-card").length === 1, "Blocked filter narrows to 1 card");
-  const allPill = buttons(filterGroup).find((b) => b.textContent?.includes("All"));
-  assert(allPill, "All pill present in filter strip");
-  await click(allPill);
-  assert(multi.host.querySelectorAll(".todo-card").length === 2, "All filter restores both cards");
+  const approvals = Array.from({ length: 5 }, (_, i) => {
+    const issue = `D-${10 + i}`;
+    return { ...rows.merge, subject: { kind: "issue", id: issue }, merge: { ...rows.merge.merge, issue } };
+  });
+  const multi = await render([...approvals, rows.stopped], false);
+  const queue = multi.host.querySelector('[aria-label="Pending approval"]')!;
+  assert(queue.querySelectorAll('[data-need="merge_decision"]').length === 3, "approval preview shows three cards");
+  const toggle = labelled(queue, "Show 2 more");
+  assert(toggle, "the overflow count reflects the hidden approvals");
+  await click(toggle);
+  assert(queue.querySelectorAll('[data-need="merge_decision"]').length === 5, "expand reveals all approvals");
+  const filter = multi.host.querySelector<HTMLSelectElement>('[aria-label="Filter recent activity"]')!;
+  await React.act(async () => {
+    filter.value = "workspace";
+    filter.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  assert(queue.querySelectorAll('[data-need="merge_decision"]').length === 5 && multi.card("stopped"), "filter preserves both action sections");
+  await click(labelled(queue, "Show fewer"));
+  assert(queue.querySelectorAll('[data-need="merge_decision"]').length === 3, "collapse restores the short preview");
   await multi.done();
 }
 
-// ---- 9. CAD-2590: read-only Member Home still renders agent Feed without Ask action ----
+// A read-only Member Home shows activity without the Ask action.
 {
   agentsReply = {
     agents: [
@@ -801,24 +806,18 @@ for (const row of [
         overview: undefined,
         readOnly: true,
         onOpenIssue: () => {},
-        onAskAgent: undefined,
         hasLiveAgents: true,
       }),
     );
   });
   await flush();
-  const feedTab = buttons(host).find((b) => b.textContent?.trim().startsWith("Feed"));
-  assert(feedTab, "Feed tab present on read-only Member Home");
-  await click(feedTab);
   const writerCard = () =>
     Array.from(host.querySelectorAll("li[data-feed-item]")).find((el) =>
       el.textContent?.includes("writer-1"),
     ) as HTMLElement | undefined;
-  await settle(() => assert(writerCard(), "read-only Member Home renders agent Feed card"));
-  const cardBtn = Array.from(writerCard()!.querySelectorAll("button")).find((b) =>
-    (b.textContent ?? "").includes("Details"),
-  ) as HTMLButtonElement | undefined;
-  assert(cardBtn, "Feed card exposes Details button");
+  await settle(() => assert(writerCard(), "read-only Member Home renders agent activity"));
+  const cardBtn = writerCard()!.querySelector(".rc-title");
+  assert(cardBtn, "the activity card opens details");
   await click(cardBtn);
   const feedDrawer = () => document.querySelector('[data-drawer="feed-detail"]') as HTMLElement | null;
   await settle(() => assert(feedDrawer(), "read-only Feed drawer opens"));

@@ -178,7 +178,7 @@ async function render(opts: {
         React.createElement(Badge, { needs, owner: opts.decisions ?? true }),
         React.createElement(NeedsRail, {
           overview, readOnly: opts.readOnly ?? false, onOpenIssue: () => {}, permissionsHref: "/settings/permissions",
-          onAsk: () => {}, onOpenDecision: () => {}, onAskAgent: () => {},
+          onAsk: () => {}, onOpenDecision: () => {},
           decisions: opts.decisions ?? true,
           deepLinkActionId: opts.deepLinkActionId ?? null,
           onClearDeepLinkAction: opts.onClearDeepLinkAction,
@@ -201,14 +201,14 @@ async function render(opts: {
   const v = await render({ needs: [{ kind: "blocked", audience: "operator", title: "D-5 blocked", age: 60, project: "demo", command: "x", subject: { kind: "issue", id: "D-5" } }] });
   await settle(() => assert(v.cards().length === 2, "both renderable pending rows are cards; the malformed row is not"));
   assert(v.badge() === "3", `the badge counts needs_me plus staged (got ${v.badge()})`);
-  assert(text(v.host.querySelector(".todo-count")) === "3", "the To do count includes them");
-  assert(!/Nothing needs you/.test(text(v.host)), "Nothing needs you is untrue while any waits");
+  assert(text(v.host.querySelector('[aria-label="Pending approval"] .todo-count')) === "2", "only pending approvals count toward the sticky section");
+  assert(!/No approvals or follow-ups pending/.test(text(v.host)), "no empty state while any action waits");
   const c = v.cards()[0];
   assert(c.getAttribute("data-type") === "ok", "type ok");
   assert(text(c.querySelector(".todo-title")) === "Update Marlow Books", "title");
-  assert(text(c.querySelector(".rc-source")) === "CRM" && text(c.querySelector(".rc-head-right")) === "2 min", `header shows source and age once (got "${text(c.querySelector(".rc-head"))}")`);
-  assert(text(c.querySelector(".todo-meta")) === "Closed as lost; their phone is out of date.", `summary shows staged reason without repeating source/age (got "${text(c.querySelector(".todo-meta"))}")`);
-  assert(text(c.querySelector(".rc-meta")) === "Atlas (agent)", `footer carries asker (got "${text(c.querySelector(".rc-meta"))}")`);
+  assert(text(c.querySelector(".rc-source")) === "CRM" && text(c.querySelector(".rc-age")) === "2 min", "card retains source and age");
+  assert(text(c.querySelector(".rc-summary")) === "Closed as lost; their phone is out of date.", "card includes the staged reason");
+  assert(text(c.querySelector(".rc-meta")) === "Atlas (agent)", "card identifies the asker");
   assert(!labelled(c, "Review"), "drawer-first card carries no separate Review button");
   assert(!c.querySelector(".needmore"), "no snooze/dismiss menu: it would act on needs_me");
   await click(c.querySelector(".todo-hit"));
@@ -278,7 +278,7 @@ async function render(opts: {
   const personalCard = v.cards().find((card) => text(card.querySelector(".todo-title")).includes("Call the supplier"));
   const legacyCard = v.cards().find((card) => text(card.querySelector(".todo-title")).includes("Check the outstanding request"));
   assert(personalCard && legacyCard, "both issue proposals render");
-  assert(text(personalCard.querySelector(".todo-meta")).includes(`${personal.label} · Personal assistant`), "personal proposer and scope on Home");
+  assert(text(personalCard.querySelector(".rc-summary")).includes(`${personal.label} · Personal assistant`), "personal proposer and scope on Home");
   assert(!text(legacyCard).includes(personal.label) && !text(legacyCard).includes(workspace.label), "legacy card does not guess a proposer");
   await click(legacyCard.querySelector(".todo-hit"));
   await settle(() => assert(drawerEl() && !text(drawerEl()!.querySelector(".dx-asked")).includes(personal.label), "legacy detail does not infer a proposer"));
@@ -361,7 +361,7 @@ for (const status of [404, 501, 403]) {
   await settle(() => assert(listCalls > 0, "asked once"));
   assert(v.cards().length === 0, `${status}: no cards`);
   assert(v.badge() === "0", `${status}: no count`);
-  assert(/Nothing needs you/.test(text(v.host)), `${status}: the rail says nothing needs you`);
+  assert(!v.host.querySelector('[aria-label="Pending approval"]'), `${status}: no empty approvals section`);
   await v.done();
 }
 listStatus = 200;
@@ -482,14 +482,13 @@ listStatus = 200;
   assert(v.cards().length === 0 && v.badge() === "0", "nothing waits; the count drops");
   await tick(); await tick();
   assert(document.activeElement && v.host.contains(document.activeElement), "focus returns to the rail");
-  await click(labelled(v.host, "Feed"));
-  const lines = text(v.host.querySelector("[data-todo-decisions]"));
-  assert(lines.includes("Update Marlow Books") && lines.includes("Applied") && lines.includes("Denied"), `decided lines in Feed (got ${lines})`);
+  const lines = text(v.host.querySelector('[aria-label="Recent activity"]'));
+  assert(lines.includes("Update Marlow Books") && lines.includes("Applied") && lines.includes("Denied"), `decision receipts in Recent activity (got ${lines})`);
   onDecide = null;
   await v.done();
 }
 
-// ---- 7. a failed apply: plain reason, code under raw, a dot on Feed until viewed ----
+// ---- 7. a failed apply: plain reason, unread indicator and raw code in the detail ----
 {
   actions = [customer("a1")];
   onDecide = (id) => {
@@ -503,19 +502,15 @@ listStatus = 200;
   await settle(() => assert(!drawerEl(), "closed"));
   assert(sent() === 1, "no retry of a failed write");
   assert(text(v.host.querySelector(".todo-note")).includes("did not apply: the record changed after it was staged"), "the plain reason");
-  assert(v.host.querySelector(".dx-dot"), "a dot on Feed");
+  assert(v.host.querySelector(".dx-dot"), "Activity flags a failed write");
   await click(v.host.querySelector<HTMLButtonElement>(".needbtn")!);
   const rail = document.querySelector(".needsdrawer")!;
-  await click(labelled(rail, "Feed"));
-  assert(!document.querySelector(".dx-dot"), "viewing Feed clears the dot");
-  await click(buttons(rail).find((b) => b.textContent?.startsWith("To do")));
-  assert(!document.querySelector(".dx-dot"), "and it stays cleared");
-  await click(labelled(rail, "Feed"));
   const line = rail.querySelector("[data-fail]")!;
   assert(text(line).includes("Did not apply") && text(line).includes("the record changed after it was staged"), "the failed line says why");
   assert(!line.querySelector("pre"), "the code is under raw");
   await click(line.querySelector(".rc-title"));
   await settle(() => assert(document.querySelector('[data-drawer="feed-detail"]'), "feed detail opens"));
+  assert(!document.querySelector(".dx-dot"), "opening the failed receipt clears its indicator");
   const fd = document.querySelector('[data-drawer="feed-detail"]')!;
   assert(!fd.querySelector("pre"), "raw code stays closed until Show raw");
   await click(labelled(fd, "Show raw"));
@@ -637,7 +632,7 @@ listStatus = 200;
   listStatus = 500;
   await React.act(async () => { win.dispatchEvent(new win.Event("focus")); });
   await flush(); await flush();
-  assert(v.cards().length === 3 && v.badge() === "3" && !/Nothing needs you/.test(text(v.host)), "a failed re-read keeps the known list");
+  assert(v.cards().length === 3 && v.badge() === "3" && !/No approvals or follow-ups pending/.test(text(v.host)), "a failed re-read keeps the known list");
   listStatus = 200;
   await v.done();
 
@@ -646,7 +641,7 @@ listStatus = 200;
   actions = [];
   const w = await render();
   await flush(); await flush();
-  assert(!/Nothing needs you/.test(text(w.host)) && w.host.querySelector('[role="alert"]'), "an unread list is reported as unavailable, not empty");
+  assert(!/No approvals or follow-ups pending/.test(text(w.host)) && w.host.querySelector('[role="alert"]'), "an unread list is reported as unavailable, not empty");
   listStatus = 200;
   await w.done();
 }
@@ -694,8 +689,7 @@ listStatus = 200;
   actions = [row, customer("a2", { status: "approved", decidedAt: Date.now(), result: { ok: true } })];
   const v = await render();
   await settle(() => assert(listCalls > 0, "read"));
-  await click(labelled(v.host, "Feed"));
-  const lines = Array.from(v.host.querySelectorAll("[data-todo-decisions] li")).map((l) => text(l));
+  const lines = Array.from(v.host.querySelectorAll("[data-decided-write]")).map((l) => text(l));
   assert(lines.length === 2 && lines.filter((l) => l.includes("Applied")).length === 1 && lines.some((l) => l.includes("Result not confirmed")), `only ok === true reads Applied (${lines.join("|")})`);
   await v.done();
   actions = [customer("a1")];
@@ -720,14 +714,15 @@ listStatus = 200;
   await click(needBtn);
   const slide = document.querySelector(".needsdrawer") as HTMLElement;
   assert(slide, "the slide-over opens");
-  await click(slide.querySelector('[data-need="staged_write"] .todo-hit'));
+  const opener = slide.querySelector("[data-need='staged_write'] .todo-hit");
+  await click(opener);
   await settle(() => assert(drawerEl(), "the detail opens"));
   await tick();
   assert(document.activeElement !== needBtn, "focus is not put on the button behind the scrim");
   await click(labelled(drawerEl()!, "Not now"));
   await settle(() => assert(!drawerEl(), "closed"));
   await tick(); await tick();
-  assert(document.activeElement === needBtn, "narrow: focus returns to the visible floating button");
+  assert(document.activeElement === opener, "narrow: focus returns to the card in Activity");
   await v.done();
   win.innerWidth = 1400;
   actions = [customer("a1")];
@@ -910,7 +905,7 @@ listStatus = 200;
     changes_complete: false,
   })];
   const v = await render();
-  await settle(() => assert(v.cards().length === 1 && v.badge() === "1", "the row still shows, counts, and Nothing needs you is untrue"));
+  await settle(() => assert(v.cards().length === 1 && v.badge() === "1", "the row still shows and counts"));
   await click(v.cards()[0].querySelector(".todo-hit"));
   await settle(() => assert(drawerEl(), "open"));
   const rows = Array.from(drawerEl()!.querySelectorAll(".dx-row")).map((r) => `${text(r.querySelector("dt"))}: ${text(r.querySelector("dd"))}`);
@@ -1282,8 +1277,8 @@ listStatus = 200;
   await settle(() => assert(v.cards().length === 2, "two cards; the unparseable row is not one"));
   assert(text(v.cards()[0].querySelector(".todo-title")) === "Send · gmail_send_email", `verb and tool (got ${text(v.cards()[0].querySelector(".todo-title"))})`);
   assert(text(v.cards()[1].querySelector(".todo-title")) === "Draft · gmail_create_email_draft", "the draft verb");
-  assert(text(v.cards()[0].querySelector(".rc-source")) === "ops@example.com (gmail)" && text(v.cards()[0].querySelector(".rc-head-right")) === "2 min", "account and toolkit in card header once");
-  assert(text(v.cards()[0].querySelector(".todo-meta")) === "Atlas (agent)" && text(v.cards()[0].querySelector(".rc-meta.ext")) === "External", `asker in summary and External in footer without duplicating source/age (got summary="${text(v.cards()[0].querySelector(".todo-meta"))}", meta="${text(v.cards()[0].querySelector(".rc-meta"))}")`);
+  assert(text(v.cards()[0].querySelector(".rc-source")) === "ops@example.com (gmail)" && text(v.cards()[0].querySelector(".rc-age")) === "2 min", "account, toolkit and age on the card");
+  assert(text(v.cards()[0].querySelector(".rc-summary")) === "Atlas (agent)" && text(v.cards()[0].querySelector(".rc-meta.ext")) === "External", "card identifies the asker and the external effect");
   await click(v.cards()[0].querySelector(".todo-hit"));
   await settle(() => assert(drawerEl(), "open"));
   const d = drawerEl()!;
@@ -1299,8 +1294,7 @@ listStatus = 200;
   await click(labelled(drawerEl()!, "Allow once"));
   await settle(() => assert(!drawerEl(), "closed"));
   assert(/unconfirmed/.test(text(v.host)) && /may have acted/.test(text(v.host)) && !/Drafted/.test(text(v.host)), `uncertain is not success (${text(v.host)})`);
-  await click(labelled(v.host, "Feed"));
-  const lines = Array.from(v.host.querySelectorAll("[data-todo-decisions] li")).map((l) => text(l));
+  const lines = Array.from(v.host.querySelectorAll("[data-decided-write]")).map((l) => text(l));
   assert(lines.some((l) => l.includes("Sent") && l.includes("gmail_send_email")) && lines.some((l) => l.includes("Result not confirmed") && l.includes("do not assume it did not")), `Feed (${lines.join("|")})`);
   onDecide = null;
   await v.done();
@@ -1352,7 +1346,6 @@ listStatus = 200;
     actions = [effect("f1", { status: "approved", decidedAt: Date.now(), result: { ok: false, code } })];
     const w = await render();
     await settle(() => assert(listCalls > 0, "read"));
-    await click(labelled(w.host, "Feed"));
     assert(text(w.host.querySelector("[data-fail]")).includes(words), `${code} reads in plain words`);
     await w.done();
   }

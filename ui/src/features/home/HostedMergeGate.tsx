@@ -11,6 +11,7 @@ import { resources } from "../../lib/resources";
 import type { IssueDetail } from "../../lib/types";
 import Button from "../../ui/Button";
 import SafeLink from "../../ui/SafeLink";
+import DrawerShell from "../app-shell/shared/DrawerShell";
 import { isolate } from "../decisions/stagedWrite";
 import { READ_ONLY_COPY } from "./AnswerForm";
 import { prTarget } from "./ApproveHead";
@@ -22,6 +23,7 @@ const UNSUPPORTED_404_CODES = new Set(["", "not_implemented", "unknown_route", "
 type TranslateFn = (key: string) => string;
 
 const GATE_REFUSAL_MESSAGES: Record<string, string> = {
+  review_launch_unavailable: "Review launch could not be confirmed. Refresh the gate before trying again.",
   invalid_code: "That 6-digit code did not match. Check the email and try again.",
   expired_code: "That verification code has expired. Send a new code and try again.",
   challenge_not_found: "Verification challenge expired or missing. Send a new 6-digit code.",
@@ -43,6 +45,9 @@ const GATE_REFUSAL_MESSAGES: Record<string, string> = {
   head_moved: "Pull request updated — a new commit was pushed.",
   request_conflict: "An approval request is already in flight or conflicted. Refresh the gate and retry.",
   gate_refused: "Merge gate refused this pull request. Review the checks above and refresh the gate.",
+  queue_unconfirmed: "The merge request outcome could not be confirmed. Refresh the gate before trying again.",
+  enqueue_in_progress: "Queue status unconfirmed. Check the pull request before trying again.",
+  merge_queue_unavailable: "GitHub queue unavailable",
   already_approved: "This commit already has an approval recorded. Refresh the gate for current status.",
   approval_revoked: "This approval was already revoked.",
   already_revoked: "This approval was already revoked.",
@@ -133,6 +138,33 @@ function makeRequestId(): string {
   }
   return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
+type ManagedTarget = { project: string; issue: string; repo: string; pr: number; head: string };
+
+function matchesTarget(card: ApproveCardView, target: ManagedTarget): boolean {
+  return card.project === target.project && card.issue === target.issue &&
+    card.repo === target.repo && card.pr === target.pr &&
+    card.details.head_sha === target.head &&
+    (card.details.live_head_sha ?? card.details.head_sha) === target.head &&
+    /^[0-9a-f]{40}$/i.test(target.head);
+}
+
+function managedPhase(card: ApproveCardView): string | null {
+  const review = card.managed_review;
+  return review && typeof review.phase === "string" && Array.isArray(review.slots)
+    ? review.phase : null;
+}
+const MANAGED_PHASE_LABELS: Record<string, string> = {
+  not_started: "Not started", reviewing: "Reviews in progress", changes_requested: "Changes requested",
+  waiting_for_gate: "Waiting for merge checks", ready_for_approval: "Ready for approval",
+  ready_to_queue: "Ready to queue", merge_requested: "Merge requested", queued: "Queued",
+  queue_unconfirmed: "Queue status unconfirmed", queue_unavailable: "GitHub queue unavailable",
+  merged: "Merged", unavailable: "Unavailable",
+};
+const MANAGED_SLOT_LABELS: Record<string, string> = {
+  waiting: "Waiting", queued: "Queued", running: "Running", pass: "Passed",
+  revise: "Changes requested", blocked: "Blocked",
+};
+
 
 export interface HostedMergeGateState {
   supported: boolean | null;
@@ -242,6 +274,7 @@ export function useHostedMergeGate(params: {
         setSupported(true);
         setLoading(false);
         setMemberRestricted(false);
+        setCard(null);
         setLoadError(hostedGateRefusal(err, t));
         return null;
       }
@@ -379,7 +412,7 @@ function ReasonPrompt({
 }
 
 export interface HostedGateActions {
-  busy: "send_code" | "verify_merge" | "merge" | "revoke" | "send_back" | null;
+  busy: "send_code" | "verify_merge" | "merge" | "revoke" | "send_back" | "reviews" | null;
   challenge: HostedStepUpChallenge | null;
   otpPromptOpen: boolean;
   otpCode: string;
@@ -395,15 +428,18 @@ export interface HostedGateActions {
   verifyAndMerge: () => Promise<void>;
   revoke: (reason: string) => Promise<void>;
   sendBack: (reason: string) => Promise<void>;
+  startReviews: () => Promise<void>;
 }
 
 export function useHostedGateActions(params: {
   gate: HostedMergeGateState;
   block: boolean;
   onSentBack?: (reason: string) => void;
+  target?: ManagedTarget;
+  onChange?: () => void;
 }): HostedGateActions {
   const t = useTranslate();
-  const { gate, block, onSentBack } = params;
+  const { gate, block, onSentBack, target, onChange } = params;
   const card = gate.card;
 
   const [busy, setBusy] = useState<HostedGateActions["busy"]>(null);
@@ -416,7 +452,7 @@ export function useHostedGateActions(params: {
   const [notice, setNotice] = useState<string | null>(null);
 
   const attemptRef = useRef<{ key: string; requestId: string } | null>(null);
-  const targetKey = card ? `${card.repo}#${card.pr}@${card.details.head_sha}` : "";
+  const targetKey = card ? `${card.project}/${card.issue}/${card.repo}#${card.pr}@${card.details.head_sha}` : "";
 
   useEffect(() => {
     setChallenge(null);
@@ -435,12 +471,36 @@ export function useHostedGateActions(params: {
     return next.requestId;
   }, [targetKey]);
 
+  const startReviews = useCallback(async () => {
+    if (!card || !target || block || busy || gate.loading || gate.loadError || !matchesTarget(card, target) || managedPhase(card) !== "not_started") return;
+    setBusy("reviews");
+    setError(null);
+    setNotice(null);
+    try {
+      const receipt = await api.startManagedReviews({ project: target.project, issue: target.issue, repo: target.repo, pr: target.pr, head: target.head });
+      if (receipt.ok !== true || typeof receipt.run_id !== "string" || !receipt.run_id || typeof receipt.duplicate !== "boolean" || !Array.isArray(receipt.jobs)) {
+        throw new Error("Invalid review launch receipt");
+      }
+      setNotice(`${t(receipt.duplicate ? "Managed review run already accepted." : "Managed review run accepted.")} ${receipt.run_id}`);
+      onChange?.();
+      void resources.overview.refresh();
+      void resources.issue(target.issue).refresh();
+      await gate.refresh();
+    } catch (err) {
+      setError(hostedGateRefusal(err, t));
+      onChange?.();
+      await gate.refresh();
+    } finally {
+      setBusy(null);
+    }
+  }, [card, target, block, busy, gate, onChange, t]);
+
   const setOtpCode = useCallback((raw: string) => {
     setOtpCodeState(raw.replace(/\D+/g, "").slice(0, 6));
   }, []);
 
   const sendCode = useCallback(async () => {
-    if (block || busy) return;
+    if (block || busy || (target && (!card || !matchesTarget(card, target)))) return;
     setBusy("send_code");
     setError(null);
     setNotice(null);
@@ -454,25 +514,36 @@ export function useHostedGateActions(params: {
     } finally {
       setBusy(null);
     }
-  }, [block, busy, t]);
+  }, [block, busy, card, target, t]);
 
   const performMerge = useCallback(async () => {
-    if (!card || block) return;
+    if (!card || block || (target && !matchesTarget(card, target))) return;
+    const phase = managedPhase(card);
+    if (card.managed_review !== undefined && (!target || gate.loading || gate.loadError || (phase !== "ready_to_queue" && phase !== "ready_for_approval"))) return;
     const requestId = getRequestId();
     try {
-      await api.approveAndMerge({
+      const receipt = await api.approveAndMerge({
         repo: card.repo,
         pr: card.pr,
         head: card.details.head_sha,
         issue: card.issue || undefined,
         project: card.project || undefined,
         request_id: requestId,
+        ...(card.managed_review !== undefined ? { intent: phase === "ready_to_queue" ? "queue" as const : "approve_and_queue" as const } : {}),
       });
+      if (!receipt || receipt.ok !== true || typeof receipt.queued !== "boolean" || typeof receipt.auto_merge_enabled !== "boolean") {
+        throw new Error(t("The merge request outcome could not be confirmed. Refresh the gate before trying again."));
+      }
       attemptRef.current = null;
       setChallenge(null);
       setReactiveOtpOpen(false);
       setOtpCodeState("");
-      setNotice(t("Approved and queued for merge."));
+      setNotice(receipt.queued
+        ? t("Queued for merge.")
+        : receipt.auto_merge_enabled
+          ? t("Merge requested; auto-merge is enabled, but the PR is not yet queued.")
+          : t("Merge request accepted; the PR is not yet queued."));
+      onChange?.();
       void resources.overview.refresh();
       if (card.issue) void resources.issue(card.issue).refresh();
       await gate.refresh();
@@ -498,8 +569,12 @@ export function useHostedGateActions(params: {
         return;
       }
       setError(hostedGateRefusal(err, t));
+      if (target) {
+        onChange?.();
+        await gate.refresh();
+      }
     }
-  }, [card, block, getRequestId, gate, t]);
+  }, [card, block, target, onChange, getRequestId, gate, t]);
 
   const mergeWithFreshSession = useCallback(async () => {
     if (!card || block || busy) return;
@@ -514,7 +589,7 @@ export function useHostedGateActions(params: {
   }, [card, block, busy, performMerge]);
 
   const verifyAndMerge = useCallback(async () => {
-    if (!card || block || busy) return;
+    if (!card || block || busy || (target && !matchesTarget(card, target))) return;
     if (!challenge) {
       await sendCode();
       return;
@@ -535,7 +610,7 @@ export function useHostedGateActions(params: {
     } finally {
       setBusy(null);
     }
-  }, [card, block, busy, challenge, otpCode, sendCode, performMerge, t]);
+  }, [card, block, busy, target, challenge, otpCode, sendCode, performMerge, t]);
 
   const revoke = useCallback(
     async (reason: string) => {
@@ -598,7 +673,7 @@ export function useHostedGateActions(params: {
   );
 
   const otpPromptOpen = Boolean(
-    card && !block && card.can_approve_and_merge && (!card.step_up_fresh || reactiveOtpOpen),
+    card && !block && (card.managed_review === undefined ? card.can_approve_and_merge : ["ready_to_queue", "ready_for_approval"].includes(managedPhase(card) ?? "")) && (!card.step_up_fresh || reactiveOtpOpen),
   );
 
   return {
@@ -618,6 +693,7 @@ export function useHostedGateActions(params: {
     verifyAndMerge,
     revoke,
     sendBack,
+    startReviews,
   };
 }
 
@@ -627,6 +703,8 @@ export function HostedGateBody({
   readOnly,
   lead,
   whatChanges,
+  target,
+  managedOnly = false,
   showActions = true,
 }: {
   gate: HostedMergeGateState;
@@ -635,9 +713,16 @@ export function HostedGateBody({
   lead?: string | null;
   whatChanges?: string | null;
   showActions?: boolean;
+  target?: ManagedTarget;
+  managedOnly?: boolean;
 }) {
   const t = useTranslate();
   const card = gate.card;
+  const [confirmAction, setConfirmAction] = useState<"reviews" | "merge" | null>(null);
+  const targetMatches = Boolean(card && target && !gate.loading && !gate.loadError && matchesTarget(card, target));
+  const managed = managedOnly || card?.managed_review !== undefined;
+  const phase = card ? managedPhase(card) : null;
+  useEffect(() => setConfirmAction(null), [target?.project, target?.issue, target?.repo, target?.pr, target?.head, phase]);
 
   if (gate.loading && !card && !gate.memberRestricted && !gate.loadError) {
     return <p className="rv-note">{t("Checking hosted merge gate…")}</p>;
@@ -654,25 +739,23 @@ export function HostedGateBody({
   if (!card) {
     return (
       <div className="rv-gate" data-gate-state="load-error">
-        {gate.loadError && (
-          <p className="rv-error" role="alert">
-            {gate.loadError}
-          </p>
-        )}
-        <Button size="sm" onClick={() => void gate.refresh()}>
-          {t("Refresh gate")}
-        </Button>
+        {actions.notice && <p className="rv-note" role="status">{actions.notice}</p>}
+        {actions.error && <p className="rv-error" role="alert">{actions.error}</p>}
+        {gate.loadError && <p className="rv-error" role="alert">{gate.loadError}</p>}
+        <Button size="sm" onClick={() => void gate.refresh()}>{t("Refresh gate")}</Button>
       </div>
     );
   }
 
-  const badge = STATE_BADGES[card.state];
-  const stageIdx = card.progress_stage
-    ? STAGE_STEPS.findIndex((step) => step.key === card.progress_stage)
-    : -1;
+  const badge = managed
+    ? { label: MANAGED_PHASE_LABELS[phase ?? ""] ?? "Unavailable", tone: "accent" }
+    : STATE_BADGES[card.state];
+  const stageIdx = managed
+    ? phase === "merged" ? 3 : phase === "queued" ? 2 : -1
+    : card.progress_stage ? STAGE_STEPS.findIndex((step) => step.key === card.progress_stage) : -1;
 
   return (
-    <div className="rv-gate" data-gate-state={card.state}>
+    <div className="rv-gate" data-gate-state={card.state} data-managed={managed || undefined}>
       <div className="rv-gate-head">
         <span className={`rv-gate-pill rv-gate-pill-${badge.tone}`} role="status">
           {t(badge.label)}
@@ -685,10 +768,27 @@ export function HostedGateBody({
           <span className="num rv-gate-prlink">{`${card.repo}#${card.pr}`}</span>
         )}
       </div>
+      {managed && (
+        <div className="rv-gate-managed">
+          <h4 className="rv-h">{t("Managed reviews")}</h4>
+          {Array.isArray(card.managed_review?.slots) && (
+            <ul className="rv-gate-checklist">
+              {card.managed_review.slots.filter((slot) => slot && typeof slot.key === "string" && typeof slot.label === "string" && typeof slot.status === "string").map((slot) => (
+                <li key={slot.key} className="rv-gate-check">
+                  <span><bdi>{isolate(slot.label)}</bdi>: {t(MANAGED_SLOT_LABELS[slot.status] ?? "Unavailable")}</span>
+                  {typeof slot.at === "number" && Number.isFinite(slot.at) && !Number.isNaN(new Date(slot.at).getTime()) && <time dateTime={new Date(slot.at).toISOString()}>{new Date(slot.at).toLocaleString()}</time>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {target && !matchesTarget(card, target) && <p className="rv-error" role="alert">{t("The selected pull request head changed. Reopen this item to review the current head.")}</p>}
+          {gate.loadError && <p className="rv-error" role="alert">{gate.loadError}</p>}
+        </div>
+      )}
 
-      <p className="rv-gate-headline"><bdi>{isolate(card.headline)}</bdi></p>
+      {!managed && <p className="rv-gate-headline"><bdi>{isolate(card.headline)}</bdi></p>}
 
-      <ol className="rv-gate-stepper" aria-label={t("Merge gate progress")}>
+      {(!managed || stageIdx >= 0) && <ol className="rv-gate-stepper" aria-label={t("Merge gate progress")}>
         {STAGE_STEPS.map((step, idx) => {
           const done = stageIdx === STAGE_STEPS.length - 1 ? true : idx < stageIdx;
           const current = stageIdx >= 0 && stageIdx < STAGE_STEPS.length - 1 && idx === stageIdx;
@@ -707,7 +807,7 @@ export function HostedGateBody({
             </li>
           );
         })}
-      </ol>
+      </ol>}
 
       {lead && <p className="rv-lead">{lead}</p>}
 
@@ -738,8 +838,8 @@ export function HostedGateBody({
       )}
 
       {card.details.reasons.length > 0 && (
-        <>
-          <h4 className="rv-h">{t("Refusal reasons")}</h4>
+        <details className="rv-gate-techwrap" open={!managed || undefined}>
+          <summary className="rv-h">{t("Refusal reasons")}</summary>
           <ul className="rv-gate-reasons">
             {card.details.reasons.map((reason, i) => (
               <li key={`${i}:${reason}`}>
@@ -747,10 +847,10 @@ export function HostedGateBody({
               </li>
             ))}
           </ul>
-        </>
+        </details>
       )}
 
-      {actions.otpPromptOpen && (
+      {actions.otpPromptOpen && (!managed || confirmAction === "merge") && (
         <div className="rv-gate-otp" aria-label={t("Email verification")}>
           <h4 className="rv-h mt-0">{t("Email verification")}</h4>
           {!actions.challenge ? (
@@ -803,7 +903,7 @@ export function HostedGateBody({
         </div>
       )}
 
-      {card.can_revoke && card.details.approval_id && !readOnly && (
+      {!managed && card.can_revoke && card.details.approval_id && !readOnly && (
         <div className="rv-gate-inline-action">
           <Button
             size="sm"
@@ -825,7 +925,27 @@ export function HostedGateBody({
 
       {showActions && (
         <div className="rv-gate-inline-actions">
-          {card.can_approve_and_merge && !readOnly && (
+          {managed && targetMatches && !readOnly && phase === "not_started" && (
+            confirmAction === "reviews" ? (
+              <>
+                <p className="rv-note rv-gate-confirm">{t("Start configured reviews for this exact head?")} <code>{target?.head}</code></p>
+                <Button size="sm" variant="primary" disabled={actions.busy !== null} loading={actions.busy === "reviews"} onClick={() => void actions.startReviews()}>{t("Confirm start reviews")}</Button>
+                <Button size="sm" disabled={actions.busy !== null} onClick={() => setConfirmAction(null)}>{t("Cancel")}</Button>
+              </>
+            ) : <Button size="sm" variant="primary" disabled={actions.busy !== null} onClick={() => setConfirmAction("reviews")}>{t("Start managed reviews")}</Button>
+          )}
+          {managed && targetMatches && !readOnly && (phase === "ready_to_queue" || phase === "ready_for_approval") && (
+            confirmAction === "merge" ? (
+              <>
+                <p className="rv-note rv-gate-confirm">{t("Confirm this action for the exact head:")} <code>{target?.head}</code></p>
+                <Button size="sm" variant="primary" loading={actions.busy === "merge" || actions.busy === "verify_merge" || actions.busy === "send_code"} disabled={actions.busy !== null || (actions.otpPromptOpen && Boolean(actions.challenge) && actions.otpCode.length !== 6)} onClick={() => void (actions.otpPromptOpen ? actions.verifyAndMerge() : actions.mergeWithFreshSession())}>
+                  {actions.otpPromptOpen ? (actions.challenge ? t("Verify & queue") : t("Send 6-digit code")) : t("Confirm merge request")}
+                </Button>
+                <Button size="sm" disabled={actions.busy !== null} onClick={() => setConfirmAction(null)}>{t("Cancel")}</Button>
+              </>
+            ) : <Button size="sm" variant="primary" disabled={actions.busy !== null} onClick={() => setConfirmAction("merge")}>{t(phase === "ready_to_queue" ? "Queue merge" : "Approve & queue")}</Button>
+          )}
+          {!managed && card.can_approve_and_merge && !readOnly && (
             <Button
               variant="primary"
               size="sm"
@@ -843,7 +963,7 @@ export function HostedGateBody({
               {primaryMergeLabel(actions.otpPromptOpen, Boolean(actions.challenge), t)}
             </Button>
           )}
-          {card.can_send_back && !readOnly && (
+          {card.can_send_back && !readOnly && (!managed || (targetMatches && phase !== "merged")) && (
             <Button
               size="sm"
               disabled={actions.busy !== null}
@@ -858,7 +978,7 @@ export function HostedGateBody({
         </div>
       )}
 
-      {card.can_send_back && !readOnly && actions.sendBackOpen && (
+      {card.can_send_back && !readOnly && actions.sendBackOpen && (!managed || (targetMatches && phase !== "merged")) && (
         <ReasonPrompt
           label="Send back"
           placeholder="What should change before this goes out?"
@@ -956,6 +1076,9 @@ export function HostedMergeGate({
         </Button>
       );
     }
+    if (card.managed_review !== undefined) {
+      return <Button variant="primary" disabled>{t("Open delivery activity to continue")}</Button>;
+    }
     if (card.state === "merging" || card.state === "merged") {
       return (
         <Button
@@ -1000,7 +1123,7 @@ export function HostedMergeGate({
 
   const secondary = (
     <>
-      {card?.can_send_back && (
+      {card?.managed_review === undefined && card?.can_send_back && (
         <Button
           disabled={Boolean(block) || actions.busy !== null}
           title={block ? t(READ_ONLY_COPY) : undefined}
@@ -1063,9 +1186,21 @@ export function HostedPrGateSection({
     issue: detail.id,
     project: detail.project,
   });
+  const parsed = prTarget(prRef);
+  const selectionKey = `${detail.project}/${detail.id}/${parsed?.repo}#${parsed?.number}`;
+  const pinned = useRef<{ key: string; head: string | null }>({ key: selectionKey, head: null });
+  if (pinned.current.key !== selectionKey) pinned.current = { key: selectionKey, head: null };
+  if (!pinned.current.head && gate.card && parsed && gate.card.project === detail.project &&
+      gate.card.issue === detail.id && gate.card.repo === parsed.repo && gate.card.pr === parsed.number) {
+    pinned.current.head = gate.card.details.head_sha;
+  }
+  const target = parsed && detail.project && pinned.current.head ? {
+    project: detail.project, issue: detail.id, repo: parsed.repo, pr: parsed.number, head: pinned.current.head,
+  } : undefined;
   const actions = useHostedGateActions({
     gate,
     block: readOnly,
+    target,
   });
 
   if (gate.supported !== true) return null;
@@ -1073,7 +1208,34 @@ export function HostedPrGateSection({
   return (
     <section className="card p-4 grid gap-3" aria-label={t("Hosted merge gate")}>
       <h2 className="text-cardtitle font-semibold text-ink-100 m-0">{t("Hosted merge gate")}</h2>
-      <HostedGateBody gate={gate} actions={actions} readOnly={readOnly} showActions />
+      <HostedGateBody gate={gate} actions={actions} readOnly={readOnly} target={target} showActions />
     </section>
+  );
+}
+
+export function HostedDeliveryActivityDrawer({ target, readOnly, onOpenIssue, onClose, onChange }: {
+  target: ManagedTarget & { title: string };
+  readOnly: boolean;
+  onOpenIssue?: (issue: string) => void;
+  onClose: () => void;
+  onChange: () => void;
+}) {
+  const t = useTranslate();
+  const gate = useHostedMergeGate({
+    enabled: true,
+    pr: `https://github.com/${target.repo}/pull/${target.pr}`,
+    project: target.project,
+    issue: target.issue,
+    head: target.head,
+  });
+  const actions = useHostedGateActions({ gate, block: readOnly, target, onChange });
+  return (
+    <DrawerShell kind="delivery-activity" label={t("Delivery activity")} title={target.title}
+      subtitle={`${target.issue} · ${target.repo}#${target.pr}`} scrim="board" modal trapFocus
+      onClose={onClose}>
+      {gate.supported === false ? <p className="rv-note">{t("Managed delivery is unavailable.")}</p> :
+        <HostedGateBody gate={gate} actions={actions} readOnly={readOnly} target={target} managedOnly />}
+      {onOpenIssue && <Button size="sm" variant="ghost" onClick={() => onOpenIssue(target.issue)}>{t("Open issue")}</Button>}
+    </DrawerShell>
   );
 }

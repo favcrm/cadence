@@ -140,6 +140,18 @@ export interface HostedCountedVerdict {
   recorded_at?: string;
 }
 
+export interface HostedManagedReview {
+  phase: "not_started" | "reviewing" | "changes_requested" | "waiting_for_gate" | "ready_for_approval" | "ready_to_queue" | "queue_unconfirmed" | "queue_unavailable" | "merge_requested" | "queued" | "merged" | "unavailable" | (string & {});
+  slots: { key: string; label: string; status: "waiting" | "queued" | "running" | "pass" | "revise" | "blocked" | (string & {}); at: number | null }[];
+}
+
+export interface HostedReviewReceipt {
+  ok: true;
+  run_id: string;
+  duplicate: boolean;
+  jobs: unknown[];
+}
+
 export interface ApproveCardView {
   ok: true;
   project: string;
@@ -156,8 +168,10 @@ export interface ApproveCardView {
   can_send_back: boolean;
   step_up_fresh: boolean;
   checklist: GateChecklistItem[];
+  managed_review?: HostedManagedReview;
   details: {
     head_sha: string;
+    live_head_sha?: string;
     base_ref: string;
     base_sha: string;
     merge_base_sha: string | null;
@@ -175,9 +189,9 @@ export interface ApproveCardView {
 export interface HostedMergeReceipt {
   ok: true;
   state: "merging";
-  approval_id: string;
+  approval_id: string | null;
   evidence_id: string;
-  recorded_via: string;
+  recorded_via: string | null;
   board_revocable: boolean;
   queued: boolean;
   auto_merge_enabled: boolean;
@@ -2009,6 +2023,8 @@ export const api = {
     get<ApproveCardView>(
       `/api/approvals/gate?repo=${encodeURIComponent(repo)}&pr=${pr}${context?.project ? `&project=${encodeURIComponent(context.project)}` : ""}${context?.issue ? `&issue=${encodeURIComponent(context.issue)}` : ""}${context?.head ? `&head=${encodeURIComponent(context.head)}` : ""}`,
     ),
+  startManagedReviews: (body: { project: string; issue: string; repo: string; pr: number; head: string }) =>
+    post<HostedReviewReceipt>("/api/approvals/reviews", body),
   /** Hosted tenant board's `POST /api/approvals/merge` (`CAD-1946`) — record approval + enqueue atomically (requires fresh OTP step-up). */
   approveAndMerge: (body: {
     repo: string;
@@ -2017,6 +2033,7 @@ export const api = {
     issue?: string;
     project?: string;
     request_id?: string;
+    intent?: "queue" | "approve_and_queue";
   }) => post<HostedMergeReceipt>("/api/approvals/merge", body),
   /** Hosted tenant board's `POST /api/approvals/send-back` (`CAD-1946`) — send ticket back and dequeue PR if queued. */
   sendBackApproval: (body: {

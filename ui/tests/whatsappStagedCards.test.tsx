@@ -242,7 +242,6 @@ async function main() {
       permissionsHref: "/settings/permissions",
       onAsk: () => {},
       onOpenDecision: () => {},
-      onAskAgent: () => {},
       decisions: true,
     }));
   });

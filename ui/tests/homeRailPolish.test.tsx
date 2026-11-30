@@ -1,11 +1,7 @@
 export {};
 /**
- * CAD-2656: Home rail polish regressions —
- *  1. Mobile `.needsdrawer` Feed pills compact rules & zero drawer body padding;
- *  2. `AgentUpdates` fragment render + `.rail-cards:not([hidden])` boundary collapse;
- *  3. Pending `staged_write` cards never repeat `source · age` in `.rc-summary`;
- *  4. Sidebar `Home` badge (`useHomeCount` + `useHostedTemplatePendingCount`) matches `NeedsRail`;
- *  5. `restoreDetailFocus` restores to `.needbtn` on narrow Home and `.needsrail` tab on wide Home.
+ * Home Activity regressions: drawer layout, staged cards, sidebar count
+ * parity, and keyboard focus restoration at desktop and narrow widths.
  */
 import type * as HappyDomModule from "happy-dom";
 import type * as ReactModule from "react";
@@ -76,8 +72,6 @@ async function main() {
   const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
   const { allowPrivateReads, pausePrivateReads, resetPrivateSession } =
     require("../src/lib/privateSession") as typeof import("../src/lib/privateSession");
-  const { resources } = require("../src/lib/resources") as typeof import("../src/lib/resources");
-  const AgentUpdates = (require("../src/features/home/AgentUpdates") as typeof import("../src/features/home/AgentUpdates")).default;
   const TodoCard = (require("../src/features/home/TodoCard") as typeof import("../src/features/home/TodoCard")).default;
   const NeedsRail = (require("../src/features/home/NeedsRail") as typeof import("../src/features/home/NeedsRail")).default;
   const { stagedNeed } = require("../src/features/home/needs") as typeof import("../src/features/home/needs");
@@ -94,7 +88,7 @@ async function main() {
   const tick = (ms = 20) => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
 
   try {
-    // ---- 1. Mobile drawer CSS & .rail-card .rc-head rules sit outside @layer components ----
+    // Drawer body padding overrides the shared unlayered drawer styles.
     const css = fs.readFileSync(path.join(processMod.cwd(), "src/styles.css"), "utf8");
     const layerStart = css.indexOf("@layer components {", css.indexOf("/* ---- CAD-574:"));
     assert(layerStart > 0, "located CAD-574 @layer components block in styles.css");
@@ -123,81 +117,12 @@ async function main() {
       "styles.css overrides drawer.css mobile horizontal padding on .s-drawer.needsdrawer outside @layer components",
     );
     assert(
-      css.includes(".s-drawer.needsdrawer .seg-pill"),
-      "styles.css scopes compact Feed pill sizing to .s-drawer.needsdrawer",
-    );
-    assert(
-      css.includes(".rail-cards:not([hidden]) ~ .rail-cards:not([hidden])") &&
-        css.includes(".rail-cards:not([hidden]):has(~ .rail-cards:not([hidden]))"),
-      "styles.css collapses adjacent visible .rail-cards boundaries without collapsing after [hidden]",
-    );
-    assert(
-      !layeredCss.includes(".rail-card .rc-head") &&
-        /\.rail-card\s+\.rc-head\s*\{[\s\S]*flex-wrap:\s*nowrap;[\s\S]*margin:\s*0;/m.test(unlayeredCss),
-      "styles.css scopes .rail-card .rc-head with margin: 0 and flex-wrap: nowrap outside @layer components",
-    );
-    assert(
       !/^\.rc-head\s*\{/m.test(css),
       "styles.css does not define an unscoped .rc-head rule that collides with recruit.css",
     );
 
-    // ---- 2. AgentUpdates renders <ul class="rail-cards"> as direct child inside Feed ----
-    {
-      globalThis.fetch = (async (input: unknown) => {
-        const pathname = new URL(String(input), "http://localhost").pathname;
-        if (pathname === "/api/agents") {
-          return new Response(JSON.stringify({
-            daemon: "ok",
-            totals: null,
-            agents: [{
-              alias: "atlas",
-              kind: "worker",
-              role: "worker",
-              running: 1,
-              tasks: [],
-              issue_id: null,
-              issue_title: null,
-              last_seen: Math.floor(Date.now() / 1000),
-            }],
-          }), { headers: { "Content-Type": "application/json" } });
-        }
-        if (pathname.startsWith("/api/threads/")) {
-          return new Response(JSON.stringify({ entries: [] }), { headers: { "Content-Type": "application/json" } });
-        }
-        if (pathname.startsWith("/api/agents/")) {
-          return new Response(JSON.stringify({ events: [] }), { headers: { "Content-Type": "application/json" } });
-        }
-        return new Response(JSON.stringify({}), { headers: { "Content-Type": "application/json" } });
-      }) as typeof fetch;
 
-      resetPrivateSession();
-      allowPrivateReads();
-      await React.act(async () => { await resources.agents.revalidate(); });
-      const host = document.createElement("div");
-      document.body.append(host);
-      const root = createRoot(host);
-      await React.act(async () => {
-        root.render(React.createElement(LocaleProvider, null,
-          React.createElement(
-            "div",
-            { "data-feed-wrap": "1" },
-            React.createElement(AgentUpdates, { category: "all" }),
-            React.createElement("ul", { className: "rail-cards", "data-feed-docs": "" }),
-          ),
-        ));
-      });
-      await flush();
-      const wrap = host.querySelector("[data-feed-wrap]")!;
-      const directClasses = Array.from(wrap.children).map((el) => `${el.tagName.toLowerCase()}.${el.className}`);
-      assert(
-        directClasses.length === 2 && directClasses[0] === "ul.rail-cards" && directClasses[1] === "ul.rail-cards",
-        `AgentUpdates renders <ul class="rail-cards"> as direct sibling before [data-feed-docs] (got ${directClasses.join(", ")})`,
-      );
-      await React.act(async () => { root.unmount(); });
-      host.remove();
-    }
-
-    // ---- 3. Pending staged_write card fields never duplicate source · age ----
+    // Pending staged cards keep source and age visible.
     {
       const now = Date.now();
       const t = (s: string) => s;
@@ -258,18 +183,12 @@ async function main() {
       const cards = host.querySelectorAll('[data-need="staged_write"]');
       assert(cards.length === 2, "two staged cards rendered");
       assert(
-        cleanText(cards[0].querySelector(".rc-source")) === "CRM" &&
-          cleanText(cards[0].querySelector(".rc-head-right")) === "4 min" &&
-          cleanText(cards[0].querySelector(".todo-meta")) === "Stage, Owner" &&
-          cleanText(cards[0].querySelector(".rc-meta")) === "Atlas (agent)",
-        "app_call without reason renders changed field labels in summary and asker in footer",
+        cleanText(cards[0]).includes("CRM") && cleanText(cards[0]).includes("4 min"),
+        "app_call retains its source and age in the compact card",
       );
       assert(
-        cleanText(cards[1].querySelector(".rc-source")) === "Linear (mcp.linear.app)" &&
-          cleanText(cards[1].querySelector(".rc-head-right")) === "3 min" &&
-          cleanText(cards[1].querySelector(".todo-meta")) === "Reply on CAD-1" &&
-          cleanText(cards[1].querySelector(".rc-meta.ext")) === "External · Relay (agent)",
-        "custom_mcp_effect renders preview title in summary and External + asker in footer",
+        cleanText(cards[1]).includes("Linear") && cleanText(cards[1]).includes("3 min"),
+        "custom_mcp_effect retains its source and age in the compact card",
       );
       await React.act(async () => { root.unmount(); });
       host.remove();
@@ -353,7 +272,7 @@ async function main() {
       let latestHomeCount = -1;
       const currentHomeCount = () => latestHomeCount;
       function Probe() {
-        const other = useHomeCount(overviewData.needs_me, 1, overviewData);
+        const other = useHomeCount(overviewData.needs_me, 0, overviewData);
         const tplCount = useHostedTemplatePendingCount();
         const review = useHostedTemplateReview({ enabled: true, canApprove: true });
         latestHomeCount = other + (overviewData.document_follow_ups?.status === "ready" ? overviewData.document_follow_ups.pending.length : 0) + tplCount;
@@ -376,40 +295,38 @@ async function main() {
       await tick(30);
       await flush();
 
-      const railCountText = cleanText(host.querySelector(".needsrail .todo-count"));
-      // NeedsRail rendered without decisions=true here (0 staged), while Probe passed +1 staged; compare exact routine+doc+tpl+need share:
-      assert(railCountText === "6", `NeedsRail To do counts 1 need + 3 routines + 1 doc + 1 draft template = 6 (got "${railCountText}")`);
-      assert(currentHomeCount() === 7, `useHomeCount + docs + templatePendingCount includes routines and draft template (got ${currentHomeCount()})`);
+      const railCountText = cleanText(host.querySelector(".needbtn .chip"));
+      assert(railCountText === "6", `Activity launcher counts 1 need + 3 routines + 1 doc + 1 draft template = 6 (got "${railCountText}")`);
+      assert(currentHomeCount() === 6, `sidebar count matches the launcher (got ${currentHomeCount()})`);
 
       await React.act(async () => { decideRoutine("rt-hold"); });
       await flush();
-      assert(cleanText(host.querySelector(".needsrail .todo-count")) === "5", "NeedsRail count decrements immediately when routine hold decided");
-      assert(currentHomeCount() === 6, "sidebar homeCount decrements in lockstep when routine hold decided");
+      assert(cleanText(host.querySelector(".needbtn .chip")) === "5", "Activity launcher count decrements immediately when the routine hold is decided");
+      assert(currentHomeCount() === 5, "sidebar homeCount decrements in lockstep when routine hold decided");
 
       await React.act(async () => { pausePrivateReads(); });
       await flush();
       // While paused, published template count clears to 0
-      assert(currentHomeCount() === 5, `pausePrivateReads clears published template count (got ${currentHomeCount()})`);
+      assert(currentHomeCount() === 4, `pausePrivateReads clears published template count (got ${currentHomeCount()})`);
 
       await React.act(async () => { root.unmount(); });
       host.remove();
     }
 
-    // ---- 5. restoreDetailFocus falls back on Home (<1100px -> .needbtn, >=1100px -> .needsrail tab) ----
+    // ---- Focus returns to the narrow trigger or desktop Activity heading ----
     {
       const host = document.createElement("div");
       document.body.append(host);
       const rail = document.createElement("div");
       rail.className = "needsrail";
-      const tabs = document.createElement("div");
-      tabs.className = "todo-tabs";
-      const tabBtn = document.createElement("button");
-      tabBtn.textContent = "To do";
-      tabs.append(tabBtn);
-      rail.append(tabs);
+      const activityHeading = document.createElement("h2");
+      activityHeading.setAttribute("data-home-activity-focus", "");
+      activityHeading.tabIndex = -1;
+      activityHeading.textContent = "Activity";
+      rail.append(activityHeading);
       const needBtn = document.createElement("button");
       needBtn.className = "needbtn";
-      needBtn.textContent = "To do";
+      needBtn.textContent = "Activity";
       host.append(rail, needBtn);
 
       const disconnectedCard = document.createElement("button");
@@ -424,7 +341,26 @@ async function main() {
       document.body.focus();
       restoreDetailFocus(disconnectedCard);
       await tick(30);
-      assert(document.activeElement === tabBtn, "wide Home focuses .needsrail .todo-tabs > button, never .needbtn");
+      assert(document.activeElement === activityHeading, "wide Home focuses the Activity heading, never .needbtn");
+
+      const drawer = document.createElement("div");
+      drawer.className = "needsdrawer";
+      drawer.setAttribute("data-drawer", "needs");
+      const close = document.createElement("button");
+      close.className = "s-drawer-close";
+      const drawerCard = document.createElement("button");
+      drawer.append(close, drawerCard);
+      host.append(drawer);
+      (win as unknown as { innerWidth: number }).innerWidth = 390;
+      document.body.focus();
+      restoreDetailFocus(drawerCard);
+      await tick(30);
+      assert(document.activeElement === drawerCard, "connected Activity drawer card regains focus");
+      drawerCard.remove();
+      document.body.focus();
+      restoreDetailFocus(drawerCard);
+      await tick(30);
+      assert(document.activeElement === close, "open Activity drawer close button receives fallback focus");
 
       const composer = document.createElement("textarea");
       host.append(composer);

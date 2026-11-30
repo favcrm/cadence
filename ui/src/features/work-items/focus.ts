@@ -20,8 +20,12 @@ export function restoreDetailFocus(opener: Element | null): void {
       active.isConnected &&
       !active.closest("[data-drawer]");
     if (claimed) return;
+    const hasLayout = document.body.getClientRects().length > 0;
+    const openerDrawer = opener?.closest("[data-drawer]");
     const back =
-      opener instanceof HTMLElement && opener !== document.body && opener.isConnected && !opener.closest("[data-drawer]")
+      opener instanceof HTMLElement && opener !== document.body && opener.isConnected &&
+      (!openerDrawer || openerDrawer.matches(".needsdrawer")) &&
+      (!hasLayout || opener.getClientRects().length > 0)
         ? opener
         : null;
     if (back !== null) {
@@ -36,12 +40,11 @@ export function restoreDetailFocus(opener: Element | null): void {
     }
     // Home renders no [data-outlet-heading]; restore to the active rail entry point.
     const selectors = window.innerWidth >= 1100
-      ? [".needsrail .todo-tabs > button", ".needbtn"]
-      : [".needbtn", ".needsrail .todo-tabs > button"];
+      ? [".needsrail [data-home-activity-focus]", ".needsdrawer .s-drawer-close", ".needbtn"]
+      : [".needsdrawer .s-drawer-close", ".needbtn", ".needsrail [data-home-activity-focus]"];
     const elements = selectors
       .map((selector) => document.querySelector<HTMLElement>(selector))
       .filter((el): el is HTMLElement => el !== null && el.isConnected);
-    const hasLayout = document.body.getClientRects().length > 0;
     const fallback = hasLayout
       ? elements.find((el) => el.getClientRects().length > 0) ?? null
       : elements[0] ?? null;

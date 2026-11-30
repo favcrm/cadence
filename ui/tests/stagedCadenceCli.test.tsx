@@ -155,7 +155,7 @@ async function render() {
     root.render(
       React.createElement(NeedsRail, {
         overview, readOnly: false, onOpenIssue: () => {}, permissionsHref: "/settings/permissions",
-        onAsk: () => {}, onOpenDecision: () => {}, onAskAgent: () => {}, decisions: true,
+        onAsk: () => {}, onOpenDecision: () => {}, decisions: true,
       }),
     );
   });
@@ -171,8 +171,8 @@ async function render() {
   const v = await render();
   await settle(() => assert(v.cards().length === 1, "only the renderable cadence_cli row is a card"));
   assert(text(v.cards()[0].querySelector(".todo-title")) === "Cadence: issue new", "the verb is the title");
-  assert(text(v.cards()[0].querySelector(".todo-meta")) === "ops: Ship the gift pack", `summary shows staged CLI summary (got "${text(v.cards()[0].querySelector(".todo-meta"))}")`);
-  assert(/Home assistant/.test(text(v.cards()[0].querySelector(".rc-meta"))), "the asker is in the card footer");
+  assert(text(v.cards()[0].querySelector(".rc-summary")) === "ops: Ship the gift pack", "the card includes the proposed change");
+  assert(/Home assistant/.test(text(v.cards()[0].querySelector(".rc-meta"))), "the card identifies the asker");
   await click(v.cards()[0].querySelector(".todo-hit"));
   await settle(() => assert(drawerEl(), "the drawer opens"));
   const d = drawerEl()!;
@@ -216,7 +216,6 @@ async function render() {
   await v.done();
   actions = [cliRow("c2", { status: "approved", decidedAt: Date.now(), result: { ok: false, code: `bad${RLO}code` } })];
   const w = await render();
-  await click(labelled(w.host, "Feed"));
   assert(text(w.host).includes("refused (bad[U+202E]code)") && !w.host.textContent!.includes(RLO), "result.code is visible");
   await w.done();
 }

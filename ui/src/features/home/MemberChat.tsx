@@ -9,7 +9,6 @@ import { onThreadReload } from "../../lib/masterChanged";
 import { displayUiNotice } from "../../lib/uiNotice";
 import { subscribeSse } from "../../lib/sse";
 import type { MasterState, ThreadRef } from "../../lib/types";
-import { agentOn } from "../../lib/agentOn";
 import type { HostedTemplateList, HostedTemplateRail } from "../templates/HostedTemplateReview";
 import AssistantComposer from "../app-shell/chat/AssistantComposer";
 import { useAssistantModelState } from "../app-shell/chat/assistantModelState";
@@ -643,7 +642,8 @@ export default function MemberChat({
     documentFollowUps != null ||
     templateRail != null ||
     templateList != null ||
-    agents.length > 0;
+    agents.length > 0 ||
+    (roster.data?.feed_items?.length ?? 0) > 0;
   const handledNoRailActionRef = useRef<string | null>(null);
   const rosterSettled = roster.data !== null || roster.status === "failed";
   useEffect(() => {
@@ -896,13 +896,6 @@ export default function MemberChat({
             onOpenIssue={onOpenIssue}
             onAskFeedItem={!readOnly ? (item) => {
               const text = `Check in with ${item.alias}${item.ticket_id ? ` on ${item.ticket_id}` : ""}. Latest update (${item.state_label}): ${item.latest_action}. What is the current progress, and does anything need my input?`;
-              const composerKey = `member-assist:${scope}`;
-              setComposerDraft(composerKey, appendComposerDraft(composerDraftState(composerKey).text, text));
-              requestComposerFocus(composerKey);
-            } : undefined}
-            onAskAgent={!readOnly ? (agent, update) => {
-              const issues = agentOn(agent);
-              const text = `Check in with ${agent.alias}${issues.length ? ` on ${issues.join(", ")}` : ""}. ${update ? `Their latest update: ${update.label}${update.text ? ` — ${update.text.slice(0, 1200)}` : ""}. ` : ""}What is the current progress, and does anything need my input?`;
               const composerKey = `member-assist:${scope}`;
               setComposerDraft(composerKey, appendComposerDraft(composerDraftState(composerKey).text, text));
               requestComposerFocus(composerKey);

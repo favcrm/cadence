@@ -105,10 +105,11 @@ async function main(): Promise<void> {
     roots.push(root);
     await React.act(async () => {
       root.render(React.createElement(LocaleProvider, null, React.createElement(AgentUpdates, {
-        onAsk: () => undefined, onOpenIssue: () => undefined,
+        children: ({ items }) => React.createElement("div", null, items.map((item) =>
+          React.createElement("div", { key: item.id }, `${item.alias}: ${item.latest_action}`))),
       })));
     });
-    await settle(() => host.querySelectorAll("h3").length === agents.length && held.length > 0, "the actual rail has mounted agents and started held history reads");
+    await settle(() => agents.every(({ alias }) => host.textContent?.includes(alias)) && held.length > 0, "the data source has emitted agents and started held history reads");
     const queuedPaths = agents.flatMap(({ alias }) => [`/api/threads/${alias}`, `/api/agents/${alias}`])
       .filter((path) => !held.some((request) => request.path === path));
     assert(queuedPaths.length > 0, "fixture has real history work waiting behind occupied slots");
@@ -133,7 +134,8 @@ async function main(): Promise<void> {
     roots.push(fresh);
     await React.act(async () => {
       fresh.render(React.createElement(LocaleProvider, null, React.createElement(AgentUpdates, {
-        onAsk: () => undefined, onOpenIssue: () => undefined,
+        children: ({ items }) => React.createElement("div", null, items.map((item) =>
+          React.createElement("div", { key: item.id }, `${item.alias}: ${item.latest_action}`))),
       })));
     });
     await settle(() => agents.every(({ alias }) => host.textContent?.includes(`Current note ${alias}`)), "fresh admitted rail loads and displays each current agent's notes");

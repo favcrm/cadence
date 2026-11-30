@@ -92,7 +92,6 @@ import {
   type Follow,
 } from "./scrollFollow";
 import { sendToMaster } from "./send";
-import { agentOn } from "../../lib/agentOn";
 import SinceCard from "./SinceCard";
 import {
   discardPending,
@@ -1769,10 +1768,6 @@ function MasterHome({
             text: `Check in with ${item.alias}${item.ticket_id ? ` on ${item.ticket_id}` : ""}. Latest update (${item.state_label}): ${item.latest_action}. What is the current progress, and does anything need my input?`,
             refs: [], n: s.n + 1,
           })) : undefined}
-          onAskAgent={(agent, update) => setSeed((s) => ({
-            text: `Check in with ${agent.alias}${agentOn(agent).length ? ` on ${agentOn(agent).join(", ")}` : ""}. ${update ? `Their latest update: ${update.label}${update.text ? ` — ${update.text.slice(0, 1200)}` : ""}. ` : ""}What is the current progress, and does anything need my input?`,
-            refs: [], n: s.n + 1,
-          }))}
           onSent={engage}
         />
       </aside>

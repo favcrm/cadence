@@ -153,24 +153,19 @@ await React.act(async () => {
       onOpenIssue: () => {},
       permissionsHref: "/settings/permissions",
       onAsk: () => {},
-      onAskAgent: () => {},
     }),
   );
 });
 
-// To do tab (the default): one line per card, one control; no kind chip,
-// issue id or hash on the card.
+// The Activity rows identify tickets, without review internals or inline mutations.
 await settle(() => assert(host.querySelector('[data-need="idea_plan"]'), "idea card renders"));
 {
   const card = host.querySelector('[data-need="idea_plan"]')!;
-  assert(!/D-9|idea plan ready/.test(card.textContent ?? ""), "the card carries no ticket id or technical row title");
-  const title = card.querySelector(".todo-title");
-  assert(title, "card has a one-line title");
-  const merge = host.querySelector('[data-need="merge_decision"]')!;
-  assert(!/cccc|acme\/app|r1/.test(merge.textContent ?? ""), "the merge card carries no hash, PR or reviewer");
-  assert(host.querySelectorAll("[data-need-group]").length === 0, "no group headings");
-  const needKinds = Array.from(host.querySelectorAll("[data-need]")).map((el) => el.getAttribute("data-need"));
-  assert(needKinds.indexOf("merge_decision") < needKinds.indexOf("idea_plan"), `Approvals sort before Reviews (${needKinds.join(",")})`);
+  assert(card.textContent?.includes("D-9") && !card.textContent.includes("idea plan ready"), "the card identifies the ticket without the technical title");
+  assert(card.closest('[aria-label="Needs attention"]'), "the idea is listed under Needs attention");
+  assert(card.querySelectorAll("button").length === 1, "the card has one control that opens its drawer");
+  const merge = host.querySelector('[aria-label="Pending approval"] [data-need="merge_decision"]')!;
+  assert(merge && !/cccc|acme\/app|r1/.test(merge.textContent ?? ""), "merge review internals stay in the approval drawer");
   await click(card.querySelector(".todo-hit"));
 }
 
@@ -220,45 +215,6 @@ await settle(() => assert(document.querySelector('[data-drawer="review"]'), "mer
   await click(Array.from(drawer.querySelectorAll("button")).find((b) => b.textContent?.includes("Send back")));
   assert(document.querySelector('[aria-label="What should change before this goes out?"]'), "send back asks why");
 }
-
-// 390px containment on the RENDERED tree. happy-dom has no layout
-// engine — scrollWidth/clientWidth are always 0, so no harness can
-// measure overflow here. What the harness CAN check on rendered nodes:
-// the class contracts that keep a narrow viewport intact (wrapping
-// rows, shrinking text containers), and the shipped CSS read back
-// computed. The operator re-verifies `scrollWidth <= innerWidth` in a
-// real browser.
-const must = (el: Element | null, cls: string, why: string) => {
-  assert(el, `node present: ${why}`);
-  assert(el.classList.contains(cls), `${why} carries .${cls} (wrap/shrink contract)`);
-};
-const row = host.querySelector('[data-need="idea_plan"]')!;
-must(row.querySelector(".todo-main"), "min-w-0", "card text shrinks");
-const fs = require("fs");
-const path = require("path");
-const proc = (globalThis as any).process;
-const css: string = fs.readFileSync(path.join(proc.cwd(), "src/styles.css"), "utf8");
-const shipped = [".needrow", ".needmenu", ".todo-card", ".todo-title"].map((sel) => {
-  const match = css.match(new RegExp(`${sel.replace(/\./g, "\\.")}\\s*\\{([^}]*)\\}`));
-  assert(match, `shipped CSS block exists: ${sel}`);
-  return `${sel} {${match![1]}}`;
-}).join("\n");
-const style = document.createElement("style");
-style.textContent = shipped;
-document.head.append(style);
-const cs = (el: Element) => win.getComputedStyle(el);
-assert(cs(row).position === "relative", "need row positions its menu");
-const menuProbe = document.createElement("div");
-menuProbe.className = "needmenu";
-row.append(menuProbe);
-const menuCs = cs(menuProbe);
-assert(menuCs.position === "absolute", "overflow menu floats");
-assert(menuCs.right !== "" && menuCs.right !== "auto", "overflow menu anchors to the row's right edge");
-const minW = menuCs.getPropertyValue("min-width");
-assert(!/^\d+px$/.test(minW.trim()) || parseFloat(minW) <= PASS_WIDTH, `overflow menu fits 390px (min-width: ${minW})`);
-const rowMinW = cs(row).getPropertyValue("min-width");
-assert(rowMinW === "" || rowMinW === "0px", `need rows take the rail's width (min-width: ${rowMinW})`);
-menuProbe.remove();
 
 await React.act(async () => { root.unmount(); });
 console.log("idea decisions checks passed");
