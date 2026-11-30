@@ -415,6 +415,34 @@ async function main() {
     assert(text.includes("瀏覽應用程式"), "zh-HK owner missing renders 瀏覽應用程式");
     await unmount();
   }
+  {
+    const { container, unmount } = await renderCard(makeEntry(), {
+      locale: "zh-HK",
+      hireBlock: "owner only",
+    });
+    const text = container.textContent ?? "";
+    assert(text.includes("在應用程式檢視"), "zh-HK member missing renders 在應用程式檢視");
+    assert(
+      text.includes("只有工作區擁有者可以安裝應用程式，請通知擁有者在「應用程式」中審閱並安裝。"),
+      "zh-HK member missing renders owner-only reminder",
+    );
+    await unmount();
+  }
+  {
+    const installedEntry = makeEntry({
+      payload: {
+        v: 1,
+        app_key: "social-content",
+        app_label: "Social Content",
+        owner_only: true,
+      },
+    });
+    const { container, unmount } = await renderCard(installedEntry, { locale: "zh-HK" });
+    const text = container.textContent ?? "";
+    assert(text.includes("已安裝"), "zh-HK installed renders 已安裝");
+    assert(text.includes("開啟應用程式"), "zh-HK installed renders 開啟應用程式");
+    await unmount();
+  }
 
   assert(nonGetRequests === 0, "zero non-GET API calls across all scenarios");
   console.log("appInstallCard checks passed");
