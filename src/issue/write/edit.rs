@@ -266,6 +266,7 @@ pub fn tag_edit(pm: &Pm, ids: &[String], add: bool, tags: &[String], actor: &str
 /// The HTTP PATCH surface: typed fields instead of `key=value` pairs,
 /// `body` replaces the markdown body (frontmatter untouched), `if_rev`
 /// optimistic concurrency, and a derived status refuses `status`.
+#[derive(Default)]
 pub struct IssuePatch {
     pub status: Option<String>,
     pub priority: Option<String>,
@@ -277,6 +278,16 @@ pub struct IssuePatch {
     pub body: Option<String>,
     /// Replaces the tag list; `Some([])` clears it.
     pub tags: Option<Vec<String>>,
+    /// `Some("")` clears start_date.
+    pub start_date: Option<String>,
+    /// `Some("")` clears due_date.
+    pub due_date: Option<String>,
+    /// `Some("")` clears work_type.
+    pub work_type: Option<String>,
+    /// `Some("")` clears milestone.
+    pub milestone: Option<String>,
+    pub custom_fields: Option<std::collections::BTreeMap<String, String>>,
+    pub commercial: Option<model::TaskCommercial>,
 }
 
 #[track_caller]
@@ -359,6 +370,46 @@ pub fn patch_issue(
     if let Some(v) = &patch.body {
         body = v.clone();
         changed.push("body".to_string());
+    }
+    if let Some(v) = &patch.start_date {
+        if !v.is_empty() {
+            model::check_iso_date(v)?;
+        }
+        front.start_date = (!v.is_empty()).then(|| v.clone());
+        changed.push(format!("start_date={v}"));
+    }
+    if let Some(v) = &patch.due_date {
+        if !v.is_empty() {
+            model::check_iso_date(v)?;
+        }
+        front.due_date = (!v.is_empty()).then(|| v.clone());
+        changed.push(format!("due_date={v}"));
+    }
+    if let Some(v) = &patch.work_type {
+        if !v.is_empty() && !model::valid_custom_key(v) {
+            return Err(Error::rejected(format!("Invalid work_type '{v}'")));
+        }
+        front.work_type = (!v.is_empty()).then(|| v.clone());
+        changed.push(format!("work_type={v}"));
+    }
+    if let Some(v) = &patch.milestone {
+        if !v.is_empty() && !model::valid_tag(v) {
+            return Err(Error::rejected(format!("Invalid milestone '{v}'")));
+        }
+        front.milestone = (!v.is_empty()).then(|| v.clone());
+        changed.push(format!("milestone={v}"));
+    }
+    if let Some(v) = &patch.custom_fields {
+        front.custom_fields = model::normalize_custom_fields(v)?;
+        changed.push("custom_fields".to_string());
+    }
+    if let Some(v) = &patch.commercial {
+        let empty = v.cost_code.is_none()
+            && v.vendor.is_none()
+            && v.budget_impact.is_none()
+            && v.linked_ref.is_none();
+        front.commercial = (!empty).then(|| v.clone());
+        changed.push("commercial".to_string());
     }
     if changed.is_empty() {
         return Err(Error::rejected(

@@ -1373,6 +1373,73 @@ pub(crate) const RULES: &[(&str, Rule)] = &[
         "project_new",
         Rule::Handler("caller_is_master or operator_connection (CAD-358)"),
     ),
+    // CAD-2940: business project metadata, milestones, deliverables, financials & share links.
+    (
+        "project_patch",
+        Rule::Handler("operator_connection (CAD-2942)"),
+    ),
+    (
+        "milestone_upsert",
+        Rule::Handler("operator_connection (CAD-2942)"),
+    ),
+    (
+        "issue_deliverable_submit",
+        Rule::Handler("resolve_business_actor: attributable agent or operator (CAD-2941)"),
+    ),
+    (
+        "issue_deliverable_decide",
+        Rule::Handler("operator_connection (CAD-2941)"),
+    ),
+    ("project_schema", Rule::Read),
+    ("project_financials_summary", Rule::Read),
+    (
+        "project_budget_upsert",
+        Rule::Handler("operator_connection (CAD-2944)"),
+    ),
+    (
+        "project_variation_propose",
+        Rule::Handler("resolve_business_actor: attributable agent or operator (CAD-2944)"),
+    ),
+    (
+        "project_variation_approve",
+        Rule::Handler("operator_connection (CAD-2944)"),
+    ),
+    (
+        "project_quotation_draft",
+        Rule::Handler("resolve_business_actor: attributable agent or operator (CAD-2944)"),
+    ),
+    (
+        "project_vendor_quote_award",
+        Rule::Handler("operator_connection (CAD-2944)"),
+    ),
+    (
+        "project_client_quote_advance",
+        Rule::Handler("operator_connection (CAD-2944)"),
+    ),
+    (
+        "project_bill_submit",
+        Rule::Handler("resolve_business_actor: attributable agent or operator (CAD-2944)"),
+    ),
+    (
+        "project_client_invoice_draft",
+        Rule::Handler("operator_connection (CAD-2944)"),
+    ),
+    (
+        "project_vendor_bill_approve",
+        Rule::Handler("operator_connection (CAD-2944)"),
+    ),
+    (
+        "project_vendor_assign",
+        Rule::Handler("operator_connection (CAD-2944)"),
+    ),
+    (
+        "project_share_link_create",
+        Rule::Handler("operator_connection (CAD-2943)"),
+    ),
+    (
+        "project_share_link_revoke",
+        Rule::Handler("operator_connection (CAD-2943)"),
+    ),
     (
         "operator_link_mint",
         Rule::Handler("operator_with_secret: operator proof AND the operator secret (CAD-313)"),

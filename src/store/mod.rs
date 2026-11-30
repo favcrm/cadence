@@ -33,6 +33,7 @@ pub mod credential_requests;
 #[doc(hidden)]
 pub mod native_model_turn;
 mod platform;
+mod project_financials;
 #[doc(hidden)]
 pub use platform::{scope_list, scope_name};
 pub use platform::{

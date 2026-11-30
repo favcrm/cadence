@@ -335,6 +335,10 @@ fn verb_for(
                     file,
                     status,
                     request_id,
+                    start_date,
+                    due_date,
+                    work_type,
+                    checks,
                 },
         } => {
             // Every flag the hosted `issue_new` cannot honour is refused
@@ -352,6 +356,18 @@ fn verb_for(
             }
             if id.is_some() {
                 unsupported.push("--id");
+            }
+            if start_date.is_some() {
+                unsupported.push("--start-date");
+            }
+            if due_date.is_some() {
+                unsupported.push("--due-date");
+            }
+            if work_type.is_some() {
+                unsupported.push("--work-type");
+            }
+            if !checks.is_empty() {
+                unsupported.push("--check");
             }
             if status.is_some() {
                 unsupported.push("--status");
@@ -975,6 +991,10 @@ fn verb_for(
                     issue,
                     visibility,
                     grants,
+                    preset,
+                    client,
+                    target_date,
+                    financials,
                 },
         } => {
             // CAD-1950: the hosted create contract is `{key, name, prefix?}`
@@ -1004,6 +1024,18 @@ fn verb_for(
             }
             if issue.is_some() {
                 local.push("--issue");
+            }
+            if preset.is_some() {
+                local.push("--preset");
+            }
+            if client.is_some() {
+                local.push("--client");
+            }
+            if target_date.is_some() {
+                local.push("--target-date");
+            }
+            if financials.is_some() {
+                local.push("--financials");
             }
             if !local.is_empty() {
                 return Err(Error::rejected(format!(
@@ -1067,6 +1099,15 @@ fn verb_for(
                 "project archive/restore",
                 "remote org",
                 "project archive and restore on a hosted org run via the hosted board or /api/projects/<key>/{archive,restore}",
+            ));
+        }
+        Commands::Project {
+            action: ProjectCmd::Edit { .. } | ProjectCmd::Financials { .. },
+        } => {
+            return Err(unsupported(
+                "project edit/financials",
+                "remote org",
+                "hosted project edit and financials ship in AOS-842; run locally or via the board",
             ));
         }
         // CAD-1999: `issue project ls` reads the hosted registry, which
@@ -6362,6 +6403,10 @@ mod read_contract_tests {
                 issue: None,
                 visibility: None,
                 grants: vec![],
+                preset: None,
+                client: None,
+                target_date: None,
+                financials: None,
             },
         })
         .unwrap();
@@ -6384,6 +6429,10 @@ mod read_contract_tests {
                 issue: None,
                 visibility: None,
                 grants: vec![],
+                preset: None,
+                client: None,
+                target_date: None,
+                financials: None,
             },
         })
         .unwrap_err();
@@ -6399,6 +6448,10 @@ mod read_contract_tests {
                 issue: None,
                 visibility: None,
                 grants: vec![],
+                preset: None,
+                client: None,
+                target_date: None,
+                financials: None,
             },
         })
         .unwrap_err();
@@ -6435,6 +6488,10 @@ mod read_contract_tests {
                     issue: None,
                     visibility,
                     grants,
+                    preset: None,
+                    client: None,
+                    target_date: None,
+                    financials: None,
                 },
             })
             .unwrap_err();

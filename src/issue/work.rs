@@ -41,7 +41,8 @@ use crate::issue::model::Front;
 use crate::issue::project;
 use cadence_core::board_api::StageMove;
 
-mod config;
+pub(crate) mod config;
+pub mod milestones_write;
 mod view;
 
 use config::date_epoch;

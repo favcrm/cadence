@@ -200,6 +200,104 @@ pub(super) fn write_project_yaml(path: &Path, project: &project::Project) -> Res
     Ok(())
 }
 
+/// CAD-2942: update project display metadata (`name`, `goal`, `preset`,
+/// `client`, `target_date`, `financials_enabled`) in `project.yaml`.
+#[derive(Default)]
+pub struct ProjectPatch {
+    pub name: Option<String>,
+    pub goal: Option<String>,
+    pub preset: Option<String>,
+    pub client: Option<String>,
+    pub target_date: Option<String>,
+    pub financials_enabled: Option<bool>,
+}
+
+#[track_caller]
+pub fn patch_project(pm: &Pm, key: &str, patch: &ProjectPatch, actor: &str) -> Result<Value> {
+    let dir = project_dir(pm, key)?;
+    let yaml_path = dir.join("project.yaml");
+    let lock = pm.lock_for_paths(std::slice::from_ref(&yaml_path))?;
+    let mut proj = project::get(&pm.dir, key)?
+        .ok_or_else(|| Error::rejected(format!("unknown project '{key}'")))?;
+    if proj.archived {
+        return Err(Error::rejected(format!("project '{key}' is archived")));
+    }
+    let mut changed = Vec::new();
+    if let Some(v) = &patch.name {
+        let t = v.trim();
+        proj.name = (!t.is_empty()).then(|| t.to_string());
+        changed.push("name");
+    }
+    if let Some(v) = &patch.goal {
+        let t = v.trim();
+        proj.goal = (!t.is_empty()).then(|| t.to_string());
+        changed.push("goal");
+    }
+    if let Some(v) = &patch.preset {
+        let t = v.trim();
+        if !t.is_empty() {
+            model::check_preset(t)?;
+        }
+        proj.preset = (!t.is_empty()).then(|| t.to_string());
+        changed.push("preset");
+    }
+    if let Some(v) = &patch.client {
+        let t = v.trim();
+        proj.client = (!t.is_empty()).then(|| t.to_string());
+        changed.push("client");
+    }
+    if let Some(v) = &patch.target_date {
+        let t = v.trim();
+        if !t.is_empty() {
+            model::check_iso_date(t)?;
+        }
+        proj.target_date = (!t.is_empty()).then(|| t.to_string());
+        changed.push("target_date");
+    }
+    if let Some(v) = patch.financials_enabled {
+        proj.financials_enabled = Some(v);
+        changed.push("financials_enabled");
+    }
+    if changed.is_empty() {
+        return Err(Error::rejected("nothing to update on project"));
+    }
+    let prev = file_preimage(&yaml_path);
+    write_project_yaml(&yaml_path, &proj)?;
+    let foreign = match commit_scoped(
+        pm,
+        &lock,
+        std::slice::from_ref(&yaml_path),
+        &format!("project {key}: update {}", changed.join(", ")),
+        &[],
+        actor,
+    ) {
+        Ok(f) => f,
+        Err(e) => {
+            restore_preimage(&yaml_path, prev);
+            return Err(e);
+        }
+    };
+    let mut out = json!({
+        "project": {
+            "key": proj.key,
+            "name": proj.name,
+            "prefix": proj.prefix,
+            "goal": proj.goal,
+            "preset": proj.preset,
+            "client": proj.client,
+            "target_date": proj.target_date,
+            "financials_enabled": proj.financials_enabled,
+            "components": proj.components,
+            "tags": proj.tags,
+            "default_owner": proj.default_owner,
+            "repos": proj.repos.iter().map(|r| json!({"path": r.path, "remote": r.remote})).collect::<Vec<_>>(),
+        },
+        "committed": true,
+    });
+    attach_foreign(&mut out, &foreign);
+    Ok(out)
+}
+
 /// `project add` — create `<pm>/<key>/project.yaml`.
 #[allow(clippy::too_many_arguments)]
 pub fn project_add(
@@ -287,6 +385,12 @@ pub fn project_add(
         archive_revision: 0,
         archive_changed_at: None,
         archive_changed_by: None,
+        name: None,
+        goal: None,
+        preset: None,
+        client: None,
+        target_date: None,
+        financials_enabled: None,
     };
     let dir = project_dir(pm, key)?;
     std::fs::create_dir_all(&dir)?;

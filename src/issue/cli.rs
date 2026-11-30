@@ -187,6 +187,25 @@ pub enum IssueAction {
         /// Stable hosted retry ID. Repeat the same ID and arguments after a lost reply.
         #[arg(long)]
         request_id: Option<String>,
+        /// Optional start date (`YYYY-MM-DD`).
+        #[arg(long = "start-date")]
+        start_date: Option<String>,
+        /// Optional due date (`YYYY-MM-DD`).
+        #[arg(long = "due-date")]
+        due_date: Option<String>,
+        /// Optional work type (e.g. `deliverable`, `campaign`, `inspection`).
+        #[arg(long = "work-type")]
+        work_type: Option<String>,
+        /// Checklist item (repeatable); appended as `- [ ] <item>` under `## Acceptance`.
+        #[arg(long = "check")]
+        checks: Vec<String>,
+    },
+    /// Submit, inspect, approve, or request changes on a structured task deliverable.
+    Deliverable {
+        /// Issue/task id.
+        id: String,
+        #[command(subcommand)]
+        action: DeliverableAction,
     },
     /// List issues — a compact table on a TTY, JSON when piped (or `--json`).
     /// Value flags repeat and comma-join and match ANY of their values;
@@ -1239,6 +1258,105 @@ pub fn run(action: &IssueAction, state_dir: &std::path::Path) -> Result<i32> {
         | IssueAction::Sprint { .. } => maintenance::run(action, state_dir),
         IssueAction::Epic { action } => run_epic(action, state_dir),
         IssueAction::Recover { action } => run_recover(action, state_dir),
+        IssueAction::Deliverable { id, action } => run_deliverable(id, action, state_dir),
+    }
+}
+
+#[derive(Subcommand)]
+pub enum DeliverableAction {
+    /// Submit a deliverable version (agent or operator; moves task to `review`).
+    Submit {
+        #[arg(long)]
+        summary: String,
+        #[arg(long)]
+        artifact: Option<String>,
+    },
+    /// Show the current deliverable record on a task.
+    Show,
+    /// Approve a specific deliverable version (operator-only).
+    Approve {
+        #[arg(long)]
+        version: u32,
+        #[arg(long, default_value = "operator-cli")]
+        source: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Request changes on a specific deliverable version (operator-only).
+    RequestChanges {
+        #[arg(long)]
+        version: u32,
+        #[arg(long)]
+        note: String,
+        #[arg(long, default_value = "operator-cli")]
+        source: String,
+    },
+}
+
+fn run_deliverable(
+    id: &str,
+    action: &DeliverableAction,
+    state_dir: &std::path::Path,
+) -> Result<i32> {
+    match action {
+        DeliverableAction::Show => {
+            let pm = open_pm()?;
+            let (_, dir) = write::issue_dir(&pm, id)?;
+            let (front, _) = write::load_front(&dir)?;
+            print_json(&json!({
+                "id": front.id,
+                "status": front.status,
+                "deliverable": front.deliverable,
+            }));
+            Ok(0)
+        }
+        DeliverableAction::Submit { summary, artifact } => {
+            let out = crate::client::rpc(
+                state_dir,
+                "issue_deliverable_submit",
+                json!({ "id": id, "summary": summary, "artifact": artifact }),
+            )?;
+            print_json(&out);
+            Ok(0)
+        }
+        DeliverableAction::Approve {
+            version,
+            source,
+            note,
+        } => {
+            let out = crate::client::rpc(
+                state_dir,
+                "issue_deliverable_decide",
+                json!({
+                    "id": id,
+                    "decision": "approved",
+                    "version": version,
+                    "source": source,
+                    "note": note,
+                }),
+            )?;
+            print_json(&out);
+            Ok(0)
+        }
+        DeliverableAction::RequestChanges {
+            version,
+            note,
+            source,
+        } => {
+            let out = crate::client::rpc(
+                state_dir,
+                "issue_deliverable_decide",
+                json!({
+                    "id": id,
+                    "decision": "changes_requested",
+                    "version": version,
+                    "source": source,
+                    "note": note,
+                }),
+            )?;
+            print_json(&out);
+            Ok(0)
+        }
     }
 }
 

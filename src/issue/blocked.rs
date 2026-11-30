@@ -588,6 +588,7 @@ mod tests {
                 title: None,
                 body: None,
                 tags: None,
+                ..Default::default()
             },
             None,
             "t",

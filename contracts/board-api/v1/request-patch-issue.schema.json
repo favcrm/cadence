@@ -9,6 +9,17 @@
         "null"
       ]
     },
+    "commercial": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TaskCommercial"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "component": {
       "description": "`\"\"` clears component.",
       "type": [
@@ -16,11 +27,37 @@
         "null"
       ]
     },
+    "custom_fields": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": null
+    },
+    "due_date": {
+      "description": "`\"\"` clears due_date.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "if_rev": {
       "type": [
         "string",
         "null"
       ]
+    },
+    "milestone": {
+      "description": "`\"\"` clears milestone.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
     },
     "owner": {
       "description": "`\"\"` clears owner.",
@@ -34,6 +71,14 @@
         "string",
         "null"
       ]
+    },
+    "start_date": {
+      "description": "`\"\"` clears start_date.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
     },
     "status": {
       "type": [
@@ -56,7 +101,47 @@
         "string",
         "null"
       ]
+    },
+    "work_type": {
+      "description": "`\"\"` clears work_type.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "TaskCommercial": {
+      "description": "Optional commercial/financial link metadata on a task (CAD-2944).",
+      "type": "object",
+      "properties": {
+        "budget_impact": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cost_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "linked_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vendor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
 }

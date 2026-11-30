@@ -250,6 +250,8 @@ mod assistant_memory_tidy;
 mod automatic_upgrade_consent;
 #[path = "daemon/bootstrap_files.rs"]
 mod bootstrap_files;
+#[path = "daemon/business_rpc.rs"]
+mod business_rpc;
 #[cfg(all(test, unix, feature = "test-seam"))]
 #[path = "daemon/cached_return_tests.rs"]
 mod cached_return_tests;
@@ -5230,6 +5232,28 @@ impl Shared {
             "epic_stage" => self.rpc_epic_stage(params, peer_pid),
             "project_work_approve" => self.rpc_project_work_approve(params, peer_pid),
             "project_new" => self.rpc_project_new(params, peer_pid),
+            "project_patch" => self.rpc_project_patch(params, peer_pid),
+            "milestone_upsert" => self.rpc_milestone_upsert(params, peer_pid),
+            "issue_deliverable_submit" => self.rpc_issue_deliverable_submit(params, peer_pid),
+            "issue_deliverable_decide" => self.rpc_issue_deliverable_decide(params, peer_pid),
+            "project_schema" => self.rpc_project_schema(params, peer_pid),
+            "project_financials_summary" => self.rpc_project_financials_summary(params, peer_pid),
+            "project_budget_upsert" => self.rpc_project_budget_upsert(params, peer_pid),
+            "project_variation_propose" => self.rpc_project_variation_propose(params, peer_pid),
+            "project_variation_approve" => self.rpc_project_variation_approve(params, peer_pid),
+            "project_quotation_draft" => self.rpc_project_quotation_draft(params, peer_pid),
+            "project_vendor_quote_award" => self.rpc_project_vendor_quote_award(params, peer_pid),
+            "project_client_quote_advance" => {
+                self.rpc_project_client_quote_advance(params, peer_pid)
+            }
+            "project_bill_submit" => self.rpc_project_bill_submit(params, peer_pid),
+            "project_client_invoice_draft" => {
+                self.rpc_project_client_invoice_draft(params, peer_pid)
+            }
+            "project_vendor_bill_approve" => self.rpc_project_vendor_bill_approve(params, peer_pid),
+            "project_vendor_assign" => self.rpc_project_vendor_assign(params, peer_pid),
+            "project_share_link_create" => self.rpc_project_share_link_create(params, peer_pid),
+            "project_share_link_revoke" => self.rpc_project_share_link_revoke(params, peer_pid),
             "area_ack" => self.rpc_area_ack(params, peer_pid),
             "dispatch_record" => self.rpc_dispatch_record(params, peer_pid),
             "dispatch_send" => self.rpc_dispatch_send(params, peer_pid),

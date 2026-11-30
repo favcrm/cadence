@@ -55,14 +55,58 @@ pub enum MilestoneAction {
         #[arg(long)]
         json: bool,
     },
+    /// Create or update a milestone in PROJECT.md (operator-only).
+    New {
+        /// Project key.
+        project: String,
+        /// Milestone id, e.g. `m2`.
+        id: String,
+        /// Human-readable milestone title.
+        title: String,
+        #[arg(long = "target-date")]
+        target_date: Option<String>,
+        #[arg(long)]
+        owner: Option<String>,
+        #[arg(long)]
+        exit: Option<String>,
+        #[arg(long)]
+        status: Option<String>,
+    },
 }
 
-/// `cadence milestone ls|show` — read-only.
+/// `cadence milestone ls|show|new`.
 pub fn run_milestone(action: &MilestoneAction, state_dir: &std::path::Path) -> Result<i32> {
+    if let MilestoneAction::New {
+        project,
+        id,
+        title,
+        target_date,
+        owner,
+        exit,
+        status,
+    } = action
+    {
+        let out = crate::client::rpc(
+            state_dir,
+            "milestone_upsert",
+            json!({
+                "project": project,
+                "id": id,
+                "title": title,
+                "target_date": target_date,
+                "owner": owner,
+                "exit": exit,
+                "status": status,
+            }),
+        )?;
+        print_json(&out);
+        return Ok(0);
+    }
     let pm = open_pm()?;
     let wanted: Vec<String> = match action {
         MilestoneAction::Ls { project, .. } => project.clone(),
         MilestoneAction::Show { project, .. } => project.iter().cloned().collect(),
+        MilestoneAction::New { .. } => unreachable!(),
     };
     for want in &wanted {
         model::check_key(want)?;
@@ -218,6 +262,7 @@ pub fn run_milestone(action: &MilestoneAction, state_dir: &std::path::Path) -> R
                 print_table(&rows);
             }
         }
+        MilestoneAction::New { .. } => unreachable!(),
     }
     Ok(0)
 }

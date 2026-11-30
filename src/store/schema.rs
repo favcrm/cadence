@@ -1877,6 +1877,14 @@ impl Store {
                 tx.execute("UPDATE schema_version SET version=71", [])?;
                 tx.commit()?;
             }
+            if version < 72 {
+                // CAD-2944 / CAD-2943: project financials bridge (budgets, variations,
+                // quotations, invoices/bills, vendor roster) and scoped external share links.
+                let tx = super::seal::begin_legacy_migration_tx(&conn)?;
+                tx.execute_batch(super::project_financials::SCHEMA)?;
+                tx.execute("UPDATE schema_version SET version=72", [])?;
+                tx.commit()?;
+            }
             if let Some(crossing) = permit.crossing {
                 let tx = super::seal::begin_legacy_migration_tx(&conn)?;
                 Self::event(

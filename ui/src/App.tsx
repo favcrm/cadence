@@ -27,6 +27,8 @@ import WorkItemDetail from "./features/work-items/WorkItemDetail";
 import { restoreDetailFocus } from "./features/work-items/focus";
 import { applyDecisionDone, homeNeedIssueId, type HomeDecisionOpen, type MyWorkDraft, type WorkItemOrigin } from "./lib/workItems";
 import ProjectSettings from "./features/projects/ProjectSettings";
+import ProjectFinancials from "./features/projects/ProjectFinancials";
+import { presetPresentation } from "./features/projects/presetModel";
 import { isProjectViewer, readPolicy } from "./features/projects/policyContract";
 import ProjectsOverview from "./features/projects/ProjectsOverview";
 import IssuePage from "./features/issues/IssuePage";
@@ -1586,7 +1588,9 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
               },
               // CAD-2240: the project timeline is a hosted-board read.
               ...(meta?.hosted !== true ? [] : [{
-                label: "Timeline",
+                label: presetPresentation(
+                  projects.find((p) => p.key === (route.screen === "issue" ? route.project : route.slug))?.preset,
+                ).activityTabLabel,
                 href: hrefFor({
                   screen: "projects",
                   slug: route.screen === "issue" ? route.project : route.slug,
@@ -1629,6 +1633,18 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
                   section: "documents",
                 }),
                 on: route.screen === "projects" && route.section === "documents",
+              }]),
+              ...(!(
+                projects.find((p) => p.key === (route.screen === "issue" ? route.project : route.slug))?.financials_enabled ||
+                (route.screen === "projects" && route.section === "financials")
+              ) ? [] : [{
+                label: "Financials",
+                href: hrefFor({
+                  screen: "projects",
+                  slug: route.screen === "issue" ? route.project : route.slug,
+                  section: "financials",
+                }),
+                on: route.screen === "projects" && route.section === "financials",
               }]),
               // CAD-1950: access is a property of the project, so its
               // control lives on the project page rather than in a list.
@@ -1715,6 +1731,15 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             hrefFor={hrefFor}
             onOpenIssue={openIssue}
           />
+        )}
+        {route.screen === "projects" && route.slug && route.section === "financials" && (
+          <div className="px-4 lg:px-8 py-6 max-w-6xl">
+            <ProjectFinancials
+              project={route.slug}
+              readOnly={readOnly || projectReadOnly}
+              onToast={(msg) => say("ok", msg)}
+            />
+          </div>
         )}
         {route.screen === "projects" && route.slug && route.section === "settings" && (
           <ProjectSettings

@@ -17,6 +17,7 @@ import type { ProjectView } from "../../lib/urlState";
 import Card, { noDragReason } from "./Card";
 import FilterBar from "./FilterBar";
 import NewIssueForm from "./NewIssueForm";
+import { presetPresentation } from "./presetModel";
 import Button from "../../ui/Button";
 import { ResourceGate, StaleChip } from "../../ui/ResourceStatus";
 import { useLocale } from "../../lib/locale";
@@ -238,6 +239,9 @@ export default function Board({
   const block = useWriteBlock(readOnly);
   const [over, setOver] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
+  const [altView, setAltView] = useState<"schedule" | "gallery" | null>(null);
+  const activeProject = projects.find((p) => p.key === project);
+  const pres = presetPresentation(activeProject?.preset);
   const [draftSession, setDraftSession] = useState<string | null>(null);
   const [draftProject, setDraftProject] = useState(project);
   const showNewForm = newOpen && (sessionId === undefined || sessionId === draftSession);
@@ -473,16 +477,26 @@ export default function Board({
         </span>
         <StaleChip state={issuesState} />
         <div className="ml-auto flex items-center gap-2">
-          {!readOnly && !showNewForm && <Button variant="primary" onClick={() => { setDraftSession(sessionId ?? null); setDraftProject(project); setNewOpen(true); }}>{t("New issue")}</Button>}
+          {!readOnly && !showNewForm && <Button variant="primary" onClick={() => { setDraftSession(sessionId ?? null); setDraftProject(project); setNewOpen(true); }}>{t(pres.newButtonLabel)}</Button>}
           <div className="flex items-center gap-1 rounded border border-ink-700 p-0.5" role="group" aria-label={t("Project view")}>
             {(["kanban", "list"] as const).map((mode) => (
               <button
                 key={mode}
-                aria-pressed={view === mode}
-                onClick={() => onView(mode)}
-                className={`chip !py-[.25rem] capitalize ${view === mode ? "bg-accent/10 text-accent" : "text-ink-500 hover:text-ink-200"}`}
+                aria-pressed={altView === null && view === mode}
+                onClick={() => { setAltView(null); onView(mode); }}
+                className={`chip !py-[.25rem] capitalize ${altView === null && view === mode ? "bg-accent/10 text-accent" : "text-ink-500 hover:text-ink-200"}`}
               >
                 {t(mode === "kanban" ? "board" : "list")}
+              </button>
+            ))}
+            {(["schedule", "gallery"] as const).map((mode) => (
+              <button
+                key={mode}
+                aria-pressed={altView === mode}
+                onClick={() => setAltView(mode)}
+                className={`chip !py-[.25rem] capitalize ${altView === mode ? "bg-accent/10 text-accent" : "text-ink-500 hover:text-ink-200"}`}
+              >
+                {t(mode)}
               </button>
             ))}
           </div>
@@ -648,7 +662,55 @@ export default function Board({
         />
       )}
 
-      {!loaded ? null : view === "list" ? (
+      {!loaded ? null : altView === "schedule" ? (
+        <section className="card p-4 space-y-3" aria-label={t("Schedule view")}>
+          {visible.filter((i) => i.due_date || i.start_date).length === 0 ? (
+            <p className="text-label text-ink-500">{t("No dated tasks yet. Add a start or due date on any task to see it on the schedule.")}</p>
+          ) : (
+            visible
+              .filter((i) => i.due_date || i.start_date)
+              .slice()
+              .sort((a, b) => (a.due_date ?? a.start_date ?? "").localeCompare(b.due_date ?? b.start_date ?? ""))
+              .map((item) => (
+                <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-edge/60 pb-2 text-label">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="num text-micro text-ink-400">{item.start_date ? `${item.start_date} → ` : ""}{item.due_date ?? "—"}</span>
+                    <button type="button" className="lnk font-medium text-ink-100 truncate" onClick={() => onOpen(item.id)}>
+                      {item.id} · {item.title}
+                    </button>
+                  </div>
+                  <span className={`chip ${STATUS_CHIP[item.status] ?? "bg-ink-800 text-ink-400"}`}>{t(item.status)}</span>
+                </div>
+              ))
+          )}
+        </section>
+      ) : altView === "gallery" ? (
+        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label={t("Deliverables gallery")}>
+          {visible.filter((i) => i.deliverable).length === 0 ? (
+            <p className="card p-4 text-label text-ink-500 sm:col-span-2 lg:col-span-3">
+              {t("No deliverables submitted yet. Submitted agent and team deliverables appear here for visual review.")}
+            </p>
+          ) : (
+            visible
+              .filter((i) => i.deliverable)
+              .map((item) => (
+                <article key={item.id} className="card p-4 space-y-2 cursor-pointer hover:border-accent/40" onClick={() => onOpen(item.id)}>
+                  <div className="flex items-center justify-between gap-2 text-micro">
+                    <span className="num text-ink-400">{item.id} · v{item.deliverable!.version}</span>
+                    <span className={`pill ${item.deliverable!.status === "approved" ? "text-ok" : "text-accent"}`}>
+                      {item.deliverable!.status.replace("_", " ")}
+                    </span>
+                  </div>
+                  <h3 className="text-cardtitle font-medium text-ink-100">{item.title}</h3>
+                  <p className="text-label text-ink-400 line-clamp-3">{item.deliverable!.summary}</p>
+                  {item.deliverable!.artifact && (
+                    <div className="text-micro num text-ink-500">{item.deliverable!.artifact}</div>
+                  )}
+                </article>
+              ))
+          )}
+        </section>
+      ) : view === "list" ? (
         <IssueList issues={visible} project={project} onOpen={onOpen} trackerEmpty={issues.length === 0} profiles={agents?.profiles} />
       ) : !filters.groupByEpic ? (
         columns(visible, "")

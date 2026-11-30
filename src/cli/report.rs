@@ -230,6 +230,10 @@ mod cad1098_tests {
             file: None,
             status: None,
             request_id: None,
+            start_date: None,
+            due_date: None,
+            work_type: None,
+            checks: vec![],
         };
         let report = run(dir.clone(), None, None, None, None, None, None, Some(file));
         let issue = super::super::issue::run(dir, new);

@@ -270,6 +270,21 @@ export interface ConversationReq {
 
 export type DaemonReach = "reachable" | "unreachable";
 
+/** Structured deliverable submission & owner sign-off record on a work item (CAD-2941). */
+export interface DeliverableRecord {
+  artifact?: string | null;
+  decided_at?: string | null;
+  decided_by?: string | null;
+  decision_note?: string | null;
+  decision_source?: string | null;
+  /** `submitted` | `approved` | `changes_requested` */
+  status: string;
+  submitted_at: string;
+  submitted_by: string;
+  summary: string;
+  version: number;
+}
+
 /** The `gh` this board's delivery sync runs, fixed at start. */
 export interface DeliverySyncMeta {
   every_secs: number;
@@ -307,11 +322,15 @@ export interface IssueDetail {
   checks: CardChecks;
   claim?: ClaimCard | null;
   comments: CommentRow[];
+  commercial?: TaskCommercial | null;
   commits: unknown[];
   commits_skipped: unknown[];
   component?: string | null;
   container: boolean;
   created: string;
+  custom_fields?: Record<string, string>;
+  deliverable?: DeliverableRecord | null;
+  due_date?: string | null;
   /** The issue's front matter as stored. */
   frontmatter: Record<string, unknown>;
   history: HistoryEntry[];
@@ -332,12 +351,14 @@ export interface IssueDetail {
   reports: unknown[];
   rev: string;
   size?: string | null;
+  start_date?: string | null;
   status: string;
   status_source: string;
   tags: string[];
   title: string;
   /** The CAD-405 work block (`work::detail`). */
   work?: WorkBlock | null;
+  work_type?: string | null;
 }
 
 export interface IssueLinks {
@@ -360,10 +381,14 @@ export interface IssueListItem {
   blocked_reason?: string | null;
   checks: CardChecks;
   claim?: ClaimCard | null;
+  commercial?: TaskCommercial | null;
   component?: string | null;
   container: boolean;
   counts: CardCounts;
   created: string;
+  custom_fields?: Record<string, string>;
+  deliverable?: DeliverableRecord | null;
+  due_date?: string | null;
   duplicate_of?: string | null;
   id: string;
   owner?: string | null;
@@ -376,12 +401,14 @@ export interface IssueListItem {
   relates: string[];
   /** Content hash of `issue.md`: the `if_rev` token for writes. */
   rev: string;
+  start_date?: string | null;
   status: string;
   /** `rollup` | `notes` | `file` — where `status` came from. */
   status_source: string;
   tags: string[];
   title: string;
   work: WorkBlock;
+  work_type?: string | null;
 }
 
 /** `GET /api/issues`. */
@@ -522,13 +549,20 @@ export interface NewIssueReq {
    * with the issue — one call instead of create-then-comment.
    * `None`/blank keeps `new_issue`'s default body. */
   body?: string | null;
+  checklist?: string[] | null;
+  commercial?: TaskCommercial | null;
   component?: string | null;
+  custom_fields?: Record<string, string> | null;
+  due_date?: string | null;
+  milestone?: string | null;
   owner?: string | null;
   parent?: string | null;
   priority?: string | null;
   project: string;
+  start_date?: string | null;
   tags?: string[] | null;
   title: string;
+  work_type?: string | null;
 }
 
 /** A notes-chain entry tagged to the issue. */
@@ -541,16 +575,26 @@ export interface NoteRow {
 
 export interface PatchReq {
   body?: string | null;
+  commercial?: TaskCommercial | null;
   /** `""` clears component. */
   component?: string | null;
+  custom_fields?: Record<string, string> | null;
+  /** `""` clears due_date. */
+  due_date?: string | null;
   if_rev?: string | null;
+  /** `""` clears milestone. */
+  milestone?: string | null;
   /** `""` clears owner. */
   owner?: string | null;
   priority?: string | null;
+  /** `""` clears start_date. */
+  start_date?: string | null;
   status?: string | null;
   /** Replaces the tag list; `[]` clears it. */
   tags?: string[] | null;
   title?: string | null;
+  /** `""` clears work_type. */
+  work_type?: string | null;
 }
 
 /** A member's committed identity. Private address/preferences are never a UI projection. */
@@ -676,6 +720,14 @@ export interface StageMove {
   /** Only the proven operator may make it. */
   needs_operator: boolean;
   to: string;
+}
+
+/** Optional commercial/financial link metadata on a task (CAD-2944). */
+export interface TaskCommercial {
+  budget_impact?: string | null;
+  cost_code?: string | null;
+  linked_ref?: string | null;
+  vendor?: string | null;
 }
 
 /** CAD-802: the shell chat's current App. The shape alone travels

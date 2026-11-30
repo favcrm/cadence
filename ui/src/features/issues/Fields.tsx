@@ -13,7 +13,7 @@ import { buildOwnerSelectOptions } from "./ownerFormat";
 const STATUSES = ["backlog", "ready", "doing", "review", "done", "dropped"];
 const PRIORITIES = ["P0", "P1", "P2", "P3"];
 
-type SavingField = "status" | "priority" | "owner" | "epic" | null;
+type SavingField = "status" | "priority" | "owner" | "epic" | "due_date" | "start_date" | "work_type" | null;
 
 export function Fields({
   detail,
@@ -192,6 +192,54 @@ export function Fields({
           onChange={setEpic}
         />
       </label>
+      <label className="issue-field">
+        <span>{t("Due date")}</span>
+        <input
+          type="date"
+          className="field w-full"
+          value={detail.due_date ?? ""}
+          disabled={readOnly}
+          aria-label={t("Due date")}
+          onChange={(e) => runPatch("due_date", { due_date: e.target.value }, `${detail.id} due date`)}
+        />
+      </label>
+      <label className="issue-field">
+        <span>{t("Start date")}</span>
+        <input
+          type="date"
+          className="field w-full"
+          value={detail.start_date ?? ""}
+          disabled={readOnly}
+          aria-label={t("Start date")}
+          onChange={(e) => runPatch("start_date", { start_date: e.target.value }, `${detail.id} start date`)}
+        />
+      </label>
+      <label className="issue-field">
+        <span>{t("Work type")}</span>
+        <input
+          type="text"
+          className="field w-full"
+          value={detail.work_type ?? ""}
+          disabled={readOnly}
+          placeholder={t("e.g. deliverable, campaign, inspection")}
+          aria-label={t("Work type")}
+          onBlur={(e) => {
+            const next = e.target.value.trim();
+            if ((detail.work_type ?? "") !== next) {
+              runPatch("work_type", { work_type: next }, `${detail.id} work type`);
+            }
+          }}
+        />
+      </label>
+      {detail.commercial && (
+        <div className="rounded-md border border-edge bg-surface-1 p-3 text-micro space-y-1">
+          <div className="slabel text-ink-300">{t("Commercials")}</div>
+          {detail.commercial.cost_code && <div>{t("Cost code:")} <span className="num text-ink-100">{detail.commercial.cost_code}</span></div>}
+          {detail.commercial.vendor && <div>{t("Vendor:")} <span className="text-ink-100">{detail.commercial.vendor}</span></div>}
+          {detail.commercial.linked_ref && <div>{t("Ref:")} <span className="num text-ink-100">{detail.commercial.linked_ref}</span></div>}
+          {detail.commercial.budget_impact && <div>{t("Budget impact:")} <span className="num text-ink-100">{detail.commercial.budget_impact}</span></div>}
+        </div>
+      )}
     </section>
   );
 }

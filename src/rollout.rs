@@ -168,7 +168,10 @@ pub use migration::{
 /// `human_room_post_meta`, and `human_room_events` for unified `@mention`
 /// outcomes, Human-Turn Brake counters, multi-agent request bindings, and
 /// channel membership audit events.
-pub const SCHEMA_VERSION: i64 = 71;
+/// v72 (CAD-2944 / CAD-2943) adds `project_budget_lines`, `project_variations`,
+/// `project_quotations`, `project_invoices_bills`, `project_vendors`, and
+/// `project_share_links` for Project Financials and scoped external share links.
+pub const SCHEMA_VERSION: i64 = 72;
 
 /// Last schema that has no lease table. The bootstrap opt-in covers
 /// only this version.

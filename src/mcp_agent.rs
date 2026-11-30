@@ -208,7 +208,58 @@ fn tools(platform_tools: &[PlatformTool]) -> Value {
          "inputSchema":{"type":"object","properties":{
              "id":{"type":"string","description":"Optional staged action id."},
              "status":{"type":"string","enum":["pending","approved","denied"],"description":"Optional status filter."}},
-             "additionalProperties":false}}
+             "additionalProperties":false}},
+        {"name":"issue_deliverable_submit","description":"Submit a structured deliverable on an assigned task (bumps version and moves task to review; never approves).",
+         "inputSchema":{"type":"object","properties":{
+             "id":{"type":"string","description":"Task/issue id (for example MKT-12)."},
+             "summary":{"type":"string","description":"Concise human-readable summary of the finished deliverable."},
+             "artifact":{"type":"string","description":"Optional attached artifact filename."}},
+             "required":["id","summary"],"additionalProperties":false}},
+        {"name":"project_schema","description":"Read a project's preset, stages, milestones, and financials flag.",
+         "inputSchema":{"type":"object","properties":{
+             "project":{"type":"string","description":"Project key."}},
+             "required":["project"],"additionalProperties":false}},
+        {"name":"project_financials_summary","description":"Read a project's budget lines, variations, quotations, invoices/bills, vendors, and margin KPIs.",
+         "inputSchema":{"type":"object","properties":{
+             "project":{"type":"string","description":"Project key."}},
+             "required":["project"],"additionalProperties":false}},
+        {"name":"project_variation_propose","description":"Propose a change-order variation on a project (always starts pending; requires owner approval).",
+         "inputSchema":{"type":"object","properties":{
+             "project":{"type":"string"},
+             "title":{"type":"string"},
+             "cost_code":{"type":"string"},
+             "revenue_delta_minor":{"type":"integer"},
+             "cost_delta_minor":{"type":"integer"},
+             "task_id":{"type":"string"}},
+             "required":["project","title","cost_code"],"additionalProperties":false}},
+        {"name":"project_quotation_draft","description":"Draft a client quotation or record a vendor quote for comparison (never sends or awards).",
+         "inputSchema":{"type":"object","properties":{
+             "project":{"type":"string"},
+             "direction":{"type":"string","enum":["client_quote","vendor_quote"]},
+             "title":{"type":"string"},
+             "amount_minor":{"type":"integer"},
+             "vendor_name":{"type":"string"},
+             "trade":{"type":"string"},
+             "cost_code":{"type":"string"},
+             "template_name":{"type":"string"},
+             "note":{"type":"string"},
+             "task_id":{"type":"string"}},
+             "required":["project","direction","title","amount_minor"],"additionalProperties":false}},
+        {"name":"project_bill_submit","description":"Record a vendor bill with 3-way match status or a milestone invoice schedule item (never approves or pays).",
+         "inputSchema":{"type":"object","properties":{
+             "project":{"type":"string"},
+             "title":{"type":"string"},
+             "amount_minor":{"type":"integer"},
+             "direction":{"type":"string","enum":["vendor_bill","client_invoice"]},
+             "vendor_name":{"type":"string"},
+             "cost_code":{"type":"string"},
+             "milestone_id":{"type":"string"},
+             "due_date":{"type":"string"},
+             "po_match":{"type":"boolean"},
+             "verified_match":{"type":"boolean"},
+             "flag_note":{"type":"string"},
+             "task_id":{"type":"string"}},
+             "required":["project","title","amount_minor"],"additionalProperties":false}}
     ]);
     if let Some(array) = tools.as_array_mut() {
         for tool in platform_tools {
@@ -455,8 +506,8 @@ fn command_args(name: &str, args: &Value, platform_tools: &[PlatformTool]) -> Re
         "issue_show" => {
             let args = fields(args, &["id"], &["id"])?;
             let id = args["id"].as_str().unwrap();
-            if !id.starts_with("CAD-") || !id[4..].chars().all(|c| c.is_ascii_digit()) {
-                return Err(Error::rejected("issue id must be CAD-<number>"));
+            if !cadence_core::issue::valid_id(id) {
+                return Err(Error::rejected("issue id must match <PREFIX>-<number>"));
             }
             Ok(vec!["issue".into(), "show".into(), id.into()])
         }
@@ -489,8 +540,111 @@ fn rpc_tool(name: &str) -> Option<RpcParse> {
         "memory_match" => Some(memory_match_params),
         "memory_propose" => Some(memory_propose_params),
         "thread_search" => Some(thread_search_params),
+        "issue_deliverable_submit" => Some(deliverable_submit_params),
+        "project_schema" => Some(project_schema_params),
+        "project_financials_summary" => Some(project_financials_summary_params),
+        "project_variation_propose" => Some(project_variation_propose_params),
+        "project_quotation_draft" => Some(project_quotation_draft_params),
+        "project_bill_submit" => Some(project_bill_submit_params),
         _ => None,
     }
+}
+
+fn pass_allowed(
+    rpc: &'static str,
+    args: &Value,
+    allowed: &[&str],
+    required: &[&str],
+) -> Result<(&'static str, Value)> {
+    let obj = tool_object(args, allowed)?;
+    for req in required {
+        if !obj.contains_key(*req) || obj.get(*req).is_some_and(Value::is_null) {
+            return Err(Error::rejected(format!(
+                "missing required tool argument '{req}'"
+            )));
+        }
+    }
+    Ok((rpc, Value::Object(obj.clone())))
+}
+
+fn deliverable_submit_params(args: &Value) -> Result<(&'static str, Value)> {
+    pass_allowed(
+        "issue_deliverable_submit",
+        args,
+        &["id", "summary", "artifact"],
+        &["id", "summary"],
+    )
+}
+
+fn project_schema_params(args: &Value) -> Result<(&'static str, Value)> {
+    pass_allowed("project_schema", args, &["project"], &["project"])
+}
+
+fn project_financials_summary_params(args: &Value) -> Result<(&'static str, Value)> {
+    pass_allowed(
+        "project_financials_summary",
+        args,
+        &["project"],
+        &["project"],
+    )
+}
+
+fn project_variation_propose_params(args: &Value) -> Result<(&'static str, Value)> {
+    pass_allowed(
+        "project_variation_propose",
+        args,
+        &[
+            "project",
+            "title",
+            "cost_code",
+            "revenue_delta_minor",
+            "cost_delta_minor",
+            "task_id",
+        ],
+        &["project", "title", "cost_code"],
+    )
+}
+
+fn project_quotation_draft_params(args: &Value) -> Result<(&'static str, Value)> {
+    pass_allowed(
+        "project_quotation_draft",
+        args,
+        &[
+            "project",
+            "direction",
+            "title",
+            "amount_minor",
+            "vendor_name",
+            "trade",
+            "cost_code",
+            "template_name",
+            "note",
+            "task_id",
+        ],
+        &["project", "direction", "title", "amount_minor"],
+    )
+}
+
+fn project_bill_submit_params(args: &Value) -> Result<(&'static str, Value)> {
+    pass_allowed(
+        "project_bill_submit",
+        args,
+        &[
+            "project",
+            "title",
+            "amount_minor",
+            "direction",
+            "vendor_name",
+            "cost_code",
+            "milestone_id",
+            "due_date",
+            "po_match",
+            "verified_match",
+            "flag_note",
+            "task_id",
+        ],
+        &["project", "title", "amount_minor"],
+    )
 }
 
 /// `thread_search`: the query or hit handle and its bounds, plus an

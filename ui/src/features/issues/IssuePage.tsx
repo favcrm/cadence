@@ -30,6 +30,7 @@ import { Evidence } from "./Evidence";
 import { Fields } from "./Fields";
 import { PRIORITY_CHIP, STATUS_CHIP } from "./chips";
 import { WorkResult } from "./WorkResult";
+import DeliverableCard from "./DeliverableCard";
 import { Links } from "./Links";
 import { type IssuePageProps as Props } from "./issuePageProps";
 import { useLocale } from "../../lib/locale";
@@ -467,7 +468,13 @@ function PageBody({
             </section>
           )}
           {activeTab === "overview" && (
-            <WorkResult
+            <>
+              <DeliverableCard
+                issue={detail}
+                readOnly={readOnly}
+                onUpdated={(resp) => onWrite(resp, `${detail.id} deliverable`)}
+              />
+              <WorkResult
               detail={detail}
               lane={lane}
               laneLoading={laneLoading}
@@ -530,6 +537,7 @@ function PageBody({
                 </>
               )}
             </WorkResult>
+            </>
           )}
           {activeTab === "activity" && (
             <Activity

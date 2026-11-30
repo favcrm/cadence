@@ -140,7 +140,7 @@ async function main() {
   eq(deriveProjectPrefix(""), "", "derive empty");
   eq(
     PROJECT_PRESETS.map((p) => p.value),
-    ["general", "client_delivery", "marketing", "software", "operations"],
+    ["general", "client_delivery", "marketing", "design", "construction", "software", "operations"],
     "preset allowlist",
   );
   eq(projectDisplayName({ key: "acme", name: "Acme Corp" }), "Acme Corp", "display name prefers name");

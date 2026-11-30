@@ -1,0 +1,61 @@
+import { presetPresentation, formatPriorityLabel } from "../src/features/projects/presetModel";
+import { formatTicketOwner } from "../src/features/issues/ownerFormat";
+import { parseLegacyAgentResult } from "../src/features/issues/DeliverableCard";
+import { matchRoute } from "../src/lib/router";
+
+function assertEq(actual: unknown, expected: unknown, label: string): void {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+// 1. Legacy labels preserved for software/unset; adapted for business presets.
+{
+  const sw = presetPresentation("software");
+  assertEq(sw.isBusiness, false, "software isBusiness");
+  assertEq(sw.newButtonLabel, "New issue", "software newButtonLabel");
+  assertEq(sw.activityTabLabel, "Timeline", "software activityTabLabel");
+  assertEq(formatPriorityLabel("P0", "software"), "P0", "software P0");
+
+  const unset = presetPresentation(null);
+  assertEq(unset.newButtonLabel, "New issue", "unset newButtonLabel");
+
+  const mkt = presetPresentation("marketing");
+  assertEq(mkt.isBusiness, true, "marketing isBusiness");
+  assertEq(mkt.activityTabLabel, "Activity", "marketing activityTabLabel");
+  assertEq(mkt.columns.review, "Needs Approval", "marketing review column");
+  assertEq(formatPriorityLabel("P0", "marketing"), "Urgent", "marketing P0");
+
+  const con = presetPresentation("construction");
+  assertEq(con.defaultFinancialsEnabled, true, "construction financials default");
+  assertEq(con.columns.review, "Inspection", "construction review column");
+}
+
+// 2. Owner formatting resolves known agents/<id> and formats usr_<id>.
+{
+  assertEq(formatTicketOwner("agents/ap_1", [{ id: "ap_1", alias: "copywriter" } as any]), "@copywriter", "known agent");
+  assertEq(formatTicketOwner("usr_9988776655"), "Member (998877)", "user fallback");
+  assertEq(formatTicketOwner("@sarah"), "@sarah", "human handle");
+}
+
+// 3. Legacy Agent result JSON comment parsing.
+{
+  const parsed = parseLegacyAgentResult(
+    'Agent result (not approval or delivery): {"summary":"Uploaded 3 hero banners","artifact":"banners.zip","verdict":"ready"}',
+  );
+  if (!parsed) throw new Error("expected legacy agent result to parse");
+  assertEq(parsed.summary, "Uploaded 3 hero banners", "legacy summary");
+  assertEq(parsed.artifact, "banners.zip", "legacy artifact");
+  assertEq(parsed.verdict, "ready", "legacy verdict");
+  assertEq(parseLegacyAgentResult("Ordinary comment text"), null, "plain comment returns null");
+}
+
+// 4. Financials route matches cleanly.
+{
+  const route = matchRoute("/projects/site-fitout/financials");
+  assertEq(
+    route,
+    { screen: "projects", slug: "site-fitout", section: "financials" },
+    "/projects/site-fitout/financials route",
+  );
+}

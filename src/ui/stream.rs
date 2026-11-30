@@ -73,7 +73,10 @@ pub(crate) fn projects_payload(pm: &Pm, counts: &HashMap<String, usize>) -> Valu
         .iter()
         .filter(|p| !p.archived)
         .map(|p| json!({
-            "key": p.key, "prefix": p.prefix, "components": p.components,
+            "key": p.key, "name": p.name, "prefix": p.prefix, "goal": p.goal,
+            "preset": p.preset, "client": p.client, "target_date": p.target_date,
+            "financials_enabled": p.financials_enabled,
+            "components": p.components,
             "tags": p.tags, "default_owner": p.default_owner,
             "repos": p.repos.iter().map(|r| json!({"path": r.path, "remote": r.remote})).collect::<Vec<_>>(),
             "issues": counts.get(&p.key).copied().unwrap_or(0),
@@ -90,7 +93,13 @@ pub(crate) fn archived_projects_payload(pm: &Pm, counts: &HashMap<String, usize>
         .filter(|p| p.archived)
         .map(|p| json!({
             "key": p.key,
+            "name": p.name,
             "prefix": p.prefix,
+            "goal": p.goal,
+            "preset": p.preset,
+            "client": p.client,
+            "target_date": p.target_date,
+            "financials_enabled": p.financials_enabled,
             "components": p.components,
             "tags": p.tags,
             "default_owner": p.default_owner,

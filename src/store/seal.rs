@@ -104,11 +104,14 @@ fn raw_lease_refusal(reason: String) -> rusqlite::Error {
 /// `business_documents.has_unresolved_pricing`, likewise (bound extends to 70).
 /// v71 (CAD-2711) adds only `human_room_state`, `human_room_post_requests`,
 /// `human_room_post_meta`, and `human_room_events`, likewise (bound extends to 71).
+/// v72 (CAD-2944) adds only `project_budget_lines`, `project_variations`,
+/// `project_quotations`, `project_invoices_bills`, `project_vendors`, and
+/// `project_share_links` (no latch/witness tables or triggers; bound extends to 72).
 ///
 /// It stays a reviewed literal rather than `rollout::SCHEMA_VERSION`, so a
 /// migration that does touch a latch or witness table is never accepted
 /// unread; the assertion below fails the build when the two part.
-pub(crate) const PROTECTED_SCHEMA_MAX: i64 = 71;
+pub(crate) const PROTECTED_SCHEMA_MAX: i64 = 72;
 const _: () = assert!(
     PROTECTED_SCHEMA_MAX == crate::rollout::SCHEMA_VERSION,
     "review the new migrations for latch/witness tables, then raise PROTECTED_SCHEMA_MAX"

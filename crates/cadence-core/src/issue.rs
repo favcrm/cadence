@@ -3,12 +3,25 @@
 use crate::error::{Error, Result};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Every issue status; `dropped` issues leave the board.
 pub const STATUSES: &[&str] = &["backlog", "ready", "doing", "review", "done", "dropped"];
 pub const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
+/// Supported project domain presets (CAD-2940).
+pub const PRESETS: &[&str] = &[
+    "general",
+    "client_delivery",
+    "marketing",
+    "design",
+    "construction",
+    "operations",
+    "software",
+];
 /// Most tags one issue may carry.
 pub const TAG_MAX: usize = 12;
+/// Most custom fields one issue may carry.
+pub const CUSTOM_FIELDS_MAX: usize = 24;
 /// Statuses a blocker must reach to count as closed.
 const CLOSED: &[&str] = &["done", "dropped"];
 
@@ -131,6 +144,96 @@ pub fn check_priority(priority: &str) -> Result<()> {
             PRIORITIES.join(" ")
         )))
     }
+}
+
+/// Validate a calendar date in `YYYY-MM-DD` form.
+pub fn check_iso_date(date: &str) -> Result<()> {
+    let bytes = date.as_bytes();
+    let ok = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+    if !ok {
+        return Err(Error::rejected(format!(
+            "Invalid date '{date}' — expected YYYY-MM-DD"
+        )));
+    }
+    let year: u32 = date[0..4].parse().unwrap_or(0);
+    let month: u32 = date[5..7].parse().unwrap_or(0);
+    let day: u32 = date[8..10].parse().unwrap_or(0);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    };
+    if year < 1970 || month == 0 || day == 0 || day > max_day {
+        return Err(Error::rejected(format!(
+            "Invalid calendar date '{date}' — expected YYYY-MM-DD"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate a project domain preset key.
+pub fn check_preset(preset: &str) -> Result<()> {
+    if PRESETS.contains(&preset) {
+        Ok(())
+    } else {
+        Err(Error::rejected(format!(
+            "Unknown preset '{preset}' — one of {}",
+            PRESETS.join(", ")
+        )))
+    }
+}
+
+/// Validate a custom field key: `[a-z][a-z0-9_]{0,31}`.
+pub fn valid_custom_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 32
+        && key.starts_with(|c: char| c.is_ascii_lowercase())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Validate a custom field map (`<= CUSTOM_FIELDS_MAX` keys, values `<= 512` bytes).
+pub fn normalize_custom_fields(
+    fields: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>> {
+    if fields.len() > CUSTOM_FIELDS_MAX {
+        return Err(Error::rejected(format!(
+            "{} custom fields — an issue carries at most {CUSTOM_FIELDS_MAX}",
+            fields.len()
+        )));
+    }
+    let mut out = BTreeMap::new();
+    for (k, v) in fields {
+        if !valid_custom_key(k) {
+            return Err(Error::rejected(format!(
+                "Invalid custom field key '{k}' — 1-32 lowercase letters, digits or underscores starting with a letter"
+            )));
+        }
+        let trimmed = v.trim();
+        if trimmed.len() > 512 {
+            return Err(Error::rejected(format!(
+                "Custom field '{k}' exceeds 512 bytes"
+            )));
+        }
+        if !trimmed.is_empty() {
+            out.insert(k.clone(), trimmed.to_string());
+        }
+    }
+    Ok(out)
 }
 
 /// Tag grammar: `[a-z0-9][a-z0-9-]{0,31}`.
@@ -365,6 +468,40 @@ pub struct CardChecks {
     pub total: u64,
 }
 
+/// Structured deliverable submission & owner sign-off record on a work item (CAD-2941).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct DeliverableRecord {
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<String>,
+    pub version: u32,
+    pub submitted_by: String,
+    pub submitted_at: String,
+    /// `submitted` | `approved` | `changes_requested`
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_source: Option<String>,
+}
+
+/// Optional commercial/financial link metadata on a task (CAD-2944).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct TaskCommercial {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vendor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_impact: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_ref: Option<String>,
+}
+
 /// The base issue card. `GET /api/issues` and `issue ls --json` return this
 /// plus keys added by `work::card_json` and the board read model, so the
 /// schema allows additional properties.
@@ -397,6 +534,18 @@ pub struct IssueCard {
     pub rev: String,
     pub counts: CardCounts,
     pub checks: CardChecks,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_type: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub custom_fields: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliverable: Option<DeliverableRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commercial: Option<TaskCommercial>,
 }
 
 #[cfg(test)]

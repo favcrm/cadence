@@ -13,6 +13,7 @@ import {
 import { openIssueView, openProjectView, useCanvas } from "../canvas/canvasStore";
 import { PRIORITY_CHIP, STATUS_CHIP } from "../issues/chips";
 import { prRef } from "../issues/model";
+import { formatTicketOwner } from "../issues/ownerFormat";
 import { parseIssueRef, plainText, type IssueCardModel } from "./chatCards";
 import type { ThreadEntry } from "./thread";
 
@@ -162,12 +163,20 @@ function IssueCardLoaded({
               ) : null}
               <span className="num text-micro text-ink-400">{resolvedProject}</span>
               {detail.owner ? (
-                <span className="text-micro text-ink-400">· {detail.owner}</span>
+                <span className="text-micro text-ink-400">· {formatTicketOwner(detail.owner) ?? detail.owner}</span>
+              ) : null}
+              {detail.due_date ? (
+                <span className="num text-micro text-ink-300">· {t("Due")} {detail.due_date}</span>
+              ) : null}
+              {detail.deliverable ? (
+                <span className="text-micro text-accent font-medium">
+                  · {detail.deliverable.status === "approved" ? `${t("Approved")} v${detail.deliverable.version}` : `${t("Deliverable")} v${detail.deliverable.version}`}
+                </span>
               ) : null}
               {pr ? <span className="num text-micro text-ink-300">· {pr.label}</span> : null}
               {ci ? (
                 <span className="num text-micro text-ink-300">
-                  · CI {ci.done}/{ci.total}
+                  · {pr ? "CI" : t("Checks")} {ci.done}/{ci.total}
                 </span>
               ) : null}
             </div>

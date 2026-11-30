@@ -80,6 +80,23 @@ pub(super) enum RouteId {
     ProjectLifecycle,
     ProjectArchive,
     ProjectRestore,
+    ProjectPatch,
+    MilestoneCreate,
+    IssueDeliverableSubmit,
+    IssueDeliverableDecide,
+    ProjectFinancialsGet,
+    ProjectBudgetUpsert,
+    ProjectVariationPropose,
+    ProjectVariationApprove,
+    ProjectQuotationDraft,
+    ProjectVendorQuoteAward,
+    ProjectClientQuoteAdvance,
+    ProjectBillSubmit,
+    ProjectClientInvoiceDraft,
+    ProjectVendorBillApprove,
+    ProjectVendorAssign,
+    ProjectShareLinkCreate,
+    ProjectShareLinkRevoke,
 }
 
 /// How one bound parameter is validated, and what a failure answers.
@@ -175,6 +192,28 @@ const PROJECT_KEY: &[Binding] = &[Binding {
     invalid: (400, "bad project key"),
 }];
 
+const ISSUE_ID: &[Binding] = &[Binding {
+    name: "issue",
+    allow_empty: false,
+    validate: crate::issue::model::valid_id,
+    invalid: (400, "bad issue id"),
+}];
+
+const PROJECT_KEY_ITEM: &[Binding] = &[
+    Binding {
+        name: "key",
+        allow_empty: false,
+        validate: crate::issue::model::valid_key,
+        invalid: (400, "bad project key"),
+    },
+    Binding {
+        name: "item",
+        allow_empty: false,
+        validate: valid_alias,
+        invalid: (400, "bad item id"),
+    },
+];
+
 const MOUNT_BINDINGS: &[Binding] = &[
     Binding {
         name: "id",
@@ -227,6 +266,18 @@ macro_rules! row {
         Endpoint {
             id: RouteId::$id,
             method: "POST",
+            pattern: $pattern,
+            class: RouteClass::$class,
+            bindings: $bindings,
+        }
+    };
+}
+
+macro_rules! patch {
+    ($id:ident, $pattern:literal, $class:ident, $bindings:expr) => {
+        Endpoint {
+            id: RouteId::$id,
+            method: "PATCH",
             pattern: $pattern,
             class: RouteClass::$class,
             bindings: $bindings,
@@ -473,6 +524,108 @@ pub(super) const ENDPOINTS: &[Endpoint] = &[
         OperatorOnly,
         PROJECT_KEY
     ),
+    patch!(
+        ProjectPatch,
+        "/api/projects/{key}",
+        OperatorOnly,
+        PROJECT_KEY
+    ),
+    row!(
+        MilestoneCreate,
+        "/api/projects/{key}/milestones",
+        OperatorOnly,
+        PROJECT_KEY
+    ),
+    row!(
+        IssueDeliverableSubmit,
+        "/api/issues/{issue}/deliverable/submit",
+        AgentAllowed,
+        ISSUE_ID
+    ),
+    row!(
+        IssueDeliverableDecide,
+        "/api/issues/{issue}/deliverable/decide",
+        OperatorOnly,
+        ISSUE_ID
+    ),
+    get!(
+        ProjectFinancialsGet,
+        "/api/projects/{key}/financials",
+        CallerScoped,
+        PROJECT_KEY
+    ),
+    row!(
+        ProjectBudgetUpsert,
+        "/api/projects/{key}/financials/budget",
+        OperatorOnly,
+        PROJECT_KEY
+    ),
+    row!(
+        ProjectVariationPropose,
+        "/api/projects/{key}/financials/variations",
+        AgentAllowed,
+        PROJECT_KEY
+    ),
+    row!(
+        ProjectVariationApprove,
+        "/api/projects/{key}/financials/variations/{item}/approve",
+        OperatorOnly,
+        PROJECT_KEY_ITEM
+    ),
+    row!(
+        ProjectQuotationDraft,
+        "/api/projects/{key}/financials/quotations",
+        AgentAllowed,
+        PROJECT_KEY
+    ),
+    row!(
+        ProjectVendorQuoteAward,
+        "/api/projects/{key}/financials/quotations/{item}/award",
+        OperatorOnly,
+        PROJECT_KEY_ITEM
+    ),
+    row!(
+        ProjectClientQuoteAdvance,
+        "/api/projects/{key}/financials/quotations/{item}/advance",
+        OperatorOnly,
+        PROJECT_KEY_ITEM
+    ),
+    row!(
+        ProjectBillSubmit,
+        "/api/projects/{key}/financials/invoices",
+        AgentAllowed,
+        PROJECT_KEY
+    ),
+    row!(
+        ProjectClientInvoiceDraft,
+        "/api/projects/{key}/financials/invoices/{item}/draft",
+        OperatorOnly,
+        PROJECT_KEY_ITEM
+    ),
+    row!(
+        ProjectVendorBillApprove,
+        "/api/projects/{key}/financials/bills/{item}/approve",
+        OperatorOnly,
+        PROJECT_KEY_ITEM
+    ),
+    row!(
+        ProjectVendorAssign,
+        "/api/projects/{key}/financials/vendors",
+        OperatorOnly,
+        PROJECT_KEY
+    ),
+    row!(
+        ProjectShareLinkCreate,
+        "/api/projects/{key}/share-links",
+        OperatorOnly,
+        PROJECT_KEY
+    ),
+    row!(
+        ProjectShareLinkRevoke,
+        "/api/projects/{key}/share-links/{item}/revoke",
+        OperatorOnly,
+        PROJECT_KEY_ITEM
+    ),
     row!(Reports, "/api/reports", AgentAllowed, &[]),
     row!(AgentRegister, "/api/agents", OperatorOnly, &[]),
     row!(AgentProfileCreate, "/api/agent-profiles", OperatorOnly, &[]),
@@ -648,7 +801,9 @@ mod tests {
                 .replace("{alias}", "swe-1")
                 .replace("{artifact}", "art-1")
                 .replace("{version}", "1")
-                .replace("{key}", "cadence");
+                .replace("{key}", "cadence")
+                .replace("{issue}", "CAD-1")
+                .replace("{item}", "item-1");
             let bound = resolve(row.method, &probe).expect("a declared pattern resolves");
             if bound.endpoint.id != row.id {
                 // `GET /api/app-installations/{id}` and the POST rows share a
@@ -826,7 +981,56 @@ mod tests {
             .filter(|row| row.method == "GET" && row.class == RouteClass::CallerScoped)
             .map(|row| row.id)
             .collect();
-        assert_eq!(gate_only, vec![RouteId::AgentDetail]);
+        assert_eq!(
+            gate_only,
+            vec![RouteId::AgentDetail, RouteId::ProjectFinancialsGet]
+        );
+    }
+
+    #[test]
+    fn business_and_financial_routes_pin_operator_only_approvals() {
+        for (method, path) in [
+            ("PATCH", "/api/projects/brand"),
+            ("POST", "/api/projects/brand/milestones"),
+            ("POST", "/api/issues/MKT-1/deliverable/decide"),
+            ("POST", "/api/projects/brand/financials/budget"),
+            (
+                "POST",
+                "/api/projects/brand/financials/variations/v1/approve",
+            ),
+            ("POST", "/api/projects/brand/financials/quotations/q1/award"),
+            (
+                "POST",
+                "/api/projects/brand/financials/quotations/q1/advance",
+            ),
+            ("POST", "/api/projects/brand/financials/invoices/i1/draft"),
+            ("POST", "/api/projects/brand/financials/bills/b1/approve"),
+            ("POST", "/api/projects/brand/financials/vendors"),
+            ("POST", "/api/projects/brand/share-links"),
+            ("POST", "/api/projects/brand/share-links/s1/revoke"),
+        ] {
+            assert_eq!(
+                class_of(method, path),
+                Some(RouteClass::OperatorOnly),
+                "{method} {path} must be OperatorOnly"
+            );
+        }
+        for (method, path) in [
+            ("POST", "/api/issues/MKT-1/deliverable/submit"),
+            ("POST", "/api/projects/brand/financials/variations"),
+            ("POST", "/api/projects/brand/financials/quotations"),
+            ("POST", "/api/projects/brand/financials/invoices"),
+        ] {
+            assert_eq!(
+                class_of(method, path),
+                Some(RouteClass::AgentAllowed),
+                "{method} {path} must be AgentAllowed"
+            );
+        }
+        assert_eq!(
+            class_of("GET", "/api/projects/brand/financials"),
+            Some(RouteClass::CallerScoped)
+        );
     }
 
     #[test]

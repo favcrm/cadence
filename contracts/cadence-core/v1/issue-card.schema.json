@@ -32,6 +32,16 @@
         }
       ]
     },
+    "commercial": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TaskCommercial"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "component": {
       "type": [
         "string",
@@ -46,6 +56,28 @@
     },
     "created": {
       "type": "string"
+    },
+    "custom_fields": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "deliverable": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DeliverableRecord"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "due_date": {
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "duplicate_of": {
       "type": [
@@ -99,6 +131,12 @@
       "description": "Content hash of `issue.md`: the `if_rev` token for writes.",
       "type": "string"
     },
+    "start_date": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "status": {
       "type": "string"
     },
@@ -114,6 +152,12 @@
     },
     "title": {
       "type": "string"
+    },
+    "work_type": {
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "additionalProperties": true,
@@ -229,6 +273,67 @@
         "at"
       ]
     },
+    "DeliverableRecord": {
+      "description": "Structured deliverable submission & owner sign-off record on a work item (CAD-2941).",
+      "type": "object",
+      "properties": {
+        "artifact": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decided_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decided_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decision_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decision_source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "`submitted` | `approved` | `changes_requested`",
+          "type": "string"
+        },
+        "submitted_at": {
+          "type": "string"
+        },
+        "submitted_by": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "summary",
+        "version",
+        "submitted_by",
+        "submitted_at",
+        "status"
+      ]
+    },
     "Ref": {
       "description": "A typed link kept on an issue: PR, commit, note, preview, message, ...\n`note` refs use `path` (the notes directory), preview refs store the\npublish path — never a signed URL.",
       "type": "object",
@@ -286,6 +391,36 @@
       "required": [
         "kind"
       ]
+    },
+    "TaskCommercial": {
+      "description": "Optional commercial/financial link metadata on a task (CAD-2944).",
+      "type": "object",
+      "properties": {
+        "budget_impact": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cost_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "linked_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vendor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     }
   }
 }

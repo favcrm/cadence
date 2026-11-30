@@ -1322,9 +1322,15 @@ export default function ProjectSettings({
                     <p className="mt-3 text-label text-ink-400">{lifecycleReadOnlyReason}</p>
                   )}
                   {lifecycleError && (
-                    <p className="mt-3 text-secondary text-fail" role="alert">
-                      {lifecycleError}
-                    </p>
+                    <div className="mt-3 rounded border border-fail/30 bg-fail/5 p-3 text-secondary text-fail" role="alert">
+                      <div>
+                        {t("This project could not be archived right now. Finish any active work or check your permissions, then try again.")}
+                      </div>
+                      <details className="mt-1.5 text-micro text-ink-400">
+                        <summary className="cursor-pointer select-none">{t("Technical details")}</summary>
+                        <pre className="mt-1 whitespace-pre-wrap break-all font-mono">{lifecycleError}</pre>
+                      </details>
+                    </div>
                   )}
                   {!lifecycleLocked && (
                     <div className="mt-4">
@@ -1384,9 +1390,15 @@ export default function ProjectSettings({
                     <p className="mt-3 text-label text-ink-400">{lifecycleReadOnlyReason}</p>
                   )}
                   {lifecycleError && (
-                    <p className="mt-3 text-secondary text-fail" role="alert">
-                      {lifecycleError}
-                    </p>
+                    <div className="mt-3 rounded border border-fail/30 bg-fail/5 p-3 text-secondary text-fail" role="alert">
+                      <div>
+                        {t("This project could not be archived right now. Finish any active work or check your permissions, then try again.")}
+                      </div>
+                      <details className="mt-1.5 text-micro text-ink-400">
+                        <summary className="cursor-pointer select-none">{t("Technical details")}</summary>
+                        <pre className="mt-1 whitespace-pre-wrap break-all font-mono">{lifecycleError}</pre>
+                      </details>
+                    </div>
                   )}
                   {!lifecycleLocked && !confirmOpen && (
                     <div className="mt-4">

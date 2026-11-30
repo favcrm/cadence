@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::issue::model::{self, Front, Ref};
 use crate::issue::{board, parse, project, time, Pm, PmLock};
 
+mod deliverable;
 mod done;
 mod edit;
 mod new;
@@ -22,6 +23,8 @@ mod projects;
 mod rev;
 mod stage;
 mod ticket;
+
+pub use deliverable::{decide_deliverable, submit_deliverable};
 
 use done::check_done_evidence;
 #[cfg(test)]
@@ -63,9 +66,9 @@ pub use projects::save_front;
 #[cfg(not(all(debug_assertions, feature = "test-seam")))]
 pub(crate) use projects::save_front;
 pub use projects::{
-    archive_project, private_available, project_add, project_blockers, project_lifecycle_checked,
-    read_project_policy, require_project_active, restore_project, set_acceptance,
-    set_project_policy, set_project_remote, PRIVATE_UNAVAILABLE,
+    archive_project, patch_project, private_available, project_add, project_blockers,
+    project_lifecycle_checked, read_project_policy, require_project_active, restore_project,
+    set_acceptance, set_project_policy, set_project_remote, ProjectPatch, PRIVATE_UNAVAILABLE,
 };
 pub(crate) use projects::{check_tags, split_tags};
 #[doc(hidden)]
@@ -1081,6 +1084,7 @@ mod tests {
                 title: None,
                 body: None,
                 tags: None,
+                ..Default::default()
             },
             None,
             "t",
@@ -1132,6 +1136,7 @@ mod tests {
                 title: None,
                 body: None,
                 tags: None,
+                ..Default::default()
             },
             None,
             "t",
