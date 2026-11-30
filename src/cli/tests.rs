@@ -50,6 +50,31 @@ fn support_commands_parse_hosted_inputs() {
 }
 
 #[test]
+fn repo_free_result_is_a_public_cli_command_without_a_git_head() {
+    let report = [
+        "cadence",
+        "--org",
+        "acme",
+        "agent",
+        "report",
+        "hla_00000000-0000-4000-8000-000000000001",
+        "--state",
+        "result",
+        "--artifact",
+        "hosted:report--art-123-v1.md",
+    ];
+    assert!(Cli::try_parse_from(report).is_ok());
+    let error = Cli::try_parse_from(
+        report
+            .into_iter()
+            .chain(["--head", "0000000000000000000000000000000000000001"]),
+    )
+    .err()
+    .expect("a repo-free result must not accept a Git head");
+    assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+}
+
+#[test]
 fn scoped_live_count_uses_only_visible_rows() {
     let rows = json!({"agents": [
         {"alias": "group-a", "state": "busy", "dead": false},
