@@ -69,6 +69,7 @@ fn status_post_requires_a_supported_github_origin() {
         "https://github.com:443/fixture-owner/.",
         "https://fixture-user?fixture-secret@github.com/fixture-owner/fixture-repo",
         "https://fixture-user@fixture.invalid@github.com/fixture-owner/fixture-repo",
+        "ssh://user%2f@github.com/example/widgets",
     ];
     for origin in origins {
         git(&["remote", "set-url", "origin", origin]);

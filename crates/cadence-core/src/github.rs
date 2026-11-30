@@ -16,10 +16,12 @@ pub fn origin_slug(url: &str) -> Option<&str> {
         let (scheme, rest) = url.split_once("://")?;
         let (authority, path) = rest.split_once('/')?;
         let hostport = if let Some((userinfo, hostport)) = authority.split_once('@') {
-            // Raw delimiters can end an authority; only encoded ones belong in userinfo.
+            // Raw delimiters can end an authority; Git decodes SSH userinfo
+            // before locating the path, so encoded bytes there are ambiguous too.
             if userinfo
                 .bytes()
                 .any(|b| b.is_ascii_control() || b" ?#\\".contains(&b))
+                || (scheme == "ssh" && userinfo.contains('%'))
             {
                 return None;
             }
