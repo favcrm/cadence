@@ -232,7 +232,7 @@ pub fn run(pm: &Pm, push: bool, dry_run: bool, resolve: Option<Resolve>) -> Resu
             dir.display()
         ))
     })?;
-    git(dir, &["remote", "get-url", "origin"]).map_err(|_| {
+    crate::origin::url(dir).ok_or_else(|| {
         Error::rejected(format!(
             "{} has no `origin` remote — nothing to sync against",
             dir.display()

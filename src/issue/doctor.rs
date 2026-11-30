@@ -46,7 +46,7 @@ fn push_failures(git_dir: &Path) -> Value {
 /// whether the last push left nothing outstanding. `None` without a
 /// remote; `upstream: false` when the branch was never pushed.
 fn push_state(pm_dir: &Path) -> Option<Value> {
-    let url = probe(pm_dir, &["remote", "get-url", "origin"])?;
+    let url = crate::origin::url(pm_dir)?;
     let branch = probe(pm_dir, &["rev-parse", "--abbrev-ref", "HEAD"]);
     let upstream = branch.as_deref().map(|b| format!("origin/{b}"));
     let has_upstream = upstream
@@ -240,7 +240,7 @@ pub fn run(pm: &Pm) -> Result<Value> {
         "ok": ok,
         "pm_dir": pm.dir,
         "git": git_dir.is_some(),
-        "remote": probe(&pm.dir, &["remote", "get-url", "origin"]),
+        "remote": crate::origin::url(&pm.dir),
         "hooks": hooks_report,
         "lint": {
             "ok": lint_ok,

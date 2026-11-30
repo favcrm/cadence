@@ -691,20 +691,9 @@ fn result_json(result: &SandboxResult) -> Value {
 /// host repo root; the remote is normalised to `https://github.com/owner/repo`
 /// before anything is sent.
 fn repo_remote(root: &str) -> Result<String> {
-    let out = crate::reaper::output(
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["remote", "get-url", "origin"]),
-    )
-    .map_err(|e| Error::rejected(format!("cloud sandbox repo remote is unreadable: {e}")))?;
-    if !out.status.success() {
-        return Err(Error::rejected(
-            "cloud sandbox repo has no readable origin remote",
-        ));
-    }
-    let raw = String::from_utf8_lossy(&out.stdout);
-    normalize_github_repo(raw.trim())
+    let raw = crate::origin::url(std::path::Path::new(root))
+        .ok_or_else(|| Error::rejected("cloud sandbox repo has no readable origin remote"))?;
+    normalize_github_repo(&raw)
 }
 
 /// A short, fence-free summary of a unified diff. Raw diff text is never

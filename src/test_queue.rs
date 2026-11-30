@@ -278,8 +278,8 @@ pub fn submit_with(
     }
     let tree = git(&worktree, &["rev-parse", "HEAD^{tree}"])?;
     let commit = git(&worktree, &["rev-parse", "HEAD"])?;
-    let repo = git(&worktree, &["remote", "get-url", "origin"])
-        .unwrap_or_else(|_| format!("path:{}", worktree.display()));
+    let repo =
+        crate::origin::url(&worktree).unwrap_or_else(|| format!("path:{}", worktree.display()));
     if !valid_features(&req.features) {
         return Err(Error::rejected(
             "features must be a comma-separated cargo feature list",

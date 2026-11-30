@@ -19,8 +19,14 @@ pub(super) struct Gh {
 /// `owner/name` of the checkout's github.com `origin` — the scope an
 /// approval record binds to (also used by `cadence audit approve`).
 pub fn origin_slug(repo: &Path) -> Option<String> {
-    let url = git(repo, &["remote".into(), "get-url".into(), "origin".into()]).ok()?;
-    cadence_core::github::origin_slug(&url).map(str::to_owned)
+    crate::origin::slug(repo)
+}
+
+/// The checkout's trimmed `origin` URL. Hidden plumbing for the CLI's
+/// verdict bridge; not part of the supported surface.
+#[doc(hidden)]
+pub fn origin_url(repo: &Path) -> Option<String> {
+    crate::origin::url(repo)
 }
 
 pub(super) fn github(repo: &Path) -> Result<Gh> {

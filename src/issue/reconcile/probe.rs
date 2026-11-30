@@ -380,7 +380,7 @@ fn declared_checkout_repos<'a>(
 }
 
 fn checkout_origin(root: &Path) -> Option<String> {
-    finish::git(root, &["remote", "get-url", "origin"]).ok()
+    crate::origin::url(root)
 }
 
 /// Git treats a colon before the first slash as transport, not a local path.

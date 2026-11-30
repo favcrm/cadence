@@ -193,8 +193,8 @@ pub(crate) fn hosted_evidence(
     if ancestor(root, tip, into) {
         return Ok("ancestry");
     }
-    let url = git(root, &["remote", "get-url", "origin"])
-        .map_err(|_| "the repository has no origin remote".to_string())?;
+    let url = crate::origin::url(root)
+        .ok_or_else(|| "the repository has no origin remote".to_string())?;
     let slug = cadence_core::github::origin_slug(&url).ok_or_else(|| {
         "origin is not a github.com repository, so no merged PR can be checked".to_string()
     })?;
