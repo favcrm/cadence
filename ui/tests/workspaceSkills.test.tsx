@@ -10,9 +10,11 @@ import type * as HappyDom from "happy-dom";
 import type * as ReactNs from "react";
 import type * as ReactDomClient from "react-dom/client";
 import type { ApiError as ApiErrorType } from "../src/lib/apiError";
+import type { WorkspaceAgentProfile } from "../src/lib/teamRoster";
 import type { StoredAgentProfile, WorkspaceSkillRead, WorkspaceSkillSummary } from "../src/lib/types";
 import type { DocDeps } from "../src/features/agents/instructionsDoc";
 import type * as NavModule from "../screen-ui/src/navigation";
+import type * as DrawerModule from "../src/features/agents/SkillDrawer";
 import type * as SkillsModule from "../src/features/agents/workspaceSkills";
 import type { SkillDeps } from "../src/features/agents/workspaceSkills";
 import type * as TabsModule from "../src/features/agents/AgentTabs";
@@ -51,7 +53,9 @@ async function main() {
   const { createRoot } = require("react-dom/client") as typeof ReactDomClient;
   const { ApiError } = require("../src/lib/apiError") as { ApiError: typeof ApiErrorType };
   const { WorkspaceSkills, default: AgentTabBody } = require("../src/features/agents/AgentTabs") as typeof TabsModule;
+  const { SkillDrawer } = require("../src/features/agents/SkillDrawer") as typeof DrawerModule;
   const { WorkspaceSkillsDrawer } = require("../src/features/agents/WorkspaceSkillsDrawer") as typeof LibraryDrawerModule;
+  const { parseSkillTargetProfiles, setProfileSkill } = require("../src/features/agents/workspaceSkills") as typeof SkillsModule;
   const WorkspaceSkillPicker = (require("../src/features/home/WorkspaceSkillPicker") as { default: typeof PickerModule.default }).default;
   const { SkillDraftReviewContext } = require("../src/features/home/TurnRichCards") as typeof RichCardsModule;
   const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof NavModule;
@@ -191,6 +195,7 @@ async function main() {
   const toast = (kind: string, text: string) => toasts.push([kind, text]);
   const lastToast = () => toasts[toasts.length - 1]?.[1] ?? "";
 
+  const emptyProfiles = async (): Promise<WorkspaceAgentProfile[]> => [];
   function Harness({ writable, scopedRoster }: { writable: boolean; scopedRoster: boolean }) {
     const doc = useInstructionsDoc({
       alias: "ads-agent", kind: "hosted", profileId: "ap_1", nativeServed: null, writable, onSaved: () => {}, toast: toast as never, deps: docDeps,
@@ -199,7 +204,7 @@ async function main() {
       NavigationProvider,
       {
         adapter: { navigate: () => {}, href: (h: string) => h, modifiedClicks: "browser" },
-        children: React.createElement(WorkspaceSkills, { doc, writable, toast: toast as never, deps: skillDeps, profiles: docDeps, scopedRoster }),
+        children: React.createElement(WorkspaceSkills, { doc, writable, toast: toast as never, deps: skillDeps, profiles: docDeps, listProfiles: emptyProfiles, scopedRoster }),
       },
     );
   }
@@ -751,6 +756,7 @@ async function main() {
             children: React.createElement(WorkspaceSkillsDrawer, {
               writable,
               deps: skillDeps,
+              listProfiles: emptyProfiles,
               toast: toast as never,
               onSkillChanged: (s) => libChanges.push(s),
               onClose: () => {},
@@ -841,6 +847,173 @@ async function main() {
   );
   await click(host.querySelector("[data-manage-skills]"), "clicking Manage skills triggers openLibrary");
   assert(pickerClosed && libraryOpened === 1, "Manage skills closes picker and opens library drawer");
+
+  // ---- CAD-2928: Owner 1-click Approve & assign, partial failure honesty, fail-closed refusal, non-owner isolation, and Used by Assign ----
+  reset();
+  draftedRevs = {};
+  const rosterProfiles: WorkspaceAgentProfile[] = [
+    { id: "ap_1", name: "ads-agent", role: "Ads" },
+    { id: "ap_2", name: "copy-agent", role: "Copywriting" },
+  ];
+  let rosterCalls = 0;
+  const getRosterCalls = () => rosterCalls;
+  const listProfiles = async () => {
+    rosterCalls += 1;
+    return rosterProfiles;
+  };
+  const mountSkillDrawer = async (opts: {
+    name: string;
+    writable: boolean;
+    initialTab?: "overview" | "instructions" | "used-by" | "files";
+    suggestedTargets?: readonly string[];
+  }) => {
+    await React.act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          NavigationProvider,
+          {
+            adapter: { navigate: () => {}, href: (h: string) => h, modifiedClicks: "browser" },
+            children: React.createElement(SkillDrawer, {
+              key: `${opts.name}:${opts.writable ? "w" : "ro"}`,
+              name: opts.name,
+              initialTab: opts.initialTab ?? "instructions",
+              writable: opts.writable,
+              deps: skillDeps,
+              assignProfiles: opts.writable
+                ? {
+                    list: listProfiles,
+                    setFor: (skill, user, on) => setProfileSkill(docDeps, user.profile_id, skill, on),
+                  }
+                : undefined,
+              suggestedTargets: opts.suggestedTargets,
+              toast: toast as never,
+              onClose: () => {},
+            }),
+          },
+        ),
+      );
+    });
+    await flush();
+  };
+
+  // Non-owner boundary: listProfiles never called and no assignment pickers/selects render.
+  const callsBeforeMember = getRosterCalls();
+  await mountSkillDrawer({ name: "pricing-check", writable: false, suggestedTargets: ["copy-agent"] });
+  assert(
+    getRosterCalls() === callsBeforeMember &&
+      !document.body.querySelector("[data-work-panel=approve-assign-picker]") &&
+      !document.body.querySelector("[data-work-panel=used-by-assign]"),
+    "non-owner never loads specialist roster or sees assignment controls",
+  );
+  await click(tabButton(/Overview/), "switch member to Overview");
+  assert(!document.body.querySelector("[data-work-panel=approve-assign-picker]"), "non-owner sees no picker on Overview either");
+
+  // Owner opens unapproved draft with suggestedTargets ["Copy-Agent", "nonexistent-agent"]:
+  // unknown targets ignored, copy-agent pre-checked, Approve runs BEFORE writeProfile.
+  const writesBeforeOwner = profileWrites.length;
+  const callsBeforeOwner = getRosterCalls();
+  await mountSkillDrawer({ name: "pricing-check", writable: true, suggestedTargets: ["Copy-Agent", "nonexistent-agent"] });
+  assert(getRosterCalls() === callsBeforeOwner + 1, "owner loads specialist roster");
+  const picker = document.body.querySelector("[data-work-panel=approve-assign-picker]");
+  assert(picker && button("Approve & assign to copy-agent"), "copy-agent is pre-selected and button reads Approve & assign to copy-agent");
+  const checkboxes = [...picker.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+  assert(checkboxes.length === 2 && !checkboxes[0]!.checked && checkboxes[1]!.checked, "only matching suggested target is pre-checked");
+
+  // Fail-closed: if approve rejects (digest_mismatch), ZERO profile writes occur.
+  decisionFails = () => new ApiError("Digest changed.", 409, { code: "digest_mismatch" });
+  await click(button("Approve & assign to copy-agent"), "attempt approve on failing board");
+  assert(profileWrites.length === writesBeforeOwner, "refused approval triggers zero profile writes");
+  decisionFails = null;
+
+  // Successful 1-click Approve & assign to copy-agent (expectedRevision 7):
+  // re-select copy-agent if cleared (it stays checked after approval failure so click succeeds directly).
+  const callsBeforeApprove = calls.length;
+  await click(button("Approve & assign to copy-agent"), "owner clicks Approve & assign to copy-agent");
+  const newApproveIdx = calls.findIndex((c, idx) => idx >= callsBeforeApprove && c[0] === "approve" && c[1] === "pricing-check");
+  const addedWrites = profileWrites.slice(writesBeforeOwner);
+  assert(newApproveIdx >= 0 && addedWrites.length === 1, "approve and single profile write both execute");
+  const assignedWrite = addedWrites[0] as { id: string; skills: string[]; expectedRevision: number };
+  assert(
+    assignedWrite.id === "ap_2" &&
+      assignedWrite.expectedRevision === 7 &&
+      assignedWrite.skills.includes("pricing-check"),
+    `profile write carries expectedRevision 7 and new skill: ${JSON.stringify(assignedWrite)}`,
+  );
+  assert(/Approved revision 1 of pricing-check and assigned to copy-agent\./.test(lastToast()), `approve+assign toast: ${lastToast()}`);
+
+  // Partial failure honesty: approve another draft with selected agent whose profile write hits 409 revision_conflict.
+  await skillDeps.draft!("partial-skill", { "SKILL.md": "---\ndescription: Partial test\n---\nBody" }, 0);
+  theirWriteFails = () => new ApiError("Reload the agent profile.", 409, { code: "revision_conflict" });
+  const writesBeforePartial = profileWrites.length;
+  await mountSkillDrawer({ name: "partial-skill", writable: true, suggestedTargets: ["copy-agent"] });
+  assert(button("Approve & assign to copy-agent"), "partial-skill pre-selects copy-agent");
+  await click(button("Approve & assign to copy-agent"), "approve partial-skill while copy-agent profile is stale");
+  assert(profileWrites.length === writesBeforePartial + 1, "stale profile write attempted once, never retried");
+  assert(library.find((s) => s.name === "partial-skill")?.approved?.revision === 1, "skill approval still stands on partial failure");
+  assert(
+    toasts[toasts.length - 1]![0] === "warn" &&
+      /Approved revision 1 of partial-skill\. Couldn’t assign to copy-agent; open their Skills tab to retry\./.test(lastToast()),
+    `partial failure produces honest warn toast: ${lastToast()}`,
+  );
+  theirWriteFails = null;
+
+  // Used by tab Assign (approved skill): assign tone-guide (currently only on copy-agent) to ads-agent.
+  const writesBeforeUsedBy = profileWrites.length;
+  await mountSkillDrawer({ name: "tone-guide", writable: true, initialTab: "used-by" });
+  const assignBar = document.body.querySelector("[data-work-panel=used-by-assign]");
+  const assignSelect = assignBar?.querySelector("select") as HTMLSelectElement | null;
+  const optionIds = [...(assignSelect?.options ?? [])].map((o) => o.value).filter(Boolean);
+  assert(JSON.stringify(optionIds) === JSON.stringify(["ap_1"]), `Used by select lists only unassigned ads-agent: ${JSON.stringify(optionIds)}`);
+  assert(button("Assign")?.disabled === true, "Assign starts disabled until an agent is chosen");
+  await React.act(async () => {
+    assignSelect!.value = "ap_1";
+    assignSelect!.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+  });
+  await flush();
+  await click(button("Assign"), "assign tone-guide to ads-agent from Used by tab");
+  const usedByWrite = profileWrites.slice(writesBeforeUsedBy)[0] as { id: string; skills: string[]; expectedRevision: number };
+  assert(usedByWrite.id === "ap_1" && usedByWrite.skills.includes("tone-guide"), "Used by Assign writes ads-agent profile");
+  assert(/Assigned tone-guide to ads-agent\./.test(lastToast()), `Used by Assign toast: ${lastToast()}`);
+  assert([...document.body.querySelectorAll(".sk-user-name")].some((n) => n.textContent === "ads-agent"), "ads-agent now appears in Used by list");
+
+  // parseSkillTargetProfiles accepts both hosted UUIDs and qa-board fixture ids while skipping archived/malformed rows.
+  const parsedTargets = parseSkillTargetProfiles([
+    { id: "ap_01234567-89ab-cdef-0123-456789abcdef", alias: "bookkeeper", role: "Accounting", status: "active" },
+    { id: "ap_qa_writer", alias: "qa-writer", role: "Writer" },
+    { id: "ap_qa_writer", alias: "duplicate-writer", role: "Writer" },
+    { id: "ap_old", name: "old-agent", role: "Old", status: "archived" },
+    { id: "../bad", alias: "traversal", role: "Bad" },
+    { id: "", alias: "empty", role: "Bad" },
+  ]);
+  assert(
+    JSON.stringify(parsedTargets) === JSON.stringify([
+      { id: "ap_01234567-89ab-cdef-0123-456789abcdef", name: "bookkeeper", role: "Accounting" },
+      { id: "ap_qa_writer", name: "qa-writer", role: "Writer" },
+    ]),
+    `parseSkillTargetProfiles filtered unexpected rows: ${JSON.stringify(parsedTargets)}`,
+  );
+
+  // Multi-target selection: Approve & assign (2) assigns sequentially to both checked specialists.
+  await skillDeps.draft!("multi-skill", { "SKILL.md": "---\ndescription: Multi test\n---\nBody" }, 0);
+  const writesBeforeMulti = profileWrites.length;
+  await mountSkillDrawer({ name: "multi-skill", writable: true, suggestedTargets: ["ads-agent", "copy-agent"] });
+  assert(button("Approve & assign (2)"), "two suggested targets show Approve & assign (2)");
+  await click(button("Approve & assign (2)"), "owner clicks Approve & assign (2)");
+  const multiWrites = profileWrites.slice(writesBeforeMulti) as { id: string; skills: string[] }[];
+  assert(
+    multiWrites.length === 2 &&
+      multiWrites[0]!.id === "ap_1" &&
+      multiWrites[0]!.skills.includes("multi-skill") &&
+      multiWrites[1]!.id === "ap_2" &&
+      multiWrites[1]!.skills.includes("multi-skill"),
+    `Approve & assign (2) wrote both profiles: ${JSON.stringify(multiWrites)}`,
+  );
+  assert(
+    /Approved revision 1 of multi-skill and assigned to ads-agent, copy-agent\./.test(lastToast()),
+    `multi-target toast: ${lastToast()}`,
+  );
 
   await React.act(async () => { root.unmount(); });
   console.log("workspaceSkills checks passed");

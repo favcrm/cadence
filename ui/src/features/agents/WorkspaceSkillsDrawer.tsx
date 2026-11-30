@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslate } from "../../lib/locale";
-import type { WorkspaceSkillSummary } from "../../lib/types";
+import type { WorkspaceAgentProfile } from "../../lib/teamRoster";
+import type { WorkspaceSkillSummary, WorkspaceSkillUser } from "../../lib/types";
 import Button from "../../ui/Button";
 import type { ToastMsg } from "../../ui/Toast";
 import DrawerShell from "../app-shell/shared/DrawerShell";
+import type { DocDeps } from "./instructionsDoc";
 import { SkillDrawer, SkillPills } from "./SkillDrawer";
 import { SkillDraftForm } from "./SkillPanels";
-import { libraryAbsent, liveSkillDeps, refusal, usedByNote, type SkillDeps } from "./workspaceSkills";
+import { liveDeps as liveDocDeps } from "./useInstructionsDoc";
+import { libraryAbsent, liveSkillDeps, readSkillTargetProfiles, refusal, setProfileSkill, usedByNote, type SkillDeps } from "./workspaceSkills";
 
 type LibraryState =
   | { state: "reading" }
@@ -33,6 +36,8 @@ export function WorkspaceSkillsDrawer({
   writable,
   scopedRoster = false,
   deps = liveSkillDeps,
+  profiles = liveDocDeps,
+  listProfiles = readSkillTargetProfiles,
   toast,
   onSkillChanged,
   onSkillGone,
@@ -41,6 +46,8 @@ export function WorkspaceSkillsDrawer({
   writable: boolean;
   scopedRoster?: boolean;
   deps?: SkillDeps;
+  profiles?: Pick<DocDeps, "readProfile" | "writeProfile">;
+  listProfiles?: () => Promise<WorkspaceAgentProfile[]>;
   toast: (kind: ToastMsg["kind"], text: string) => void;
   onSkillChanged?: (skill: WorkspaceSkillSummary) => void;
   onSkillGone?: (name: string) => void;
@@ -110,6 +117,18 @@ export function WorkspaceSkillsDrawer({
     }
   };
 
+  const assignProfiles = useMemo(
+    () =>
+      writable
+        ? {
+            list: listProfiles,
+            setFor: (skill: string, user: WorkspaceSkillUser, on: boolean) =>
+              setProfileSkill(profiles, user.profile_id, skill, on),
+          }
+        : undefined,
+    [writable, listProfiles, profiles],
+  );
+
   if (open !== null) {
     return (
       <SkillDrawer
@@ -119,6 +138,7 @@ export function WorkspaceSkillsDrawer({
         writable={writable}
         scopedRoster={scopedRoster}
         deps={deps}
+        assignProfiles={assignProfiles}
         toast={toast}
         onChanged={(skill) => {
           replace(skill);

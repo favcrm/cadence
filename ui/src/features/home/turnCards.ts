@@ -467,11 +467,39 @@ export interface TurnSkillDraft {
   description: string;
   created: boolean;
   approvedRevision: number | null;
+  targetProfiles: string[];
 }
 
 const SKILL_TAG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
-function parseSkillDraftResult(entry: ThreadEntry): TurnSkillDraft | null {
+function hasControlCharacter(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return false;
+}
+
+function parseTargetProfiles(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const limit = Math.min(value.length, 64);
+  for (let i = 0; i < limit; i += 1) {
+    const item: unknown = value[i];
+    if (typeof item !== "string") continue;
+    const clean = item.trim();
+    if (clean === "" || clean.length > 64 || hasControlCharacter(clean)) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 16) break;
+  }
+  return out;
+}
+
+function parseSkillDraftResult(entry: ThreadEntry, callArgs: Record<string, unknown>): TurnSkillDraft | null {
   for (const result of resultObjects(entry)) {
     if (typeof result.created !== "boolean") continue;
     const skill = result.skill;
@@ -490,6 +518,10 @@ function parseSkillDraftResult(entry: ThreadEntry): TurnSkillDraft | null {
       typeof s.approved_revision === "number" && Number.isInteger(s.approved_revision) && s.approved_revision >= 1
         ? s.approved_revision
         : null;
+    const fromResult = parseTargetProfiles(result.target_profiles);
+    const fromSkill = parseTargetProfiles(s.target_profiles);
+    const fromCall = parseTargetProfiles(callArgs.target_profiles);
+    const targetProfiles = fromResult.length > 0 ? fromResult : fromSkill.length > 0 ? fromSkill : fromCall;
     return {
       name,
       revision: revNum,
@@ -497,6 +529,7 @@ function parseSkillDraftResult(entry: ThreadEntry): TurnSkillDraft | null {
       description: s.description.trim(),
       created: result.created,
       approvedRevision,
+      targetProfiles,
     };
   }
   return null;
@@ -514,7 +547,7 @@ export function skillDraftsInTurn(entries: readonly ThreadEntry[]): TurnSkillDra
     if (step.call.kind !== "tool_call" || !step.result || step.error || step.refused) continue;
     const call = parseToolCall(step.call.text ?? "");
     if (!call || call.name !== "workspace_skill_draft") continue;
-    const draft = parseSkillDraftResult(step.result);
+    const draft = parseSkillDraftResult(step.result, call.args);
     if (!draft) continue;
     if (!byName.has(draft.name)) order.push(draft.name);
     byName.set(draft.name, draft);

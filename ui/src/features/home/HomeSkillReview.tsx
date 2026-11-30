@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { onPrivateReadsPaused, onPrivateSessionReset, privateReadsAllowed, privateSessionGeneration } from "../../lib/privateSession";
-import type { WorkspaceSkillSummary } from "../../lib/types";
+import type { WorkspaceAgentProfile } from "../../lib/teamRoster";
+import type { WorkspaceSkillSummary, WorkspaceSkillUser } from "../../lib/types";
 import Toast, { type ToastMsg } from "../../ui/Toast";
 import { SkillDrawer } from "../agents/SkillDrawer";
+import { liveDeps as liveDocDeps } from "../agents/useInstructionsDoc";
 import { WorkspaceSkillsDrawer } from "../agents/WorkspaceSkillsDrawer";
-import { libraryAbsent, liveSkillDeps } from "../agents/workspaceSkills";
+import { libraryAbsent, liveSkillDeps, readSkillTargetProfiles, setProfileSkill } from "../agents/workspaceSkills";
 import type { SkillDraftLiveState, SkillDraftReviewSource } from "./TurnRichCards";
 
 const EMPTY_SKILL_MAP: ReadonlyMap<string, SkillDraftLiveState> = new Map();
@@ -17,14 +19,16 @@ const EMPTY_SKILL_MAP: ReadonlyMap<string, SkillDraftLiveState> = new Map();
 export function useHomeSkillReview({
   enabled,
   writable,
+  listProfiles = readSkillTargetProfiles,
 }: {
   enabled: boolean;
   writable: boolean;
+  listProfiles?: () => Promise<WorkspaceAgentProfile[]>;
 }): {
   source: SkillDraftReviewSource | null;
   drawer: ReactNode;
 } {
-  const [open, setOpen] = useState<{ name: string; revision?: number } | null>(null);
+  const [open, setOpen] = useState<{ name: string; revision?: number; suggestedTargets?: readonly string[] } | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<ToastMsg | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -142,11 +146,11 @@ export function useHomeSkillReview({
   }, [enabled]);
 
   const openSkill = useCallback(
-    (name: string, revision?: number, opener?: HTMLElement | null) => {
+    (name: string, revision?: number, opener?: HTMLElement | null, suggestedTargets?: readonly string[]) => {
       if (!enabled) return;
       openerRef.current = opener ?? null;
       setLibraryOpen(false);
-      setOpen({ name, revision });
+      setOpen({ name, revision, suggestedTargets });
     },
     [enabled],
   );
@@ -167,6 +171,18 @@ export function useHomeSkillReview({
     openerRef.current = null;
     if (opener?.isConnected) opener.focus();
   }, []);
+
+  const assignProfiles = useMemo(
+    () =>
+      writable
+        ? {
+            list: listProfiles,
+            setFor: (skill: string, user: WorkspaceSkillUser, on: boolean) =>
+              setProfileSkill(liveDocDeps, user.profile_id, skill, on),
+          }
+        : undefined,
+    [writable, listProfiles],
+  );
 
   const source = useMemo<SkillDraftReviewSource | null>(() => {
     if (!enabled) return null;
@@ -190,6 +206,8 @@ export function useHomeSkillReview({
           initialTab="instructions"
           writable={writable}
           deps={liveSkillDeps}
+          assignProfiles={assignProfiles}
+          suggestedTargets={open.suggestedTargets}
           toast={showToast}
           onChanged={(skill) => updateMap(skill.name, skill)}
           onGone={(name) => {
@@ -203,6 +221,7 @@ export function useHomeSkillReview({
         <WorkspaceSkillsDrawer
           writable={writable}
           deps={liveSkillDeps}
+          listProfiles={listProfiles}
           toast={showToast}
           onSkillChanged={(skill) => updateMap(skill.name, skill)}
           onSkillGone={(name) => updateMap(name, "deleted")}

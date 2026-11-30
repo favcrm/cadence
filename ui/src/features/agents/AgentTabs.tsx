@@ -3,6 +3,7 @@ import { api } from "../../lib/api";
 import { ApiError } from "../../lib/apiError";
 import { fmtTime } from "../../lib/fmt";
 import { resources } from "../../lib/resources";
+import type { WorkspaceAgentProfile } from "../../lib/teamRoster";
 import { navigate } from "../../lib/useLocation";
 import { setComposerDraft } from "../app-shell/chat/composerStore";
 import { useTranslate } from "../../lib/locale";
@@ -48,6 +49,7 @@ import {
   isBuiltIn,
   libraryAbsent,
   liveSkillDeps,
+  readSkillTargetProfiles,
   refusal,
   setProfileSkill,
   unapprovedNames,
@@ -786,6 +788,7 @@ export function WorkspaceSkills({
   absent = null,
   deps = liveSkillDeps,
   profiles = liveDocDeps,
+  listProfiles = readSkillTargetProfiles,
   scopedRoster = false,
 }: {
   doc: InstructionsDoc;
@@ -800,6 +803,7 @@ export function WorkspaceSkills({
   deps?: SkillDeps;
   /** Reads and saves another agent's profile, for "Turn off for this agent". */
   profiles?: Pick<DocDeps, "readProfile" | "writeProfile">;
+  listProfiles?: () => Promise<WorkspaceAgentProfile[]>;
   scopedRoster?: boolean;
 }) {
   const t = useTranslate();
@@ -1078,6 +1082,7 @@ export function WorkspaceSkills({
           toast={toast}
           tick={tick}
           assign={{ on: assigned === null ? null : assigned.includes(open), canChange: canAssign, pending: saving !== null, toggle }}
+          assignProfiles={canManageLibrary ? { list: listProfiles, setFor } : undefined}
           turnOff={turnOff}
           reloadFor={(user) => (user.profile_id === doc.profile?.id ? reload() : refresh())}
           onChanged={replace}
