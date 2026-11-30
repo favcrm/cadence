@@ -20,6 +20,7 @@ async function inspect(target: ManagedDeliveryTarget): Promise<DeliverySnapshot 
       gate.issue === target.issue && gate.project === target.project &&
       gate.repo.toLowerCase() === target.repo && gate.pr === target.pr &&
       /^[0-9a-f]{40}$/.test(gate.details.head_sha) &&
+      (gate.details.live_head_sha ?? gate.details.head_sha) === gate.details.head_sha &&
       gate.managed_review && Array.isArray(gate.managed_review.slots)
     ) {
       return { head: gate.details.head_sha, review: gate.managed_review, wasEjected: gate.state === "ejected" };

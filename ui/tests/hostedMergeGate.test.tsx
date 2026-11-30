@@ -542,6 +542,18 @@ async function main() {
       );
     });
     await settle(() => assert(host.querySelector('[data-gate-state="needs_n"]'), "PrPanel mounts live HostedPrGateSection when board serves /api/approvals/gate"));
+    requests.length = 0;
+    nextGateResponse = () => ({ status: 200, body: makeCard("ready", {
+      details: { ...makeCard("ready").details, head_sha: HEAD2 },
+    }) });
+    nextMergeResponse = () => ({ status: 200, body: { ok: true, queued: true, auto_merge_enabled: false } });
+    await click(btn(host, "Refresh gate"));
+    await settle(() => assert(btn(host, "Approve & merge"), "legacy PR panel offers approval after head refresh"));
+    await click(btn(host, "Approve & merge"));
+    await settle(() => assert(
+      requests.some((r) => r.path === "/api/approvals/merge" && r.body?.head === HEAD2),
+      "legacy PR panel submits the refreshed head",
+    ));
     await React.act(async () => {
       root.unmount();
     });
@@ -716,17 +728,35 @@ async function main() {
     assert(requests.find((r) => r.path === "/api/approvals/merge")?.body?.intent === "approve_and_queue", "OTP preserves managed intent");
     await view.unmount();
   }
+  nextGateResponse = () => ({ status: 200, body: makeCard("merging", {
+    managed_review: { phase: "queued", slots: [] },
+  }) });
+  nextRevokeResponse = () => ({ status: 200, body: { state: "revoked", approval_id: "app_42", outcome: "stopped" } });
+  requests.length = 0;
+  {
+    const view = await mountManaged();
+    await settle(() => assert(btn(document.body, "Stop merge"), "a queued managed PR keeps the owner revocation control"));
+    assert(!btn(document.body, "Send back…"), "managed cards do not offer a head-unpinned send-back");
+    await click(btn(document.body, "Stop merge"));
+    await setInput(document.body.querySelector<HTMLTextAreaElement>(".rv-sendback textarea"), "Wait for final check");
+    await click(btn(document.body, "Confirm stop merge"));
+    await settle(() => assert(document.body.textContent?.includes("Merge stopped and approval revoked."), "reports a confirmed managed stop"));
+    assert(requests.some((r) => r.path === "/api/approvals/app_42/revoke"), "revokes the pinned card's approval ID");
+    await view.unmount();
+  }
   nextGateResponse = () => ({ status: 200, body: makeCard("needs_n", {
     managed_review: { phase: "not_started", slots: [] },
   }) });
   {
+    const detail = makeIssueDetail();
+    detail.refs = [{ kind: "pr", label: "FavCRM/Cadence#42", url: "https://github.com/FavCRM/Cadence/pull/42" }];
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
     await React.act(async () => root.render(React.createElement(LocaleProvider, null, React.createElement(PrPanel, {
-      detail: makeIssueDetail(), readOnly: false, onWrite: (async () => {}) as never, onError: () => {},
+      detail, readOnly: false, onWrite: (async () => {}) as never, onError: () => {},
     }))));
-    await settle(() => assert(btn(host, "Start managed reviews"), "linked PR panel exposes managed start"));
+    await settle(() => assert(btn(host, "Start managed reviews"), "a mixed-case linked PR supports managed review start"));
     await click(btn(host, "Start managed reviews"));
     assert(btn(host, "Confirm start reviews"), "linked PR action requires confirmation");
     await React.act(async () => root.unmount());

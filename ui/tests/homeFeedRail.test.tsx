@@ -150,6 +150,9 @@ async function main() {
           { headers: { "Content-Type": "application/json" } },
         );
       }
+      if (pathname === "/api/approvals/gate") {
+        return new Response(null, { status: 503 });
+      }
       return new Response(JSON.stringify({}), { headers: { "Content-Type": "application/json" } });
     }) as typeof fetch;
 
@@ -165,6 +168,10 @@ async function main() {
         needs_me: [],
         drift: { matched: true },
         projects: [],
+        managed_delivery_targets: [{
+          project: "cadence", issue: "CAD-2777", repo: "favcrm/cadence", pr: 2157,
+          title: "Hosted issue controls",
+        }],
         github: { state: "ok" },
         daemon: { reachable: true },
         generated_at: Date.now(),
@@ -205,7 +212,7 @@ async function main() {
     const operatorItem = feedItems.find((item) => item.operator_action?.command.includes("delivery enqueue"));
     assert(operatorItem, "fixture includes an operator command");
     const operatorCard = cards.find((card) => card.getAttribute("data-feed-state") === operatorItem.state);
-    assert(operatorCard, "operator activity is directly accessible");
+    assert(operatorCard, "an unverified managed candidate does not replace the operator action");
     const title = operatorCard.querySelector<HTMLButtonElement>(".rc-title");
     assert(title, "operator activity has a title button");
     await React.act(async () => {

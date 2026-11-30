@@ -189,7 +189,7 @@ export function useHostedMergeGate(params: {
 }): HostedMergeGateState {
   const t = useTranslate();
   const target = params.enabled ? prTarget(params.pr) : null;
-  const repo = target?.repo ?? null;
+  const repo = target?.repo.toLowerCase() ?? null;
   const prNumber = target?.number ?? null;
   const project = params.project && params.project !== "all" ? params.project : undefined;
   const issue = params.issue || undefined;
@@ -722,6 +722,8 @@ export function HostedGateBody({
   const targetMatches = Boolean(card && target && !gate.loading && !gate.loadError && matchesTarget(card, target));
   const managed = managedOnly || card?.managed_review !== undefined;
   const phase = card ? managedPhase(card) : null;
+  // The legacy send-back route is ticket-scoped, not pinned to a reviewed head.
+  const canSendBack = !managed && !readOnly && card?.can_send_back;
   useEffect(() => setConfirmAction(null), [target?.project, target?.issue, target?.repo, target?.pr, target?.head, phase]);
 
   if (gate.loading && !card && !gate.memberRestricted && !gate.loadError) {
@@ -903,7 +905,7 @@ export function HostedGateBody({
         </div>
       )}
 
-      {!managed && card.can_revoke && card.details.approval_id && !readOnly && (
+      {card.can_revoke && card.details.approval_id && !readOnly && (!managed || (phase !== null && targetMatches)) && (
         <div className="rv-gate-inline-action">
           <Button
             size="sm"
@@ -963,7 +965,7 @@ export function HostedGateBody({
               {primaryMergeLabel(actions.otpPromptOpen, Boolean(actions.challenge), t)}
             </Button>
           )}
-          {card.can_send_back && !readOnly && (!managed || (targetMatches && phase !== "merged")) && (
+          {canSendBack && (
             <Button
               size="sm"
               disabled={actions.busy !== null}
@@ -978,7 +980,7 @@ export function HostedGateBody({
         </div>
       )}
 
-      {card.can_send_back && !readOnly && actions.sendBackOpen && (!managed || (targetMatches && phase !== "merged")) && (
+      {canSendBack && actions.sendBackOpen && (
         <ReasonPrompt
           label="Send back"
           placeholder="What should change before this goes out?"
@@ -1180,22 +1182,24 @@ export function HostedPrGateSection({
   readOnly: boolean;
 }) {
   const t = useTranslate();
+  const parsed = prTarget(prRef);
+  const repo = parsed?.repo.toLowerCase();
   const gate = useHostedMergeGate({
-    enabled: Boolean(prTarget(prRef)),
+    enabled: parsed !== null,
     pr: prRef,
     issue: detail.id,
     project: detail.project,
   });
-  const parsed = prTarget(prRef);
-  const selectionKey = `${detail.project}/${detail.id}/${parsed?.repo}#${parsed?.number}`;
+  const selectionKey = `${detail.project}/${detail.id}/${repo}#${parsed?.number}`;
   const pinned = useRef<{ key: string; head: string | null }>({ key: selectionKey, head: null });
   if (pinned.current.key !== selectionKey) pinned.current = { key: selectionKey, head: null };
-  if (!pinned.current.head && gate.card && parsed && gate.card.project === detail.project &&
-      gate.card.issue === detail.id && gate.card.repo === parsed.repo && gate.card.pr === parsed.number) {
-    pinned.current.head = gate.card.details.head_sha;
+  const card = gate.card?.managed_review !== undefined ? gate.card : null;
+  if (!pinned.current.head && card && parsed && card.project === detail.project &&
+      card.issue === detail.id && card.repo === repo && card.pr === parsed.number) {
+    pinned.current.head = card.details.head_sha;
   }
-  const target = parsed && detail.project && pinned.current.head ? {
-    project: detail.project, issue: detail.id, repo: parsed.repo, pr: parsed.number, head: pinned.current.head,
+  const target = card && repo && parsed && detail.project && pinned.current.head ? {
+    project: detail.project, issue: detail.id, repo, pr: parsed.number, head: pinned.current.head,
   } : undefined;
   const actions = useHostedGateActions({
     gate,

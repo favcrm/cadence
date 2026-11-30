@@ -182,8 +182,16 @@ export default function NeedsRail({
           : "{issue} is ready for your approval.").replace("{issue}", first.issue),
     );
   });
-  const managedPrRefs = useMemo(() => new Set(targets.map((target) =>
-    `${target.issue}\t${target.repo}#${target.pr}`)), [targets]);
+  const managedReadyHeads = useMemo(() => {
+    const heads = new Map<string, string>();
+    for (const target of targets) {
+      const snapshot = deliverySnapshots.get(deliveryTargetKey(target));
+      if (snapshot?.review.phase === "ready_for_approval" || snapshot?.review.phase === "ready_to_queue") {
+        heads.set(`${target.issue}\t${target.repo}#${target.pr}`, snapshot.head);
+      }
+    }
+    return heads;
+  }, [targets, deliverySnapshots]);
   const deliveryCards: DeliveryCard[] = [];
   let deliveryLoading = false;
   for (const target of targets) {
@@ -221,8 +229,9 @@ export default function NeedsRail({
 
   const stagedCards = useMemo(() => staged.pending.map((w) => stagedNeed(w, t)), [staged.pending, t]);
   const todo = useMemo(() => withStaged(split.todo.filter((need) =>
-    need.action.type !== "merge" || !managedPrRefs.has(`${need.action.issue}\t${need.action.pr?.toLowerCase()}`),
-  ), stagedCards), [split.todo, stagedCards, managedPrRefs]);
+    need.action.type !== "merge" || !need.action.sha ||
+      managedReadyHeads.get(`${need.action.issue}\t${need.action.pr?.toLowerCase()}`) !== need.action.sha.toLowerCase(),
+  ), stagedCards), [split.todo, stagedCards, managedReadyHeads]);
 
   // The staged detail: the ids that were waiting when it opened, and where in them it is.
   const [review, setReview] = useState<{ queue: string[]; at: number } | null>(null);
@@ -809,8 +818,10 @@ export default function NeedsRail({
         });
     }
     for (const item of items) {
-      if (item.state === "action_required" && item.operator_action?.kind === "delivery_enqueue" &&
-          managedPrRefs.has(`${item.ticket_id}\t${item.pr_ref?.toLowerCase()}`)) continue;
+      const action = item.operator_action;
+      const head = action?.head_sha ?? item.head_sha;
+      if (item.state === "action_required" && action?.kind === "delivery_enqueue" && head &&
+          managedReadyHeads.get(`${item.ticket_id}\t${item.pr_ref?.toLowerCase()}`) === head.toLowerCase()) continue;
       const at = activityTimeMs(item.updated_at);
       const row = (
         <li key={`agent:${item.id}`} className="needrow" data-feed-item={item.id} data-feed-state={item.state}>
@@ -1117,6 +1128,7 @@ export default function NeedsRail({
       />
       {deliveryTarget && !readOnly && targets.some((target) => deliveryTargetKey(target) === deliveryTargetKey(deliveryTarget)) && (
         <HostedDeliveryActivityDrawer
+          key={`${deliveryTargetKey(deliveryTarget)}\t${deliveryTarget.head}`}
           target={deliveryTarget}
           readOnly={readOnly}
           onOpenIssue={onOpenIssue ? (issue) => {
