@@ -82,6 +82,7 @@ import {
   type OperationScopeSql,
 } from "./operation-scope.ts";
 import { runtimeProfile, skillFreeRuntimeProfile } from "./profile.ts";
+import { historySearchTools } from "./history-search.ts";
 import { runtimeSkillSources } from "./workspace-skills.ts";
 import { PreviewGuard } from "./preview.ts";
 import { rawSessionFrame, sessionEventResponse } from "./session-stream.ts";
@@ -329,6 +330,16 @@ export class HostedSession<
     for (const group of options.tools) {
       this.registry.install(
         runtimeExtension(group, authority, this.toolAppScope, acceptsImages),
+      );
+    }
+    if (options.historySearch === true) {
+      this.registry.install(
+        runtimeExtension(
+          historySearchTools(() => this.transcript(false)),
+          authority,
+          this.toolAppScope,
+          acceptsImages,
+        ),
       );
     }
     this.harness = new PiHarness({

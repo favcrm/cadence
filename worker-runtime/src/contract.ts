@@ -343,6 +343,11 @@ export interface HostedSessionOptions {
   /** Omit the runtime skill tools and their prompt contribution for a tool-free surface. */
   readonly builtInSkills?: false;
   /**
+   * Opt in to built-in `search_history` and `read_history` tools bound strictly
+   * to this conversation's own non-thinking transcript and live `authorizeTool` gate.
+   */
+  readonly historySearch?: boolean;
+  /**
    * The workspace's approved skills, read once when the conversation's harness
    * opens (CAD-2395). Supply only approved revisions; a draft must never reach
    * here. Absent, or a throw, leaves the bundled skills exactly as they are.

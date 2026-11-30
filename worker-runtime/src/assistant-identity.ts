@@ -128,7 +128,7 @@ const CONTEXT_SECRET_PATTERNS: readonly RegExp[] = [
   /\bBearer\s+[A-Za-z0-9._-]{20,}/gi,
 ];
 
-function redactContextSecrets(text: string): string {
+export function redactContextSecrets(text: string): string {
   let out = text;
   for (const pattern of CONTEXT_SECRET_PATTERNS) {
     out = out.replace(pattern, "[redacted:secret]");

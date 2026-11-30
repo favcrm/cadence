@@ -9,7 +9,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::wildcard_imports, clippy::unwrap_used))]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::CString;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -538,6 +538,7 @@ pub fn remember_with_context(
             "line_count": before_text.lines().count(),
         }));
     }
+    let similar = find_similar_existing(&before_text, cleaned, 3);
     let next = insert_fact_newest_first(&before_text, &bullet);
     if next.len() as u64 > MEMORY_FILE_MAX {
         return Err(Error::rejected(
@@ -568,14 +569,20 @@ pub fn remember_with_context(
             undone_by: None,
         },
     )?;
-    Ok(json!({
+    let mut response = json!({
         "added": true,
         "duplicate": false,
         "line": bullet,
         "line_count": next.lines().count(),
         "revision_sha": after_sha,
         "history_id": history_id,
-    }))
+    });
+    if !similar.is_empty() {
+        if let Some(obj) = response.as_object_mut() {
+            obj.insert("similar_existing".to_string(), json!(similar));
+        }
+    }
+    Ok(response)
 }
 
 /// Remove fact line(s) matching `query` from `MEMORY.md` explicitly.
@@ -1327,7 +1334,137 @@ pub fn read_allowed_file(root: &Path, rel_path: &str) -> Result<Value> {
     }))
 }
 
-/// Bounded lexical search across `MEMORY.md`, `memory/*.md`, and `memory/journal/*.md`.
+fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0x3040..=0x309F
+            | 0x30A0..=0x30FF
+            | 0xAC00..=0xD7AF
+    )
+}
+
+fn normalized_phrase(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Extract raw CJK-aware search tokens (ASCII/Latin words + CJK character bigrams
+/// with 1-char CJK fallback), preserving duplicates for term-frequency counts.
+fn tokenize_raw(text: &str) -> Vec<String> {
+    let mut raw = Vec::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if is_cjk(ch) {
+            let start = i;
+            while i < chars.len() && is_cjk(chars[i]) {
+                i += 1;
+            }
+            let run_len = i - start;
+            if run_len == 1 {
+                raw.push(chars[start].to_string());
+            } else {
+                for j in start..i - 1 {
+                    let mut gram = String::with_capacity(8);
+                    gram.push(chars[j]);
+                    gram.push(chars[j + 1]);
+                    raw.push(gram);
+                }
+            }
+        } else if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+            let mut word = String::new();
+            while i < chars.len() {
+                let c = chars[i];
+                if !is_cjk(c) && (c.is_alphanumeric() || c == '-' || c == '_') {
+                    for low in c.to_lowercase() {
+                        word.push(low);
+                    }
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            if word.chars().any(char::is_alphanumeric) {
+                raw.push(word);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    raw
+}
+
+/// Extract deduplicated CJK-aware search terms capped at `max_terms`.
+fn tokenize_search_terms(text: &str, max_terms: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for term in tokenize_raw(text) {
+        if seen.insert(term.clone()) {
+            out.push(term);
+            if out.len() >= max_terms {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Find up to `max_hits` existing `MEMORY.md` bullets with high token/bigram
+/// overlap so callers receive a non-blocking hint about potential staleness or conflict.
+fn find_similar_existing(before_text: &str, cleaned_fact: &str, max_hits: usize) -> Vec<String> {
+    let new_terms = tokenize_search_terms(cleaned_fact, 24);
+    if new_terms.len() < 2 {
+        return Vec::new();
+    }
+    let mut scored: Vec<(usize, usize, String)> = Vec::new();
+    for line in before_text.lines() {
+        let trimmed = line.trim();
+        if !(trimmed.starts_with("- ") || trimmed.starts_with("* ")) {
+            continue;
+        }
+        let body = normalize_fact_body(trimmed);
+        let existing_terms = tokenize_search_terms(&body, 48);
+        if existing_terms.is_empty() {
+            continue;
+        }
+        let existing_set: BTreeSet<&str> = existing_terms.iter().map(String::as_str).collect();
+        let shared = new_terms
+            .iter()
+            .filter(|term| existing_set.contains(term.as_str()))
+            .count();
+        let min_len = new_terms.len().min(existing_terms.len());
+        if shared >= 2 && shared * 2 >= min_len {
+            scored.push((shared, existing_terms.len(), trimmed.to_string()));
+        }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored
+        .into_iter()
+        .take(max_hits)
+        .map(|(_, _, s)| s)
+        .collect()
+}
+
+fn memory_file_priority(file: &str) -> u8 {
+    if file == MEMORY {
+        0
+    } else if file == "memory/archive.md" {
+        2
+    } else if file.starts_with("memory/journal/") {
+        3
+    } else {
+        1
+    }
+}
+
+/// Bounded lexical BM25 + exact-phrase search across `MEMORY.md`, `memory/*.md`,
+/// and `memory/journal/*.md`, supporting both Latin tokens and CJK bigrams.
 pub fn search_memory(root: &Path, query: &str, limit: usize) -> Result<Value> {
     let q = query.trim();
     if q.is_empty() || q.len() > 256 || q.chars().any(char::is_control) {
@@ -1335,15 +1472,12 @@ pub fn search_memory(root: &Path, query: &str, limit: usize) -> Result<Value> {
             "search query must be 1..=256 bytes with no control characters",
         ));
     }
-    let tokens: Vec<String> = q
-        .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
-        .filter(|s| !s.is_empty())
-        .map(str::to_lowercase)
-        .take(12)
-        .collect();
+    let tokens = tokenize_search_terms(q, 24);
     if tokens.is_empty() {
         return Err(Error::rejected("search query has no searchable terms"));
     }
+    let norm_query = normalized_phrase(q);
+    let phrase_eligible = tokens.len() > 1 || q.chars().any(is_cjk);
     let root_fd = open_root(root)?;
     let mut files: Vec<(String, String)> = Vec::new();
     if let Some(mem) = read_child_text(&root_fd, MEMORY, MEMORY_FILE_MAX)? {
@@ -1366,31 +1500,115 @@ pub fn search_memory(root: &Path, query: &str, limit: usize) -> Result<Value> {
             }
         }
     }
-    let cap = limit.clamp(1, SEARCH_MAX_HITS);
-    let mut scored: Vec<(usize, Value)> = Vec::new();
+
+    struct CandidateLine<'a> {
+        file: &'a str,
+        priority: u8,
+        line_no: usize,
+        text: &'a str,
+        dl: usize,
+        tf: HashMap<String, usize>,
+    }
+
+    let mut docs: Vec<CandidateLine<'_>> = Vec::new();
+    let mut total_len: usize = 0;
+    let mut df: HashMap<&str, usize> = HashMap::new();
     for (file, body) in &files {
-        for (idx, line) in body.lines().enumerate() {
-            let trimmed = line.trim();
+        let priority = memory_file_priority(file);
+        for (idx, raw_line) in body.lines().enumerate() {
+            let trimmed = raw_line.trim();
             if trimmed.is_empty() {
                 continue;
             }
-            let lower = trimmed.to_lowercase();
-            let matched = tokens.iter().filter(|t| lower.contains(t.as_str())).count();
-            if matched > 0 {
-                scored.push((
-                    matched,
-                    json!({
-                        "file": file,
-                        "line": idx + 1,
-                        "matched_terms": matched,
-                        "text": trimmed,
-                    }),
-                ));
+            let line_tokens = tokenize_raw(trimmed);
+            let dl = tokenize_raw(&normalize_fact_body(trimmed)).len().max(1);
+            total_len = total_len.saturating_add(dl);
+            let mut tf: HashMap<String, usize> = HashMap::new();
+            for tok in line_tokens {
+                *tf.entry(tok).or_insert(0) += 1;
             }
+            for qt in &tokens {
+                if tf.contains_key(qt.as_str()) {
+                    *df.entry(qt.as_str()).or_insert(0) += 1;
+                }
+            }
+            docs.push(CandidateLine {
+                file: file.as_str(),
+                priority,
+                line_no: idx + 1,
+                text: trimmed,
+                dl,
+                tf,
+            });
         }
     }
-    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let hits: Vec<Value> = scored.into_iter().take(cap).map(|(_, v)| v).collect();
+
+    let n_docs = docs.len().max(1) as f64;
+    let avgdl = (total_len as f64 / n_docs).max(1.0);
+    const BM25_K1: f64 = 1.2;
+    const BM25_B: f64 = 0.75;
+
+    let cap = limit.clamp(1, SEARCH_MAX_HITS);
+    struct RankedHit {
+        exact_phrase: bool,
+        score_milli: i64,
+        priority: u8,
+        file: String,
+        line: usize,
+        payload: Value,
+    }
+    let mut ranked: Vec<RankedHit> = Vec::new();
+    for doc in docs {
+        let mut matched = 0usize;
+        let mut bm25 = 0.0f64;
+        for qt in &tokens {
+            let Some(&freq) = doc.tf.get(qt.as_str()) else {
+                continue;
+            };
+            matched += 1;
+            let doc_freq = df.get(qt.as_str()).copied().unwrap_or(1) as f64;
+            let idf = ((n_docs - doc_freq + 0.5) / (doc_freq + 0.5) + 1.0).ln();
+            let tf_f = freq as f64;
+            let denom = tf_f + BM25_K1 * (1.0 - BM25_B + BM25_B * (doc.dl as f64 / avgdl));
+            bm25 += idf * (tf_f * (BM25_K1 + 1.0)) / denom;
+        }
+        if matched == 0 {
+            continue;
+        }
+        let norm_line = normalized_phrase(doc.text);
+        let exact_phrase = !norm_query.is_empty() && norm_line.contains(&norm_query);
+        let total_score = if exact_phrase && phrase_eligible {
+            bm25 + 5.0
+        } else {
+            bm25
+        };
+        let score = (total_score * 1000.0).round() / 1000.0;
+        let score_milli = (total_score * 1000.0).round() as i64;
+        ranked.push(RankedHit {
+            exact_phrase,
+            score_milli,
+            priority: doc.priority,
+            file: doc.file.to_string(),
+            line: doc.line_no,
+            payload: json!({
+                "file": doc.file,
+                "line": doc.line_no,
+                "matched_terms": matched,
+                "exact_phrase": exact_phrase,
+                "score": score,
+                "text": doc.text,
+            }),
+        });
+    }
+    ranked.sort_by(|a, b| {
+        b.exact_phrase
+            .cmp(&a.exact_phrase)
+            .then_with(|| b.score_milli.cmp(&a.score_milli))
+            .then_with(|| a.priority.cmp(&b.priority))
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.line.cmp(&b.line))
+    });
+    let hits: Vec<Value> = ranked.into_iter().take(cap).map(|h| h.payload).collect();
     Ok(json!({
         "query": q,
         "terms": tokens,
@@ -1582,5 +1800,95 @@ mod tests {
         let tail_edit = big.replace("fact 204", "fact 204 edited");
         let tail_delta = diff_memory(&big, &tail_edit).unwrap();
         assert!(tail_delta.contains("beyond the loaded 200-line index"));
+    }
+
+    #[test]
+    fn search_memory_matches_cjk_bigrams_and_ranks_exact_phrase_bm25() {
+        let dir = setup_root();
+        remember(
+            dir.path(),
+            "客戶每月營業額結算週期與每週報告格式皆使用繁體中文",
+            None,
+            "assist-u1",
+            "turn-1",
+        )
+        .unwrap();
+        write_topic(
+            dir.path(),
+            "cjk-notes",
+            "# Notes\n- 每週報告僅需三項重點，無須結算細節。\n- 週報格式範本：先寫結論再列待辦。\n",
+            None,
+            "assist-u1",
+            "turn-2",
+        )
+        .unwrap();
+
+        let res = search_memory(dir.path(), "週報格式", 10).unwrap();
+        let hits = res["hits"].as_array().unwrap();
+        assert!(!hits.is_empty(), "expected CJK bigram matches: {res}");
+        assert_eq!(hits[0]["file"], "memory/cjk-notes.md");
+        assert_eq!(hits[0]["exact_phrase"], true);
+        assert!(hits[0]["text"].as_str().unwrap().contains("週報格式範本"));
+
+        let phrase = search_memory(dir.path(), "staging health release", 10);
+        assert_eq!(phrase.unwrap()["hits"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn search_memory_breaks_ties_favoring_active_memory_over_archive() {
+        let dir = setup_root();
+        remember(
+            dir.path(),
+            "Quarterly board packet cutoff is Wednesday afternoon",
+            None,
+            "assist-u1",
+            "turn-1",
+        )
+        .unwrap();
+        write_topic(
+            dir.path(),
+            "archive",
+            "# Archive\n- Quarterly board packet cutoff is Wednesday afternoon\n",
+            None,
+            "assist-u1",
+            "turn-2",
+        )
+        .unwrap();
+
+        let res = search_memory(dir.path(), "quarterly board packet cutoff", 10).unwrap();
+        let hits = res["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0]["file"], "MEMORY.md");
+        assert_eq!(hits[1]["file"], "memory/archive.md");
+    }
+
+    #[test]
+    fn remember_returns_similar_existing_hint_without_blocking() {
+        let dir = setup_root();
+        remember_with_context(
+            dir.path(),
+            "Send weekly board summary every Friday afternoon in English",
+            None,
+            None,
+            1_795_000_000,
+            "assist-u1",
+            "turn-1",
+        )
+        .unwrap();
+
+        let second = remember_with_context(
+            dir.path(),
+            "Send weekly board summary every Friday afternoon in Traditional Chinese",
+            None,
+            None,
+            1_795_000_100,
+            "assist-u1",
+            "turn-2",
+        )
+        .unwrap();
+        assert_eq!(second["added"], true);
+        let similar = second["similar_existing"].as_array().unwrap();
+        assert_eq!(similar.len(), 1);
+        assert!(similar[0].as_str().unwrap().contains("in English"));
     }
 }
