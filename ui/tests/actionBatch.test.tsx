@@ -319,12 +319,14 @@ async function main() {
     try {
       const rail = await mountRail();
       await settle(() => {
-        assert(rail.cards().length === 1, "22-item batch renders as 1 grouped To-Do card");
+        assert(rail.cards().length === 1, "22-item batch appears as one Activity card");
       });
       const card = rail.cards()[0]!;
-      assert(text(card).includes("Batch · 22"), "To-Do badge shows grouped item count");
-      assert(text(card).includes("Send Q4 renewal summary to 22 clients"), "To-Do card displays batch title");
-      assert(text(card).includes("+19"), "To-Do card shows remaining item chip count");
+      assert(text(card).includes("Batch · 22"), "the compact card shows the batch size");
+      assert(text(card).includes("Send Q4 renewal summary to 22 clients"), "the card identifies the batch");
+      const sampleChips = [...card.querySelectorAll(".todo-batch-chip")].map((chip) => text(chip));
+      assert(sampleChips.join(",") === "client-1@example.test,client-2@example.test,client-3@example.test", "the card previews exactly the first three recipients");
+      assert(text(card).includes("+19"), "the card shows how many recipients are not in its preview");
 
       await click(card.querySelector(".todo-hit"));
       await settle(() => assert(drawerEl() !== null, "Batch drawer opens"));
@@ -348,6 +350,7 @@ async function main() {
         const runningDrawer = drawerEl()!;
         assert(text(runningDrawer.querySelector("[data-batch-status]")).includes("5/22"), "Approving transitions drawer live to running 5/22");
         assert(runningDrawer.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow") === "5", "Progress bar updates to 5");
+        assert(rail.cards()[0]?.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow") === "5", "the Activity card itself exposes running progress");
       });
 
       // Server pauses at item #18 (`partial_failed`) -> refresh updates UI cleanly with Failed item #18 and Retry Failed Only button.
@@ -374,18 +377,17 @@ async function main() {
         assert(paused.querySelector("[data-batch-failures]") !== null, "Failed items section appears on partial_failed");
         assert(text(paused.querySelector("[data-batch-failures]")).includes("Timed out delivering report #18"), "Shows item #18 failure message");
         assert(paused.querySelector("[data-batch-retry]") !== null, "Shows Retry Failed Only button");
+        const progress = rail.cards()[0]?.querySelector('[role="progressbar"]');
+        assert(progress?.getAttribute("aria-valuenow") === "17" && progress.getAttribute("aria-valuemax") === "22", "the Activity card preserves paused batch progress");
       });
 
-      // Retry Failed Only -> completes all 22 items and moves batch into Feed (`decided`).
+      // Retry Failed Only completes all 22 items and records the receipt in Recent activity.
       fakeNow += 1_000;
       await click(drawerEl()!.querySelector("[data-batch-retry]"));
       await settle(() => {
-        assert(rail.cards().length === 0, "Completed batch leaves To-Do queue");
-      });
-      await click([...rail.host.querySelectorAll(".todo-tabs > button")][1]!);
-      await settle(() => {
-        const feedCard = rail.host.querySelector("[data-todo-decisions] .decided-card");
-        assert(feedCard !== null && text(feedCard).includes("Completed · 22/22"), "Completed batch appears in Feed with 22/22 summary");
+        assert(rail.cards().length === 0, "Completed batch leaves the action queue");
+        const receipt = rail.host.querySelector("[data-decided-write] .decided-card");
+        assert(receipt !== null && text(receipt).includes("Completed · 22/22"), "Recent activity shows the 22/22 receipt");
       });
 
       // Canvas preview button opens/focuses preview artifact in Canvas drawer cleanly.

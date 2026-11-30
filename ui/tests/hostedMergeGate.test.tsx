@@ -10,6 +10,7 @@
 import type { ApproveCardState, ApproveCardView } from "../src/lib/api";
 import type { IssueDetail } from "../src/lib/types";
 import type { HomeNeed } from "../src/features/home/needs";
+import type { HostedDeliveryActivityDrawer as HostedDeliveryActivityDrawerType } from "../src/features/home/HostedMergeGate";
 
 declare function require(name: string): any;
 declare const process: { exit(code?: number): never };
@@ -203,6 +204,9 @@ async function main() {
     status: 200,
     body: { ok: true, state: "sent_back", issue: "CAD-1946", ticket: {}, outcome: "stopped" },
   });
+  let nextReviewsResponse: () => { status: number; body: unknown } = () => ({
+    status: 200, body: { ok: true, run_id: "run-42", duplicate: false, jobs: [] },
+  });
   let stepUpVerifyStatus = 200;
 
   const requests: { method: string; path: string; body?: Record<string, unknown> }[] = [];
@@ -240,6 +244,10 @@ async function main() {
       const r = nextMergeResponse(parsedBody ?? {});
       return reply(r.status, r.body);
     }
+    if (url.pathname === "/api/approvals/reviews") {
+      const r = nextReviewsResponse();
+      return reply(r.status, r.body);
+    }
     if (url.pathname.startsWith("/api/approvals/") && url.pathname.endsWith("/revoke")) {
       const r = nextRevokeResponse();
       return reply(r.status, r.body);
@@ -262,6 +270,7 @@ async function main() {
   const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
   const DecisionPanel = (require("../src/features/home/DecisionPanel") as typeof import("../src/features/home/DecisionPanel")).default;
   const { PrPanel } = require("../src/features/issues/PrPanel") as typeof import("../src/features/issues/PrPanel");
+  const { HostedDeliveryActivityDrawer } = require("../src/features/home/HostedMergeGate") as { HostedDeliveryActivityDrawer: typeof HostedDeliveryActivityDrawerType };
 
   const flush = async () => {
     await React.act(async () => {
@@ -406,6 +415,7 @@ async function main() {
     await click(btn(view.host, "Verify & merge"));
     await settle(() => assert(view.host.querySelector('[data-gate-state="merging"]'), "transitions to merging after verify & merge"));
     assert(mergeCount === 1, "merge dispatched once");
+    assert(requests.find((r) => r.path === "/api/approvals/merge")?.body?.intent === undefined, "older boards retain legacy merge payload");
     assert(Boolean(btn(view.host, "Done")), "merging state promotes Done primary action");
     assert(Boolean(btn(view.host, "Stop merge")), "merging state offers Stop merge");
     await view.unmount();
@@ -532,6 +542,18 @@ async function main() {
       );
     });
     await settle(() => assert(host.querySelector('[data-gate-state="needs_n"]'), "PrPanel mounts live HostedPrGateSection when board serves /api/approvals/gate"));
+    requests.length = 0;
+    nextGateResponse = () => ({ status: 200, body: makeCard("ready", {
+      details: { ...makeCard("ready").details, head_sha: HEAD2 },
+    }) });
+    nextMergeResponse = () => ({ status: 200, body: { ok: true, queued: true, auto_merge_enabled: false } });
+    await click(btn(host, "Refresh gate"));
+    await settle(() => assert(btn(host, "Approve & merge"), "legacy PR panel offers approval after head refresh"));
+    await click(btn(host, "Approve & merge"));
+    await settle(() => assert(
+      requests.some((r) => r.path === "/api/approvals/merge" && r.body?.head === HEAD2),
+      "legacy PR panel submits the refreshed head",
+    ));
     await React.act(async () => {
       root.unmount();
     });
@@ -597,6 +619,166 @@ async function main() {
     await settle(() => assert(btn(view.host, "Approve & merge"), "renders Approve & merge for 409 test"));
     await click(btn(view.host, "Approve & merge"));
     await settle(() => assert((view.host.textContent ?? "").includes("Merge gate refused this pull request. Review the checks above and refresh the gate."), "maps 409 gate_refused cleanly"));
+    await view.unmount();
+  }
+
+  // Managed actions are confirmed against the selected target and the server phase.
+  const selected = { project: "demo", issue: "CAD-1946", repo: "favcrm/cadence", pr: 42, title: "Delivery", head: HEAD1 };
+  async function mountManaged(target = selected, readOnly = false) {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await React.act(async () => {
+      root.render(React.createElement(LocaleProvider, null, React.createElement(HostedDeliveryActivityDrawer, {
+        target, readOnly, onClose: () => {}, onChange: () => {},
+      })));
+    });
+    return { unmount: async () => { await React.act(async () => root.unmount()); host.remove(); } };
+  }
+  requests.length = 0;
+  nextGateResponse = () => ({ status: 200, body: makeCard("needs_n", {
+    managed_review: { phase: "not_started", slots: [{ key: "standards", label: "Standards review", status: "waiting", at: null }] },
+  }) });
+  {
+    const view = await mountManaged();
+    await settle(() => assert(btn(document.body, "Start managed reviews"), "offers review start from server phase"));
+    assert(document.body.textContent?.includes("Standards review"), "renders configured slot");
+    await click(btn(document.body, "Start managed reviews"));
+    assert(!requests.some((r) => r.path === "/api/approvals/reviews"), "opening confirmation does not start reviews");
+    await click(btn(document.body, "Confirm start reviews"));
+    await settle(() => assert(document.body.textContent?.includes("run-42"), "shows accepted run receipt"));
+    const req = requests.find((r) => r.path === "/api/approvals/reviews");
+    assert(JSON.stringify(req?.body) === JSON.stringify({ project: "demo", issue: "CAD-1946", repo: "favcrm/cadence", pr: 42, head: HEAD1 }), "review request has only exact target fields");
+    await view.unmount();
+  }
+  requests.length = 0;
+  const moved = makeCard("head_moved", { managed_review: { phase: "unavailable", slots: [] } });
+  nextGateResponse = () => ({ status: 200, body: {
+    ...moved, details: { ...moved.details, head_sha: HEAD2, live_head_sha: HEAD1 },
+  } });
+  {
+    const view = await mountManaged({ ...selected, head: HEAD2 });
+    await settle(() => assert(document.body.textContent?.includes("The selected pull request head changed."), "stale head refuses"));
+    assert(!btn(document.body, "Start managed reviews"), "stale head cannot launch");
+    assert(!requests.some((r) => r.method === "POST" && r.path.startsWith("/api/approvals/")), "stale head makes no write");
+    await view.unmount();
+  }
+  nextGateResponse = () => ({ status: 200, body: makeCard("needs_n", {
+    managed_review: { phase: "not_started", slots: [{ key: "standards", label: "Standards review", status: "waiting", at: null }] },
+  }) });
+  nextReviewsResponse = () => ({ status: 503, body: { ok: false, run_id: "uncertain", duplicate: false, jobs: [], error: { code: "review_launch_unavailable", message: "Launch unavailable" } } });
+  {
+    const view = await mountManaged();
+    await settle(() => assert(btn(document.body, "Start managed reviews"), "review start is offered"));
+    await click(btn(document.body, "Start managed reviews"));
+    await click(btn(document.body, "Confirm start reviews"));
+    await settle(() => assert(document.body.querySelector(".rv-error"), "uncertain launch is reported as an error"));
+    assert(!document.body.textContent?.includes("Managed review run accepted."), "uncertain launch is not reported as accepted");
+    await view.unmount();
+  }
+  {
+    const view = await mountManaged(selected, true);
+    await settle(() => assert(document.body.textContent?.includes("Standards review"), "read-only viewer sees progress"));
+    assert(!btn(document.body, "Start managed reviews"), "read-only viewer cannot start reviews");
+    await view.unmount();
+  }
+  nextGateResponse = () => ({ status: 200, body: makeCard("ready", {
+    managed_review: { phase: "ready_to_queue", slots: [] },
+  }) });
+  nextMergeResponse = () => ({ status: 200, body: { ok: true, queued: false, auto_merge_enabled: true, approval_id: null } });
+  requests.length = 0;
+  {
+    const view = await mountManaged();
+    await settle(() => assert(btn(document.body, "Queue merge"), "server queue phase offers queue"));
+    await click(btn(document.body, "Queue merge"));
+    assert(!requests.some((r) => r.path === "/api/approvals/merge"), "opening merge confirmation makes no write");
+    await click(btn(document.body, "Confirm merge request"));
+    await settle(() => assert(document.body.textContent?.includes("auto-merge is enabled, but the PR is not yet queued"), "does not claim queue entry"));
+    const req = requests.find((r) => r.path === "/api/approvals/merge");
+    assert(req?.body?.intent === "queue" && req.body.head === HEAD1 && req.body.project === "demo" && req.body.issue === "CAD-1946", "queue intent is pinned");
+    await view.unmount();
+  }
+  nextGateResponse = () => ({ status: 200, body: makeCard("ready", {
+    managed_review: { phase: "ready_for_approval", slots: [] },
+  }) });
+  nextMergeResponse = () => ({ status: 200, body: { ok: true, queued: true, auto_merge_enabled: false, approval_id: "app_42" } });
+  requests.length = 0;
+  {
+    const view = await mountManaged();
+    await settle(() => assert(btn(document.body, "Approve & queue"), "server approval phase offers approval"));
+    await click(btn(document.body, "Approve & queue"));
+    await click(btn(document.body, "Confirm merge request"));
+    await settle(() => assert(document.body.textContent?.includes("Queued for merge."), "queue receipt confirms queue"));
+    assert(requests.find((r) => r.path === "/api/approvals/merge")?.body?.intent === "approve_and_queue", "approval intent is explicit");
+    await view.unmount();
+  }
+  nextGateResponse = () => ({ status: 200, body: makeCard("ready", {
+    step_up_fresh: false, managed_review: { phase: "ready_for_approval", slots: [] },
+  }) });
+  requests.length = 0;
+  {
+    const view = await mountManaged();
+    await settle(() => assert(btn(document.body, "Approve & queue"), "managed approval offered"));
+    await click(btn(document.body, "Approve & queue"));
+    await click(btn(document.body, "Send 6-digit code"));
+    await settle(() => assert(document.body.querySelector('input[inputmode="numeric"]'), "managed approval requires step-up"));
+    await setInput(document.body.querySelector<HTMLInputElement>('input[inputmode="numeric"]'), "123456");
+    await click(btn(document.body, "Verify & queue"));
+    await settle(() => assert(requests.some((r) => r.path === "/api/approvals/merge"), "managed OTP submits merge"));
+    assert(requests.find((r) => r.path === "/api/approvals/merge")?.body?.intent === "approve_and_queue", "OTP preserves managed intent");
+    await view.unmount();
+  }
+  nextGateResponse = () => ({ status: 200, body: makeCard("merging", {
+    managed_review: { phase: "queued", slots: [] },
+  }) });
+  requests.length = 0;
+  {
+    const view = await mountManaged();
+    const manageLink = () => [...document.querySelectorAll<HTMLAnchorElement>("a")]
+      .find((link) => link.textContent === "Manage merge on GitHub");
+    await settle(() => assert(manageLink()?.href === "https://github.com/favcrm/cadence/pull/42", "a managed queue links to its live pull request"));
+    assert(!btn(document.body, "Stop merge") && !btn(document.body, "Send back…"), "the managed drawer offers no head-unpinned mutation");
+    const newer = makeCard("merging", { managed_review: { phase: "queued", slots: [] } });
+    nextGateResponse = () => ({ status: 200, body: { ...newer, details: { ...newer.details, head_sha: HEAD2 } } });
+    // Keep the original drawer open. A link to the live PR must not post to the board.
+    const link = manageLink()!;
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await React.act(async () => { link.click(); });
+    assert(!requests.some((r) => r.method === "POST" && r.path.startsWith("/api/approvals/")), "the stale drawer cannot stop a newer revision");
+    await view.unmount();
+  }
+  {
+    const view = await mountDecisionPanel(true, false);
+    await settle(() => assert(
+      [...view.host.querySelectorAll("a")].some((link) => link.textContent === "Manage merge on GitHub"),
+      "the retained decision drawer also directs managed stops to GitHub",
+    ));
+    assert(!btn(view.host, "Stop merge") && !btn(view.host, "Send back…"), "no managed mutation leaks through the older entry point");
+    await view.unmount();
+  }
+  nextGateResponse = () => ({ status: 200, body: makeCard("needs_n", {
+    managed_review: { phase: "not_started", slots: [] },
+  }) });
+  {
+    const detail = makeIssueDetail();
+    detail.refs = [{ kind: "pr", label: "FavCRM/Cadence#42", url: "https://github.com/FavCRM/Cadence/pull/42" }];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await React.act(async () => root.render(React.createElement(LocaleProvider, null, React.createElement(PrPanel, {
+      detail, readOnly: false, onWrite: (async () => {}) as never, onError: () => {},
+    }))));
+    await settle(() => assert(btn(host, "Start managed reviews"), "a mixed-case linked PR supports managed review start"));
+    await click(btn(host, "Start managed reviews"));
+    assert(btn(host, "Confirm start reviews"), "linked PR action requires confirmation");
+    await React.act(async () => root.unmount());
+    host.remove();
+  }
+  nextGateResponse = () => ({ status: 200, body: makeCard("ready") });
+  {
+    const view = await mountManaged();
+    await settle(() => assert(document.body.querySelector(".rv-gate-pill")?.textContent === "Unavailable", "older server is unavailable for managed actions"));
+    assert(!btn(document.body, "Approve & merge"), "managed drawer never falls back to legacy mutation");
     await view.unmount();
   }
 

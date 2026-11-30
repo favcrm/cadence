@@ -148,7 +148,7 @@ async function render(locale: "en" | "zh-TW" = "en") {
           { value: homeDecisions },
           React.createElement(NeedsRail, {
             overview, readOnly: false, onOpenIssue: () => {}, permissionsHref: "/settings/permissions",
-            onAsk: () => {}, onOpenDecision: () => {}, onAskAgent: () => {},
+            onAsk: () => {}, onOpenDecision: () => {},
             decisions: true,
           }),
           React.createElement("div", { className: "answer", "data-answer": true }, React.createElement(Md, { text: ANSWER, idTokens: true })),

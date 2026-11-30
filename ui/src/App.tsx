@@ -71,6 +71,7 @@ import type { DocumentFollowUpState } from "./features/home/NeedsRail";
 import { ownerDecisionsOn, useDecisions } from "./features/decisions/useDecisions";
 import MyWork from "./features/home/MyWork";
 import { useHomeCount } from "./features/home/todoLocal";
+import { useManagedDeliveryActivity } from "./features/home/useManagedDeliveryActivity";
 import Context from "./features/projects/Context";
 import { contextNavigationSearch } from "./features/projects/contextRoute";
 import Sidebar from "./ui/Sidebar";
@@ -301,10 +302,6 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   const projectsState = useResource(resources.projects);
   const agentsState = useResource(resources.agents);
   const overviewState = useResource(resources.overview);
-  // The Home badge counts pending To do items only (CAD-1216).
-  // CAD-2186: the owner's staged decisions count here too. Only a signed-in
-  // viewer of a hosted board who is not a member is asked; every other board
-  // is never queried.
   const viewerSub = meta?.session?.user?.sub ?? null;
   const viewerIsMember = meta?.session?.user?.role === "member";
   const supportWorkspaceId = meta?.support_workspace_id;
@@ -313,11 +310,6 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   );
   const decisionsOn = ownerDecisionsOn(meta);
   const decisions = useDecisions(decisionsOn);
-  const otherHomeCount = useHomeCount(
-    privateAssistantView ? undefined : overviewState.data?.needs_me,
-    decisions.pending.length,
-    privateAssistantView ? undefined : overviewState.data,
-  );
   const templatePendingCount = useHostedTemplatePendingCount();
   const issues = issuesState.data ?? [];
   const projects = projectsState.data ?? [];
@@ -559,10 +551,6 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   const hosted = meta ? meta.hosted === true : undefined;
   const templateReviewEnabled = Boolean(hostedBoard && meta?.signed_in === true && meta.session?.origin === "public" && sessionAdmissible(meta.session) && viewerSub && !viewerSub.startsWith("operator-token:"));
   const templateReviewCanApprove = templateReviewEnabled && meta?.session?.user?.role === "operator" && meta?.operator === true && !readOnly;
-  const homeCount =
-    otherHomeCount +
-    (!readOnly && documentFollowUps?.status === "ready" ? documentFollowUps.pending.length : 0) +
-    (templateReviewCanApprove ? templatePendingCount : 0);
   const actor = meta?.actor ?? "operator (ui)";
   // Platform operator sessions do not own a private app-agent setting.
   const appAgentSession = hosted && meta?.signed_in && meta.session?.id && viewerSub && !viewerSub.startsWith("operator-token:")
@@ -872,6 +860,28 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
     clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 4200);
   }, []);
+  // Share the rail's verified actions with the sidebar. Poll only on Home.
+  const managedDelivery = useManagedDeliveryActivity(
+    !hostedBoard || readOnly || privateAssistantView ? undefined : overviewState.data?.managed_delivery_targets,
+    screen === "home",
+    (ready) => {
+      const first = ready[0]!;
+      say("ok", ready.length > 1
+        ? t("{count} pull requests need your decision in Activity.").replace("{count}", String(ready.length))
+        : t(first.phase === "ready_to_queue"
+          ? "{issue} is approved and ready to queue."
+          : "{issue} is ready for your approval.").replace("{issue}", first.issue));
+    },
+  );
+  const homeCount =
+    useHomeCount(
+      privateAssistantView ? undefined : overviewState.data?.needs_me,
+      decisions.pending.length,
+      privateAssistantView ? undefined : overviewState.data,
+      managedDelivery,
+    ) +
+    (!readOnly && documentFollowUps?.status === "ready" ? documentFollowUps.pending.length : 0) +
+    (templateReviewCanApprove ? templatePendingCount : 0);
   // CAD-2103: the Browser tab's failures reach the person here.
   useEffect(() => onBrowserAlert((text) => say("err", t(text))), [say, t]);
 
@@ -1548,6 +1558,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             templateReviewEnabled={templateReviewEnabled}
             templateReviewCanApprove={templateReviewCanApprove}
             overview={overviewState}
+            managedDelivery={managedDelivery}
             documentFollowUps={documentFollowUps}
             onOpenIssue={openHomeChatIssue}
             onOpenDecision={openDecision}

@@ -15,7 +15,7 @@ export type TodoCategory = "all" | "approvals" | "reviews" | "blocked";
 export type TodoCategoryKey = Exclude<TodoCategory, "all">;
 export type FeedCategory = "all" | "action" | "working" | "uploaded" | "completed" | "external";
 export type FeedCategoryKey = Exclude<FeedCategory, "all">;
-export type RailTone = "warn" | "info" | "ok" | "fail";
+export type RailTone = "warn" | "info" | "ok" | "fail" | "muted";
 
 export interface TodoPresentation {
   tone: Exclude<RailTone, "ok">;
@@ -116,7 +116,7 @@ export type UnifiedTodoItem =
   | { kind: "routine_step_hold"; key: string; category: "approvals"; run: RoutineRun }
   | { kind: "routine_proposal"; key: string; category: "approvals"; proposal: StagedRoutineProposal }
   | { kind: "waiting_routine"; key: string; category: "reviews"; routine: Routine }
-  | { kind: "document"; key: string; category: "reviews"; doc: DocumentFollowUp }
+  | { kind: "document"; key: string; category: "approvals"; doc: DocumentFollowUp }
   | { kind: "template"; key: string; category: "reviews"; template: TemplateSummary }
   | { kind: "local_assignment"; key: string; category: "blocked" | "reviews"; item: HostedLocalAssignmentTodo };
 

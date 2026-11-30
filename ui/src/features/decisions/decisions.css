@@ -83,7 +83,7 @@
 .dx-batch-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: var(--text-micro); color: var(--color-ink-400); overflow-wrap: anywhere; }
 .dx-batch-item-err { font-size: var(--text-label); color: var(--color-fail); overflow-wrap: anywhere; }
 .dx-batch-all { display: grid; gap: 0.65rem; }
-.todo-batch-summary { display: grid; gap: 0.35rem; }
+.todo-batch-summary { display: grid; gap: 0.35rem; margin-top: 0.25rem; }
 .todo-batch-samples { display: flex; flex-wrap: wrap; gap: 0.25rem 0.45rem; font-size: var(--text-micro); color: var(--color-ink-400); }
 .todo-batch-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0.06rem 0.4rem; border-radius: 0.35rem; border: 1px solid var(--color-ink-700); background: var(--color-ink-850); color: var(--color-ink-300); }
 @media (max-width: 639px) { .dx-batch-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

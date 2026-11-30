@@ -50,6 +50,7 @@ import { atTail, jumpLabel, repinOnResize, showJumpPill, tailTop } from "./dock"
 import MasterChips from "./MasterChips";
 import ConversationIdCopy from "./ConversationIdCopy";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
+import type { ManagedDeliveryActivity } from "./useManagedDeliveryActivity";
 import { homeDecisions, useDecisions } from "../decisions/useDecisions";
 import { StagedSourceContext } from "../../ui/StagedChip";
 import { askDraft, type HomeNeed } from "./needs";
@@ -92,7 +93,6 @@ import {
   type Follow,
 } from "./scrollFollow";
 import { sendToMaster } from "./send";
-import { agentOn } from "../../lib/agentOn";
 import SinceCard from "./SinceCard";
 import {
   discardPending,
@@ -769,6 +769,7 @@ export default function Home({
   viewerIsMember = false,
   sessionId = null,
   overview,
+  managedDelivery,
   documentFollowUps,
   onOpenIssue,
   onToast,
@@ -815,6 +816,7 @@ export default function Home({
    *  re-login as another member never reads the previous chat. */
   sessionId?: string | null;
   overview: ResourceState<Overview>;
+  managedDelivery?: ManagedDeliveryActivity;
   documentFollowUps?: DocumentFollowUpState;
   onOpenIssue: (id: string) => void;
   onToast?: (msg: string) => void;
@@ -900,6 +902,7 @@ export default function Home({
         viewerSub={viewerSub}
         supportWorkspaceId={supportWorkspaceId}
         overview={overview}
+        managedDelivery={managedDelivery}
         documentFollowUps={documentFollowUps}
         onOpenIssue={onOpenIssue}
         onToast={onToast}
@@ -933,6 +936,7 @@ function MasterHome({
   viewerSub = null,
   supportWorkspaceId,
   overview,
+  managedDelivery,
   documentFollowUps,
   onOpenIssue,
   onToast,
@@ -965,6 +969,7 @@ function MasterHome({
   onClearDeepLinkAction?: () => void;
   operator?: boolean | null;
   overview: ResourceState<Overview>;
+  managedDelivery?: ManagedDeliveryActivity;
   documentFollowUps?: DocumentFollowUpState;
   onOpenIssue: (id: string) => void;
   onToast?: (msg: string) => void;
@@ -1742,6 +1747,7 @@ function MasterHome({
       <aside className="absolute rail:static min-w-0 rail:order-2 rail:h-full rail:min-h-0">
         <NeedsRail
           overview={overview}
+          managedDelivery={managedDelivery}
           documentFollowUps={documentFollowUps}
           templateRail={templateRail}
           templateCount={templateCount}
@@ -1769,10 +1775,6 @@ function MasterHome({
             text: `Check in with ${item.alias}${item.ticket_id ? ` on ${item.ticket_id}` : ""}. Latest update (${item.state_label}): ${item.latest_action}. What is the current progress, and does anything need my input?`,
             refs: [], n: s.n + 1,
           })) : undefined}
-          onAskAgent={(agent, update) => setSeed((s) => ({
-            text: `Check in with ${agent.alias}${agentOn(agent).length ? ` on ${agentOn(agent).join(", ")}` : ""}. ${update ? `Their latest update: ${update.label}${update.text ? ` — ${update.text.slice(0, 1200)}` : ""}. ` : ""}What is the current progress, and does anything need my input?`,
-            refs: [], n: s.n + 1,
-          }))}
           onSent={engage}
         />
       </aside>

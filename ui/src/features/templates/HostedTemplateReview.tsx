@@ -245,7 +245,7 @@ export function useHostedTemplateReview({ enabled, canApprove, onCompose }: {
         opener.focus({ preventScroll: true });
         return;
       }
-      const fallback = Array.from(document.querySelectorAll<HTMLElement>(".needbtn, .needsrail .todo-tabs > button, .slimrail"))
+      const fallback = Array.from(document.querySelectorAll<HTMLElement>(".needbtn, .needsrail [data-home-activity-focus], .slimrail"))
         .find((element) => element.isConnected && element.getClientRects().length > 0);
       fallback?.focus();
     }, 10);

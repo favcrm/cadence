@@ -104,7 +104,7 @@ async function render() {
   await React.act(async () => {
     root.render(React.createElement(NeedsRail, {
       overview, readOnly: false, onOpenIssue: () => {}, permissionsHref: "/settings/permissions",
-      onAsk: () => {}, onOpenDecision: () => {}, onAskAgent: () => {}, decisions: true,
+      onAsk: () => {}, onOpenDecision: () => {}, decisions: true,
     }));
   });
   const cards = () => Array.from(host.querySelectorAll('[data-need="staged_write"]')) as HTMLElement[];
@@ -151,7 +151,7 @@ const setNote = async (value: string) => {
   const c = v.cards()[0]!;
   assert(text(c.querySelector(".todo-title")) === "Jamie asks for Profit and loss · 1 Jul – 30 Sep 2026 · Prior year", `headline (got "${text(c.querySelector(".todo-title"))}")`);
   assert(text(c.querySelector(".rc-source")) === "Accounting", "the app is the source");
-  assert(text(c.querySelector(".todo-meta")) === "Preparing the Q4 budget review on Thursday.", "the reason is the summary");
+  assert(text(c.querySelector(".rc-summary")) === "Preparing the Q4 budget review on Thursday.", "the reason is the summary");
   await open(v);
   const d = drawerEl()!;
   const body = text(d);

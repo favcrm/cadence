@@ -1,41 +1,31 @@
 import { useEffect, useState } from "react";
-import { activityTimeMs } from "../../lib/fmt";
 import { useTranslate } from "../../lib/locale";
-import type { Agent, AgentFeedItem, AgentTask, DocumentFollowUp } from "../../lib/types";
+import type { AgentFeedItem, DocumentFollowUp } from "../../lib/types";
 import Button from "../../ui/Button";
 import Link from "../../ui/Link";
 import AgentAvatar, { agentLook } from "../agents/AgentAvatar";
-import { agentThreadHref } from "../agents/AgentBlocks";
 import { useAssistantActor } from "../assistant/AssistantIdentity";
 import { displayName } from "../assistant/identity";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import { ageText, failureReason, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
-import { agentWorkHref, type AgentUpdate } from "./agentUpdateModel";
+import { agentWorkHref } from "./agentUpdateModel";
 import { feedToneForState, formatFeedAge, isLiveFeedState } from "./feedRailModel";
-import { ageLabel, ageWords, metaLine, updateTitle, type HomeNeed } from "./needs";
+import { ageWords, metaLine, updateTitle, type HomeNeed } from "./needs";
 import { decidedWriteStatusLabel } from "./railModel";
 
 export type RailFeedTarget =
   | { kind: "feed_item"; item: AgentFeedItem }
-  | {
-      kind: "agent";
-      agent: Agent;
-      updates: readonly AgentUpdate[];
-      tasks: readonly AgentTask[];
-      stateLabel: string;
-    }
   | { kind: "document"; doc: DocumentFollowUp & { outcome: "approved" | "delivered" } }
   | { kind: "decided_write"; write: StagedWrite }
   | { kind: "info_need"; need: HomeNeed };
 
 /**
- * Read-only / talk-to-agent detail drawer for org Feed items.
+ * Read-only / talk-to-agent detail drawer for Home Activity.
  * Never renders approval mutations (`Approve`, `Approve & send`, `Request changes`).
  */
 export default function RailFeedDrawer({
   target,
   readOnly,
-  onAskAgent,
   onAskFeedItem,
   onAskNeed,
   onOpenIssue,
@@ -43,7 +33,6 @@ export default function RailFeedDrawer({
 }: {
   target: RailFeedTarget | null;
   readOnly: boolean;
-  onAskAgent?: (agent: Agent, update?: AgentUpdate) => void;
   onAskFeedItem?: (item: AgentFeedItem) => void;
   onAskNeed?: (need: HomeNeed) => void;
   onOpenIssue?: (id: string) => void;
@@ -91,8 +80,8 @@ export default function RailFeedDrawer({
     return (
       <DrawerShell
         kind="feed-detail"
-        label={t("Feed")}
-        kicker={t("Feed")}
+        label={t("Activity")}
+        kicker={t("Activity")}
         scrim="board"
         modal
         trapFocus
@@ -229,125 +218,6 @@ export default function RailFeedDrawer({
     );
   }
 
-  if (target.kind === "agent") {
-    const { agent, updates, tasks, stateLabel } = target;
-    const isWorking = agent.running > 0;
-    const look = typeof agent.look === "string" ? agent.look : undefined;
-    const context =
-      tasks.find((task) => task.title || task.job_title)?.title ??
-      tasks.find((task) => task.job_title)?.job_title ??
-      null;
-
-    return (
-      <DrawerShell
-        kind="feed-detail"
-        label={t("Feed")}
-        kicker={t("Feed")}
-        scrim="board"
-        modal
-        trapFocus
-        avatar={
-          <AgentAvatar
-            slug={agentLook(agent.alias, look ? { look } : agent.params)}
-            look={look}
-            size={36}
-            still={!isWorking}
-            active={isWorking}
-          />
-        }
-        title={agent.alias}
-        subtitle={context ?? undefined}
-        pills={
-          <span className="s-status-pill" data-tone={isWorking ? "ok" : agent.fenced ? "warn" : undefined}>
-            {t(stateLabel)}
-          </span>
-        }
-        secondary={
-          onAskAgent && !readOnly ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                onAskAgent(agent, updates[0]);
-                onClose(false);
-              }}
-            >
-              {t("Ask {name}").replace("{name}", () => assistantName)} ↗
-            </Button>
-          ) : undefined
-        }
-        primary={
-          <Link href={agentThreadHref(agent.alias)} className="btn btn-sm btn-primary" onClick={() => onClose(false)}>
-            {t("Talk to {alias}").replace("{alias}", () => agent.alias)} ↗
-          </Link>
-        }
-        tabs={[
-          {
-            id: "activity",
-            label: t("Activity"),
-            panel: (
-              <div className="dx-panel">
-                {tasks.length > 0 && (
-                  <div className="dx-kv-card">
-                    <div className="slabel">{t("Active assigned work")}</div>
-                    <ul className="space-y-2 mt-1">
-                      {tasks.map((task) => (
-                        <li key={task.task} className="text-label border-t border-ink-800 pt-2 first:border-t-0 first:pt-0">
-                          <div className="font-medium text-ink-100">{task.title ?? task.task}</div>
-                          <div className="text-micro text-ink-400">
-                            {task.task_state}
-                            {task.job_title ? ` · ${task.job_title}` : ""}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {updates.length > 0 ? (
-                  <div className="dx-kv-card">
-                    <div className="slabel">{t("Recent updates")}</div>
-                    <ul className="space-y-2.5 mt-1">
-                      {updates.map((u) => {
-                        const stamp = activityTimeMs(u.at);
-                        return (
-                          <li key={u.key} className="border-t border-ink-800 pt-2 first:border-t-0 first:pt-0 space-y-1">
-                            <div className="flex items-center justify-between gap-2 text-micro text-ink-400">
-                              <span className="font-medium text-ink-200">{t(u.label)}</span>
-                              <span className="flex items-center gap-2 num">
-                                {u.issue && onOpenIssue && (
-                                  <button type="button" className="lnk num" onClick={() => { onOpenIssue(u.issue!); onClose(false); }}>
-                                    {u.issue}
-                                  </button>
-                                )}
-                                {stamp ? <span>{ageLabel((Date.now() - stamp) / 1000)} {t("ago")}</span> : null}
-                              </span>
-                            </div>
-                            {u.text && <p className="text-label text-ink-300 whitespace-pre-wrap break-words">{u.text}</p>}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                ) : (
-                  <p className="text-label text-ink-400">{t("No recent progress notes.")}</p>
-                )}
-
-                <div className="flex items-center justify-between gap-2 text-micro text-ink-500">
-                  <span>{t("Work receipt only — private chats are never exposed.")}</span>
-                  <Link href={agentWorkHref(agent.alias)} className="lnk shrink-0" onClick={() => onClose(false)}>
-                    {t("Agent profile")}
-                  </Link>
-                </div>
-              </div>
-            ),
-          },
-        ]}
-        onClose={() => onClose()}
-      />
-    );
-  }
-
   if (target.kind === "document") {
     const doc = target.doc;
     const href = `/wiki?file=${encodeURIComponent(doc.id)}&version=${doc.version}`;
@@ -355,8 +225,8 @@ export default function RailFeedDrawer({
     return (
       <DrawerShell
         kind="feed-detail"
-        label={t("Feed")}
-        kicker={t("Feed")}
+        label={t("Activity")}
+        kicker={t("Activity")}
         scrim="board"
         modal
         trapFocus
@@ -393,8 +263,8 @@ export default function RailFeedDrawer({
     return (
       <DrawerShell
         kind="feed-detail"
-        label={t("Feed")}
-        kicker={t("Feed")}
+        label={t("Activity")}
+        kicker={t("Activity")}
         scrim="board"
         modal
         trapFocus
@@ -456,8 +326,8 @@ export default function RailFeedDrawer({
   return (
     <DrawerShell
       kind="feed-detail"
-      label={t("Feed")}
-      kicker={t("Feed")}
+      label={t("Activity")}
+      kicker={t("Activity")}
       scrim="board"
       modal
       trapFocus
