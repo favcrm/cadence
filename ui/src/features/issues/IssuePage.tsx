@@ -252,6 +252,11 @@ function PageBody({
 }) {
   const { t } = useLocale();
   const fieldsId = useId();
+  const projectsState = useQuery(resources.projects);
+  const projectPreset = useMemo(
+    () => (projectsState.data ?? []).find((p) => p.key === project)?.preset ?? null,
+    [projectsState.data, project],
+  );
   const { people, teammates } = useWorkspacePeopleDirectory(hosted === true, viewerSub);
   const items = useMemo(() => acceptanceItems(detail.body), [detail.body]);
   const pr = prRef(detail.refs);
@@ -614,6 +619,7 @@ function PageBody({
           <Fields
             detail={detail}
             epics={epics}
+            projectPreset={projectPreset}
             readOnly={readOnly}
             hosted={hosted === true}
             people={people}

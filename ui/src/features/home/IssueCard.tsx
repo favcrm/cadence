@@ -173,6 +173,14 @@ function IssueCardLoaded({
                   · {detail.deliverable.status === "approved" ? `${t("Approved")} v${detail.deliverable.version}` : `${t("Deliverable")} v${detail.deliverable.version}`}
                 </span>
               ) : null}
+              {detail.custom_fields &&
+                Object.entries(detail.custom_fields)
+                  .slice(0, 3)
+                  .map(([key, value]) => (
+                    <span key={key} className="text-micro text-ink-400" data-custom-field={key}>
+                      · {key}: {value}
+                    </span>
+                  ))}
               {pr ? <span className="num text-micro text-ink-300">· {pr.label}</span> : null}
               {ci ? (
                 <span className="num text-micro text-ink-300">

@@ -173,7 +173,78 @@ impl Shared {
             "financials_enabled": proj.financials_enabled.unwrap_or(false),
             "stages": cfg.stages,
             "milestones": cfg.milestones,
+            "custom_fields": cadence_core::issue::preset_custom_fields(proj.preset.as_deref()),
         }))
+    }
+
+    /// Agent or operator: update curated business fields (`custom_fields`,
+    /// `due_date`, `start_date`, `work_type`) on an admitted issue.
+    pub(super) fn rpc_issue_set_fields(&self, params: &Value, peer_pid: u32) -> Result<Value> {
+        let actor = self.resolve_business_actor(params, peer_pid)?;
+        let id = required_str(params, "id")?;
+        self.admit_issue(peer_pid, "issue_set_fields", id)?;
+        let due_date = optional_str(params, "due_date").map(str::to_string);
+        let start_date = optional_str(params, "start_date").map(str::to_string);
+        let work_type = optional_str(params, "work_type").map(str::to_string);
+        let custom_updates = match params.get("custom_fields") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(map)) => {
+                let mut updates = std::collections::BTreeMap::new();
+                for (k, v) in map {
+                    if !crate::issue::model::valid_custom_key(k) {
+                        return Err(Error::rejected(format!("Invalid custom field key '{k}'")));
+                    }
+                    let Some(s) = v.as_str() else {
+                        return Err(Error::rejected(format!(
+                            "Custom field '{k}' value must be a string"
+                        )));
+                    };
+                    updates.insert(k.clone(), s.to_string());
+                }
+                Some(updates)
+            }
+            Some(_) => {
+                return Err(Error::rejected(
+                    "custom_fields must be a JSON object of string values",
+                ))
+            }
+        };
+        if custom_updates.is_none()
+            && due_date.is_none()
+            && start_date.is_none()
+            && work_type.is_none()
+        {
+            return Err(Error::rejected(
+                "issue_set_fields requires at least one of custom_fields, due_date, start_date, work_type",
+            ));
+        }
+        let pm = self.pm()?;
+        let merged_custom = if let Some(updates) = custom_updates {
+            let (_proj, dir) = crate::issue::write::issue_dir(&pm, id)?;
+            let (front, _body) = crate::issue::write::load_front(&dir)?;
+            let mut merged = front.custom_fields;
+            for (k, v) in updates {
+                if v.trim().is_empty() {
+                    merged.remove(&k);
+                } else {
+                    merged.insert(k, v.trim().to_string());
+                }
+            }
+            Some(crate::issue::model::normalize_custom_fields(&merged)?)
+        } else {
+            None
+        };
+        let patch = crate::issue::write::IssuePatch {
+            custom_fields: merged_custom,
+            due_date,
+            start_date,
+            work_type,
+            ..Default::default()
+        };
+        let out =
+            crate::issue::write::patch_issue(&pm, id, &patch, None, &actor, Some(&self.state_dir))?;
+        self.wake();
+        Ok(out)
     }
 
     /// Read-only (agent or operator): Project Financials rollup.
@@ -481,5 +552,25 @@ mod tests {
                 "operator-only tool '{forbidden}' must not be in agent STATIC_TOOL_NAMES"
             );
         }
+    }
+
+    #[test]
+    fn preset_custom_fields_and_issue_set_fields_are_wired() {
+        assert!(cadence_core::issue::preset_custom_fields(Some("software")).is_empty());
+        assert!(cadence_core::issue::preset_custom_fields(None).is_empty());
+        let construction = cadence_core::issue::preset_custom_fields(Some("construction"));
+        let keys: Vec<&str> = construction.iter().map(|f| f.key).collect();
+        assert_eq!(keys, vec!["zone", "trade", "cost_code"]);
+        let marketing = cadence_core::issue::preset_custom_fields(Some("marketing"));
+        assert_eq!(
+            marketing.iter().map(|f| f.key).collect::<Vec<_>>(),
+            vec!["channel", "campaign"]
+        );
+        assert!(matches!(
+            caller_rule::rule_of("issue_set_fields"),
+            Some(caller_rule::Rule::Handler(_))
+        ));
+        assert!(cadence_agent::mcp_agent::STATIC_TOOL_NAMES.contains(&"issue_set_fields"));
+        assert!(cadence_agent::mcp_agent::STATIC_TOOL_NAMES.contains(&"project_schema"));
     }
 }

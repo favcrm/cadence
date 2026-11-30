@@ -206,6 +206,97 @@ pub fn valid_custom_key(key: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
+/// Curated custom field definition seeded by a project domain preset (CAD-2943).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PresetCustomField {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub placeholder: &'static str,
+}
+
+const GENERAL_CUSTOM_FIELDS: &[PresetCustomField] = &[PresetCustomField {
+    key: "stakeholder",
+    label: "Stakeholder",
+    placeholder: "e.g. Ops Lead",
+}];
+
+const CLIENT_DELIVERY_CUSTOM_FIELDS: &[PresetCustomField] = &[
+    PresetCustomField {
+        key: "client_contact",
+        label: "Client contact",
+        placeholder: "e.g. Sarah Chen",
+    },
+    PresetCustomField {
+        key: "billing_milestone",
+        label: "Billing milestone",
+        placeholder: "e.g. M2 Handover",
+    },
+];
+
+const MARKETING_CUSTOM_FIELDS: &[PresetCustomField] = &[
+    PresetCustomField {
+        key: "channel",
+        label: "Channel",
+        placeholder: "e.g. Instagram, Paid Search",
+    },
+    PresetCustomField {
+        key: "campaign",
+        label: "Campaign",
+        placeholder: "e.g. Q3 Brand Refresh",
+    },
+];
+
+const DESIGN_CUSTOM_FIELDS: &[PresetCustomField] = &[
+    PresetCustomField {
+        key: "format",
+        label: "Format",
+        placeholder: "e.g. Figma, Print PDF",
+    },
+    PresetCustomField {
+        key: "revision_round",
+        label: "Revision round",
+        placeholder: "e.g. Round 2",
+    },
+];
+
+const CONSTRUCTION_CUSTOM_FIELDS: &[PresetCustomField] = &[
+    PresetCustomField {
+        key: "zone",
+        label: "Site zone",
+        placeholder: "e.g. Floor 3, Lobby",
+    },
+    PresetCustomField {
+        key: "trade",
+        label: "Trade",
+        placeholder: "e.g. Electrical, Joinery",
+    },
+    PresetCustomField {
+        key: "cost_code",
+        label: "Cost code",
+        placeholder: "e.g. CC-02",
+    },
+];
+
+const OPERATIONS_CUSTOM_FIELDS: &[PresetCustomField] = &[PresetCustomField {
+    key: "department",
+    label: "Department",
+    placeholder: "e.g. Finance, HR",
+}];
+
+/// Return the curated typed custom fields for a project domain preset.
+/// Software and unset presets return an empty slice.
+pub fn preset_custom_fields(preset: Option<&str>) -> &'static [PresetCustomField] {
+    match preset {
+        Some("general") => GENERAL_CUSTOM_FIELDS,
+        Some("client_delivery") => CLIENT_DELIVERY_CUSTOM_FIELDS,
+        Some("marketing") => MARKETING_CUSTOM_FIELDS,
+        Some("design") => DESIGN_CUSTOM_FIELDS,
+        Some("construction") => CONSTRUCTION_CUSTOM_FIELDS,
+        Some("operations") => OPERATIONS_CUSTOM_FIELDS,
+        _ => &[],
+    }
+}
+
 /// Validate a custom field map (`<= CUSTOM_FIELDS_MAX` keys, values `<= 512` bytes).
 pub fn normalize_custom_fields(
     fields: &BTreeMap<String, String>,

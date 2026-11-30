@@ -215,10 +215,18 @@ fn tools(platform_tools: &[PlatformTool]) -> Value {
              "summary":{"type":"string","description":"Concise human-readable summary of the finished deliverable."},
              "artifact":{"type":"string","description":"Optional attached artifact filename."}},
              "required":["id","summary"],"additionalProperties":false}},
-        {"name":"project_schema","description":"Read a project's preset, stages, milestones, and financials flag.",
+        {"name":"project_schema","description":"Read a project's preset, stages, curated custom_fields, milestones, and financials flag.",
          "inputSchema":{"type":"object","properties":{
              "project":{"type":"string","description":"Project key."}},
              "required":["project"],"additionalProperties":false}},
+        {"name":"issue_set_fields","description":"Set curated business fields (custom_fields, due_date, start_date, work_type) on an admitted task. Pass an empty string value for a custom_fields key to clear it.",
+         "inputSchema":{"type":"object","properties":{
+             "id":{"type":"string","description":"Task/issue id (for example MKT-12)."},
+             "custom_fields":{"type":"object","additionalProperties":{"type":"string"},"description":"Map of preset custom field keys to string values (empty string removes a key)."},
+             "due_date":{"type":"string","description":"Optional ISO due date (YYYY-MM-DD) or empty string to clear."},
+             "start_date":{"type":"string","description":"Optional ISO start date (YYYY-MM-DD) or empty string to clear."},
+             "work_type":{"type":"string","description":"Optional work type slug or empty string to clear."}},
+             "required":["id"],"additionalProperties":false}},
         {"name":"project_financials_summary","description":"Read a project's budget lines, variations, quotations, invoices/bills, vendors, and margin KPIs.",
          "inputSchema":{"type":"object","properties":{
              "project":{"type":"string","description":"Project key."}},
@@ -541,6 +549,7 @@ fn rpc_tool(name: &str) -> Option<RpcParse> {
         "memory_propose" => Some(memory_propose_params),
         "thread_search" => Some(thread_search_params),
         "issue_deliverable_submit" => Some(deliverable_submit_params),
+        "issue_set_fields" => Some(issue_set_fields_params),
         "project_schema" => Some(project_schema_params),
         "project_financials_summary" => Some(project_financials_summary_params),
         "project_variation_propose" => Some(project_variation_propose_params),
@@ -573,6 +582,15 @@ fn deliverable_submit_params(args: &Value) -> Result<(&'static str, Value)> {
         args,
         &["id", "summary", "artifact"],
         &["id", "summary"],
+    )
+}
+
+fn issue_set_fields_params(args: &Value) -> Result<(&'static str, Value)> {
+    pass_allowed(
+        "issue_set_fields",
+        args,
+        &["id", "custom_fields", "due_date", "start_date", "work_type"],
+        &["id"],
     )
 }
 

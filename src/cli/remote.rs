@@ -1102,7 +1102,8 @@ fn verb_for(
             ));
         }
         Commands::Project {
-            action: ProjectCmd::Edit { .. } | ProjectCmd::Financials { .. },
+            action:
+                ProjectCmd::Edit { .. } | ProjectCmd::Schema { .. } | ProjectCmd::Financials { .. },
         } => {
             return Err(unsupported(
                 "project edit/financials",

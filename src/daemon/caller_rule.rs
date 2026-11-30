@@ -1390,6 +1390,10 @@ pub(crate) const RULES: &[(&str, Rule)] = &[
         "issue_deliverable_decide",
         Rule::Handler("operator_connection (CAD-2941)"),
     ),
+    (
+        "issue_set_fields",
+        Rule::Handler("resolve_business_actor + admit_issue (CAD-2943)"),
+    ),
     ("project_schema", Rule::Read),
     ("project_financials_summary", Rule::Read),
     (

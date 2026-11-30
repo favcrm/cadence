@@ -360,6 +360,14 @@ export default function NewProjectModal({
                   <span className="font-medium text-ink-200">{t("Stages:")}</span>{" "}
                   {Object.values(presetPresentation(preset).columns).join(" → ")}
                 </div>
+                {presetPresentation(preset).customFields.length > 0 && (
+                  <div className="mt-1">
+                    <span className="font-medium text-ink-200">{t("Fields:")}</span>{" "}
+                    {presetPresentation(preset)
+                      .customFields.map((f) => t(f.label))
+                      .join(", ")}
+                  </div>
+                )}
                 <label htmlFor={financialsId} className="mt-1.5 flex items-center gap-2 text-ink-300 cursor-pointer">
                   <input
                     id={financialsId}

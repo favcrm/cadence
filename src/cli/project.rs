@@ -132,6 +132,11 @@ pub(crate) enum ProjectCmd {
         #[arg(long)]
         financials: Option<bool>,
     },
+    /// Inspect a project's preset, stages, curated custom_fields, and milestones.
+    Schema {
+        /// Project key.
+        key: String,
+    },
     /// Project Financials: budget lines, variations, quotations, invoices/bills, and vendors.
     Financials {
         /// Project key.
@@ -350,6 +355,14 @@ pub(super) fn run_project(state_dir: &Path, action: ProjectCmd) -> Result<i32> {
                     "target_date": target_date,
                     "financials_enabled": financials,
                 }),
+            )?);
+            Ok(0)
+        }
+        ProjectCmd::Schema { key } => {
+            print_json(&client::rpc(
+                state_dir,
+                "project_schema",
+                json!({ "project": key }),
             )?);
             Ok(0)
         }

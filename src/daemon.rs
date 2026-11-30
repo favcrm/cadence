@@ -5236,6 +5236,7 @@ impl Shared {
             "milestone_upsert" => self.rpc_milestone_upsert(params, peer_pid),
             "issue_deliverable_submit" => self.rpc_issue_deliverable_submit(params, peer_pid),
             "issue_deliverable_decide" => self.rpc_issue_deliverable_decide(params, peer_pid),
+            "issue_set_fields" => self.rpc_issue_set_fields(params, peer_pid),
             "project_schema" => self.rpc_project_schema(params, peer_pid),
             "project_financials_summary" => self.rpc_project_financials_summary(params, peer_pid),
             "project_budget_upsert" => self.rpc_project_budget_upsert(params, peer_pid),

@@ -30,6 +30,17 @@ function assertEq(actual: unknown, expected: unknown, label: string): void {
   const con = presetPresentation("construction");
   assertEq(con.defaultFinancialsEnabled, true, "construction financials default");
   assertEq(con.columns.review, "Inspection", "construction review column");
+  assertEq(
+    con.customFields.map((f) => f.key),
+    ["zone", "trade", "cost_code"],
+    "construction customFields",
+  );
+  assertEq(
+    mkt.customFields.map((f) => f.key),
+    ["channel", "campaign"],
+    "marketing customFields",
+  );
+  assertEq(sw.customFields, [], "software customFields empty");
 }
 
 // 2. Owner formatting resolves known agents/<id> and formats usr_<id>.
