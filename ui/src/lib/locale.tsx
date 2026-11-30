@@ -3472,6 +3472,8 @@ Object.assign(zhTW, {
   "Hosted App": "託管應用程式",
   "Browse Apps": "瀏覽應用程式",
   "View in Apps": "在應用程式檢視",
+  "This app is not available in the Apps catalog.": "此應用程式目前未於「應用程式」目錄中上架。",
+  "Open full catalog page": "開啟完整目錄頁面",
   "Only a workspace owner can install apps. Ask an owner to review it in Apps.": "只有工作區擁有者可以安裝應用程式，請通知擁有者在「應用程式」中審閱並安裝。",
   "Starter playbook seeded at hire": "聘用時預填初始工作手冊",
   "Bound apps restrict which workspace apps this specialist can call. Install missing apps anytime in Apps.": "已綁定的應用會限制此專員可呼叫的工作區應用；缺少的應用可隨時於「應用程式」安裝。",

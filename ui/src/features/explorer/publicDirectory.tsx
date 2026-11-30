@@ -285,7 +285,7 @@ export async function loadPublicVersions(app: PublicApp, signal: AbortSignal): P
 
 /** The verified operator list, or the member-readable home rows — never a
  * privileged read for a member, and refreshable for readback. */
-function useBoardInstalls(viewer: Viewer): {
+export function useBoardInstalls(viewer: Viewer): {
   rows: InstallRef[] | null;
   error: string | null;
   loading: boolean;
@@ -557,7 +557,7 @@ export function PublicDirectory({ viewer, afterListings }: {
 
 /** A requested release or the directory's explicit recommendation.
  * Missing metadata never chooses a different release for the user. */
-function selectedRelease(versions: PublicVersions | null, requested: string | null): { release: PublicRelease | null; missing: boolean } {
+export function selectedRelease(versions: PublicVersions | null, requested: string | null): { release: PublicRelease | null; missing: boolean } {
   if (versions === null) return { release: null, missing: false };
   const releases = versions.releases;
   const byVersion = (version: string | null) => releases.find((item) => item.version === version) ?? null;

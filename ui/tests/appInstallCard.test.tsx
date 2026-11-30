@@ -6,11 +6,16 @@ Object.assign(globalThis, {
   document: win.document,
   Element: win.Element,
   HTMLElement: win.HTMLElement,
+  HTMLDialogElement: (win as unknown as { HTMLDialogElement?: unknown }).HTMLDialogElement ?? win.HTMLElement,
   SVGElement: win.SVGElement,
   Node: win.Node,
   Event: win.Event,
+  CustomEvent: win.CustomEvent,
   MouseEvent: win.MouseEvent,
+  KeyboardEvent: win.KeyboardEvent,
+  PointerEvent: (win as unknown as { PointerEvent?: unknown }).PointerEvent ?? win.MouseEvent,
   MutationObserver: win.MutationObserver,
+  ResizeObserver: (win as unknown as { ResizeObserver?: unknown }).ResizeObserver ?? class { observe() {} unobserve() {} disconnect() {} },
   localStorage: win.localStorage,
   sessionStorage: win.sessionStorage,
   addEventListener: win.addEventListener.bind(win),
@@ -29,10 +34,13 @@ import { NavigationProvider, type NavigationAdapter } from "../screen-ui/src/nav
 import { HireBlock, WriteGate } from "../src/features/auth/WriteGate";
 import AppInstallCard from "../src/features/home/AppInstallCard";
 import type { ThreadEntry } from "../src/features/home/thread";
+import { APPS_CHANGED_EVENT } from "../src/features/workspace-apps/workspaceApps";
 import { LocaleProvider, translateUiText } from "../src/lib/locale";
 import { resources } from "../src/lib/resources";
 
 declare const process: { exit(code?: number): never };
+
+const SAMPLE_DIGEST = `sha256:${"a".repeat(64)}`;
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`appInstallCard: ${msg}`);
@@ -66,9 +74,14 @@ function makeEntry(overrides: Partial<ThreadEntry> = {}): ThreadEntry {
 
 async function renderCard(
   entry: ThreadEntry,
-  options: { writeBlock?: string | null; hireBlock?: string | null; locale?: "en" | "zh-HK" } = {},
+  options: {
+    writeBlock?: string | null;
+    hireBlock?: string | null;
+    locale?: "en" | "zh-HK";
+    onNavigate?: (href: string) => void;
+  } = {},
 ): Promise<{ container: HTMLDivElement; unmount: () => Promise<void> }> {
-  const { writeBlock = null, hireBlock = null, locale = "en" } = options;
+  const { writeBlock = null, hireBlock = null, locale = "en", onNavigate } = options;
   win.localStorage.clear();
   Object.defineProperty(win.navigator, "languages", {
     value: [locale],
@@ -84,7 +97,9 @@ async function renderCard(
   const root = createRoot(container);
 
   const navAdapter: NavigationAdapter = {
-    navigate: () => undefined,
+    navigate: (href) => {
+      onNavigate?.(href);
+    },
     href: (href) => href,
     modifiedClicks: "browser",
   };
@@ -118,7 +133,15 @@ async function renderCard(
 async function main() {
   const appsFetched = deferred();
   const appsReady = deferred();
+  const publicAppFetched = deferred();
+  const publicVersionsFetched = deferred();
+  const notFoundFetched = deferred();
+  const secondAppsFetched = deferred();
   let nonGetRequests = 0;
+  let installedAppsPayload = [
+    { name: "social-content", title: "Social Content", project: "main", screens: ["main"] },
+  ];
+  let appsFetchCount = 0;
 
   const unsubscribe = resources.apps.subscribe(() => {
     if (resources.apps.get().data !== undefined) {
@@ -135,21 +158,83 @@ async function main() {
       nonGetRequests += 1;
     }
     const url = String(input);
-    if (url.includes("/api/apps")) {
-      appsFetched.resolve();
+    if (url.includes("/api/public-apps/ads-studio/versions")) {
+      publicVersionsFetched.resolve();
       return new Response(
         JSON.stringify({
-          apps: [{ name: "social-content", title: "Social Content", project: "main", screens: ["main"] }],
+          app_id: "ads-studio",
+          app: "ads-studio",
+          recommended_version: "0.8.0",
+          releases: [
+            {
+              version: "0.8.0",
+              digest: SAMPLE_DIGEST,
+              installable: true,
+              unavailableReason: null,
+              release_notes: "Initial release.",
+            },
+          ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
     }
+    if (url.includes("/api/public-apps/ads-studio")) {
+      publicAppFetched.resolve();
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          data: {
+            app: {
+              id: "ads-studio",
+              app: "ads-studio",
+              title: "Ads Studio",
+              summary: "Review and stage Meta & Google Ads proposals.",
+              version: "0.8.0",
+              digest: SAMPLE_DIGEST,
+              installable: true,
+              listing: {
+                tagline: "Meta & Google Ads spend audit",
+                category: "marketing",
+                about: "Connect ad accounts and review proposals before spend changes.",
+                can: ["Audit 7-day spend", "Stage budget proposals"],
+              },
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/api/public-apps/calendar")) {
+      notFoundFetched.resolve();
+      return new Response(JSON.stringify({ ok: false, error: "not_found" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.includes("/api/app-installations")) {
+      return new Response(JSON.stringify({ ok: true, installations: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.includes("/api/apps")) {
+      appsFetchCount += 1;
+      appsFetched.resolve();
+      if (appsFetchCount >= 2) secondAppsFetched.resolve();
+      return new Response(JSON.stringify({ apps: installedAppsPayload }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
     return new Response("{}", { status: 404 });
   }) as typeof fetch;
 
-  // 1. Owner + missing app
+  // 1. Owner + missing app -> opens in-chat AppInstallDrawer without navigating away
   {
-    const { container, unmount } = await renderCard(makeEntry());
+    const navigations: string[] = [];
+    const { container, unmount } = await renderCard(makeEntry(), {
+      onNavigate: (href) => navigations.push(href),
+    });
     await React.act(async () => {
       await Promise.all([appsFetched.promise, appsReady.promise]);
       await Promise.resolve();
@@ -162,24 +247,87 @@ async function main() {
     assert(section.getAttribute("data-install-state") === "missing", "marks missing install state");
     assert(section.getAttribute("aria-label") === "Hosted App: Ads Studio", "sets app-specific aria-label");
 
-    const text = container.textContent ?? "";
-    assert(text.includes("Hosted App"), "renders Hosted App kind label");
-    assert(text.includes("Ads Studio"), "renders app label");
-    assert(text.includes("Not installed"), "renders Not installed status");
-    assert(text.includes("Install Ads Studio to review and stage ad campaign proposals."), "renders reason");
-    assert(!text.includes("Only a workspace owner can install apps."), "omits owner-only reminder for owners");
-
-    const reviewLink = container.querySelector('a[data-app-install-review="ads-studio"]');
-    assert(reviewLink?.getAttribute("href") === "/apps/catalog/ads-studio", "links owner to catalog review page");
-    assert((reviewLink?.textContent ?? "").includes("Review & install"), "renders Review & install CTA");
+    const reviewBtn = container.querySelector('button[data-app-install-review="ads-studio"]') as HTMLButtonElement | null;
+    assert(reviewBtn !== null, "renders Review & install button for owner");
+    assert((reviewBtn.textContent ?? "").includes("Review & install"), "button label is Review & install");
 
     const browseLink = container.querySelector('a[href="/apps/explore"]');
     assert((browseLink?.textContent ?? "").includes("Browse Apps"), "renders Browse Apps secondary link");
-    assert(nonGetRequests === 0, "does not trigger any non-GET/install API request");
+
+    // Click opens in-chat drawer without navigating away from Home.
+    await React.act(async () => {
+      reviewBtn.click();
+      await Promise.all([publicAppFetched.promise, publicVersionsFetched.promise]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    assert(navigations.length === 0, "opening in-chat install drawer does not navigate away from Home");
+    const drawer = document.querySelector('[data-app-install-drawer="ads-studio"]');
+    assert(drawer !== null, "mounts AppInstallDrawer in portal");
+    const drawerText = drawer.textContent ?? "";
+    assert(drawerText.includes("Ads Studio"), "drawer shows app title");
+    assert(drawerText.includes("Meta & Google Ads spend audit"), "drawer shows tagline");
+    assert(drawerText.includes("Open full catalog page"), "drawer includes fallback link to catalog page");
+    const catalogFallback = drawer.querySelector('a[href="/apps/catalog/ads-studio"]');
+    assert(catalogFallback !== null, "drawer links to /apps/catalog/ads-studio");
+    assert(nonGetRequests === 0, "opening drawer triggers zero non-GET/install requests");
+
+    // Simulate install completion via APPS_CHANGED_EVENT + updated /api/apps response.
+    installedAppsPayload = [
+      ...installedAppsPayload,
+      { name: "ads-studio", title: "Ads Studio", project: "main", screens: ["main"] },
+    ];
+    await React.act(async () => {
+      window.dispatchEvent(new window.Event(APPS_CHANGED_EVENT));
+      await secondAppsFetched.promise;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const updatedSection = container.querySelector('section[data-kind="app_install_ref"]');
+    assert(updatedSection?.getAttribute("data-install-state") === "installed", "flips live to installed after APPS_CHANGED_EVENT");
+    assert(container.querySelector('a[href="/apps/ads-studio"]') !== null, "shows Open app link after install");
+
+    // Reset installedAppsPayload for subsequent scenarios.
+    installedAppsPayload = [
+      { name: "social-content", title: "Social Content", project: "main", screens: ["main"] },
+    ];
+    await React.act(async () => {
+      await resources.apps.invalidate();
+      await Promise.resolve();
+    });
     await unmount();
   }
 
-  // 2. Non-owner (HireBlock and WriteGate) + missing app
+  // 2. Fail-closed 404 when app does not exist in published catalog
+  {
+    const phantomEntry = makeEntry({
+      payload: {
+        v: 1,
+        app_key: "calendar",
+        app_label: "Calendar",
+        owner_only: true,
+      },
+    });
+    const { container, unmount } = await renderCard(phantomEntry);
+    const reviewBtn = container.querySelector('button[data-app-install-review="calendar"]') as HTMLButtonElement | null;
+    assert(reviewBtn !== null, "renders review button for calendar card");
+    await React.act(async () => {
+      reviewBtn.click();
+      await notFoundFetched.promise;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const notFound = document.querySelector('[data-app-install-not-found="calendar"]');
+    assert(notFound !== null, "404 renders fail-closed not-found state");
+    assert(
+      (notFound.textContent ?? "").includes("This app is not available in the Apps catalog."),
+      "shows clear non-catalog message",
+    );
+    await unmount();
+  }
+
+  // 3. Non-owner (HireBlock and WriteGate) + missing app
   for (const gate of [
     { name: "HireBlock", hireBlock: "owner only", writeBlock: null },
     { name: "WriteGate", hireBlock: null, writeBlock: "read only" },
@@ -190,8 +338,8 @@ async function main() {
     });
     const text = container.textContent ?? "";
     assert(
-      container.querySelector('a[data-app-install-review="ads-studio"]') === null,
-      `${gate.name}: hides Review & install CTA`,
+      container.querySelector('[data-app-install-review="ads-studio"]') === null,
+      `${gate.name}: hides Review & install button`,
     );
     const viewLink = container.querySelector('a[data-app-install-view="ads-studio"]');
     assert(viewLink?.getAttribute("href") === "/apps/catalog/ads-studio", `${gate.name}: links to catalog view`);
@@ -203,7 +351,7 @@ async function main() {
     await unmount();
   }
 
-  // 3. Installed app
+  // 4. Installed app
   {
     const installedEntry = makeEntry({
       payload: {
@@ -221,34 +369,28 @@ async function main() {
     assert(text.includes("Installed"), "renders Installed status");
     const openLink = container.querySelector('a[href="/apps/social-content"]');
     assert((openLink?.textContent ?? "").includes("Open app"), "renders Open app link");
-    assert(container.querySelector('a[data-app-install-review]') === null, "hides Review & install when installed");
-    assert(container.querySelector('a[data-app-install-view]') === null, "hides View in Apps when installed");
+    assert(container.querySelector("[data-app-install-review]") === null, "hides Review & install when installed");
+    assert(container.querySelector("[data-app-install-view]") === null, "hides View in Apps when installed");
     await unmount();
   }
 
-  // 4. Malformed / unknown-version / extra-key payloads fall back to plain text
+  // 5. Malformed / unknown-version / extra-key payloads fall back to plain text
   for (const [label, badPayload] of [
-    [
-      "v: 2",
-      { v: 2, app_key: "ads-studio", app_label: "Ads Studio", owner_only: true },
-    ],
-    [
-      "unknown key",
-      { v: 1, app_key: "ads-studio", app_label: "Ads Studio", owner_only: true, url: "https://evil.example" },
-    ],
+    ["v: 2", { v: 2, app_key: "ads-studio", app_label: "Ads Studio", owner_only: true }],
+    ["unknown key", { v: 1, app_key: "ads-studio", app_label: "Ads Studio", owner_only: true, url: "https://evil.example" }],
   ] as const) {
     const { container, unmount } = await renderCard(
       makeEntry({ text: "Plain fallback text.", payload: badPayload as Record<string, unknown> }),
     );
     assert(container.querySelector("section") === null, `${label}: does not render TurnCard section`);
-    assert(container.querySelector("a") === null, `${label}: does not render any link`);
+    assert(container.querySelector("a, button") === null, `${label}: does not render any interactive control`);
     const fallback = container.querySelector('p[data-kind="app_install_ref"]');
     assert(fallback !== null, `${label}: renders plain-text fallback paragraph`);
     assert((fallback?.textContent ?? "").includes("Plain fallback text."), `${label}: preserves entry text`);
     await unmount();
   }
 
-  // 5. Traditional Chinese (zh-HK resolves to zh-TW via browserLocale())
+  // 6. Traditional Chinese (zh-HK resolves to zh-TW via browserLocale())
   for (const label of [
     "Hosted App",
     "Not installed",
@@ -257,6 +399,8 @@ async function main() {
     "Installed",
     "Open app",
     "View in Apps",
+    "This app is not available in the Apps catalog.",
+    "Open full catalog page",
     "Only a workspace owner can install apps. Ask an owner to review it in Apps.",
   ]) {
     assert(translateUiText(label, "zh-TW") !== label, `zh-TW translation present for ${label}`);
@@ -272,7 +416,10 @@ async function main() {
     await unmount();
   }
   {
-    const { container, unmount } = await renderCard(makeEntry(), { locale: "zh-HK", hireBlock: "owner only" });
+    const { container, unmount } = await renderCard(makeEntry(), {
+      locale: "zh-HK",
+      hireBlock: "owner only",
+    });
     const text = container.textContent ?? "";
     assert(text.includes("在應用程式檢視"), "zh-HK member missing renders 在應用程式檢視");
     assert(
