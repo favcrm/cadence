@@ -495,6 +495,9 @@ impl Assignment {
         if let Some(kind) = &self.unsupported_kind {
             row["kind"] = json!(kind);
         }
+        if let Some(deliverable) = &self.deliverable {
+            row["deliverable"] = deliverable.clone();
+        }
         row
     }
 
@@ -572,11 +575,8 @@ fn parse_references(value: &Value, issue: &str) -> Result<()> {
 /// A header, because the board's request bodies and queries refuse unknown
 /// fields: an older board ignores a header and would reject anything else.
 pub(super) const CLIENT_FEATURES_HEADER: &str = "X-Cadence-Client-Features";
-///
-/// It does not announce work kinds, so a board must not send this client a
-/// non-dev row. `unsupported_kind` is the defence if one arrives anyway.
 pub(super) const CLIENT_FEATURES: &str =
-    "assignment-unknown-keys,event-unknown-types,target-agent,daemon-spawn,daemon-resume";
+    "assignment-unknown-keys,event-unknown-types,target-agent,daemon-spawn,daemon-resume,work-kind.research,work-kind.design,work-kind.business,work-kind.manual,result-deliverable,claim-session";
 
 pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
     let Some(object) = value.as_object() else {
@@ -753,6 +753,11 @@ pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
         created_by_subject_id: created_by.to_string(),
         client_agent_id,
         profile_id,
+        session_key: match value.get("session_key") {
+            None => None,
+            Some(_) => optional_text(value, "session_key")?,
+        },
+        deliverable: value.get("deliverable").cloned(),
         target_agent_id,
         spawn,
         resume,

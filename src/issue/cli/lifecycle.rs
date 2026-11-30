@@ -19,7 +19,13 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
             by,
             take_over,
             profile,
+            kind,
         } => {
+            if kind.is_some() {
+                return Err(Error::rejected(
+                    "--kind is only available for hosted repo-free starts",
+                ));
+            }
             if profile.is_some() {
                 return Err(Error::rejected(
                     "--profile is a hosted-org session start; a local org claims through the daemon instead",

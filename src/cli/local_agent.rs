@@ -92,9 +92,12 @@ pub(crate) enum LocalAgentAction {
         state: String,
         #[arg(long)]
         text: Option<String>,
-        /// 40 or 64 lowercase hex characters. Required for result.
-        #[arg(long)]
+        /// 40 or 64 lowercase hex characters. Required for a dev result.
+        #[arg(long, conflicts_with = "artifact")]
         head: Option<String>,
+        /// Qualified artifact reference for a repo-free result.
+        #[arg(long)]
+        artifact: Option<String>,
     },
     /// Move or cancel a live assignment.
     Reassign {
@@ -341,8 +344,15 @@ pub(super) fn run(
             state,
             text,
             head,
+            artifact,
         } => {
-            let value = coord.report(assignment, state, text.as_deref(), head.as_deref())?;
+            let value = coord.report_with_artifact(
+                assignment,
+                state,
+                text.as_deref(),
+                head.as_deref(),
+                artifact.as_deref(),
+            )?;
             if *state == "result" {
                 // The assignment ends here; the ticket does not move on its own.
                 // Say the next step instead of leaving the session to infer it.
@@ -413,9 +423,20 @@ pub(super) fn start(
     name: Option<&str>,
     profile: Option<&str>,
     base: Option<&str>,
+    kind: Option<&str>,
     wake_timeout: u64,
     local_state: Option<PathBuf>,
 ) -> Result<i32> {
+    if let Some(kind) = kind {
+        if repo.is_some() || name.is_some() || base.is_some() {
+            return Err(Error::usage(
+                "--kind cannot be combined with --repo, --name, or --base; nothing was sent",
+            ));
+        }
+        let profile =
+            profile.ok_or_else(|| Error::usage("--kind requires --profile; nothing was sent"))?;
+        return finish(&coordinator(target)?.start_repo_free(id, profile, kind)?);
+    }
     let Some(repo) = repo else {
         return Err(Error::usage(
             "hosted issue start requires --repo <local git checkout>; nothing was sent",

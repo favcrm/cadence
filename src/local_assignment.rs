@@ -63,6 +63,15 @@ mod cad2337_stale_socket_finish_refusal;
 #[path = "local_assignment/cad2584_private_app_acceptance.rs"]
 mod cad2584_private_app_acceptance;
 
+// Independently authored CAD-2948 refusal acceptance; implementers must not weaken it.
+#[cfg(test)]
+#[path = "local_assignment/cad2948_repo_free_refusal.rs"]
+mod cad2948_repo_free_refusal;
+
+#[cfg(test)]
+#[path = "local_assignment/cad2948_repo_free_flow.rs"]
+mod cad2948_repo_free_flow;
+
 pub const VERSION: &str = "hosted-cadence-local-assignment.v1";
 const MAX_BODY: u64 = 1024 * 1024;
 
@@ -155,6 +164,8 @@ pub(super) struct Assignment {
     client_agent_id: Option<String>,
     /// The profile the board recorded for this claim, when it recorded one.
     profile_id: Option<String>,
+    session_key: Option<String>,
+    deliverable: Option<Value>,
     target_agent_id: Option<String>,
     spawn: Option<SpawnSpec>,
     resume: Option<ResumeSpec>,
@@ -218,6 +229,10 @@ struct Attempt {
     /// that has never heard of the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_key: Option<String>,
     /// Claim-scoped provenance for automatic release. Omitted on legacy rows,
     /// which an older client interprets as a fence it cannot run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -665,6 +680,8 @@ fn retire_current_claim(attempt: &mut Attempt) {
     // The session that marked this record no longer holds a claim here, so
     // its report authority retires with the claim it was given.
     attempt.session_profile = None;
+    attempt.session_key = None;
+    attempt.session_kind = None;
     attempt.target = None;
     attempt.state = "discovered".to_string();
     // Once a kickoff existed, clearing its pins must not make the claim look
@@ -927,6 +944,16 @@ impl<H: CoordHttp> Coordinator<H> {
     }
 
     fn queue(&mut self, issue: &str, action: &str, target: Option<&str>) -> Result<Assignment> {
+        self.queue_kind(issue, action, target, None)
+    }
+
+    fn queue_kind(
+        &mut self,
+        issue: &str,
+        action: &str,
+        target: Option<&str>,
+        kind: Option<&str>,
+    ) -> Result<Assignment> {
         let body = self.with_ledger(|ledger| {
             if !hosted_id(issue) {
                 return Err(Error::rejected("issue id is not a hosted id"));
@@ -1003,6 +1030,15 @@ impl<H: CoordHttp> Coordinator<H> {
                     }
                 }
             }
+            if ledger
+                .attempts
+                .get(&custody_key)
+                .is_some_and(|attempt| attempt.session_kind.as_deref() != kind)
+            {
+                return Err(Error::rejected(
+                    "an existing creation has a different work kind; reconcile it before starting",
+                ));
+            }
             let create_id = if let Some(alias) = ledger.create_aliases.get(&key) {
                 alias.operation_id.clone()
             } else {
@@ -1032,6 +1068,8 @@ impl<H: CoordHttp> Coordinator<H> {
                         origin_claim_id: None,
                         origin_generation: None,
                         session_profile: None,
+                        session_kind: kind.map(str::to_string),
+                        session_key: None,
                         handoff: None,
                         lane_repo: None,
                         lane_alias: None,
@@ -1055,6 +1093,9 @@ impl<H: CoordHttp> Coordinator<H> {
             if let Some(target) = target {
                 body["target"] = json!(target);
             }
+            if let Some(kind) = kind {
+                body["work_kind"] = json!(kind);
+            }
             Ok(body)
         })?;
         let path = self.base();
@@ -1062,7 +1103,11 @@ impl<H: CoordHttp> Coordinator<H> {
         let assignment = self
             .parse_owned(&value)
             .map_err(|_| assignment_unknown(&self.org_id, &path, Some(&body)))?;
-        if assignment.issue_id != issue || assignment.target.as_deref() != target {
+        if assignment.issue_id != issue
+            || assignment.target.as_deref() != target
+            || (kind.is_some()
+                && (assignment.action != action || assignment.unsupported_kind.as_deref() != kind))
+        {
             return Err(assignment_unknown(&self.org_id, &path, Some(&body)));
         }
         let key = attempt_key(issue, action, target);
@@ -1275,8 +1320,25 @@ impl<H: CoordHttp> Coordinator<H> {
         client_agent_id: &str,
         profile: Option<&str>,
     ) -> Result<Assignment> {
-        if let Some(refusal) = assignment.work_kind_refusal() {
-            return Err(refusal);
+        self.claim_profile_kind(assignment, client_agent_id, profile, None, None)
+    }
+
+    fn claim_profile_kind(
+        &mut self,
+        assignment: &Assignment,
+        client_agent_id: &str,
+        profile: Option<&str>,
+        kind: Option<&str>,
+        session_key: Option<&str>,
+    ) -> Result<Assignment> {
+        if kind.is_none() {
+            if let Some(refusal) = assignment.work_kind_refusal() {
+                return Err(refusal);
+            }
+        } else if assignment.unsupported_kind.as_deref() != kind {
+            return Err(Error::rejected(
+                "assignment work kind does not match the requested kind",
+            ));
         }
         self.remember_discovered(assignment)?;
         let mut body = json!({
@@ -1289,6 +1351,12 @@ impl<H: CoordHttp> Coordinator<H> {
         if let Some(profile) = profile {
             body["profile_id"] = json!(profile);
         }
+        if let Some(kind) = kind {
+            body["work_kind"] = json!(kind);
+        }
+        if let Some(key) = session_key {
+            body["session_key"] = json!(key);
+        }
         let fresh_claim = assignment.claim_id.is_none();
         let path = format!("{}/{}/claim", self.base(), assignment.assignment_id);
         let value = match self.exchange("POST", &path, Some(&body)) {
@@ -1297,7 +1365,11 @@ impl<H: CoordHttp> Coordinator<H> {
             // an invalid body before any effect. The profile is descriptive,
             // never authority, so claiming without it is the same claim under
             // the same client id — say so, and keep the fence.
-            Err(error) if profile.is_some() && error.code() == Some("invalid_request") => {
+            Err(error)
+                if kind.is_none()
+                    && profile.is_some()
+                    && error.code() == Some("invalid_request") =>
+            {
                 eprintln!(
                     "cadence: this board does not accept a profile on a claim; claiming without \
                      it — the profile is not recorded here"
@@ -1329,6 +1401,10 @@ impl<H: CoordHttp> Coordinator<H> {
             || claimed.client_agent_id.as_deref() != Some(client_agent_id)
             || claimed.claim_id.is_none()
             || claimed.state != "running"
+            || kind.is_some_and(|kind| claimed.unsupported_kind.as_deref() != Some(kind))
+            || session_key.is_some_and(|key| claimed.session_key.as_deref() != Some(key))
+            || (kind.is_some()
+                && (claimed.action != assignment.action || claimed.target != assignment.target))
         {
             return Err(assignment_unknown(&self.org_id, &path, Some(&body)));
         }
@@ -1369,6 +1445,8 @@ impl<H: CoordHttp> Coordinator<H> {
                     origin_claim_id: None,
                     origin_generation: None,
                     session_profile: None,
+                    session_kind: None,
+                    session_key: None,
                     handoff: None,
                     lane_repo: None,
                     lane_alias: None,
@@ -1401,14 +1479,28 @@ impl<H: CoordHttp> Coordinator<H> {
                     }
                 }
             }
+            if let (Some(profile), Some(kind), Some(key)) = (profile, kind, session_key) {
+                for attempt in ledger.attempts.values_mut() {
+                    if attempt.assignment_id.as_deref() == Some(claimed.assignment_id.as_str())
+                        && attempt.claim_id == claimed.claim_id
+                        && attempt.generation == Some(claimed.generation)
+                        && attempt.session_key.as_deref() == Some(key)
+                        && attempt.session_kind.as_deref() == Some(kind)
+                    {
+                        attempt.session_profile = Some(profile.to_string());
+                    }
+                }
+            }
             Ok(())
         })
         .map_err(|error| {
             assignment_custody_failed(&self.org_id, "claim", &claimed, &body, error)
         })?;
         // The confirmed row is authoritative, but must never start unsupported work.
-        if let Some(refusal) = claimed.confirmed_kind_refusal("claim") {
-            return Err(refusal);
+        if kind.is_none() {
+            if let Some(refusal) = claimed.confirmed_kind_refusal("claim") {
+                return Err(refusal);
+            }
         }
         Ok(claimed)
     }
@@ -1451,6 +1543,8 @@ impl<H: CoordHttp> Coordinator<H> {
                 origin_claim_id: None,
                 origin_generation: None,
                 session_profile: None,
+                session_kind: None,
+                session_key: None,
                 handoff: None,
                 lane_repo: None,
                 lane_alias: None,
@@ -2430,10 +2524,27 @@ impl<H: CoordHttp> Coordinator<H> {
         text: Option<&str>,
         head: Option<&str>,
     ) -> Result<Assignment> {
+        self.report_claimed_kind(
+            assignment, claim_id, generation, state, text, head, None, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report_claimed_kind(
+        &mut self,
+        assignment: &str,
+        claim_id: &str,
+        generation: u64,
+        state: &str,
+        text: Option<&str>,
+        head: Option<&str>,
+        kind: Option<&str>,
+        artifact: Option<&str>,
+    ) -> Result<Assignment> {
         if !prefixed_id(assignment, "hla_") || !prefixed_id(claim_id, "hlc_") {
             return Err(Error::rejected("report is missing its claim"));
         }
-        let body = wire::report_body(
+        let mut body = wire::report_body(
             &wire::ReportIdentity {
                 organization_id: &self.org_id,
                 claim_id,
@@ -2443,6 +2554,22 @@ impl<H: CoordHttp> Coordinator<H> {
             text,
             head,
         )?;
+        if let Some(kind) = kind {
+            body["work_kind"] = json!(kind);
+        }
+        if let Some(artifact) = artifact {
+            body["deliverable"] = json!({"type": "artifact", "ref": artifact});
+        }
+        if serde_json::to_vec_pretty(&body)
+            .map_err(|_| Error::rejected("invalid report"))?
+            .len()
+            > 8192
+        {
+            return Err(Error::invalid(
+                "payload_too_large",
+                "hosted report exceeds the body limit",
+            ));
+        }
         let path = format!("{}/{assignment}/report", self.base());
         match self.exchange("POST", &path, Some(&body)) {
             Ok(value) => {
@@ -2455,10 +2582,16 @@ impl<H: CoordHttp> Coordinator<H> {
                     || reported.state != state
                     || text.is_some_and(|text| reported.text.as_deref() != Some(text))
                     || head.is_some_and(|head| reported.reported_head_sha.as_deref() != Some(head))
+                    || kind.is_some_and(|kind| reported.unsupported_kind.as_deref() != Some(kind))
+                    || artifact.is_some_and(|artifact| {
+                        reported.deliverable.as_ref()
+                            != Some(&json!({"type":"artifact","ref":artifact}))
+                    })
                 {
                     return Err(assignment_unknown(&self.org_id, &path, Some(&body)));
                 }
                 self.with_ledger(|ledger| {
+                    let mut matched = false;
                     for attempt in ledger.attempts.values_mut() {
                         if attempt.assignment_id.as_deref() != Some(reported.assignment_id.as_str())
                         {
@@ -2469,6 +2602,7 @@ impl<H: CoordHttp> Coordinator<H> {
                         {
                             continue;
                         }
+                        matched = true;
                         stamp(attempt, &reported);
                         if matches!(reported.state.as_str(), "failed" | "result" | "cancelled") {
                             attempt.kickoff_message = None;
@@ -2485,6 +2619,11 @@ impl<H: CoordHttp> Coordinator<H> {
                             }
                         }
                     }
+                    if kind.is_some() && !matched {
+                        return Err(Error::rejected(
+                            "claim custody changed while the report was in flight",
+                        ));
+                    }
                     Ok(())
                 })
                 .map_err(|error| {
@@ -2496,8 +2635,10 @@ impl<H: CoordHttp> Coordinator<H> {
                         error,
                     )
                 })?;
-                if let Some(refusal) = reported.confirmed_kind_refusal("report") {
-                    return Err(refusal);
+                if kind.is_none() {
+                    if let Some(refusal) = reported.confirmed_kind_refusal("report") {
+                        return Err(refusal);
+                    }
                 }
                 Ok(reported)
             }
@@ -2516,6 +2657,14 @@ impl<H: CoordHttp> Coordinator<H> {
                     for attempt in ledger.attempts.values_mut() {
                         if attempt.assignment_id.as_deref() != Some(assignment) {
                             continue;
+                        }
+                        if kind.is_some()
+                            && attempt.claim_id.as_deref() == Some(claim_id)
+                            && attempt.generation == Some(generation)
+                            && attempt.session_kind.as_deref() == kind
+                        {
+                            attempt.fenced = true;
+                            attempt.session_profile = None;
                         }
                         let current = attempt
                             .kickoff_message
@@ -2636,6 +2785,114 @@ impl<H: CoordHttp> Coordinator<H> {
         let queued = self.queue(issue, "start", Some(&subject))?;
         let ready = self.prepare_owned(queued, &subject)?;
         self.activate(&ready, &root, name, &alias, deliver)
+    }
+
+    /// Claim repo-free work for this external profile session without opening a lane.
+    pub fn start_repo_free(&mut self, issue: &str, profile: &str, kind: &str) -> Result<Value> {
+        self.ensure_active()?;
+        if !prefixed_id(profile, "ap_")
+            || !matches!(kind, "research" | "design" | "business" | "manual")
+        {
+            return Err(Error::rejected("repo-free start requires a hosted profile and kind research, design, business, or manual"));
+        }
+        let subject = self.subject_id.clone().ok_or_else(|| {
+            Error::invalid(
+                "config_required",
+                "this workspace login has no directory subject; nothing was started",
+            )
+        })?;
+        let ready = match self.live_for_issue(issue)? {
+            Some(row) => row,
+            None => self.queue_kind(issue, "start", Some(&subject), Some(kind))?,
+        };
+        if ready.unsupported_kind.as_deref() != Some(kind)
+            || ready.target.as_deref() != Some(subject.as_str())
+            || ready.action != "start"
+            || !matches!(ready.state.as_str(), "queued" | "running")
+        {
+            return Err(Error::invalid(
+                "assignment_live",
+                "the live assignment is not the requested repo-free start; nothing was claimed",
+            ));
+        }
+        let _lock = self.assignment_lock(&ready.assignment_id)?;
+        let client = session_client_agent_id(profile);
+        let key = self.with_ledger(|ledger| {
+            let attempt = ledger
+                .attempts
+                .values_mut()
+                .find(|a| a.assignment_id.as_deref() == Some(ready.assignment_id.as_str()))
+                .ok_or_else(|| Error::rejected("assignment custody is missing"))?;
+            if attempt.fenced
+                || attempt.generation != Some(ready.generation)
+                || attempt.claim_id != ready.claim_id
+                || attempt.state != ready.state
+                || attempt
+                    .session_kind
+                    .as_deref()
+                    .is_some_and(|stored| stored != kind)
+                || attempt
+                    .session_profile
+                    .as_deref()
+                    .is_some_and(|stored| stored != profile)
+            {
+                return Err(Error::invalid(
+                    "fenced",
+                    "assignment custody changed; nothing was claimed",
+                ));
+            }
+            if ready.state != "queued"
+                && (attempt.session_profile.as_deref() != Some(profile)
+                    || attempt.session_kind.as_deref() != Some(kind)
+                    || attempt.session_key.is_none())
+            {
+                return Err(Error::invalid("fenced", "another session holds this claim"));
+            }
+            attempt.session_kind = Some(kind.to_string());
+            attempt.session_profile = Some(profile.to_string());
+            Ok(attempt.session_key.get_or_insert_with(operation_id).clone())
+        })?;
+        let claimed = if ready.state == "queued" {
+            self.claim_profile_kind(&ready, &client, Some(profile), Some(kind), Some(&key))?
+        } else {
+            if ready.client_agent_id.as_deref() != Some(client.as_str())
+                || ready.profile_id.as_deref() != Some(profile)
+                || ready.session_key.as_deref() != Some(key.as_str())
+            {
+                return Err(Error::invalid("fenced", "another session holds this claim"));
+            }
+            ready
+        };
+        if self.claim_already_ended(&claimed)? {
+            return Err(Error::invalid("terminal", "that assignment already ended"));
+        }
+        let claim = claimed
+            .claim_id
+            .as_deref()
+            .ok_or_else(|| Error::rejected("claim receipt is missing"))?;
+        let current = self.with_ledger(|ledger| {
+            Ok(ledger.attempts.values().any(|a| {
+                claim_still_active(a, &claimed)
+                    && a.session_key.as_deref() == Some(key.as_str())
+                    && a.session_profile.as_deref() == Some(profile)
+                    && a.session_kind.as_deref() == Some(kind)
+            }))
+        })?;
+        if !current {
+            return Err(Error::invalid(
+                "fenced",
+                "claim custody changed before the start receipt",
+            ));
+        }
+        Ok(json!({
+            "version": VERSION, "assignment_id": claimed.assignment_id,
+            "issue_id": claimed.issue_id, "organization_id": claimed.organization_id,
+            "state": claimed.state, "claim_id": claim, "generation": claimed.generation,
+            "client_agent_id": client, "profile": profile, "kind": kind,
+            "actor": "external_session",
+            "guidance": {"code": "report_from_this_session",
+                "text": "Report the result with cadence agent report <assignment> --state result --artifact <qualified-ref>."}
+        }))
     }
 
     /// Start one named issue for the calling session under a reusable
@@ -3044,6 +3301,84 @@ impl<H: CoordHttp> Coordinator<H> {
         let (claim_id, generation) = self.origin_for_assignment(assignment)?;
         Ok(self
             .report_claimed(assignment, &claim_id, generation, state, text, head)?
+            .to_json())
+    }
+
+    pub fn report_with_artifact(
+        &mut self,
+        assignment: &str,
+        state: &str,
+        text: Option<&str>,
+        head: Option<&str>,
+        artifact: Option<&str>,
+    ) -> Result<Value> {
+        let (kind, held) = self.with_ledger(|ledger| {
+            Ok(ledger
+                .attempts
+                .values()
+                .find(|a| a.assignment_id.as_deref() == Some(assignment))
+                .map(|a| {
+                    (
+                        a.session_kind.clone(),
+                        !a.fenced && a.session_profile.is_some() && a.session_key.is_some(),
+                    )
+                })
+                .unwrap_or((None, false)))
+        })?;
+        let Some(kind) = kind else {
+            if artifact.is_some() {
+                return Err(Error::rejected(
+                    "--artifact requires a repo-free claim held by this session",
+                ));
+            }
+            return self.report(assignment, state, text, head);
+        };
+        if !held {
+            return Err(Error::invalid(
+                "fenced",
+                "this session no longer holds the repo-free claim",
+            ));
+        }
+        if !matches!(state, "running" | "blocked" | "failed" | "result") {
+            return Err(Error::rejected(
+                "report state must be running, blocked, failed, or result",
+            ));
+        }
+        if head.is_some() || (state != "result" && artifact.is_some()) {
+            return Err(Error::rejected(
+                "repo-free reports never accept --head; --artifact is only for result",
+            ));
+        }
+        if state == "result"
+            && !artifact.is_some_and(|value| {
+                value.starts_with("hosted:") && value.len() > 7 && value.chars().count() <= 200
+            })
+        {
+            return Err(Error::rejected(
+                "repo-free result requires a qualified --artifact reference",
+            ));
+        }
+        if matches!(state, "blocked" | "failed") && text.unwrap_or("").is_empty() {
+            return Err(Error::rejected("this report requires --text"));
+        }
+        let (claim, generation) = self.origin_for_assignment(assignment)?;
+        let summary = artifact.map(|reference| format!("Artifact: {reference}"));
+        let text = if state == "result" && text.is_none() {
+            summary.as_deref()
+        } else {
+            text
+        };
+        Ok(self
+            .report_claimed_kind(
+                assignment,
+                &claim,
+                generation,
+                state,
+                text,
+                None,
+                Some(&kind),
+                artifact,
+            )?
             .to_json())
     }
 
