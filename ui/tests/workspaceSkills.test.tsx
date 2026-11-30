@@ -55,7 +55,7 @@ async function main() {
   const { WorkspaceSkills, default: AgentTabBody } = require("../src/features/agents/AgentTabs") as typeof TabsModule;
   const { SkillDrawer } = require("../src/features/agents/SkillDrawer") as typeof DrawerModule;
   const { WorkspaceSkillsDrawer } = require("../src/features/agents/WorkspaceSkillsDrawer") as typeof LibraryDrawerModule;
-  const { setProfileSkill } = require("../src/features/agents/workspaceSkills") as typeof SkillsModule;
+  const { parseSkillTargetProfiles, setProfileSkill } = require("../src/features/agents/workspaceSkills") as typeof SkillsModule;
   const WorkspaceSkillPicker = (require("../src/features/home/WorkspaceSkillPicker") as { default: typeof PickerModule.default }).default;
   const { SkillDraftReviewContext } = require("../src/features/home/TurnRichCards") as typeof RichCardsModule;
   const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof NavModule;
@@ -195,6 +195,7 @@ async function main() {
   const toast = (kind: string, text: string) => toasts.push([kind, text]);
   const lastToast = () => toasts[toasts.length - 1]?.[1] ?? "";
 
+  const emptyProfiles = async (): Promise<WorkspaceAgentProfile[]> => [];
   function Harness({ writable, scopedRoster }: { writable: boolean; scopedRoster: boolean }) {
     const doc = useInstructionsDoc({
       alias: "ads-agent", kind: "hosted", profileId: "ap_1", nativeServed: null, writable, onSaved: () => {}, toast: toast as never, deps: docDeps,
@@ -203,7 +204,7 @@ async function main() {
       NavigationProvider,
       {
         adapter: { navigate: () => {}, href: (h: string) => h, modifiedClicks: "browser" },
-        children: React.createElement(WorkspaceSkills, { doc, writable, toast: toast as never, deps: skillDeps, profiles: docDeps, scopedRoster }),
+        children: React.createElement(WorkspaceSkills, { doc, writable, toast: toast as never, deps: skillDeps, profiles: docDeps, listProfiles: emptyProfiles, scopedRoster }),
       },
     );
   }
@@ -755,6 +756,7 @@ async function main() {
             children: React.createElement(WorkspaceSkillsDrawer, {
               writable,
               deps: skillDeps,
+              listProfiles: emptyProfiles,
               toast: toast as never,
               onSkillChanged: (s) => libChanges.push(s),
               onClose: () => {},
@@ -975,6 +977,43 @@ async function main() {
   assert(usedByWrite.id === "ap_1" && usedByWrite.skills.includes("tone-guide"), "Used by Assign writes ads-agent profile");
   assert(/Assigned tone-guide to ads-agent\./.test(lastToast()), `Used by Assign toast: ${lastToast()}`);
   assert([...document.body.querySelectorAll(".sk-user-name")].some((n) => n.textContent === "ads-agent"), "ads-agent now appears in Used by list");
+
+  // parseSkillTargetProfiles accepts both hosted UUIDs and qa-board fixture ids while skipping archived/malformed rows.
+  const parsedTargets = parseSkillTargetProfiles([
+    { id: "ap_01234567-89ab-cdef-0123-456789abcdef", alias: "bookkeeper", role: "Accounting", status: "active" },
+    { id: "ap_qa_writer", alias: "qa-writer", role: "Writer" },
+    { id: "ap_qa_writer", alias: "duplicate-writer", role: "Writer" },
+    { id: "ap_old", name: "old-agent", role: "Old", status: "archived" },
+    { id: "../bad", alias: "traversal", role: "Bad" },
+    { id: "", alias: "empty", role: "Bad" },
+  ]);
+  assert(
+    JSON.stringify(parsedTargets) === JSON.stringify([
+      { id: "ap_01234567-89ab-cdef-0123-456789abcdef", name: "bookkeeper", role: "Accounting" },
+      { id: "ap_qa_writer", name: "qa-writer", role: "Writer" },
+    ]),
+    `parseSkillTargetProfiles filtered unexpected rows: ${JSON.stringify(parsedTargets)}`,
+  );
+
+  // Multi-target selection: Approve & assign (2) assigns sequentially to both checked specialists.
+  await skillDeps.draft!("multi-skill", { "SKILL.md": "---\ndescription: Multi test\n---\nBody" }, 0);
+  const writesBeforeMulti = profileWrites.length;
+  await mountSkillDrawer({ name: "multi-skill", writable: true, suggestedTargets: ["ads-agent", "copy-agent"] });
+  assert(button("Approve & assign (2)"), "two suggested targets show Approve & assign (2)");
+  await click(button("Approve & assign (2)"), "owner clicks Approve & assign (2)");
+  const multiWrites = profileWrites.slice(writesBeforeMulti) as { id: string; skills: string[] }[];
+  assert(
+    multiWrites.length === 2 &&
+      multiWrites[0]!.id === "ap_1" &&
+      multiWrites[0]!.skills.includes("multi-skill") &&
+      multiWrites[1]!.id === "ap_2" &&
+      multiWrites[1]!.skills.includes("multi-skill"),
+    `Approve & assign (2) wrote both profiles: ${JSON.stringify(multiWrites)}`,
+  );
+  assert(
+    /Approved revision 1 of multi-skill and assigned to ads-agent, copy-agent\./.test(lastToast()),
+    `multi-target toast: ${lastToast()}`,
+  );
 
   await React.act(async () => { root.unmount(); });
   console.log("workspaceSkills checks passed");

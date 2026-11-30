@@ -3,7 +3,7 @@ import { api } from "../../lib/api";
 import { ApiError } from "../../lib/apiError";
 import { fmtTime } from "../../lib/fmt";
 import { resources } from "../../lib/resources";
-import { readWorkspaceAgents, type WorkspaceAgentProfile } from "../../lib/teamRoster";
+import type { WorkspaceAgentProfile } from "../../lib/teamRoster";
 import { navigate } from "../../lib/useLocation";
 import { setComposerDraft } from "../app-shell/chat/composerStore";
 import { useTranslate } from "../../lib/locale";
@@ -49,6 +49,7 @@ import {
   isBuiltIn,
   libraryAbsent,
   liveSkillDeps,
+  readSkillTargetProfiles,
   refusal,
   setProfileSkill,
   unapprovedNames,
@@ -787,7 +788,7 @@ export function WorkspaceSkills({
   absent = null,
   deps = liveSkillDeps,
   profiles = liveDocDeps,
-  listProfiles = readWorkspaceAgents,
+  listProfiles = readSkillTargetProfiles,
   scopedRoster = false,
 }: {
   doc: InstructionsDoc;

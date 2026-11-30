@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { onPrivateReadsPaused, onPrivateSessionReset, privateReadsAllowed, privateSessionGeneration } from "../../lib/privateSession";
-import { readWorkspaceAgents, type WorkspaceAgentProfile } from "../../lib/teamRoster";
+import type { WorkspaceAgentProfile } from "../../lib/teamRoster";
 import type { WorkspaceSkillSummary, WorkspaceSkillUser } from "../../lib/types";
 import Toast, { type ToastMsg } from "../../ui/Toast";
 import { SkillDrawer } from "../agents/SkillDrawer";
 import { liveDeps as liveDocDeps } from "../agents/useInstructionsDoc";
 import { WorkspaceSkillsDrawer } from "../agents/WorkspaceSkillsDrawer";
-import { libraryAbsent, liveSkillDeps, setProfileSkill } from "../agents/workspaceSkills";
+import { libraryAbsent, liveSkillDeps, readSkillTargetProfiles, setProfileSkill } from "../agents/workspaceSkills";
 import type { SkillDraftLiveState, SkillDraftReviewSource } from "./TurnRichCards";
 
 const EMPTY_SKILL_MAP: ReadonlyMap<string, SkillDraftLiveState> = new Map();
@@ -19,7 +19,7 @@ const EMPTY_SKILL_MAP: ReadonlyMap<string, SkillDraftLiveState> = new Map();
 export function useHomeSkillReview({
   enabled,
   writable,
-  listProfiles = readWorkspaceAgents,
+  listProfiles = readSkillTargetProfiles,
 }: {
   enabled: boolean;
   writable: boolean;

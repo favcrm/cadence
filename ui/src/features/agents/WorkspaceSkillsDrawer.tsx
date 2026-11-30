@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslate } from "../../lib/locale";
-import { readWorkspaceAgents, type WorkspaceAgentProfile } from "../../lib/teamRoster";
+import type { WorkspaceAgentProfile } from "../../lib/teamRoster";
 import type { WorkspaceSkillSummary, WorkspaceSkillUser } from "../../lib/types";
 import Button from "../../ui/Button";
 import type { ToastMsg } from "../../ui/Toast";
@@ -9,7 +9,7 @@ import type { DocDeps } from "./instructionsDoc";
 import { SkillDrawer, SkillPills } from "./SkillDrawer";
 import { SkillDraftForm } from "./SkillPanels";
 import { liveDeps as liveDocDeps } from "./useInstructionsDoc";
-import { libraryAbsent, liveSkillDeps, refusal, setProfileSkill, usedByNote, type SkillDeps } from "./workspaceSkills";
+import { libraryAbsent, liveSkillDeps, readSkillTargetProfiles, refusal, setProfileSkill, usedByNote, type SkillDeps } from "./workspaceSkills";
 
 type LibraryState =
   | { state: "reading" }
@@ -37,7 +37,7 @@ export function WorkspaceSkillsDrawer({
   scopedRoster = false,
   deps = liveSkillDeps,
   profiles = liveDocDeps,
-  listProfiles = readWorkspaceAgents,
+  listProfiles = readSkillTargetProfiles,
   toast,
   onSkillChanged,
   onSkillGone,

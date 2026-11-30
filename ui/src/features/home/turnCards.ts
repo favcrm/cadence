@@ -484,7 +484,9 @@ function parseTargetProfiles(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const item of value) {
+  const limit = Math.min(value.length, 64);
+  for (let i = 0; i < limit; i += 1) {
+    const item: unknown = value[i];
     if (typeof item !== "string") continue;
     const clean = item.trim();
     if (clean === "" || clean.length > 64 || hasControlCharacter(clean)) continue;

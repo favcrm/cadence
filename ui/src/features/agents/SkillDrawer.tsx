@@ -277,7 +277,7 @@ export function SkillDrawer({
   };
 
   const approveDraft = async () => {
-    if (!ready || busy) return;
+    if (!writable || !ready || busy) return;
     const rev = ready.revision.revision;
     const digest = ready.revision.digest;
     const targets = assignProfiles ? selectedTargets : [];
@@ -315,7 +315,7 @@ export function SkillDrawer({
   };
 
   const runAssign = async (profile: WorkspaceAgentProfile) => {
-    if (busy || !assignProfiles) return;
+    if (!writable || busy || !assignProfiles) return;
     setBusy(true);
     const user: WorkspaceSkillUser = { profile_id: profile.id, name: profile.name, status: "active" };
     const out = await assignProfiles.setFor(name, user, true);

@@ -167,6 +167,43 @@ export interface AssignBatchResult {
   failed: { name: string; kind: "conflict" | "unconfirmed" | "refused"; message?: string }[];
 }
 
+const PROFILE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * Parse active workspace agent profile targets from `GET /api/agents`'s
+ * `profiles` list, supporting both hosted UUID (`ap_<uuid>`) and fixture ids.
+ */
+export function parseSkillTargetProfiles(rows: unknown): WorkspaceAgentProfile[] {
+  if (!Array.isArray(rows)) return [];
+  const seen = new Set<string>();
+  const out: WorkspaceAgentProfile[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as Record<string, unknown>;
+    if (record.status === "archived") continue;
+    const id = typeof record.id === "string" ? record.id.trim() : "";
+    if (!PROFILE_ID_RE.test(id) || seen.has(id)) continue;
+    const rawName =
+      typeof record.alias === "string" && record.alias.trim() !== ""
+        ? record.alias.trim()
+        : typeof record.name === "string" && record.name.trim() !== ""
+          ? record.name.trim()
+          : "";
+    if (rawName === "" || hasControlChar(rawName)) continue;
+    const role = typeof record.role === "string" ? record.role.trim() : "";
+    if (hasControlChar(role)) continue;
+    seen.add(id);
+    out.push({ id, name: rawName, role });
+  }
+  return out;
+}
+
+/** Read active workspace agent profiles via `GET /api/agents` for skill assignment. */
+export async function readSkillTargetProfiles(): Promise<WorkspaceAgentProfile[]> {
+  const payload = await api.agents();
+  return parseSkillTargetProfiles(payload.profiles);
+}
+
 /**
  * Match optional advisory targets (profile ids or case-insensitive names)
  * against the known workspace agent profiles, preserving profile order.
