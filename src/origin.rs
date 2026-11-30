@@ -16,10 +16,23 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// bounded so a hostile config cannot stream forever.
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
-/// The checkout's trimmed `origin` URL. `None` only when git itself
-/// refuses; a configured-but-blank URL is `Some("")`, because callers
-/// already distinguish "no origin" from "empty origin".
-pub fn url(root: &Path) -> Option<String> {
+/// One read of the checkout's `origin`.
+pub enum OriginUrl {
+    /// A complete, readable URL.
+    Complete(String),
+    /// Configured, but the value is blank.
+    Blank,
+    /// Configured, but too large to represent safely. The bytes are
+    /// discarded: a truncated prefix could name another repository.
+    OverLimit,
+    /// Not configured, or git refused the read.
+    Missing,
+}
+
+/// The checkout's `origin`, read once. Callers that only need "present
+/// versus missing" use [`url`]; callers that key on repository identity
+/// match the variants directly.
+pub fn read(root: &Path) -> OriginUrl {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(root)
@@ -30,19 +43,41 @@ pub fn url(root: &Path) -> Option<String> {
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_TERMINAL_PROMPT", "0");
-    let (out, _) = crate::proc::run_bounded_limited(&mut cmd, TIMEOUT, OUTPUT_LIMIT).ok()?;
+    let Ok((out, bounds)) = crate::proc::run_bounded_limited(&mut cmd, TIMEOUT, OUTPUT_LIMIT)
+    else {
+        return OriginUrl::Missing;
+    };
     if !out.status.success() {
-        return None;
+        return OriginUrl::Missing;
     }
-    // The buffer is capped at OUTPUT_LIMIT. An over-limit result is still a
-    // *configured* origin, so callers take their "present but unsupported"
-    // branch instead of the missing-origin one.
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    if bounds.stdout_exceeded {
+        return OriginUrl::OverLimit;
+    }
+    let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if value.is_empty() {
+        OriginUrl::Blank
+    } else {
+        OriginUrl::Complete(value)
+    }
+}
+
+/// The checkout's trimmed `origin` URL. `None` only when git refuses; a
+/// configured-but-blank or over-limit value is `Some("")`, because callers
+/// already treat "present but unusable" differently from "no origin".
+pub fn url(root: &Path) -> Option<String> {
+    match read(root) {
+        OriginUrl::Complete(url) => Some(url),
+        OriginUrl::Blank | OriginUrl::OverLimit => Some(String::new()),
+        OriginUrl::Missing => None,
+    }
 }
 
 /// `owner/name` when the checkout's origin is a supported GitHub remote.
 pub fn slug(root: &Path) -> Option<String> {
-    cadence_core::github::origin_slug(&url(root)?).map(str::to_owned)
+    match read(root) {
+        OriginUrl::Complete(url) => cadence_core::github::origin_slug(&url).map(str::to_owned),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -72,8 +107,25 @@ mod tests {
         let checkout = tempfile::tempdir().unwrap();
         let root = checkout.path();
         git(root, &["init", "--quiet"]);
+        assert!(matches!(read(root), OriginUrl::Missing));
         assert_eq!(url(root), None);
         git(root, &["config", "remote.origin.url", ""]);
+        assert!(matches!(read(root), OriginUrl::Blank));
+        assert_eq!(url(root), Some(String::new()));
+        assert_eq!(slug(root), None);
+    }
+
+    /// An over-limit value is present but unusable: callers must not fall
+    /// into the missing-origin branch, and no truncated prefix may reach a
+    /// URL parser that could name a different repository.
+    #[test]
+    fn an_over_limit_origin_is_present_but_not_a_url() {
+        let checkout = tempfile::tempdir().unwrap();
+        let root = checkout.path();
+        git(root, &["init", "--quiet"]);
+        let huge = "h".repeat(70 * 1024);
+        git(root, &["config", "remote.origin.url", &huge]);
+        assert!(matches!(read(root), OriginUrl::OverLimit));
         assert_eq!(url(root), Some(String::new()));
         assert_eq!(slug(root), None);
     }
