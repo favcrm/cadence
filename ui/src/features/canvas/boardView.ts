@@ -17,9 +17,6 @@ import {
   type ProjectRefSection,
 } from "../home/chatCards";
 
-export type TraySnap = "min" | "peek" | "full";
-export const TRAY_SNAPS: readonly TraySnap[] = ["min", "peek", "full"];
-
 export interface ProjectViewRef {
   project: string;
   title: string;
@@ -34,8 +31,6 @@ export interface IssueViewRef {
   title: string;
   tab: IssueRefTab;
   trayArtifactId: string | null;
-  traySnap: TraySnap;
-  swapped: boolean;
 }
 
 export const projectViewId = (project: string): string => `project:${project}`;
@@ -70,8 +65,6 @@ export function normalizeIssueView(input: {
   title?: string;
   tab?: IssueRefTab;
   trayArtifactId?: string | null;
-  traySnap?: TraySnap;
-  swapped?: boolean;
 }): IssueViewRef | null {
   const issue = input.issue.trim();
   if (!ISSUE_REF_ID.test(issue)) return null;
@@ -88,18 +81,12 @@ export function normalizeIssueView(input: {
     typeof input.trayArtifactId === "string" && ARTIFACT_REF_ID.test(input.trayArtifactId)
       ? input.trayArtifactId
       : null;
-  const traySnap: TraySnap =
-    input.traySnap && (TRAY_SNAPS as readonly string[]).includes(input.traySnap)
-      ? input.traySnap
-      : "peek";
   return {
     issue,
     project,
     title,
     tab,
     trayArtifactId,
-    traySnap,
-    swapped: Boolean(input.swapped),
   };
 }
 
@@ -302,4 +289,45 @@ export function detectTrayArtifactKind(mime: string, label = ""): ArtifactKind {
   if (lowMime.includes("csv") || lowLabel.endsWith(".csv")) return "csv";
   if (lowMime.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/.test(lowLabel)) return "image";
   return "md";
+}
+
+export interface IssueArtifactLink {
+  id: string;
+  label: string;
+  kind: ArtifactKind;
+  size?: number;
+  rawName?: string;
+}
+
+export function extractIssueArtifactLinks(
+  detail: IssueDetail | null,
+  extraArtifactId?: string | null,
+): IssueArtifactLink[] {
+  const ids = new Set<string>();
+  const addId = (candidate: unknown) => {
+    if (typeof candidate === "string" && ARTIFACT_REF_ID.test(candidate)) {
+      ids.add(candidate);
+    }
+  };
+  addId(extraArtifactId);
+  for (const row of detail?.local_assignment?.assignments ?? []) {
+    if (row.deliverable?.type === "artifact") addId(row.deliverable.ref);
+  }
+  for (const file of detail?.artifacts ?? []) {
+    const matches = file.name.match(/\bart-[A-Za-z0-9]+\b/g) ?? [];
+    for (const m of matches) addId(m);
+  }
+  const bodyMatches = (detail?.body ?? "").match(/\bart-[A-Za-z0-9]+\b/g) ?? [];
+  for (const m of bodyMatches) addId(m);
+
+  return [...ids].map((id) => {
+    const label = resolveTrayArtifactLabel(detail, id);
+    const matched = (detail?.artifacts ?? []).find((file) => file.name.includes(id));
+    return {
+      id,
+      label,
+      kind: detectTrayArtifactKind("", label),
+      ...(matched ? { size: matched.size, rawName: matched.name } : {}),
+    };
+  });
 }

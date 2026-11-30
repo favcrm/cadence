@@ -71,6 +71,7 @@ async function main() {
     composerDraftState,
   } = require("../src/features/app-shell/chat/composerStore") as typeof import("../src/features/app-shell/chat/composerStore");
   const {
+    extractIssueArtifactLinks,
     filterProjectIssues,
     issueViewId,
     normalizeIssueCanvasTab,
@@ -85,14 +86,15 @@ async function main() {
     canvasSnapshot,
     closeDrawer,
     closeProjectDrillInIssue,
+    ensureArtifactTab,
+    openArtifact,
     openIssueView,
     openProjectDrillInIssue,
     openProjectView,
     resetCanvas,
-    setIssueTraySnap,
-    swapIssueTray,
     useCanvas,
   } = require("../src/features/canvas/canvasStore") as typeof import("../src/features/canvas/canvasStore");
+  const CanvasDrawer = (require("../src/features/canvas/CanvasDrawer") as typeof import("../src/features/canvas/CanvasDrawer")).default;
   const ProjectViewBody = (require("../src/features/canvas/ProjectViewBody") as typeof import("../src/features/canvas/ProjectViewBody")).default;
   const IssueViewBody = (require("../src/features/canvas/IssueViewBody") as typeof import("../src/features/canvas/IssueViewBody")).default;
 
@@ -228,7 +230,43 @@ async function main() {
     "resolveTrayArtifactLabel extracts clean human filename from hosted artifact name",
   );
 
-  // 2. Store transitions for project, drill-in, issue tray, snap, swap.
+  equal(
+    extractIssueArtifactLinks(
+      {
+        ...detailOf(issues[0]!),
+        body: "See art-spec01 and art-notes2 for details.",
+        artifacts: [
+          { name: "hosted:Customer-Recovery-Proposal--art-spec01-v2.pdf", size: 629 },
+          { name: "hosted:trace-shot.png", size: 2048 },
+        ],
+        local_assignment: {
+          available: true,
+          reason: null,
+          assignments: [
+            { target: "worker", state: "done", deliverable: { type: "artifact", ref: "art-spec01" } },
+          ],
+        },
+      },
+      "art-spec01",
+    ),
+    [
+      {
+        id: "art-spec01",
+        label: "Customer-Recovery-Proposal-v2.pdf",
+        kind: "pdf",
+        size: 629,
+        rawName: "hosted:Customer-Recovery-Proposal--art-spec01-v2.pdf",
+      },
+      {
+        id: "art-notes2",
+        label: "art-notes2",
+        kind: "md",
+      },
+    ],
+    "extractIssueArtifactLinks deduplicates linked artifact refs and preserves size/rawName",
+  );
+
+  // 2. Store transitions for project, drill-in, and sibling artifact tabs.
   resetCanvas("c1", "comp1", "home");
   check(openProjectView({ project: "mob", title: "Q4 Mobile Launch", section: "issues", filter: "blocked" }), "openProjectView returns true");
   const pTabId = projectViewId("mob");
@@ -239,10 +277,36 @@ async function main() {
 
   check(openIssueView({ issue: "MOB-101", project: "mob", title: "Fix retry timeout", trayArtifactId: "art-spec01" }), "openIssueView returns true");
   const iTabId = issueViewId("MOB-101");
-  setIssueTraySnap(iTabId, "full");
-  swapIssueTray(iTabId);
   const iTab = canvasSnapshot().tabs.find((t) => t.id === iTabId)?.issue;
-  equal([iTab?.traySnap, iTab?.swapped], ["full", true], "tray snap and swap update store");
+  equal(iTab?.trayArtifactId, "art-spec01", "issue view records linked trayArtifactId");
+  ensureArtifactTab({
+    id: "art-spec01",
+    version: 1,
+    kind: "md",
+    title: "Retry-Spec-v2.md",
+    sourceIssue: { issue: "MOB-101", project: "mob", title: "Fix retry timeout" },
+  });
+  equal(canvasSnapshot().active, iTabId, "ensureArtifactTab opens sibling tab without stealing focus");
+  equal(
+    canvasSnapshot().tabs.find((t) => t.id === "art-spec01")?.sourceIssue?.issue,
+    "MOB-101",
+    "sibling artifact tab records sourceIssue back-link",
+  );
+  openArtifact(
+    {
+      id: "art-spec01",
+      version: 1,
+      kind: "md",
+      title: "Retry-Spec-v2.md",
+    },
+    { focus: true },
+  );
+  equal(canvasSnapshot().active, "art-spec01", "openArtifact with focus activates sibling tab and preserves sourceIssue");
+  equal(
+    canvasSnapshot().tabs.find((t) => t.id === "art-spec01")?.sourceIssue?.issue,
+    "MOB-101",
+    "openArtifact preserves existing sourceIssue when focus caller omits it",
+  );
 
   // 3. Rendered ProjectViewBody drill-in sheet, queue stepper, peek strip, and Escape layering + IssueViewBody tray controls.
   let mob101Detail = detailOf(issues[0]!);
@@ -282,7 +346,6 @@ async function main() {
       React.createElement(ProjectViewBody, {
         tabId: tab.id,
         view: tab.project,
-        conversation: "c1",
         composerKey: "comp1",
         sheet: false,
         expanded: false,
@@ -304,7 +367,6 @@ async function main() {
       React.createElement(IssueViewBody, {
         tabId: tab.id,
         view: tab.issue,
-        conversation: "c1",
         composerKey: "comp1",
         sheet: false,
         expanded: false,
@@ -385,11 +447,15 @@ async function main() {
       "falls back to queue when milestones unavailable",
     );
 
-    // Standalone IssueViewBody with chromeless single-bar reference tray: collapse/maximize/open-in-tab and Ask about this.
+    // Standalone IssueViewBody renders full-height without bottom split tray, opens sibling artifact tab, dedupes Evidence, and navigates back via CanvasDrawer chip.
     mob101Detail = {
       ...detailOf(issues[0]!),
-      artifacts: [{ name: "hosted:Retry-Spec--art-spec01-v2.md", size: 120 }],
+      artifacts: [
+        { name: "hosted:Retry-Spec--art-spec01-v2.md", size: 120 },
+        { name: "hosted:trace-shot.png", size: 420 },
+      ],
     };
+    resetCanvas("c1", "comp1", "home");
     resources.issue("MOB-101").write(() => mob101Detail);
     openIssueView({
       issue: "MOB-101",
@@ -402,53 +468,48 @@ async function main() {
     });
     await flush();
 
-    check(container.querySelector(".cv-tray-artifact-bar") === null, "chromeless tray omits duplicate inner bar");
-    check(
-      container.querySelector(".cv-tray-filename")?.textContent?.includes("Retry-Spec-v2.md") ?? false,
-      "tray header displays clean human filename",
-    );
+    check(container.querySelector("[data-reference-tray]") === null, "bottom split reference tray is removed");
+    check(container.querySelector(".cv-tray") === null, "no .cv-tray element renders");
     check(container.querySelector('[data-issue-tab="details"]') !== null, "issue consolidates into Details tab");
     check(container.querySelector('[data-issue-tab="activity"]') !== null, "issue provides Activity tab");
 
-    equal(container.querySelector("[data-reference-tray]")?.getAttribute("data-snap"), "peek", "tray defaults to peek");
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-tray-toggle-collapse]")!.click();
-    });
-    await flush();
-    equal(container.querySelector("[data-reference-tray]")?.getAttribute("data-snap"), "min", "tray title click collapses to min");
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-tray-toggle-collapse]")!.click();
-    });
-    await flush();
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-tray-snap="full"]')!.click();
-    });
-    await flush();
-    equal(container.querySelector("[data-reference-tray]")?.getAttribute("data-snap"), "full", "tray maximizes to full");
-
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-tray-ask-artifact]")!.click();
-    });
+    equal(canvasSnapshot().active, iTabId, "opening issue keeps focus on issue tab while registering sibling artifact tab");
+    equal(
+      canvasSnapshot().tabs.find((t) => t.id === "art-spec01")?.title,
+      "Retry-Spec-v2.md",
+      "sibling artifact tab uses resolved human filename",
+    );
     check(
-      composerDraftState("comp1").refs.some(
-        (r) => r.kind === "artifact" && r.id.startsWith("art-spec01@"),
-      ),
-      "tray Ask adds artifact ref to composer",
+      container.querySelector('[data-open-artifact-tab="art-spec01"]')?.textContent?.includes("Retry-Spec-v2.md") ?? false,
+      "clickable hairline row displays clean human filename",
+    );
+    check(
+      container.querySelectorAll(".issue-evidence-row").length === 0,
+      "linked non-image art-* file is omitted from flat Evidence rows",
+    );
+    check(
+      container.querySelector('figcaption span[title="hosted:trace-shot.png"]')?.textContent?.includes("trace-shot.png") ?? false,
+      "Evidence still keeps inline image artifacts",
     );
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("[data-tray-open-tab]")!.click();
+      container.querySelector<HTMLButtonElement>('[data-open-artifact-tab="art-spec01"]')!.click();
     });
     await flush();
-    equal(canvasSnapshot().active, "art-spec01", "Open in tab promotes tray artifact to its own Canvas tab");
+    equal(canvasSnapshot().active, "art-spec01", "clicking hairline artifact row focuses sibling artifact tab");
 
-    openIssueView({
-      issue: "MOB-101",
-      project: "mob",
-      title: "Fix retry timeout",
-      trayArtifactId: "art-spec01",
+    await act(async () => {
+      root.render(React.createElement(LocaleProvider, null, React.createElement(CanvasDrawer)));
     });
     await flush();
+    const backBtn = container.querySelector<HTMLButtonElement>('[data-artifact-back-issue="MOB-101"]');
+    check(backBtn !== null, "CanvasDrawer shows ← MOB-101 back chip on linked artifact tab");
+    await act(async () => {
+      backBtn!.click();
+    });
+    await flush();
+    equal(canvasSnapshot().active, iTabId, "clicking ← MOB-101 chip returns focus to issue tab");
+
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-issue-ask]")!.click();
     });
@@ -471,10 +532,7 @@ async function main() {
               title: "Loading check",
               tab: "overview",
               trayArtifactId: null,
-              traySnap: "peek",
-              swapped: false,
             },
-            conversation: "c1",
             composerKey: "comp1",
             sheet: false,
             expanded: false,

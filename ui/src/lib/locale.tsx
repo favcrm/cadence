@@ -5399,6 +5399,8 @@ const CAD2913_ZHTW: Record<string, string> = {
   "Review / Done": "審核 / 完成",
   "Reference specs": "參考規格",
   "Preview in tray": "於參考列預覽",
+  "Artifacts & reference docs": "附件與參考文件",
+  "Read in tab": "在分頁閱讀",
   "Reference artifact": "參考文件",
   "Loading reference…": "載入參考中…",
   "Loading issue…": "載入議題中…",

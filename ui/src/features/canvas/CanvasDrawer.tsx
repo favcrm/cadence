@@ -46,6 +46,7 @@ import {
   closeTab,
   drawerLayout,
   focusTab,
+  openIssueView,
   readWidth,
   selectVersion,
   setLayoutMode,
@@ -340,6 +341,22 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
           </button>
         ) : null}
         <span className="arttype">{KIND_LABEL[tab.kind] ?? "FILE"}</span>
+        {tab.sourceIssue ? (
+          <button
+            type="button"
+            className="cv-art-back"
+            data-artifact-back-issue={tab.sourceIssue.issue}
+            onClick={() =>
+              openIssueView({
+                issue: tab.sourceIssue!.issue,
+                project: tab.sourceIssue!.project ?? null,
+                title: tab.sourceIssue!.title,
+              })
+            }
+          >
+            ← {tab.sourceIssue.issue}
+          </button>
+        ) : null}
         <span className="cv-title">
           <b>{tab.title}</b>
           <span>
@@ -979,7 +996,6 @@ export default function CanvasDrawer({
                 key={x.id}
                 tabId={x.id}
                 view={x.project}
-                conversation={canvas.conversation ?? conversation}
                 composerKey={canvas.composerKey}
                 sheet={sheet}
                 expanded={expanded}
@@ -994,7 +1010,6 @@ export default function CanvasDrawer({
                 key={x.id}
                 tabId={x.id}
                 view={x.issue}
-                conversation={canvas.conversation ?? conversation}
                 composerKey={canvas.composerKey}
                 sheet={sheet}
                 expanded={expanded}
