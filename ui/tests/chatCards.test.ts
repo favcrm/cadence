@@ -290,6 +290,7 @@ equal(
   "parses minimal app_install_ref without reason",
 );
 for (const [what, payload] of [
+  ["wrong version v=2", { v: 2, app_key: "hr", app_label: "HR", owner_only: true }],
   ["bad app_key", { v: 1, app_key: "HR/bad", app_label: "HR", owner_only: true }],
   ["owner_only false", { v: 1, app_key: "hr", app_label: "HR", owner_only: false }],
   ["extra url field", { v: 1, app_key: "hr", app_label: "HR", owner_only: true, url: "https://evil.test" }],

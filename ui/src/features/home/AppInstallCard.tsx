@@ -36,6 +36,7 @@ export default function AppInstallCard({
   }
 
   const isOwner = writeBlock === null && operatorBlock === null;
+  // WorkspaceApp.name is the canonical app_key (same matching key used in HireSheet.tsx).
   const isInstalled = appsState.data?.some((app) => app.name === model.appKey) === true;
   const catalogHref = `/apps/catalog/${encodeURIComponent(model.appKey)}`;
   const appHref = `/apps/${encodeURIComponent(model.appKey)}`;
@@ -55,7 +56,7 @@ export default function AppInstallCard({
       data-kind="app_install_ref"
       data-app-key={model.appKey}
       data-install-state={isInstalled ? "installed" : "missing"}
-      label={t("Hosted App")}
+      label={`${t("Hosted App")}: ${model.appLabel}`}
       kindLabel={t("Hosted App")}
       subject={model.appLabel}
       status={status}

@@ -826,14 +826,14 @@ export interface AppInstallCardModel {
 /** Strict like the contract: unknown keys (e.g. url), bad app_key or owner_only !== true yield null. */
 export function parseAppInstallRef(entry: ThreadEntry): AppInstallCardModel | null {
   const p = payloadOf(entry, "app_install_ref");
-  if (!p) return null;
+  if (!p || p.v !== 1) return null;
   const hasReason = Object.prototype.hasOwnProperty.call(p, "reason");
   if (!exactKeys(p, ["v", "app_key", "app_label", "owner_only", ...(hasReason ? ["reason"] : [])])) return null;
   const { app_key, app_label, reason, owner_only } = p;
   if (owner_only !== true) return null;
   if (typeof app_key !== "string" || !APP_INSTALL_KEY.test(app_key)) return null;
   if (!plainField(app_label, APP_INSTALL_LABEL_MAX) || app_label.trim() === "") return null;
-  if (hasReason && (!plainField(reason, APP_INSTALL_REASON_MAX) || (reason as string).trim() === "")) return null;
+  if (hasReason && (!plainField(reason, APP_INSTALL_REASON_MAX) || reason.trim() === "")) return null;
   return {
     appKey: app_key,
     appLabel: app_label.trim(),
