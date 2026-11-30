@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useWriteBlock } from "../auth/WriteGate";
 import type { ResourceState } from "../../lib/cache";
 import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssignmentTodo, ManagedDeliveryTarget, Overview } from "../../lib/types";
@@ -182,6 +182,24 @@ export default function NeedsRail({
   const scroll = useRef<HTMLDivElement | null>(null);
   const recentHeading = useRef<HTMLHeadingElement | null>(null);
   const approvalListId = useId();
+  const measureApprovalPin = useCallback((pin: HTMLElement | null) => {
+    const viewport = pin?.closest<HTMLElement>(".activity-scroll");
+    if (!pin || !viewport || typeof ResizeObserver === "undefined") return;
+    const header = pin.firstElementChild;
+    const measure = () => {
+      // When only the heading is sticky, the section uses display: contents.
+      const height = pin.getBoundingClientRect().height || header?.getBoundingClientRect().height || 0;
+      viewport.style.setProperty("--activity-pinned-height", `${Math.ceil(height)}px`);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(pin);
+    if (header) observer.observe(header);
+    measure();
+    return () => {
+      observer.disconnect();
+      viewport.style.removeProperty("--activity-pinned-height");
+    };
+  }, []);
   useEffect(() => {
     if (!drawer) return;
     const onResize = () => {
@@ -875,11 +893,10 @@ export default function NeedsRail({
         className="rail-scroll activity-scroll min-h-0"
         ref={scroll}
         tabIndex={-1}
-        style={{ "--activity-preview-count": expanded ? 0 : visibleApprovals.length } as CSSProperties}
       >
         <div className="activity-content">
           {approvals.length > 0 && (
-            <section className={`activity-pin${expanded ? " is-expanded" : ""}`} aria-label={t("Pending approval")}>
+            <section ref={measureApprovalPin} className={`activity-pin${expanded ? " is-expanded" : ""}`} aria-label={t("Pending approval")}>
               <div className="activity-approval-head activity-section-head">
                 <h3>{t("Pending approval")} <span className="todo-count on">{approvals.length}</span></h3>
                 {approvals.length > APPROVAL_PREVIEW && (
