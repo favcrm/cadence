@@ -151,6 +151,7 @@ impl Profile {
                     )))
                 }
             };
+            crate::secret::guard(&format!("bootstrap profile {key}"), text)?;
             let cleaned = crate::managed_section::clean(text);
             if cleaned.len() > crate::managed_section::VALUE_MAX {
                 return Err(Error::rejected(
@@ -574,5 +575,28 @@ mod tests {
         assert_ne!(owner, member);
         assert!(owner.contains("global/COMPANY.md"));
         assert!(member.contains("global/COMPANY.md"));
+    }
+
+    #[test]
+    fn profile_parse_refuses_secrets_in_every_text_field() {
+        let secret = format!("ghp_{}", "a1b2c3d4e5f6".repeat(3));
+        for field in ["name", "tone", "preferences", "user_name", "soul"] {
+            let mut map = serde_json::Map::new();
+            map.insert(
+                field.into(),
+                serde_json::Value::String(format!("val {secret}")),
+            );
+            let err = Profile::parse(&map).unwrap_err();
+            assert_eq!(err.kind(), "rejected", "field {field}: {err}");
+        }
+        let mut ok = serde_json::Map::new();
+        ok.insert("name".into(), serde_json::Value::String("Ada".into()));
+        ok.insert("tone".into(), serde_json::Value::String("Concise".into()));
+        ok.insert("user_name".into(), serde_json::Value::String("Sam".into()));
+        ok.insert(
+            "preferences".into(),
+            serde_json::Value::String("UTC dates".into()),
+        );
+        assert!(Profile::parse(&ok).is_ok());
     }
 }

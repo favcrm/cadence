@@ -11229,3 +11229,25 @@ fn review_receipts_name_the_job_decision_and_page() {
     assert!(!review_diff_page_usable(&json!({})));
     assert!(!review_diff_page_usable(&Value::Null));
 }
+
+#[test]
+fn cad2927_assistant_cli_allowlist_refuses_workspace_skill_delete() {
+    use super::actor_credential::is_assistant_allowed_call;
+    use super::Surface;
+
+    assert!(
+        !is_assistant_allowed_call(Surface::Cli, "workspace_skill_delete", None),
+        "workspace_skill_delete must be refused in assistant/agent CLI mode"
+    );
+    for permitted in [
+        "workspace_skill_draft",
+        "workspace_skill_list",
+        "workspace_skill_show",
+        "workspace_skill_check",
+    ] {
+        assert!(
+            is_assistant_allowed_call(Surface::Cli, permitted, None),
+            "{permitted} must be permitted in assistant/agent CLI mode"
+        );
+    }
+}

@@ -200,7 +200,8 @@ fn non_human_authority_refusal(command: &str, assistant_login: bool) -> Error {
 /// Allowlist of hosted actions permitted in unmanaged assistant or `--agent`
 /// CLI mode. Any verb not explicitly allowlisted here (including new/unknown
 /// owner verbs, `settings_agents`, `team_*`, `project_new`, `delivery_enqueue`,
-/// `audit_approve*`, `agent_profile_create/update`, and connection/WhatsApp ops)
+/// `audit_approve*`, `agent_profile_create/update`,
+/// `workspace_skill_approve/revoke/delete`, and connection/WhatsApp ops)
 /// is refused fail-closed without falling back to human privileges.
 pub(super) fn is_assistant_allowed_call(
     surface: Surface,
@@ -240,7 +241,6 @@ pub(super) fn is_assistant_allowed_call(
             | "workspace_skill_show"
             | "workspace_skill_check"
             | "workspace_skill_draft"
-            | "workspace_skill_delete"
             | "issue_ls"
             | "issue_show"
             | "issue_history"
@@ -890,6 +890,18 @@ mod tests {
             "future_owner_verb",
             None
         ));
+        assert!(is_assistant_allowed_call(
+            Surface::Cli,
+            "workspace_skill_draft",
+            None
+        ));
+        for forbidden in [
+            "workspace_skill_approve",
+            "workspace_skill_revoke",
+            "workspace_skill_delete",
+        ] {
+            assert!(!is_assistant_allowed_call(Surface::Cli, forbidden, None));
+        }
     }
 
     #[test]

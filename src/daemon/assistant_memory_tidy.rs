@@ -906,8 +906,13 @@ pub fn validate_and_apply_tidy_ops(
                 }
                 for r in refs {
                     let ln = parse_ref_id(r, &numbered, &mut consumed_lines)?;
-                    dropped_lines.insert(ln);
                     if let Some(entry) = ln.checked_sub(1).and_then(|i| numbered.get(i)) {
+                        if is_explicit_rule_or_decision(&entry.text) {
+                            return Err(Error::rejected(format!(
+                                "tidy-up cannot drop explicit user rule or decision at '{r}'"
+                            )));
+                        }
+                        dropped_lines.insert(ln);
                         staged_topic_adds
                             .entry(slug.clone())
                             .or_default()
@@ -928,8 +933,13 @@ pub fn validate_and_apply_tidy_ops(
                     .to_string();
                 for r in refs {
                     let ln = parse_ref_id(r, &numbered, &mut consumed_lines)?;
-                    dropped_lines.insert(ln);
                     if let Some(entry) = ln.checked_sub(1).and_then(|i| numbered.get(i)) {
+                        if is_explicit_rule_or_decision(&entry.text) {
+                            return Err(Error::rejected(format!(
+                                "tidy-up cannot drop explicit user rule or decision at '{r}'"
+                            )));
+                        }
+                        dropped_lines.insert(ln);
                         staged_archive_adds.push(entry.text.clone());
                         guard_candidates.push((entry.text.clone(), guard_reason.clone()));
                     }
@@ -964,7 +974,10 @@ pub fn validate_and_apply_tidy_ops(
         if already {
             continue;
         }
-        let bullet = ensure_dated_bullet(&fact, now_epoch);
+        let mut bullet = ensure_dated_bullet(&fact, now_epoch);
+        if !bullet.contains(" · from: ") {
+            bullet.push_str(" · from: tidy_up");
+        }
         next_memory = insert_fact_newest_first(&next_memory, &bullet);
     }
 
