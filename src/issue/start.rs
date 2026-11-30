@@ -23,6 +23,7 @@ use crate::worktree::{self, layout};
 mod base;
 
 pub use base::declared_repos;
+pub(crate) use base::integration_branch;
 use base::{branch_base, resolve_existing_base, worktree_branch};
 #[doc(hidden)]
 pub use base::{configured_integration, intake_branch_creation_base, resolve_base, resolve_repo};

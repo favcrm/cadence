@@ -119,12 +119,17 @@ pub fn issue_names(id: &str, title: &str, name: Option<&str>) -> Result<(String,
 /// whose checkout is gone: `<root>/.cadence/wt/<name>` → `<root>`
 /// (canonicalized). `None` when the path does not have that shape.
 pub fn root_of(lane: &Path) -> Option<PathBuf> {
+    recorded_root(lane)?.canonicalize().ok()
+}
+
+/// The managed path's recorded root, even when the checkout is unavailable.
+pub(crate) fn recorded_root(lane: &Path) -> Option<&Path> {
     let wt = lane.parent()?;
     let cadence = wt.parent()?;
     if wt.file_name()? != "wt" || cadence.file_name()? != ".cadence" {
         return None;
     }
-    cadence.parent()?.canonicalize().ok()
+    cadence.parent()
 }
 
 /// The repo root a lane path would have under the layout, WITHOUT

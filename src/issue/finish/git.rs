@@ -1,5 +1,6 @@
 //! Git and merge-evidence probes for `issue finish`.
 
+use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 
 use super::hosted::github_slug;
@@ -12,7 +13,26 @@ pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// the same bounded probes for its merge classification.
 #[doc(hidden)]
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = git_out(dir, args, &[])?;
+    git_with_env(dir, args, &[])
+}
+
+/// Ref probes used under the tracker lock must not lazily fetch from a
+/// promisor remote, including on Git versions that ignore GIT_NO_LAZY_FETCH.
+pub(super) fn git_local(dir: &Path, args: &[&str]) -> Result<String> {
+    git_with_env(
+        dir,
+        args,
+        &[
+            ("GIT_OPTIONAL_LOCKS", OsStr::new("0")),
+            ("GIT_NO_LAZY_FETCH", OsStr::new("1")),
+            ("GIT_ALLOW_PROTOCOL", OsStr::new("")),
+            ("GIT_TERMINAL_PROMPT", OsStr::new("0")),
+        ],
+    )
+}
+
+fn git_with_env(dir: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> Result<String> {
+    let out = git_out(dir, args, env)?;
     if !out.status.success() {
         return Err(Error::rejected(format!(
             "git {} failed in {}: {}",
@@ -53,7 +73,7 @@ pub(crate) fn git_branch(dir: &Path) -> Result<Option<String>> {
 }
 
 /// Raw bounded git output for probes that need stdout on any exit.
-pub(crate) fn git_out(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Result<Output> {
+pub(crate) fn git_out(dir: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> Result<Output> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir).args(args);
     for (k, v) in env {
@@ -77,6 +97,49 @@ pub(crate) fn default_ref(root: &Path) -> Option<String> {
     git(root, &["symbolic-ref", "--short", "HEAD"]).ok()
 }
 
+pub(crate) const INTEGRATION_UNVERIFIED: &str =
+    "integration target unverified — set repos[].base or restore origin/HEAD";
+
+/// Only local authority: safe to recompute under the tracker lock.
+/// An exact PR can prove a named target even before its commit is fetched.
+pub(crate) fn native_merge_target(
+    root: &Path,
+    lane: &str,
+    configured: Option<&str>,
+) -> Option<String> {
+    let into = if let Some(base) = configured {
+        format!(
+            "refs/remotes/origin/{}",
+            start::integration_branch(base).ok()?
+        )
+    } else if let Ok(head) = git(
+        root,
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    ) {
+        head.starts_with("refs/remotes/origin/").then_some(head)?
+    } else {
+        if git(root, &["remote"]).ok()?.lines().any(|r| r == "origin") {
+            return None;
+        }
+        let head = git(root, &["symbolic-ref", "--quiet", "HEAD"]).ok()?;
+        head.starts_with("refs/heads/").then_some(head)?
+    };
+    (target_branch(&into) != lane).then_some(into)
+}
+
+/// The literal branch name in GitHub's PR evidence.
+pub(crate) fn target_branch(into: &str) -> &str {
+    into.strip_prefix("refs/remotes/origin/")
+        .or_else(|| into.strip_prefix("refs/heads/"))
+        .or_else(|| into.strip_prefix("origin/"))
+        .unwrap_or(into)
+}
+
+/// Resolve this exact local ref, not a similarly named tag or path.
+pub(crate) fn merge_target_oid(root: &Path, into: &str) -> Option<String> {
+    git_local(root, &["show-ref", "--hash", "--verify", into]).ok()
+}
+
 pub(crate) fn ancestor(root: &Path, branch: &str, into: &str) -> bool {
     git(root, &["merge-base", "--is-ancestor", branch, into]).is_ok()
 }
@@ -88,8 +151,12 @@ pub(crate) fn ancestor(root: &Path, branch: &str, into: &str) -> bool {
 /// mode-only change, a net-zero edit, a merge driver) leave two
 /// different trees and refuse.
 pub(crate) fn same_tree(root: &Path, tip: &str, into: &str) -> bool {
-    git_out(root, &["diff", "--quiet", "--no-ext-diff", tip, into], &[])
-        .is_ok_and(|out| out.status.success())
+    git_out(
+        root,
+        &["diff", "--quiet", "--no-ext-diff", tip, into, "--"],
+        &[],
+    )
+    .is_ok_and(|out| out.status.success())
 }
 
 /// Why `tip` survives deletion, checked in order: plain ancestry of
@@ -106,11 +173,37 @@ pub(crate) fn same_tree(root: &Path, tip: &str, into: &str) -> bool {
 /// is reported as `merged_by`.
 #[doc(hidden)]
 pub fn merge_rule(root: &Path, pr_head: &str, tip: &str, into: &str) -> Option<&'static str> {
-    if ancestor(root, tip, into) {
-        return Some("ancestry");
+    merge_rule_at(root, pr_head, tip, into, Some(into)).map(|proof| proof.label())
+}
+
+pub(crate) enum MergeProof {
+    Ancestry,
+    Pr(String),
+}
+
+impl MergeProof {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::Ancestry => "ancestry",
+            Self::Pr(_) => "pr",
+        }
     }
-    if pr_merged(root, pr_head, tip, into) {
-        return Some("pr");
+}
+
+/// Local ancestry uses the captured revision. An exact PR uses the base
+/// branch name and can still prove delivery before the target is fetched.
+pub(crate) fn merge_rule_at(
+    root: &Path,
+    pr_head: &str,
+    tip: &str,
+    into: &str,
+    revision: Option<&str>,
+) -> Option<MergeProof> {
+    if revision.is_some_and(|rev| ancestor(root, tip, rev)) {
+        return Some(MergeProof::Ancestry);
+    }
+    if let Some(slug) = pr_merged(root, pr_head, tip, into) {
+        return Some(MergeProof::Pr(slug));
     }
     None
 }
@@ -168,7 +261,7 @@ pub(crate) fn patch_applied(root: &Path, tip: &str, into: &str) -> bool {
         return false;
     };
     let index = tmp.path().join("index");
-    let env = [("GIT_INDEX_FILE", index.as_path())];
+    let env = [("GIT_INDEX_FILE", index.as_os_str())];
     // git_out is Ok on any exit status — the check is the exit code.
     let seeded = git_out(root, &["read-tree", into], &env)
         .map(|o| o.status.success())
@@ -195,6 +288,12 @@ pub(crate) fn patch_applied(root: &Path, tip: &str, into: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// Resolve origin's GitHub repository using only local Git configuration.
+pub(crate) fn origin_github_slug(root: &Path) -> Option<String> {
+    let url = git_local(root, &["remote", "get-url", "origin"]).ok()?;
+    github_slug(&url)
+}
+
 /// A merged GitHub PR counts only when its recorded head commit is
 /// exactly `tip` — the name alone is not evidence (a reused branch
 /// name), and a head that merely descends from or precedes `tip` does
@@ -202,16 +301,9 @@ pub(crate) fn patch_applied(root: &Path, tip: &str, into: &str) -> bool {
 /// origin's own GitHub repository (`-R <slug>`), never gh's default
 /// repo, and the PR's `baseRefName` must be the default ref. Any
 /// failure falls through: gh is a hint, never the only authority.
-pub(crate) fn pr_merged(root: &Path, branch: &str, tip: &str, into: &str) -> bool {
-    let Ok(url) = git(root, &["remote", "get-url", "origin"]) else {
-        return false;
-    };
-    let Some(slug) = github_slug(&url) else {
-        return false;
-    };
-    // `into` may be a remote-tracking name ("origin/main") — the PR
-    // base is a bare branch name.
-    let base_name = into.strip_prefix("origin/").unwrap_or(into);
+fn pr_merged(root: &Path, branch: &str, tip: &str, into: &str) -> Option<String> {
+    let slug = origin_github_slug(root)?;
+    let base_name = target_branch(into);
     let mut cmd = Command::new("gh");
     cmd.args([
         "-R",
@@ -228,22 +320,20 @@ pub(crate) fn pr_merged(root: &Path, branch: &str, tip: &str, into: &str) -> boo
         "10",
     ])
     .current_dir(root);
-    let Ok(out) = crate::gh_guard::run(&mut cmd, Duration::from_secs(10)) else {
-        return false;
-    };
+    let out = crate::gh_guard::run(&mut cmd, Duration::from_secs(10)).ok()?;
     if !out.status.success() {
-        return false;
+        return None;
     }
-    let Ok(prs) = serde_json::from_slice::<Value>(&out.stdout) else {
-        return false;
-    };
-    prs.as_array().is_some_and(|prs| {
-        prs.iter().any(|pr| {
-            pr["headRefOid"].as_str() == Some(tip)
-                && pr["baseRefName"].as_str() == Some(base_name)
-                && pr["mergedAt"].as_str().is_some_and(|t| !t.is_empty())
+    let prs = serde_json::from_slice::<Value>(&out.stdout).ok()?;
+    prs.as_array()
+        .is_some_and(|prs| {
+            prs.iter().any(|pr| {
+                pr["headRefOid"].as_str() == Some(tip)
+                    && pr["baseRefName"].as_str() == Some(base_name)
+                    && pr["mergedAt"].as_str().is_some_and(|t| !t.is_empty())
+            })
         })
-    })
+        .then_some(slug)
 }
 
 #[cfg(test)]
@@ -316,10 +406,11 @@ mod tests {
         // and the block that keeps the lane.
         let ev = Evidence {
             state: Branch::Open { tip: tip.clone() },
-            into: Some("main".to_string()),
-            into_sha: None,
+            into: Some("refs/heads/main".to_string()),
+            into_sha: Some(merge_target_oid(&root, "refs/heads/main").unwrap()),
             remote_tip: None,
             remote_cmp: true,
+            pr_repo: None,
             remote_note: None,
         };
         let (how, deletable, block) = survivability(&ev, &root, "cadence/lane");

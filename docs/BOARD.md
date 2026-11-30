@@ -1565,23 +1565,37 @@ checkout is not guessed at. It refuses, naming what it found, while:
   cut from (the oldest entry of its reflog) — which is never "merged",
   even though its tip sits on the default branch; `--force` finishes
   an abandoned lane and reports `not_started: true` (CAD-275), or
-- the branch's work survives nowhere: not merged into the repo's
-  default branch (`origin/HEAD`, else the checkout's current branch)
-  and not pushed to a remote-tracking ref. "Merged" means the exact
-  tip survives somewhere durable: ancestry of the default ref, or a
-  merged GitHub PR on origin's own repository whose head is exactly
-  the tip (CAD-2181). Content inference (`git cherry`, a diff that
-  reverse-applies) is never evidence — it is forgeable by content
-  shape. A squash-merged lane still releases when it has nothing of
-  its own left to lose: its tip is on origin, or its tree is identical
-  to the default ref's — every file and mode already there, so the
-  delete drops history only. One whose content survives nowhere (no
-  PR, no push, a different tree, a non-GitHub origin) is kept, and the
-  refusal says to push it or `--force`. The tree comparison decomposes
-  no patches, so the shapes that fooled `git cherry` refuse. The
-  output's `merged_by` reports which merge rule matched, if any.
+- the branch's work survives nowhere: not merged into the integration
+  branch and not pushed to a remote-tracking ref. "Merged" means the
+  exact tip is an ancestor of the integration commit or is the head of
+  a merged GitHub PR into the integration branch on origin's own
+  repository (CAD-2181). `git cherry` and reverse-applied patches may
+  inform status, but never authorize deletion. Finish can also remove
+  a local branch when its tree matches the resolved integration commit
+  exactly: every tracked file and mode is already there. If the work
+  survives nowhere, push it or merge it. `merged_by` reports which merge
+  rule matched, if any.
 
-Then it runs `git worktree remove`, deletes the local branch (with
+Native `issue reconcile` and `issue finish` use `repos[].base` from
+`project.yaml`, then the local `origin/HEAD`. Only a repo without an
+`origin` may fall back to the checkout's current branch, and a lane
+cannot be its own target. If neither source names a target in a repo
+with an origin, set `repos[].base` or restore `origin/HEAD`. An exact
+GitHub PR can prove delivery before the integration commit is fetched;
+local ancestry and tree comparisons require the commit. Neither
+command fetches the integration branch to guess where the work landed.
+
+For an issue with only a linked GitHub PR and no live lane, reconcile still
+requires a merge into that PR repository's integration branch. Register
+the checkout in `repos`, or declare its `remote` and `base` together
+when no checkout is available. A linked PR must land in the lane's
+repository (when there is a live lane) and into the verified branch.
+A registered checkout using a local Git mirror as `origin` can use
+its local `origin/HEAD` if `remote` identifies the PR's repository.
+Reconcile rechecks the ticket's refs and claim before writing `done`;
+native finish rechecks the repository when PR evidence covers a deletion.
+
+`issue finish` then runs `git worktree remove`, deletes the local branch (with
 `--remote` the remote one too), and lands one tracker commit
 `<ID>: finish <branch>` that marks both refs `closed: true` — kept as
 history, so a later `issue log` still shows where the work lived.

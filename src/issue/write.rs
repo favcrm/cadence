@@ -24,11 +24,13 @@ mod stage;
 mod ticket;
 
 use done::check_done_evidence;
+#[cfg(test)]
+pub(crate) use done::mark_done_on_merge_waiting_with;
 #[allow(unused_imports)] // CAD-1680: the original crate-visible path stays.
 pub(crate) use done::Staged;
 pub(crate) use done::{
-    apply_pairs, commit_staged, commit_staged_scoped, mark_done_on_merge_waiting_with, stage,
-    RealWait, WaitClock,
+    apply_pairs, commit_staged, commit_staged_scoped, lock_for_done_write,
+    mark_done_on_merge_locked_if, stage, RealWait, WaitClock,
 };
 pub use done::{
     mark_done_on_merge, mark_done_on_merge_locked, mark_done_on_merge_waiting, DoneWriteFailure,

@@ -35,11 +35,12 @@ pub fn release_hosted_lane(
         wt_name: path.file_name().map(|n| n.to_string_lossy().into_owned()),
         branch: branch.to_string(),
         root: root.to_path_buf(),
+        configured_base: None,
         msg_refs: std::collections::HashSet::new(),
         cargo_target: None,
     };
-    // Without `origin/HEAD`, native falls back to the main checkout's current
-    // branch, so "merged" could mean a feature branch. Hosted refuses that.
+    // Hosted cleanup requires its own origin/HEAD proof, not a native
+    // project base or the main checkout's current branch.
     if git(
         root,
         &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
@@ -53,7 +54,14 @@ pub fn release_hosted_lane(
     }
     let view = daemon_view(state_dir);
     // Our own evidence, never native `merge_rule`: no content inference.
-    let into = default_ref(root);
+    let merge_target = || {
+        let into = default_ref(root);
+        let oid = into
+            .as_deref()
+            .and_then(|d| git(root, &["rev-parse", "--verify", "--quiet", d]).ok());
+        (into, oid)
+    };
+    let (into, into_sha) = merge_target();
     let tip_now = branch_tip(root, branch);
     let verdict = match &tip_now {
         Some(tip) => hosted_evidence(root, branch, tip, into.as_deref(), prs),
@@ -70,12 +78,11 @@ pub fn release_hosted_lane(
     };
     let ev = Evidence {
         state,
-        into_sha: into
-            .as_deref()
-            .and_then(|d| git(root, &["rev-parse", "--verify", "--quiet", d]).ok()),
+        into_sha,
         into,
         remote_tip: tracking_tip(root, branch),
         remote_cmp: false,
+        pr_repo: None,
         remote_note: None,
     };
     // Removing the worktree deletes ignored files silently (this repo ignores
@@ -99,7 +106,7 @@ pub fn release_hosted_lane(
     // These checks run after both coordination and lifecycle locks are held,
     // immediately before the lifecycle record enters `releasing`.
     let final_checks = || {
-        if let Some(reason) = stale_evidence_reason(root, branch, &ev) {
+        if let Some(reason) = stale_evidence_reason(root, branch, &ev, merge_target) {
             return Err(Error::rejected(reason));
         }
         let view = daemon_view(state_dir);
@@ -217,8 +224,12 @@ pub(crate) fn hosted_evidence(
 /// `None`: `notgithub.com`, `github.com.evil.example`, `git.corp.test/github.com/o/r`.
 pub(crate) fn github_slug(url: &str) -> Option<String> {
     let url = url.trim();
-    let path = if let Some(rest) = url.strip_prefix("git@github.com:") {
-        rest
+    let path = if let Some((_, path)) = url
+        .strip_prefix("git@")
+        .and_then(|ssh| ssh.split_once(':'))
+        .filter(|(host, _)| host.eq_ignore_ascii_case("github.com"))
+    {
+        path
     } else {
         let (scheme, rest) = url.split_once("://")?;
         let (authority, path) = rest.split_once('/')?;

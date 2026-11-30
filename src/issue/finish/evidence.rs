@@ -38,6 +38,7 @@ pub(crate) struct Evidence {
     pub(crate) state: Branch,
     pub(crate) into: Option<String>,
     pub(crate) into_sha: Option<String>,
+    pub(crate) pr_repo: Option<String>,
     pub(crate) remote_tip: Option<String>,
     pub(crate) remote_cmp: bool,
     pub(crate) remote_note: Option<String>,
@@ -48,7 +49,7 @@ pub(crate) fn branch_tip(root: &Path, branch: &str) -> Option<String> {
     if branch.is_empty() {
         return None;
     }
-    git(
+    git_local(
         root,
         &[
             "rev-parse",
@@ -94,7 +95,7 @@ pub(crate) fn not_started(root: &Path, branch: &str, tip: &str) -> bool {
 
 /// The tracking tip once: `rev-parse refs/remotes/origin/<branch>`.
 pub(crate) fn tracking_tip(root: &Path, branch: &str) -> Option<String> {
-    git(
+    git_local(
         root,
         &[
             "rev-parse",
@@ -115,18 +116,22 @@ pub(crate) fn tracking_tip(root: &Path, branch: &str) -> Option<String> {
 /// a stale tracking ref is never read as evidence.
 pub(crate) fn evidence(t: &Target, remote: bool) -> Evidence {
     let tip = branch_tip(&t.root, &t.branch);
-    let into = default_ref(&t.root);
-    let into_sha = into
-        .as_deref()
-        .and_then(|d| git(&t.root, &["rev-parse", "--verify", "--quiet", d]).ok());
+    let (into, into_sha) = t.merge_target();
+    let mut pr_repo = None;
     let state = match tip {
         None => Branch::Gone,
         Some(tip) if not_started(&t.root, &t.branch, &tip) => Branch::NotStarted { tip },
         Some(tip) => match into
             .as_deref()
-            .and_then(|d| merge_rule(&t.root, &t.branch, &tip, d))
+            .and_then(|into| merge_rule_at(&t.root, &t.branch, &tip, into, into_sha.as_deref()))
         {
-            Some(how) => Branch::Merged { how, tip },
+            Some(proof) => {
+                let how = proof.label();
+                if let MergeProof::Pr(slug) = proof {
+                    pr_repo = Some(slug);
+                }
+                Branch::Merged { how, tip }
+            }
             None => Branch::Open { tip },
         },
     };
@@ -164,6 +169,7 @@ pub(crate) fn evidence(t: &Target, remote: bool) -> Evidence {
         state,
         into,
         into_sha,
+        pr_repo,
         remote_tip,
         remote_cmp,
         remote_note,
@@ -201,7 +207,7 @@ pub(crate) fn survivability(
             // (repeated lines, a mode-only change, a net-zero edit, a
             // merge driver) leave two different trees, which refuse.
             let landed = ev
-                .into
+                .into_sha
                 .as_deref()
                 .is_some_and(|into| same_tree(root, tip, into));
             if pushed || landed {
@@ -214,11 +220,15 @@ pub(crate) fn survivability(
                     None,
                     Some(Block {
                         tag: "unmerged-unpushed".to_string(),
-                        reason: format!(
-                            "Branch '{branch}' is neither merged into the default \
-                             branch nor pushed — its work would be lost. Merge or \
-                             push it, or pass --force"
-                        ),
+                        reason: if ev.into.is_none() {
+                            format!("Branch '{branch}' is unpushed: {INTEGRATION_UNVERIFIED}")
+                        } else {
+                            format!(
+                                "Branch '{branch}' is neither merged into the integration \
+                                 branch nor pushed — its work would be lost. Merge or \
+                                 push it, or pass --force"
+                            )
+                        },
                     }),
                 )
             }
@@ -233,7 +243,19 @@ pub(crate) fn survivability(
 /// stale: refuse with "retry" rather than re-run network checks
 /// while holding writers out. A remote-side move the tracking ref
 /// cannot see is covered by the leased delete instead.
-pub(crate) fn stale_evidence_reason(root: &Path, branch: &str, ev: &Evidence) -> Option<String> {
+pub(crate) fn stale_evidence_reason(
+    root: &Path,
+    branch: &str,
+    ev: &Evidence,
+    current_target: impl FnOnce() -> (Option<String>, Option<String>),
+) -> Option<String> {
+    if let Some(repo) = &ev.pr_repo {
+        if !origin_github_slug(root).is_some_and(|current| current.eq_ignore_ascii_case(repo)) {
+            return Some(
+                "origin GitHub repository changed or is unknown during finish — retry".to_string(),
+            );
+        }
+    }
     if !branch.is_empty() {
         let tip_now = branch_tip(root, branch);
         let ev_tip = match &ev.state {
@@ -249,15 +271,12 @@ pub(crate) fn stale_evidence_reason(root: &Path, branch: &str, ev: &Evidence) ->
             return Some(format!("'origin/{branch}' moved during finish — retry"));
         }
     }
-    let into_now = default_ref(root);
+    let (into_now, into_sha_now) = current_target();
     if into_now != ev.into {
-        return Some("the default branch changed during finish — retry".to_string());
+        return Some("the integration target changed during finish — retry".to_string());
     }
-    let into_sha_now = into_now
-        .as_deref()
-        .and_then(|d| git(root, &["rev-parse", "--verify", "--quiet", d]).ok());
     if into_sha_now != ev.into_sha {
-        return Some("the default branch moved during finish — retry".to_string());
+        return Some("the integration target moved during finish — retry".to_string());
     }
     None
 }
@@ -340,15 +359,16 @@ mod tests {
         (tmp, root, tip)
     }
 
-    fn evidence(tip: &str, remote: Option<&str>) -> Evidence {
+    fn evidence(root: &Path, tip: &str, remote: Option<&str>) -> Evidence {
         Evidence {
             state: Branch::Open {
                 tip: tip.to_string(),
             },
-            into: Some("main".to_string()),
-            into_sha: None,
+            into: Some("refs/heads/main".to_string()),
+            into_sha: Some(merge_target_oid(root, "refs/heads/main").unwrap()),
             remote_tip: remote.map(str::to_string),
             remote_cmp: true,
+            pr_repo: None,
             remote_note: None,
         }
     }
@@ -360,7 +380,7 @@ mod tests {
     fn a_pushed_squash_merged_lane_still_releases() {
         let (_tmp, root, tip) = squash_merged_lane();
         assert_eq!(merge_rule(&root, "cadence/lane", &tip, "main"), None);
-        let ev = evidence(&tip, Some(&tip));
+        let ev = evidence(&root, &tip, Some(&tip));
         let (how, deletable, block) = survivability(&ev, &root, "cadence/lane");
         assert_eq!(how, None);
         assert_eq!(deletable.as_deref(), Some(tip.as_str()));
@@ -374,7 +394,7 @@ mod tests {
     #[test]
     fn a_squash_merged_lane_with_no_unique_content_releases() {
         let (_tmp, root, tip) = squash_merged_lane();
-        let ev = evidence(&tip, None);
+        let ev = evidence(&root, &tip, None);
         let (how, deletable, block) = survivability(&ev, &root, "cadence/lane");
         assert_eq!(how, None);
         assert_eq!(deletable.as_deref(), Some(tip.as_str()));
@@ -391,7 +411,7 @@ mod tests {
         git(&root, &["add", "only-here.txt"]).unwrap();
         git(&root, &["commit", "-m", "work only on the lane"]).unwrap();
         let tip = git(&root, &["rev-parse", "HEAD"]).unwrap();
-        let ev = evidence(&tip, None);
+        let ev = evidence(&root, &tip, None);
         let (how, deletable, block) = survivability(&ev, &root, "cadence/lane");
         assert_eq!(how, None);
         assert_eq!(deletable, None);

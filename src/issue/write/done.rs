@@ -414,33 +414,40 @@ pub(crate) fn mark_done_on_merge_waiting_with(
     wait: Duration,
     clock: &dyn WaitClock,
 ) -> std::result::Result<Option<String>, DoneWriteFailure> {
-    let lock = (|| -> Result<PmLock> {
-        // CAD-1600: this write touches exactly one issue.md, so the
-        // lock is scoped to it. An interrupted writer's leftovers on
-        // other paths no longer refuse the close (see
-        // `Pm::try_lock_for_paths`); overlapping leftovers and global
-        // Git hazards still do.
-        let (_project, dir) = issue_dir(pm, id)?;
-        let file = dir.join("issue.md");
-        let scope = std::slice::from_ref(&file);
-        let deadline = clock.now() + wait;
-        let mut backoff = Duration::from_millis(50);
-        loop {
-            if let Some(lock) = pm.try_lock_for_paths(scope)? {
-                return Ok(lock);
-            }
-            let left = deadline.saturating_duration_since(clock.now());
-            if left.is_zero() {
-                return Err(Error::rejected(
-                    "the tracker is locked by another writer (write lock)",
-                ));
-            }
-            clock.sleep(backoff.min(left));
-            backoff = (backoff * 2).min(Duration::from_millis(500));
-        }
-    })()
-    .map_err(|error| DoneWriteFailure { error, from: None })?;
+    let lock = lock_for_done_write(pm, id, wait, clock)
+        .map_err(|error| DoneWriteFailure { error, from: None })?;
     mark_done_on_merge_locked(pm, &lock, id, why, actor, expect)
+}
+
+/// Acquire the same scoped writer lock when the caller has final local
+/// evidence to check before committing a merge-driven status change.
+#[track_caller]
+pub(crate) fn lock_for_done_write(
+    pm: &Pm,
+    id: &str,
+    wait: Duration,
+    clock: &dyn WaitClock,
+) -> Result<PmLock> {
+    // CAD-1600: only issue.md is written, so disjoint interrupted
+    // writes do not refuse closeout. Global Git hazards still do.
+    let (_project, dir) = issue_dir(pm, id)?;
+    let file = dir.join("issue.md");
+    let scope = std::slice::from_ref(&file);
+    let deadline = clock.now() + wait;
+    let mut backoff = Duration::from_millis(50);
+    loop {
+        if let Some(lock) = pm.try_lock_for_paths(scope)? {
+            return Ok(lock);
+        }
+        let left = deadline.saturating_duration_since(clock.now());
+        if left.is_zero() {
+            return Err(Error::rejected(
+                "the tracker is locked by another writer (write lock)",
+            ));
+        }
+        clock.sleep(backoff.min(left));
+        backoff = (backoff * 2).min(Duration::from_millis(500));
+    }
 }
 
 /// The same status CAS, plan gate and rollback under an already held tracker
@@ -456,11 +463,25 @@ pub fn mark_done_on_merge_locked(
     actor: &str,
     expect: Option<&str>,
 ) -> std::result::Result<Option<String>, DoneWriteFailure> {
+    mark_done_on_merge_locked_if(pm, lock, id, why, actor, expect, |_, _| Ok(()))
+}
+
+/// Check the freshly loaded project and issue after the status CAS and before any write.
+/// `validate` must be local; no network probes while holding the tracker lock.
+pub(crate) fn mark_done_on_merge_locked_if(
+    pm: &Pm,
+    lock: &PmLock,
+    id: &str,
+    why: &str,
+    actor: &str,
+    expect: Option<&str>,
+    validate: impl FnOnce(&project::Project, &model::Front) -> Result<()>,
+) -> std::result::Result<Option<String>, DoneWriteFailure> {
     lock.check_tracker(pm)
         .map_err(|error| DoneWriteFailure { error, from: None })?;
     let mut from = None;
     let result = (|| -> Result<Option<String>> {
-        let (_project, dir) = issue_dir(pm, id)?;
+        let (project, dir) = issue_dir(pm, id)?;
         pm.check_lock_paths(lock, &[dir.join("issue.md")])?;
         let (mut front, body) = load_front(&dir)?;
         from = Some(front.status.clone());
@@ -469,6 +490,7 @@ pub fn mark_done_on_merge_locked(
         {
             return Ok(Some(front.status));
         }
+        validate(&project, &front)?;
         crate::issue::plan::check_status_write(&pm.dir, &front, "done")?;
         front.status = "done".to_string();
         let file = dir.join("issue.md");

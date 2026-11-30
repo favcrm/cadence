@@ -119,21 +119,42 @@ fn probe_finish_unlocked(ctx: &FinishCtx<'_>, view: &DaemonView) -> Result<Probe
             ctx.id, target.branch
         )));
     }
-    let ev = evidence(&target, remote);
+    let mut ev = evidence(&target, remote);
     let (merged_how, tip, _) = survivability(&ev, &target.root, &target.branch);
     // The --remote coverage decision is probe data too — `gh` runs
     // unlocked. Merge evidence must cover the FETCHED remote tip;
     // survivability's "pushed" is not enough (origin can hold commits
     // no evidence covers — another agent pushing ahead — and an
     // unmerged-but-pushed branch's last copy IS that remote).
-    let remote_covered = remote
-        && ev.remote_cmp
-        && merged_how.is_some()
-        && ev
-            .remote_tip
+    let remote_proof = if remote && ev.remote_cmp && merged_how.is_some() {
+        ev.remote_tip
             .as_deref()
             .zip(ev.into.as_deref())
-            .is_some_and(|(r, into)| merge_rule(&target.root, &target.branch, r, into).is_some());
+            .and_then(|(r, into)| {
+                merge_rule_at(
+                    &target.root,
+                    &target.branch,
+                    r,
+                    into,
+                    ev.into_sha.as_deref(),
+                )
+            })
+    } else {
+        None
+    };
+    let remote_covered = remote_proof.is_some();
+    if let Some(MergeProof::Pr(repo)) = remote_proof {
+        if ev
+            .pr_repo
+            .as_ref()
+            .is_some_and(|local| !local.eq_ignore_ascii_case(&repo))
+        {
+            return Err(Error::rejected(
+                "origin GitHub repository changed between merge proofs — retry",
+            ));
+        }
+        ev.pr_repo = Some(repo);
+    }
     // The per-worktree guard + dirty + survivability, evaluated once.
     // `--force` records every block it bypasses; without it the first
     // block refuses, naming its pid or message id.
@@ -647,7 +668,9 @@ pub(crate) fn run(
     // concurrent fetch updated — also makes it stale. A remote-side
     // move the tracking ref cannot see is covered by the leased
     // delete below, not this check.
-    if let Some(reason) = stale_evidence_reason(&target.root, &target.branch, &probe.ev) {
+    if let Some(reason) = stale_evidence_reason(&target.root, &target.branch, &probe.ev, || {
+        target.merge_target()
+    }) {
         return Err(Error::rejected(reason));
     }
     let excused_pids = revalidate_live_process_use(

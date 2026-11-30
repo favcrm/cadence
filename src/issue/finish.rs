@@ -64,11 +64,15 @@ use resolve::*;
 #[doc(hidden)]
 pub use activity::with_probe_timeout;
 pub(crate) use activity::{comm_of, daemon_view, lane_in_use, DaemonView};
-pub(crate) use evidence::{branch_tip, not_started};
-pub(crate) use git::{default_ref, git_branch, merged_claim};
+pub(crate) use evidence::{branch_tip, not_started, tracking_tip};
+pub(crate) use git::{
+    content_hint, default_ref, git_branch, merge_rule_at, merge_target_oid, merged_claim,
+    native_merge_target, origin_github_slug, target_branch, MergeProof,
+};
 #[doc(hidden)]
 pub use git::{git, merge_rule};
 pub(crate) use guard::cwd_holder_aliases;
+pub(super) use hosted::github_slug;
 #[doc(hidden)]
 pub use hosted::{gh_merged_prs, release_hosted_lane};
 pub(crate) use run::{run, FinishArgs};
@@ -102,6 +106,7 @@ mod tests {
             wt_name: None,
             branch: "side".to_string(),
             root: PathBuf::new(),
+            configured_base: None,
             msg_refs: HashSet::new(),
             cargo_target: None,
         }
@@ -271,28 +276,92 @@ mod tests {
         t.root = r.to_path_buf();
         // No remote configured — tracking tip is absent, compared.
         let ev = evidence(&t, false);
-        assert!(stale_evidence_reason(r, "side", &ev).is_none());
+        assert!(stale_evidence_reason(r, "side", &ev, || t.merge_target()).is_none());
         // Branch tip moved mid-probe — stale.
         std::fs::write(r.join("f"), "two").unwrap();
         git(r, &["commit", "-qam", "two"]).unwrap();
         git(r, &["branch", "-f", "side", "HEAD"]).unwrap();
-        let moved = stale_evidence_reason(r, "side", &ev).unwrap();
+        let moved = stale_evidence_reason(r, "side", &ev, || t.merge_target()).unwrap();
         assert!(moved.contains("tip moved"), "{moved}");
         // A tracking-ref move is stale only when remote_cmp says the
         // probe proved it — a fetch that could not prove the remote
         // skips the compare.
         git(r, &["update-ref", "refs/remotes/origin/side", "HEAD"]).unwrap();
-        assert!(stale_evidence_reason(r, "side", &ev).is_some());
+        assert!(stale_evidence_reason(r, "side", &ev, || t.merge_target()).is_some());
         // Re-probe fresh (everything matches now), then clear
         // remote_cmp — the same tracking state must not refuse.
         let mut ev_no_cmp = evidence(&t, false);
-        assert!(stale_evidence_reason(r, "side", &ev_no_cmp).is_none());
+        assert!(stale_evidence_reason(r, "side", &ev_no_cmp, || t.merge_target()).is_none());
         ev_no_cmp.remote_cmp = false;
         ev_no_cmp.remote_tip = None;
         assert!(
-            stale_evidence_reason(r, "side", &ev_no_cmp).is_none(),
+            stale_evidence_reason(r, "side", &ev_no_cmp, || t.merge_target()).is_none(),
             "an unproven remote must not produce a stale-tracking refusal"
         );
+    }
+
+    #[test]
+    fn stale_pr_evidence_refuses_changed_or_unknown_origin() {
+        let tmp = repo();
+        let r = tmp.path();
+        git(r, &["branch", "side"]).unwrap();
+        git(
+            r,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/acme/repo-a.git",
+            ],
+        )
+        .unwrap();
+        let mut t = target("CAD-1");
+        t.root = r.to_path_buf();
+        t.configured_base = Some("integration".to_string());
+        let tip = git(r, &["rev-parse", "side"]).unwrap();
+        let (into, into_sha) = t.merge_target();
+        assert_eq!(into.as_deref(), Some("refs/remotes/origin/integration"));
+        assert!(into_sha.is_none(), "integration ref must be unfetched");
+        // A matched PR was observed before the lock; do not call gh here.
+        let ev = Evidence {
+            state: Branch::Merged { how: "pr", tip },
+            into,
+            into_sha,
+            remote_tip: None,
+            remote_cmp: true,
+            remote_note: None,
+            pr_repo: Some("acme/repo-a".to_string()),
+        };
+        assert!(stale_evidence_reason(r, "side", &ev, || t.merge_target()).is_none());
+
+        git(
+            r,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@GITHUB.COM:acme/repo-a.git",
+            ],
+        )
+        .unwrap();
+        assert!(stale_evidence_reason(r, "side", &ev, || t.merge_target()).is_none());
+
+        git(
+            r,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/acme/repo-b.git",
+            ],
+        )
+        .unwrap();
+        let reason = stale_evidence_reason(r, "side", &ev, || t.merge_target()).unwrap();
+        assert!(reason.to_lowercase().contains("origin"), "{reason}");
+
+        git(r, &["remote", "set-url", "origin", "/not-a-github-repo"]).unwrap();
+        let reason = stale_evidence_reason(r, "side", &ev, || t.merge_target()).unwrap();
+        assert!(reason.to_lowercase().contains("origin"), "{reason}");
     }
 
     #[test]
