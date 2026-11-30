@@ -13,6 +13,10 @@ Source-verified against the checkout above. Line counts are from `git ls-files`
 at that tree; the findings they support are structural and do not depend on the
 few commits between the checkout and `origin/main`.
 
+Tracked home: `design-plans/` is gitignored in this repository, so this plan
+lives at the tracked, allowlisted path `docs/design/`. Every tracked design doc
+carries its own `!docs/design/<file>` entry in `.gitignore`; this one does too.
+
 ## Why this document
 
 Cadence works, but its build graph and review surfaces have grown around one
@@ -142,12 +146,13 @@ Rules once the shape holds:
 Each stage is one reviewable PR (or a small series), behaviour-preserving, and
 verified by checks that already exist. No stage weakens a test or a gate.
 
-### S0 — Guardrails (documentation only)
+### Guardrails (review practice, not a stage)
 
-Add the file budget and the "acceptance files live under `tests/`" rule to the
-existing review checklist in `AGENTS.md` (or the reviewer brief). No code.
-Acceptance: reviewers name the budget when a PR exceeds it; existing PRs are not
-retro-fitted.
+The file budget and the "acceptance files live under `tests/`" rule are review
+practice: reviewers name them when a PR crosses them, and existing PRs are not
+retro-fitted. Turning either into a scripted refusal is a gate change and gets
+its own ticket with an acceptance test (the repository's rule for a rule a
+script enforces); this plan does not assume it.
 
 ### S1a — Finish the process seam
 
