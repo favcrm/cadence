@@ -66,18 +66,18 @@ fn verb_for(command: &Commands, command_path: Option<&str>) -> Result<Built> {
 
 Rules:
 
-- Builders take the family's action enum by reference; the dispatcher owns the
-  `match`, so no arm re-matches the top-level command.
-- Reads stay inline in this stage. Only the *duplicated* capped file read and
-  stdin read become shared parent helpers (`read_local_file`, `read_stdin_remote`);
-  no new trait or injected reader.
-- `unavailable(command_path)` stays only in the dispatcher.
+- The dispatcher matches the top-level command once. Builders borrow the
+  action enum or the fields of a command that has no action enum.
+- Local file and stdin reads stay where the checks require them, with the same
+  caps and error messages. Reuse existing shared helpers; no injected reader.
+- Unsupported actions use the same parent `unavailable` helper as the
+  dispatcher fallback.
 - Shared validators move with their family only when one family uses them;
   otherwise they stay in the parent.
-- Moved code is not reformatted. The diff is a move plus `mod`/`use` lines, so a
-  reviewer can read it as a relocation.
+- Move the arm bodies without changing their checks, evaluation order, or
+  strings. Limit formatting changes to the extracted code.
 
-## Slices, in order
+## Review groups
 
 | # | Family moved | Notes |
 |---|---|---|
@@ -88,10 +88,10 @@ Rules:
 | 5 | Project, App, Master, Settings | Guards stay in `run_with_finish` |
 | 6 | Issue remainder | Largest; `issue_query`/`issue_text` already extracted |
 
-Each slice is one PR. A slice moves its arms verbatim, deletes them from
-`verb_for`, and adds its module.
+Delivery landed in PR #2311. The remaining groups ship together in one
+move-only dispatcher PR. The `src/remote_cli.rs` transport split is separate.
 
-## Acceptance, every slice
+## Dispatcher acceptance
 
 - `cadence commands --all` is byte-identical before and after; the PR captures
   both outputs.
@@ -100,19 +100,18 @@ Each slice is one PR. A slice moves its arms verbatim, deletes them from
 - No verb, argument, or refusal message changes; the moved text is the old text.
 - `scripts/pre-push-check` plan and CI are green (fmt, clippy both feature sets,
   build, ui).
-- The slice strictly shrinks `verb_for`; the final slice leaves it at or under
-  120 lines and every family file at or under 1,500.
+- The completed dispatcher leaves `verb_for` at or under 120 lines and every
+  family file at or under 1,500.
 
 ## Risks
 
-- **Large diffs.** One family per PR, moves only; no opportunistic cleanup.
+- **Large diffs.** Review one family at a time. Do not mix in cleanup or wire changes.
 - **Borrowing.** Builders borrow the action; the dispatcher keeps ownership and
   drops the arm it just delegated.
 - **Hidden cross-family helpers.** Promote a helper to the parent when a second
   family needs it; never copy it.
 - **Exact strings.** Several tests assert refusal text and `command_path`
   wording; the seam must not rewrite them.
-- **Review load.** Six small PRs beat one enormous one; the gate is unchanged.
 
 ## Non-goals
 
