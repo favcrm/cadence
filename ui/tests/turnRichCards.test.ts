@@ -315,6 +315,32 @@ check(
       !deletedHtml.includes("data-skill-review"),
     `deleted skill updates card to Removed without review button: ${deletedHtml}`,
   );
+
+  // CAD-2928: advisory target_profiles shows Suggested for line without introducing inline Approve/Deny buttons.
+  const targetedEntries: ThreadEntry[] = [
+    call('workspace_skill_draft {"name":"ledger-check","target_profiles":["bookkeeper"]}'),
+    result(
+      JSON.stringify({
+        created: true,
+        skill: {
+          name: "ledger-check",
+          latest_revision: 1,
+          latest_digest: "sha-l1",
+          description: "Check ledger entries.",
+          approved_revision: null,
+        },
+        revision: { revision: 1, digest: "sha-l1" },
+      }),
+    ),
+  ];
+  const targetedHtml = renderSkill(true, targetedEntries);
+  check(
+    targetedHtml.includes('data-skill-targets="bookkeeper"') &&
+      targetedHtml.includes("Suggested for") &&
+      targetedHtml.includes("bookkeeper") &&
+      !/button[^>]*>\s*(Approve|Deny|Reject|Accept)\b/i.test(targetedHtml),
+    `advisory target_profiles renders safely without inline approval controls: ${targetedHtml}`,
+  );
 }
 
 console.log("turnRichCards: ok");

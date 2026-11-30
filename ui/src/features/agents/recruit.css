@@ -335,3 +335,13 @@ textarea.ap-doc-text { min-height: max(24rem, 55vh); font-family: var(--font-mon
 .sk-ref-list { display: grid; gap: 0.65rem; }
 .sk-ref-card { display: grid; gap: 0.5rem; padding: 0.65rem; border: 1px solid var(--color-ink-700); border-radius: 0.5rem; background: var(--color-ink-850); }
 .sk-ref-head { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
+.sk-assign-pick { display: grid; gap: 0.45rem; margin: 0; padding: 0.7rem 0.85rem; border: 1px solid var(--color-ink-700); border-radius: 0.5rem; background: var(--color-ink-850); min-width: 0; }
+.sk-assign-pick legend { padding: 0 0.25rem; }
+.sk-pick-list { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.sk-pick-chip { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.3rem 0.6rem; border: 1px solid var(--color-ink-700); border-radius: 0.4rem; background: var(--color-ink-900); color: var(--color-ink-200); font-size: var(--text-label); cursor: pointer; max-width: 100%; }
+.sk-pick-chip[data-checked="true"] { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 14%, var(--color-ink-900)); }
+.sk-pick-chip:focus-within { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.sk-pick-name { font-weight: 500; overflow-wrap: anywhere; }
+.sk-pick-role { color: var(--color-ink-500); font-size: var(--text-micro); overflow-wrap: anywhere; }
+.sk-add-agent { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.sk-add-select { flex: 1 1 12rem; min-width: 0; }

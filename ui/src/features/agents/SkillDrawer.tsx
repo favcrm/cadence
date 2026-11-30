@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslate } from "../../lib/locale";
+import type { WorkspaceAgentProfile } from "../../lib/teamRoster";
 import type { WorkspaceSkillRead, WorkspaceSkillSummary, WorkspaceSkillUser } from "../../lib/types";
 import Button from "../../ui/Button";
 import type { ToastMsg } from "../../ui/Toast";
 import ConfirmDialog from "../app-shell/shared/ConfirmDialog";
 import DrawerShell, { type DrawerTab } from "../app-shell/shared/DrawerShell";
-import { FilesPanel, InstructionsPanel, OverviewPanel, SkillDraftForm, UsedByPanel } from "./SkillPanels";
+import { ApproveAssignPicker, FilesPanel, InstructionsPanel, OverviewPanel, SkillDraftForm, UsedByPanel } from "./SkillPanels";
 import {
+  assignSkillToProfiles,
   editableReferences,
   extractDescription,
+  formatApproveAssignToast,
+  matchSuggestedProfiles,
   otherRevision,
   referenceFiles,
   refusal,
@@ -64,6 +68,8 @@ export function SkillDrawer({
   toast,
   tick = 0,
   assign,
+  assignProfiles,
+  suggestedTargets,
   turnOff,
   reloadFor,
   onChanged,
@@ -83,6 +89,11 @@ export function SkillDrawer({
   /** Changes when who uses a skill did: read it again. */
   tick?: number;
   assign?: { on: boolean | null; canChange: boolean; pending: boolean; toggle: (name: string, on: boolean) => Promise<void> };
+  assignProfiles?: {
+    list: () => Promise<WorkspaceAgentProfile[]>;
+    setFor: (skill: string, user: WorkspaceSkillUser, on: boolean) => Promise<ProfileSkillOutcome>;
+  };
+  suggestedTargets?: readonly string[];
   turnOff?: (skill: string, user: WorkspaceSkillUser) => Promise<ProfileSkillOutcome>;
   reloadFor?: (user: WorkspaceSkillUser) => void;
   onChanged?: (skill: WorkspaceSkillSummary) => void;
@@ -99,6 +110,9 @@ export function SkillDrawer({
   const [confirming, setConfirming] = useState<Confirming>(null);
   const [tab, setTab] = useState<string>(initialTab);
   const [notice, setNotice] = useState<{ text: string; user: WorkspaceSkillUser } | null>(null);
+  const [roster, setRoster] = useState<WorkspaceAgentProfile[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const preselectedRef = useRef(false);
   // Where focus goes once the next read lands: a decision swaps its button
   // (Approve for Revoke), and Retry or a revision switch replaces its own.
   const focusNext = useRef<"approve" | "revoke" | "top" | null>(null);
@@ -133,6 +147,35 @@ export function SkillDrawer({
     if (want === "top") focusTop();
     else (document.getElementById(`wskill-${want}`) ?? document.querySelector<HTMLElement>('[data-drawer="skill"] .crm-drawer-title'))?.focus();
   }, [read]);
+
+  const rosterList = assignProfiles?.list;
+  useEffect(() => {
+    if (!writable || !rosterList) {
+      setRoster([]);
+      return;
+    }
+    let live = true;
+    rosterList()
+      .then((profiles) => {
+        if (live) setRoster(profiles);
+      })
+      .catch(() => {
+        if (live) setRoster([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [writable, rosterList]);
+
+  useEffect(() => {
+    if (preselectedRef.current || roster.length === 0 || read === null || read === "failed") return;
+    preselectedRef.current = true;
+    const activeAssigned = new Set(
+      (read.skill.used_by ?? []).filter((u) => u.status === "active").map((u) => u.profile_id),
+    );
+    const matched = matchSuggestedProfiles(suggestedTargets, roster).filter((id) => !activeAssigned.has(id));
+    if (matched.length > 0) setSelectedIds(new Set(matched));
+  }, [roster, read, suggestedTargets]);
 
   const decide = async (
     job: () => Promise<WorkspaceSkillSummary | null>,
@@ -218,6 +261,89 @@ export function SkillDrawer({
   const approved = skill?.approved ?? null;
   const activeUsers = skill?.used_by ? usedByCounts(skill.used_by).active : null;
   const other = ready && skill ? otherRevision(skill, ready.revision.revision) : null;
+  const alreadyAssignedIds = new Set(
+    (skill?.used_by ?? []).filter((u) => u.status === "active").map((u) => u.profile_id),
+  );
+  const unassignedRoster = roster.filter((p) => !alreadyAssignedIds.has(p.id));
+  const selectedTargets = unassignedRoster.filter((p) => selectedIds.has(p.id));
+
+  const toggleTarget = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const approveDraft = async () => {
+    if (!ready || busy) return;
+    const rev = ready.revision.revision;
+    const digest = ready.revision.digest;
+    const targets = assignProfiles ? selectedTargets : [];
+    if (targets.length === 0) {
+      await decide(() => deps.approve(name, rev, digest), "Approved revision {n} of {name}.", rev, {
+        done: "revoke",
+        failed: "approve",
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      const approvedSkill = await deps.approve(name, rev, digest);
+      setConfirming(null);
+      const batch = await assignSkillToProfiles(assignProfiles!.setFor, name, targets);
+      const feedback = formatApproveAssignToast(name, rev, batch, t);
+      toast(feedback.kind, feedback.text);
+      setSelectedIds(new Set());
+      onChanged?.(approvedSkill);
+      focusNext.current = "revoke";
+      setAttempt((v) => v + 1);
+    } catch (error) {
+      const why = refusal(error);
+      setConfirming(null);
+      toast(why.unconfirmed ? "warn" : "err", t(why.text));
+      if (why.code === "not_found") onGone?.(name);
+      else if (why.unconfirmed || why.code === "digest_mismatch" || why.code === "revision_conflict" || why.code === "approved_skill") {
+        focusNext.current = "approve";
+        setShown(undefined);
+        setAttempt((v) => v + 1);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runAssign = async (profile: WorkspaceAgentProfile) => {
+    if (busy || !assignProfiles) return;
+    setBusy(true);
+    const user: WorkspaceSkillUser = { profile_id: profile.id, name: profile.name, status: "active" };
+    const out = await assignProfiles.setFor(name, user, true);
+    setBusy(false);
+    if (out.kind === "saved") {
+      setNotice(null);
+      toast("ok", t("Assigned {skill} to {agent}.").replace("{skill}", () => name).replace("{agent}", () => profile.name));
+      setAttempt((v) => v + 1);
+    } else if (out.kind === "unchanged") {
+      setNotice(null);
+      setAttempt((v) => v + 1);
+    } else if (out.kind === "conflict") {
+      setNotice({ text: t("Someone else changed {agent}’s profile, so nothing was saved.").replace("{agent}", () => profile.name), user });
+    } else if (out.kind === "unconfirmed") {
+      setNotice({ text: t("Not confirmed: the connection dropped. Reload to see what the board holds."), user });
+    } else if (out.kind === "refused") toast("err", t(out.message));
+  };
+
+  const approveAssign =
+    writable && ready && !ready.approved && assignProfiles !== undefined && unassignedRoster.length > 0 ? (
+      <ApproveAssignPicker
+        profiles={roster}
+        alreadyAssignedIds={alreadyAssignedIds}
+        selectedIds={selectedIds}
+        busy={busy}
+        onToggle={toggleTarget}
+      />
+    ) : undefined;
 
   const tabs: DrawerTab[] = ready && skill
     ? [
@@ -227,6 +353,7 @@ export function SkillDrawer({
           panel: (
             <OverviewPanel
               read={ready}
+              approveAssign={approveAssign}
               profileId={profileId}
               onSeeAll={() => {
                 setTab("used-by");
@@ -247,7 +374,7 @@ export function SkillDrawer({
             />
           ),
         },
-        { id: "instructions", label: t("Instructions"), panel: <InstructionsPanel read={ready} /> },
+        { id: "instructions", label: t("Instructions"), panel: <InstructionsPanel read={ready} approveAssign={approveAssign} /> },
         ...(skill.used_by !== undefined
           ? [
               {
@@ -259,7 +386,22 @@ export function SkillDrawer({
                     profileId={profileId}
                     writable={writable}
                     scopedRoster={scopedRoster}
-                    notice={notice ? { text: notice.text, reload: () => { const user = notice.user; setNotice(null); reloadFor?.(user); } } : null}
+                    notice={
+                      notice
+                        ? {
+                            text: notice.text,
+                            reload: () => {
+                              const user = notice.user;
+                              setNotice(null);
+                              reloadFor?.(user);
+                              setAttempt((v) => v + 1);
+                            },
+                          }
+                        : null
+                    }
+                    assignable={writable && approved && assignProfiles ? unassignedRoster : undefined}
+                    assignBusy={busy}
+                    onAssign={writable && approved && assignProfiles ? (profile) => void runAssign(profile) : undefined}
                     onTurnOff={turnOff ? (user) => !busy && setConfirming({ turnOff: user }) : undefined}
                   />
                 ),
@@ -297,14 +439,14 @@ export function SkillDrawer({
               size="sm"
               variant="primary"
               id="wskill-approve"
-              onClick={() =>
-                void decide(() => deps.approve(name, ready.revision.revision, ready.revision.digest), "Approved revision {n} of {name}.", ready.revision.revision, {
-                  done: "revoke",
-                  failed: "approve",
-                })
-              }
+              disabled={busy}
+              onClick={() => void approveDraft()}
             >
-              {t("Approve revision {n}").replace("{n}", String(ready.revision.revision))}
+              {selectedTargets.length === 0
+                ? t("Approve revision {n}").replace("{n}", String(ready.revision.revision))
+                : selectedTargets.length === 1
+                  ? t("Approve & assign to {agent}").replace("{agent}", () => selectedTargets[0]!.name)
+                  : t("Approve & assign ({n})").replace("{n}", String(selectedTargets.length))}
             </Button>
           ) : undefined,
           note: approved

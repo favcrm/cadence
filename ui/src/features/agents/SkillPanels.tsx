@@ -1,6 +1,7 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslate } from "../../lib/localeText";
 import { fmtBytes } from "../../lib/fmt";
+import type { WorkspaceAgentProfile } from "../../lib/teamRoster";
 import Button from "../../ui/Button";
 import Md from "../../ui/Md";
 import Link from "../../ui/Link";
@@ -70,14 +71,57 @@ export interface AssignView {
   onToggle: () => void;
 }
 
+export function ApproveAssignPicker({
+  profiles,
+  alreadyAssignedIds,
+  selectedIds,
+  busy,
+  onToggle,
+}: {
+  profiles: readonly WorkspaceAgentProfile[];
+  alreadyAssignedIds: ReadonlySet<string>;
+  selectedIds: ReadonlySet<string>;
+  busy: boolean;
+  onToggle: (profileId: string) => void;
+}) {
+  const t = useTranslate();
+  const candidates = profiles.filter((p) => !alreadyAssignedIds.has(p.id));
+  if (candidates.length === 0) return null;
+  return (
+    <fieldset className="sk-assign-pick" data-work-panel="approve-assign-picker">
+      <legend className="slabel">{t("Assign to agents on approval")}</legend>
+      <p className="rc-note">{t("Optional. Approval runs first; selected agents get this skill right after.")}</p>
+      <div className="sk-pick-list">
+        {candidates.map((profile) => {
+          const checked = selectedIds.has(profile.id);
+          return (
+            <label key={profile.id} className="sk-pick-chip" data-checked={checked ? "true" : undefined}>
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={busy}
+                onChange={() => onToggle(profile.id)}
+              />
+              <span className="sk-pick-name">{profile.name}</span>
+              {profile.role && <small className="sk-pick-role">{profile.role}</small>}
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
 export function OverviewPanel({
   read,
   assign,
+  approveAssign,
   profileId,
   onSeeAll,
 }: {
   read: WorkspaceSkillRead;
   assign?: AssignView;
+  approveAssign?: ReactNode;
   profileId: string | null;
   onSeeAll: () => void;
 }) {
@@ -90,6 +134,7 @@ export function OverviewPanel({
   const agent = assign?.agentName ?? "";
   return (
     <div className="ap-body">
+      {approveAssign}
       {assign && assign.on !== null && (
         <div className="sk-assign">
           <div>
@@ -152,13 +197,14 @@ export function OverviewPanel({
   );
 }
 
-export function InstructionsPanel({ read }: { read: WorkspaceSkillRead }) {
+export function InstructionsPanel({ read, approveAssign }: { read: WorkspaceSkillRead; approveAssign?: ReactNode }) {
   const t = useTranslate();
   const [view, setView] = useState<"preview" | "source">("preview");
   const text = read.revision.files["SKILL.md"];
   const { revision } = read;
   return (
     <div className="ap-body">
+      {approveAssign}
       <h4 className="slabel">{t("Workspace guidance")}</h4>
       {text === undefined ? (
         <p className="rc-note">{t("This revision has no SKILL.md.")}</p>
@@ -196,6 +242,9 @@ export function UsedByPanel({
   writable,
   scopedRoster,
   notice,
+  assignable,
+  assignBusy = false,
+  onAssign,
   onTurnOff,
 }: {
   users: WorkspaceSkillUser[];
@@ -204,15 +253,50 @@ export function UsedByPanel({
   scopedRoster: boolean;
   /** A stale or unconfirmed turn-off, with the way to read again. */
   notice: { text: string; reload: () => void } | null;
+  assignable?: readonly WorkspaceAgentProfile[];
+  assignBusy?: boolean;
+  onAssign?: (profile: WorkspaceAgentProfile) => void;
   onTurnOff?: (user: WorkspaceSkillUser) => void;
 }) {
   const t = useTranslate();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<UsedByFilter>("active");
+  const [pickedId, setPickedId] = useState("");
   const counts = usedByCounts(users);
   const shown = filterUsedBy(users, { query, filter, profileId });
+  const chosen = assignable?.find((p) => p.id === pickedId) ?? null;
   return (
     <div className="ap-body" data-work-panel="used-by">
+      {writable && onAssign !== undefined && assignable && assignable.length > 0 && (
+        <div className="sk-add-agent" data-work-panel="used-by-assign">
+          <select
+            className="field sk-add-select"
+            aria-label={t("Assign to an agent")}
+            value={chosen ? chosen.id : ""}
+            disabled={assignBusy}
+            onChange={(e) => setPickedId(e.target.value)}
+          >
+            <option value="">{t("Choose an agent…")}</option>
+            {assignable.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.role ? `${profile.name} (${profile.role})` : profile.name}
+              </option>
+            ))}
+          </select>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={assignBusy || chosen === null}
+            onClick={() => {
+              if (!chosen) return;
+              onAssign(chosen);
+              setPickedId("");
+            }}
+          >
+            {t("Assign")}
+          </Button>
+        </div>
+      )}
       <div className="sk-tools">
         <input
           className="field sk-search"

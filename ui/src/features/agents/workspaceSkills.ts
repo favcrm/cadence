@@ -1,6 +1,7 @@
 import { api } from "../../lib/api";
 import { fmtTime } from "../../lib/fmt";
 import { ApiError } from "../../lib/apiError";
+import type { WorkspaceAgentProfile } from "../../lib/teamRoster";
 import type { WorkspaceSkillDraftResult, WorkspaceSkillRead, WorkspaceSkillSummary, WorkspaceSkillUser } from "../../lib/types";
 import { BUNDLED_SKILLS } from "./agentTabModel";
 import { classifyFailure, profileBody, type DocDeps } from "./instructionsDoc";
@@ -158,6 +159,97 @@ export async function setProfileSkill(deps: Pick<DocDeps, "readProfile" | "write
     }
     return { kind: out };
   }
+}
+
+export interface AssignBatchResult {
+  assigned: string[];
+  unchanged: string[];
+  failed: { name: string; kind: "conflict" | "unconfirmed" | "refused"; message?: string }[];
+}
+
+/**
+ * Match optional advisory targets (profile ids or case-insensitive names)
+ * against the known workspace agent profiles, preserving profile order.
+ */
+export function matchSuggestedProfiles(
+  targets: readonly string[] | undefined,
+  profiles: readonly WorkspaceAgentProfile[],
+): string[] {
+  if (!targets || targets.length === 0 || profiles.length === 0) return [];
+  const exactIds = new Set<string>();
+  const lowerNames = new Set<string>();
+  for (const raw of targets) {
+    const clean = raw.trim();
+    if (clean === "") continue;
+    exactIds.add(clean);
+    lowerNames.add(clean.toLowerCase());
+  }
+  if (exactIds.size === 0) return [];
+  const matched: string[] = [];
+  const seen = new Set<string>();
+  for (const profile of profiles) {
+    if (seen.has(profile.id)) continue;
+    if (exactIds.has(profile.id) || lowerNames.has(profile.name.trim().toLowerCase())) {
+      seen.add(profile.id);
+      matched.push(profile.id);
+    }
+  }
+  return matched;
+}
+
+/**
+ * Turn an approved skill on across a sequence of specialist profiles via
+ * CAS-fenced `setFor`, never retrying or masking partial failures.
+ */
+export async function assignSkillToProfiles(
+  setFor: (skill: string, user: WorkspaceSkillUser, on: boolean) => Promise<ProfileSkillOutcome>,
+  skill: string,
+  targets: readonly WorkspaceAgentProfile[],
+): Promise<AssignBatchResult> {
+  const assigned: string[] = [];
+  const unchanged: string[] = [];
+  const failed: AssignBatchResult["failed"] = [];
+  for (const target of targets) {
+    const out = await setFor(skill, { profile_id: target.id, name: target.name, status: "active" }, true);
+    if (out.kind === "saved") assigned.push(target.name);
+    else if (out.kind === "unchanged") unchanged.push(target.name);
+    else if (out.kind === "refused") failed.push({ name: target.name, kind: out.kind, message: out.message });
+    else failed.push({ name: target.name, kind: out.kind });
+  }
+  return { assigned, unchanged, failed };
+}
+
+export function formatApproveAssignToast(
+  name: string,
+  revision: number,
+  result: AssignBatchResult,
+  t: (english: string) => string,
+): { kind: "ok" | "warn"; text: string } {
+  if (result.failed.length > 0) {
+    return {
+      kind: "warn",
+      text: t("Approved revision {n} of {name}. Couldn’t assign to {agents}; open their Skills tab to retry.")
+        .replace("{n}", String(revision))
+        .replace("{name}", () => name)
+        .replace("{agents}", () => result.failed.map((f) => f.name).join(", ")),
+    };
+  }
+  const okNames = [...result.assigned, ...result.unchanged];
+  if (okNames.length === 0) {
+    return {
+      kind: "ok",
+      text: t("Approved revision {n} of {name}.")
+        .replace("{n}", String(revision))
+        .replace("{name}", () => name),
+    };
+  }
+  return {
+    kind: "ok",
+    text: t("Approved revision {n} of {name} and assigned to {agents}.")
+      .replace("{n}", String(revision))
+      .replace("{name}", () => name)
+      .replace("{agents}", () => okNames.join(", ")),
+  };
 }
 
 /** A skill Cadence bundles with every agent; it needs no workspace approval. */

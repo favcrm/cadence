@@ -408,7 +408,7 @@ export interface SkillDraftReviewSource {
   /** Whether the current viewer may approve, edit, revoke or delete workspace skills. */
   writable: boolean;
   /** Open the shared SkillDrawer for a drafted skill. */
-  openSkill: (name: string, revision?: number, opener?: HTMLElement | null) => void;
+  openSkill: (name: string, revision?: number, opener?: HTMLElement | null, suggestedTargets?: readonly string[]) => void;
   /** Open the workspace skill library drawer (e.g. from `/skills` in the composer). */
   openLibrary?: (opener?: HTMLElement | null) => void;
   /** Subscribe to live updates from Home's skill store. */
@@ -492,7 +492,7 @@ function SkillDraftCard({
             type="button"
             className="btn btn-sm"
             data-skill-review
-            onClick={(e) => source.openSkill(draft.name, targetRevision, e.currentTarget)}
+            onClick={(e) => source.openSkill(draft.name, targetRevision, e.currentTarget, draft.targetProfiles)}
           >
             {t("Inspect")}
           </button>
@@ -501,7 +501,7 @@ function SkillDraftCard({
             type="button"
             className={source.writable ? "btn btn-sm btn-primary" : "btn btn-sm"}
             data-skill-review
-            onClick={(e) => source.openSkill(draft.name, targetRevision, e.currentTarget)}
+            onClick={(e) => source.openSkill(draft.name, targetRevision, e.currentTarget, draft.targetProfiles)}
           >
             {source.writable ? t("Review") : t("View draft")}
           </button>
@@ -510,6 +510,11 @@ function SkillDraftCard({
     >
       <p className="turncard-title"><bdi>{draft.name}</bdi></p>
       {description && <p className="text-secondary text-ink-300"><bdi>{description}</bdi></p>}
+      {state !== "deleted" && draft.targetProfiles.length > 0 && (
+        <p className="text-micro text-ink-400" data-skill-targets={draft.targetProfiles.join(",")}>
+          {t("Suggested for")}: <bdi>{draft.targetProfiles.join(", ")}</bdi>
+        </p>
+      )}
       <p className="text-micro text-ink-500">{note}</p>
     </TurnCard>
   );

@@ -344,6 +344,28 @@ check(bodyNeedsClamp("x".repeat(401)), "a long single paragraph clamps");
     prose(okPayload("weekly-report", 1, "sha-1")),
   ]);
   check(ignored.length === 0, `invalid or non-draft entries produce no cards: ${JSON.stringify(ignored)}`);
+
+  // CAD-2928: optional advisory target_profiles parsed from call args or result, deduplicated & sanitized.
+  const withTargets = skillDraftsInTurn([
+    toolCall('workspace_skill_draft {"name":"ledger-check","target_profiles":[" bookkeeper ","BookKeeper","","ops\\u0007"]}', "t-args"),
+    toolResult(okPayload("ledger-check", 1, "sha-l1"), { id: "t-args" }),
+    toolCall('workspace_skill_draft {"name":"review-guide"}', "t-res"),
+    toolResult(
+      JSON.stringify({
+        created: true,
+        target_profiles: ["crm-action-review", "bookkeeper"],
+        skill: { name: "review-guide", latest_revision: 1, latest_digest: "sha-g1", description: "Guide", approved_revision: null },
+        revision: { revision: 1, digest: "sha-g1" },
+      }),
+      { id: "t-res" },
+    ),
+  ]);
+  check(
+    withTargets.length === 2 &&
+      JSON.stringify(withTargets[0]!.targetProfiles) === JSON.stringify(["bookkeeper"]) &&
+      JSON.stringify(withTargets[1]!.targetProfiles) === JSON.stringify(["crm-action-review", "bookkeeper"]),
+    `target_profiles extracted cleanly: ${JSON.stringify(withTargets)}`,
+  );
 }
 
 console.log("turnCards: ok");
