@@ -3,11 +3,13 @@ import { useTranslate } from "../../lib/locale";
 import { IconClose } from "../../ui/icons";
 import { composerDraftState, requestComposerFocus, setComposerRefs } from "../app-shell/chat/composerStore";
 import {
+  chunkIndexForOffset,
   formatOffsetMmSs,
   retryMeetingChunk,
+  toggleMeetingRowMarker,
   useOptionalMeetingSession,
+  type MeetingMarkerKind,
   type MeetingTranscriptChunk,
-  type MeetingTranscriptMarker,
 } from "../home/meetingCaptureStore";
 import { makeTranscriptRef } from "./askRefs";
 import {
@@ -16,24 +18,9 @@ import {
   type TranscriptViewRef,
 } from "./canvasStore";
 
-type TranscriptFilter = "all" | "decisions" | "actions" | "failed";
+export { chunkIndexForOffset };
 
-/** Find the chunk index that best covers `offsetMs`; -1 when no chunks exist yet. */
-export function chunkIndexForOffset(
-  chunks: readonly MeetingTranscriptChunk[],
-  offsetMs: number,
-): number {
-  if (chunks.length === 0) return -1;
-  for (let i = 0; i < chunks.length; i++) {
-    const c = chunks[i]!;
-    if (offsetMs >= c.startOffsetMs && offsetMs < c.startOffsetMs + Math.max(1, c.durationMs)) {
-      return c.index;
-    }
-  }
-  // If offsetMs sits before chunk 0 or past the tail, clamp to closest edge chunk.
-  if (offsetMs < chunks[0]!.startOffsetMs) return chunks[0]!.index;
-  return chunks[chunks.length - 1]!.index;
-}
+type TranscriptFilter = "all" | "decisions" | "actions" | "failed";
 
 export default function TranscriptViewBody({
   tabId,
@@ -80,25 +67,38 @@ export default function TranscriptViewBody({
     canvas.layout.panes.includes(tabId) &&
     canvas.layout.panes.includes(mdArtifactTab.id);
 
-  const markersByChunk = useMemo(() => {
-    const map = new Map<number, MeetingTranscriptMarker[]>();
+  const markerKindsByChunk = useMemo(() => {
+    const map = new Map<number, Set<MeetingMarkerKind>>();
     if (chunks.length === 0) return map;
     for (const marker of markers) {
       const idx = chunkIndexForOffset(chunks, marker.offsetMs);
       if (idx < 0) continue;
-      const list = map.get(idx) ?? [];
-      list.push(marker);
-      map.set(idx, list);
+      let kinds = map.get(idx);
+      if (!kinds) {
+        kinds = new Set<MeetingMarkerKind>();
+        map.set(idx, kinds);
+      }
+      kinds.add(marker.kind);
     }
     return map;
   }, [chunks, markers]);
 
+  const { decisionChunkCount, actionChunkCount } = useMemo(() => {
+    let decisions = 0;
+    let actions = 0;
+    for (const kinds of markerKindsByChunk.values()) {
+      if (kinds.has("decision")) decisions += 1;
+      if (kinds.has("action")) actions += 1;
+    }
+    return { decisionChunkCount: decisions, actionChunkCount: actions };
+  }, [markerKindsByChunk]);
+
   const needle = query.trim().toLowerCase();
   const visibleChunks = useMemo(() => {
     return chunks.filter((chunk) => {
-      const chunkMarkers = markersByChunk.get(chunk.index) ?? [];
-      if (filter === "decisions" && !chunkMarkers.some((m) => m.kind === "decision")) return false;
-      if (filter === "actions" && !chunkMarkers.some((m) => m.kind === "action")) return false;
+      const kinds = markerKindsByChunk.get(chunk.index);
+      if (filter === "decisions" && !kinds?.has("decision")) return false;
+      if (filter === "actions" && !kinds?.has("action")) return false;
       if (filter === "failed" && chunk.status !== "failed") return false;
       if (needle) {
         const ts = formatOffsetMmSs(chunk.startOffsetMs).toLowerCase();
@@ -106,7 +106,7 @@ export default function TranscriptViewBody({
       }
       return true;
     });
-  }, [chunks, markersByChunk, filter, needle]);
+  }, [chunks, markerKindsByChunk, filter, needle]);
 
   const highlightedIndex =
     session?.highlightOffsetMs !== null && session?.highlightOffsetMs !== undefined
@@ -255,7 +255,7 @@ export default function TranscriptViewBody({
             onClick={() => setFilter("decisions")}
             data-tr-filter="decisions"
           >
-            {t("Decisions")}
+            {decisionChunkCount > 0 ? `${t("Decisions")} (${decisionChunkCount})` : t("Decisions")}
           </button>
           <button
             type="button"
@@ -264,7 +264,7 @@ export default function TranscriptViewBody({
             onClick={() => setFilter("actions")}
             data-tr-filter="actions"
           >
-            {t("Actions")}
+            {actionChunkCount > 0 ? `${t("Actions")} (${actionChunkCount})` : t("Actions")}
           </button>
           {failedCount > 0 ? (
             <button
@@ -295,7 +295,9 @@ export default function TranscriptViewBody({
           <ol className="cv-tr-list" data-tr-list>
             {visibleChunks.map((chunk) => {
               const ts = formatOffsetMmSs(chunk.startOffsetMs);
-              const chunkMarkers = markersByChunk.get(chunk.index) ?? [];
+              const kinds = markerKindsByChunk.get(chunk.index);
+              const hasDecision = Boolean(kinds?.has("decision"));
+              const hasAction = Boolean(kinds?.has("action"));
               const highlighted = chunk.index === highlightedIndex && (session?.highlightSeq ?? 0) > 0;
               return (
                 <li
@@ -310,15 +312,16 @@ export default function TranscriptViewBody({
                     <span className="cv-tr-ts num" data-tr-ts>
                       [{ts}]
                     </span>
-                    {chunkMarkers.map((m) => (
-                      <span
-                        key={m.id}
-                        className={`cv-tr-marker num is-${m.kind}`}
-                        data-tr-marker={m.kind}
-                      >
-                        {t(m.kind === "decision" ? "Decision" : "Action")}
+                    {hasDecision ? (
+                      <span className="cv-tr-marker num is-decision" data-tr-marker="decision">
+                        {t("Decision")}
                       </span>
-                    ))}
+                    ) : null}
+                    {hasAction ? (
+                      <span className="cv-tr-marker num is-action" data-tr-marker="action">
+                        {t("Action")}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="cv-tr-content">
                     {chunk.status === "done" ? (
@@ -349,15 +352,37 @@ export default function TranscriptViewBody({
                       </p>
                     )}
                   </div>
-                  {chunk.status === "done" && chunk.text && composerKey ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm cv-tr-cite"
-                      onClick={() => citeSegment(chunk)}
-                      data-tr-cite={chunk.index}
-                    >
-                      {t("+ Cite in chat")}
-                    </button>
+                  {chunk.status === "done" && chunk.text ? (
+                    <div className="cv-tr-row-actions">
+                      <button
+                        type="button"
+                        className={`btn btn-ghost btn-sm cv-tr-tag is-decision${hasDecision ? " is-active" : ""}`}
+                        aria-pressed={hasDecision}
+                        onClick={() => toggleMeetingRowMarker(view.sessionId, "decision", chunk.startOffsetMs)}
+                        data-tr-toggle-decision={chunk.index}
+                      >
+                        {t(hasDecision ? "Decision" : "+ Decision")}
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-ghost btn-sm cv-tr-tag is-action${hasAction ? " is-active" : ""}`}
+                        aria-pressed={hasAction}
+                        onClick={() => toggleMeetingRowMarker(view.sessionId, "action", chunk.startOffsetMs)}
+                        data-tr-toggle-action={chunk.index}
+                      >
+                        {t(hasAction ? "Action" : "+ Action")}
+                      </button>
+                      {composerKey ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm cv-tr-cite"
+                          onClick={() => citeSegment(chunk)}
+                          data-tr-cite={chunk.index}
+                        >
+                          {t("+ Cite in chat")}
+                        </button>
+                      ) : null}
+                    </div>
                   ) : null}
                 </li>
               );

@@ -30,13 +30,13 @@ When the user submits a transcript from the **Meeting Minutes** card (`Stop & dr
 
 1. Produce a Markdown document (`kind: "md"`, title e.g. `Meeting Minutes · <Title>` or `<Title> — Minutes`) via `artifact_put`.
 2. Use this clean structure:
-   - **Header metadata**: Title, Date/Time, Language, Duration, Participants (only if named; otherwise list in `To Confirm`).
+   - **Header metadata**: Title, `Session: <session_id>` (whenever a `mc_...` session id appears in the submitted transcript), Date/Time, Language, Duration, Participants (only if named; otherwise list in `To Confirm`).
    - **## Executive Summary**: 2–4 concise bullets covering the core outcome.
-   - **## Key Decisions**: bullet list of settled decisions, each cited with `[MM:SS]`.
-   - **## Action Items**: Markdown table with columns `| Owner | Action | Due | Citation |`. Every row must carry `[MM:SS]` (for example `[01:24]`).
+   - **## Key Decisions** (or **## 決議** in `zh-HK`): bullet list of settled decisions, each cited with `[MM:SS]`.
+   - **## Action Items** (or **## 行動項目** in `zh-HK`): Markdown table with columns `| Owner | Action | Due | Citation |`. Every row must carry `[MM:SS]` (for example `[01:24]`).
    - **## Discussion Notes**: concise thematic bullets grounded in the transcript, with `[MM:SS]` citations.
    - **## To Confirm**: every uncertain point — missing owners (`Unassigned — to confirm`), ambiguous deadlines, inaudible passages, untranscribed chunks, or figures needing verification.
-3. **Timestamp citations (`[MM:SS]`)**: Preserve exact `[MM:SS]` markers from the transcript on decisions, actions, and key discussion points so Canvas Split View enables one-click jump-to-transcript.
+3. **Timestamp citations (`[MM:SS]`) & automatic Transcript marker sync**: Preserve exact `[MM:SS]` markers from the transcript on decisions, actions, and key discussion points. Citations placed under **Key Decisions** / **決議** and **Action Items** / **行動項目** automatically sync `Decision` and `Action` badges and filter chips onto the Transcript Canvas (and update on `v2` revisions), while Canvas Split View enables one-click jump-to-transcript.
 4. **Bilingual Cantonese / Hong Kong English cleanup**:
    - Strip conversational filler particles (e.g. 「咁」「即係」「um」「uh」) while keeping domain nouns, mixed English technical/product terms, and figures faithful.
    - Write the minutes in clean **written Chinese (`zh-HK`)** when the meeting is predominantly Cantonese/Chinese unless the user explicitly asks for English; write in English when the meeting is English.

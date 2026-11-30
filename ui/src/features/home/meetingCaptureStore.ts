@@ -68,6 +68,23 @@ export interface MeetingTranscriptMarker {
   kind: MeetingMarkerKind;
   offsetMs: number;
   createdAt: string;
+  source?: "manual" | "minutes";
+}
+
+/** Find the chunk index that best covers `offsetMs`; -1 when no chunks exist yet. */
+export function chunkIndexForOffset(
+  chunks: readonly MeetingTranscriptChunk[],
+  offsetMs: number,
+): number {
+  if (chunks.length === 0) return -1;
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i]!;
+    if (offsetMs >= c.startOffsetMs && offsetMs < c.startOffsetMs + Math.max(1, c.durationMs)) {
+      return c.index;
+    }
+  }
+  if (offsetMs < chunks[0]!.startOffsetMs) return chunks[0]!.index;
+  return chunks[chunks.length - 1]!.index;
 }
 
 export interface MeetingCaptureSession {
@@ -830,6 +847,143 @@ export function jumpToTranscriptTimestamp(sessionId: string, offsetMs: number): 
     highlightSeq: prev.highlightSeq + 1,
   }));
   openTranscriptView({ sessionId, title: session.title });
+  return true;
+}
+
+const MINUTES_SESSION_RE = /\b(mc_[a-zA-Z0-9_-]+)\b/;
+const HEADING_LINE_RE = /^#{1,6}\s+(.+?)\s*#*$/;
+const TIMESTAMP_TOKEN_RE = /\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g;
+
+function classifyMinutesHeading(heading: string): MeetingMarkerKind | null {
+  const normalized = heading.trim().toLowerCase();
+  if (!normalized || /to\s+confirm|待確認|open\s+questions?/i.test(normalized)) return null;
+  if (/decision|決議|決定/i.test(normalized)) return "decision";
+  if (/action\s*items?|\bactions?\b|follow[- ]?ups?|next\s*steps?|行動項目|待辦|跟進/i.test(normalized)) {
+    return "action";
+  }
+  return null;
+}
+
+/**
+ * Extract `decision` and `action` `[MM:SS]` timestamp markers (plus optional `mc_...` session id)
+ * from a Meeting Minutes Markdown artifact.
+ */
+export function extractMinutesMarkers(markdown: string): {
+  sessionId: string | null;
+  markers: Array<{ kind: MeetingMarkerKind; offsetMs: number }>;
+} {
+  const sessionMatch = MINUTES_SESSION_RE.exec(markdown);
+  const sessionId = sessionMatch?.[1] ?? null;
+  const markers: Array<{ kind: MeetingMarkerKind; offsetMs: number }> = [];
+  const seen = new Set<string>();
+  let currentKind: MeetingMarkerKind | null = null;
+
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const headingMatch = HEADING_LINE_RE.exec(rawLine.trim());
+    if (headingMatch) {
+      currentKind = classifyMinutesHeading(headingMatch[1] ?? "");
+      continue;
+    }
+    if (!currentKind) continue;
+    TIMESTAMP_TOKEN_RE.lastIndex = 0;
+    let tokenMatch: RegExpExecArray | null;
+    while ((tokenMatch = TIMESTAMP_TOKEN_RE.exec(rawLine)) !== null) {
+      const offsetMs = parseTimestampTokenMs(tokenMatch[1] ?? "");
+      if (offsetMs === null) continue;
+      const key = `${currentKind}:${offsetMs}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      markers.push({ kind: currentKind, offsetMs });
+    }
+  }
+  return { sessionId, markers };
+}
+
+/**
+ * Sync `decision` / `action` markers parsed from a drafted Meeting Minutes Markdown artifact
+ * into `sessionId`'s transcript markers while preserving manual markers.
+ */
+export function syncMinutesMarkers(sessionId: string, markdown: string): number {
+  const session = sessions.get(sessionId);
+  if (!session) return 0;
+  const extracted = extractMinutesMarkers(markdown);
+  if (extracted.sessionId !== null && extracted.sessionId !== sessionId) return 0;
+  if (extracted.sessionId === null && extracted.markers.length === 0) return 0;
+
+  const manual = session.markers.filter((m) => m.source !== "minutes");
+  const keyFor = (kind: MeetingMarkerKind, offsetMs: number) => {
+    const slot = session.chunks.length > 0 ? chunkIndexForOffset(session.chunks, offsetMs) : offsetMs;
+    return `${kind}:${slot}`;
+  };
+  const manualKeys = new Set(manual.map((m) => keyFor(m.kind, m.offsetMs)));
+  const seenExtracted = new Set<string>();
+  const filteredExtracted: Array<{ kind: MeetingMarkerKind; offsetMs: number }> = [];
+  for (const m of extracted.markers) {
+    const k = keyFor(m.kind, m.offsetMs);
+    if (manualKeys.has(k) || seenExtracted.has(k)) continue;
+    seenExtracted.add(k);
+    filteredExtracted.push(m);
+  }
+
+  const existingMinutes = session.markers.filter((m) => m.source === "minutes");
+  const existingSig = existingMinutes.map((m) => `${m.kind}:${m.offsetMs}`).join("|");
+  const nextSig = filteredExtracted.map((m) => `${m.kind}:${m.offsetMs}`).join("|");
+  if (existingSig === nextSig) return 0;
+
+  const rt = getRuntime(sessionId);
+  const now = new Date().toISOString();
+  const nextMinutes: MeetingTranscriptMarker[] = filteredExtracted.map((m) => ({
+    id: `mk_${++rt.markerSeq}`,
+    kind: m.kind,
+    offsetMs: m.offsetMs,
+    createdAt: now,
+    source: "minutes",
+  }));
+
+  updateSession(sessionId, (prev) => ({
+    ...prev,
+    markers: [...prev.markers.filter((m) => m.source !== "minutes"), ...nextMinutes],
+  }));
+  return nextMinutes.length;
+}
+
+/** Toggle a `decision` or `action` marker on a specific transcript chunk row (works in any phase with chunks). */
+export function toggleMeetingRowMarker(
+  sessionId: string,
+  kind: MeetingMarkerKind,
+  offsetMs: number,
+): boolean {
+  const session = sessions.get(sessionId);
+  if (!session || session.chunks.length === 0) return false;
+  const targetIdx = chunkIndexForOffset(session.chunks, offsetMs);
+  if (targetIdx < 0) return false;
+
+  const existsOnChunk = session.markers.some(
+    (m) => m.kind === kind && chunkIndexForOffset(session.chunks, m.offsetMs) === targetIdx,
+  );
+
+  if (existsOnChunk) {
+    updateSession(sessionId, (prev) => ({
+      ...prev,
+      markers: prev.markers.filter(
+        (m) => !(m.kind === kind && chunkIndexForOffset(prev.chunks, m.offsetMs) === targetIdx),
+      ),
+    }));
+    return false;
+  }
+
+  const rt = getRuntime(sessionId);
+  const marker: MeetingTranscriptMarker = {
+    id: `mk_${++rt.markerSeq}`,
+    kind,
+    offsetMs: Math.max(0, Math.round(offsetMs)),
+    createdAt: new Date().toISOString(),
+    source: "manual",
+  };
+  updateSession(sessionId, (prev) => ({
+    ...prev,
+    markers: [...prev.markers, marker],
+  }));
   return true;
 }
 
