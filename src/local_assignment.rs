@@ -940,6 +940,11 @@ impl<H: CoordHttp> Coordinator<H> {
     }
 
     fn queue(&mut self, issue: &str, action: &str, target: Option<&str>) -> Result<Assignment> {
+        if !hosted_id(issue) {
+            return Err(Error::rejected("issue id is not a hosted id"));
+        }
+        // Both start modes reserve their creation intent under the same issue lock.
+        let _issue_lock = self.assignment_lock(issue)?;
         if self.repo_free_pending(issue)? {
             return Err(Error::rejected(
                 "an unresolved repo-free creation exists for this issue; reconcile it first",
@@ -2810,20 +2815,51 @@ impl<H: CoordHttp> Coordinator<H> {
         })?;
         let _issue_lock = self.assignment_lock(issue)?;
         let live = self.live_for_issue(issue)?;
-        let prior = self.repo_free_issue(issue)?;
+        let mut prior = self.repo_free_issue(issue)?;
         if let Some(record) = &prior {
             if record.subject != subject
                 || record.issuer != self.issuer
                 || record.audience != self.audience
-                || record.profile != profile
-                || record.kind != kind
             {
+                return Err(Error::invalid(
+                    "fenced",
+                    "repo-free intent belongs to another login",
+                ));
+            }
+            // Absence from the live list is not terminal evidence. Read the
+            // exact saved assignment before retiring an uncertain report.
+            if let Some(id) = record
+                .assignment
+                .as_deref()
+                .filter(|id| live.as_ref().is_none_or(|row| row.assignment_id != *id))
+            {
+                let path = format!("{}/{id}", self.base());
+                let value = self.exchange("GET", &path, None)?;
+                let ended = self.parse_owned(&value)?;
+                if ended.assignment_id != id
+                    || ended.issue_id != issue
+                    || ended.action != "start"
+                    || ended.unsupported_kind.as_deref() != Some(record.kind.as_str())
+                    || record
+                        .generation
+                        .is_none_or(|generation| ended.generation < generation)
+                    || !attempt_ended(&ended.state)
+                {
+                    return Err(Error::unknown(
+                        "the previous repo-free assignment is not confirmed terminal; no new start was sent",
+                    ));
+                }
+                self.remember_discovered(&ended)?;
+                self.repo_free_retire(record)?;
+                prior = None;
+            } else if record.profile != profile || record.kind != kind {
                 return Err(Error::invalid(
                     "fenced",
                     "repo-free intent belongs to another session or kind",
                 ));
             }
-        } else if live.as_ref().is_some_and(|row| row.state != "queued") {
+        }
+        if prior.is_none() && live.as_ref().is_some_and(|row| row.state != "queued") {
             return Err(Error::invalid("fenced", "another session holds this claim"));
         }
         if prior.is_none() {
@@ -3461,19 +3497,25 @@ impl<H: CoordHttp> Coordinator<H> {
         } else {
             text
         };
-        Ok(self
-            .report_claimed_kind(
-                assignment,
-                claim,
-                generation,
-                state,
-                text,
-                None,
-                Some(&custody.kind),
-                artifact,
-                Some(&custody),
-            )?
-            .to_json())
+        let reported = self.report_claimed_kind(
+            assignment,
+            claim,
+            generation,
+            state,
+            text,
+            None,
+            Some(&custody.kind),
+            artifact,
+            Some(&custody),
+        )?;
+        if attempt_ended(&reported.state) {
+            self.repo_free_retire(&custody).map_err(|error| {
+                Error::unknown(format!(
+                    "the board confirmed {assignment} as {state}, but local custody could not be retired: {error}; inspect before retrying"
+                ))
+            })?;
+        }
+        Ok(reported.to_json())
     }
 
     pub fn reassign(

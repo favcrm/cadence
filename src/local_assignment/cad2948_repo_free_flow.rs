@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 const ID: &str = "hla_00000000-0000-4000-8000-000000000001";
+const NEXT_ID: &str = "hla_00000000-0000-4000-8000-000000000004";
 const CLAIM: &str = "hlc_00000000-0000-4000-8000-000000000002";
 const PROFILE: &str = "ap_00000000-0000-4000-8000-000000000003";
 const ARTIFACT: &str = "hosted:brief--art-123-v1.md";
@@ -14,12 +15,23 @@ struct Flow {
     lose_claim: bool,
     malformed_report: bool,
     lose_create: bool,
+    lose_report: bool,
     create_key: Option<String>,
 }
 
 impl CoordHttp for Flow {
     fn send(&mut self, method: &str, path: &str, body: Option<&Value>) -> Result<Reply> {
         if method == "GET" {
+            if let Some(row) = self.row.as_ref().filter(|row| {
+                row["assignment_id"]
+                    .as_str()
+                    .is_some_and(|id| path.ends_with(id))
+            }) {
+                return Ok(Reply {
+                    status: 200,
+                    body: row.clone(),
+                });
+            }
             let rows: Vec<Value> = self
                 .row
                 .iter()
@@ -38,11 +50,20 @@ impl CoordHttp for Flow {
             assert_eq!(request["issue_id"], "QA-3");
             assert_eq!(request["target"], "usr_test");
             let key = request["idempotency_key"].as_str().unwrap().to_string();
+            let replacing = self
+                .row
+                .as_ref()
+                .is_some_and(|row| row["state"] == "result");
             if let Some(previous) = &self.create_key {
-                assert_eq!(previous, &key);
+                if replacing {
+                    assert_ne!(previous, &key, "a new assignment needs a new create key");
+                } else {
+                    assert_eq!(previous, &key, "an uncertain create keeps its original key");
+                }
             }
             self.create_key = Some(key);
-            let row = json!({"version":VERSION,"assignment_id":ID,"organization_id":"ws_test",
+            let id = if replacing { NEXT_ID } else { ID };
+            let row = json!({"version":VERSION,"assignment_id":id,"organization_id":"ws_test",
                 "issue_id":"QA-3","action":"start","execution":"local","state":"queued",
                 "generation":1,"claim_id":null,"target":"usr_test","created_by_subject_id":"usr_test",
                 "client_agent_id":null,"guidance":null,"reported_head_sha":null,"text":null,"kind":"business"});
@@ -92,6 +113,10 @@ impl CoordHttp for Flow {
         if self.malformed_report {
             row["issue_id"] = json!("QA-4");
         }
+        if self.lose_report {
+            self.lose_report = false;
+            return Err(super::Error::unknown("report response lost"));
+        }
         Ok(Reply {
             status: 200,
             body: row.clone(),
@@ -100,31 +125,32 @@ impl CoordHttp for Flow {
 }
 
 #[test]
-fn repo_free_business_claim_and_artifact_result() {
-    let state = tempfile::tempdir().unwrap();
-    fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    let mut coord = Coordinator::new(
-        Flow {
-            row: None,
-            posts: 0,
-            lose_claim: false,
-            malformed_report: false,
-            lose_create: false,
-            create_key: None,
-        },
-        "ws_test".into(),
-        state.path().into(),
-    )
-    .unwrap();
-    coord.subject_id = Some("usr_test".into());
-    let receipt = coord.start_repo_free("QA-3", PROFILE, "business").unwrap();
-    assert_eq!(receipt["assignment_id"], ID);
-    assert_eq!(receipt["claim_id"], CLAIM);
-    assert_eq!(receipt["state"], "running");
-    assert!(receipt.get("worktree").is_none());
-    assert!(receipt.get("head").is_none());
-    let result = coord
-        .report_with_artifact(
+fn repo_free_result_releases_the_issue_for_a_new_claim() {
+    for lose_report in [false, true] {
+        let state = tempfile::tempdir().unwrap();
+        fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let mut coord = Coordinator::new(
+            Flow {
+                row: None,
+                posts: 0,
+                lose_claim: false,
+                malformed_report: false,
+                lose_create: false,
+                lose_report,
+                create_key: None,
+            },
+            "ws_test".into(),
+            state.path().into(),
+        )
+        .unwrap();
+        coord.subject_id = Some("usr_test".into());
+        let receipt = coord.start_repo_free("QA-3", PROFILE, "business").unwrap();
+        assert_eq!(receipt["assignment_id"], ID);
+        assert_eq!(receipt["claim_id"], CLAIM);
+        assert_eq!(receipt["state"], "running");
+        assert!(receipt.get("worktree").is_none());
+        assert!(receipt.get("head").is_none());
+        let result = coord.report_with_artifact(
             ID,
             "result",
             None,
@@ -134,11 +160,25 @@ fn repo_free_business_claim_and_artifact_result() {
                 assert_eq!((issue, reference), ("QA-3", ARTIFACT));
                 Ok(())
             },
-        )
-        .unwrap();
-    assert_eq!(result["state"], "result");
-    assert_eq!(result["deliverable"]["ref"], ARTIFACT);
-    assert_eq!(coord.http.posts, 3);
+        );
+        if lose_report {
+            assert!(
+                result.is_err(),
+                "an unobserved result cannot be announced as confirmed"
+            );
+        } else {
+            let result = result.unwrap();
+            assert_eq!(result["state"], "result");
+            assert_eq!(result["deliverable"]["ref"], ARTIFACT);
+        }
+        let next = coord.start_repo_free("QA-3", PROFILE, "business").unwrap();
+        assert_eq!(next["assignment_id"], NEXT_ID);
+        assert_eq!(next["state"], "running");
+        assert_eq!(
+            coord.http.posts, 5,
+            "two claims and one report, without any replay"
+        );
+    }
 }
 
 #[test]
@@ -156,6 +196,7 @@ fn discovers_queued_row_and_recovers_lost_claim_response() {
             lose_claim: true,
             malformed_report: false,
             lose_create: false,
+            lose_report: false,
             create_key: None,
         },
         "ws_test".into(),
@@ -189,6 +230,7 @@ fn lost_create_replays_the_same_operation() {
             lose_claim: false,
             malformed_report: false,
             lose_create: true,
+            lose_report: false,
             create_key: None,
         },
         "ws_test".into(),
