@@ -114,6 +114,12 @@ refuses an answer naming another project or repository; each hosted entry
 carries `repo`, `reviewer_id` and `github_login`, except a workflow-issued row,
 which has no `github_login`. A local read refuses
 `--repo` and `--project`, because notes are neither repo- nor project-scoped.
+
+For a hosted read without `--repo`, Cadence uses the checkout origin on
+`github.com`: HTTPS, `git@github.com:owner/repo`, or SSH (also
+`ssh.github.com`). Origins on other hosts or unsupported transports
+require an explicit `--repo`.
+
 The binding itself is the workspace owner's record — the GitHub login once for
 the workspace, and the project's review set as principals:
 

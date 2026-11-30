@@ -40,7 +40,7 @@ use std::process::Command;
 use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
-use crate::issue::{self, project};
+use crate::issue;
 
 mod approval;
 mod delegated;

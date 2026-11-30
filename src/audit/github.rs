@@ -20,8 +20,7 @@ pub(super) struct Gh {
 /// approval record binds to (also used by `cadence audit approve`).
 pub fn origin_slug(repo: &Path) -> Option<String> {
     let url = git(repo, &["remote".into(), "get-url".into(), "origin".into()]).ok()?;
-    let norm = project::normalize_remote(url.trim());
-    norm.strip_prefix("github.com/").map(str::to_string)
+    cadence_core::github::origin_slug(&url).map(str::to_owned)
 }
 
 pub(super) fn github(repo: &Path) -> Result<Gh> {
