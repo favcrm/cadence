@@ -185,10 +185,10 @@ pub(super) fn verify_worktree(repo: &Path, task: &Value, sha: &str) -> Result<Va
             "reason": "task has no worktree"})),
     }
 
-    match run_git(repo, &["remote", "get-url", "origin"]) {
-        Err(_) => skipped.push(json!({"check": "pushed",
+    match cadence_ops::audit::origin_url(repo) {
+        None => skipped.push(json!({"check": "pushed",
             "reason": "repo has no origin"})),
-        Ok(_) => {
+        Some(_) => {
             let remote = run_git(
                 repo,
                 &[
@@ -303,9 +303,9 @@ pub(super) fn verdict_status_post(
         Some(r) => PathBuf::from(r),
         None => return reason("job has no repo".to_string()),
     };
-    let origin = match run_git(&repo, &["remote", "get-url", "origin"]) {
-        Ok(u) => u,
-        Err(_) => return reason("repo has no origin".to_string()),
+    let origin = match cadence_ops::audit::origin_url(&repo) {
+        Some(u) => u,
+        None => return reason("repo has no origin".to_string()),
     };
     let slug = match cadence_core::github::origin_slug(&origin) {
         Some(s) => s,

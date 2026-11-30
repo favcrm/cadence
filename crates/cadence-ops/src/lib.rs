@@ -60,6 +60,8 @@ pub mod mcp_agent;
 pub mod notify_bridge;
 #[path = "../../../src/notify_host.rs"]
 pub mod notify_host;
+#[path = "../../../src/origin.rs"]
+mod origin;
 #[path = "../../../src/overview.rs"]
 pub mod overview;
 #[path = "../../../src/private_app_update.rs"]
