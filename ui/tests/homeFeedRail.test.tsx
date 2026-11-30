@@ -151,7 +151,14 @@ async function main() {
         );
       }
       if (pathname === "/api/approvals/gate") {
-        return new Response(null, { status: 503 });
+        return Response.json({
+          ok: true,
+          project: "cadence", issue: "CAD-2777", repo: "favcrm/cadence", pr: 2157,
+          state: "ready",
+          details: { head_sha: feedItems[0]!.head_sha, reasons: [] },
+          managed_review: { phase: "ready_to_queue", slots: [] },
+          // An incompatible response omits the drawer's checklist.
+        });
       }
       return new Response(JSON.stringify({}), { headers: { "Content-Type": "application/json" } });
     }) as typeof fetch;

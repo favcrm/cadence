@@ -118,17 +118,18 @@ const CHECKLIST_GLYPH: Record<"pass" | "fail" | "pending" | "info", string> = {
   info: "·",
 };
 
-function isApproveCardView(value: unknown): value is ApproveCardView {
+export function isApproveCardView(value: unknown): value is ApproveCardView {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<ApproveCardView>;
   return (
     candidate.ok === true &&
     typeof candidate.state === "string" &&
-    candidate.state in STATE_BADGES &&
+    Object.hasOwn(STATE_BADGES, candidate.state) &&
     Array.isArray(candidate.checklist) &&
     candidate.details !== undefined &&
     candidate.details !== null &&
-    typeof candidate.details.head_sha === "string"
+    typeof candidate.details.head_sha === "string" &&
+    Array.isArray(candidate.details.reasons)
   );
 }
 
@@ -749,6 +750,10 @@ export function HostedGateBody({
     );
   }
 
+  // The retained decision drawer can stop the displayed approval without offering new managed mutations.
+  const canStopMerge = card.can_revoke && card.details.approval_id && !readOnly &&
+    (!managed || (phase !== null && (targetMatches || (!showActions && !gate.loading && !gate.loadError))));
+
   const badge = managed
     ? { label: MANAGED_PHASE_LABELS[phase ?? ""] ?? "Unavailable", tone: "accent" }
     : STATE_BADGES[card.state];
@@ -905,7 +910,7 @@ export function HostedGateBody({
         </div>
       )}
 
-      {card.can_revoke && card.details.approval_id && !readOnly && (!managed || (phase !== null && targetMatches)) && (
+      {canStopMerge && (
         <div className="rv-gate-inline-action">
           <Button
             size="sm"

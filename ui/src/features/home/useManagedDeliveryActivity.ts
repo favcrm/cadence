@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, type HostedManagedReview } from "../../lib/api";
 import { onPrivateReadsPaused, onPrivateSessionReset, privateReadsAllowed } from "../../lib/privateSession";
 import type { ManagedDeliveryTarget } from "../../lib/types";
+import { isApproveCardView } from "./HostedMergeGate";
 
 const POLL_MS = 45_000;
 const READS_PER_POLL = 3;
@@ -17,6 +18,7 @@ async function inspect(target: ManagedDeliveryTarget): Promise<DeliverySnapshot 
   try {
     const gate = await api.approvalGate(target.repo, target.pr, { issue: target.issue, project: target.project });
     if (
+      isApproveCardView(gate) &&
       gate.issue === target.issue && gate.project === target.project &&
       gate.repo.toLowerCase() === target.repo && gate.pr === target.pr &&
       /^[0-9a-f]{40}$/.test(gate.details.head_sha) &&

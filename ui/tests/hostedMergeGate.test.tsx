@@ -744,6 +744,12 @@ async function main() {
     assert(requests.some((r) => r.path === "/api/approvals/app_42/revoke"), "revokes the pinned card's approval ID");
     await view.unmount();
   }
+  {
+    const view = await mountDecisionPanel(true, false);
+    await settle(() => assert(btn(view.host, "Stop merge"), "the retained decision drawer can still stop a managed approval"));
+    assert(!btn(view.host, "Send back…"), "the retained drawer does not introduce unpinned managed send-back");
+    await view.unmount();
+  }
   nextGateResponse = () => ({ status: 200, body: makeCard("needs_n", {
     managed_review: { phase: "not_started", slots: [] },
   }) });
