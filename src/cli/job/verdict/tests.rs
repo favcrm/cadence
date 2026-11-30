@@ -70,6 +70,7 @@ fn status_post_requires_a_supported_github_origin() {
         "https://fixture-user?fixture-secret@github.com/fixture-owner/fixture-repo",
         "https://fixture-user@fixture.invalid@github.com/fixture-owner/fixture-repo",
         "ssh://user%2f@github.com/example/widgets",
+        "ssh://a%40b@github.com/example/widgets",
     ];
     for origin in origins {
         git(&["remote", "set-url", "origin", origin]);
@@ -95,6 +96,11 @@ fn status_post_requires_a_supported_github_origin() {
         assert!(!reason.contains(secret));
         assert!(!reason.contains("example/widgets"));
     }
+
+    assert_eq!(
+        cadence_core::github::origin_slug("ssh://g%69t@github.com/example/widgets.git"),
+        Some("example/widgets")
+    );
 
     git(&[
         "remote",
