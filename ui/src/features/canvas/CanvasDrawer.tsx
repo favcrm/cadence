@@ -22,6 +22,8 @@ import AppViewBody from "./AppViewBody";
 import IssueViewBody from "./IssueViewBody";
 import ProjectViewBody from "./ProjectViewBody";
 import RecordViewBody from "./RecordViewBody";
+import TranscriptViewBody from "./TranscriptViewBody";
+import { jumpToTranscriptTimestamp } from "../home/meetingCaptureStore";
 import WorksCanvasLauncher, { findWorksApp } from "./WorksCanvasLauncher";
 import WorkbookPreview from "./workbook/WorkbookPreview";
 import { installedAppHref } from "../apps/appViewModel";
@@ -129,7 +131,7 @@ function isTextField(el: Element | null): boolean {
   return el instanceof HTMLElement && (el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || el instanceof HTMLInputElement);
 }
 
-function Body({ conversation, tab, composerKey, working, sheet, expanded, canExpand, onExpand, onClose, onPaneClose, htmlView, onHtmlView, hosted, templateReviewEnabled }: {
+function Body({ conversation, tab, composerKey, working, sheet, expanded, canExpand, onExpand, onClose, onPaneClose, htmlView, onHtmlView, hosted, templateReviewEnabled, onJumpTimestamp }: {
   conversation: string;
   tab: ArtifactTab;
   composerKey: string | null;
@@ -145,6 +147,7 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
   templateReviewEnabled: boolean;
   htmlView: HtmlView;
   onHtmlView: (view: HtmlView) => void;
+  onJumpTimestamp?: (offsetMs: number) => void;
 }) {
   const t = useTranslate();
   const writeGate = useContext(WriteGate);
@@ -473,7 +476,7 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
         {state.status === "loading" ? <p className="text-label text-ink-500 p-3">{t("Loading…")}</p> : null}
         {state.status === "failed" ? <p className="text-label text-fail p-3" role="alert">{state.error}</p> : null}
         {state.status === "ready" ? (
-          <ArtifactView kind={tab.kind} title={tab.title} data={state.data} contentRef={contentRef} htmlView={htmlView} aspect={tab.aspect} onOpenInWorks={openInWorks} />
+          <ArtifactView kind={tab.kind} title={tab.title} data={state.data} contentRef={contentRef} htmlView={htmlView} aspect={tab.aspect} onOpenInWorks={openInWorks} onJumpTimestamp={onJumpTimestamp} />
         ) : null}
       </div>
       {image ? null : (
@@ -510,6 +513,14 @@ export default function CanvasDrawer({
   const canvas = useCanvas();
   const browser = useBrowserTab();
   const viewport = useViewport();
+  const linkedTranscriptSessionId =
+    canvas.tabs.find((candidate) => candidate.transcript !== undefined)?.transcript?.sessionId ?? null;
+  const linkedTranscriptSessionRef = useRef<string | null>(linkedTranscriptSessionId);
+  linkedTranscriptSessionRef.current = linkedTranscriptSessionId;
+  const handleJumpTranscriptTimestamp = useCallback((offsetMs: number) => {
+    const sessionId = linkedTranscriptSessionRef.current;
+    if (sessionId) jumpToTranscriptTimestamp(sessionId, offsetMs);
+  }, []);
   // The width the operator dragged to wins; until then each kind has its own.
   const [dragWidth, setDragWidth] = useState(readWidth);
   const [expanded, setExpanded] = useState(false);
@@ -821,7 +832,7 @@ export default function CanvasDrawer({
                 onDragEnd={() => setDragged(null)}
               >
                 <button type="button" role="tab" aria-selected={on} className="cv-tab-label" onClick={() => focusTab(x.id)}>
-                  {x.app ? <span className="cv-mark"><AppGlyph name={x.app.appLabel ?? x.app.tag} size="xs" /></span> : x.project ? <span className="cv-tab-kind num">PRJ</span> : x.issue ? <span className="cv-tab-kind num">ISS</span> : null}
+                  {x.app ? <span className="cv-mark"><AppGlyph name={x.app.appLabel ?? x.app.tag} size="xs" /></span> : x.transcript ? <span className="cv-tab-kind num">REC</span> : x.project ? <span className="cv-tab-kind num">PRJ</span> : x.issue ? <span className="cv-tab-kind num">ISS</span> : null}
                   <span className="cv-tab-title">{x.title}</span>
                 </button>
                 <button type="button" className="cv-tab-close" aria-label={`${t("Close")} ${x.title}`} onClick={() => {
@@ -898,6 +909,24 @@ export default function CanvasDrawer({
                 templateReviewEnabled={templateReviewEnabled}
                 htmlView={htmlViews[x.id] ?? "rendered"}
                 onHtmlView={(view) => setHtmlViews((views) => ({ ...views, [x.id]: view }))}
+                onJumpTimestamp={
+                  x.kind === "md" && linkedTranscriptSessionId
+                    ? handleJumpTranscriptTimestamp
+                    : undefined
+                }
+              />
+            ) : x.transcript ? (
+              <TranscriptViewBody
+                key={x.id}
+                tabId={x.id}
+                view={x.transcript}
+                composerKey={canvas.composerKey}
+                sheet={sheet}
+                expanded={expanded}
+                canExpand={canExpand}
+                onExpand={() => setExpanded((v) => !v)}
+                onClose={closeAll}
+                onPaneClose={paneClose}
               />
             ) : x.app ? (
               <AppViewBody

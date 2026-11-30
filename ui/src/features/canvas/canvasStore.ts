@@ -55,8 +55,16 @@ import {
 
 export type ArtifactKind = "md" | "pdf" | "html" | "image" | "csv" | "docx" | "xlsx" | "pptx";
 /** A tab's kind includes views that are not versioned artifacts. */
-export type TabKind = ArtifactKind | "app" | "record" | "workbook" | "project" | "issue";
+export type TabKind = ArtifactKind | "app" | "record" | "workbook" | "project" | "issue" | "transcript";
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["md", "pdf", "html", "image", "csv", "docx", "xlsx", "pptx"];
+
+export interface TranscriptViewRef {
+  sessionId: string;
+  title: string;
+}
+
+export const TRANSCRIPT_TAB_PREFIX = "transcript:";
+export const transcriptViewId = (sessionId: string): string => `${TRANSCRIPT_TAB_PREFIX}${sessionId}`;
 
 /** What a thread card carries — never the content. */
 export interface ArtifactRef {
@@ -90,6 +98,8 @@ export interface CanvasTab {
   project?: ProjectViewRef;
   /** Set exactly for an issue view. */
   issue?: IssueViewRef;
+  /** Set exactly for a live meeting transcript view (CAD-2924). */
+  transcript?: TranscriptViewRef;
   /** A retained chat attachment, not an artifact ID or URL. */
   workbook?: { id: string; conversation: string };
   title: string;
@@ -114,7 +124,8 @@ export const isArtifactTab = (tab: CanvasTab): tab is ArtifactTab =>
   tab.kind !== "record" &&
   tab.kind !== "workbook" &&
   tab.kind !== "project" &&
-  tab.kind !== "issue";
+  tab.kind !== "issue" &&
+  tab.kind !== "transcript";
 
 /** The turn running in the thread, and what it is changing in the canvas. */
 export interface Working {
@@ -505,6 +516,50 @@ function projectTab(id: string, ref: ProjectViewRef): CanvasTab {
 
 function issueTab(id: string, ref: IssueViewRef): CanvasTab {
   return { id, kind: "issue", title: ref.title, issue: ref, latest: 1, selected: 1, follow: false, versions: {}, turn: null };
+}
+
+function transcriptTab(id: string, ref: TranscriptViewRef): CanvasTab {
+  return { id, kind: "transcript", title: ref.title, transcript: ref, latest: 1, selected: 1, follow: false, versions: {}, turn: null };
+}
+
+/** Open (or focus) a live meeting transcript tab inside the Canvas drawer (CAD-2924). */
+export function openTranscriptView(
+  input: { sessionId: string; title?: string },
+  placement?: Placement,
+): boolean {
+  const sessionId = input.sessionId.trim();
+  if (!sessionId) return false;
+  const id = transcriptViewId(sessionId);
+  const title = input.title?.trim() || "Transcript";
+  const ref: TranscriptViewRef = { sessionId, title };
+  const tabs = state.tabs.some((t) => t.id === id)
+    ? state.tabs.map((t) => (t.id === id && t.transcript ? { ...t, title, transcript: ref } : t))
+    : [...state.tabs, transcriptTab(id, ref)];
+  set({
+    ...state,
+    tabs,
+    ...present(tabs, state.active, state.lastOpened, state.layout, id, placement),
+    lastOpened: id,
+    open: true,
+  });
+  artifactFocused("user");
+  return true;
+}
+
+/** Arrange a transcript tab and a companion Markdown minutes artifact side-by-side in Split View. */
+export function splitTranscriptWithArtifact(transcriptTabId: string, artifactTabId: string): boolean {
+  const ids = idsOf(state.tabs);
+  if (!ids.includes(transcriptTabId) || !ids.includes(artifactTabId)) return false;
+  const placed = addPane(state.layout, ids, transcriptTabId, artifactTabId, "split");
+  set({
+    ...state,
+    layout: placed.layout,
+    active: transcriptTabId,
+    lastOpened: transcriptTabId,
+    open: true,
+  });
+  artifactFocused("user");
+  return true;
 }
 
 /** Open (or focus) a project inside the Canvas drawer. */
@@ -899,6 +954,7 @@ export function defaultWidth(kind: TabKind, viewport: number): number {
 function defaultRange(kind: TabKind): [number, number, number] {
   // The sheet scrolls horizontally, so its default can leave room for chat at 1024px.
   if (kind === "workbook") return [0.45, MIN_WIDTH, 960];
+  if (kind === "transcript") return [0.48, 480, 820];
   return kind === "app" || kind === "html" || kind === "csv" || kind === "pdf" || kind === "project" || kind === "issue"
     ? [0.55, 560, 960]
     : [0.45, 480, 760];

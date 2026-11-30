@@ -779,3 +779,33 @@ export function parseIssueRef(entry: ThreadEntry): IssueCardModel | null {
     trayArtifactId: typeof tray_artifact_id === "string" ? tray_artifact_id : null,
   };
 }
+
+// ---- meeting_capture (CAD-2924; agenticos-v2 AOS-836) ----
+
+export const MEETING_CAPTURE_TITLE_MAX = 120;
+export const MEETING_CAPTURE_SESSION_ID = /^mc_[0-9a-f]{16,32}$/;
+export const SPEECH_LANGUAGE_HINT = /^[a-z]{2,3}(?:-[A-Z]{2})?$/;
+
+export interface MeetingCaptureCardModel {
+  sessionId: string;
+  title: string;
+  language?: string;
+}
+
+/** Strict like the contract: unknown keys, bad session/language grammar or missing `untrusted: true` yield null. */
+export function parseMeetingCapture(entry: ThreadEntry): MeetingCaptureCardModel | null {
+  const p = payloadOf(entry, "meeting_capture");
+  if (!p) return null;
+  const hasLanguage = Object.prototype.hasOwnProperty.call(p, "language");
+  if (!exactKeys(p, ["v", "session_id", "title", "untrusted", ...(hasLanguage ? ["language"] : [])])) return null;
+  const { session_id, title, language, untrusted } = p;
+  if (untrusted !== true) return null;
+  if (typeof session_id !== "string" || !MEETING_CAPTURE_SESSION_ID.test(session_id)) return null;
+  if (!plainField(title, MEETING_CAPTURE_TITLE_MAX) || title.trim() === "") return null;
+  if (hasLanguage && (typeof language !== "string" || !SPEECH_LANGUAGE_HINT.test(language))) return null;
+  return {
+    sessionId: session_id,
+    title: title.trim(),
+    ...(hasLanguage ? { language: language as string } : {}),
+  };
+}
