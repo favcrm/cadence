@@ -696,6 +696,7 @@ pub fn write_topic(
         }
     }
     let after_sha = sha256_hex(normalized.as_bytes());
+    let (added, removed) = line_diff(&before_text, &normalized);
     let cname = c_name(&filename)?;
     replace_child_in_dir(&mem_dir, &filename, &cname, &normalized)?;
     let rows = load_history(&root_fd)?;
@@ -713,10 +714,8 @@ pub fn write_topic(
             before_sha,
             after_sha: after_sha.clone(),
             before_text,
-            added: clean_source
-                .map(|src| vec![format!("from: {src}")])
-                .unwrap_or_default(),
-            removed: Vec::new(),
+            added: added.clone(),
+            removed: removed.clone(),
             companion_snapshots: Vec::new(),
             undone_by: None,
         },
@@ -726,6 +725,8 @@ pub fn write_topic(
         "path": rel_path,
         "revision_sha": after_sha,
         "history_id": history_id,
+        "added": added,
+        "removed": removed,
     });
     if let Some(src) = clean_source {
         out["source"] = json!(src);
@@ -787,6 +788,7 @@ pub fn update_soul(
         return Err(Error::rejected("SOUL.md would exceed the file size cap"));
     }
     let after_sha = sha256_hex(next.as_bytes());
+    let (added, removed) = line_diff(&before_text, &next);
     let cname = c_name(SOUL)?;
     replace_child_in_dir(&root_fd, SOUL, &cname, &next)?;
     let rows = load_history(&root_fd)?;
@@ -804,8 +806,8 @@ pub fn update_soul(
             before_sha,
             after_sha: after_sha.clone(),
             before_text,
-            added: Vec::new(),
-            removed: Vec::new(),
+            added: added.clone(),
+            removed: removed.clone(),
             companion_snapshots: Vec::new(),
             undone_by: None,
         },
@@ -815,6 +817,8 @@ pub fn update_soul(
         "target": SOUL,
         "revision_sha": after_sha,
         "history_id": history_id,
+        "added": added,
+        "removed": removed,
     }))
 }
 

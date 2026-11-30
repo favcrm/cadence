@@ -4224,6 +4224,17 @@ impl Shared {
                 .or_else(|| out.get("path"))
                 .and_then(Value::as_str)
                 .unwrap_or(super::bootstrap_files::MEMORY);
+            let string_list = |key: &str| -> Vec<String> {
+                out.get(key)
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
             let (added_lines, removed_lines) = match op {
                 "remember" => (
                     out.get("line")
@@ -4232,18 +4243,8 @@ impl Shared {
                         .unwrap_or_default(),
                     Vec::new(),
                 ),
-                "forget" => (
-                    Vec::new(),
-                    out.get("removed")
-                        .and_then(Value::as_array)
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_string)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                ),
+                "forget" => (Vec::new(), string_list("removed")),
+                "update_soul" | "write_topic" => (string_list("added"), string_list("removed")),
                 _ => (Vec::new(), Vec::new()),
             };
             if let Some(conv_id) = binding.conversation_id.as_deref() {
