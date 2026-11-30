@@ -15,7 +15,18 @@ pub fn origin_slug(url: &str) -> Option<&str> {
     } else {
         let (scheme, rest) = url.split_once("://")?;
         let (authority, path) = rest.split_once('/')?;
-        let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        let hostport = if let Some((userinfo, hostport)) = authority.split_once('@') {
+            // Raw delimiters can end an authority; only encoded ones belong in userinfo.
+            if userinfo
+                .bytes()
+                .any(|b| b.is_ascii_control() || b" ?#\\".contains(&b))
+            {
+                return None;
+            }
+            hostport
+        } else {
+            authority
+        };
         let (host, port) = hostport
             .split_once(':')
             .map_or((hostport, None), |(h, p)| (h, Some(p)));

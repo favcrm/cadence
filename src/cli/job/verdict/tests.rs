@@ -6,6 +6,36 @@ use serde_json::json;
 
 #[test]
 fn status_post_requires_a_supported_github_origin() {
+    const CHILD: &str = "CAD2935_ORIGIN_BOUNDARY_CHILD";
+    const DONE: &str = "CAD2935_ORIGIN_BOUNDARY_EXERCISED";
+    const TEST: &str = "cli::job::verdict::tests::status_post_requires_a_supported_github_origin";
+
+    if std::env::var_os(CHILD).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+            .env_clear()
+            .env(CHILD, "1")
+            .env("HOME", home.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(home.path())
+            .stdin(std::process::Stdio::null());
+        let output = cadence_agent::reaper::output(&mut command).unwrap();
+        assert!(
+            output.status.success(),
+            "child failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains(DONE),
+            "exact child acceptance did not execute"
+        );
+        return;
+    }
+
     let checkout = tempfile::tempdir().unwrap();
     let repo = checkout.path();
     let git = |args: &[&str]| {
@@ -37,6 +67,8 @@ fn status_post_requires_a_supported_github_origin() {
         "http://fixture-user:fixture-secret@github.com/example/widgets",
         "https://github.com:443/../fixture-repo",
         "https://github.com:443/fixture-owner/.",
+        "https://fixture-user?fixture-secret@github.com/fixture-owner/fixture-repo",
+        "https://fixture-user@fixture.invalid@github.com/fixture-owner/fixture-repo",
     ];
     for origin in origins {
         git(&["remote", "set-url", "origin", origin]);
@@ -57,6 +89,7 @@ fn status_post_requires_a_supported_github_origin() {
         assert!(reason.contains("origin"));
         assert!(reason.contains("not"));
         assert!(reason.contains("GitHub"));
+        assert!(!reason.contains("fixture-user"));
         assert!(!reason.contains(origin));
         assert!(!reason.contains(secret));
         assert!(!reason.contains("example/widgets"));
@@ -118,4 +151,5 @@ fn status_post_requires_a_supported_github_origin() {
             ],
         ]
     );
+    println!("{DONE}");
 }
