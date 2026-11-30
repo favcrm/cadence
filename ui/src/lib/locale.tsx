@@ -3405,6 +3405,8 @@ Object.assign(zhTW, {
   "Read-only": "只讀",
   "Installed": "已安裝",
   "Install later": "稍後安裝",
+  // CAD-2936: Traditional Chinese (zh-TW, also used for zh-HK/zh-MO via browserLocale()) strings for AppInstallCard & HireSheet.
+  // "Installed", "Not installed", "Review & install", and "Open app" are already defined earlier in zhTW.
   "Hosted App": "託管應用程式",
   "Browse Apps": "瀏覽應用程式",
   "View in Apps": "在應用程式檢視",

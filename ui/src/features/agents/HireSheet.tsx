@@ -195,7 +195,7 @@ export default function HireSheet({
                     <Link
                       key={app.app_key}
                       href={`/apps/catalog/${encodeURIComponent(app.app_key)}`}
-                      className="rc-kst hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+                      className="rc-kst hover:underline"
                       data-install-recommended-app={app.app_key}
                       onClick={onClose}
                     >
