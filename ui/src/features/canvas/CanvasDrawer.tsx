@@ -23,7 +23,7 @@ import IssueViewBody from "./IssueViewBody";
 import ProjectViewBody from "./ProjectViewBody";
 import RecordViewBody from "./RecordViewBody";
 import TranscriptViewBody from "./TranscriptViewBody";
-import { jumpToTranscriptTimestamp } from "../home/meetingCaptureStore";
+import { jumpToTranscriptTimestamp, syncMinutesMarkers } from "../home/meetingCaptureStore";
 import WorksCanvasLauncher, { findWorksApp } from "./WorksCanvasLauncher";
 import WorkbookPreview from "./workbook/WorkbookPreview";
 import { installedAppHref } from "../apps/appViewModel";
@@ -132,7 +132,7 @@ function isTextField(el: Element | null): boolean {
   return el instanceof HTMLElement && (el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || el instanceof HTMLInputElement);
 }
 
-function Body({ conversation, tab, composerKey, working, sheet, expanded, canExpand, onExpand, onClose, onPaneClose, htmlView, onHtmlView, hosted, templateReviewEnabled, onJumpTimestamp }: {
+function Body({ conversation, tab, composerKey, working, sheet, expanded, canExpand, onExpand, onClose, onPaneClose, htmlView, onHtmlView, hosted, templateReviewEnabled, onJumpTimestamp, linkedTranscriptSessionId = null }: {
   conversation: string;
   tab: ArtifactTab;
   composerKey: string | null;
@@ -149,6 +149,7 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
   htmlView: HtmlView;
   onHtmlView: (view: HtmlView) => void;
   onJumpTimestamp?: (offsetMs: number) => void;
+  linkedTranscriptSessionId?: string | null;
 }) {
   const t = useTranslate();
   const writeGate = useContext(WriteGate);
@@ -168,6 +169,12 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
   const [worksApp, setWorksApp] = useState<Installation | null>(() =>
     hosted && isOffice && writeGate === null ? findWorksApp(readInstallationsSnapshot()) : null,
   );
+
+  useEffect(() => {
+    if (tab.kind !== "md" || !linkedTranscriptSessionId || state.status !== "ready") return;
+    const text = new TextDecoder("utf-8").decode(state.data.bytes);
+    syncMinutesMarkers(linkedTranscriptSessionId, text);
+  }, [tab.kind, linkedTranscriptSessionId, state]);
 
   useEffect(() => {
     if (!hosted || !isOffice || writeGate !== null) {
@@ -931,6 +938,7 @@ export default function CanvasDrawer({
                     ? handleJumpTranscriptTimestamp
                     : undefined
                 }
+                linkedTranscriptSessionId={x.kind === "md" ? linkedTranscriptSessionId : null}
               />
             ) : x.transcript ? (
               <TranscriptViewBody

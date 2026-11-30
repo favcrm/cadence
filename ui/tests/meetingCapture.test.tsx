@@ -74,10 +74,13 @@ async function main() {
   const { asEntry, isCardItem, threadItems } = require("../src/features/home/thread") as typeof import("../src/features/home/thread");
   const { MeetingCaptureCard } = require("../src/features/home/MeetingCaptureCard") as typeof import("../src/features/home/MeetingCaptureCard");
   const {
+    extractMinutesMarkers,
     jumpToTranscriptTimestamp,
     parseTimestampTokenMs,
     resetMeetingCaptureStore,
     setMeetingCaptureDeps,
+    syncMinutesMarkers,
+    toggleMeetingRowMarker,
   } = require("../src/features/home/meetingCaptureStore") as typeof import("../src/features/home/meetingCaptureStore");
   const {
     canvasSnapshot,
@@ -408,6 +411,147 @@ async function main() {
     await renderView();
     const row1 = container.querySelector<HTMLElement>('[data-chunk-index="1"]');
     equal(row1?.getAttribute("data-highlighted"), "true", "Jumping to [00:10] highlights chunk 1");
+
+    // Auto-sync markers from drafted EN and zh-HK Meeting Minutes artifacts
+    const enExtracted = extractMinutesMarkers([
+      "# Meeting Minutes v1 — Q4 Retail Launch Sync",
+      "Session: mc_7a91b2c3d4e5f60718293a4b",
+      "## Executive Summary",
+      "- Ignored summary timestamp [00:00]",
+      "## Key Decisions",
+      "- Launch Dec 12 [00:00] and confirm Dec 12 [00:00]",
+      "## Action Items",
+      "| Alice | Ship checklist | Fri | [00:10] |",
+      "## To Confirm",
+      "- Open question [00:10]",
+    ].join("\n"));
+    equal(
+      enExtracted,
+      {
+        sessionId: "mc_7a91b2c3d4e5f60718293a4b",
+        markers: [
+          { kind: "decision", offsetMs: 0 },
+          { kind: "action", offsetMs: 10_000 },
+        ],
+      },
+      "extractMinutesMarkers parses EN headings and ignores Summary/To Confirm",
+    );
+
+    const zhExtracted = extractMinutesMarkers([
+      "# 會議紀錄 v1",
+      "## 決議",
+      "- 確定推出日期 [00:00]",
+      "## 行動項目",
+      "| Alice | 整理清單 | 星期五 | [00:10] |",
+      "## 待確認",
+      "- 預算上限 [00:10]",
+    ].join("\n"));
+    equal(
+      zhExtracted,
+      {
+        sessionId: null,
+        markers: [
+          { kind: "decision", offsetMs: 0 },
+          { kind: "action", offsetMs: 10_000 },
+        ],
+      },
+      "extractMinutesMarkers supports zh-HK headings",
+    );
+
+    // Mismatched session ID is ignored; matching session ID syncs action marker at [00:10] while keeping manual decision at [00:00]
+    let syncRes = 0;
+    await act(async () => {
+      syncRes = syncMinutesMarkers("mc_7a91b2c3d4e5f60718293a4b", "Session: mc_other\n## Key Decisions\n- Nope [00:10]");
+    });
+    equal(syncRes, 0, "syncMinutesMarkers ignores mismatched mc_ session id");
+    await act(async () => {
+      syncRes = syncMinutesMarkers(
+        "mc_7a91b2c3d4e5f60718293a4b",
+        "Session: mc_7a91b2c3d4e5f60718293a4b\n## Key Decisions\n- Launch Dec 12 [00:00]\n## Action Items\n| Alice | Ship | Fri | [00:10] |",
+      );
+    });
+    equal(syncRes, 1, "syncMinutesMarkers adds non-duplicate minutes marker");
+    await act(async () => {
+      syncRes = syncMinutesMarkers(
+        "mc_7a91b2c3d4e5f60718293a4b",
+        "Session: mc_7a91b2c3d4e5f60718293a4b\n## Key Decisions\n- Launch Dec 12 [00:00]\n## Action Items\n| Alice | Ship | Fri | [00:10] |",
+      );
+    });
+    equal(syncRes, 0, "syncMinutesMarkers is idempotent");
+    // Viewing an unrelated markdown document must not wipe existing minutes markers
+    await act(async () => {
+      syncRes = syncMinutesMarkers("mc_7a91b2c3d4e5f60718293a4b", "# Unrelated Design Doc\nJust prose.");
+    });
+    equal(syncRes, 0, "unrelated markdown does not wipe existing minutes markers");
+
+    await renderView();
+    check(
+      container.querySelector('[data-tr-filter="decisions"]')?.textContent === "Decisions (1)" &&
+        container.querySelector('[data-tr-filter="actions"]')?.textContent === "Actions (1)",
+      "Filter chips show counts when markers are synced",
+    );
+    check(
+      container.querySelectorAll('[data-chunk-index="0"] [data-tr-marker="decision"]').length === 1,
+      "Row gutter deduplicates Decision badge even when both manual and minutes reference [00:00]",
+    );
+    check(
+      container.querySelector('[data-chunk-index="1"] [data-tr-marker="action"]') !== null,
+      "Chunk 1 receives synced Action badge from Minutes",
+    );
+
+    // Filter by Actions verifies synced minutes marker is filterable
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-tr-filter="actions"]')!.click();
+    });
+    equal(
+      [...container.querySelectorAll<HTMLElement>("[data-chunk-index]")].map((el) => el.getAttribute("data-chunk-index")),
+      ["1"],
+      "Actions filter isolates chunk 1 synced from Minutes",
+    );
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-tr-filter="all"]')!.click();
+    });
+
+    // Minutes v2 update replaces previous minutes markers (moving Action to [00:00])
+    await act(async () => {
+      syncRes = syncMinutesMarkers(
+        "mc_7a91b2c3d4e5f60718293a4b",
+        "Session: mc_7a91b2c3d4e5f60718293a4b\n## Key Decisions\n- Launch Dec 12 [00:00]\n## Action Items\n| Alice | Kick off launch | Today | [00:00] |",
+      );
+    });
+    equal(syncRes, 1, "syncMinutesMarkers updates cleanly on Minutes v2 revision");
+    await renderView();
+    check(
+      container.querySelector('[data-chunk-index="0"] [data-tr-marker="action"]') !== null &&
+        container.querySelector('[data-chunk-index="1"] [data-tr-marker="action"]') === null,
+      "Minutes v2 revision replaces stale Action badge on chunk 1 with chunk 0",
+    );
+
+    // Per-row toggle buttons work on Transcript Canvas rows even after draft/submission
+    const row1ToggleAction = container.querySelector<HTMLButtonElement>('[data-tr-toggle-action="1"]');
+    check(row1ToggleAction !== null && row1ToggleAction.getAttribute("aria-pressed") === "false", "Row 1 + Action starts unpressed");
+    await act(async () => {
+      row1ToggleAction!.click();
+    });
+    await renderView();
+    check(
+      container.querySelector<HTMLButtonElement>('[data-tr-toggle-action="1"]')?.getAttribute("aria-pressed") === "true" &&
+        container.querySelector('[data-chunk-index="1"] [data-tr-marker="action"]') !== null &&
+        container.querySelector('[data-tr-filter="actions"]')?.textContent === "Actions (2)",
+      "Per-row + Action toggle marks chunk 1 and updates Actions (2)",
+    );
+    // Calling toggleMeetingRowMarker again toggles it off cleanly
+    let toggled = true;
+    await act(async () => {
+      toggled = toggleMeetingRowMarker("mc_7a91b2c3d4e5f60718293a4b", "action", 10_000);
+    });
+    equal(toggled, false, "Toggling again removes chunk 1 action marker");
+    await renderView();
+    check(
+      container.querySelector('[data-tr-filter="actions"]')?.textContent === "Actions (1)",
+      "Actions count returns to (1) after toggle off",
+    );
+
     console.log("meetingCapture checks passed");
   } finally {
     resetMeetingCaptureStore();
