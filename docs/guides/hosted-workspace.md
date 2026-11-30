@@ -1384,6 +1384,27 @@ with verb `review_producer` and the same tuple to read it; MCP may not attest
 it. A changed head needs a new receipt. If an attestation response is lost,
 read the receipt before repeating the command.
 
+### Retrying an assigned GitHub review
+
+`issue request-review` requests the plan for an exact PR head. Repeating
+that command for an unchanged plan does not retry a failed attempt. Once
+the GitHub dispatch problem is fixed, use the `assignment_id` and
+`generation` of the refused attempt from the receipt:
+
+```sh
+cadence --org acme issue retry-review TOOL-42 --project tools \
+  --repo acme/tools --pr 27 --head "$head" \
+  --assignment-id "$assignment_id" --generation "$generation"
+```
+
+Retry one assignment per call. The CLI first checks that the hosted
+workspace can read the same exact PR selector. The workspace checks
+project write access and whether that attempt is current and eligible for
+retry. The command never cancels an attempt or changes the review plan.
+Look for a newer generation of the same slot with a GitHub `run_id` in the
+receipt. A `dispatch_refused` or indeterminate `dispatching` row does not
+confirm a launch. Inspect the attempt before acting on an uncertain response.
+
 ### Workspace skills from the CLI (CAD-2396)
 
 A hosted workspace can keep its own skills: a `SKILL.md` package with optional

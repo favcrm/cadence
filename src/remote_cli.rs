@@ -170,6 +170,7 @@ pub const REMOTE_VERBS: &[&str] = &[
     "project_timeline",
     // CAD-2650: read one project's recorded access policy (`cli.read`).
     "project_policy_read",
+    "review_assignments",
     // cli.write
     "issue_new",
     "issue_comment",
@@ -315,6 +316,7 @@ fn cli_requested_scopes(verb: &str) -> &'static [&'static str] {
         | "audit_identities"
         | "delivery_check"
         | "review_producer"
+        | "review_assignments"
         | "audit_scope_project"
         | "audit_designations_project"
         | "audit_digest_project"
@@ -541,6 +543,7 @@ fn cli_effect(verb: &str) -> Effect {
         | "audit_identities"
         | "delivery_check"
         | "review_producer"
+        | "review_assignments"
         | "review_diff"
         | "audit_scope_project"
         | "audit_designations_project"
@@ -7383,14 +7386,26 @@ fn call_verb_until_retry(
     let keyed_create = matches!(surface, Surface::Cli)
         && verb == "issue_new"
         && arguments.contains_key("request_id");
+    // Both legs of an assigned-review retry must keep the bound agent.
+    // Initial dispatch keeps its existing compatibility behavior.
+    let review_retry = verb == "review_assignments"
+        || (verb == "review_assignments_write"
+            && arguments.get("action").and_then(Value::as_str) == Some("retry"));
+    let pin_managed_actor = keyed_create || review_retry;
     let identity_changed = || {
+        if review_retry {
+            return Error::invalid(
+                "agent_credential_required",
+                "A managed assigned-review retry needs its own agent credential; the member login was not used.",
+            );
+        }
         reject(
             "retryable issue creation requires the same acting identity; this attempt was not \
              run. If an earlier result is unknown, inspect the board before trying from a \
              different agent or login",
         )
     };
-    if keyed_create && agent.is_some() && on_agent.is_none() {
+    if pin_managed_actor && agent.is_some() && on_agent.is_none() {
         return Err(identity_changed());
     }
     let require_agent = verb == "platform_call" && agent.is_some();
@@ -7415,13 +7430,13 @@ fn call_verb_until_retry(
                     dir,
                     deadline,
                     &note,
-                    !(keyed_create || require_agent),
+                    !(pin_managed_actor || require_agent),
                 )? {
                     Some((credential, source)) => (
                         Some(credential),
                         matches!(source, agent_credential::Source::Cached),
                     ),
-                    None if keyed_create => return Err(identity_changed()),
+                    None if pin_managed_actor => return Err(identity_changed()),
                     None if require_agent => {
                         return Err(agent_credential::platform_agent_required());
                     }
@@ -7515,6 +7530,12 @@ fn call_verb_until_retry(
             _ => false,
         };
         if refused_agent {
+            if review_retry {
+                return Err(Error::invalid(
+                    agent_credential::HUMAN_SESSION_REQUIRED,
+                    "The workspace refused the managed agent credential for assigned reviews; the member login was not used.",
+                ));
+            }
             if keyed_create {
                 return Err(identity_changed());
             }

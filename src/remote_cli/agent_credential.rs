@@ -19,8 +19,9 @@
 //!   has no refresh token: renewal is a fresh mint.
 //!
 //! When it is not used, and what that costs:
-//! - For `platform_call`, an unavailable or refused agent credential stops the
-//!   action. Retrying as the member could give the call a person's authority.
+//! - For `platform_call` and an assigned-review retry (including its read),
+//!   an unavailable or refused agent credential stops the action. Retrying
+//!   as the member could give the call a person's authority.
 //! - Other verbs keep the login when the board has no mint route (404), the
 //!   login has no renewable session (409 `renewable_login_required`), or the
 //!   tenant answers `human_session_required`. One stderr line names this.

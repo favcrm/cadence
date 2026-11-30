@@ -9745,6 +9745,55 @@ mod agent_credential_refusals {
         }
     }
 
+    #[test]
+    fn assigned_review_retry_never_falls_back_to_the_member_identity() {
+        let selector = json!({
+            "project": "demo",
+            "issue": "SYN-1",
+            "repo": "example/demo",
+            "pr": 7,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        });
+        let mut retry = selector.clone();
+        retry["action"] = json!("retry");
+        retry["assignment_id"] = json!("rva_synthetic");
+        retry["generation"] = json!(1);
+        let mut dispatch = selector.clone();
+        dispatch["action"] = json!("dispatch");
+
+        for (verb, args, must_refuse) in [
+            ("review_assignments", selector, true),
+            ("review_assignments_write", retry, true),
+            ("review_assignments_write", dispatch, false),
+        ] {
+            for stage in ["agent-credential", "authorize", "call"] {
+                let r = rig(8, move |route, req| {
+                    if route == "agent-credential" && stage == route {
+                        return Some(Reply::Json(404, refused("not_found")));
+                    }
+                    (agent(req) && route == stage)
+                        .then(|| Reply::Json(403, refused("human_session_required")))
+                });
+                let slot = r.slot(CLAIM, 1);
+                let result = r.send(Some(&slot), verb, args.clone());
+                let mut expected = vec![MINT];
+                if stage != "agent-credential" {
+                    expected.push("authorize:A");
+                }
+                if stage == "call" {
+                    expected.push("call:A");
+                }
+                if must_refuse {
+                    assert!(result.is_err(), "{verb} at {stage} must refuse");
+                } else {
+                    assert!(result.is_ok(), "dispatch at {stage} must retain fallback");
+                    expected.extend(["authorize:login", "call:login"]);
+                }
+                assert_eq!(r.trail(), expected, "{verb} at {stage}");
+            }
+        }
+    }
+
     // 2. Exactly `human_session_required` falls back, once; nothing else does.
     #[test]
     fn only_exactly_human_session_required_falls_back_and_says_so_once() {
