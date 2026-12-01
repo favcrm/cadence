@@ -13,11 +13,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{
-    auth_dir, authorize_answer, decode_refusal, envelope_of, local_status_at, post,
-    refusal_correlation, renewal_session_ended, renewed_credential_with, request_timeout,
-    Credential, Error, Refusal, RemoteTarget, Result, Surface, AUTH_TIMEOUT, CALL_TIMEOUT,
-};
+use super::call::{authorize_answer, envelope_of};
+use super::http::{post, request_timeout};
+use super::protocol::{Surface, AUTH_TIMEOUT, CALL_TIMEOUT};
+use super::reply::{decode_refusal, refusal_correlation, Refusal};
+use super::session::{local_status_at, renewal_session_ended, renewed_credential_with, Credential};
+use super::RemoteTarget;
+use crate::error::{Error, Result};
+use crate::remote_auth::auth_dir;
 use crate::remote_enrollment::{cli_session_post_detailed, IssuerAnswer};
 
 /// How long the whole live pass may take. Doctor reports a slow service; it

@@ -8,6 +8,25 @@ WSS/FYI delivery and teammate collaboration see the
 [Hosted workspace guide](../guides/hosted-workspace.md). The current published
 app CLI is documented in [Workspace app catalog](../guides/app-catalog.md#selected-remote-immutable-published-releases).
 
+## Client module layout
+
+[`remote_cli.rs`](../../src/remote_cli.rs) is the hosted client facade. The
+command dispatcher builds the verb and its arguments; it does not own the
+hosted transport. The private client modules separate:
+
+- `protocol`: allowlists, requested scopes, and whether a verb can write;
+- `call`: credential selection, authorize/call ordering, the deadline, and
+  retry decisions shared by CLI and wiki verbs;
+- `session` and the credential modules: saved identity, renewal, and actor
+  selection; `http` owns the bounded request helper;
+- `reply` and verb-family modules: common response classification and the
+  receipts and refusals specific to each family.
+
+Keep retries in the existing call path. An eligible pre-forward waking reply
+may retry with a fresh envelope; a write that may have committed stays unknown
+and returns its existing reconciliation guidance. A module move does not change
+which identity is used, which replies are trusted, or the order of the checks.
+
 ## Evidence answers to the phase-1 questions (revised)
 
 **Q1 — which sign-in does the CLI reuse?** Not the board's
