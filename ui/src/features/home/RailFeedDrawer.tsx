@@ -7,7 +7,7 @@ import AgentAvatar, { agentLook } from "../agents/AgentAvatar";
 import { useAssistantActor } from "../assistant/AssistantIdentity";
 import { displayName } from "../assistant/identity";
 import DrawerShell from "../app-shell/shared/DrawerShell";
-import { ageText, externalToolReceipt, failureReason, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
+import { ageText, externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
 import CheckActionStatus from "../decisions/CheckActionStatus";
 import { agentWorkHref } from "./agentUpdateModel";
 import { feedToneForState, formatFeedAge, isLiveFeedState } from "./feedRailModel";
@@ -17,7 +17,7 @@ import { decidedWriteStatusLabel } from "./railModel";
 export type RailFeedTarget =
   | { kind: "feed_item"; item: AgentFeedItem }
   | { kind: "document"; doc: DocumentFollowUp & { outcome: "approved" | "delivered" } }
-  | { kind: "decided_write"; write: StagedWrite }
+  | { kind: "staged_receipt"; write: StagedWrite }
   | { kind: "info_need"; need: HomeNeed };
 
 /**
@@ -46,7 +46,7 @@ export default function RailFeedDrawer({
   const assistantName = displayName(actor.read, actor.scope, t);
   const [showRaw, setShowRaw] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-  const rawTarget = target?.kind === "decided_write" ? target.write.id : target;
+  const rawTarget = target?.kind === "staged_receipt" ? target.write.id : target;
 
   useEffect(() => {
     setShowRaw(false);
@@ -260,13 +260,15 @@ export default function RailFeedDrawer({
     );
   }
 
-  if (target.kind === "decided_write") {
+  if (target.kind === "staged_receipt") {
     const write = target.write;
     const outcome = outcomeOf(write);
     const when = ageText(write.decidedAt ?? write.createdAt, t);
     const statusLabel = decidedWriteStatusLabel(write, outcome, t);
     const external = isExternalToolDecision(write);
     const receipt = external ? externalToolReceipt(write) : null;
+    const pendingToolReceipt = external && write.status === "pending";
+    const destination = pendingToolReceipt ? externalToolDestination(write) : null;
 
     return (
       <DrawerShell
@@ -278,7 +280,7 @@ export default function RailFeedDrawer({
         trapFocus
         title={<bdi>{isolate(titleOf(write, t))}</bdi>}
         subtitle={`${statusLabel} · ${when}`}
-        pills={<span className="s-status-pill" data-tone={outcome === "failed" || outcome === "unconfirmed" ? "warn" : "ok"}>{statusLabel}</span>}
+        pills={<span className="s-status-pill" data-tone={pendingToolReceipt || outcome === "failed" || outcome === "unconfirmed" ? "warn" : "ok"}>{statusLabel}</span>}
         note={t("Read-only activity")}
         primary={<Button size="sm" variant="ghost" onClick={() => onClose()}>{t("Close")}</Button>}
         tabs={[{
@@ -288,11 +290,12 @@ export default function RailFeedDrawer({
             <div className="dx-panel">
               {receipt && (
                 <dl className="dx-kv-card">
+                  {destination && <div className="dx-kv-line"><dt>{t("Destination")}</dt><dd><bdi>{isolate(destination)}</bdi></dd></div>}
                   {receipt.decision && <div className="dx-kv-line"><dt>{t("Decision")}</dt><dd>{t(receipt.decision)}</dd></div>}
                   {receipt.execution && <div className="dx-kv-line"><dt>{t("Tool result")}</dt><dd>{t(receipt.execution)}</dd></div>}
                 </dl>
               )}
-              {receipt?.execution === "Tool execution unconfirmed" && <CheckActionStatus onCheck={() => onCheckDecision(write.id)} />}
+              {(pendingToolReceipt || receipt?.execution === "Tool execution unconfirmed") && <CheckActionStatus onCheck={() => onCheckDecision(write.id)} />}
               {write.batch && (
                 <dl className="dx-kv-card">
                   <div className="dx-kv-line">
@@ -313,10 +316,10 @@ export default function RailFeedDrawer({
                   )}
                 </dl>
               )}
-              {(outcome === "failed" || (outcome === "unconfirmed" && external && isUncertain(write))) && (
+              {(outcome === "failed" || ((pendingToolReceipt || outcome === "unconfirmed") && external && isUncertain(write))) && (
                 <p className="text-label text-ink-300">{reasonText(failureReason(write), t)}</p>
               )}
-              {outcome === "failed" && (
+              {(outcome === "failed" || pendingToolReceipt) && (
                 <div className="dx-why">
                   <button type="button" className="lnk dx-rawbtn" aria-expanded={showRaw} onClick={() => setShowRaw((r) => !r)}>
                     {showRaw ? t("Hide raw") : t("Show raw")}

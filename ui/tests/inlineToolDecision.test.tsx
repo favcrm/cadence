@@ -214,10 +214,16 @@ assert(!button(host, "Approve") && !button(host, "Reject") && !button(host, "Alw
 assert(host.querySelector("details") === lostDetails && lostDetails.open && text(lostDetails).includes("Marlow Books") && text(host).includes("mcp.acme.example"), "lost response keeps the exact input disclosure open and destination visible");
 assert(!text(host).includes("Approval recorded") && !text(host).includes("Tool execution unconfirmed") && host.querySelectorAll("summary").length === 1, "local unknown does not invent an outcome or duplicate the disclosure");
 const beforeCheck = reads;
+rows[0].status = "pending";
+rows[0].result = null;
+await click(button(host, "Check again"));
+assert(text(host).includes("Decision not confirmed") && !button(host, "Approve") && !button(host, "Always allow") && !button(host, "Reject"), "a pending reread does not establish that the previous POST cannot complete");
+rows[0].status = "approved";
+rows[0].result = { ok: true };
 losePost = false;
 await click(button(host, "Check again"));
 await settle(() => assert(text(host).includes("Approval recorded") && text(host).includes("Applied"), "check updates the same receipt"));
-assert(reads === beforeCheck + 1 && calls.join("|") === "approve:lost", "check only reads; no standing permission write");
+assert(reads === beforeCheck + 2 && calls.join("|") === "approve:lost", "both checks only read; no standing permission write");
 await React.act(async () => { root.unmount(); });
 
 // Acknowledgement and uncertain provider execution remain distinct, including after remount.

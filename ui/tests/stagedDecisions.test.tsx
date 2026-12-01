@@ -1348,9 +1348,7 @@ listStatus = 200;
   assert(lost !== null && outcomeOf(lost) === "unconfirmed", "denied after any unsettled (retry) attempt is not 'nothing ran'");
   actions = [effect("u1", { result: { ok: false, code: "uncertain", retry: true } })];
   {
-    const w = await render();
-    await settle(() => assert(w.cards().length === 1, "still a card"));
-    await click(w.cards()[0].querySelector(".todo-hit"));
+    const w = await render({ deepLinkActionId: "u1" });
     await settle(() => assert(drawerEl(), "open"));
     const body = text(drawerEl());
     assert(!body.includes("Nothing has been sent yet") && body.includes("may have acted"), `a pending uncertain row never says nothing was sent (${body.slice(0, 300)})`);
@@ -1361,6 +1359,24 @@ listStatus = 200;
     assert(sent() === 0 && !text(drawerEl()).includes("Nothing was recorded"), "checking durable provider uncertainty does not POST or assert no effect");
     await click(labelled(drawerEl()!, "Audit"));
     assert(text(drawerEl()!).includes("Result not confirmed: the provider may have acted") && !text(drawerEl()!).includes("Did not apply"), `the Audit receipt of a pending uncertain row (${text(drawerEl()!).slice(0, 400)})`);
+    await click(labelled(drawerEl()!, "Not now"));
+    await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
+    const rail = document.querySelector(".needsdrawer")!;
+    const filter = rail.querySelector<HTMLSelectElement>('select[aria-label="Filter recent activity"]')!;
+    await React.act(async () => {
+      filter.value = "completed";
+      filter.dispatchEvent(new win.Event("change", { bubbles: true }));
+    });
+    const recent = rail.querySelector('[aria-label="Recent activity"]')!;
+    assert(!text(recent).includes("Tool execution unconfirmed"), "a pending provider result is not Completed activity");
+    await React.act(async () => {
+      filter.value = "external";
+      filter.dispatchEvent(new win.Event("change", { bubbles: true }));
+    });
+    assert(!rail.querySelector('[aria-label="Pending approval"]') && text(recent).includes("Tool execution unconfirmed"), "unknown provider result appears under External, not Pending approval");
+    await click(recent.querySelector(".rc-title"));
+    const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
+    assert(labelled(receipt, "Check again") && !labelled(receipt, "Allow once") && text(receipt).includes("ops@example.com"), "Activity receipt preserves the exact account and is check-only");
     await w.done();
   }
   {

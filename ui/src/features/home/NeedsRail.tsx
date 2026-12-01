@@ -5,7 +5,7 @@ import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssign
 import { activityTimeMs } from "../../lib/fmt";
 import { ageWords, kindSpec, stagedNeed, todoSplit, updateTitle, withStaged, type HomeNeed } from "./needs";
 import StagedWriteDetail, { noticeText } from "../decisions/StagedWriteDetail";
-import { ageText, externalToolReceipt, failureReason, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf } from "../decisions/stagedWrite";
+import { ageText, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
 import { homeDecisions, useDecisions } from "../decisions/useDecisions";
 import AgentUpdates from "./AgentUpdates";
 import { useTranslate } from "../../lib/locale";
@@ -152,7 +152,19 @@ export default function NeedsRail({
   const routineProposals = (overviewData?.routine_proposals ?? []).filter((p) => !local.decidedRoutines.has(p.id));
   const routineStepHolds = (overviewData?.routine_step_holds ?? []).filter((run) => !local.decidedRoutines.has(run.id));
 
-  const stagedCards = useMemo(() => staged.pending.map((w) => stagedNeed(w, t)), [staged.pending, t]);
+  const { stagedCards, pendingToolReceipts } = useMemo(() => {
+    const stagedCards: HomeNeed[] = [];
+    const pendingToolReceipts: StagedWrite[] = [];
+    for (const write of staged.pending) {
+      if (isExternalToolDecision(write) &&
+          (hasPendingExternalUncertainty(write) || staged.attempts.get(write.id)?.phase === "unconfirmed")) {
+        pendingToolReceipts.push(write);
+      } else {
+        stagedCards.push(stagedNeed(write, t));
+      }
+    }
+    return { stagedCards, pendingToolReceipts };
+  }, [staged.pending, staged.attempts, t]);
   const todo = useMemo(() => withStaged(split.todo.filter((need) =>
     need.action.type !== "merge" || readOnly ||
       !managedDelivery?.replaces(need.action.issue, need.action.pr, need.action.sha),
@@ -258,7 +270,7 @@ export default function NeedsRail({
 
   const openFeedDetail = (next: RailFeedTarget, opener: HTMLElement | null) => {
     detailOpener.current = opener;
-    if (next.kind === "decided_write" && outcomeOf(next.write) === "failed") {
+    if (next.kind === "staged_receipt" && outcomeOf(next.write) === "failed") {
       homeDecisions.markFailedSeen();
     }
     setFeedTarget(next);
@@ -375,7 +387,7 @@ export default function NeedsRail({
   const visibleApprovals = expanded ? approvals : approvals.slice(0, APPROVAL_PREVIEW);
   const settled = unifiedTodos.filter((row) => row.kind === "need" && isDone(row.need));
 
-  const count = pending.length + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
+  const count = pending.length + pendingToolReceipts.length + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
   const countKnown =
     !deliveryLoading &&
     (Boolean(overviewData) ||
@@ -476,7 +488,7 @@ export default function NeedsRail({
       const msg = t("That staged action has already been decided.");
       setDeepLinkNotice(msg);
       onToast?.(msg);
-      openFeedDetail({ kind: "decided_write", write: decidedMatch }, null);
+      openFeedDetail({ kind: "staged_receipt", write: decidedMatch }, null);
       onClearDeepLinkAction?.();
       return;
     }
@@ -832,8 +844,8 @@ export default function NeedsRail({
         ),
       });
     }
-    for (const write of staged.decided.slice(0, 8)) {
-      const outcome = outcomeOf(write);
+    for (const write of [...pendingToolReceipts, ...staged.decided.slice(0, 8)]) {
+      const outcome = write.status === "pending" ? "unconfirmed" : outcomeOf(write);
       const at = write.decidedAt ?? write.createdAt;
       const status = decidedWriteStatusLabel(write, outcome, t);
       const external = isExternalToolDecision(write);
@@ -845,10 +857,10 @@ export default function NeedsRail({
       const summary = [receipt?.decision ? t(receipt.decision) : null, reason].filter(Boolean).join(" · ");
       recent.push({
         at,
-        categories: feedCategoriesForDecidedWrite(write),
+        categories: write.status === "pending" ? ["external"] : feedCategoriesForDecidedWrite(write),
         scope: "workspace",
         row: (
-          <li key={`write:${write.id}`} className="needrow" data-decided-write data-fail={outcome === "failed" ? "" : undefined}>
+          <li key={`write:${write.id}`} className="needrow" data-decided-write={write.status !== "pending" ? "" : undefined} data-fail={outcome === "failed" ? "" : undefined}>
             <RailCard
               className="decided-card"
               tone={outcome === "failed" ? "fail" : outcome === "unconfirmed" ? "warn" : "ok"}
@@ -859,7 +871,7 @@ export default function NeedsRail({
               summary={summary ? <bdi>{isolate(summary)}</bdi> : undefined}
               meta={external ? t("External") : undefined}
               external={external}
-              onOpen={(event) => openFeedDetail({ kind: "decided_write", write }, event.currentTarget)}
+              onOpen={(event) => openFeedDetail({ kind: "staged_receipt", write }, event.currentTarget)}
             />
           </li>
         ),
@@ -1067,10 +1079,10 @@ export default function NeedsRail({
         onClose={closeTodoDetail}
       />
       <RailFeedDrawer
-        target={feedTarget?.kind === "decided_write"
+        target={feedTarget?.kind === "staged_receipt"
           ? (() => {
               const write = decisionsOn ? staged.rows.find((row) => row.id === feedTarget.write.id) : undefined;
-              return write ? { kind: "decided_write", write } : null;
+              return write ? { kind: "staged_receipt", write } : null;
             })()
           : feedTarget}
         readOnly={readOnly}

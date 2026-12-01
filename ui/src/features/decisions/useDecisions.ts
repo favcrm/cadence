@@ -4,7 +4,7 @@ import { requestThreadReload, subscribeMasterChanged } from "../../lib/masterCha
 import { decideAccessRequest, type AccessOutcome, type AccessRequestDuration, type AccessRequestScope } from "../home/accessRequest";
 import { decideShareRequest, type ShareOutcome } from "../home/shareRequest";
 import { isBatchActive } from "./actionBatch";
-import { failureReason, hasPendingExternalUncertainty, outcomeOf, parseStagedList, type StagedOutcome, type StagedWrite } from "./stagedWrite";
+import { failureReason, hasPendingExternalUncertainty, isExternalToolDecision, outcomeOf, parseStagedList, type StagedOutcome, type StagedWrite } from "./stagedWrite";
 
 /**
  * CAD-2186: the owner's staged decisions as one shared store. The To do rail
@@ -479,8 +479,8 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
   }
 
   /**
-   * "Check again" re-reads the scope, never resubmits. A pending row that
-   * still reports provider uncertainty must not offer another decision.
+   * "Check again" re-reads the scope, never resubmits. A pending external
+   * row cannot resolve an uncertain submission or provider result.
    */
   async function checkDecision(id: string): Promise<DecideResult> {
     // Reads share a generation within this store, including other actions' settlement reads.
@@ -494,7 +494,8 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
       setAttempt(id, { phase: "elsewhere" });
       return "elsewhere";
     }
-    if (hasPendingExternalUncertainty(row)) {
+    if (row.status === "pending" && isExternalToolDecision(row) &&
+        (hasPendingExternalUncertainty(row) || state.attempts.get(id)?.phase === "unconfirmed")) {
       patch({ notice: null });
       return "unconfirmed";
     }
