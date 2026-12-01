@@ -138,13 +138,15 @@ async function main() {
   const notFoundFetched = deferred();
   const secondAppsFetched = deferred();
   let nonGetRequests = 0;
-  let installedAppsPayload: Array<Record<string, unknown>> = [
+  const BASE_APPS_PAYLOAD: Array<Record<string, unknown>> = [
     { name: "social-content", title: "Social Content", project: "main", screens: ["main"] },
     { name: "waba", title: "WhatsApp Business", project: "", state: "removed", approved: true },
     { name: "disabled-app", title: "Disabled App", project: "", state: "disabled", approved: true },
     { name: "pending-app", title: "Pending App", project: "", state: "active", approved: false },
     { name: "ts-removed-app", title: "Removed Ts App", project: "", removed: 1700000000000 },
+    { name: "bool-removed-app", title: "Removed Bool App", project: "", removed: true },
   ];
+  let installedAppsPayload: Array<Record<string, unknown>> = [...BASE_APPS_PAYLOAD];
   let appsFetchCount = 0;
 
   const unsubscribe = resources.apps.subscribe(() => {
@@ -261,7 +263,14 @@ async function main() {
     // Click opens in-chat drawer without navigating away from Home.
     await React.act(async () => {
       reviewBtn.click();
-      await Promise.all([publicAppFetched.promise, publicVersionsFetched.promise]);
+    });
+    await publicAppFetched.promise;
+    await React.act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await publicVersionsFetched.promise;
+    await React.act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -284,7 +293,9 @@ async function main() {
     ];
     await React.act(async () => {
       window.dispatchEvent(new window.Event(APPS_CHANGED_EVENT));
-      await secondAppsFetched.promise;
+    });
+    await secondAppsFetched.promise;
+    await React.act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -292,12 +303,13 @@ async function main() {
     assert(updatedSection?.getAttribute("data-install-state") === "installed", "flips live to installed after APPS_CHANGED_EVENT");
     assert(container.querySelector('a[href="/apps/ads-studio"]') !== null, "shows Open app link after install");
 
-    // Reset installedAppsPayload for subsequent scenarios.
-    installedAppsPayload = [
-      { name: "social-content", title: "Social Content", project: "main", screens: ["main"] },
-    ];
+    // Reset installedAppsPayload for subsequent scenarios (preserving inactive CAD-2957 rows).
+    installedAppsPayload = [...BASE_APPS_PAYLOAD];
     await React.act(async () => {
       await resources.apps.invalidate();
+    });
+    await React.act(async () => {
+      await Promise.resolve();
       await Promise.resolve();
     });
     await unmount();
@@ -318,7 +330,9 @@ async function main() {
     assert(reviewBtn !== null, "renders review button for calendar card");
     await React.act(async () => {
       reviewBtn.click();
-      await notFoundFetched.promise;
+    });
+    await notFoundFetched.promise;
+    await React.act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -449,12 +463,15 @@ async function main() {
   }
 
   // CAD-2957: removed, disabled, and unapproved /api/apps rows must not render as installed.
+  const loadedAppNames = new Set((resources.apps.get().data ?? []).map((app) => app.name));
   for (const [appKey, appLabel] of [
     ["waba", "WhatsApp Business"],
     ["disabled-app", "Disabled App"],
     ["pending-app", "Pending App"],
     ["ts-removed-app", "Removed Ts App"],
+    ["bool-removed-app", "Removed Bool App"],
   ] as const) {
+    assert(loadedAppNames.has(appKey), `fixture row ${appKey} is present in resources.apps`);
     const entry = makeEntry({
       payload: {
         v: 1,

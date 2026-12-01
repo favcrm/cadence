@@ -23,6 +23,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import HireSheet from "../src/features/agents/HireSheet";
 import { translateUiText } from "../src/lib/locale";
+import { NavigationProvider, type NavigationAdapter } from "../screen-ui/src/navigation";
 import { resources } from "../src/lib/resources";
 import type { AgentRole, AgentRolesPayload } from "../src/lib/types";
 
@@ -64,12 +65,14 @@ async function main() {
             { name: "social-content", title: "Social Content", project: "main", screens: ["main"], state: "active", approved: true },
             { name: "ads-studio", title: "Ads Studio", project: "", state: "removed", approved: true },
             { name: "calendar", title: "Calendar", project: "", state: "disabled", approved: true },
+            { name: "pending-app", title: "Pending App", project: "", state: "active", approved: false },
+            { name: "removed-bool-app", title: "Removed Bool App", project: "", removed: true, approved: true },
           ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
     }
-    if (url.includes("/api/agents/settings")) {
+    if (url.includes("/api/settings/agents")) {
       settingsFetched.resolve();
       return new Response(
         JSON.stringify({ config: { models: [] } }),
@@ -96,6 +99,8 @@ async function main() {
       { app_key: "social-content", access: "draft", default_bind: true },
       { app_key: "ads-studio", access: "draft", default_bind: true },
       { app_key: "calendar", access: "read", default_bind: false },
+      { app_key: "pending-app", access: "read", default_bind: false },
+      { app_key: "removed-bool-app", access: "read", default_bind: false },
     ],
     disabled_tools: ["mail", "ops"],
     context_seed: "# Marketing Playbook",
@@ -110,18 +115,28 @@ async function main() {
   document.body.appendChild(container);
   const root = createRoot(container);
 
+  const navAdapter: NavigationAdapter = {
+    navigate: () => undefined,
+    href: (href) => href,
+    modifiedClicks: "browser",
+  };
   await React.act(async () => {
     root.render(
-      <HireSheet
-        role={role}
-        payload={payload}
-        alias="marketer-1"
-        taken={[]}
-        onClose={() => undefined}
-        onHired={() => undefined}
-      />,
+      <NavigationProvider adapter={navAdapter}>
+        <HireSheet
+          role={role}
+          payload={payload}
+          alias="marketer-1"
+          taken={[]}
+          onClose={() => undefined}
+          onHired={() => undefined}
+        />
+      </NavigationProvider>,
     );
-    await Promise.all([appsFetched.promise, settingsFetched.promise, appsReady.promise]);
+  });
+  await Promise.all([appsFetched.promise, settingsFetched.promise, appsReady.promise]);
+  await React.act(async () => {
+    await Promise.resolve();
     await Promise.resolve();
   });
   unsubscribe();
@@ -136,6 +151,16 @@ async function main() {
   assert(adsLink?.getAttribute("href") === "/apps/catalog/ads-studio", "links missing ads-studio chip to catalog review page");
   const calLink = document.querySelector('a[data-install-recommended-app="calendar"]');
   assert(calLink?.getAttribute("href") === "/apps/catalog/calendar", "links missing calendar chip to catalog review page");
+  assert(
+    document.querySelector('a[data-install-recommended-app="pending-app"]')?.getAttribute("href") ===
+      "/apps/catalog/pending-app",
+    "unapproved app row is treated as missing in HireSheet",
+  );
+  assert(
+    document.querySelector('a[data-install-recommended-app="removed-bool-app"]')?.getAttribute("href") ===
+      "/apps/catalog/removed-bool-app",
+    "truthy removed app row is treated as missing in HireSheet",
+  );
   assert(document.querySelector('a[data-install-recommended-app="social-content"]') === null, "installed app stays non-link chip");
   assert(text.includes("Starter playbook seeded at hire"), "shows starter playbook chip");
   assert(text.includes("Disabled tool groups: mail, ops"), "shows disabled tool groups note");
