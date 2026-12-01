@@ -11,6 +11,7 @@ description = "Local controller coordinating coding agents across terminals"
 members = [
     ".",
     "crates/cadence-core",
+    "crates/cadence-git",
     "crates/cadence-ops",
     "crates/cadence-daemon",
     "crates/cadence-ui",
@@ -18,6 +19,7 @@ members = [
 ]
 default-members = [
     ".",
+    "crates/cadence-git",
     "crates/cadence-ops",
     "crates/cadence-daemon",
     "crates/cadence-ui",
@@ -97,6 +99,7 @@ cli-runtime-test = ["test-seam"]
 
 [dependencies]
 cadence-core = { path = "crates/cadence-core", features = ["custody-crypto"] }
+cadence-git = { path = "crates/cadence-git" }
 clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 # Frozen app/agent identity receipts must survive production JSON reads.
@@ -211,6 +214,9 @@ lto = false
 # Dependencies keep opt-level 1; the one workspace crate is front-end bound,
 # so skipping its LLVM optimisation is the cheap win (CAD-1103 measurements).
 [profile.ci.package.cadence-agent]
+opt-level = 0
+
+[profile.ci.package.cadence-git]
 opt-level = 0
 
 [profile.ci.package.cadence-ops]

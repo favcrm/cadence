@@ -349,7 +349,7 @@ impl LinkedTarget {
 }
 
 fn configured_repo_slug(remote: &str) -> Option<String> {
-    cadence_core::github::origin_slug(remote)
+    cadence_git::github::origin_slug(remote)
         .map(str::to_owned)
         .or_else(|| {
             let remote = project::normalize_remote(remote);
@@ -400,7 +400,7 @@ fn lane_repositories(
     let url = checkout_origin(root);
     let origin = url
         .as_deref()
-        .and_then(cadence_core::github::origin_slug)
+        .and_then(cadence_git::github::origin_slug)
         .map(str::to_owned);
     let declared = project
         .filter(|_| origin.is_none() && url.as_deref().is_none_or(is_local_origin))
@@ -441,7 +441,7 @@ fn missing_lane_is_target(
 fn linked_base(p: &Probe<'_>, project: &project::Project, slug: &str) -> Option<String> {
     let checkout_matches = |root: &Path, declared: bool| {
         checkout_origin(root).is_some_and(|origin| {
-            cadence_core::github::origin_slug(&origin).map_or_else(
+            cadence_git::github::origin_slug(&origin).map_or_else(
                 || declared && is_local_origin(&origin),
                 |repo| repo.eq_ignore_ascii_case(slug),
             )

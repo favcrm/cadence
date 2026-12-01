@@ -1,4 +1,8 @@
-//! GitHub checkout origin parsing.
+//! GitHub checkout identity and commit statuses.
+
+mod status;
+
+pub use status::{post_qa_verdict, QaVerdict};
 
 /// `owner/repo` of an `origin` URL on exactly `github.com` (or
 /// `ssh.github.com` over ssh): `git@github.com:o/r`, `ssh://git@github.com[:port]/o/r`,

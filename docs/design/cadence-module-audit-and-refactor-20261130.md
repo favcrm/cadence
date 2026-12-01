@@ -190,6 +190,12 @@ Acceptance: workspace builds for every CI target including `core-wasm`; `cargo
 tree` shows no new cycle; the binary still links and the CLI surface is
 unchanged.
 
+CAD-2956 owns the Git increment: `cadence-git` holds checkout-origin command
+policy, GitHub identity parsing and exact-head QA status posting. The native
+agent still owns bounded child execution; ops uses that same origin adapter.
+The new crate does not depend on a native Cadence crate or enter the core wasm
+graph. Store extraction is a separate dependency decision.
+
 ### S3 — Test topology
 
 Move acceptance modules to `tests/acceptance/*.rs` targets (or a

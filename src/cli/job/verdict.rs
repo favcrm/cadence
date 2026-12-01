@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use cadence_agent::error::{Error, Result};
 use cadence_agent::proc::BoundedError;
+use cadence_git::github::{post_qa_verdict, QaVerdict};
 use serde_json::{json, Value};
 
 /// Spawn `prog args` in `cwd`, capture output, kill after 10s — the
@@ -218,67 +219,6 @@ pub(super) fn verify_worktree(repo: &Path, task: &Value, sha: &str) -> Result<Va
     Ok(json!({"checked": checked, "skipped": skipped}))
 }
 
-/// The open PR to post on: `--pr` names it, else the open PR whose
-/// head branch is the task's. Returns `(number, head_sha)` — the head
-/// check against the judged sha happens in the caller.
-fn lookup_pr(
-    repo: &Path,
-    slug: &str,
-    branch: &str,
-    pr: Option<u64>,
-    run_gh: &impl Fn(&Path, &[String]) -> std::result::Result<String, String>,
-) -> std::result::Result<(i64, String), String> {
-    match pr {
-        Some(n) => {
-            let out = run_gh(
-                repo,
-                &[
-                    "pr".to_string(),
-                    "view".to_string(),
-                    n.to_string(),
-                    "--repo".to_string(),
-                    slug.to_string(),
-                    "--json".to_string(),
-                    "number,headRefOid".to_string(),
-                ],
-            )?;
-            let v: Value = serde_json::from_str(&out)
-                .map_err(|e| format!("gh pr view {n}: unreadable response ({e})"))?;
-            let head = v["headRefOid"]
-                .as_str()
-                .ok_or_else(|| format!("gh pr view {n}: no headRefOid in response"))?
-                .to_string();
-            Ok((n as i64, head))
-        }
-        None => {
-            let out = run_gh(
-                repo,
-                &[
-                    "pr".to_string(),
-                    "list".to_string(),
-                    "--repo".to_string(),
-                    slug.to_string(),
-                    "--head".to_string(),
-                    branch.to_string(),
-                    "--state".to_string(),
-                    "open".to_string(),
-                    "--json".to_string(),
-                    "number,headRefOid".to_string(),
-                ],
-            )?;
-            let v: Value = serde_json::from_str(&out)
-                .map_err(|e| format!("gh pr list: unreadable response ({e})"))?;
-            match v.as_array().and_then(|prs| prs.first()) {
-                Some(pr) => Ok((
-                    pr["number"].as_i64().unwrap_or(0),
-                    pr["headRefOid"].as_str().unwrap_or_default().to_string(),
-                )),
-                None => Err(format!("no open PR for branch {branch}")),
-            }
-        }
-    }
-}
-
 /// The qa-verdict bridge — post the `qa-verdict` commit status on the
 /// PR head that equals the judged sha (the same API call and context
 /// as `scripts/qa-verdict.sh`; the script stays the manual path).
@@ -296,55 +236,28 @@ pub(super) fn verdict_status_post(
 ) -> Value {
     let reason = |r: String| json!({"posted": false, "reason": r});
     let branch = match task["branch"].as_str() {
-        Some(b) => b.to_string(),
+        Some(b) => b,
         None => return reason("task has no branch".to_string()),
     };
     let repo = match job["repo"].as_str() {
-        Some(r) => PathBuf::from(r),
+        Some(r) => Path::new(r),
         None => return reason("job has no repo".to_string()),
     };
-    let origin = match cadence_ops::audit::origin_url(&repo) {
+    let origin = match cadence_ops::audit::origin_url(repo) {
         Some(u) => u,
         None => return reason("repo has no origin".to_string()),
     };
-    let slug = match cadence_core::github::origin_slug(&origin) {
-        Some(s) => s,
-        None => return reason("repo origin is not a supported GitHub remote".to_string()),
+    let request = QaVerdict {
+        branch,
+        sha,
+        verdict,
+        task_id: task["id"].as_str().unwrap_or("?"),
+        revision,
+        pr,
     };
-    let (number, head) = match lookup_pr(&repo, slug, &branch, pr, &run_gh) {
-        Ok(found) => found,
-        Err(r) => return reason(r),
-    };
-    if head != sha {
-        return reason(format!("pr head {head} is not the judged sha {sha}"));
-    }
-    let state = if verdict == "pass" {
-        "success"
-    } else {
-        "failure"
-    };
-    let task_id = task["id"].as_str().unwrap_or("?");
-    let description: String = format!("{verdict} — {task_id} r{revision}")
-        .chars()
-        .take(140)
-        .collect();
-    match run_gh(
-        &repo,
-        &[
-            "api".to_string(),
-            "--method".to_string(),
-            "POST".to_string(),
-            format!("repos/{slug}/statuses/{sha}"),
-            "-f".to_string(),
-            "context=qa-verdict".to_string(),
-            "-f".to_string(),
-            format!("state={state}"),
-            "-f".to_string(),
-            format!("description={description}"),
-        ],
-    ) {
-        Ok(_) => json!({"posted": true, "pr": number, "sha": sha}),
-        Err(e) => reason(format!("gh post failed: {e}")),
+    match post_qa_verdict(repo, &origin, request, run_gh) {
+        Ok(number) => json!({"posted": true, "pr": number, "sha": sha}),
+        Err(r) => reason(r),
     }
 }
 
