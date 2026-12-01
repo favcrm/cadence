@@ -1319,16 +1319,19 @@ function ConnectionsDetail({
   );
 }
 
-/** A property permission that may be pinned. Static strings, exact match. */
+/** A property permission that may be set as default. Static strings, exact match. */
 const SITE_SELECTABLE: Record<string, true> = {
   siteOwner: true,
   siteFullUser: true,
+  siteRestrictedUser: true,
 };
 
 function sitePermissionLabel(permission: string): string {
   if (permission === "siteOwner") return "Owner";
   if (permission === "siteFullUser") return "Full access";
-  return "View only";
+  if (permission === "siteRestrictedUser") return "Restricted (read-only)";
+  if (permission === "siteUnverifiedUser") return "Unverified";
+  return "Unknown";
 }
 
 function siteKind(siteUrl: string): string {
@@ -1336,18 +1339,29 @@ function siteKind(siteUrl: string): string {
 }
 
 /**
- * The Search Console read target. A hosted Search Console account can expose
- * several exact properties; one is pinned at connection level. The list is a
- * provider read, never inferred from the account or the connection.
+ * The Search Console default property. A hosted Search Console account can
+ * expose several exact properties; one can be set as the default when reports
+ * omit `site_url`, while other accessible properties remain queryable by name.
  */
-function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: boolean }) {
+function SearchConsoleProperty({
+  row,
+  canWrite,
+  onChanged,
+}: {
+  row: Connection;
+  canWrite: boolean;
+  onChanged?: () => void;
+}) {
   const t = useTranslate();
   const headingId = useId();
+  const filterId = useId();
   const [sites, setSites] = useState<ConnectionSite[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
@@ -1356,7 +1370,9 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
     let alive = true;
     setLoading(true);
     setError(null);
+    setActionError(null);
     setNote(null);
+    setFilter("");
     setSites(null);
     setSelected(null);
     setDraft(null);
@@ -1383,13 +1399,17 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
   const selectableSites = (sites ?? []).filter(
     (site) => SITE_SELECTABLE[site.permission_level] === true,
   );
+  const normalizedFilter = filter.trim().toLowerCase();
+  const visibleSites = (sites ?? []).filter(
+    (site) => !normalizedFilter || site.site_url.toLowerCase().includes(normalizedFilter),
+  );
   const restrictedOnly = sites !== null && sites.length > 0 && selectableSites.length === 0;
   const changed = draft !== null && draft !== selected;
 
   const save = () => {
     if (!draft || !changed || saving) return;
     setSaving(true);
-    setError(null);
+    setActionError(null);
     setNote(null);
     api
       .connectionSelectSite(row.id, { site_url: draft })
@@ -1397,11 +1417,38 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
         setSelected(reply.site.site_url);
         setDraft(reply.site.site_url);
         setNote(
-          `Pinned. Search Console reports for this connection now use ${reply.site.site_url}.`,
+          t("Default updated. Search Console reports without site_url now use {siteUrl}.").replace(
+            "{siteUrl}",
+            reply.site.site_url,
+          ),
         );
+        onChanged?.();
       })
       .catch((e: unknown) => {
-        setError(e instanceof ApiError && e.message ? e.message : "The property could not be pinned.");
+        setActionError(
+          e instanceof ApiError && e.message ? e.message : "The default property could not be updated.",
+        );
+      })
+      .finally(() => setSaving(false));
+  };
+
+  const clearDefault = () => {
+    if (selected === null || saving) return;
+    setSaving(true);
+    setActionError(null);
+    setNote(null);
+    api
+      .connectionClearSite(row.id)
+      .then(() => {
+        setSelected(null);
+        setDraft(null);
+        setNote(t("Default cleared. Search Console reports now require site_url until a default is set."));
+        onChanged?.();
+      })
+      .catch((e: unknown) => {
+        setActionError(
+          e instanceof ApiError && e.message ? e.message : "The default property could not be cleared.",
+        );
       })
       .finally(() => setSaving(false));
   };
@@ -1410,13 +1457,13 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
     <div className="mt-4 border-t border-ink-700 pt-4" aria-labelledby={headingId}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="slabel">{t("Read target")}</div>
+          <div className="slabel">{t("Default property")}</div>
           <h3 id={headingId} className="text-cardtitle font-medium text-ink-100 mt-1">
             {t("Search Console property")}
           </h3>
           <p className="text-label text-ink-400 mt-1 max-w-[36rem] break-words">
             {t(
-              "Reports use the exact property identifier. A domain property covers every URL on that domain; a URL-prefix property covers only that prefix.",
+              "Used automatically when a report omits site_url. Other accessible properties on this account can still be queried by name.",
             )}
           </p>
         </div>
@@ -1435,17 +1482,17 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
       <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-ink-700 bg-ink-850 px-2.5 py-2 min-w-0">
         <span className={`chip ${selected ? "bg-accent/10 text-accent" : "bg-ink-800 text-ink-400"}`}>
           {selected ? <IconCheck size={11} /> : <IconPin size={11} />}
-          {selected ? t("Pinned") : t("Not pinned")}
+          {selected ? t("Default") : t("No default")}
         </span>
         {selected ? (
           <code className="num text-label text-ink-200 break-all min-w-0">{selected}</code>
         ) : (
-          <span className="text-label text-ink-400">{t("No property pinned")}</span>
+          <span className="text-label text-ink-400">{t("No default property")}</span>
         )}
         <span className="ml-auto text-micro text-ink-500">
           {selected
-            ? t("Used by search_console_report")
-            : t("Reports must name a property until one is pinned")}
+            ? t("Used when site_url is omitted")
+            : t("Optional — reports can name any accessible property")}
         </span>
       </div>
 
@@ -1492,14 +1539,34 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
         </div>
       )}
 
-      {!loading && !error && sites !== null && sites.length > 0 && (
+      {!loading && !error && sites !== null && sites.length > 4 && (
+        <div className="mt-3">
+          <label htmlFor={filterId} className="sr-only">
+            {t("Filter properties")}
+          </label>
+          <input
+            id={filterId}
+            type="search"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder={t("Filter properties…")}
+            className="w-full rounded border border-ink-700 bg-ink-900 px-2.5 py-1.5 text-label text-ink-100 placeholder:text-ink-500 focus:border-accent focus:outline-none"
+          />
+        </div>
+      )}
+
+      {!loading && !error && sites !== null && sites.length > 0 && visibleSites.length === 0 && (
+        <p className="mt-3 text-label text-ink-400">{t("No matching properties.")}</p>
+      )}
+
+      {!loading && !error && sites !== null && visibleSites.length > 0 && (
         <div
-          className="mt-3 grid gap-1.5"
+          className="mt-3 grid gap-1.5 max-h-80 overflow-y-auto"
           role="radiogroup"
           aria-labelledby={headingId}
           aria-label={t("Search Console properties")}
         >
-          {sites.map((site, index) => {
+          {visibleSites.map((site, index) => {
             const usable = SITE_SELECTABLE[site.permission_level] === true;
             const checked = draft === site.site_url;
             const inputId = `${headingId}-site-${index}`;
@@ -1522,6 +1589,7 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
                   disabled={!usable || !canWrite || saving}
                   onChange={() => {
                     setDraft(site.site_url);
+                    setActionError(null);
                     setNote(null);
                   }}
                   className="mt-1 accent-[var(--color-accent)]"
@@ -1534,8 +1602,8 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
                     {t(siteKind(site.site_url))}
                     {" · "}
                     {usable
-                      ? t("Selectable for reports")
-                      : t("Owner or Full access required to pin")}
+                      ? t("Selectable as default")
+                      : t("Verified access required")}
                   </span>
                 </span>
                 <span
@@ -1551,46 +1619,74 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
         </div>
       )}
 
+      {!loading && !error && normalizedFilter && sites !== null && (
+        <p className="mt-1.5 text-micro text-ink-500">
+          {t("Showing {shown} of {total}")
+            .replace("{shown}", String(visibleSites.length))
+            .replace("{total}", String(sites.length))}
+        </p>
+      )}
+
       {!loading && !error && restrictedOnly && (
         <p className="mt-2 flex items-start gap-1.5 text-label text-warn break-words" role="status">
           <IconLock className="mt-0.5 shrink-0" />
           <span>
             {t(
-              "No property can be pinned. Every property on this account only grants view access; ask a property owner for Owner or Full access, then refresh.",
+              "No property can be set as default. Every property on this account is unverified; verify ownership or access in Google Search Console, then refresh.",
             )}
           </span>
         </p>
       )}
 
-      {!loading && !error && canWrite && selectableSites.length > 0 && (
+      {!loading && !error && canWrite && (selectableSites.length > 0 || selected !== null) && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={save}
-            loading={saving}
-            disabled={!changed}
-          >
-            {changed ? t("Pin property") : t("Pinned")}
-          </Button>
+          {selectableSites.length > 0 && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={save}
+              loading={saving}
+              disabled={!changed}
+            >
+              {changed ? t("Set default") : selected !== null ? t("Default") : t("Select a property")}
+            </Button>
+          )}
+          {selected !== null && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={clearDefault}
+              disabled={saving}
+            >
+              {t("Clear default")}
+            </Button>
+          )}
           <span className="text-micro text-ink-500 break-words">
             {changed
-              ? t("Pin applies to reports for this connection; it does not change Google Search Console.")
-              : t("This property is already pinned.")}
+              ? t("Applies as default when reports omit site_url; does not change Google Search Console.")
+              : selected !== null
+                ? t("This property is the default.")
+                : t("Select a property above to set a default.")}
           </span>
         </div>
       )}
 
       {!loading && !error && !canWrite && selectableSites.length > 0 && (
         <p className="mt-2 text-micro text-ink-500">
-          {t("Only the workspace owner can pin a property.")}
+          {t("Only the workspace owner can change the default property.")}
+        </p>
+      )}
+
+      {actionError && (
+        <p className="mt-2 rounded border border-fail/30 bg-fail/5 px-2.5 py-2 text-label text-ink-200 break-words" role="alert">
+          {t(actionError)}
         </p>
       )}
 
       {note && (
         <p className="mt-2 flex items-start gap-1.5 text-label text-accent break-words" role="status">
           <IconCheck className="mt-0.5 shrink-0" />
-          <span>{t(note)}</span>
+          <span>{note}</span>
         </p>
       )}
 
@@ -1598,7 +1694,7 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
         <IconLock className="mt-0.5 shrink-0" />
         <span>
           {t(
-            "Only Owner and Full access properties can be pinned. Refreshing reads the provider; it sends no report and makes no change.",
+            "Verified properties (Owner, Full access, Restricted) can be set as default. Refreshing reads the provider; it sends no report and makes no change.",
           )}
         </span>
       </p>
@@ -1953,7 +2049,7 @@ export function ConnectionDetail({
       {hosted && <HostedAccountPanel row={row} hosted={hosted} canWrite={canWrite} onChanged={onChanged} />}
 
       {hostedBoard && row.provider === "google_search_console" && (
-        <SearchConsoleProperty row={row} canWrite={canWrite} />
+        <SearchConsoleProperty row={row} canWrite={canWrite} onChanged={onChanged} />
       )}
 
       {hostedBoard && isAssetPinningProvider(row.provider) && (
@@ -1988,7 +2084,7 @@ export function ConnectionDetail({
           </Button>
           <span className="text-micro text-ink-500">
             {row.provider === "google_search_console"
-              ? t("Disconnecting also removes this account's grants and pinned property.")
+              ? t("Disconnecting also removes this account's grants and default property.")
               : isAssetPinningProvider(row.provider)
                 ? t("Disconnecting also removes this account's grants and pinned account.")
                 : t("Disconnecting also removes this account's grants.")}
@@ -2088,7 +2184,7 @@ export function ConnectionDetail({
   );
 }
 
-function ConnectionsGroupedList({
+export function ConnectionsGroupedList({
   rows,
   groups,
   highlightId = null,
@@ -2122,6 +2218,15 @@ function ConnectionsGroupedList({
             <small>{isSmtpSender(row) && row.smtp?.sender ? row.smtp.sender : row.account}</small>
           </span>
           <span className="conn-row-chips">
+            {hosted?.defaultTarget && (
+              <span
+                className="chip bg-ink-800 text-ink-300 font-mono truncate max-w-[14rem]"
+                data-default-target={hosted.defaultTarget}
+                title={hosted.defaultTarget}
+              >
+                {hosted.defaultTarget}
+              </span>
+            )}
             {hosted && (
               <span className="chip bg-ink-800 text-ink-300" data-hosted-visibility={hosted.visibility}>
                 {t(visibilityBadge(hosted))}
@@ -2853,7 +2958,7 @@ export function RevokeConfirm({
       <p className="text-label text-ink-200 break-words">
         {hostedPlatform
           ? row.provider === "google_search_console"
-            ? t("Disconnecting disables this provider account and revokes its connection grants. The pinned Search Console property is removed. This cannot be undone — connecting the account again creates a new connection.")
+            ? t("Disconnecting disables this provider account and revokes its connection grants. The default Search Console property is removed. This cannot be undone — connecting the account again creates a new connection.")
             : isAssetPinningProvider(row.provider)
               ? t("Disconnecting disables this provider account and revokes its connection grants. Any pinned ad account is removed. This cannot be undone — connecting the account again creates a new connection.")
               : t("Disconnecting disables this provider account and revokes its connection grants. This cannot be undone — connecting the account again creates a new connection.")
@@ -2872,7 +2977,7 @@ export function RevokeConfirm({
         <span>
           {hostedPlatform
             ? row.provider === "google_search_console"
-              ? t("I understand disconnecting {connectionLabel} disables the provider account and removes its pinned property.").replace("{connectionLabel}", () => connectionLabel(row))
+              ? t("I understand disconnecting {connectionLabel} disables the provider account and removes its default property.").replace("{connectionLabel}", () => connectionLabel(row))
               : isAssetPinningProvider(row.provider)
                 ? t("I understand disconnecting {connectionLabel} disables the provider account and removes its pinned account.").replace("{connectionLabel}", () => connectionLabel(row))
                 : t("I understand disconnecting {connectionLabel} disables the provider account and revokes its connection grants.").replace("{connectionLabel}", () => connectionLabel(row))

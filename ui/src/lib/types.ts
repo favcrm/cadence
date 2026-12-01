@@ -2307,6 +2307,7 @@ export interface HostedAccount {
   lastUsedAt: number | null;
   canChangeVisibility: boolean;
   tools: HostedTool[];
+  defaultTarget?: string | null;
 }
 
 /** CAD-2428: the narrowed `ConnectionProvider.hosted`. */

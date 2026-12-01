@@ -148,3 +148,30 @@ export const workspaceOnboardingSkills = createSkillSource({
     },
   ],
 });
+
+/** Bundled Google Search Console workflow & analytical guidance. */
+export const googleSearchConsoleSkills = createSkillSource({
+  id: "tenant-google-search-console",
+  skills: [
+    {
+      name: "google-search-console",
+      description:
+        "Use when querying or interpreting Google Search Console properties, search performance, URL inspection, or sitemaps.",
+      body: `# Google Search Console
+
+## Discovering properties and calling tools
+1. Discover Search Console tools with \`find_tools\` (\`query: "google search console"\`). If the matched entry lists \`default_target\`, that is the connection's default property.
+2. To verify or switch among multiple properties on the account, call \`search_console_list_sites\` first and use the exact returned \`site_url\` (\`sc-domain:example.com\` for domain properties or \`https://example.com/\` with trailing slash for URL-prefix properties). Never guess a URL prefix when the account holds a \`sc-domain:\` property.
+3. Omit \`site_url\` in \`search_console_report\` to query the connection's \`default_target\`, or pass an exact \`site_url\` from \`search_console_list_sites\` to query any accessible property on the account. If \`needs_connection\` or \`site_required\` appears, guide the owner to connect or pick a property in Settings > Connections.
+4. Pass a flat JSON \`args\` object to \`use_tool\` (e.g. \`{"start_date":"2026-11-01","end_date":"2026-11-30","dimensions":["query"]}\`). Never wrap connected-tool inputs inside \`{"query": ...}\`.
+
+## Interpreting Search Analytics
+- Always record the exact \`site_url\`, date window, \`search_type\`, \`dimensions\` (up to 3 per query), \`filters\`, and freshness (\`final\` data lags ~2–3 days; disclose preliminary data when using \`data_state: "all"\`).
+- Query rows may be anonymized or truncated and do not sum to page or site totals. \`totalsScope: "returned_rows"\` sums only the rows returned in that response, not the whole property.
+- Inspect daily trends (\`dimensions: ["date"]\`) alongside \`page\`, \`query\`, \`country\`, and \`device\` breakdowns, and separate CTR/position shifts from impression/demand shifts before recommending changes.
+
+## Indexing and sitemaps
+- When diagnosing traffic drops, missing pages, or canonical issues, pair \`search_console_report\` with \`search_console_inspect_url\` (verdict, coverage/indexing state, robots.txt, fetch state, Google-selected vs declared canonical, last crawl) and \`search_console_list_sitemaps\` (status, errors, warnings) before concluding root cause.`,
+    },
+  ],
+});
