@@ -22,6 +22,7 @@ import AppInstallCard from "./AppInstallCard";
 import { ConnectCard } from "./ConnectCard";
 import { ContextReceiptCard } from "./ContextReceiptCard";
 import { IssueCard } from "./IssueCard";
+import { IncomingDeliveryCard } from "./IncomingDeliveryCard";
 import { MeetingCaptureCard } from "./MeetingCaptureCard";
 import { ProjectCard } from "./ProjectCard";
 import { RecordCard } from "./RecordCard";
@@ -595,6 +596,8 @@ export function ThreadItemView({
       return <AccessRequestCard entry={item.entry} density={density} />;
     case "context_receipt":
       return <ContextReceiptCard entry={item.entry} />;
+    case "incoming_delivery":
+      return <IncomingDeliveryCard entry={item.entry} density={density} />;
     case "answer": {
       // A failed turn carries its reason in payload.error and no text: say
       // why, instead of an empty bubble. No Retry here — the turn ran.
@@ -1523,6 +1526,8 @@ export function ThreadTurn({
               <div key={item.key} data-item-key={item.key} {...fadeProps}><ProjectCard entry={item.entry} density={density} /></div>
             ) : item.type === "issue" ? (
               <div key={item.key} data-item-key={item.key} {...fadeProps}><IssueCard entry={item.entry} density={density} /></div>
+            ) : item.type === "incoming_delivery" ? (
+              <div key={item.key} data-item-key={item.key}><IncomingDeliveryCard entry={item.entry} density={density} /></div>
             ) : item.type === "meeting_capture" ? (
               <div key={item.key} data-item-key={item.key} {...fadeProps}><MeetingCaptureCard entry={item.entry} density={density} /></div>
             ) : item.type === "app_install" ? (

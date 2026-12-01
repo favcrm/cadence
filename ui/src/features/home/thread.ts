@@ -18,7 +18,7 @@ import { unwrapHarnessText } from "./turnText";
  */
 
 export type ThreadRole = "operator" | "agent" | "system";
-export type ThreadKind = "message" | "assistant_text" | "tool_call" | "tool_result" | "turn_result" | "artifact" | "image_job" | "video_job" | "hire_proposal" | "ticket_proposal" | "surface" | "connect_ref" | "record_ref" | "view_ref" | "project_ref" | "issue_ref" | "meeting_capture" | "app_install_ref" | "share_request" | "access_request" | "context_receipt";
+export type ThreadKind = "message" | "assistant_text" | "tool_call" | "tool_result" | "turn_result" | "artifact" | "image_job" | "video_job" | "hire_proposal" | "ticket_proposal" | "surface" | "connect_ref" | "record_ref" | "view_ref" | "project_ref" | "issue_ref" | "meeting_capture" | "app_install_ref" | "share_request" | "access_request" | "context_receipt" | "incoming_delivery_ref";
 
 /** One stored entry (`thread_read` / the stream's `entry` frame). */
 export interface ThreadEntry {
@@ -379,6 +379,7 @@ export type ThreadItem =
   | { type: "share"; key: string; entry: ThreadEntry }
   | { type: "access"; key: string; entry: ThreadEntry }
   | { type: "context_receipt"; key: string; entry: ThreadEntry }
+  | { type: "incoming_delivery"; key: string; entry: ThreadEntry }
   | { type: "image"; key: string; entry: ThreadEntry }
   | { type: "video"; key: string; entry: ThreadEntry }
   | { type: "hire"; key: string; entry: ThreadEntry; reason: string | null }
@@ -418,7 +419,7 @@ export function formStatus(seq: number, entries: ThreadEntry[], pending: Pending
 const TOOL_KINDS = new Set(["tool_call", "tool_result"]);
 
 /** The item type of an entry kind that is a card in a turn; null otherwise. */
-const cardType = (kind: string): "artifact" | "image" | "video" | "connect" | "record" | "view" | "project" | "issue" | "meeting_capture" | "app_install" | "share" | "access" | "context_receipt" | null =>
+const cardType = (kind: string): "artifact" | "image" | "video" | "connect" | "record" | "view" | "project" | "issue" | "meeting_capture" | "app_install" | "share" | "access" | "context_receipt" | "incoming_delivery" | null =>
   kind === "artifact"
     ? "artifact"
     : kind === "image_job"
@@ -445,7 +446,9 @@ const cardType = (kind: string): "artifact" | "image" | "video" | "connect" | "r
                           ? "access"
                           : kind === "context_receipt"
                             ? "context_receipt"
-                            : null;
+                            : kind === "incoming_delivery_ref"
+                              ? "incoming_delivery"
+                              : null;
 
 /**
  * Entries by kind: the operator's message, `assistant_text` as
@@ -537,6 +540,8 @@ export function threadItems(state: ThreadState | null, homeToolApprovals = false
     } else if (entry.kind === "context_receipt") {
       // CAD-2834: compact inline receipt when the assistant updated its SOUL/MEMORY context.
       items.push({ type: "context_receipt", key, entry });
+    } else if (entry.kind === "incoming_delivery_ref") {
+      items.push({ type: "incoming_delivery", key, entry });
     } else if (entry.kind === "image_job") {
       // A generated image's block: a job id and a shape, never the picture.
       items.push({ type: "image", key, entry });
@@ -561,11 +566,11 @@ export function threadItems(state: ThreadState | null, homeToolApprovals = false
 }
 
 /** Item types that belong to an assistant turn. */
-const TURN_MEMBERS = new Set(["thinking", "commentary", "tools", "answer", "artifact", "image", "video", "hire", "ticket", "form", "connect", "record", "view", "meeting_capture", "app_install", "share", "context_receipt"]);
+const TURN_MEMBERS = new Set(["thinking", "commentary", "tools", "answer", "artifact", "image", "video", "hire", "ticket", "form", "connect", "record", "view", "meeting_capture", "app_install", "share", "context_receipt", "incoming_delivery"]);
 
 /** A card that follows its turn's answer without ending or starting a turn. */
 export const isCardItem = (item: { type: string }): boolean =>
-  item.type === "artifact" || item.type === "image" || item.type === "video" || item.type === "ticket" || item.type === "form" || item.type === "connect" || item.type === "record" || item.type === "view" || item.type === "meeting_capture" || item.type === "app_install" || item.type === "share" || item.type === "context_receipt";
+  item.type === "artifact" || item.type === "image" || item.type === "video" || item.type === "ticket" || item.type === "form" || item.type === "connect" || item.type === "record" || item.type === "view" || item.type === "meeting_capture" || item.type === "app_install" || item.type === "share" || item.type === "context_receipt" || item.type === "incoming_delivery";
 
 /** One render run: an assistant turn (its flat items), or one item that is
  *  not part of a turn. The items themselves stay flat — `threadItems` is

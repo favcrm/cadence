@@ -11,6 +11,10 @@ import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
 import ActionBatchDrawer from "./ActionBatchDrawer";
 import ShareRequestDrawer from "./ShareRequestDrawer";
+import { withPrivateOperation } from "../../lib/privateSession";
+import { sessionHeaders } from "../../lib/sessionKey";
+import { openIncomingDelivery } from "../canvas/canvasStore";
+import { parseIncomingDeliveryRead } from "../canvas/incomingDelivery";
 import "./decisions.css";
 
 type Say = (english: string) => string;
@@ -75,7 +79,7 @@ function ChangeRow({ change, update, create, t }: { change: StagedChange; update
 /** FSI…PDI: the title cannot bleed into the sentence around it. */
 const iso = (text: string) => `\u2068${isolate(text)}\u2069`;
 
-export function noticeText(n: DecisionNotice, t: Say): string {
+export function noticeText(n: DecisionNotice, t: Say, where: "feed" | "delivery" = "feed"): string {
   switch (n.outcome) {
     case "applied":
       if (n.share) return `${t("Shared")} · ${iso(n.title)}`;
@@ -85,17 +89,20 @@ export function noticeText(n: DecisionNotice, t: Say): string {
       if (n.share || n.access) return `${t("Declined")} · ${iso(n.title)}`;
       return `${t("Denied")} · ${iso(n.title)} · ${t("nothing ran")}`;
     case "failed":
-      return t("{title} was approved but did not apply: {reason}. See Feed.")
+      return t(where === "delivery"
+        ? "{title} was approved but did not apply: {reason}."
+        : "{title} was approved but did not apply: {reason}. See Feed.")
         .replace("{title}", iso(n.title))
         .replace("{reason}", reasonText(n.reason ?? "the reason is not recognised", t));
     case "unconfirmed":
+      if (where === "delivery") return t("{title}: the result could not be confirmed.").replace("{title}", iso(n.title));
       if (n.effect !== undefined) return t("{title}: the result is unconfirmed. The provider may have acted, so do not assume it did not. See Feed.").replace("{title}", iso(n.title));
       return t("{title}: the result could not be confirmed. See Feed.").replace("{title}", iso(n.title));
     case "still-waiting":
       if (n.effect !== undefined && n.reason !== undefined) return t("It is still waiting. The last attempt did not finish ({reason}), so check before approving again.").replace("{reason}", reasonText(n.reason, t));
       return t("It is still waiting. Nothing was recorded, so you can decide again.");
     default:
-      return t("Already decided elsewhere. See Feed.");
+      return t(where === "delivery" ? "Already decided elsewhere." : "Already decided elsewhere. See Feed.");
   }
 }
 
@@ -383,12 +390,35 @@ function OverviewTab({ write, domain, via, t }: { write: StagedWrite; domain: St
   );
 }
 
-function EvidenceTab({ write, t }: { write: StagedWrite; t: Say }) {
-  // Incomplete summaries open the raw call automatically; complete ones keep
-  // raw fields (such as expected_revision) behind Show raw per CAD-2186.
+function EvidenceTab({ write, t, onClose }: { write: StagedWrite; t: Say; onClose: () => void }) {
   const [raw, setRaw] = useState(!write.changesComplete);
+  const [sourceError, setSourceError] = useState(false);
+  const openSource = async () => {
+    const source = write.source;
+    if (!source) return;
+    setSourceError(false);
+    try {
+      const value = await withPrivateOperation(async (operation) => {
+        const response = await operation.fetch(`/api/incoming-deliveries/${encodeURIComponent(source.endpoint_id)}/${encodeURIComponent(source.delivery_id)}`, { headers: sessionHeaders(), cache: "no-store" });
+        if (!response.ok) return null;
+        const body: unknown = await response.json();
+        operation.assertCurrent();
+        return parseIncomingDeliveryRead(body, source.endpoint_id, source.delivery_id);
+      });
+      if (!value) { setSourceError(true); return; }
+      openIncomingDelivery(value.delivery);
+      onClose();
+    } catch {
+      setSourceError(true);
+    }
+  };
   return (
     <div className="wi-panel dx-panel">
+      {write.source && <section className="dx-sec">
+        <h4 className="rv-h">{t("Source")}</h4>
+        <button type="button" className="rv-dlnk" onClick={() => void openSource()}>{t("Open delivery")}</button>
+        {sourceError && <p role="status">{t("Incoming delivery unavailable.")}</p>}
+      </section>}
       <section className="dx-sec" aria-label={t("Evidence")}>
         <h4 className="rv-h">{t("Recorded comparison")}</h4>
         <div className="dx-kv-card">
@@ -843,7 +873,9 @@ export default function StagedWriteDetail({
     </p>
   ) : null;
 
-  const via = write.origin === null ? t(store.conversation === null ? "in Home" : "in this conversation") : t("via {via}").replace("{via}", write.origin.via.toLowerCase() === "cli" ? "CLI" : write.origin.via);
+  const via = write.source ? t("from an incoming delivery")
+    : write.origin === null ? t(store.conversation === null ? "in Home" : "in this conversation")
+    : t("via {via}").replace("{via}", write.origin.via.toLowerCase() === "cli" ? "CLI" : write.origin.via);
   const link = safeLink(write.recordLink);
   const where = [write.app, write.target?.label].filter((p): p is string => !!p).join(" · ");
   const domain = stagedDomain(write);
@@ -913,7 +945,7 @@ export default function StagedWriteDetail({
         {
           id: "evidence",
           label: t("Evidence"),
-          panel: <EvidenceTab key={write.id} write={write} t={t} />,
+          panel: <EvidenceTab key={write.id} write={write} t={t} onClose={onClose} />,
         },
         {
           id: "audit",

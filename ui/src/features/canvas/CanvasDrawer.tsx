@@ -22,6 +22,7 @@ import AppViewBody from "./AppViewBody";
 import IssueViewBody from "./IssueViewBody";
 import ProjectViewBody from "./ProjectViewBody";
 import RecordViewBody from "./RecordViewBody";
+import IncomingDeliveryBody from "./IncomingDeliveryBody";
 import TranscriptViewBody from "./TranscriptViewBody";
 import { jumpToTranscriptTimestamp, syncMinutesMarkers } from "../home/meetingCaptureStore";
 import WorksCanvasLauncher, { findWorksApp } from "./WorksCanvasLauncher";
@@ -1039,6 +1040,8 @@ export default function CanvasDrawer({
                 onClose={closeAll}
                 onPaneClose={paneClose}
               />
+            ) : x.incomingDelivery ? (
+              <IncomingDeliveryBody key={x.id} view={x.incomingDelivery} sheet={sheet} expanded={expanded} canExpand={canExpand} onExpand={() => setExpanded((v) => !v)} onClose={closeAll} onPaneClose={paneClose} />
             ) : null;
           }}
         />
