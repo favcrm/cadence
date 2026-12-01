@@ -102,15 +102,23 @@ fn cad561_a_pending_update_drains_only_while_the_lease_holds_it() {
 
 #[test]
 fn cad561_update_drain_is_operator_gated_in_the_dispatch() {
-    let src = include_str!("../../../daemon.rs");
-    let arm = src
-        .find("\"update_drain\" => {")
-        .expect("the update_drain arm");
-    let body = &src[arm..arm + 400];
-    assert!(
-        body.contains("operator_connection(\"update_drain\""),
-        "update_drain must prove the operator connection: {body}"
-    );
+    let tree = PaneTree::spawn();
+    let (dir, shared) = shared();
+    let start = crate::peer::proc_starttime(tree.pane_pid()).unwrap();
+    record_pane(&shared, dir.path(), "w1", tree.pane_pid(), Some(start));
+    hold_lease(dir.path(), "operator:ada");
+
+    // The request names the live lease holder, so the lease is not what
+    // refuses this caller.
+    let request = json!({"on": true, "target": "b".repeat(40), "label": "operator:ada"});
+    let err = shared
+        .dispatch("update_drain", &request, tree.caller)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("update_drain is an operator action"), "{err}");
+    assert!(err.contains("agent 'w1'"), "{err}");
+    assert!(!shared.draining());
+    assert!(shared.pending_update().is_none());
 }
 
 #[test]
