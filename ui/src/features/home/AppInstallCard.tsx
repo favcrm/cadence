@@ -4,6 +4,7 @@ import { resources } from "../../lib/resources";
 import { useQuery } from "../../lib/useResource";
 import Link from "../../ui/Link";
 import { TurnCard, type CardDensity, type CardStatus } from "../../ui/TurnCard";
+import { isActiveInstalledApp } from "../apps/appViewModel";
 import { HireBlock, WriteGate } from "../auth/WriteGate";
 import { APPS_CHANGED_EVENT } from "../workspace-apps/workspaceApps";
 import AppInstallDrawer from "./AppInstallDrawer";
@@ -50,7 +51,10 @@ export default function AppInstallCard({
   const isOwner = writeBlock === null && operatorBlock === null;
   // WorkspaceApp.name is the canonical app_key (same matching key used in HireSheet.tsx).
   const isInstalled =
-    installedNow || appsState.data?.some((app) => app.name === model.appKey) === true;
+    installedNow ||
+    appsState.data?.some(
+      (app) => app.name === model.appKey && isActiveInstalledApp(app),
+    ) === true;
   const catalogHref = `/apps/catalog/${encodeURIComponent(model.appKey)}`;
   const appHref = `/apps/${encodeURIComponent(model.appKey)}`;
 

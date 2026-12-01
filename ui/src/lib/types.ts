@@ -1739,6 +1739,8 @@ export interface AppRow {
   primary?: { workflow: string; label?: string | null } | null;
   connections?: AppSlot[];
   digest?: string;
+  state?: string;
+  removed?: number | boolean | null;
   approved?: boolean | string | null;
   approval?: AppApproval | string;
   source?: AppSource | null;

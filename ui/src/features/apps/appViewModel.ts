@@ -43,6 +43,16 @@ export function installedAppHref(name: string): string | null {
   return `/apps/${encodeURIComponent(name)}`;
 }
 
+/** True when an `/api/apps` row represents an active, approved installation. */
+export function isActiveInstalledApp(
+  app: Pick<AppRow, "state" | "removed" | "approved">,
+): boolean {
+  if (app.state != null && app.state !== "active") return false;
+  if (app.removed != null && app.removed !== 0 && app.removed !== false) return false;
+  if (app.approved === false) return false;
+  return true;
+}
+
 /** The active (not removed) installs sharing one package key. */
 type KeyedInstall = Pick<Installation, "install_id" | "name" | "removed">;
 function activeInstallsForKey(
