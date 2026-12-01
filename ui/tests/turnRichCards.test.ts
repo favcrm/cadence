@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseStagedRow, type StagedWrite } from "../src/features/decisions/stagedWrite";
 import type { DecisionsState } from "../src/features/decisions/useDecisions";
-import { HomeToolReceipt, SkillDraftReviewContext, TurnSkillDraftCards, TurnSources, TurnStagedCards, type SkillDraftLiveState, type SkillDraftReviewSource } from "../src/features/home/TurnRichCards";
+import { HomeToolReceipt, HomeTurnStagedCards, SkillDraftReviewContext, TurnSkillDraftCards, TurnSources, TurnStagedCards, type SkillDraftLiveState, type SkillDraftReviewSource } from "../src/features/home/TurnRichCards";
 import type { ThreadEntry } from "../src/features/home/thread";
 import type { WorkspaceSkillSummary } from "../src/lib/types";
 import { turnSources } from "../src/features/home/turnCards";
@@ -212,6 +212,32 @@ check(
   const sent = { ...approved, result: { ok: true } };
   const sentHtml = renderToStaticMarkup(createElement(HomeToolReceipt, { write: sent, source: sourceWith([sent]) }));
   check(sentHtml.includes("Approval recorded") && sentHtml.includes(">Sent<") && !sentHtml.includes("Check again"), "explicit provider success records the send separately");
+}
+
+// Durable uncertainty survives a reload and keeps the exact destination reviewable.
+{
+  const renderHome = (write: StagedWrite, source = sourceWith([write])) => renderToStaticMarkup(
+    createElement(HomeTurnStagedCards, { toolEntries: [], density: "full", source, tools: [write], streaming: false }),
+  );
+  const connected = parseStagedRow({
+    id: ID, tool: "connected_effect", status: "pending", createdAt: 1,
+    result: { ok: false, code: "uncertain", retry: true },
+    input: { slug: "gmail_send", toolkit: "gmail", effect: "send", connection_id: "c", account: "owner@example.test", args: "{\"body\":\"example\"}" },
+  })!;
+  const html = renderHome(connected);
+  check(html.includes("owner@example.test") && html.includes("Tool execution unconfirmed"), "pending connected request shows account and provider uncertainty");
+  check(html.includes("Review request") && html.includes("Check again") && html.includes("The provider may have acted."), "uncertain request stays inspectable and offers a read");
+  check(!html.includes("Needs approval") && !html.includes("This tool is paused"), "uncertainty is not presented as a fresh approval");
+  const custom = parseStagedRow({
+    id: ID, tool: "custom_mcp_effect", status: "pending", createdAt: 1,
+    input: { connection_id: "c", connection_name: "Example", endpoint_host: "tools.example.test:8443", tool: "send", snapshot_revision: 1, args: "{}" },
+  })!;
+  check(renderHome(custom).includes("tools.example.test:8443"), "fresh custom MCP request shows the exact host");
+  const source = sourceWith([connected]);
+  const state = source.currentDecisions();
+  const localSource = { ...source, currentDecisions: () => ({ ...state, attempts: new Map([[ID, { phase: "unconfirmed" as const, verb: "approve" as const }]]) }) };
+  const both = renderHome(connected, localSource);
+  check(both.includes("Decision not confirmed") && both.includes("Tool execution unconfirmed"), "local decision and provider uncertainty remain separate");
 }
 
 // CAD-2463 QA: an attachment chip's tooltip is the full id, named or not.

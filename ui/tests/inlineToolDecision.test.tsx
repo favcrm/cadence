@@ -38,6 +38,11 @@ const mcpRow = (id: string) => ({
   },
   result: null,
 });
+const connectedRow = (id: string, account: string) => ({
+  id, tool: "connected_effect", status: "pending", createdAt: Date.now() - 60_000, decidedAt: null,
+  input: { connection_id: id, slug: "send_message", toolkit: "mail", account, effect: "send", args: JSON.stringify({ body: "Hello" }), preview: { title: "Send message", toolkit_label: "Mail", account: "Shared name", kind: "message", fields: [] } },
+  result: null,
+});
 const appRow = (id: string) => ({
   id, tool: "app_call", status: "pending", createdAt: Date.now() - 60_000, decidedAt: null,
   title: "Update Marlow Books", app: "CRM", target: null, changes: [], unchanged_count: 0, changes_complete: true,
@@ -140,6 +145,20 @@ await click(button(host, "Approve"));
 await settle(() => assert(text(host).includes("Approval recorded · create_invoice") && text(host).includes("Applied") && !button(host, "Approve"), "separate approval and execution receipt"));
 assert(calls.join("|") === "approve:a1", "approve called once, no tool-mode update");
 await React.act(async () => { root.unmount(); });
+// Identical connection names do not hide the actual endpoint or account.
+rows = [
+  mcpRow("same1"),
+  { ...mcpRow("same2"), input: { ...mcpRow("same2").input, endpoint_host: "other.acme.example" } },
+  connectedRow("connected1", "first@example.test"),
+  connectedRow("connected2", "second@example.test"),
+];
+({ host, root } = await mount(true, "en", "destinations"));
+await settle(() => assert(host.querySelectorAll("[data-inline-decision]").length === 4, "destination cards loaded"));
+const destinationCards = Array.from(host.querySelectorAll("[data-inline-decision]"));
+assert(destinationCards.some((card) => text(card).includes("Acme Billing") && text(card).includes("mcp.acme.example")) && destinationCards.some((card) => text(card).includes("Acme Billing") && text(card).includes("other.acme.example")), "same-name MCP cards show their own hosts");
+assert(destinationCards.some((card) => text(card).includes("first@example.test")) && destinationCards.some((card) => text(card).includes("second@example.test")), "same-name connected cards show their own accounts");
+await React.act(async () => { root.unmount(); });
+
 
 // Always allow: approve, then mode read.
 calls.length = 0; rows = [mcpRow("a2")];
@@ -186,9 +205,14 @@ await React.act(async () => { root.unmount(); });
 calls.length = 0; rows = [mcpRow("lost")]; losePost = true;
 ({ host, root } = await mount(true, "en", "lost-conversation"));
 await settle(() => assert(button(host, "Always allow"), "lost POST card loaded"));
+const lostDetails = host.querySelector("details")!;
+lostDetails.open = true;
+assert(text(lostDetails.querySelector("summary")) === "Show input" && text(lostDetails).includes("Marlow Books"), "input can be inspected before deciding");
 await click(button(host, "Always allow"));
 await settle(() => assert(text(host).includes("Decision not confirmed") && button(host, "Check again"), "unconfirmed decision offers a check"));
 assert(!button(host, "Approve") && !button(host, "Reject") && !button(host, "Always allow"), "unconfirmed decision cannot be resubmitted");
+assert(host.querySelector("details") === lostDetails && lostDetails.open && text(lostDetails).includes("Marlow Books") && text(host).includes("mcp.acme.example"), "lost response keeps the exact input disclosure open and destination visible");
+assert(!text(host).includes("Approval recorded") && !text(host).includes("Tool execution unconfirmed") && host.querySelectorAll("summary").length === 1, "local unknown does not invent an outcome or duplicate the disclosure");
 const beforeCheck = reads;
 losePost = false;
 await click(button(host, "Check again"));
@@ -218,6 +242,26 @@ assert(text(host).includes("Applied") && !text(host).includes("Tool execution un
 assert(readQueries[readQueries.length - 1] === "?conversation=uncertain-conversation", "check retains conversation scope");
 assert(reads === beforeExecutionCheck + 1 && calls.join("|") === "approve:uncertain", "execution check only reads");
 uncertainExecution = false;
+await React.act(async () => { root.unmount(); });
+
+// A durable pending provider uncertainty survives remount and can only be checked.
+calls.length = 0;
+rows = [{ ...mcpRow("pending-uncertain"), result: { ok: false, code: "uncertain", retry: true } }];
+({ host, root } = await mount(true, "en", "pending-uncertain-conversation"));
+await settle(() => assert(text(host).includes("Decision not confirmed") && text(host).includes("Tool execution unconfirmed") && button(host, "Check again"), "durable pending uncertainty is not fresh approval"));
+assert(!button(host, "Approve") && !button(host, "Always allow") && !button(host, "Reject"), "durable uncertainty blocks all mutations");
+await React.act(async () => { root.unmount(); });
+({ host, root } = await mount(true, "en", "pending-uncertain-conversation"));
+await settle(() => assert(text(host).includes("Tool execution unconfirmed") && button(host, "Check again"), "pending uncertainty survives remount"));
+assert(text(host).includes("mcp.acme.example") && text(host.querySelector("details")).includes("Marlow Books"), "pending uncertainty retains destination and input");
+const pendingReads = reads;
+await click(button(host, "Check again"));
+assert(reads === pendingReads + 1 && calls.length === 0 && !button(host, "Approve") && !button(host, "Reject") && !button(host, "Always allow"), "still uncertain check performs only a GET");
+rows[0].status = "approved";
+rows[0].result = { ok: true };
+await click(button(host, "Check again"));
+await settle(() => assert(text(host).includes("Approval recorded") && text(host).includes("Applied"), "definitive reread shows authoritative outcome"));
+assert(calls.length === 0 && readQueries[readQueries.length - 1] === "?conversation=pending-uncertain-conversation", "checks remain scoped and do not mutate");
 await React.act(async () => { root.unmount(); });
 
 // zh-TW render.

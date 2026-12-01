@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ARM_MS } from "../../decisions/StagedWriteDetail";
-import { externalToolReceipt, isolate, type StagedWrite } from "../../decisions/stagedWrite";
+import { externalToolDestination, externalToolReceipt, isolate, visible, type StagedWrite } from "../../decisions/stagedWrite";
 import CheckActionStatus from "../../decisions/CheckActionStatus";
 import Button from "../../../ui/Button";
 
@@ -63,42 +63,50 @@ export default function InlineToolDecision({
   };
   const { tool, connection } = names(write);
   const receipt = externalToolReceipt(write);
-  if (unconfirmed || receipt.decision !== null) {
-    return (
-      <article className="app-assistant-card" data-chat-staged data-inline-decided>
-        <p className="m-0 text-label text-ink-300">
-          {t(unconfirmed && receipt.decision === null ? "Decision not confirmed" : receipt.decision!)} · <bdi>{isolate(tool)}</bdi>
-        </p>
-        {receipt.execution && <p className="m-0 text-label text-ink-300">{t(receipt.execution)}</p>}
-        {alwaysAllowed && <p className="m-0 text-label text-ink-400">{t("Always allowed")}</p>}
-        {note && <p className="m-0 text-label text-ink-400" role="status">{note}</p>}
-        {(unconfirmed || receipt.execution === "Tool execution unconfirmed") && <CheckActionStatus onCheck={onCheck} />}
-      </article>
-    );
-  }
+  const uncertain = receipt.execution === "Tool execution unconfirmed";
+  const decided = unconfirmed || receipt.decision !== null || uncertain;
   const heading = t("Run {tool} on {connection}?")
     .replace("{tool}", () => `⁨${isolate(tool)}⁩`)
     .replace("{connection}", () => `⁨${isolate(connection)}⁩`);
   const operation = operationLine(write);
+  const destination = externalToolDestination(write);
   return (
-    <article className="app-assistant-card" data-chat-staged data-inline-decision>
-      <div className="app-assistant-card-head">
-        <strong className="text-label text-ink-100">{heading}</strong>
-        <span className="text-micro text-ink-400">{t("Waiting")}</span>
-      </div>
+    <article className="app-assistant-card" data-chat-staged data-inline-decided={decided || undefined} data-inline-decision={!decided || undefined}>
+      {decided ? (
+        <>
+          <p className="m-0 text-label text-ink-300">
+            {t(receipt.decision ?? "Decision not confirmed")} · <bdi>{isolate(tool)}</bdi>
+          </p>
+          {receipt.execution && <p className="m-0 text-label text-ink-300">{t(receipt.execution)}</p>}
+          {alwaysAllowed && <p className="m-0 text-label text-ink-400">{t("Always allowed")}</p>}
+        </>
+      ) : (
+        <div className="app-assistant-card-head">
+          <strong className="text-label text-ink-100">{heading}</strong>
+          <span className="text-micro text-ink-400">{t("Waiting")}</span>
+        </div>
+      )}
+      {destination && <p className="m-0 text-label text-ink-300"><bdi>{isolate(visible(destination))}</bdi></p>}
       {operation && <p className="m-0 text-label text-ink-300"><bdi>{isolate(operation)}</bdi></p>}
       <details>
         <summary className="text-label text-ink-300">{t("Show input")}</summary>
         <pre className="text-label text-ink-300" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{isolate(write.raw)}</pre>
       </details>
+      {decided ? (
+        <>
+          {note && <p className="m-0 text-label text-ink-400" role="status">{note}</p>}
+          {(unconfirmed || uncertain) && <CheckActionStatus onCheck={onCheck} />}
+        </>
+      ) : (
       <div className="flex gap-2">
         <Button size="sm" variant="primary" disabled={busy || !armed} onClick={guarded("approve")}>{t("Approve")}</Button>
         {canAlwaysAllow && write.kind === "custom_mcp_effect" && (
           <Button size="sm" variant="secondary" disabled={busy || !armed} onClick={guarded("always")}>{t("Always allow")}</Button>
         )}
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDecide("reject")}>{t("Reject")}</Button>
-      </div>
-      {note && <p className="m-0 text-label text-fail" role="alert">{note}</p>}
+        </div>
+      )}
+      {!decided && note && <p className="m-0 text-label text-fail" role="alert">{note}</p>}
     </article>
   );
 }

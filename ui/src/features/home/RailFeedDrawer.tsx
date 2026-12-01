@@ -46,9 +46,12 @@ export default function RailFeedDrawer({
   const assistantName = displayName(actor.read, actor.scope, t);
   const [showRaw, setShowRaw] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const rawTarget = target?.kind === "decided_write" ? target.write.id : target;
 
   useEffect(() => {
     setShowRaw(false);
+  }, [rawTarget]);
+  useEffect(() => {
     setCopyState("idle");
   }, [target]);
 

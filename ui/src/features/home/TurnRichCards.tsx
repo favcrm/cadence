@@ -9,7 +9,7 @@ import { openArtifact, openProjectView } from "../canvas/canvasStore";
 import { artifactRef } from "../canvas/feed";
 import { useImageConversation } from "../canvas/imageConversation";
 import { stagedChipView } from "../decisions/stagedRef";
-import { externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
+import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
 import CheckActionStatus from "../decisions/CheckActionStatus";
 import { openAttachmentInTab } from "./AttachmentMedia";
 import type { ThreadEntry } from "./thread";
@@ -166,6 +166,7 @@ export function HomeToolReceipt({ write, source: providedSource }: { write: Stag
   const contextSource = useContext(StagedSourceContext);
   const source = providedSource ?? contextSource;
   const { title, connection, tool } = toolReviewLabel(write);
+  const destination = externalToolDestination(write);
   const { decision, execution } = externalToolReceipt(write);
   const approved = write.status === "approved";
   const uncertain = execution === "Tool execution unconfirmed";
@@ -184,6 +185,7 @@ export function HomeToolReceipt({ write, source: providedSource }: { write: Stag
         </summary>
         <dl className="turncard-fields">
           <div className="turncard-field"><dt>{t("Tool")}</dt><dd><bdi>{tool}</bdi></dd></div>
+          {destination && <div className="turncard-field"><dt>{t("Destination")}</dt><dd><bdi>{destination}</bdi></dd></div>}
           {approved && <div className="turncard-field"><dt>{t("Approval scope")}</dt><dd>{t("This request")}</dd></div>}
           {execution && <div className="turncard-field"><dt>{t("Tool result")}</dt><dd>{t(execution)}</dd></div>}
           {uncertain ? (
@@ -206,6 +208,9 @@ function HomeToolRequest({ write, source }: { write: StagedWrite; source: Staged
   const t = useTranslate();
   const { title, connection } = toolReviewLabel(write);
   const unconfirmed = source.currentDecisions().attempts.get(write.id)?.phase === "unconfirmed";
+  const destination = externalToolDestination(write);
+  const execution = externalToolReceipt(write).execution;
+  const uncertain = execution === "Tool execution unconfirmed";
   return (
     <TurnCard
       kind="staged"
@@ -216,12 +221,15 @@ function HomeToolRequest({ write, source }: { write: StagedWrite; source: Staged
       data-outcome="pending"
       label={`${t("Tool approval")}: ${title}`}
       kindLabel={t("External tool")}
-      status={{ text: t(unconfirmed ? "Decision not confirmed" : "Needs approval"), tone: "warn" }}
-      footer={<><button type="button" className="btn btn-sm" data-staged-review aria-haspopup="dialog" onClick={(e) => source.requestReview(write.id, e.currentTarget)}>{t("Review request")}</button>{unconfirmed && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} />}</>}
+      status={{ text: t(unconfirmed ? "Decision not confirmed" : uncertain ? "Tool execution unconfirmed" : "Needs approval"), tone: "warn" }}
+      footer={<><button type="button" className="btn btn-sm" data-staged-review aria-haspopup="dialog" onClick={(e) => source.requestReview(write.id, e.currentTarget)}>{t("Review request")}</button>{(unconfirmed || uncertain) && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} />}</>}
     >
       <p className="turncard-title"><bdi>{title}</bdi></p>
       {connection && <p className="turncard-from"><bdi>{connection}</bdi></p>}
-      {!unconfirmed && <p className="text-label text-ink-400">{t("This tool is paused until you decide.")}</p>}
+      {destination && <p className="turncard-from">{t("Destination")}: <bdi>{destination}</bdi></p>}
+      {unconfirmed && uncertain && <p className="text-label text-warn">{t("Tool execution unconfirmed")}</p>}
+      {uncertain && <p className="text-label text-ink-400">{t("The provider may have acted.")}</p>}
+      {!unconfirmed && !uncertain && <p className="text-label text-ink-400">{t("This tool is paused until you decide.")}</p>}
     </TurnCard>
   );
 }

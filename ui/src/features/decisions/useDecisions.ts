@@ -4,7 +4,7 @@ import { requestThreadReload, subscribeMasterChanged } from "../../lib/masterCha
 import { decideAccessRequest, type AccessOutcome, type AccessRequestDuration, type AccessRequestScope } from "../home/accessRequest";
 import { decideShareRequest, type ShareOutcome } from "../home/shareRequest";
 import { isBatchActive } from "./actionBatch";
-import { failureReason, outcomeOf, parseStagedList, type StagedOutcome, type StagedWrite } from "./stagedWrite";
+import { failureReason, hasPendingExternalUncertainty, outcomeOf, parseStagedList, type StagedOutcome, type StagedWrite } from "./stagedWrite";
 
 /**
  * CAD-2186: the owner's staged decisions as one shared store. The To do rail
@@ -272,7 +272,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     const current = state.rows.find((r) => r.id === id);
     // One decision at a time: a second click while one is in flight is dropped.
     if (current === undefined || current.status !== "pending") return "elsewhere";
-    for (const attempt of state.attempts.values()) if (attempt.phase === "busy") return "unconfirmed";
+    if (deciding() || hasPendingExternalUncertainty(current)) return "unconfirmed";
     if (state.attempts.get(id)?.phase === "unconfirmed") return "unconfirmed";
     setAttempt(id, { phase: "busy", verb });
     const note = verb === "deny" && typeof reason === "string" ? reason.trim().slice(0, 500) : "";
@@ -479,19 +479,24 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
   }
 
   /**
-   * "Check again" after an unconfirmed decision: re-read, never resubmit. A
-   * still-pending row means nothing was recorded, so the owner may decide again.
+   * "Check again" re-reads the scope, never resubmits. A pending row that
+   * still reports provider uncertainty must not offer another decision.
    */
   async function checkDecision(id: string): Promise<DecideResult> {
-    if (state.attempts.get(id)?.phase === "busy") return "unconfirmed";
+    // Reads share a generation within this store, including other actions' settlement reads.
+    if (deciding()) return "unconfirmed";
     const epoch = lifetime;
     const rows = await reloadDecisions();
-    if (epoch !== lifetime || state.attempts.get(id)?.phase === "busy") return "unconfirmed";
+    if (epoch !== lifetime || deciding()) return "unconfirmed";
     if (rows === null) return "unconfirmed";
     const row = rows.find((r) => r.id === id);
     if (row === undefined) {
       setAttempt(id, { phase: "elsewhere" });
       return "elsewhere";
+    }
+    if (hasPendingExternalUncertainty(row)) {
+      patch({ notice: null });
+      return "unconfirmed";
     }
     if (row.status === "pending") {
       const attempts = new Map(state.attempts);

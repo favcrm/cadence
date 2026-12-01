@@ -44,7 +44,7 @@ const NeedsRail = (require("../src/features/home/NeedsRail") as typeof import(".
 const ConversationDecisions = (require("../src/features/app-shell/chat/ConversationDecisions") as typeof import("../src/features/app-shell/chat/ConversationDecisions")).default;
 const RecruitChat = (require("../src/features/agents/RecruitChat") as typeof import("../src/features/agents/RecruitChat")).default;
 const { resetTodoLocal, useHomeCount } = require("../src/features/home/todoLocal") as typeof import("../src/features/home/todoLocal");
-const { homeDecisions, useDecisions } = require("../src/features/decisions/useDecisions") as typeof import("../src/features/decisions/useDecisions");
+const { createDecisionsStore, homeDecisions, useDecisions } = require("../src/features/decisions/useDecisions") as typeof import("../src/features/decisions/useDecisions");
 const { parseStagedRow, parseStagedList, askedBy, sourceLine, outcomeOf, stagedDomain } = require("../src/features/decisions/stagedWrite") as typeof StagedWriteModule;
 // ---- a fake board: the staged list and the decide routes ----
 const AGO = 2 * 60_000;
@@ -83,6 +83,7 @@ let onDecide: ((id: string, verb: string) => void) | null = null;
 let onScopedDecide: ((conversation: string, id: string, verb: string) => void) | null = null;
 let hold: Promise<void> | null = null;
 let listHold: Promise<void> | null = null;
+let onListRead: (() => void) | null = null;
 /** The server records the decision, then the reply is lost. */
 let lostReply: Record<string, boolean> = {};
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
@@ -90,6 +91,7 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   const url = new URL(String(input), "http://localhost");
   if (url.pathname === "/api/assist/actions") {
     listCalls++;
+    onListRead?.();
     await listHold;
     listScopes.push(url.searchParams.get("conversation"));
     const conversation = url.searchParams.get("conversation");
@@ -515,6 +517,11 @@ listStatus = 200;
   assert(!fd.querySelector("pre"), "raw code stays closed until Show raw");
   await click(labelled(fd, "Show raw"));
   assert(fd.querySelector("pre")?.textContent?.includes("revision_conflict"), "code under raw");
+  const rawToggle = labelled(fd, "Hide raw")!;
+  rawToggle.focus();
+  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  assert(fd.querySelector("pre")?.textContent?.includes("revision_conflict"), "a refreshed receipt keeps its raw evidence open");
+  assert(document.activeElement === rawToggle, "a refreshed receipt keeps focus on the raw disclosure");
   await click(labelled(fd, "Close"));
   await settle(() => assert(!document.querySelector('[data-drawer="feed-detail"]'), "feed detail closes"));
   onDecide = null;
@@ -817,6 +824,37 @@ listStatus = 200;
   await settle(() => assert(!drawerEl(), "settled and closed"));
   assert(/Applied/.test(text(w.host.querySelector(".todo-note"))) && !/could not be confirmed/.test(text(w.host)), "reported as applied, not unconfirmed");
   onDecide = null;
+
+  // Checking a previous receipt cannot supersede the settlement read of a separate decision.
+  const scope = "receipt-race";
+  scopedActions.set(scope, [
+    { ...customer("r1"), status: "approved", result: null },
+    customer("r2"),
+  ]);
+  const store = createDecisionsStore(scope);
+  await store.reloadDecisions();
+  let finishRead!: () => void;
+  const settledRead = new Promise<void>((resolve) => { onListRead = resolve; });
+  listHold = new Promise<void>((resolve) => { finishRead = resolve; });
+  onScopedDecide = (conversation, id) => {
+    scopedActions.set(conversation, scopedActions.get(conversation)!.map((row) =>
+      row.id === id ? { ...row, status: "approved", result: { ok: true } } : row));
+  };
+  const beforeDecide = listCalls;
+  const deciding = store.decide("r2", "approve");
+  await settledRead;
+  onListRead = null;
+  const beforeCheck = listCalls;
+  assert(beforeCheck === beforeDecide + 1, "approval settlement issued the held GET");
+  const checking = store.checkDecision("r1");
+  const afterCheck = listCalls;
+  finishRead();
+  listHold = null;
+  const [result] = await Promise.all([deciding, checking]);
+  assert(afterCheck === beforeCheck && result === "decided", "checking a different receipt does not cancel a valid approval confirmation");
+  onScopedDecide = null;
+  store.resetDecisions();
+  scopedActions.delete(scope);
 
   // A hidden tab is not polled.
   Object.defineProperty(win.document, "visibilityState", { value: "hidden", configurable: true });
@@ -1314,6 +1352,11 @@ listStatus = 200;
     await settle(() => assert(drawerEl(), "open"));
     const body = text(drawerEl());
     assert(!body.includes("Nothing has been sent yet") && body.includes("may have acted"), `a pending uncertain row never says nothing was sent (${body.slice(0, 300)})`);
+    const reads = listCalls;
+    await click(labelled(drawerEl()!, "Check again"));
+    await settle(() => assert(listCalls > reads && labelled(drawerEl()!, "Check again"), "still unconfirmed after a fresh GET"));
+    assert(!labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Don’t allow"), "no decision affordance after rereading durable uncertainty");
+    assert(sent() === 0 && !text(drawerEl()).includes("Nothing was recorded"), "checking durable provider uncertainty does not POST or assert no effect");
     await click(labelled(drawerEl()!, "Audit"));
     assert(text(drawerEl()!).includes("Result not confirmed: the provider may have acted") && !text(drawerEl()!).includes("Did not apply"), `the Audit receipt of a pending uncertain row (${text(drawerEl()!).slice(0, 400)})`);
     await w.done();
@@ -1337,7 +1380,7 @@ listStatus = 200;
     assert(sent() === 1, "one submit");
     await click(labelled(drawerEl()!, "Check again"));
     const n = text(drawerEl()!);
-    assert(sent() === 1 && n.includes("did not finish") && n.includes("may have acted") && !n.includes("Nothing was recorded"), `Check again does not claim nothing was recorded (${n.slice(0, 400)})`);
+    assert(sent() === 1 && n.includes("Tool execution unconfirmed") && n.includes("may have acted") && !n.includes("Nothing was recorded"), `Check again does not claim nothing was recorded (${n.slice(0, 400)})`);
     await w.done();
   }
   onDecide = null;

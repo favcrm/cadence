@@ -752,11 +752,20 @@ export function isExternalToolDecision(write: Pick<StagedWrite, "kind">): boolea
   return write.kind === "connected_effect" || write.kind === "custom_mcp_effect";
 }
 
+/** The origin shown before a tool decision, not the tool's argument summary. */
+export function externalToolDestination(write: StagedWrite): string | null {
+  return write.customMcp?.endpointHost ?? write.connected?.account ?? null;
+}
+
 /** The provider may have acted: not a failure, not a success, and not "nothing ran", whatever the row's status. */
 export const isUncertain = (write: StagedWrite): boolean =>
   (isExternalToolDecision(write) || write.whatsapp != null) &&
   write.result?.ok === false &&
   (write.result.code === "uncertain" || write.result.retry === true);
+
+export function hasPendingExternalUncertainty(write: StagedWrite): boolean {
+  return write.status === "pending" && isExternalToolDecision(write) && isUncertain(write);
+}
 
 export function outcomeOf(write: StagedWrite): StagedOutcome {
   if (write.kind === "action_batch") {
@@ -782,8 +791,12 @@ type ToolReceipt = {
 
 /** Labels for the decision and the separate provider result of an external tool. */
 export function externalToolReceipt(write: StagedWrite): ToolReceipt {
-  if (write.status === "pending") return { decision: null, execution: null };
-  if (write.status === "denied") return { decision: "Denial recorded", execution: isUncertain(write) ? "Tool execution unconfirmed" : null };
+  if (write.status !== "approved") {
+    return {
+      decision: write.status === "denied" ? "Denial recorded" : null,
+      execution: isUncertain(write) ? "Tool execution unconfirmed" : null,
+    };
+  }
 
   const outcome = outcomeOf(write);
   const execution = outcome === "applied"

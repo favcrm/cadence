@@ -5,7 +5,7 @@ import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
 import { api } from "../../lib/api";
 import { customMcpErrorText } from "../settings/customMcpView";
-import { ageText, approvable, askedBy, failureReason, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
+import { ageText, approvable, askedBy, failureReason, hasPendingExternalUncertainty, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
 import type { DecisionNotice, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
 import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
@@ -195,7 +195,7 @@ function ApprovalsTab({
             : t(write.connected!.effect === "send" ? "Approving sends this once. Nothing has been sent yet." : "Approving drafts this once. Nothing has been drafted yet.")}
         </p>
       )}
-      {(write.connected !== null || write.customMcp != null || write.whatsapp != null) && write.status === "pending" && write.result?.ok === false && (
+      {(write.connected !== null || write.customMcp != null || write.whatsapp != null) && write.status === "pending" && write.result?.ok === false && !hasPendingExternalUncertainty(write) && (
         <p className="issue-peek-note warn m-0" role="status">
           {t("The last approval attempt did not finish: {reason}. It is still waiting; check before approving again.").replace("{reason}", reasonText(failureReason(write), t))}
         </p>
@@ -605,7 +605,8 @@ export default function StagedWriteDetail({
   const mine = useRef<string | null>(null);
   // This drawer may reopen while its own request from a previous mount settles.
   const resumed = useRef<string | null>(attempt?.phase === "busy" ? id : null);
-  const uncertain = attempt?.phase === "unconfirmed";
+  const providerUncertain = write !== null && hasPendingExternalUncertainty(write);
+  const uncertain = providerUncertain || attempt?.phase === "unconfirmed";
   // Unsure of our own decision wins over "decided elsewhere": Check again reports the real outcome.
   const elsewhere = !lost && !uncertain && !pending && !activeBatch && mine.current !== id && resumed.current !== id;
   const idRef = useRef(id);
@@ -859,6 +860,10 @@ export default function StagedWriteDetail({
     <p className="issue-peek-note warn m-0" role="alert">
       {alwaysNote}
     </p>
+  ) : providerUncertain ? (
+    <p className="issue-peek-note warn m-0" role="status">
+      {t("Tool execution unconfirmed")} · {t("The provider may have acted.")}
+    </p>
   ) : elsewhere || attempt?.phase === "elsewhere" ? (
     <p className="issue-peek-note warn m-0" role="alert">
       {t("This was already decided elsewhere. The list has been refreshed.")}
@@ -956,7 +961,7 @@ export default function StagedWriteDetail({
       foot={
         <>
           <div className="crm-drawer-actions">
-            {alwaysNote !== null || elsewhere || attempt?.phase === "elsewhere" ? (
+            {!providerUncertain && (alwaysNote !== null || elsewhere || attempt?.phase === "elsewhere") ? (
               <button type="button" className="btn btn-sm btn-primary" onClick={advance}>
                 {t("Continue")}
               </button>
