@@ -510,23 +510,43 @@ fn cad2832_turn_mode_gating_job_event_nudge_and_unstamped() {
         "refused job_event mutations modified MEMORY.md"
     );
 
-    // Job event turns MUST allow remember (stamped ` · from: job_event`) and
-    // write_topic (`"source": "job_event"` + `> Provenance: job_event`).
+    // Job event turns MUST quarantine remember into `memory/inbox.md`
+    // (leaving preloaded `MEMORY.md` untouched) and stamp `write_topic`
+    // (`"source": "job_event"` + `> Provenance: job_event`).
     let job_rem = fx
         .as_assistant(
             &rt.alias,
             "assistant_context_update",
             json!({"op": "remember", "fact": "Job event observed release v2.4"}),
         )
-        .expect("job_event remember should be allowed");
-    assert!(job_rem.is_object(), "job_event remember result: {job_rem}");
-    let mem_after_job_rem = std::fs::read_to_string(cwd.join("MEMORY.md")).unwrap();
+        .expect("job_event remember should be quarantined cleanly");
+    assert_eq!(
+        job_rem["quarantined"],
+        json!(true),
+        "job_event remember should report quarantined=true: {job_rem}"
+    );
+    assert_eq!(
+        job_rem["target"],
+        json!("memory/inbox.md"),
+        "job_event remember should target memory/inbox.md: {job_rem}"
+    );
+    assert_eq!(
+        job_rem["source"],
+        json!("job_event"),
+        "job_event remember should report source=job_event: {job_rem}"
+    );
+    assert_eq!(
+        std::fs::read(cwd.join("MEMORY.md")).unwrap(),
+        mem_before_job,
+        "quarantined job_event remember must not modify preloaded MEMORY.md"
+    );
+    let inbox_after_job_rem = std::fs::read_to_string(cwd.join("memory/inbox.md")).unwrap();
     assert!(
-        mem_after_job_rem
+        inbox_after_job_rem
             .lines()
             .any(|l| l.contains("Job event observed release v2.4")
                 && l.contains(" · from: job_event")),
-        "job_event remember did not stamp ` · from: job_event`: {mem_after_job_rem}"
+        "job_event remember did not write stamped fact into memory/inbox.md: {inbox_after_job_rem}"
     );
 
     let job_topic = fx
