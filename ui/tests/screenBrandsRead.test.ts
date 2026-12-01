@@ -35,7 +35,7 @@ class Port {
   onmessageerror: (() => void) | null = null;
   closed = false;
   private sent: Reply[] = [];
-  screens: ScreenPush[] = [];
+  screens: { actions?: string[] }[] = [];
   private waiters = new Map<string, { resolve: (reply: Reply) => void; reject: (error: Error) => void }>();
   start(): void {}
   close(): void {
@@ -45,9 +45,9 @@ class Port {
   }
   postMessage(value: unknown): void {
     if (!value || typeof value !== "object" || !("v" in value) || !("op" in value)) return;
-    if (value.v === 1 && value.op === "screen") {
+    if (value.v === 2 && value.op === "screen") {
       // Screen pushes originate from the in-process bridge.
-      this.screens.push(value as ScreenPush);
+      this.screens.push(value as { actions?: string[] });
       return;
     }
     if (value.v !== 2 || value.op !== "reply" || !("id" in value) || typeof value.id !== "string") return;
@@ -170,6 +170,8 @@ async function main(): Promise<void> {
       const reply = await denied.port.reply(id);
       assert.equal(requests.length, before + 1, `${verb} reaches the server authorization check`);
       assert.equal(reply.ok, false, `${verb} returns the server refusal`);
+      assert.equal(reply.refusal?.code, "forbidden", `${verb} returns the safe forbidden code`);
+      assert.equal(reply.refusal?.text, "This app's access is no longer available.", `${verb} returns the safe access refusal text`);
       assert.equal(reply.data, undefined, `${verb} refusal exposes no data`);
       assert.equal(JSON.stringify(reply).includes(privateText), false, `${verb} does not expose private server text`);
       assert.equal(denied.retirements(), 1, `${verb} access denial retires the mount`);
