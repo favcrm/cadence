@@ -4,7 +4,7 @@ import { notifyPrivateSessionRequired, onPrivateReadsPaused, withPrivateOperatio
 import { sessionHeaders } from "../../lib/sessionKey";
 import { IconClose } from "../../ui/icons";
 import StagedWriteDetail, { noticeText } from "../decisions/StagedWriteDetail";
-import { deliveryDecisions, useDecisions } from "../decisions/useDecisions";
+import { deliveryDecisionAttemptIds, deliveryDecisions, useDecisions } from "../decisions/useDecisions";
 import { parseIncomingDeliveryRead, type IncomingDelivery, type IncomingDeliveryRead } from "./incomingDelivery";
 
 type ReadState = { status: "loading" | "denied" | "unavailable" | "unconfirmed" } | { status: "ready"; value: IncomingDeliveryRead };
@@ -15,10 +15,16 @@ function DeliveryProposalReview({ endpointId, deliveryId, id, open, onOpen, onCl
   const t = useTranslate();
   const [store] = useState(() => deliveryDecisions(endpointId, deliveryId, id));
   const decisions = useDecisions(true, store);
-  if (!open) return decisions.notice ? <div>
-    <p className="m-0 text-label text-ink-300" role="status">{noticeText(decisions.notice, t, "delivery")}</p>
-    {decisions.notice.outcome !== "still-waiting" && <button type="button" className="btn btn-ghost" onClick={onOpen}>{t("View decision")}</button>}
-  </div> : null;
+  if (!open) {
+    const attempt = decisions.attempts.get(id)?.phase;
+    const unresolved = attempt === "busy" || attempt === "unconfirmed";
+    if (!decisions.notice && !unresolved) return null;
+    return <div>
+      {decisions.notice && <p className="m-0 text-label text-ink-300" role="status">{noticeText(decisions.notice, t, "delivery")}</p>}
+      {(unresolved || decisions.notice?.outcome !== "still-waiting") &&
+        <button type="button" className="btn btn-ghost" onClick={onOpen}>{t(unresolved ? "Check decision" : "View decision")}</button>}
+    </div>;
+  }
   if (decisions.phase !== "ready") return <div role="status">
     <p>{decisions.phase === "unavailable" ? t("Staged approvals are not available in this view.") : decisions.phase === "error" ? t("Incoming delivery unavailable.") : t("Loading…")}</p>
     {decisions.phase === "error" && <button type="button" onClick={() => void store.reloadDecisions()}>{t("Retry")}</button>}
@@ -61,6 +67,13 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
       .catch(() => { if (!controller.signal.aborted) setState({ status: "unavailable" }); });
     return () => { controller.abort(); unsubscribe(); };
   }, [view.endpoint_id, view.id, attempt]);
+  const pending = state.status === "ready" ? state.value.proposals : undefined;
+  const mayReview = pending !== undefined;
+  const retained = mayReview ? deliveryDecisionAttemptIds(view.endpoint_id, view.id) : [];
+  const selection = proposal?.endpointId === view.endpoint_id && proposal.deliveryId === view.id ? proposal : null;
+  const proposalIds = pending
+    ? [...new Set([...pending.map(({ id }) => id), ...retained])].filter((id) => selection?.id !== id || !retained.includes(id))
+    : [];
 
   const d = state.status === "ready" ? state.value.delivery : null;
   const evidence = state.status === "ready" ? state.value.evidence : null;
@@ -79,11 +92,11 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
       {!sheet && <><button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")}>⛶</button><button type="button" className="cv-iconbtn" onClick={onPaneClose ?? onClose} aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}><IconClose size={12} /></button></>}
     </header>
     <div className="cv-body cv-record-body" data-canvas-body data-incoming-delivery>
-      {proposal && proposal.endpointId === view.endpoint_id && proposal.deliveryId === view.id && <DeliveryProposalReview
-        key={JSON.stringify([proposal.endpointId, proposal.deliveryId, proposal.id])}
-        endpointId={proposal.endpointId} deliveryId={proposal.deliveryId} id={proposal.id} open={proposal.open}
-        onOpen={() => setProposal((current) => current && { ...current, open: true })}
-        onClose={() => { setProposal((current) => current && { ...current, open: false }); setAttempt((n) => n + 1); }} />}
+      {selection && (mayReview || state.status === "loading") && <DeliveryProposalReview
+        key={JSON.stringify([selection.endpointId, selection.deliveryId, selection.id])}
+        endpointId={selection.endpointId} deliveryId={selection.deliveryId} id={selection.id} open={selection.open}
+        onOpen={() => setProposal({ ...selection, open: true })}
+        onClose={() => { setProposal({ ...selection, open: false }); setAttempt((n) => n + 1); }} />}
       {state.status === "loading" && <p role="status">{t("Loading delivery…")}</p>}
       {(state.status === "denied" || state.status === "unavailable" || state.status === "unconfirmed") && <div role="status">
         <p>{state.status === "denied" ? t("Delivery access is unavailable. Check your session or permissions.")
@@ -94,10 +107,10 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
         <h2 className="rv-subject break-words">{d.subject || (d.kind === "email" ? t("Incoming email") : t("Incoming webhook"))}</h2>
         <h3>{t("Delivery trace")}</h3>
         <dl className="rv-meta">{rows.filter(([, value]) => value !== null && value !== "").map(([label, value]) => <div className="rv-metarow" key={label}><dt>{label}</dt><dd className="break-words">{value}</dd></div>)}</dl>
-        {state.status === "ready" && state.value.proposals && state.value.proposals.length > 0 && <>
+        {proposalIds.length > 0 && <>
           <h3>{t("Proposed actions")}</h3>
-          <ul>{state.value.proposals.map(({ id }) => <li key={id}>
-            <button type="button" className="btn btn-ghost" onClick={() => setProposal({ endpointId: view.endpoint_id, deliveryId: view.id, id, open: true })}>{t("Review request")} · {id}</button>
+          <ul>{proposalIds.map((id) => <li key={id}>
+            <button type="button" className="btn btn-ghost" onClick={() => setProposal({ endpointId: view.endpoint_id, deliveryId: view.id, id, open: true })}>{t(retained.includes(id) ? "Check decision" : "Review request")} · {id}</button>
           </li>)}</ul>
         </>}
         <h3>{t("Evidence")}</h3>

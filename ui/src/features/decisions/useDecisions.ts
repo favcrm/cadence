@@ -576,16 +576,24 @@ export function conversationDecisions(conversation: string): DecisionsStore {
 }
 
 // Like conversation stores, keep only unresolved attempts, not delivery rows.
-const unresolvedDeliveries = new Map<string, DecisionsStore>();
+const unresolvedDeliveries = new Map<string, { endpointId: string; deliveryId: string; actionId: string; store: DecisionsStore }>();
+
+export function deliveryDecisionAttemptIds(endpointId: string, deliveryId: string): string[] {
+  const ids: string[] = [];
+  for (const attempt of unresolvedDeliveries.values()) {
+    if (attempt.endpointId === endpointId && attempt.deliveryId === deliveryId) ids.push(attempt.actionId);
+  }
+  return ids;
+}
 
 export function deliveryDecisions(endpointId: string, deliveryId: string, actionId: string): DecisionsStore {
   const key = JSON.stringify([endpointId, deliveryId, actionId]);
   const existing = unresolvedDeliveries.get(key);
-  if (existing) return existing;
+  if (existing) return existing.store;
   let store: DecisionsStore;
   store = createDecisionsStore(null, (unresolved) => {
-    if (unresolved) unresolvedDeliveries.set(key, store);
-    else if (unresolvedDeliveries.get(key) === store) unresolvedDeliveries.delete(key);
+    if (unresolved) unresolvedDeliveries.set(key, { endpointId, deliveryId, actionId, store });
+    else if (unresolvedDeliveries.get(key)?.store === store) unresolvedDeliveries.delete(key);
   }, { endpointId, deliveryId, actionId });
   return store;
 }
