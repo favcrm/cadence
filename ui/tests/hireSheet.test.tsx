@@ -60,7 +60,11 @@ async function main() {
       appsFetched.resolve();
       return new Response(
         JSON.stringify({
-          apps: [{ name: "social-content", title: "Social Content", project: "main", screens: ["main"] }],
+          apps: [
+            { name: "social-content", title: "Social Content", project: "main", screens: ["main"], state: "active", approved: true },
+            { name: "ads-studio", title: "Ads Studio", project: "", state: "removed", approved: true },
+            { name: "calendar", title: "Calendar", project: "", state: "disabled", approved: true },
+          ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );

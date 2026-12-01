@@ -138,8 +138,12 @@ async function main() {
   const notFoundFetched = deferred();
   const secondAppsFetched = deferred();
   let nonGetRequests = 0;
-  let installedAppsPayload = [
+  let installedAppsPayload: Array<Record<string, unknown>> = [
     { name: "social-content", title: "Social Content", project: "main", screens: ["main"] },
+    { name: "waba", title: "WhatsApp Business", project: "", state: "removed", approved: true },
+    { name: "disabled-app", title: "Disabled App", project: "", state: "disabled", approved: true },
+    { name: "pending-app", title: "Pending App", project: "", state: "active", approved: false },
+    { name: "ts-removed-app", title: "Removed Ts App", project: "", removed: 1700000000000 },
   ];
   let appsFetchCount = 0;
 
@@ -441,6 +445,38 @@ async function main() {
     const text = container.textContent ?? "";
     assert(text.includes("已安裝"), "zh-HK installed renders 已安裝");
     assert(text.includes("開啟應用程式"), "zh-HK installed renders 開啟應用程式");
+    await unmount();
+  }
+
+  // CAD-2957: removed, disabled, and unapproved /api/apps rows must not render as installed.
+  for (const [appKey, appLabel] of [
+    ["waba", "WhatsApp Business"],
+    ["disabled-app", "Disabled App"],
+    ["pending-app", "Pending App"],
+    ["ts-removed-app", "Removed Ts App"],
+  ] as const) {
+    const entry = makeEntry({
+      payload: {
+        v: 1,
+        app_key: appKey,
+        app_label: appLabel,
+        owner_only: true,
+      },
+    });
+    const { container, unmount } = await renderCard(entry);
+    const card = container.querySelector('[data-kind="app_install_ref"]');
+    assert(
+      card?.getAttribute("data-install-state") === "missing",
+      `${appKey} inactive/removed/unapproved row renders missing state`,
+    );
+    assert(
+      container.querySelector(`button[data-app-install-review="${appKey}"]`) !== null,
+      `${appKey} renders owner Review & install button`,
+    );
+    assert(
+      container.querySelector(`a[href="/apps/${appKey}"]`) === null,
+      `${appKey} does not render Open app link`,
+    );
     await unmount();
   }
 

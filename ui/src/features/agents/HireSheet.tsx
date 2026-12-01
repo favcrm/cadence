@@ -7,6 +7,7 @@ import { useQuery } from "../../lib/useResource";
 import Button from "../../ui/Button";
 import Link from "../../ui/Link";
 import DrawerShell from "../app-shell/shared/DrawerShell";
+import { isActiveInstalledApp } from "../apps/appViewModel";
 import { HireBlock } from "../auth/WriteGate";
 import type { HiredProfile, AgentRole, AgentRolesPayload } from "../../lib/types";
 import AgentAvatar from "./AgentAvatar";
@@ -50,7 +51,15 @@ export default function HireSheet({
   const hireBlock = useContext(HireBlock);
   const appsState = useQuery(resources.apps);
   const installedApps = useMemo(
-    () => (appsState.data ? new Set(appsState.data.map((app) => app.name)) : null),
+    () =>
+      appsState.data
+        ? new Set(
+            appsState.data
+              .filter((app) => isActiveInstalledApp(app))
+              .map((app) => app.name)
+              .filter((name): name is string => typeof name === "string"),
+          )
+        : null,
     [appsState.data],
   );
   const recommendedApps = role.recommended_apps ?? [];
