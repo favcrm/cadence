@@ -74,6 +74,7 @@ docs/design/fixtures/*
 !docs/design/method-aware-resolution.md
 !docs/design/platform-account.md
 !docs/design/remote-cli.md
+!docs/design/remote-verb-builder-seam.md
 !docs/design/retired-agent-archive.md
 !docs/design/staging-delegation.md
 !docs/design/team-knowledge.md

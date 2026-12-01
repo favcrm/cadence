@@ -406,6 +406,9 @@ pub enum IssueAction {
         /// daemon. The profile supplies context, never authority.
         #[arg(long, value_name = "PROFILE")]
         profile: Option<String>,
+        /// Hosted repo-free work kind (research, design, business, or manual).
+        #[arg(long)]
+        kind: Option<String>,
     },
     /// Record a claim on an issue (CAD-383) — for a PM whose lanes run
     /// outside cadence (Claude subagents, Codex, humans), so `dispatch`

@@ -37,6 +37,8 @@ pub mod finish_guidance;
 pub mod http;
 #[path = "local_assignment/notifications.rs"]
 pub mod notifications;
+#[path = "local_assignment/repo_free.rs"]
+mod repo_free;
 #[path = "local_assignment/reporting.rs"]
 pub mod reporting;
 #[path = "local_assignment/wire.rs"]
@@ -62,6 +64,15 @@ mod cad2337_stale_socket_finish_refusal;
 #[cfg(test)]
 #[path = "local_assignment/cad2584_private_app_acceptance.rs"]
 mod cad2584_private_app_acceptance;
+
+// Independently authored CAD-2948 refusal acceptance; implementers must not weaken it.
+#[cfg(test)]
+#[path = "local_assignment/cad2948_repo_free_refusal.rs"]
+mod cad2948_repo_free_refusal;
+
+#[cfg(test)]
+#[path = "local_assignment/cad2948_repo_free_flow.rs"]
+mod cad2948_repo_free_flow;
 
 pub const VERSION: &str = "hosted-cadence-local-assignment.v1";
 const MAX_BODY: u64 = 1024 * 1024;
@@ -155,6 +166,8 @@ pub(super) struct Assignment {
     client_agent_id: Option<String>,
     /// The profile the board recorded for this claim, when it recorded one.
     profile_id: Option<String>,
+    session_key: Option<String>,
+    deliverable: Option<Value>,
     target_agent_id: Option<String>,
     spawn: Option<SpawnSpec>,
     resume: Option<ResumeSpec>,
@@ -927,6 +940,27 @@ impl<H: CoordHttp> Coordinator<H> {
     }
 
     fn queue(&mut self, issue: &str, action: &str, target: Option<&str>) -> Result<Assignment> {
+        if !hosted_id(issue) {
+            return Err(Error::rejected("issue id is not a hosted id"));
+        }
+        // Both start modes reserve their creation intent under the same issue lock.
+        let _issue_lock = self.assignment_lock(issue)?;
+        if self.repo_free_pending(issue)? {
+            return Err(Error::rejected(
+                "an unresolved repo-free creation exists for this issue; reconcile it first",
+            ));
+        }
+        self.queue_kind(issue, action, target, None, false)
+    }
+
+    fn queue_kind(
+        &mut self,
+        issue: &str,
+        action: &str,
+        target: Option<&str>,
+        kind: Option<&str>,
+        first_create: bool,
+    ) -> Result<Assignment> {
         let body = self.with_ledger(|ledger| {
             if !hosted_id(issue) {
                 return Err(Error::rejected("issue id is not a hosted id"));
@@ -1055,14 +1089,44 @@ impl<H: CoordHttp> Coordinator<H> {
             if let Some(target) = target {
                 body["target"] = json!(target);
             }
+            if let Some(kind) = kind {
+                body["work_kind"] = json!(kind);
+            }
             Ok(body)
         })?;
         let path = self.base();
-        let value = self.exchange("POST", &path, Some(&body))?;
+        let value = match self.exchange("POST", &path, Some(&body)) {
+            Ok(value) => value,
+            Err(error)
+                if kind.is_some() && first_create && error.code() == Some("invalid_request") =>
+            {
+                let key = attempt_key(issue, action, target);
+                let removed = self.with_ledger(|ledger| {
+                    if ledger.attempts.get(&key).is_some_and(|attempt| {
+                        unbound_provisional(attempt)
+                            && body["idempotency_key"].as_str()
+                                == Some(attempt.operation_id.as_str())
+                    }) {
+                        ledger.attempts.remove(&key);
+                        return Ok(true);
+                    }
+                    Ok(false)
+                })?;
+                if removed {
+                    self.repo_free_remove(issue)?;
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         let assignment = self
             .parse_owned(&value)
             .map_err(|_| assignment_unknown(&self.org_id, &path, Some(&body)))?;
-        if assignment.issue_id != issue || assignment.target.as_deref() != target {
+        if assignment.issue_id != issue
+            || assignment.target.as_deref() != target
+            || (kind.is_some()
+                && (assignment.action != action || assignment.unsupported_kind.as_deref() != kind))
+        {
             return Err(assignment_unknown(&self.org_id, &path, Some(&body)));
         }
         let key = attempt_key(issue, action, target);
@@ -1275,8 +1339,25 @@ impl<H: CoordHttp> Coordinator<H> {
         client_agent_id: &str,
         profile: Option<&str>,
     ) -> Result<Assignment> {
-        if let Some(refusal) = assignment.work_kind_refusal() {
-            return Err(refusal);
+        self.claim_profile_kind(assignment, client_agent_id, profile, None, None)
+    }
+
+    fn claim_profile_kind(
+        &mut self,
+        assignment: &Assignment,
+        client_agent_id: &str,
+        profile: Option<&str>,
+        kind: Option<&str>,
+        session_key: Option<&str>,
+    ) -> Result<Assignment> {
+        if kind.is_none() {
+            if let Some(refusal) = assignment.work_kind_refusal() {
+                return Err(refusal);
+            }
+        } else if assignment.unsupported_kind.as_deref() != kind {
+            return Err(Error::rejected(
+                "assignment work kind does not match the requested kind",
+            ));
         }
         self.remember_discovered(assignment)?;
         let mut body = json!({
@@ -1289,6 +1370,12 @@ impl<H: CoordHttp> Coordinator<H> {
         if let Some(profile) = profile {
             body["profile_id"] = json!(profile);
         }
+        if let Some(kind) = kind {
+            body["work_kind"] = json!(kind);
+        }
+        if let Some(key) = session_key {
+            body["session_key"] = json!(key);
+        }
         let fresh_claim = assignment.claim_id.is_none();
         let path = format!("{}/{}/claim", self.base(), assignment.assignment_id);
         let value = match self.exchange("POST", &path, Some(&body)) {
@@ -1297,7 +1384,11 @@ impl<H: CoordHttp> Coordinator<H> {
             // an invalid body before any effect. The profile is descriptive,
             // never authority, so claiming without it is the same claim under
             // the same client id — say so, and keep the fence.
-            Err(error) if profile.is_some() && error.code() == Some("invalid_request") => {
+            Err(error)
+                if kind.is_none()
+                    && profile.is_some()
+                    && error.code() == Some("invalid_request") =>
+            {
                 eprintln!(
                     "cadence: this board does not accept a profile on a claim; claiming without \
                      it — the profile is not recorded here"
@@ -1329,6 +1420,11 @@ impl<H: CoordHttp> Coordinator<H> {
             || claimed.client_agent_id.as_deref() != Some(client_agent_id)
             || claimed.claim_id.is_none()
             || claimed.state != "running"
+            || kind.is_some_and(|kind| claimed.unsupported_kind.as_deref() != Some(kind))
+            || session_key.is_some_and(|key| claimed.session_key.as_deref() != Some(key))
+            || (kind.is_some() && claimed.reported_head_sha.is_some())
+            || (kind.is_some()
+                && (claimed.action != assignment.action || claimed.target != assignment.target))
         {
             return Err(assignment_unknown(&self.org_id, &path, Some(&body)));
         }
@@ -1407,8 +1503,10 @@ impl<H: CoordHttp> Coordinator<H> {
             assignment_custody_failed(&self.org_id, "claim", &claimed, &body, error)
         })?;
         // The confirmed row is authoritative, but must never start unsupported work.
-        if let Some(refusal) = claimed.confirmed_kind_refusal("claim") {
-            return Err(refusal);
+        if kind.is_none() {
+            if let Some(refusal) = claimed.confirmed_kind_refusal("claim") {
+                return Err(refusal);
+            }
         }
         Ok(claimed)
     }
@@ -2430,10 +2528,28 @@ impl<H: CoordHttp> Coordinator<H> {
         text: Option<&str>,
         head: Option<&str>,
     ) -> Result<Assignment> {
+        self.report_claimed_kind(
+            assignment, claim_id, generation, state, text, head, None, None, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report_claimed_kind(
+        &mut self,
+        assignment: &str,
+        claim_id: &str,
+        generation: u64,
+        state: &str,
+        text: Option<&str>,
+        head: Option<&str>,
+        kind: Option<&str>,
+        artifact: Option<&str>,
+        custody: Option<&repo_free::Custody>,
+    ) -> Result<Assignment> {
         if !prefixed_id(assignment, "hla_") || !prefixed_id(claim_id, "hlc_") {
             return Err(Error::rejected("report is missing its claim"));
         }
-        let body = wire::report_body(
+        let mut body = wire::report_body(
             &wire::ReportIdentity {
                 organization_id: &self.org_id,
                 claim_id,
@@ -2443,6 +2559,23 @@ impl<H: CoordHttp> Coordinator<H> {
             text,
             head,
         )?;
+        if let Some(kind) = kind {
+            body["work_kind"] = json!(kind);
+        }
+        if let Some(artifact) = artifact {
+            body["deliverable"] = json!({"type": "artifact", "ref": artifact});
+        }
+        if kind.is_some()
+            && serde_json::to_vec_pretty(&body)
+                .map_err(|_| Error::rejected("invalid report"))?
+                .len()
+                > 8192
+        {
+            return Err(Error::invalid(
+                "payload_too_large",
+                "hosted report exceeds the body limit",
+            ));
+        }
         let path = format!("{}/{assignment}/report", self.base());
         match self.exchange("POST", &path, Some(&body)) {
             Ok(value) => {
@@ -2455,10 +2588,26 @@ impl<H: CoordHttp> Coordinator<H> {
                     || reported.state != state
                     || text.is_some_and(|text| reported.text.as_deref() != Some(text))
                     || head.is_some_and(|head| reported.reported_head_sha.as_deref() != Some(head))
+                    || kind.is_some_and(|kind| reported.unsupported_kind.as_deref() != Some(kind))
+                    || artifact.is_some_and(|artifact| {
+                        reported.deliverable.as_ref()
+                            != Some(&json!({"type":"artifact","ref":artifact}))
+                    })
+                    || custody.is_some_and(|c| {
+                        reported.issue_id != c.issue
+                            || reported.action != "start"
+                            || reported.target.as_deref() != Some(c.subject.as_str())
+                            || reported.client_agent_id.as_deref()
+                                != Some(session_client_agent_id(&c.profile).as_str())
+                            || reported.profile_id.as_deref() != Some(c.profile.as_str())
+                            || reported.session_key.as_deref() != Some(c.key.as_str())
+                            || reported.reported_head_sha.is_some()
+                    })
                 {
                     return Err(assignment_unknown(&self.org_id, &path, Some(&body)));
                 }
                 self.with_ledger(|ledger| {
+                    let mut matched = false;
                     for attempt in ledger.attempts.values_mut() {
                         if attempt.assignment_id.as_deref() != Some(reported.assignment_id.as_str())
                         {
@@ -2466,9 +2615,11 @@ impl<H: CoordHttp> Coordinator<H> {
                         }
                         if attempt.claim_id.as_deref() != Some(claim_id)
                             || attempt.generation != Some(generation)
+                            || (kind.is_some() && (attempt.fenced || attempt_ended(&attempt.state)))
                         {
                             continue;
                         }
+                        matched = true;
                         stamp(attempt, &reported);
                         if matches!(reported.state.as_str(), "failed" | "result" | "cancelled") {
                             attempt.kickoff_message = None;
@@ -2485,6 +2636,11 @@ impl<H: CoordHttp> Coordinator<H> {
                             }
                         }
                     }
+                    if kind.is_some() && !matched {
+                        return Err(Error::rejected(
+                            "claim custody changed while the report was in flight",
+                        ));
+                    }
                     Ok(())
                 })
                 .map_err(|error| {
@@ -2496,8 +2652,10 @@ impl<H: CoordHttp> Coordinator<H> {
                         error,
                     )
                 })?;
-                if let Some(refusal) = reported.confirmed_kind_refusal("report") {
-                    return Err(refusal);
+                if kind.is_none() {
+                    if let Some(refusal) = reported.confirmed_kind_refusal("report") {
+                        return Err(refusal);
+                    }
                 }
                 Ok(reported)
             }
@@ -2636,6 +2794,218 @@ impl<H: CoordHttp> Coordinator<H> {
         let queued = self.queue(issue, "start", Some(&subject))?;
         let ready = self.prepare_owned(queued, &subject)?;
         self.activate(&ready, &root, name, &alias, deliver)
+    }
+
+    /// Claim repo-free work for this external profile session without opening a lane.
+    pub fn start_repo_free(&mut self, issue: &str, profile: &str, kind: &str) -> Result<Value> {
+        self.ensure_active()?;
+        if !hosted_id(issue)
+            || !prefixed_id(profile, "ap_")
+            || !matches!(kind, "research" | "design" | "business" | "manual")
+        {
+            return Err(Error::rejected(
+                "repo-free start requires an issue, hosted profile, and supported kind",
+            ));
+        }
+        let subject = self.subject_id.clone().ok_or_else(|| {
+            Error::invalid(
+                "config_required",
+                "this workspace login has no directory subject; nothing was started",
+            )
+        })?;
+        let _issue_lock = self.assignment_lock(issue)?;
+        let live = self.live_for_issue(issue)?;
+        let mut prior = self.repo_free_issue(issue)?;
+        if let Some(record) = &prior {
+            if record.subject != subject
+                || record.issuer != self.issuer
+                || record.audience != self.audience
+            {
+                return Err(Error::invalid(
+                    "fenced",
+                    "repo-free intent belongs to another login",
+                ));
+            }
+            // Absence from the live list is not terminal evidence. Read the
+            // exact saved assignment before retiring an uncertain report.
+            if let Some(id) = record
+                .assignment
+                .as_deref()
+                .filter(|id| live.as_ref().is_none_or(|row| row.assignment_id != *id))
+            {
+                let path = format!("{}/{id}", self.base());
+                let value = self.exchange("GET", &path, None)?;
+                let ended = self.parse_owned(&value)?;
+                if ended.assignment_id != id
+                    || ended.issue_id != issue
+                    || ended.action != "start"
+                    || ended.unsupported_kind.as_deref() != Some(record.kind.as_str())
+                    || record
+                        .generation
+                        .is_none_or(|generation| ended.generation < generation)
+                    || !attempt_ended(&ended.state)
+                {
+                    return Err(Error::unknown(
+                        "the previous repo-free assignment is not confirmed terminal; no new start was sent",
+                    ));
+                }
+                self.remember_discovered(&ended)?;
+                self.repo_free_retire(record)?;
+                prior = None;
+            } else if record.profile != profile || record.kind != kind {
+                return Err(Error::invalid(
+                    "fenced",
+                    "repo-free intent belongs to another session or kind",
+                ));
+            }
+        }
+        if prior.is_none() && live.as_ref().is_some_and(|row| row.state != "queued") {
+            return Err(Error::invalid("fenced", "another session holds this claim"));
+        }
+        if prior.is_none() {
+            let pending = self.with_ledger(|ledger| {
+                Ok(ledger
+                    .attempts
+                    .values()
+                    .any(|a| a.issue_id == issue && unbound_provisional(a)))
+            })?;
+            if pending {
+                return Err(Error::invalid(
+                    "fenced",
+                    "an unresolved creation already exists for this issue",
+                ));
+            }
+        }
+        let mut custody = prior.unwrap_or_else(|| repo_free::Custody {
+            issue: issue.to_string(),
+            subject: subject.clone(),
+            issuer: self.issuer.clone(),
+            audience: self.audience.clone(),
+            profile: profile.to_string(),
+            kind: kind.to_string(),
+            key: operation_id(),
+            create_pending: live.is_none(),
+            create_sent: false,
+            assignment: None,
+            generation: None,
+            claim: None,
+        });
+        if let Some(row) = live.as_ref() {
+            if !custody.create_pending
+                && (row.unsupported_kind.as_deref() != Some(kind)
+                    || row.target.as_deref() != Some(subject.as_str())
+                    || row.action != "start")
+            {
+                return Err(Error::invalid(
+                    "assignment_live",
+                    "the live assignment has a different kind or owner",
+                ));
+            }
+        }
+        let first_create = !custody.create_sent;
+        if custody.create_pending {
+            custody.create_sent = true;
+        }
+        self.repo_free_store(&custody)?;
+        // An uncertain create is replayed with the existing ledger idempotency key,
+        // never replaced by a fresh operation even if the list already shows a row.
+        let ready = if custody.create_pending {
+            self.queue_kind(issue, "start", Some(&subject), Some(kind), first_create)?
+        } else {
+            live.ok_or_else(|| Error::unknown("the recorded repo-free assignment is not visible; reconcile it before retrying"))?
+        };
+        if ready.unsupported_kind.as_deref() != Some(kind)
+            || ready.target.as_deref() != Some(subject.as_str())
+            || ready.issue_id != issue
+            || ready.action != "start"
+            || ready.reported_head_sha.is_some()
+            || !matches!(ready.state.as_str(), "queued" | "running")
+        {
+            return Err(Error::invalid(
+                "assignment_live",
+                "the live assignment does not match the requested repo-free start",
+            ));
+        }
+        let _lock = self.assignment_lock(&ready.assignment_id)?;
+        if custody
+            .assignment
+            .as_deref()
+            .is_some_and(|id| id != ready.assignment_id)
+            || custody
+                .generation
+                .is_some_and(|generation| generation != ready.generation)
+        {
+            return Err(Error::invalid(
+                "fenced",
+                "assignment identity or generation changed",
+            ));
+        }
+        let client = session_client_agent_id(profile);
+        if ready.state == "running"
+            && (custody.assignment.as_deref() != Some(ready.assignment_id.as_str())
+                || custody.generation != Some(ready.generation)
+                || ready.claim_id.is_none()
+                || custody
+                    .claim
+                    .as_ref()
+                    .is_some_and(|id| Some(id) != ready.claim_id.as_ref())
+                || ready.client_agent_id.as_deref() != Some(client.as_str())
+                || ready.profile_id.as_deref() != Some(profile)
+                || ready.session_key.as_deref() != Some(custody.key.as_str()))
+        {
+            return Err(Error::invalid("fenced", "another session holds this claim"));
+        }
+        if ready.state == "queued" && (ready.claim_id.is_some() || custody.claim.is_some()) {
+            return Err(Error::invalid(
+                "fenced",
+                "the saved claim no longer matches the board",
+            ));
+        }
+        custody.create_pending = false;
+        custody.assignment = Some(ready.assignment_id.clone());
+        custody.generation = Some(ready.generation);
+        self.repo_free_store(&custody)?;
+        self.remember_discovered(&ready)?;
+        let claimed = if ready.state == "queued" {
+            self.claim_profile_kind(
+                &ready,
+                &client,
+                Some(profile),
+                Some(kind),
+                Some(&custody.key),
+            )?
+        } else {
+            ready
+        };
+        if self.claim_already_ended(&claimed)? {
+            return Err(Error::invalid("terminal", "that assignment already ended"));
+        }
+        let active = self.with_ledger(|ledger| {
+            Ok(ledger
+                .attempts
+                .values()
+                .any(|a| claim_still_active(a, &claimed)))
+        })?;
+        if !active {
+            return Err(Error::invalid(
+                "fenced",
+                "claim custody changed before the start receipt",
+            ));
+        }
+        let claim = claimed
+            .claim_id
+            .as_ref()
+            .ok_or_else(|| Error::rejected("claim receipt is missing"))?;
+        custody.claim = Some(claim.clone());
+        self.repo_free_store(&custody).map_err(|error| Error::unknown(format!(
+            "claim was confirmed but its local custody could not be saved: {error}; inspect before retrying")))?;
+        Ok(json!({
+            "version": VERSION, "assignment_id": claimed.assignment_id,
+            "issue_id": claimed.issue_id, "organization_id": claimed.organization_id,
+            "state": claimed.state, "claim_id": claim, "generation": claimed.generation,
+            "client_agent_id": client, "profile": profile, "kind": kind, "actor": "external_session",
+            "guidance": {"code": "report_from_this_session", "text": "Report the result with cadence agent report <assignment> --state result --artifact <qualified-ref>."}
+        }))
     }
 
     /// Start one named issue for the calling session under a reusable
@@ -3045,6 +3415,107 @@ impl<H: CoordHttp> Coordinator<H> {
         Ok(self
             .report_claimed(assignment, &claim_id, generation, state, text, head)?
             .to_json())
+    }
+
+    pub fn report_with_artifact(
+        &mut self,
+        assignment: &str,
+        state: &str,
+        text: Option<&str>,
+        head: Option<&str>,
+        artifact: Option<&str>,
+        verify: impl FnOnce(&str, &str) -> Result<()>,
+    ) -> Result<Value> {
+        let Some(custody) = self.repo_free_for_assignment(assignment)? else {
+            if artifact.is_some() {
+                return Err(Error::rejected(
+                    "--artifact requires a repo-free claim held by this session",
+                ));
+            }
+            return self.report(assignment, state, text, head);
+        };
+        if self.subject_id.as_deref() != Some(custody.subject.as_str())
+            || self.issuer != custody.issuer
+            || self.audience != custody.audience
+        {
+            return Err(Error::invalid(
+                "fenced",
+                "repo-free custody belongs to another login",
+            ));
+        }
+        if !matches!(state, "running" | "blocked" | "failed" | "result") {
+            return Err(Error::rejected(
+                "report state must be running, blocked, failed, or result",
+            ));
+        }
+        if head.is_some() || (state != "result" && artifact.is_some()) {
+            return Err(Error::rejected(
+                "repo-free reports never accept --head; --artifact is only for result",
+            ));
+        }
+        if state == "result"
+            && !artifact.is_some_and(|value| {
+                value.starts_with("hosted:") && value.len() > 7 && value.chars().count() <= 200
+            })
+        {
+            return Err(Error::rejected(
+                "repo-free result requires a qualified --artifact reference",
+            ));
+        }
+        if matches!(state, "blocked" | "failed") && text.unwrap_or("").is_empty() {
+            return Err(Error::rejected("this report requires --text"));
+        }
+        let claim = custody
+            .claim
+            .as_deref()
+            .ok_or_else(|| Error::invalid("fenced", "claim receipt is missing"))?;
+        let generation = custody
+            .generation
+            .ok_or_else(|| Error::invalid("fenced", "claim generation is missing"))?;
+        let _lock = self.assignment_lock(assignment)?;
+        let active = self.with_ledger(|ledger| {
+            Ok(ledger.attempts.values().any(|a| {
+                a.assignment_id.as_deref() == Some(assignment)
+                    && a.claim_id.as_deref() == Some(claim)
+                    && a.generation == Some(generation)
+                    && !a.fenced
+                    && !attempt_ended(&a.state)
+            }))
+        })?;
+        if !active {
+            return Err(Error::invalid(
+                "fenced",
+                "this session no longer holds the repo-free claim",
+            ));
+        }
+        if let Some(reference) = artifact {
+            verify(&custody.issue, reference)?;
+        }
+        let summary = artifact.map(|reference| format!("Artifact: {reference}"));
+        let text = if state == "result" && text.is_none() {
+            summary.as_deref()
+        } else {
+            text
+        };
+        let reported = self.report_claimed_kind(
+            assignment,
+            claim,
+            generation,
+            state,
+            text,
+            None,
+            Some(&custody.kind),
+            artifact,
+            Some(&custody),
+        )?;
+        if attempt_ended(&reported.state) {
+            self.repo_free_retire(&custody).map_err(|error| {
+                Error::unknown(format!(
+                    "the board confirmed {assignment} as {state}, but local custody could not be retired: {error}; inspect before retrying"
+                ))
+            })?;
+        }
+        Ok(reported.to_json())
     }
 
     pub fn reassign(

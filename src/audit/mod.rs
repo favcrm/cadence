@@ -61,6 +61,8 @@ pub use self::approval::verdicts_in;
 pub use self::approval::{approval_check, scope_check, verdicts_check};
 pub use self::delegated::digest;
 pub use self::github::origin_slug;
+#[doc(hidden)]
+pub use self::github::origin_url;
 pub(crate) use self::store::APPROVAL_UNVERIFIED;
 
 use self::approval::*;

@@ -1930,12 +1930,14 @@ fn plan_remap(recorded: &[Repo], candidates: &[PathBuf]) -> Result<(Vec<Mapping>
                 candidate.display()
             ))
         })?;
-        let remote = origin(&root).ok_or_else(|| {
-            Error::rejected(format!(
-                "--repo {} has no origin remote to match by",
-                root.display()
-            ))
-        })?;
+        let remote = crate::origin::url(&root)
+            .filter(|u| !u.is_empty())
+            .ok_or_else(|| {
+                Error::rejected(format!(
+                    "--repo {} has no origin remote to match by",
+                    root.display()
+                ))
+            })?;
         let key = remote_key(&remote);
         if let Some(previous) = by_key.get(&key) {
             if previous != &root {
@@ -1955,7 +1957,11 @@ fn plan_remap(recorded: &[Repo], candidates: &[PathBuf]) -> Result<(Vec<Mapping>
         let to = by_key.get(&key).cloned().or_else(|| {
             let path = Path::new(&repo.path);
             let same = repo_root(path).as_deref() == Some(path)
-                && origin(path).map(|o| remote_key(&o)).as_deref() == Some(key.as_str());
+                && crate::origin::url(path)
+                    .filter(|u| !u.is_empty())
+                    .map(|o| remote_key(&o))
+                    .as_deref()
+                    == Some(key.as_str());
             same.then(|| path.to_path_buf())
         });
         match to {
@@ -2437,7 +2443,7 @@ fn discover_repos(db: &Path) -> Result<Vec<Repo>> {
         if roots.contains_key(&root) {
             continue;
         }
-        if let Some(remote) = origin(&root) {
+        if let Some(remote) = crate::origin::url(&root).filter(|u| !u.is_empty()) {
             roots.insert(root, strip_credentials(&remote));
         }
     }
@@ -2483,10 +2489,6 @@ fn repo_root(dir: &Path) -> Option<PathBuf> {
         return None;
     }
     common.parent()?.canonicalize().ok()
-}
-
-fn origin(root: &Path) -> Option<String> {
-    git(root, &["remote", "get-url", "origin"])
 }
 
 /// A remote URL without userinfo: `https://user:token@host/p` becomes
