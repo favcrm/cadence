@@ -832,6 +832,7 @@ listStatus = 200;
     customer("r2"),
   ]);
   const store = createDecisionsStore(scope);
+  store.acquire();
   await store.reloadDecisions();
   let finishRead!: () => void;
   const settledRead = new Promise<void>((resolve) => { onListRead = resolve; });
@@ -853,6 +854,7 @@ listStatus = 200;
   const [result] = await Promise.all([deciding, checking]);
   assert(afterCheck === beforeCheck && result === "decided", "checking a different receipt does not cancel a valid approval confirmation");
   onScopedDecide = null;
+  store.release();
   store.resetDecisions();
   scopedActions.delete(scope);
 
