@@ -2,6 +2,13 @@
 //!
 //! The integration target also carries acceptance checks for changed gates.
 
+// Preserve the crate-relative Store imports in the relocated acceptance checks.
+#[cfg(feature = "test-seam")]
+use cadence_agent::store;
+
+#[cfg(feature = "test-seam")]
+mod acceptance;
+
 pub(crate) fn repo_root() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
