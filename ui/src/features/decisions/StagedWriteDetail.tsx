@@ -11,6 +11,10 @@ import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
 import ActionBatchDrawer from "./ActionBatchDrawer";
 import ShareRequestDrawer from "./ShareRequestDrawer";
+import { withPrivateOperation } from "../../lib/privateSession";
+import { sessionHeaders } from "../../lib/sessionKey";
+import { openIncomingDelivery } from "../canvas/canvasStore";
+import { parseIncomingDeliveryRead } from "../canvas/incomingDelivery";
 import "./decisions.css";
 
 type Say = (english: string) => string;
@@ -383,12 +387,35 @@ function OverviewTab({ write, domain, via, t }: { write: StagedWrite; domain: St
   );
 }
 
-function EvidenceTab({ write, t }: { write: StagedWrite; t: Say }) {
-  // Incomplete summaries open the raw call automatically; complete ones keep
-  // raw fields (such as expected_revision) behind Show raw per CAD-2186.
+function EvidenceTab({ write, t, onClose }: { write: StagedWrite; t: Say; onClose: () => void }) {
   const [raw, setRaw] = useState(!write.changesComplete);
+  const [sourceError, setSourceError] = useState(false);
+  const openSource = async () => {
+    const source = write.source;
+    if (!source) return;
+    setSourceError(false);
+    try {
+      const value = await withPrivateOperation(async (operation) => {
+        const response = await operation.fetch(`/api/incoming-deliveries/${encodeURIComponent(source.endpoint_id)}/${encodeURIComponent(source.delivery_id)}`, { headers: sessionHeaders(), cache: "no-store" });
+        if (!response.ok) return null;
+        const body: unknown = await response.json();
+        operation.assertCurrent();
+        return parseIncomingDeliveryRead(body, source.endpoint_id, source.delivery_id);
+      });
+      if (!value) { setSourceError(true); return; }
+      openIncomingDelivery(value.delivery);
+      onClose();
+    } catch {
+      setSourceError(true);
+    }
+  };
   return (
     <div className="wi-panel dx-panel">
+      {write.source && <section className="dx-sec">
+        <h4 className="rv-h">{t("Source")}</h4>
+        <button type="button" className="rv-dlnk" onClick={() => void openSource()}>{t("Open delivery")}</button>
+        {sourceError && <p role="status">{t("Incoming delivery unavailable.")}</p>}
+      </section>}
       <section className="dx-sec" aria-label={t("Evidence")}>
         <h4 className="rv-h">{t("Recorded comparison")}</h4>
         <div className="dx-kv-card">
@@ -843,7 +870,9 @@ export default function StagedWriteDetail({
     </p>
   ) : null;
 
-  const via = write.origin === null ? t(store.conversation === null ? "in Home" : "in this conversation") : t("via {via}").replace("{via}", write.origin.via.toLowerCase() === "cli" ? "CLI" : write.origin.via);
+  const via = write.source ? t("from an incoming delivery")
+    : write.origin === null ? t(store.conversation === null ? "in Home" : "in this conversation")
+    : t("via {via}").replace("{via}", write.origin.via.toLowerCase() === "cli" ? "CLI" : write.origin.via);
   const link = safeLink(write.recordLink);
   const where = [write.app, write.target?.label].filter((p): p is string => !!p).join(" · ");
   const domain = stagedDomain(write);
@@ -913,7 +942,7 @@ export default function StagedWriteDetail({
         {
           id: "evidence",
           label: t("Evidence"),
-          panel: <EvidenceTab key={write.id} write={write} t={t} />,
+          panel: <EvidenceTab key={write.id} write={write} t={t} onClose={onClose} />,
         },
         {
           id: "audit",

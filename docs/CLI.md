@@ -893,10 +893,12 @@ cadence --org <org> platform call endpoint_delivery_read --input '{"endpoint_id"
 
 Use receipt IDs from the list to read evidence and any recorded routine
 outcome. Access follows the calling identity's workspace and endpoint grants.
-An authentication-withheld email has no body. HTTP `202` at a webhook edge
-does not prove tenant delivery or routine execution. If the catalog does not
-list these tools, the selected board or caller does not provide access to
-them; there is no fallback to native endpoint administration.
+An authentication-withheld email has no body. Webhook evidence exposes safe
+event fields, not arbitrary payload data. HTTP `202` at the edge does not
+prove tenant delivery or routine execution. A read may return a pending
+proposal ID; only an authorized owner can decide it in the board.
+If the catalog does not list these tools, the selected board or caller does
+not provide access. There is no fallback to native endpoint administration.
 
 ## Connected-read recovery
 

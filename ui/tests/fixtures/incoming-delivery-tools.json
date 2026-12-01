@@ -48,7 +48,7 @@
     "delivery": {
       "id": "epd_0000000000000201",
       "endpoint_id": "ep_demo_hook",
-      "event_id": "whk:snapshot-ready",
+      "event_id": "whk:sha256:ab0b994a9ec7c05b075e5dde951b42315545cf79621f5fc3159676a3e269e948",
       "kind": "webhook",
       "endpoint_slug": "snapshot-ready",
       "target_kind": "routine",
@@ -63,7 +63,7 @@
     },
     "evidence": {
       "state": "available",
-      "text": "{\"type\":\"staging.snapshot.ready\",\"issue\":\"HBR-142\"}",
+      "text": "{\"type\":\"staging.snapshot.ready\"}",
       "attachments": []
     }
   },

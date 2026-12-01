@@ -4,7 +4,7 @@ export interface IncomingDelivery {
   event_id: string;
   kind: "email" | "webhook";
   endpoint_slug: string;
-  target_kind: "routine" | "inbox";
+  target_kind: "routine" | "inbox" | null;
   sender: string;
   subject: string | null;
   outcome: "pending" | "admitted" | "held" | "refused" | "unconfirmed";
@@ -19,6 +19,7 @@ export interface IncomingDeliveryRead {
   v: 1;
   delivery: IncomingDelivery;
   evidence: { state: "available" | "withheld" | "unavailable"; text: string | null; attachments: { name: string; size: number }[] };
+  proposals?: { id: string }[];
 }
 
 const object = (value: unknown): Record<string, unknown> | null =>
@@ -30,7 +31,7 @@ export function parseIncomingDelivery(value: unknown): IncomingDelivery | null {
   const d = object(value);
   if (!d || typeof d.id !== "string" || !d.id || typeof d.endpoint_id !== "string" || !d.endpoint_id ||
       typeof d.event_id !== "string" || (d.kind !== "email" && d.kind !== "webhook") ||
-      typeof d.endpoint_slug !== "string" || (d.target_kind !== "routine" && d.target_kind !== "inbox") ||
+      typeof d.endpoint_slug !== "string" || (d.target_kind !== null && d.target_kind !== "routine" && d.target_kind !== "inbox") ||
       typeof d.sender !== "string" || !nullableString(d.subject) ||
       typeof d.outcome !== "string" || !["pending", "admitted", "held", "refused", "unconfirmed"].includes(d.outcome) ||
       typeof d.auth_withheld !== "boolean" || typeof d.created_at !== "number" || !Number.isFinite(d.created_at) ||
@@ -50,7 +51,7 @@ export function parseIncomingDeliveryRead(value: unknown, endpointId: string, de
   const result = object(value);
   const delivery = result?.v === 1 ? parseIncomingDelivery(result.delivery) : null;
   const evidence = object(result?.evidence);
-  if (!delivery || delivery.endpoint_id !== endpointId || delivery.id !== deliveryId || !evidence ||
+  if (!result || !delivery || delivery.endpoint_id !== endpointId || delivery.id !== deliveryId || !evidence ||
       (evidence.state !== "available" && evidence.state !== "withheld" && evidence.state !== "unavailable") ||
       !nullableString(evidence.text) || !Array.isArray(evidence.attachments)) return null;
   const attachments: { name: string; size: number }[] = [];
@@ -59,6 +60,15 @@ export function parseIncomingDeliveryRead(value: unknown, endpointId: string, de
     if (!attachment || typeof attachment.name !== "string" || typeof attachment.size !== "number" || !Number.isFinite(attachment.size) || attachment.size < 0) return null;
     attachments.push({ name: attachment.name, size: attachment.size });
   }
+  const proposals: { id: string }[] = [];
+  if (result.proposals !== undefined) {
+    if (!Array.isArray(result.proposals)) return null;
+    for (const item of result.proposals) {
+      const proposal = object(item);
+      if (!proposal || typeof proposal.id !== "string" || !/^[a-f0-9]{32}$/.test(proposal.id)) return null;
+      proposals.push({ id: proposal.id });
+    }
+  }
   // Withheld and unavailable evidence can never carry content into the view.
-  return { v: 1, delivery, evidence: { state: evidence.state, text: evidence.state === "available" ? evidence.text : null, attachments: evidence.state === "available" ? attachments : [] } };
+  return { v: 1, delivery, evidence: { state: evidence.state, text: evidence.state === "available" ? evidence.text : null, attachments: evidence.state === "available" ? attachments : [] }, ...(result.proposals === undefined ? {} : { proposals }) };
 }
