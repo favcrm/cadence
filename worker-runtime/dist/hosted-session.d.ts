@@ -39,6 +39,9 @@ export declare class HostedSession<Env extends object = Record<string, unknown>>
     private readonly harness;
     /** The last model the gateway reported in this object's lifetime. */
     private resolvedModel;
+    private cachedTranscriptConversationId;
+    private cachedTranscriptRecords?;
+    private incrementalTranscript?;
     constructor(ctx: DurableObjectState, env: Env, options: HostedSessionOptions);
     /**
      * Board transcript SSE and owner-only diagnostic views. Diagnostic reconnects
@@ -55,6 +58,8 @@ export declare class HostedSession<Env extends object = Record<string, unknown>>
      * Only a host-admitted user message may declare `transcriptRole`.
      */
     ask(prompt: string, operationId?: string, app?: AppScope, transcriptRole?: "operator"): Promise<AskResult>;
+    private resetTranscriptCache;
+    private transcriptRecords;
     /** Map the engine's committed records, including durable input metadata, for the board. */
     transcript(includeThinking: boolean): Promise<ThreadEntry[]>;
     /**

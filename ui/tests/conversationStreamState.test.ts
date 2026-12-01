@@ -193,6 +193,100 @@ async function main() {
   });
   await settle();
   assert(host.querySelector("main")?.getAttribute("data-link") === "live" && host.textContent?.includes("first live answer"), "a proved empty app thread shows its first live answer");
+
+  // Warm masterConversation: steady-state WS master frames update turn/queue
+  // live with 0 GET /api/master/state invalidations and keep canonical actor_identity;
+  // mismatched actor_identity triggers one reconciliation invalidation per identity.
+  let masterStateFetches = 0;
+  const masterFetchCount = (): number => masterStateFetches;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith("/api/master/state")) {
+      masterStateFetches += 1;
+      return new Response(
+        JSON.stringify({
+          alias: "master",
+          identity: { name: null, tone: null, look: "robot", revision: "fixture" },
+          provider: "cadence",
+          endpoint_kind: "durable_object",
+          live: true,
+          model: "thinkingmachines/inkling-2-mini",
+          commands: ["new", "stop", "model", "effort"],
+          turn: null,
+          queue: [],
+          session: { id: "conv-warm" },
+          actor_identity: {
+            scope: "personal",
+            conversation_id: "conv-warm",
+            identity: { name: "Nova", tone: "warm", look: "designer", revision: 5 },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return origFetch(input, init);
+  };
+  await React.act(async () => { root.render(null); });
+  const warm = conversationThread("conv-warm");
+  warm.write(() => ({ exists: true, conversation: "conv-warm", entries: [], pending: [] }));
+  const warmConvMaster = resources.masterConversation("conv-warm");
+  await warmConvMaster.refresh();
+  assert(masterFetchCount() === 1, "initial seed read ran once");
+  function WarmHarness() {
+    const [link, setLink] = React.useState<StreamLink>("connecting");
+    useThreadStream(warm, "/api/threads/master/stream?conversation=conv-warm", true, setLink, undefined, undefined, "conv-warm");
+    return React.createElement("main", { "data-link": link });
+  }
+  await React.act(async () => { root.render(React.createElement(WarmHarness)); });
+  await settle();
+  const warmSameIdentity: MasterState = {
+    alias: "master",
+    identity: { name: null, tone: null, look: "robot", revision: "fixture" },
+    provider: "cadence",
+    endpoint_kind: "durable_object",
+    live: true,
+    model: "thinkingmachines/inkling-2-mini",
+    commands: ["new", "stop", "model", "effort"],
+    turn: { state: "working", message: "m-warm-1", conversation: "conv-warm" },
+    queue: [],
+    session: { id: "conv-warm" },
+    actor_identity: {
+      scope: "personal",
+      conversation_id: "conv-warm",
+      identity: { name: "Nova", tone: "warm", look: "designer", revision: 5 },
+    },
+  };
+  await React.act(async () => {
+    emit(`event: master\ndata: ${JSON.stringify(warmSameIdentity)}\n\n`);
+    emit(`event: master\ndata: ${JSON.stringify({ ...warmSameIdentity, turn: null })}\n\n`);
+  });
+  await settle();
+  assert(masterFetchCount() === 1, `steady-state master frames skip redundant GET /api/master/state (got ${masterFetchCount()})`);
+  assert(warmConvMaster.get().data?.turn === null && warmConvMaster.get().data?.actor_identity?.identity.revision === 5, "live turn updates apply in place");
+
+  const warmStaleIdentity: MasterState = {
+    ...warmSameIdentity,
+    turn: { state: "working", message: "m-warm-2", conversation: "conv-warm" },
+    actor_identity: {
+      scope: "personal",
+      conversation_id: "conv-warm",
+      identity: { name: "Old", tone: "flat", look: "robot", revision: 4 },
+    },
+  };
+  await React.act(async () => {
+    emit(`event: master\ndata: ${JSON.stringify(warmStaleIdentity)}\n\n`);
+  });
+  await settle();
+  assert(masterFetchCount() === 2, `mismatched actor_identity triggers one reconciliation fetch (got ${masterFetchCount()})`);
+  assert(warmConvMaster.get().data?.actor_identity?.identity.revision === 5, "canonical actor_identity revision 5 is never rolled back");
+  await React.act(async () => {
+    emit(`event: master\ndata: ${JSON.stringify({ ...warmStaleIdentity, turn: null })}\n\n`);
+  });
+  await settle();
+  assert(masterFetchCount() === 2, `repeated frames from same pinned stream do not re-fetch (got ${masterFetchCount()})`);
+  globalThis.fetch = origFetch;
+
   globalThis.requestAnimationFrame = originalFrame;
   off();
   await React.act(async () => { root.unmount(); });

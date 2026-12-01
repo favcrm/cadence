@@ -51758,7 +51758,7 @@ async function readAllRecords(scan) {
   } while (cursor !== undefined);
   return records;
 }
-function threadEntries(records, includeThinking, budgetProof, settledBudgetProof) {
+function projectEntrySlice(records, includeThinking, budgetProof, settledBudgetProof, seqOffset = 0, initialPreviousEntry) {
   const entries = [];
   const visible = records.filter((record) => record.kind !== COMPACTION_KIND);
   const all = visible.flatMap((record) => record.kind === RESET_KIND ? [RESET_BOUNDARY, ...record.model ?? []] : record.model ?? []);
@@ -51766,10 +51766,10 @@ function threadEntries(records, includeThinking, budgetProof, settledBudgetProof
   for (const record of visible) {
     if (record.kind === RESET_KIND) {
       position += 1;
-      const previous = entries.at(-1);
+      const previous = entries.at(-1) ?? initialPreviousEntry;
       if (previous !== undefined && !(previous.role === "system" && previous.text === FRESH_START_TEXT)) {
         entries.push({
-          seq: entries.length + 1,
+          seq: seqOffset + entries.length + 1,
           role: "system",
           kind: "message",
           text: FRESH_START_TEXT
@@ -51786,7 +51786,7 @@ function threadEntries(records, includeThinking, budgetProof, settledBudgetProof
         const text = message.content.flatMap((part) => part.type === "text" ? [part.text] : []).join(`
 `).trim();
         entries.push({
-          seq: entries.length + 1,
+          seq: seqOffset + entries.length + 1,
           role: "agent",
           kind: "tool_result",
           text,
@@ -51809,7 +51809,7 @@ function threadEntries(records, includeThinking, budgetProof, settledBudgetProof
           if (!includeThinking || part.thinking.trim().length === 0)
             continue;
           entries.push({
-            seq: entries.length + 1,
+            seq: seqOffset + entries.length + 1,
             role: "agent",
             kind: "thinking",
             text: part.thinking.trim(),
@@ -51820,7 +51820,7 @@ function threadEntries(records, includeThinking, budgetProof, settledBudgetProof
         }
         if (part.type === "toolCall") {
           entries.push({
-            seq: entries.length + 1,
+            seq: seqOffset + entries.length + 1,
             role: "agent",
             kind: "tool_call",
             text: toolCallText(part.name, part.arguments),
@@ -51834,7 +51834,7 @@ function threadEntries(records, includeThinking, budgetProof, settledBudgetProof
         textSeen += 1;
         const final = agent && terminal && textSeen === textCount;
         entries.push({
-          seq: entries.length + 1,
+          seq: seqOffset + entries.length + 1,
           role: operator ? "operator" : agent ? "agent" : "system",
           kind: agent ? final ? "turn_result" : "assistant_text" : "message",
           text: part.text,
@@ -51848,7 +51848,7 @@ function threadEntries(records, includeThinking, budgetProof, settledBudgetProof
       const outputLimitWithoutAnswer = message.stopReason === "length" && textCount === 0;
       if (outputLimitWithoutAnswer || terminalError(all, position) || message.stopReason === "error" && all[position + 1] === undefined && settledBudgetProof?.(record, message.errorMessage) === true) {
         entries.push({
-          seq: entries.length + 1,
+          seq: seqOffset + entries.length + 1,
           role: "agent",
           kind: "turn_result",
           text: "",
@@ -51862,6 +51862,54 @@ function threadEntries(records, includeThinking, budgetProof, settledBudgetProof
     }
   }
   return entries;
+}
+function settledRecordPrefixCount(records) {
+  for (let i = records.length - 1;i >= 0; i--) {
+    const record = records[i];
+    if (record.kind === COMPACTION_KIND)
+      continue;
+    const lastMessage = record.model?.at(-1);
+    if (lastMessage === undefined) {
+      if (record.kind === RESET_KIND)
+        return i + 1;
+      continue;
+    }
+    if (lastMessage.role !== "assistant" || lastMessage.stopReason !== "error") {
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+class IncrementalTranscript {
+  includeThinking;
+  settledRecordCount = 0;
+  settledEntries = [];
+  constructor(includeThinking) {
+    this.includeThinking = includeThinking;
+  }
+  reset() {
+    this.settledRecordCount = 0;
+    this.settledEntries = [];
+  }
+  project(records, budgetProof, settledBudgetProof) {
+    if (records.length < this.settledRecordCount)
+      this.reset();
+    const nextSettled = settledRecordPrefixCount(records);
+    if (nextSettled > this.settledRecordCount) {
+      const newlySettled = projectEntrySlice(records.slice(this.settledRecordCount, nextSettled), this.includeThinking, budgetProof, settledBudgetProof, this.settledEntries.length, this.settledEntries.at(-1));
+      this.settledEntries.push(...newlySettled);
+      this.settledRecordCount = nextSettled;
+    }
+    if (this.settledRecordCount === records.length) {
+      return [...this.settledEntries];
+    }
+    const tailEntries = projectEntrySlice(records.slice(this.settledRecordCount), this.includeThinking, budgetProof, settledBudgetProof, this.settledEntries.length, this.settledEntries.at(-1));
+    return [...this.settledEntries, ...tailEntries];
+  }
+}
+function threadEntries(records, includeThinking, budgetProof, settledBudgetProof) {
+  return projectEntrySlice(records, includeThinking, budgetProof, settledBudgetProof);
 }
 
 // src/failed-turn-context.ts
@@ -58664,6 +58712,9 @@ class HostedSession extends DurableObject {
   };
   harness;
   resolvedModel = null;
+  cachedTranscriptConversationId = null;
+  cachedTranscriptRecords;
+  incrementalTranscript;
   constructor(ctx, env, options) {
     super(ctx, env);
     this.options = options;
@@ -58970,9 +59021,60 @@ data: ${JSON.stringify(entry)}
       operationId: result.operationId
     };
   }
+  resetTranscriptCache() {
+    this.cachedTranscriptConversationId = null;
+    this.cachedTranscriptRecords = [];
+    this.incrementalTranscript?.summary.reset();
+    this.incrementalTranscript?.thinking.reset();
+  }
+  async transcriptRecords(conversation) {
+    const sql = this.ctx?.storage?.sql;
+    const conversationId = conversation.id;
+    const cached = this.cachedTranscriptRecords ??= [];
+    const lastId = cached.at(-1)?.id;
+    if (sql !== undefined && this.cachedTranscriptConversationId === conversationId && cached.length > 0 && typeof lastId === "number") {
+      try {
+        const countRow = sql.exec("SELECT COUNT(*) AS count FROM pi_entries WHERE conversation_id = ? AND id <= ?", conversationId, lastId).toArray()[0];
+        if (Number(countRow?.count) === cached.length) {
+          const tailRows = sql.exec("SELECT id, record FROM pi_entries WHERE conversation_id = ? AND id > ? ORDER BY id ASC", conversationId, lastId).toArray();
+          const appended = [];
+          let valid = true;
+          for (const row of tailRows) {
+            if (typeof row.id !== "number" || typeof row.record !== "string") {
+              valid = false;
+              break;
+            }
+            const parsed = JSON.parse(row.record);
+            if (parsed.id !== row.id || parsed.conversationId !== conversationId) {
+              valid = false;
+              break;
+            }
+            appended.push(parsed);
+          }
+          if (valid) {
+            if (appended.length > 0)
+              cached.push(...appended);
+            return cached;
+          }
+        }
+      } catch {}
+    }
+    this.resetTranscriptCache();
+    const records = await readAllRecords((cursor, limit) => conversation.entries({ order: "ascending" }, limit, cursor, BACKGROUND_CONTEXT));
+    this.cachedTranscriptConversationId = conversationId;
+    this.cachedTranscriptRecords = records;
+    return records;
+  }
   async transcript(includeThinking) {
     const conversation = await this.harness.conversation(this.harness.session().id);
-    return projectedThreadEntries(await readAllRecords((cursor, limit) => conversation.entries({ order: "ascending" }, limit, cursor, BACKGROUND_CONTEXT)), includeThinking, this.options.projectThread, (entry, message) => this.contextBudgetProofs.matches(entry, message), (entry, message) => this.contextBudgetProofs.settled(entry, message));
+    const records = await this.transcriptRecords(conversation);
+    const projectors = this.incrementalTranscript ??= {
+      summary: new IncrementalTranscript(false),
+      thinking: new IncrementalTranscript(true)
+    };
+    const projector = includeThinking ? projectors.thinking : projectors.summary;
+    const entries = projector.project(records, (entry, message) => this.contextBudgetProofs.matches(entry, message), (entry, message) => this.contextBudgetProofs.settled(entry, message));
+    return this.options.projectThread ? [...this.options.projectThread(entries)] : entries;
   }
   sessionSummary(sessionId) {
     return readSessionSummary(this.ctx.storage.sql, this.ctx.id.toString(), sessionId);
