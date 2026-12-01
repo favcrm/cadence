@@ -1330,7 +1330,8 @@ function sitePermissionLabel(permission: string): string {
   if (permission === "siteOwner") return "Owner";
   if (permission === "siteFullUser") return "Full access";
   if (permission === "siteRestrictedUser") return "Restricted (read-only)";
-  return "Unverified";
+  if (permission === "siteUnverifiedUser") return "Unverified";
+  return "Unknown";
 }
 
 function siteKind(siteUrl: string): string {
@@ -1342,7 +1343,15 @@ function siteKind(siteUrl: string): string {
  * expose several exact properties; one can be set as the default when reports
  * omit `site_url`, while other accessible properties remain queryable by name.
  */
-function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: boolean }) {
+function SearchConsoleProperty({
+  row,
+  canWrite,
+  onChanged,
+}: {
+  row: Connection;
+  canWrite: boolean;
+  onChanged?: () => void;
+}) {
   const t = useTranslate();
   const headingId = useId();
   const filterId = useId();
@@ -1352,6 +1361,7 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
   const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
@@ -1360,7 +1370,9 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
     let alive = true;
     setLoading(true);
     setError(null);
+    setActionError(null);
     setNote(null);
+    setFilter("");
     setSites(null);
     setSelected(null);
     setDraft(null);
@@ -1397,7 +1409,7 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
   const save = () => {
     if (!draft || !changed || saving) return;
     setSaving(true);
-    setError(null);
+    setActionError(null);
     setNote(null);
     api
       .connectionSelectSite(row.id, { site_url: draft })
@@ -1405,11 +1417,17 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
         setSelected(reply.site.site_url);
         setDraft(reply.site.site_url);
         setNote(
-          `Default updated. Search Console reports without site_url now use ${reply.site.site_url}.`,
+          t("Default updated. Search Console reports without site_url now use {siteUrl}.").replace(
+            "{siteUrl}",
+            reply.site.site_url,
+          ),
         );
+        onChanged?.();
       })
       .catch((e: unknown) => {
-        setError(e instanceof ApiError && e.message ? e.message : "The default property could not be updated.");
+        setActionError(
+          e instanceof ApiError && e.message ? e.message : "The default property could not be updated.",
+        );
       })
       .finally(() => setSaving(false));
   };
@@ -1417,17 +1435,20 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
   const clearDefault = () => {
     if (selected === null || saving) return;
     setSaving(true);
-    setError(null);
+    setActionError(null);
     setNote(null);
     api
       .connectionClearSite(row.id)
       .then(() => {
         setSelected(null);
         setDraft(null);
-        setNote("Default cleared. Search Console reports now require site_url until a default is set.");
+        setNote(t("Default cleared. Search Console reports now require site_url until a default is set."));
+        onChanged?.();
       })
       .catch((e: unknown) => {
-        setError(e instanceof ApiError && e.message ? e.message : "The default property could not be cleared.");
+        setActionError(
+          e instanceof ApiError && e.message ? e.message : "The default property could not be cleared.",
+        );
       })
       .finally(() => setSaving(false));
   };
@@ -1540,7 +1561,7 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
 
       {!loading && !error && sites !== null && visibleSites.length > 0 && (
         <div
-          className="mt-3 grid gap-1.5"
+          className="mt-3 grid gap-1.5 max-h-80 overflow-y-auto"
           role="radiogroup"
           aria-labelledby={headingId}
           aria-label={t("Search Console properties")}
@@ -1568,6 +1589,7 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
                   disabled={!usable || !canWrite || saving}
                   onChange={() => {
                     setDraft(site.site_url);
+                    setActionError(null);
                     setNote(null);
                   }}
                   className="mt-1 accent-[var(--color-accent)]"
@@ -1595,6 +1617,14 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
             );
           })}
         </div>
+      )}
+
+      {!loading && !error && normalizedFilter && sites !== null && (
+        <p className="mt-1.5 text-micro text-ink-500">
+          {t("Showing {shown} of {total}")
+            .replace("{shown}", String(visibleSites.length))
+            .replace("{total}", String(sites.length))}
+        </p>
       )}
 
       {!loading && !error && restrictedOnly && (
@@ -1647,10 +1677,16 @@ function SearchConsoleProperty({ row, canWrite }: { row: Connection; canWrite: b
         </p>
       )}
 
+      {actionError && (
+        <p className="mt-2 rounded border border-fail/30 bg-fail/5 px-2.5 py-2 text-label text-ink-200 break-words" role="alert">
+          {t(actionError)}
+        </p>
+      )}
+
       {note && (
         <p className="mt-2 flex items-start gap-1.5 text-label text-accent break-words" role="status">
           <IconCheck className="mt-0.5 shrink-0" />
-          <span>{t(note)}</span>
+          <span>{note}</span>
         </p>
       )}
 
@@ -2013,7 +2049,7 @@ export function ConnectionDetail({
       {hosted && <HostedAccountPanel row={row} hosted={hosted} canWrite={canWrite} onChanged={onChanged} />}
 
       {hostedBoard && row.provider === "google_search_console" && (
-        <SearchConsoleProperty row={row} canWrite={canWrite} />
+        <SearchConsoleProperty row={row} canWrite={canWrite} onChanged={onChanged} />
       )}
 
       {hostedBoard && isAssetPinningProvider(row.provider) && (
@@ -2148,7 +2184,7 @@ export function ConnectionDetail({
   );
 }
 
-function ConnectionsGroupedList({
+export function ConnectionsGroupedList({
   rows,
   groups,
   highlightId = null,
@@ -2182,6 +2218,15 @@ function ConnectionsGroupedList({
             <small>{isSmtpSender(row) && row.smtp?.sender ? row.smtp.sender : row.account}</small>
           </span>
           <span className="conn-row-chips">
+            {hosted?.defaultTarget && (
+              <span
+                className="chip bg-ink-800 text-ink-300 font-mono truncate max-w-[14rem]"
+                data-default-target={hosted.defaultTarget}
+                title={hosted.defaultTarget}
+              >
+                {hosted.defaultTarget}
+              </span>
+            )}
             {hosted && (
               <span className="chip bg-ink-800 text-ink-300" data-hosted-visibility={hosted.visibility}>
                 {t(visibilityBadge(hosted))}

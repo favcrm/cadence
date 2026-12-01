@@ -242,6 +242,7 @@ export function hostedAccount(row: Pick<Connection, "hosted">): HostedAccount | 
     lastUsedAt: timeOrNull(h.last_used_at),
     canChangeVisibility: h.can_change_visibility === true,
     tools,
+    defaultTarget: nonEmpty(h.default_target) ? h.default_target.trim() : null,
   };
 }
 
