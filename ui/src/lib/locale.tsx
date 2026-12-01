@@ -1362,7 +1362,6 @@ Object.assign(zhTW, {
   "Approval recorded": "已記錄核准",
   "Denial recorded": "已記錄拒絕",
   "Decision not confirmed": "決定尚未確認",
-  "This browser could not save the decision receipt. Nothing was submitted.": "此瀏覽器無法儲存決定紀錄，未送出任何操作。",
   "Partially applied": "已部分套用",
   "Partially applied · {done}/{total}": "已部分套用 · {done}/{total}",
   "Tool decision recorded.": "已記錄工具決定。",

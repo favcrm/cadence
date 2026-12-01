@@ -56,6 +56,7 @@ const calls: string[] = [];
 let toolsStatus = 200;
 let losePost = false;
 let uncertainExecution = false;
+let receiptsCapability: unknown = true;
 let reads = 0;
 let holdRead = false;
 let releaseRead: (() => void) | undefined;
@@ -69,12 +70,13 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     if (holdRead) {
       holdRead = false;
       const snapshot = JSON.parse(JSON.stringify(rows));
+      const capability = receiptsCapability;
       const gate = Promise.withResolvers<void>();
       releaseRead = gate.resolve;
       await gate.promise;
-      return json({ actions: snapshot });
+      return json({ actions: snapshot, external_approval_receipts: capability });
     }
-    return json({ actions: rows });
+    return json({ actions: rows, external_approval_receipts: receiptsCapability });
   }
   const m = /^\/api\/assist\/actions\/([^/]+)\/(approve|deny)$/.exec(url.pathname);
   if (m && init?.method === "POST") {
@@ -203,8 +205,8 @@ rows = [appRow("a6")];
 await settle(() => assert(button(host, "Review") && !button(host, "Approve") && !button(host, "Always allow"), "app_call keeps Review"));
 await React.act(async () => { root.unmount(); });
 
-// A lost POST is never replayed; checking uses only a scoped GET and cannot grant standing permission.
-calls.length = 0; rows = [mcpRow("lost")]; losePost = true;
+// A legacy list cannot clear an ambiguous POST; checks never grant standing permission.
+calls.length = 0; rows = [mcpRow("lost")]; losePost = true; receiptsCapability = undefined;
 ({ host, root } = await mount(true, "en", "lost-conversation"));
 await settle(() => assert(button(host, "Always allow"), "lost POST card loaded"));
 const lostDetails = host.querySelector("details")!;
@@ -228,43 +230,58 @@ await settle(() => assert(text(host).includes("Approval recorded") && text(host)
 assert(reads === beforeCheck + 2 && calls.join("|") === "approve:lost", "both checks only read; no standing permission write");
 await React.act(async () => { root.unmount(); });
 
-// A fresh store (no retained JS state) must reconcile the tab marker before presenting actions.
+// The current API permits explicit review after a plain pending check, but never resends.
+calls.length = 0; rows = [mcpRow("recover")]; losePost = true; receiptsCapability = true;
+({ host, root } = await mount(true, "en", "recover-conversation"));
+await settle(() => assert(button(host, "Always allow"), "proposal loaded with server receipt capability"));
+await click(button(host, "Always allow"));
+await settle(() => assert(button(host, "Check again"), "lost response requires check"));
+rows[0].status = "pending"; rows[0].result = null;
+receiptsCapability = "true";
+await click(button(host, "Check again"));
+assert(!button(host, "Approve") && button(host, "Check again"), "malformed capability cannot clear ambiguity");
+receiptsCapability = true;
+button(host, "Check again")!.focus();
+await click(button(host, "Check again"));
+await settle(() => assert(button(host, "Approve") && button(host, "Always allow") && button(host, "Reject"), "capable plain pending check restores explicit review"));
+await settle(() => assert(document.activeElement === host.querySelector("summary"), "focus returns to the input disclosure when Check disappears"));
+assert(!text(host).includes("nothing ran") && !text(host).includes("Nothing was submitted"), "pending check makes no claim about a racing request");
+assert(calls.join("|") === "approve:recover" && readQueries[readQueries.length - 1] === "?conversation=recover-conversation", "checks are scoped reads, not resends or standing grants");
+losePost = false;
+await React.act(async () => { root.unmount(); });
+
+// A fresh store reads the durable provider marker without a browser receipt.
 calls.length = 0;
-rows = [mcpRow("reload")];
-losePost = true;
+const durableFixture = require("./fixtures/chat-cards/external-approval-receipt.json");
+receiptsCapability = durableFixture.external_approval_receipts;
+rows = JSON.parse(JSON.stringify(durableFixture.actions));
 ({ host, root } = await mount(true, "en", "reload-conversation", createDecisionsStore("reload-conversation")));
-await settle(() => assert(button(host, "Approve"), "fresh external proposal"));
-await click(button(host, "Approve"));
-await settle(() => assert(button(host, "Check again"), "first scoped POST lost its response"));
-rows[0].status = "pending";
-rows[0].result = null;
+await settle(() => assert(button(host, "Check again") && !button(host, "Approve") && !button(host, "Reject") && !button(host, "Always allow"), "new store cannot decide a durable pending marker"));
 await React.act(async () => { root.unmount(); });
 ({ host, root } = await mount(true, "en", "reload-conversation", createDecisionsStore("reload-conversation")));
-await settle(() => assert(button(host, "Check again") && !button(host, "Approve") && !button(host, "Reject") && !button(host, "Always allow"), "new store cannot decide an unresolved action again"));
+await settle(() => assert(button(host, "Check again") && !button(host, "Approve"), "durable fixture stays read-only in another fresh store"));
 await click(button(host, "Check again"));
-assert(calls.join("|") === "approve:reload" && text(host).includes("Decision not confirmed"), "hard-pending recovery stays read-only");
+assert(calls.length === 0 && text(host).includes("Decision not confirmed"), "durable marker remains read-only");
 rows[0].status = "approved";
 rows[0].result = { ok: false, code: "uncertain" };
 await click(button(host, "Check again"));
 await settle(() => assert(text(host).includes("Approval recorded") && button(host, "Check again"), "confirmed decision does not imply execution succeeded"));
-assert(calls.join("|") === "approve:reload", "only one approval; no standing grant on status reads");
-losePost = false;
+assert(calls.length === 0, "no approval or standing grant on status reads");
 await React.act(async () => { root.unmount(); });
 
-// No durable marker means no external request, and the browser says so.
+// Blocked browser storage does not prevent a normal server-fenced approval.
 calls.length = 0;
 rows = [mcpRow("storage-blocked")];
 ({ host, root } = await mount(true, "en", "storage-conversation"));
 await settle(() => assert(button(host, "Approve"), "proposal visible before storage denial"));
-const storage = win.sessionStorage;
 const storageDescriptor = Object.getOwnPropertyDescriptor(win, "sessionStorage");
 Object.defineProperty(win, "sessionStorage", {
   configurable: true,
-  value: { getItem: storage.getItem.bind(storage), setItem: () => { throw new Error("storage denied"); } },
+  get: () => { throw new Error("storage denied"); },
 });
 try {
   await click(button(host, "Approve"));
-  assert(calls.length === 0 && text(host).includes("Nothing was submitted") && button(host, "Approve"), "no external POST when the receipt cannot be stored");
+  await settle(() => assert(calls.join("|") === "approve:storage-blocked" && text(host).includes("Approval recorded"), "approval works with blocked browser storage"));
 } finally {
   if (storageDescriptor) Object.defineProperty(win, "sessionStorage", storageDescriptor);
   else Reflect.deleteProperty(win, "sessionStorage");

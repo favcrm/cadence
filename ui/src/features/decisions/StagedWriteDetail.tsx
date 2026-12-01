@@ -729,7 +729,13 @@ export default function StagedWriteDetail({
   };
   const check = () => {
     if (busy !== undefined || alwaysBusy) return;
-    void run(() => store.checkDecision(idRef.current));
+    const control = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    void run(() => store.checkDecision(idRef.current)).then(() => {
+      if (control) document.defaultView?.requestAnimationFrame(() => {
+        if (!control.isConnected && document.activeElement === document.body)
+          document.querySelector<HTMLElement>('.crm-drawer[data-drawer="staged"] .crm-drawer-title')?.focus({ preventScroll: true });
+      });
+    });
   };
   const skip = () => {
     if (busy !== undefined || alwaysBusy) return;
@@ -873,10 +879,6 @@ export default function StagedWriteDetail({
   ) : alwaysNote !== null ? (
     <p className="issue-peek-note warn m-0" role="alert">
       {alwaysNote}
-    </p>
-  ) : attempt?.phase === "not-submitted" ? (
-    <p className="issue-peek-note warn m-0" role="alert">
-      {t("This browser could not save the decision receipt. Nothing was submitted.")}
     </p>
   ) : providerUncertain ? (
     <p className="issue-peek-note warn m-0" role="status">

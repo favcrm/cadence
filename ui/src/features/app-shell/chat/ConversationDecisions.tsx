@@ -38,7 +38,6 @@ export default function ConversationDecisions({
     if (result !== "decided") {
       const note = result === "access" ? t("Only the workspace owner can decide this request.")
         : result === "elsewhere" ? t("Already decided elsewhere. See Feed.")
-        : result === "not-submitted" ? t("This browser could not save the decision receipt. Nothing was submitted.")
         : undefined;
       patchInline(write.id, { busy: false, note });
       return;
@@ -55,11 +54,18 @@ export default function ConversationDecisions({
     }
   };
   const inlineCard = (write: StagedWrite) => (
-    <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} onCheck={() => {
+    <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} onCheck={async () => {
+      const control = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const card = control?.closest<HTMLElement>("[data-inline-decided]");
       if (write.status === "pending") {
         setInline((current) => ({ ...current, [write.id]: current[write.id] ?? { busy: false } }));
       }
-      return store.checkDecision(write.id);
+      const result = await store.checkDecision(write.id);
+      if (control && card) document.defaultView?.requestAnimationFrame(() => {
+        if (!control.isConnected && document.activeElement === document.body && card.isConnected)
+          card.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+      });
+      return result;
     }} onDecide={(verb) => void decideInline(write, verb)} />
   );
   const active = [...decisions.pending, ...decisions.decided.filter((row) => isInlineTool(row) && inline[row.id] !== undefined)];
