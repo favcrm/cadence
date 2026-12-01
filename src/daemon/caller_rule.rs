@@ -2093,13 +2093,16 @@ fn keep_or(params: &Value, field: &str, default: Option<&str>) -> Value {
 /// list, so a method missing from one is missing from all.
 #[cfg(test)]
 pub(crate) fn dispatch_methods() -> Vec<String> {
-    let src = include_str!("../daemon.rs");
-    let start = src.find("    fn dispatch_method(\n").expect("dispatch fn");
-    let body = &src[start..];
-    let body = &body[body.find("match method {").expect("match")..];
-    let body = &body[..body
-        .find("other => Err(Error::rejected(format!(\"Unknown method")
-        .expect("end")];
+    let src = include_str!("dispatch.rs");
+    let (_, method) = src
+        .split_once("fn dispatch_method(")
+        .expect("dispatch method");
+    let (_, arms) = method
+        .split_once("\n        match method {\n")
+        .expect("dispatch match");
+    let (body, _) = arms
+        .split_once("\n        }\n")
+        .expect("dispatch match end");
     // rustfmt splits a long `"a" | "b" | "c" =>` arm across lines,
     // so join each arm's continuation lines (they start with `|`)
     // before reading its names — a wrapped arm still counts once.
@@ -2463,12 +2466,9 @@ mod tests {
         );
         assert_eq!(rule_of("update_status"), Some(Rule::Read));
         assert!(!rule_of("update_status").unwrap().checks_connection());
-        // `Handler` means the table admits nobody: the handler itself
-        // proves the connection (`daemon.rs`'s arm runs
-        // `operator_connection`, pinned by
-        // `cad561_update_drain_is_operator_gated_in_the_dispatch`), so
-        // an agent can never pass by being an agent. A table rule that
-        // checked the connection would be the weaker shape.
+        // `Handler` leaves the operator proof to the handler. The
+        // lifecycle acceptance test drives that dispatch as a pane
+        // caller and checks the refusal and unchanged drain state.
         assert!(!rule_of("update_drain").unwrap().checks_connection());
         assert!(!rule_of("update_status").unwrap().checks_connection());
     }
