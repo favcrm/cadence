@@ -16,6 +16,7 @@ import { resourceAppView } from "../src/features/app-shell/assistantResourceNavi
 import { frameRoute, parseRoutePatch, routeFromHref } from "../src/features/workspace-apps/screen/screenRoute";
 import { readOnlyReceipt, READ_ONLY_OPERATIONS } from "../src/features/workspace-apps/screen/screenReadOnly";
 import type { MountReceipt } from "../src/features/workspace-apps/screen/screenLifecycle";
+import { RECORD_CALL_VERBS, RECORD_SLOT_VERBS } from "../src/features/workspace-apps/screen/screenProtocol";
 import { SCREEN_READ_VERBS } from "../src/features/workspace-apps/screen/screenServices";
 
 function equal(actual: unknown, expected: unknown, what: string): void {
@@ -113,6 +114,12 @@ equal([...READ_ONLY_OPERATIONS].sort(), [...SCREEN_READ_VERBS].sort(), "canvas r
 // CAD-2683: a read-only mount keeps the Works reads and drops every Works write and slot.
 const worksReceipt = { ...receipt, operations: ["works.query", "works.get", "works.create", "works.patch", "works.trash", "works.restore", "works.request_review", "works.review", "works.export"] } as unknown as MountReceipt;
 equal(readOnlyReceipt(worksReceipt).operations, ["works.query", "works.get"], "works reads survive; works writes and slots are dropped");
+const brandsReceipt = { ...receipt, operations: ["brands.list", "brands.show", "works.create"] } as unknown as MountReceipt;
+equal(readOnlyReceipt(brandsReceipt).operations, ["brands.list", "brands.show"], "CAD-2959: brands reads survive readOnlyReceipt");
+for (const verb of ["brands.list", "brands.show"]) {
+  equal((RECORD_CALL_VERBS as readonly string[]).includes(verb), true, `${verb} is in RECORD_CALL_VERBS`);
+  equal((RECORD_SLOT_VERBS as readonly string[]).includes(verb), false, `${verb} is not in RECORD_SLOT_VERBS`);
+}
 equal(receipt.operations?.length, 8, "the original receipt is not mutated");
 
 // CAD-2555: a route's params. A route without them has its old shape; the board URL carries them as `p.<name>`.

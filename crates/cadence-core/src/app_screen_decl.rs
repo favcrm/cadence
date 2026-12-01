@@ -405,6 +405,11 @@ pub enum ScreenOperation {
     // operator-session CALL; deliberately not a read-only-mount operation.
     #[serde(rename = "routines.list")]
     RoutinesList,
+    // AOS-847: shared workspace brand kit reads (`global/brands/<slug>/`).
+    #[serde(rename = "brands.list")]
+    BrandsList,
+    #[serde(rename = "brands.show")]
+    BrandsShow,
     // CAD-2706: owner-only hosted Composio connection asset discovery; native
     // execution stays unavailable and read-only mounts never advertise it.
     #[serde(rename = "connections.assets")]
@@ -548,6 +553,9 @@ impl ScreenOperation {
                 // host slot (review, export) and is refused here.
                 | Self::WorksQuery
                 | Self::WorksGet
+                // AOS-847: shared workspace brand kit reads (`global/brands/<slug>/`).
+                | Self::BrandsList
+                | Self::BrandsShow
         )
     }
     pub fn args_limit(self) -> usize {
@@ -2368,6 +2376,30 @@ mod tests {
         let slot_only =
             records_declaration(BODY, &[MAY_RECORDS_SLOT], &["connections.ads.campaigns"]);
         assert!(validate_map(&slot_only, &bodies).is_err());
+    }
+
+    /// CAD-2959 / AOS-847: `brands.list` and `brands.show` are shared workspace
+    /// brand kit reads that parse with `records.call` alone and are allowed on
+    /// read-only mounts.
+    #[test]
+    fn brands_reads_parse_with_records_call_and_allow_read_only_mounts() {
+        let bodies = BTreeMap::from([("client.js".to_string(), BODY.to_string())]);
+        let call = records_declaration(BODY, &[MAY_RECORDS_CALL], &["brands.list", "brands.show"]);
+        let checked = validate_map(&call, &bodies).expect("brands reads validate");
+        assert_eq!(
+            checked.operations(),
+            &[ScreenOperation::BrandsList, ScreenOperation::BrandsShow]
+        );
+        assert!(ScreenOperation::BrandsList.is_screen_read());
+        assert!(ScreenOperation::BrandsShow.is_screen_read());
+        assert!(!ScreenOperation::BrandsList.is_slot());
+        assert!(!ScreenOperation::BrandsShow.is_slot());
+        assert_eq!(ScreenOperation::BrandsList.args_limit(), 16_384);
+        assert_eq!(ScreenOperation::BrandsShow.args_limit(), 16_384);
+        for verb in ["brands.list", "brands.show"] {
+            let slot_only = records_declaration(BODY, &[MAY_RECORDS_SLOT], &[verb]);
+            assert!(validate_map(&slot_only, &bodies).is_err());
+        }
     }
 
     /// The seam this operation exists for: a host-only operation passes the

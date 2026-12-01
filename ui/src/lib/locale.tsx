@@ -303,6 +303,8 @@ Object.assign(zhTW, {
   "Not declared": "未宣告",
   "Read workspace calendar items, including task and routine titles": "讀取工作區行事曆項目，包括任務與例行工作的標題",
   "Read workspace routines": "讀取工作區的例行工作",
+  "Read workspace brand kits": "讀取工作區品牌指南清單",
+  "Read workspace brand kit details": "讀取工作區品牌指南內容",
   "Read connected account lists": "讀取已連結的帳號清單",
   "Start connecting a workspace account": "啟動連結工作區帳號",
   "Import existing ad campaigns and 7-day reporting from connected ad accounts": "從已連結的廣告帳號匯入現有廣告活動與近 7 天成效報表",

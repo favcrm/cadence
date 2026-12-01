@@ -252,6 +252,8 @@ var RECORD_CALL_VERBS = [
 	"works.request_review",
 	"calendar.query",
 	"routines.list",
+	"brands.list",
+	"brands.show",
 	"connections.assets",
 	"connections.connect",
 	"connections.ads.campaigns",
