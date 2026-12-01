@@ -1,18 +1,32 @@
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { useTranslate } from "../../lib/locale";
 import Button from "../../ui/Button";
 
 /** Refresh the existing receipt; this control never submits a decision. */
-export default function CheckActionStatus({ onCheck }: { onCheck: () => Promise<unknown> }) {
+export default function CheckActionStatus({ onCheck, returnFocusTo }: {
+  onCheck: () => Promise<unknown>;
+  returnFocusTo?: RefObject<HTMLElement | null>;
+}) {
   const t = useTranslate();
   const [checking, setChecking] = useState(false);
   return (
-    <Button size="sm" loading={checking} onClick={async () => {
+    <Button size="sm" loading={checking} onClick={async (event) => {
+      const control = event.currentTarget;
+      const doc = control.ownerDocument;
+      const wasFocused = doc.activeElement === control;
       setChecking(true);
       try {
         await onCheck();
       } finally {
         setChecking(false);
+        if (wasFocused && returnFocusTo) {
+          doc.defaultView?.requestAnimationFrame(() => {
+            // Do not take focus if the reader moved on during the check.
+            if (doc.activeElement !== doc.body) return;
+            const target = control.isConnected ? control : returnFocusTo.current;
+            if (target?.isConnected) target.focus({ preventScroll: true });
+          });
+        }
       }
     }}>
       {t(checking ? "Checking…" : "Check again")}

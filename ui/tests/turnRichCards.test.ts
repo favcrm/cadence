@@ -228,7 +228,7 @@ check(
 
 // Decision and provider outcome remain distinct in the Home receipt.
 {
-  const input = { slug: "gmail_send", toolkit: "gmail", effect: "send", connection_id: "c", account: "a@b.test", args: "{}" };
+  const input = { slug: "gmail_send", toolkit: "gmail", effect: "send", connection_id: "c", account: "a@b.test", args: JSON.stringify({ subject: "Exact sent input" }) };
   const approved = parseStagedRow({ id: ID, tool: "connected_effect", status: "approved", createdAt: 1, input })!;
   const unconfirmed = renderToStaticMarkup(createElement(HomeToolReceipt, { write: approved, source: sourceWith([approved]) }));
   check(unconfirmed.includes("Approval recorded") && unconfirmed.includes("Tool execution unconfirmed"), "approval without provider success remains unconfirmed");
@@ -236,6 +236,7 @@ check(
   const sent = { ...approved, result: { ok: true } };
   const sentHtml = renderToStaticMarkup(createElement(HomeToolReceipt, { write: sent, source: sourceWith([sent]) }));
   check(sentHtml.includes("Approval recorded") && sentHtml.includes(">Sent<") && !sentHtml.includes("Check again"), "explicit provider success records the send separately");
+  check(sentHtml.includes("Exact sent input") && sentHtml.includes("a@b.test"), "the terminal receipt retains the reviewed input and destination");
 }
 
 // Durable uncertainty survives a reload and keeps the exact destination reviewable.

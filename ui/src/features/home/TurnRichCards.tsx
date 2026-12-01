@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslate } from "../../lib/locale";
 import type { WorkspaceSkillSummary } from "../../lib/types";
 import Link from "../../ui/Link";
@@ -165,6 +165,7 @@ export function HomeToolReceipt({ write, source: providedSource }: { write: Stag
   const t = useTranslate();
   const contextSource = useContext(StagedSourceContext);
   const source = providedSource ?? contextSource;
+  const summary = useRef<HTMLElement>(null);
   const { title, connection, tool } = toolReviewLabel(write);
   const destination = externalToolDestination(write);
   const { decision, execution } = externalToolReceipt(write);
@@ -174,7 +175,7 @@ export function HomeToolReceipt({ write, source: providedSource }: { write: Stag
   return (
     <div className="min-w-0 text-right" data-chat-message="user" data-tool-decision-receipt>
       <details className="form-receipt tool-decision-receipt">
-        <summary>
+        <summary ref={summary}>
           <span className={approved ? "text-ok" : "text-ink-400"} aria-hidden>{approved ? "✓" : "↳"}</span>
           {decision && <strong>{t(decision)}</strong>}
           {at !== null && Number.isFinite(at.getTime()) && (
@@ -186,7 +187,7 @@ export function HomeToolReceipt({ write, source: providedSource }: { write: Stag
         <dl className="turncard-fields">
           <div className="turncard-field"><dt>{t("Tool")}</dt><dd><bdi>{tool}</bdi></dd></div>
           {destination && <div className="turncard-field"><dt>{t("Destination")}</dt><dd><bdi>{destination}</bdi></dd></div>}
-          {uncertain && <div className="turncard-field"><dt>{t("Arguments")}</dt><dd><bdi>{visible(write.raw)}</bdi></dd></div>}
+          <div className="turncard-field"><dt>{t("Arguments")}</dt><dd><bdi>{visible(write.raw)}</bdi></dd></div>
           {approved && <div className="turncard-field"><dt>{t("Approval scope")}</dt><dd>{t("This request")}</dd></div>}
           {execution && <div className="turncard-field"><dt>{t("Tool result")}</dt><dd>{t(execution)}</dd></div>}
           {uncertain ? (
@@ -195,7 +196,7 @@ export function HomeToolReceipt({ write, source: providedSource }: { write: Stag
             <div className="turncard-field"><dt>{t("Tool result")}</dt><dd>{reasonText(failureReason(write), t)}</dd></div>
           )}
         </dl>
-        {uncertain && source && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} />}
+        {uncertain && source && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} returnFocusTo={summary} />}
       </details>
     </div>
   );
