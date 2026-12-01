@@ -40,6 +40,7 @@ export default function InlineToolDecision({
   onDecide,
   onCheck,
   unconfirmed,
+  externalApprovalReceipts,
   t,
 }: {
   entry: InlineEntry;
@@ -47,6 +48,7 @@ export default function InlineToolDecision({
   onDecide: (verb: InlineVerb) => void;
   onCheck: () => Promise<unknown>;
   unconfirmed: boolean;
+  externalApprovalReceipts: boolean;
   t: (key: string) => string;
 }) {
   const { write, busy, alwaysAllowed, note } = entry;
@@ -65,6 +67,7 @@ export default function InlineToolDecision({
   const receipt = externalToolReceipt(write);
   const uncertain = receipt.execution === "Tool execution unconfirmed";
   const decided = unconfirmed || receipt.decision !== null || uncertain;
+  const legacy = write.status === "pending" && (!externalApprovalReceipts || write.externalApprovalReceipts !== true);
   const heading = t("Run {tool} on {connection}?")
     .replace("{tool}", () => `⁨${isolate(tool)}⁩`)
     .replace("{connection}", () => `⁨${isolate(connection)}⁩`);
@@ -95,8 +98,11 @@ export default function InlineToolDecision({
       {decided ? (
         <>
           {note && <p className="m-0 text-label text-ink-400" role="status">{note}</p>}
+          {legacy && <p className="m-0 text-label text-ink-400">{t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</p>}
           {(unconfirmed || uncertain) && <CheckActionStatus onCheck={onCheck} />}
         </>
+      ) : legacy ? (
+        <p className="m-0 text-label text-ink-400">{t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</p>
       ) : (
       <div className="flex gap-2">
         <Button size="sm" variant="primary" disabled={busy || !armed} onClick={guarded("approve")}>{t("Approve")}</Button>

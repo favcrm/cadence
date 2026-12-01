@@ -213,7 +213,7 @@ async function main() {
   const jsonResp = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "Content-Type": "application/json" } });
   globalThis.fetch = (async (input: unknown) => {
     const url = new URL(String(input), "http://localhost");
-    if (url.pathname === "/api/assist/actions") return jsonResp({ actions });
+    if (url.pathname === "/api/assist/actions") return jsonResp({ actions, external_approval_receipts: true });
     return jsonResp({});
   }) as typeof fetch;
 
@@ -282,6 +282,7 @@ async function main() {
     attempts: new Map(),
     notice: null,
     failedUnseen: false,
+    externalApprovalReceipts: true,
   };
   await React.act(async () => {
     turnRoot.render(

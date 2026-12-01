@@ -35,6 +35,7 @@ const { createDecisionsStore } = require("../src/features/decisions/useDecisions
 
 const mcpRow = (id: string) => ({
   id, tool: "custom_mcp_effect", status: "pending", createdAt: Date.now() - 60_000, decidedAt: null,
+  externalApprovalReceipts: true,
   input: {
     connection_id: "conn_1", connection_name: "Acme Billing", endpoint_host: "mcp.acme.example",
     tool: "create_invoice", snapshot_revision: 3, args: JSON.stringify({ customer: "Marlow Books" }),
@@ -43,6 +44,7 @@ const mcpRow = (id: string) => ({
 });
 const connectedRow = (id: string, account: string) => ({
   id, tool: "connected_effect", status: "pending", createdAt: Date.now() - 60_000, decidedAt: null,
+  externalApprovalReceipts: true,
   input: { connection_id: id, slug: "send_message", toolkit: "mail", account, effect: "send", args: JSON.stringify({ body: "Hello" }), preview: { title: "Send message", toolkit_label: "Mail", account: "Shared name", kind: "message", fields: [] } },
   result: null,
 });
@@ -56,6 +58,7 @@ let rows: Array<{ id: string; status: string; [k: string]: unknown }> = [];
 const calls: string[] = [];
 let toolsStatus = 200;
 let losePost = false;
+let denySettlement = false;
 let uncertainExecution = false;
 let receiptsCapability: unknown = true;
 let reads = 0;
@@ -83,7 +86,7 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   if (m && init?.method === "POST") {
     calls.push(`${m[2]}:${m[1]}`);
     const row = rows.find((r) => r.id === m[1])!;
-    row.status = m[2] === "approve" ? "approved" : "denied";
+    row.status = m[2] === "approve" && !denySettlement ? "approved" : "denied";
     if (m[2] === "approve") row.result = uncertainExecution ? { ok: false, code: "uncertain" } : { ok: true };
     if (losePost) throw new Error("reply lost");
     return json({ ok: true });
@@ -174,6 +177,16 @@ await settle(() => assert(text(host).includes("Approval recorded · create_invoi
 assert(calls.length === 2 && calls[0] === "approve:a2" && calls[1] === `tools:${JSON.stringify({ tools: [{ tool_name: "create_invoice", mode: "read" }] })}`, "approve then read: " + calls.join("|"));
 await React.act(async () => { root.unmount(); });
 
+// A competing denial is a settled decision, not permission to update the tool.
+calls.length = 0; rows = [mcpRow("denied-always")]; denySettlement = true;
+({ host, root } = await mount(true, "en", "denied-always"));
+await settle(() => assert(button(host, "Always allow"), "standing permission proposal loaded"));
+await click(button(host, "Always allow"));
+await settle(() => assert(text(host).includes("Denial recorded"), "competing denial is shown"));
+assert(calls.join("|") === "approve:denied-always" && !text(host).includes("Always allowed"), "denial never grants standing permission");
+denySettlement = false;
+await React.act(async () => { root.unmount(); });
+
 // A refused mode update leaves the call approved and says why.
 calls.length = 0; rows = [mcpRow("a3")]; toolsStatus = 409;
 ({ host, root } = await mount(true, "en", "c3"));
@@ -205,9 +218,54 @@ rows = [appRow("a6")];
 ({ host, root } = await mount(true, "en", "c6"));
 await settle(() => assert(button(host, "Review") && !button(host, "Approve") && !button(host, "Always allow"), "app_call keeps Review"));
 await React.act(async () => { root.unmount(); });
+// A fresh tab cannot know whether a legacy server already admitted this request.
+for (const capability of [undefined, false, "true", 1]) {
+  calls.length = 0; rows = [mcpRow("fresh-legacy")]; receiptsCapability = capability;
+  const fresh = createDecisionsStore("fresh-legacy");
+  ({ host, root } = await mount(true, "en", "fresh-legacy", fresh));
+  await settle(() => assert(text(host).includes("External decisions require a newer board API."), "legacy proposal explains the upgrade"));
+  assert(text(host).includes("create_invoice") && host.querySelector("details"), "legacy proposal remains visible");
+  assert(!text(host).includes("Decision not confirmed") && !button(host, "Check again"), "untouched proposal does not invent an ambiguous decision");
+  assert(!button(host, "Approve") && !button(host, "Always allow") && !button(host, "Reject"), "legacy proposal offers no external decisions");
+  assert(await fresh.decide("fresh-legacy", "approve") === "unavailable" && await fresh.decide("fresh-legacy", "deny") === "unavailable", "central decision path also fails closed");
+  assert(calls.length === 0, "fresh legacy mount and attempted decisions do not mutate");
+  await React.act(async () => { root.unmount(); });
+}
+
+// An upgraded list does not fence rows staged before the upgrade.
+for (const marker of [undefined, false, "true", 1]) {
+  calls.length = 0; receiptsCapability = true;
+  rows = [{ ...mcpRow("pre-upgrade"), externalApprovalReceipts: marker }];
+  const store = createDecisionsStore("pre-upgrade");
+  ({ host, root } = await mount(true, "en", "pre-upgrade", store));
+  await settle(() => assert(text(host).includes("check its original outcome"), "pre-upgrade row explains safe redrafting"));
+  assert(!button(host, "Approve") && !button(host, "Reject") && !button(host, "Always allow"), "unfenced row has no decisions");
+  assert(await store.decide("pre-upgrade", "approve") === "unavailable" && await store.decide("pre-upgrade", "deny") === "unavailable", "central guard requires the literal row marker");
+  assert(calls.length === 0, "pre-upgrade row never posts");
+  await React.act(async () => { root.unmount(); });
+}
+
+// A request sent by an old client remains ambiguous after the API upgrades.
+calls.length = 0; receiptsCapability = true; rows = [mcpRow("old-inflight")]; losePost = true;
+({ host, root } = await mount(true, "en", "old-inflight"));
+await settle(() => assert(button(host, "Approve"), "initial fenced proposal"));
+await click(button(host, "Approve"));
+await settle(() => assert(button(host, "Check again"), "lost reply needs a check"));
+rows[0].status = "pending"; rows[0].result = null; delete rows[0].externalApprovalReceipts;
+await click(button(host, "Check again"));
+assert(button(host, "Check again") && !button(host, "Approve") && !button(host, "Reject"), "upgraded list cannot clear an unfenced ambiguous request");
+assert(calls.join("|") === "approve:old-inflight", "checking does not replay the old request");
+losePost = false;
+await React.act(async () => { root.unmount(); });
+
+receiptsCapability = undefined; rows = [mcpRow("legacy-zh")];
+({ host, root } = await mount(true, "zh-TW", "legacy-zh", createDecisionsStore("legacy-zh")));
+await settle(() => assert(text(host).includes("外部決定需要較新版本的看板 API。"), "legacy explanation is translated"));
+await React.act(async () => { root.unmount(); });
+
 
 // A legacy list cannot clear an ambiguous POST; checks never grant standing permission.
-calls.length = 0; rows = [mcpRow("lost")]; losePost = true; receiptsCapability = undefined;
+calls.length = 0; rows = [mcpRow("lost")]; losePost = true; receiptsCapability = true;
 ({ host, root } = await mount(true, "en", "lost-conversation"));
 await settle(() => assert(button(host, "Always allow"), "lost POST card loaded"));
 const lostDetails = host.querySelector("details")!;
@@ -221,6 +279,7 @@ assert(!text(host).includes("Approval recorded") && !text(host).includes("Tool e
 const beforeCheck = reads;
 rows[0].status = "pending";
 rows[0].result = null;
+receiptsCapability = undefined;
 await click(button(host, "Check again"));
 assert(text(host).includes("Decision not confirmed") && !button(host, "Approve") && !button(host, "Always allow") && !button(host, "Reject"), "a pending reread does not establish that the previous POST cannot complete");
 rows[0].status = "approved";

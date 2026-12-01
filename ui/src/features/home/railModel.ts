@@ -224,7 +224,7 @@ export function decidedWriteStatusLabel(
   }
   if (isExternalToolDecision(write)) {
     const receipt = externalToolReceipt(write);
-    return t(receipt.execution ?? receipt.decision ?? "Decision not confirmed");
+    return t(receipt.execution ?? receipt.decision ?? (write.status === "pending" ? "Waiting" : "Decision not confirmed"));
   }
   if (outcome === "failed") return t("Did not apply");
   if (outcome === "unconfirmed") return t("Result not confirmed");

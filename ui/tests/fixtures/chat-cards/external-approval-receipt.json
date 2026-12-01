@@ -5,6 +5,7 @@
       "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "tool": "custom_mcp_effect",
       "status": "pending",
+      "externalApprovalReceipts": true,
       "createdAt": 1700000000000,
       "input": {
         "connection_id": "conn_1",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslate } from "../../lib/locale";
 import type { AgentFeedItem, DocumentFollowUp } from "../../lib/types";
 import Button from "../../ui/Button";
@@ -32,6 +32,7 @@ export default function RailFeedDrawer({
   onOpenIssue,
   onClose,
   onCheckDecision,
+  onReviewDecision,
 }: {
   target: RailFeedTarget | null;
   readOnly: boolean;
@@ -39,6 +40,7 @@ export default function RailFeedDrawer({
   onAskNeed?: (need: HomeNeed) => void;
   onOpenIssue?: (id: string) => void;
   onCheckDecision: (id: string) => Promise<unknown>;
+  onReviewDecision: (id: string) => void;
   onClose: (restoreFocus?: boolean) => void;
 }) {
   const t = useTranslate();
@@ -46,6 +48,7 @@ export default function RailFeedDrawer({
   const assistantName = displayName(actor.read, actor.scope, t);
   const [rawState, setRawState] = useState<{ target: RailFeedTarget | string | null; open: boolean }>({ target: null, open: false });
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const receiptPanel = useRef<HTMLDivElement>(null);
   const rawTarget = target?.kind === "staged_receipt" ? target.write.id : target;
   const showRaw = rawState.target === rawTarget && rawState.open;
 
@@ -288,7 +291,7 @@ export default function RailFeedDrawer({
           id: "detail",
           label: t("Details"),
           panel: (
-            <div className="dx-panel">
+            <div className="dx-panel" ref={receiptPanel} tabIndex={-1}>
               {receipt && (
                 <dl className="dx-kv-card">
                   {destination && <div className="dx-kv-line"><dt>{t("Destination")}</dt><dd><bdi>{isolate(destination)}</bdi></dd></div>}
@@ -296,7 +299,10 @@ export default function RailFeedDrawer({
                   {receipt.execution && <div className="dx-kv-line"><dt>{t("Tool result")}</dt><dd>{t(receipt.execution)}</dd></div>}
                 </dl>
               )}
-              {checkable && <CheckActionStatus onCheck={() => onCheckDecision(write.id)} />}
+              {checkable && <CheckActionStatus onCheck={() => onCheckDecision(write.id)} returnFocusTo={receiptPanel} />}
+              {write.status === "pending" && !isUncertain(write) && (
+                <Button size="sm" onClick={() => onReviewDecision(write.id)}>{t("Review")}</Button>
+              )}
               {write.batch && (
                 <dl className="dx-kv-card">
                   <div className="dx-kv-line">

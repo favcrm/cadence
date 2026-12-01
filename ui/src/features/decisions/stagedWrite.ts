@@ -74,6 +74,8 @@ export interface StagedWrite {
     | "access_request"
     | "action_batch";
   status: StagedStatus;
+  /** True only for actions staged with the external decision fence. */
+  externalApprovalReceipts?: boolean;
   createdAt: number;
   decidedAt: number | null;
   title: string;
@@ -721,6 +723,7 @@ export function parseStagedRow(row: unknown): StagedWrite | null {
     id,
     status: status as StagedStatus,
     createdAt: row.createdAt,
+    externalApprovalReceipts: row.externalApprovalReceipts === true,
     decidedAt: typeof row.decidedAt === "number" && Number.isFinite(row.decidedAt) ? row.decidedAt : null,
     // The share-request fixture names it `decisionReason`; the other tools `decision_reason`.
     decisionReason: str(row.decision_reason) ?? str(row.decisionReason),
@@ -779,6 +782,7 @@ export function outcomeOf(write: StagedWrite): StagedOutcome {
   if (isUncertain(write)) return "unconfirmed";
   if (write.status === "denied") return "denied";
   if (write.result?.ok === false) return "failed";
+  if (write.kind === "custom_mcp_effect" && write.externalApprovalReceipts !== true) return "unconfirmed";
   // Success is only ever what the row says: ok === true (or the ticket a create made).
   if (write.result?.ok === true || (write.kind === "create_issue" && write.result?.ticket)) return "applied";
   return "unconfirmed";

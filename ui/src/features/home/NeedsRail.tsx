@@ -1091,6 +1091,13 @@ export default function NeedsRail({
           : feedTarget}
         readOnly={readOnly}
         onCheckDecision={(id) => homeDecisions.checkDecision(id)}
+        onReviewDecision={(id) => {
+          const queue = staged.pending.map((write) => write.id);
+          const at = queue.indexOf(id);
+          if (at < 0) return;
+          closeFeedDetail(false);
+          reviewStaged(queue, at, detailOpener.current);
+        }}
         onAskFeedItem={onAskFeedItem ? (item) => {
           closeDrawerImmediate();
           onAskFeedItem(item);

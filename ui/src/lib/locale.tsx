@@ -1362,6 +1362,8 @@ Object.assign(zhTW, {
   "Approval recorded": "已記錄核准",
   "Denial recorded": "已記錄拒絕",
   "Decision not confirmed": "決定尚未確認",
+  "External decisions require a newer board API.": "外部決定需要較新版本的看板 API。",
+  "For a request staged before the upgrade, check its original outcome before starting a fresh request.": "對於升級前提出的請求，請先確認原本的結果，再提出新的請求。",
   "Partially applied": "已部分套用",
   "Partially applied · {done}/{total}": "已部分套用 · {done}/{total}",
   "Tool decision recorded.": "已記錄工具決定。",

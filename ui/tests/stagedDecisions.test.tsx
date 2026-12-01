@@ -73,6 +73,7 @@ const issueRow = (id: string) => ({
 let actions: unknown[] = [];
 const scopedActions = new Map<string, Array<{ id: string; status: string; [key: string]: unknown }>>();
 let listStatus = 200;
+let receiptsCapability: unknown = true;
 let listCalls = 0;
 const listScopes: (string | null)[] = [];
 let recruitStream: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -95,7 +96,7 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     await listHold;
     listScopes.push(url.searchParams.get("conversation"));
     const conversation = url.searchParams.get("conversation");
-    return listStatus === 200 ? json({ actions: conversation === null ? actions : scopedActions.get(conversation) ?? [] }) : json({ error: { code: "x" } }, listStatus);
+    return listStatus === 200 ? json({ actions: conversation === null ? actions : scopedActions.get(conversation) ?? [], external_approval_receipts: receiptsCapability }) : json({ error: { code: "x" } }, listStatus);
   }
   const m = /^\/api\/assist\/actions\/([^/]+)\/(approve|deny)$/.exec(url.pathname);
   if (m && init?.method === "POST") {
@@ -1298,6 +1299,7 @@ listStatus = 200;
   const ARGS = { to: "<b>Ana</b>@example.com", subject: "Quote", body: "Line one\n<img src=x onerror=alert(1)>", cc: null, n: 3, opts: { a: [1] } };
   const effect = (id: string, extra: Record<string, unknown> = {}, input: Record<string, unknown> = {}) => ({
     id, tool: "connected_effect", status: "pending", createdAt: Date.now() - AGO, decidedAt: null,
+    externalApprovalReceipts: true,
     origin: { via: "mcp", kind: "agent", label: "Atlas" },
     input: { slug: "gmail_send_email", toolkit: "gmail", effect: "send", connection_id: "ca_1", account: "ops@example.com", args: JSON.stringify(ARGS), ...input },
     ...extra,
@@ -1401,11 +1403,32 @@ listStatus = 200;
     });
     assert(!text(recent).includes("Tool execution unconfirmed"), "acknowledged approval without a provider result is not Completed activity");
     actions = [effect("u1", { status: "approved", decidedAt: Date.now(), result: { ok: true } })];
-    await React.act(async () => { await homeDecisions.reloadDecisions(); });
-    assert(text(receipt).includes("Sent") && !labelled(receipt, "Check again") && text(receipt).includes("ops@example.com"), "a terminal provider result does not remove the receipt's destination");
-    assert(receipt.querySelector("pre") === raw && document.activeElement === disclose, "open evidence stays focused through terminal resolution");
+    const statusCheck = labelled(receipt, "Check again")!;
+    statusCheck.focus();
+    await click(statusCheck);
+    await settle(() => assert(text(receipt).includes("Sent") && !labelled(receipt, "Check again"), "a terminal provider result updates the open receipt"));
+    await settle(() => assert(document.activeElement === receipt.querySelector(".dx-panel"), "focus remains in the dialog when the check disappears"));
+    assert(receipt.querySelector("pre") === raw && text(receipt).includes("ops@example.com"), "open evidence and destination survive resolution");
     await click(labelled(receipt, "Close"));
     assert(text(recent).includes("Sent"), "a confirmed send enters Completed activity");
+    await w.done();
+  }
+  // A restored untouched pending row is waiting, with an explicit handoff to review.
+  actions = [effect("restore", { result: { ok: false, code: "uncertain" } })];
+  {
+    const w = await render();
+    await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
+    const recent = document.querySelector('.needsdrawer [aria-label="Recent activity"]')!;
+    await settle(() => assert(recent.querySelector(".rc-title"), "uncertain action appears in Activity"));
+    await click(recent.querySelector(".rc-title"));
+    const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
+    actions = [effect("restore")];
+    await click(labelled(receipt, "Check again"));
+    await settle(() => assert(labelled(receipt, "Review") && text(receipt).includes("Waiting"), "restored pending action offers review"));
+    assert(!text(receipt).includes("Decision not confirmed") && !text(receipt).includes("Tool execution unconfirmed"), "untouched restored row is not labelled unconfirmed");
+    await click(labelled(receipt, "Review"));
+    await settle(() => assert(drawerEl() && labelled(drawerEl()!, "Allow once"), "review opens the current pending details"));
+    assert(sent() === 0, "checking and reviewing never decide the action");
     await w.done();
   }
   {
@@ -1467,12 +1490,35 @@ listStatus = 200;
   // Always allow approves once and updates the tool pin mode to read.
   const mcpEffect = (id: string) => ({
     id, tool: "custom_mcp_effect", status: "pending", createdAt: Date.now() - AGO, decidedAt: null,
+    externalApprovalReceipts: true,
     input: {
       connection_id: "conn_mcp_demo", connection_name: "EMW Wines", endpoint_host: "emw-mcp.simplebuild.site",
       tool: "cart.add", snapshot_revision: 2, args: JSON.stringify({ sku: "WINE-1" }),
     },
     result: null,
   });
+  receiptsCapability = undefined;
+  actions = [mcpEffect("legacy-mcp")];
+  {
+    const w = await render();
+    await settle(() => assert(w.cards().length === 1, "legacy proposal is visible"));
+    await click(w.cards()[0].querySelector(".todo-hit"));
+    await settle(() => assert(drawerEl() && text(drawerEl()).includes("External decisions require a newer board API."), "legacy drawer explains the upgrade"));
+    assert(!labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Always allow") && !labelled(drawerEl()!, "Don’t allow"), "legacy drawer has no external decision controls");
+    assert(!text(drawerEl()).includes("Nothing has run yet") && !labelled(drawerEl()!, "Check again"), "untouched legacy proposal does not claim an outcome");
+    assert(await homeDecisions.decide("legacy-mcp", "approve") === "unavailable" && await homeDecisions.decide("legacy-mcp", "deny") === "unavailable" && sent() === 0, "legacy drawer and central path send no POST");
+    await w.done();
+  }
+  receiptsCapability = true;
+  actions = [{ ...mcpEffect("old-mcp"), externalApprovalReceipts: undefined }];
+  {
+    const w = await render();
+    await settle(() => assert(w.cards().length === 1, "pre-upgrade row is visible"));
+    await click(w.cards()[0].querySelector(".todo-hit"));
+    await settle(() => assert(text(drawerEl()).includes("check its original outcome"), "pre-upgrade drawer explains safe redrafting"));
+    assert(!labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Always allow") && !labelled(drawerEl()!, "Don’t allow"), "upgraded API does not make old rows actionable");
+    await w.done();
+  }
   actions = [mcpEffect("mcp1")];
   onDecide = (id) => {
     actions = actions.map((a: any) =>
@@ -1497,6 +1543,19 @@ listStatus = 200;
         recorded[1]?.body.tools?.[0]?.mode === "read",
       `Always allow approves then updates tool mode (${JSON.stringify(recorded)})`,
     );
+    await w.done();
+  }
+  onDecide = null;
+  actions = [mcpEffect("mcp-denied")];
+  onDecide = (id) => { actions = actions.map((a) => a.id === id ? { ...a, status: "denied", decidedAt: Date.now(), result: null } : a); };
+  {
+    const w = await render();
+    await settle(() => assert(w.cards().length === 1, "standing permission decision visible"));
+    await click(w.cards()[0].querySelector(".todo-hit"));
+    const before = posts.length;
+    await click(labelled(drawerEl()!, "Always allow"));
+    await settle(() => assert(homeDecisions.currentDecisions().rows.some((row) => row.id === "mcp-denied" && row.status === "denied"), "competing denial settled"));
+    assert(posts.slice(before).every((post) => !post.path.includes("/tools")), "a denial settlement never updates standing permission");
     await w.done();
   }
   onDecide = null;

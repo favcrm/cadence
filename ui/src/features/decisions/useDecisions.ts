@@ -33,7 +33,7 @@ export type Attempt =
   | { phase: "refused"; message: string };
 
 export type Verb = "approve" | "deny";
-export type DecideResult = "decided" | "elsewhere" | "access" | "unconfirmed";
+export type DecideResult = "decided" | "elsewhere" | "access" | "unconfirmed" | "unavailable";
 
 export interface DecisionNotice {
   outcome: StagedOutcome | "elsewhere" | "still-waiting";
@@ -58,6 +58,8 @@ export interface DecisionsState {
   /** Decided, newest first. */
   decided: readonly StagedWrite[];
   attempts: ReadonlyMap<string, Attempt>;
+  /** The currently published list explicitly supports durable external receipts. */
+  externalApprovalReceipts: boolean;
   notice: DecisionNotice | null;
   /** A write that was approved and did not apply, not yet seen in Updates. */
   failedUnseen: boolean;
@@ -69,6 +71,7 @@ const EMPTY: DecisionsState = {
   pending: [],
   decided: [],
   attempts: new Map(),
+  externalApprovalReceipts: false,
   notice: null,
   failedUnseen: false,
 };
@@ -119,8 +122,8 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     for (const fn of listeners) fn();
   }
 
-  const patch = (change: Partial<Pick<DecisionsState, "phase" | "rows" | "attempts" | "notice">>) =>
-    publish({ phase: state.phase, rows: state.rows, attempts: state.attempts, notice: state.notice, ...change });
+  const patch = (change: Partial<Pick<DecisionsState, "phase" | "rows" | "attempts" | "notice" | "externalApprovalReceipts">>) =>
+    publish({ phase: state.phase, rows: state.rows, attempts: state.attempts, notice: state.notice, externalApprovalReceipts: state.externalApprovalReceipts, ...change });
 
   function setAttempt(id: string, attempt: Attempt | null) {
     const attempts = new Map(state.attempts);
@@ -159,6 +162,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
   async function reloadDecisions(): Promise<readonly StagedWrite[] | null> {
     const mine = ++generation;
     listSource = null;
+    if (state.externalApprovalReceipts) patch({ externalApprovalReceipts: false });
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;
@@ -186,7 +190,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
         receipts: typeof body === "object" && body !== null && !Array.isArray(body) &&
           (body as Record<string, unknown>).external_approval_receipts === true,
       };
-      patch({ phase: "ready", rows });
+      patch({ phase: "ready", rows, externalApprovalReceipts: listSource.receipts });
       return rows;
     } catch {
       if (mine !== generation) return null;
@@ -286,6 +290,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     const current = state.rows.find((r) => r.id === id);
     // One decision at a time: a second click while one is in flight is dropped.
     if (current === undefined || current.status !== "pending") return "elsewhere";
+    if (isExternalToolDecision(current) && (current.externalApprovalReceipts !== true || listSource?.rows !== state.rows || listSource.generation !== generation || !listSource.receipts)) return "unavailable";
     if (deciding() || hasPendingExternalUncertainty(current)) return "unconfirmed";
     if (state.attempts.get(id)?.phase === "unconfirmed") return "unconfirmed";
     setAttempt(id, { phase: "busy", verb });
@@ -508,7 +513,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     if (row.status === "pending" && isExternalToolDecision(row)) {
       if (hasPendingExternalUncertainty(row)) return "unconfirmed";
       // A request may still arrive later; the server fence prevents provider replay.
-      if (state.attempts.get(id)?.phase === "unconfirmed" && !listSource.receipts) return "unconfirmed";
+      if (state.attempts.get(id)?.phase === "unconfirmed" && (!listSource.receipts || row.externalApprovalReceipts !== true)) return "unconfirmed";
     }
     if (row.status === "pending") {
       const attempts = new Map(state.attempts);

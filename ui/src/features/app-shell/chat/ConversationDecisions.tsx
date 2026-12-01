@@ -54,7 +54,7 @@ export default function ConversationDecisions({
     }
   };
   const inlineCard = (write: StagedWrite) => (
-    <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} onCheck={async () => {
+    <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t} externalApprovalReceipts={decisions.externalApprovalReceipts} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} onCheck={async () => {
       const control = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const card = control?.closest<HTMLElement>("[data-inline-decided]");
       if (write.status === "pending") {
