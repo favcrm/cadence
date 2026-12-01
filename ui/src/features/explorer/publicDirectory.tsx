@@ -18,7 +18,7 @@ import { onPrivateReadsPaused, onPrivateSessionReset, privateReadsAllowed, priva
 import { sessionHeaders } from "../../lib/sessionKey";
 import { installationAppHref } from "../apps/appViewModel";
 import { AppTile, AppTileSkeletons } from "../apps/AppTile";
-import AppCover from "./AppCover";
+import { AppGlyph } from "./shared";
 import ReleasePanel, { InstalledActions } from "./releasePanel";
 import type { Viewer } from "../projects/work";
 import "./publicDirectory.css";
@@ -79,7 +79,7 @@ import { canOpenInstall, type InstallLifecycleState } from "./installAccess";
 export type InstallRef = Pick<
   Installation,
   "install_id" | "name" | "title" | "removed" | "catalogue"
-> & Partial<Pick<Installation, "version" | "digest" | "catalog_generation" | "project_link" | "i18n" | "listing">> & {
+> & Partial<Pick<Installation, "version" | "digest" | "catalog_generation" | "project_link" | "i18n" | "listing" | "source_kind">> & {
   project?: string;
   /** The tenant's lifecycle word; only an active row can open its app route. */
   state?: InstallLifecycleState;
@@ -337,6 +337,7 @@ export function useBoardInstalls(viewer: Viewer): {
         install_id: row.install_id, name: row.name, title: row.title, version: row.version,
         digest: row.digest, catalog_generation: row.catalog_generation, project_link: row.project_link,
         state: row.state, removed: row.removed, catalogue: row.catalogue, project: row.project_link ?? undefined,
+        source_kind: row.source_kind ?? null,
         i18n: row.i18n, listing: row.listing,
       }));
     const fromHome = (home: HomeInstallation[]): InstallRef[] => home
@@ -344,6 +345,7 @@ export function useBoardInstalls(viewer: Viewer): {
         install_id: row.install_id, name: row.name, title: row.title, version: row.version,
         project_link: row.project ?? "", removed: null, catalogue: row.catalogue ?? null, project: row.project,
         state: row.attention?.state === "removed" ? "removed" : row.attention?.state === "off" ? "disabled" : undefined,
+        source_kind: row.source_kind ?? null,
         i18n: row.i18n, listing: row.listing,
       }));
     const once = () => operator
@@ -389,6 +391,7 @@ export function useBoardInstalls(viewer: Viewer): {
       install_id: row.install_id, name: row.name, title: row.title, version: row.version,
       digest: row.digest, catalog_generation: row.catalog_generation, project_link: row.project_link,
       state: row.state, removed: row.removed, catalogue: row.catalogue, project: row.project_link ?? undefined,
+      source_kind: row.source_kind ?? null,
       i18n: row.i18n, listing: row.listing,
     };
     setRows((current) => [...(current ?? []).filter((item) => item.install_id !== row.install_id), confirmed]);
@@ -866,31 +869,37 @@ export function PublicAppDetail({ id, viewer, onResolved }: { id: string; viewer
   return (
     <article className="pub-detail" aria-label={displayTitle}>
       <p className="pub-back"><Link href="/apps/explore">{t("All published apps")}</Link></p>
-      <header className="pub-heading">
-        {app.listing.category && <p className="pub-category">{localizedAppCategory(app.listing.category, locale)}</p>}
-        <h1 id="pub-title" tabIndex={-1}>{displayTitle}</h1>
-        <p className="pub-intro">{displayIntro}</p>
-        <p className="pub-publisher">
-          {app.listing.publisher ? t("By {publisher}").replace("{publisher}", () => app.listing.publisher!) : app.app}
-          <span className="pub-unverified">{t("Publisher not verified")}</span>
-        </p>
+      <header className="pub-hero">
+        <AppGlyph name={app.app} title={displayTitle} size="xl" />
+        <div className="pub-hero-copy">
+          <div className="pub-hero-eyebrow">
+            {app.listing.category && (
+              <span className="pub-category">{localizedAppCategory(app.listing.category, locale)}</span>
+            )}
+            <span className="pub-publisher">
+              {app.listing.publisher
+                ? t("By {publisher}").replace("{publisher}", () => app.listing.publisher!)
+                : app.app}
+            </span>
+            <span className="pub-unverified">{t("Publisher not verified")}</span>
+            {release && <span className="pub-ver-chip">v{release.version}</span>}
+          </div>
+          <h1 id="pub-title" tabIndex={-1}>{displayTitle}</h1>
+          {displayIntro && <p className="pub-intro">{displayIntro}</p>}
+        </div>
       </header>
       <div className="pub-layout">
         <div className="pub-story">
-          <figure className="pub-cover">
-            <AppCover name={app.app} title={displayTitle} category={app.listing.category} />
-            <figcaption>{t("Illustrative app cover")}</figcaption>
-          </figure>
-          <section className="pub-section">
+          <section className="card pub-card">
             <h2>{t("About this app")}</h2>
-            <p>{displayDescription}</p>
+            <p className="pub-card-copy">{displayDescription}</p>
           </section>
           {highlights.length > 0 && (
-            <section className="pub-section">
+            <section className="card pub-card">
               <h2>{t("What you can do")}</h2>
-              <ul className="pub-features">
+              <ul className="pub-cap-grid">
                 {highlights.map((item, idx) => (
-                  <li key={`${idx}:${item}`}>
+                  <li key={`${idx}:${item}`} className="pub-cap-item">
                     <svg aria-hidden="true" viewBox="0 0 20 20"><path d="m4 10 4 4 8-9" /></svg>
                     <span>{item}</span>
                   </li>
@@ -898,31 +907,59 @@ export function PublicAppDetail({ id, viewer, onResolved }: { id: string; viewer
               </ul>
             </section>
           )}
-          {release?.release_notes && (
-            <section className="pub-section">
-              <h2>{t("What’s new")}<span className="pub-release-label">{release.version}</span></h2>
-              <p>{release.release_notes}</p>
+          {(release?.release_notes || (versions?.releases.length ?? 0) > 1) && (
+            <section className="card pub-card">
+              <div className="pub-card-head">
+                <h2>{t("What’s new")}</h2>
+                {(versions?.releases.length ?? 0) > 1 ? (
+                  <div className="pub-ver-pills" role="group" aria-label={t("Versions")}>
+                    {(versions?.releases ?? []).slice(0, 5).map((item) => (
+                      <button
+                        key={item.version}
+                        type="button"
+                        className={item.version === release?.version ? "pub-ver-pill pub-ver-pill-active" : "pub-ver-pill"}
+                        aria-pressed={item.version === release?.version}
+                        onClick={() => selectVersion(item.version)}
+                      >
+                        v{item.version}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  release && <span className="pub-release-label">v{release.version}</span>
+                )}
+              </div>
+              {release?.release_notes && <p className="pub-card-copy">{release.release_notes}</p>}
             </section>
           )}
           {app.listing.setup && app.listing.setup.length > 0 && (
-            <section className="pub-section">
+            <section className="card pub-card">
               <h2>{t("What you approve")}</h2>
-              <ul className="pub-plain">{app.listing.setup.map((item) => <li key={item.slot}><b>{item.label}</b> — {item.help}</li>)}</ul>
-            </section>
-          )}
-          {app.listing.stores && app.listing.stores.length > 0 && (
-            <section className="pub-section">
-              <h2>{t("Your data")}</h2>
               <ul className="pub-plain">
-                {app.listing.stores.map((item) => <li key={item}>{item}</li>)}
-                {app.listing.personalData && <li><b>{t("Contains personal data.")}</b></li>}
+                {app.listing.setup.map((item) => (
+                  <li key={item.slot}><b>{item.label}</b> — {item.help}</li>
+                ))}
               </ul>
             </section>
           )}
-          {accessNotes && accessNotes.length > 0 && (
-            <section className="pub-section">
-              <h2>{t("Access notes")}</h2>
-              <ul className="pub-plain">{accessNotes.map(([slotKey, item]) => <li key={slotKey}>{item}</li>)}</ul>
+          {((app.listing.stores && app.listing.stores.length > 0) || (accessNotes && accessNotes.length > 0)) && (
+            <section className="card pub-card">
+              <h2>{t("Your data")}</h2>
+              {app.listing.stores && app.listing.stores.length > 0 && (
+                <ul className="pub-plain">
+                  {app.listing.stores.map((item) => <li key={item}>{item}</li>)}
+                  {app.listing.personalData && <li><b>{t("Contains personal data.")}</b></li>}
+                </ul>
+              )}
+              {accessNotes && accessNotes.length > 0 && (
+                <>
+                  <h3 className="pub-subhead">{t("Access notes")}</h3>
+                  <ul className="pub-plain">{accessNotes.map(([slotKey, item]) => <li key={slotKey}>{item}</li>)}</ul>
+                </>
+              )}
+              <p className="pub-shield">
+                {t("Host keeps credentials private — apps receive only scoped handles, never raw tokens or secrets.")}
+              </p>
             </section>
           )}
         </div>

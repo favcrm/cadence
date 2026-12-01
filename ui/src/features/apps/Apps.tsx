@@ -190,6 +190,19 @@ export default function Apps({
 
   const live = useMemo(() => (home ?? []).filter((h) => h.attention.state !== "removed"), [home]);
   const removedList = useMemo(() => (home ?? []).filter((h) => h.attention.state === "removed"), [home]);
+  const restorablePrivateRemoved = useMemo(
+    () =>
+      hosted && hostedRemovalPresentationEnabled
+        ? removedList.filter(
+            (h) =>
+              h.source_kind === "private" &&
+              !pendingHostedLifecycle(h.install_id) &&
+              !hostedExpired.has(h.install_id) &&
+              hostedRestoreAvailable(h.restore_until),
+          )
+        : [],
+    [hosted, hostedRemovalPresentationEnabled, removedList, hostedExpired],
+  );
 
   // Operator-only background catalog check (5-min tab cache) so returning from
   // apps does not re-fetch /api/app-catalog while still surfacing updates on /apps.
@@ -256,7 +269,7 @@ export default function Apps({
   // CAD-1312: a fully-loaded empty workspace drops the header's Explore
   // CTA — the state panel carries the same action once, next to its copy.
   const emptyWorkspace = home !== null && live.length === 0 && loadError === null;
-  const noWorkspaceApps = live.length === 0 && removedList.length === 0;
+  const noWorkspaceApps = live.length === 0 && (hosted || removedList.length === 0);
   const noProjectApps = projectApps.data != null && projectRows.length === 0;
   const bareApps =
     noWorkspaceApps && noProjectApps && (home !== null || loadError !== null);
@@ -345,6 +358,7 @@ export default function Apps({
           if (outcome.kind === "denied" || (outcome.kind === "confirmed" && !outcome.requestedStateReached)) {
             setActionError(t(outcome.message));
           }
+          setPrivateOpen(false);
         })
         .finally(() => { hostedLock.current = false; if (privateSessionGeneration() === generation) setBusy(null); });
       return;
@@ -703,13 +717,13 @@ export default function Apps({
                 </section>
               )}
 
-              {isOp && removedList.length > 0 && (
+              {!hosted && isOp && removedList.length > 0 && (
                 <section className="sec" aria-label={t("Recently removed")}>
                   <div className="apps-kicker-row">
                     <h2 className="apps-kicker">{t("Recently removed")}</h2>
                     <span className="apps-count-pill num">{removedList.length}</span>
                   </div>
-                  <p className="hint mb-2">{t(hosted ? "Removed private apps retain their data. Connection grants are not restored." : "Removed apps restore for 30 days, then they're deleted for good.")}</p>
+                  <p className="hint mb-2">{t("Removed apps restore for 30 days, then they're deleted for good.")}</p>
                   <div className="card p-0 divide-y divide-ink-800">
                     {removedList.map((h) => {
                       const title = localizedById.get(h.install_id)?.title ?? homeAppTitle(h, locale, t);
@@ -719,10 +733,10 @@ export default function Apps({
                           <div className="grow">
                             <b>{title}</b>
                             <small className="block text-ink-500">
-                              {t(hosted ? (!Number.isSafeInteger(h.restore_until) ? "The restore deadline could not be verified." : !hostedExpired.has(h.install_id) && hostedRestoreAvailable(h.restore_until) ? "Removed" : "Removed · restore window closed") : h.attention.action === "restore" ? "Removed" : "Removed · restore window closed")}
+                              {t(h.attention.action === "restore" ? "Removed" : "Removed · restore window closed")}
                             </small>
                           </div>
-                          {(hosted ? hostedRemovalPresentationEnabled && h.source_kind === "private" && !pendingHostedLifecycle(h.install_id) && !hostedExpired.has(h.install_id) && hostedRestoreAvailable(h.restore_until) : h.attention.action === "restore") && (
+                          {h.attention.action === "restore" && (
                             <Button className="btn-sm" disabled={busy !== null || unresolved !== null} onClick={() => restore(h.install_id)}>
                               {t(busy === h.install_id ? "Restoring…" : "Restore")}
                             </Button>
@@ -769,7 +783,16 @@ export default function Apps({
       )}
       {reviewId !== null && !isOp && <div className="alert warn" role="status">{t("Only a current workspace owner can review this request.")}</div>}
       {reviewId !== null && isOp && <PrivateAppDialog key={reviewId} reviewId={reviewId} onClose={closeReview} onInstalled={() => setRevision((r) => r + 1)} />}
-      {privateOpen && reviewId === null && <PrivateAppDialog onClose={() => setPrivateOpen(false)} onInstalled={() => setRevision((r) => r + 1)} />}
+      {privateOpen && reviewId === null && (
+        <PrivateAppDialog
+          removedPrivateApps={restorablePrivateRemoved}
+          restoringId={busy}
+          restoreDisabled={busy !== null || unresolved !== null}
+          onRestorePrivate={(id) => restore(id)}
+          onClose={() => setPrivateOpen(false)}
+          onInstalled={() => setRevision((r) => r + 1)}
+        />
+      )}
     </main>
   );
 }
