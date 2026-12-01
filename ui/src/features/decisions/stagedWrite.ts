@@ -90,6 +90,7 @@ export interface StagedWrite {
   /** The exact stored call, shown only under Show raw. */
   raw: string;
   origin: StagedOrigin | null;
+  source?: { kind: "endpoint_delivery"; endpoint_id: string; delivery_id: string };
   proposer: StagedProposer | null;
   result: StagedResult | null;
   /** Optional owner note recorded when denying a request. */
@@ -725,6 +726,11 @@ export function parseStagedRow(row: unknown): StagedWrite | null {
     decisionReason: str(row.decision_reason) ?? str(row.decisionReason),
     // An explicit origin identifies the original CLI/MCP actor, not the assistant.
     proposer: row.origin == null ? parseProposer(row.proposer) : null,
+    ...(isRecord(row.source) && row.source.kind === "endpoint_delivery" &&
+      typeof row.source.endpoint_id === "string" && row.source.endpoint_id &&
+      typeof row.source.delivery_id === "string" && row.source.delivery_id
+      ? { source: { kind: "endpoint_delivery" as const, endpoint_id: row.source.endpoint_id, delivery_id: row.source.delivery_id } }
+      : {}),
   };
   if (row.tool === "app_call") return parseAppCall(base, row, result);
   if (row.tool === "board_create_issue") return parseCreateIssue(base, row, result);

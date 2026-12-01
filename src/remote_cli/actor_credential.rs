@@ -5,9 +5,25 @@
 //! Managed daemon panes (`CADENCE_ALIAS`) never use this module: they remain
 //! bound to [`super::agent_credential`].
 
-use super::*;
-use crate::remote_enrollment::cli_session_post_detailed;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Instant;
+
+use base64::Engine;
+use serde_json::Value;
+
+use super::protocol::{Surface, AUTH_TIMEOUT};
+use super::session::{
+    private_directory, read_credential_metadata, renewed_credential, Credential, RENEW_BEFORE, SKEW,
+};
+#[cfg(test)]
+use super::session::{save_credential, CliSession};
+use super::{now, reject, valid_token, RemoteTarget};
+use crate::error::{Error, Result};
+use crate::remote_enrollment::cli_session_post_detailed;
 
 const VERSION: &str = "hosted-cadence-cli-session.v1";
 const FILE_VERSION: &str = "cadence-cli-actor-credential.v1";

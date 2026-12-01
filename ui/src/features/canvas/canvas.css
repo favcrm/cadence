@@ -424,6 +424,8 @@
 .rv-metarow { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); gap: 8px; min-width: 0; }
 .rv-metarow dt { color: var(--color-ink-500); }
 .rv-metarow dd { min-width: 0; margin: 0; color: var(--color-ink-200); overflow-wrap: anywhere; }
+[data-incoming-delivery] .rv-metarow { grid-template-columns: minmax(6.5rem, 28%) minmax(0, 1fr); }
+[data-incoming-delivery] .rv-metarow dt { overflow-wrap: anywhere; }
 .rv-subject { min-width: 0; margin: 0; color: var(--color-ink-100); font-size: 1rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .rv-text { min-width: 0; color: var(--color-ink-200); font-size: var(--text-label); line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
 .rv-trunc { margin: 0; color: var(--color-ink-500); font-size: var(--text-micro); font-style: italic; }

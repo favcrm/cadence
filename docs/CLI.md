@@ -879,6 +879,27 @@ the board shows times to that person, always with the zone's name; it never
 changes when a routine runs. The board serves both at `/api/time-zone`; a board
 that predates it answers 404 and the UI shows times in UTC.
 
+## Hosted incoming delivery tools
+
+Use the hosted tool catalog to discover the same incoming-delivery reads as
+chat and Workspace MCP. These calls inspect email and webhook receipts; they
+do not manage the endpoint, wake a routine, or approve a proposal.
+
+```bash
+cadence --org <org> platform tools --json
+cadence --org <org> platform call endpoint_delivery_list --input '{"kind":"email","limit":10}'
+cadence --org <org> platform call endpoint_delivery_read --input '{"endpoint_id":"<endpoint-id>","delivery_id":"<delivery-id>"}'
+```
+
+Use receipt IDs from the list to read evidence and any recorded routine
+outcome. Access follows the calling identity's workspace and endpoint grants.
+An authentication-withheld email has no body. Webhook evidence exposes safe
+event fields, not arbitrary payload data. HTTP `202` at the edge does not
+prove tenant delivery or routine execution. A read may return a pending
+proposal ID; only an authorized owner can decide it in the board.
+If the catalog does not list these tools, the selected board or caller does
+not provide access. There is no fallback to native endpoint administration.
+
 ## Connected-read recovery
 
 A local `platform call` for a connected read uses `--request` as its stable

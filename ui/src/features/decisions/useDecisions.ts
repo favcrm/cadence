@@ -81,8 +81,10 @@ const isActionableWrite = (row: StagedWrite): boolean =>
   row.kind === "action_batch" && row.batch ? isBatchActive(row.batch) : row.status === "pending";
 
 /** Each store owns one conversation; omission selects the owner's Home. */
-export function createDecisionsStore(conversation: string | null, retain: (unresolved: boolean) => void = () => {}) {
-  const selector = conversation === null ? "" : `?conversation=${encodeURIComponent(conversation)}`;
+export function createDecisionsStore(conversation: string | null, retain: (unresolved: boolean) => void = () => {}, endpoint?: { endpointId: string; deliveryId: string; actionId: string }) {
+  const selector = endpoint
+    ? `?${new URLSearchParams({ endpoint_id: endpoint.endpointId, delivery_id: endpoint.deliveryId, action_id: endpoint.actionId })}`
+    : conversation === null ? "" : `?conversation=${encodeURIComponent(conversation)}`;
   let lifetime = 0;
   let state: DecisionsState = EMPTY;
   const listeners = new Set<() => void>();
@@ -570,6 +572,29 @@ export function conversationDecisions(conversation: string): DecisionsStore {
     if (unresolved) unresolvedConversations.set(conversation, store);
     else if (unresolvedConversations.get(conversation) === store) unresolvedConversations.delete(conversation);
   });
+  return store;
+}
+
+// Like conversation stores, keep only unresolved attempts, not delivery rows.
+const unresolvedDeliveries = new Map<string, { endpointId: string; deliveryId: string; actionId: string; store: DecisionsStore }>();
+
+export function deliveryDecisionAttemptIds(endpointId: string, deliveryId: string): string[] {
+  const ids: string[] = [];
+  for (const attempt of unresolvedDeliveries.values()) {
+    if (attempt.endpointId === endpointId && attempt.deliveryId === deliveryId) ids.push(attempt.actionId);
+  }
+  return ids;
+}
+
+export function deliveryDecisions(endpointId: string, deliveryId: string, actionId: string): DecisionsStore {
+  const key = JSON.stringify([endpointId, deliveryId, actionId]);
+  const existing = unresolvedDeliveries.get(key);
+  if (existing) return existing.store;
+  let store: DecisionsStore;
+  store = createDecisionsStore(null, (unresolved) => {
+    if (unresolved) unresolvedDeliveries.set(key, { endpointId, deliveryId, actionId, store });
+    else if (unresolvedDeliveries.get(key)?.store === store) unresolvedDeliveries.delete(key);
+  }, { endpointId, deliveryId, actionId });
   return store;
 }
 

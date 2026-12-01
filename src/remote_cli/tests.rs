@@ -4337,6 +4337,34 @@ fn hosted_platform_call_ambiguous_replies_require_same_key_reconciliation() {
     assert_eq!(hits(&requests, "/__platform/cli/call"), 1);
 }
 
+#[test]
+fn incoming_delivery_cli_reads_preserve_receipts_and_report_no_charge_on_failure() {
+    let receipt = json!({"v": 1, "delivery": {"id": "wh_0000000000000294", "outcome": "admitted"}});
+    let args = json!({
+        "operation": "call",
+        "tool": "endpoint_delivery_read",
+        "body": {"endpoint_id": "ep_demo_hook", "delivery_id": "wh_0000000000000294"}
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let (out, requests) = run(
+        vec![(200, "", json!({"ok": true, "data": receipt}))],
+        "platform_call",
+        args.clone(),
+        10,
+    );
+    assert_eq!(out.unwrap()["data"], receipt);
+    assert_eq!(hits(&requests, "/__platform/cli/call"), 1);
+    let response = json!({"ok": false, "error": {"code": "capability_unavailable"}});
+    let (out, requests) = run(vec![(503, "", response)], "platform_call", args, 10);
+    let err = out.unwrap_err();
+    assert_eq!(err.kind(), "rejected", "{err}");
+    assert!(err.to_string().contains("availability"), "{err}");
+    assert!(!err.to_string().contains("charg"), "{err}");
+    assert_eq!(hits(&requests, "/__platform/cli/call"), 1);
+}
+
 // Independently authored from the capability door's explicit uncertainty contract.
 #[test]
 fn hosted_platform_explicit_uncertainty_preserves_same_key_reconciliation() {
