@@ -9,7 +9,7 @@ import { openArtifact, openProjectView } from "../canvas/canvasStore";
 import { artifactRef } from "../canvas/feed";
 import { useImageConversation } from "../canvas/imageConversation";
 import { stagedChipView } from "../decisions/stagedRef";
-import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
+import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, visible, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
 import CheckActionStatus from "../decisions/CheckActionStatus";
 import { openAttachmentInTab } from "./AttachmentMedia";
 import type { ThreadEntry } from "./thread";
@@ -186,6 +186,7 @@ export function HomeToolReceipt({ write, source: providedSource }: { write: Stag
         <dl className="turncard-fields">
           <div className="turncard-field"><dt>{t("Tool")}</dt><dd><bdi>{tool}</bdi></dd></div>
           {destination && <div className="turncard-field"><dt>{t("Destination")}</dt><dd><bdi>{destination}</bdi></dd></div>}
+          {uncertain && <div className="turncard-field"><dt>{t("Arguments")}</dt><dd><bdi>{visible(write.raw)}</bdi></dd></div>}
           {approved && <div className="turncard-field"><dt>{t("Approval scope")}</dt><dd>{t("This request")}</dd></div>}
           {execution && <div className="turncard-field"><dt>{t("Tool result")}</dt><dd>{t(execution)}</dd></div>}
           {uncertain ? (

@@ -1395,12 +1395,17 @@ listStatus = 200;
     await React.act(async () => { await homeDecisions.reloadDecisions(); });
     assert(text(receipt).includes("Approval recorded") && text(receipt).includes("ops@example.com") && labelled(receipt, "Check again"), "an acknowledged decision retains the unresolved receipt");
     assert(receipt.querySelector("pre") === raw && raw.textContent?.includes("to") && document.activeElement === disclose, "same-action evidence and focus survive acknowledgement");
-    await click(labelled(receipt, "Close"));
     await React.act(async () => {
       filter.value = "completed";
       filter.dispatchEvent(new win.Event("change", { bubbles: true }));
     });
     assert(!text(recent).includes("Tool execution unconfirmed"), "acknowledged approval without a provider result is not Completed activity");
+    actions = [effect("u1", { status: "approved", decidedAt: Date.now(), result: { ok: true } })];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(text(receipt).includes("Sent") && !labelled(receipt, "Check again") && text(receipt).includes("ops@example.com"), "a terminal provider result does not remove the receipt's destination");
+    assert(receipt.querySelector("pre") === raw && document.activeElement === disclose, "open evidence stays focused through terminal resolution");
+    await click(labelled(receipt, "Close"));
+    assert(text(recent).includes("Sent"), "a confirmed send enters Completed activity");
     await w.done();
   }
   {
@@ -1426,6 +1431,29 @@ listStatus = 200;
     await w.done();
   }
   onDecide = null;
+
+  // A late status read must not advance another action or contradict the lost submission.
+  actions = [effect("late-a"), effect("late-b", { createdAt: Date.now() }, { slug: "gmail_create_email_draft", effect: "draft" })];
+  const late = await render();
+  await settle(() => assert(late.cards().length === 2, "two pending external actions"));
+  await click(late.cards()[0].querySelector(".todo-hit"));
+  decideThrows["late-a"] = true;
+  await click(labelled(drawerEl()!, "Allow once"));
+  await settle(() => assert(labelled(drawerEl()!, "Check again"), "first action was not confirmed"));
+  assert(!/Nothing has (run|been sent|been drafted)/.test(text(drawerEl())), "pending response cannot say a lost submission had no effect");
+  const releaseLate = Promise.withResolvers<void>();
+  listHold = releaseLate.promise;
+  await click(labelled(drawerEl()!, "Check again"));
+  await click(labelled(drawerEl()!, "Not now"));
+  await settle(() => assert(text(drawerEl()?.querySelector(".crm-drawer-title") ?? null) === "gmail_create_email_draft", "the user moved to the second item"));
+  actions = [effect("late-a", { status: "approved", decidedAt: Date.now(), result: { ok: true } }), actions[1]];
+  listHold = null;
+  await React.act(async () => { releaseLate.resolve(); });
+  await settle(() => assert(homeDecisions.currentDecisions().decided.some((row) => row.id === "late-a"), "the previous action did settle"));
+  assert(text(drawerEl()?.querySelector(".crm-drawer-title") ?? null) === "gmail_create_email_draft" && !text(drawerEl()).includes("Sent · gmail_send_email"), "the late response neither advances nor posts a notice on another item's drawer");
+  assert(sent() === 1, "checking and moving within the queue send no external POST");
+  decideThrows["late-a"] = false;
+  await late.done();
 
   for (const [code, words] of [["expired", "expired"], ["insufficient_funds", "not enough funds"], ["toolkit_disabled", "turned off"], ["mystery", "refused (mystery)"]] as const) {
     actions = [effect("f1", { status: "approved", decidedAt: Date.now(), result: { ok: false, code } })];

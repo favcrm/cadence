@@ -44,12 +44,13 @@ export default function RailFeedDrawer({
   const t = useTranslate();
   const actor = useAssistantActor();
   const assistantName = displayName(actor.read, actor.scope, t);
-  const [showRaw, setShowRaw] = useState(false);
+  const [rawState, setRawState] = useState<{ target: RailFeedTarget | string | null; open: boolean }>({ target: null, open: false });
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const rawTarget = target?.kind === "staged_receipt" ? target.write.id : target;
+  const showRaw = rawState.target === rawTarget && rawState.open;
 
   useEffect(() => {
-    setShowRaw(false);
+    setRawState({ target: rawTarget ?? null, open: false });
   }, [rawTarget]);
   useEffect(() => {
     setCopyState("idle");
@@ -268,7 +269,7 @@ export default function RailFeedDrawer({
     const external = isExternalToolDecision(write);
     const receipt = external ? externalToolReceipt(write) : null;
     const checkable = receipt !== null && (write.status === "pending" || receipt.execution === "Tool execution unconfirmed");
-    const destination = checkable ? externalToolDestination(write) : null;
+    const destination = externalToolDestination(write);
 
     return (
       <DrawerShell
@@ -319,9 +320,9 @@ export default function RailFeedDrawer({
               {(outcome === "failed" || (checkable && isUncertain(write))) && (
                 <p className="text-label text-ink-300">{reasonText(failureReason(write), t)}</p>
               )}
-              {(outcome === "failed" || checkable) && (
+              {(outcome === "failed" || external) && (
                 <div className="dx-why">
-                  <button type="button" className="lnk dx-rawbtn" aria-expanded={showRaw} onClick={() => setShowRaw((r) => !r)}>
+                  <button type="button" className="lnk dx-rawbtn" aria-expanded={showRaw} onClick={() => setRawState({ target: rawTarget ?? null, open: !showRaw })}>
                     {showRaw ? t("Hide raw") : t("Show raw")}
                   </button>
                   {showRaw && (

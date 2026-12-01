@@ -4,6 +4,7 @@ export {};
  * Always allow (approve, then the tool's mode -> read) and Reject. Other kinds
  * keep the Review card. Checked in English and zh-TW.
  */
+import type { DecisionsStore } from "../src/features/decisions/useDecisions";
 declare function require(name: string): any;
 function assert(value: unknown, why: string): asserts value {
   if (!value) throw new Error(why);
@@ -29,6 +30,7 @@ const React = require("react") as typeof import("react");
 const { createRoot } = require("react-dom/client") as typeof import("react-dom/client");
 const ConversationDecisions = (require("../src/features/app-shell/chat/ConversationDecisions") as typeof import("../src/features/app-shell/chat/ConversationDecisions")).default;
 const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
+const { createDecisionsStore } = require("../src/features/decisions/useDecisions") as typeof import("../src/features/decisions/useDecisions");
 
 const mcpRow = (id: string) => ({
   id, tool: "custom_mcp_effect", status: "pending", createdAt: Date.now() - 60_000, decidedAt: null,
@@ -122,13 +124,13 @@ async function click(el: Element | undefined | null, quick = false) {
   await React.act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 } as any)); });
   await flush();
 }
-async function mount(owner: boolean, locale: "en" | "zh-TW", conversation: string) {
+async function mount(owner: boolean, locale: "en" | "zh-TW", conversation: string, store?: DecisionsStore) {
   win.localStorage.setItem("cadence-locale", locale);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   await React.act(async () => {
-    root.render(React.createElement(LocaleProvider, null, React.createElement(ConversationDecisions, { conversation, revision: 0, canAlwaysAllow: owner })));
+    root.render(React.createElement(LocaleProvider, null, React.createElement(ConversationDecisions, { conversation, revision: 0, canAlwaysAllow: owner, store })));
   });
   return { host, root };
 }
@@ -226,6 +228,49 @@ await settle(() => assert(text(host).includes("Approval recorded") && text(host)
 assert(reads === beforeCheck + 2 && calls.join("|") === "approve:lost", "both checks only read; no standing permission write");
 await React.act(async () => { root.unmount(); });
 
+// A fresh store (no retained JS state) must reconcile the tab marker before presenting actions.
+calls.length = 0;
+rows = [mcpRow("reload")];
+losePost = true;
+({ host, root } = await mount(true, "en", "reload-conversation", createDecisionsStore("reload-conversation")));
+await settle(() => assert(button(host, "Approve"), "fresh external proposal"));
+await click(button(host, "Approve"));
+await settle(() => assert(button(host, "Check again"), "first scoped POST lost its response"));
+rows[0].status = "pending";
+rows[0].result = null;
+await React.act(async () => { root.unmount(); });
+({ host, root } = await mount(true, "en", "reload-conversation", createDecisionsStore("reload-conversation")));
+await settle(() => assert(button(host, "Check again") && !button(host, "Approve") && !button(host, "Reject") && !button(host, "Always allow"), "new store cannot decide an unresolved action again"));
+await click(button(host, "Check again"));
+assert(calls.join("|") === "approve:reload" && text(host).includes("Decision not confirmed"), "hard-pending recovery stays read-only");
+rows[0].status = "approved";
+rows[0].result = { ok: false, code: "uncertain" };
+await click(button(host, "Check again"));
+await settle(() => assert(text(host).includes("Approval recorded") && button(host, "Check again"), "confirmed decision does not imply execution succeeded"));
+assert(calls.join("|") === "approve:reload", "only one approval; no standing grant on status reads");
+losePost = false;
+await React.act(async () => { root.unmount(); });
+
+// No durable marker means no external request, and the browser says so.
+calls.length = 0;
+rows = [mcpRow("storage-blocked")];
+({ host, root } = await mount(true, "en", "storage-conversation"));
+await settle(() => assert(button(host, "Approve"), "proposal visible before storage denial"));
+const storage = win.sessionStorage;
+const storageDescriptor = Object.getOwnPropertyDescriptor(win, "sessionStorage");
+Object.defineProperty(win, "sessionStorage", {
+  configurable: true,
+  value: { getItem: storage.getItem.bind(storage), setItem: () => { throw new Error("storage denied"); } },
+});
+try {
+  await click(button(host, "Approve"));
+  assert(calls.length === 0 && text(host).includes("Nothing was submitted") && button(host, "Approve"), "no external POST when the receipt cannot be stored");
+} finally {
+  if (storageDescriptor) Object.defineProperty(win, "sessionStorage", storageDescriptor);
+  else Reflect.deleteProperty(win, "sessionStorage");
+}
+await React.act(async () => { root.unmount(); });
+
 // Acknowledgement and uncertain provider execution remain distinct, including after remount.
 calls.length = 0; rows = [mcpRow("uncertain")]; uncertainExecution = true;
 ({ host, root } = await mount(true, "en", "uncertain-conversation"));
@@ -235,6 +280,12 @@ await settle(() => assert(text(host).includes("Approval recorded") && text(host)
 await React.act(async () => { root.unmount(); });
 ({ host, root } = await mount(true, "en", "uncertain-conversation"));
 await settle(() => assert(text(host).includes("Tool execution unconfirmed") && button(host, "Check again"), "history offers a check after remount"));
+const updates = host.querySelector<HTMLDetailsElement>(".app-decision-history")!;
+updates.open = true;
+const historicInput = updates.querySelector<HTMLDetailsElement>("li details")!;
+historicInput.open = true;
+assert(text(updates).includes("mcp.acme.example") && text(historicInput.querySelector("pre")).includes("Marlow Books"), "a settled uncertain receipt still has the scoped host and exact input on remount");
+assert([...host.querySelectorAll("button")].filter((b) => text(b) === "Check again").length === 1, "only one status check for the history receipt");
 holdRead = true;
 await React.act(async () => { win.dispatchEvent(new win.Event("focus")); });
 assert(releaseRead, "older ambient read is in flight");

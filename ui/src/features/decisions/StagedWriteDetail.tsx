@@ -114,6 +114,7 @@ function ApprovalsTab({
   notice,
   state,
   pending,
+  notStarted,
   off,
   denyOpen,
   onToggleDenyOpen,
@@ -126,6 +127,7 @@ function ApprovalsTab({
   notice: DecisionNotice | null;
   state: ReactNode;
   pending: boolean;
+  notStarted: boolean;
   off: boolean;
   denyOpen: boolean;
   onToggleDenyOpen: () => void;
@@ -186,7 +188,7 @@ function ApprovalsTab({
           {t(write.whatsapp.warning)}
         </p>
       )}
-      {(write.connected !== null || write.customMcp != null) && write.status === "pending" && write.result === null && (
+      {notStarted && (write.connected !== null || write.customMcp != null) && write.status === "pending" && write.result === null && (
         <p className="rv-note m-0">
           {write.customMcp != null
             ? t("Approving runs this pinned Custom MCP tool once on {host} (snapshot v{rev}). Nothing has run yet.")
@@ -200,7 +202,7 @@ function ApprovalsTab({
           {t("The last approval attempt did not finish: {reason}. It is still waiting; check before approving again.").replace("{reason}", reasonText(failureReason(write), t))}
         </p>
       )}
-      {write.cli && write.status === "pending" && write.changesComplete && write.result === null && (
+      {notStarted && write.cli && write.status === "pending" && write.changesComplete && write.result === null && (
         <p className="rv-note m-0">{t("Approving runs this once as the workspace owner. Nothing has run yet.")}</p>
       )}
       {write.cli && !write.changesComplete && (
@@ -596,6 +598,7 @@ export default function StagedWriteDetail({
   const block = useWriteBlock(readOnly);
   const id = queue[at] ?? "";
   const write = decisions.rows.find((r) => r.id === id) ?? null;
+  const notice = decisions.notice?.actionId && decisions.notice.actionId !== id ? null : decisions.notice;
   const attempt = decisions.attempts.get(id);
   const busy = [...decisions.attempts.values()].find((a) => a.phase === "busy");
   const pending = write?.status === "pending";
@@ -610,6 +613,12 @@ export default function StagedWriteDetail({
   // Unsure of our own decision wins over "decided elsewhere": Check again reports the real outcome.
   const elsewhere = !lost && !uncertain && !pending && !activeBatch && mine.current !== id && resumed.current !== id;
   const idRef = useRef(id);
+  const scope = useRef(0);
+  if (idRef.current !== id) {
+    scope.current++;
+    mine.current = null;
+    resumed.current = null;
+  }
   idRef.current = id;
   const atRef = useRef(at);
   atRef.current = at;
@@ -643,6 +652,8 @@ export default function StagedWriteDetail({
 
   /** The next item that is still waiting, else close. Nothing is decided by moving on. */
   const advance = () => {
+    scope.current++;
+    mine.current = null;
     const s = store.currentDecisions();
     for (let j = atRef.current + 1; j < queue.length; j++) {
       if (s.pending.some((p) => p.id === queue[j])) {
@@ -655,9 +666,10 @@ export default function StagedWriteDetail({
 
   const run = async (work: () => Promise<string>) => {
     const activeId = idRef.current;
+    const activeScope = scope.current;
     mine.current = activeId;
     const result = await work();
-    if (!alive.current) return;
+    if (!alive.current || idRef.current !== activeId || scope.current !== activeScope) return;
     if (result === "decided") {
       const latest = store.currentDecisions().rows.find((r) => r.id === activeId);
       if (latest?.kind === "action_batch" && (latest.batch?.status === "running" || latest.batch?.status === "partial_failed")) {
@@ -695,20 +707,22 @@ export default function StagedWriteDetail({
     setAlwaysBusy(true);
     setAlwaysNote(null);
     mine.current = target.id;
+    const activeScope = scope.current;
     const result = await store.decide(target.id, "approve");
     if (!alive.current) return;
     if (result !== "decided") {
+      if (idRef.current !== target.id || scope.current !== activeScope) return;
       mine.current = null;
       setAlwaysBusy(false);
       return;
     }
     try {
       await api.customMcpUpdateTools(target.customMcp.connectionId, [{ tool_name: target.customMcp.tool, mode: "read" }]);
-      if (!alive.current) return;
+      if (!alive.current || idRef.current !== target.id || scope.current !== activeScope) return;
       setAlwaysBusy(false);
       advance();
     } catch (e: unknown) {
-      if (!alive.current) return;
+      if (!alive.current || idRef.current !== target.id || scope.current !== activeScope) return;
       setAlwaysBusy(false);
       setAlwaysNote(t(customMcpErrorText(e)));
     }
@@ -764,7 +778,7 @@ export default function StagedWriteDetail({
         write={write}
         conversation={store.conversation}
         attempt={attempt}
-        notice={decisions.notice}
+        notice={notice}
         busy={busy !== undefined}
         lost={lost}
         uncertain={uncertain}
@@ -860,6 +874,10 @@ export default function StagedWriteDetail({
     <p className="issue-peek-note warn m-0" role="alert">
       {alwaysNote}
     </p>
+  ) : attempt?.phase === "not-submitted" ? (
+    <p className="issue-peek-note warn m-0" role="alert">
+      {t("This browser could not save the decision receipt. Nothing was submitted.")}
+    </p>
   ) : providerUncertain ? (
     <p className="issue-peek-note warn m-0" role="status">
       {t("Tool execution unconfirmed")} · {t("The provider may have acted.")}
@@ -929,9 +947,10 @@ export default function StagedWriteDetail({
             <ApprovalsTab
               key={write.id}
               write={write}
-              notice={decisions.notice}
+              notice={notice}
               state={state}
               pending={pending}
+              notStarted={busy === undefined && !alwaysBusy && !uncertain}
               off={off}
               denyOpen={denyOpen}
               onToggleDenyOpen={toggleDenyOpen}

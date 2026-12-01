@@ -202,6 +202,30 @@ check(
   check(html.includes('class="turncard-message-box"'), "the padding sits on the box, not the clamped text");
 }
 
+// Unconfirmed execution receipts retain the exact staged arguments and destination, not a preview.
+{
+  const args = '{"body":"<script>alert(1)</script>","nested":{"value":"full input"}}';
+  const custom = parseStagedRow({
+    id: ID, tool: "custom_mcp_effect", status: "approved", createdAt: 1, decidedAt: 2,
+    result: { ok: false, code: "uncertain" },
+    input: { connection_id: "connection", connection_name: "Example", endpoint_host: "tools.example.test", tool: "send", snapshot_revision: 1, args },
+  })!;
+  const connected = parseStagedRow({
+    id: ID, tool: "connected_effect", status: "denied", createdAt: 1, decidedAt: 2,
+    result: { ok: false, retry: true },
+    input: { slug: "send", toolkit: "mail", effect: "send", connection_id: "connection", account: "ops@example.test", args },
+  })!;
+  for (const [write, destination] of [[custom, "tools.example.test"], [connected, "ops@example.test"]] as const) {
+    const html = renderToStaticMarkup(createElement(HomeToolReceipt, { write }));
+    const summary = html.split("</summary>")[0];
+    check(html.includes("<details") && html.includes("Tool execution unconfirmed"), "the receipt discloses the independent execution warning");
+    check(html.includes("<dt>Destination</dt>") && html.includes(destination), "the receipt identifies the staged destination");
+    check(html.includes("<dt>Arguments</dt>") && html.includes("&lt;script&gt;alert(1)&lt;/script&gt;") && html.includes("full input"), "the receipt exposes all staged arguments as escaped text");
+    check(!summary.includes("full input") && !summary.includes("&lt;script&gt;"), "the collapsed summary does not expose the input");
+    check(!html.includes("<script>") && !html.includes("data-staged-review"), "the receipt does not execute markup or offer another decision");
+  }
+}
+
 // Decision and provider outcome remain distinct in the Home receipt.
 {
   const input = { slug: "gmail_send", toolkit: "gmail", effect: "send", connection_id: "c", account: "a@b.test", args: "{}" };
