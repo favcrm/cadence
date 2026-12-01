@@ -37,6 +37,7 @@ import { onPrivateReadsPaused, onPrivateSessionReset, privateReadsAllowed } from
 import { appViewId, appViewRef, appViewTitle, applyRoutePatch, sameRoute, type AppViewRef } from "./appView";
 import type { RoutePatch } from "../workspace-apps/screen/screenRoute";
 import type { RecordViewRef } from "./recordView";
+import type { IncomingDelivery } from "./incomingDelivery";
 import {
   issueViewId,
   normalizeIssueView,
@@ -53,7 +54,7 @@ import {
 
 export type ArtifactKind = "md" | "pdf" | "html" | "image" | "csv" | "docx" | "xlsx" | "pptx";
 /** A tab's kind includes views that are not versioned artifacts. */
-export type TabKind = ArtifactKind | "app" | "record" | "workbook" | "project" | "issue" | "transcript";
+export type TabKind = ArtifactKind | "app" | "record" | "workbook" | "project" | "issue" | "transcript" | "incoming_delivery";
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["md", "pdf", "html", "image", "csv", "docx", "xlsx", "pptx"];
 
 export interface TranscriptViewRef {
@@ -106,6 +107,7 @@ export interface CanvasTab {
   issue?: IssueViewRef;
   /** Set exactly for a live meeting transcript view (CAD-2924). */
   transcript?: TranscriptViewRef;
+  incomingDelivery?: IncomingDelivery;
   /** Set when opened from an issue reference row or tray reference. */
   sourceIssue?: SourceIssueLink;
   /** A retained chat attachment, not an artifact ID or URL. */
@@ -133,7 +135,8 @@ export const isArtifactTab = (tab: CanvasTab): tab is ArtifactTab =>
   tab.kind !== "workbook" &&
   tab.kind !== "project" &&
   tab.kind !== "issue" &&
-  tab.kind !== "transcript";
+  tab.kind !== "transcript" &&
+  tab.kind !== "incoming_delivery";
 
 /** The turn running in the thread, and what it is changing in the canvas. */
 export interface Working {
@@ -713,6 +716,14 @@ export function setIssueViewTab(tabId: string, tab: IssueRefTab): void {
 export function openRecordView(ref: RecordViewRef): void {
   const tabs = state.tabs.some((t) => t.id === ref.id) ? state.tabs : [...state.tabs, recordTab(ref)];
   set({ ...state, tabs, ...present(tabs, state.active, state.lastOpened, state.layout, ref.id), lastOpened: ref.id, open: true });
+  artifactFocused("user");
+}
+
+export function openIncomingDelivery(ref: IncomingDelivery): void {
+  const id = `incoming-delivery:${JSON.stringify([ref.endpoint_id, ref.id])}`;
+  const tab: CanvasTab = { id, kind: "incoming_delivery", title: ref.subject || (ref.kind === "email" ? "Incoming email" : "Incoming webhook"), incomingDelivery: ref, latest: 1, selected: 1, follow: false, versions: {}, turn: null };
+  const tabs = state.tabs.some((t) => t.id === id) ? state.tabs.map((t) => t.id === id ? tab : t) : [...state.tabs, tab];
+  set({ ...state, tabs, ...present(tabs, state.active, state.lastOpened, state.layout, id), lastOpened: id, open: true });
   artifactFocused("user");
 }
 

@@ -1,0 +1,76 @@
+import { useEffect, useState } from "react";
+import { useTranslate } from "../../lib/locale";
+import { notifyPrivateSessionRequired, onPrivateReadsPaused, withPrivateOperation } from "../../lib/privateSession";
+import { sessionHeaders } from "../../lib/sessionKey";
+import { IconClose } from "../../ui/icons";
+import { parseIncomingDeliveryRead, type IncomingDelivery, type IncomingDeliveryRead } from "./incomingDelivery";
+
+type ReadState = { status: "loading" | "denied" | "unavailable" | "unconfirmed" } | { status: "ready"; value: IncomingDeliveryRead };
+
+export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand, onExpand, onClose, onPaneClose }: {
+  view: IncomingDelivery; sheet: boolean; expanded: boolean; canExpand: boolean;
+  onExpand: () => void; onClose: () => void; onPaneClose?: () => void;
+}) {
+  const t = useTranslate();
+  const [state, setState] = useState<ReadState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const unsubscribe = onPrivateReadsPaused(() => { controller.abort(); setState({ status: "denied" }); });
+    setState({ status: "loading" });
+    void withPrivateOperation(async (operation) => {
+      const response = await operation.fetch(`/api/incoming-deliveries/${encodeURIComponent(view.endpoint_id)}/${encodeURIComponent(view.id)}`, { headers: sessionHeaders(), cache: "no-store" });
+      if (!response.ok) {
+        if (response.status === 401) {
+          const body: unknown = await response.json().catch(() => null);
+          notifyPrivateSessionRequired(response.status, body, operation);
+        }
+        if (response.status === 404) {
+          const body = await response.json().catch(() => null);
+          if (body?.error?.code === "delivery_unconfirmed") return { status: "unconfirmed" } as const;
+        }
+        return { status: response.status === 401 || response.status === 403 ? "denied" : "unavailable" } as const;
+      }
+      const body: unknown = await response.json();
+      operation.assertCurrent();
+      const value = parseIncomingDeliveryRead(body, view.endpoint_id, view.id);
+      return value ? { status: "ready", value } as ReadState : { status: "unavailable" } as ReadState;
+    }, controller.signal).then((result) => { if (!controller.signal.aborted) setState(result); })
+      .catch(() => { if (!controller.signal.aborted) setState({ status: "unavailable" }); });
+    return () => { controller.abort(); unsubscribe(); };
+  }, [view.endpoint_id, view.id, attempt]);
+
+  const d = state.status === "ready" ? state.value.delivery : null;
+  const evidence = state.status === "ready" ? state.value.evidence : null;
+  const rows: [string, string | null][] = d ? [
+    [t("From"), d.sender], [t("Endpoint"), d.endpoint_slug], [t("Endpoint ID"), d.endpoint_id], [t("Target"), d.target_kind],
+    [t("Received"), Number.isFinite(new Date(d.created_at).getTime()) ? new Date(d.created_at).toLocaleString() : null],
+    [t("Delivery"), d.outcome === "unconfirmed" ? t("Delivery unconfirmed") : d.outcome],
+    [t("Event ID"), d.event_id], [t("Delivery ID"), d.id], [t("Routine ID"), d.routine_id],
+    [t("Run ID"), d.run_id], [t("Run status"), d.run_status],
+    [t("Authentication"), d.auth_withheld ? t("Withheld") : t("Not withheld")],
+  ] : [];
+  return <>
+    <header className="cv-head">
+      {sheet && <button type="button" className="cv-iconbtn cv-back" onClick={onClose} aria-label={t("Back to chat")}>←</button>}
+      <span className="cv-title"><b>{t("Incoming delivery")}</b><span className="cv-appview-sub">{t("read-only")}</span></span>
+      {!sheet && <><button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")}>⛶</button><button type="button" className="cv-iconbtn" onClick={onPaneClose ?? onClose} aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}><IconClose size={12} /></button></>}
+    </header>
+    <div className="cv-body cv-record-body" data-canvas-body data-incoming-delivery>
+      {state.status === "loading" && <p role="status">{t("Loading delivery…")}</p>}
+      {(state.status === "denied" || state.status === "unavailable" || state.status === "unconfirmed") && <div role="status">
+        <p>{state.status === "denied" ? t("Delivery access is unavailable. Check your session or permissions.")
+          : state.status === "unconfirmed" ? t("Delivery unconfirmed") : t("Incoming delivery unavailable.")}</p>
+        <button type="button" className="btn btn-ghost" onClick={() => setAttempt((n) => n + 1)}>{t("Retry")}</button>
+      </div>}
+      {d && evidence && <>
+        <h2 className="rv-subject break-words">{d.subject || (d.kind === "email" ? t("Incoming email") : t("Incoming webhook"))}</h2>
+        <h3>{t("Delivery trace")}</h3>
+        <dl className="rv-meta">{rows.filter(([, value]) => value !== null && value !== "").map(([label, value]) => <div className="rv-metarow" key={label}><dt>{label}</dt><dd className="break-words">{value}</dd></div>)}</dl>
+        <h3>{t("Evidence")}</h3>
+        {evidence.state === "available" ? <><div className="rv-text break-words">{evidence.text ?? t("No text available.")}</div>{evidence.attachments.length > 0 && <ul className="rv-files" aria-label={t("Attachments")}>{evidence.attachments.map((file, i) => <li className="rv-file" key={i}>{file.name} · {file.size} {t("bytes")}</li>)}</ul>}</> : <p>{evidence.state === "withheld" ? t("Evidence withheld.") : t("Evidence unavailable.")}</p>}
+      </>}
+    </div>
+    <footer className="cv-foot"><span className="cv-foot-ro">{t("read-only")}</span></footer>
+  </>;
+}

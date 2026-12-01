@@ -1,0 +1,74 @@
+{
+  "email": {
+    "v": 1,
+    "delivery": {
+      "id": "epd_0000000000000101",
+      "endpoint_id": "ep_demo_mail",
+      "event_id": "mail:rehearsal-quote",
+      "kind": "email",
+      "endpoint_slug": "release-mail",
+      "target_kind": "inbox",
+      "sender": "ops@dockline.example",
+      "subject": "Clean staging snapshot",
+      "outcome": "admitted",
+      "auth_withheld": false,
+      "created_at": 1796083200000,
+      "routine_id": null,
+      "run_id": null,
+      "run_status": null
+    },
+    "evidence": {
+      "state": "available",
+      "text": "The clean staging snapshot is available for rehearsal.",
+      "attachments": [{ "name": "snapshot-checklist.pdf", "size": 84000 }]
+    }
+  },
+  "withheld": {
+    "v": 1,
+    "delivery": {
+      "id": "epd_0000000000000102",
+      "endpoint_id": "ep_demo_mail",
+      "event_id": "mail:auth-failure",
+      "kind": "email",
+      "endpoint_slug": "release-mail",
+      "target_kind": "inbox",
+      "sender": "ops@dockline.example",
+      "subject": "Verify sender separately",
+      "outcome": "admitted",
+      "auth_withheld": true,
+      "created_at": 1796083201000,
+      "routine_id": null,
+      "run_id": null,
+      "run_status": null
+    },
+    "evidence": { "state": "withheld", "text": null, "attachments": [] }
+  },
+  "webhook": {
+    "v": 1,
+    "delivery": {
+      "id": "epd_0000000000000201",
+      "endpoint_id": "ep_demo_hook",
+      "event_id": "whk:snapshot-ready",
+      "kind": "webhook",
+      "endpoint_slug": "snapshot-ready",
+      "target_kind": "routine",
+      "sender": "webhook",
+      "subject": null,
+      "outcome": "admitted",
+      "auth_withheld": false,
+      "created_at": 1796083202000,
+      "routine_id": "rtn_demo_release",
+      "run_id": "run_demo_082",
+      "run_status": "completed"
+    },
+    "evidence": {
+      "state": "available",
+      "text": "{\"type\":\"staging.snapshot.ready\",\"issue\":\"HBR-142\"}",
+      "attachments": []
+    }
+  },
+  "unconfirmed": {
+    "input": { "endpoint_id": "ep_demo_hook", "delivery_id": "wh_0000000000000202" },
+    "error": { "code": "delivery_unconfirmed" }
+  }
+}

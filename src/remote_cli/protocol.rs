@@ -612,7 +612,9 @@ pub(super) fn call_effect(surface: Surface, verb: &str, arguments: &Map<String, 
                         | "app_skill"
                         | "board_pending_actions"
                         | "private_app_review_status"
-                        | "private_app_review_reconcile",
+                        | "private_app_review_reconcile"
+                        | "endpoint_delivery_list"
+                        | "endpoint_delivery_read",
                     ) => Effect::Read,
                     Some("app_call") => mutation(RECONCILE_APP_ACTION),
                     _ => cli_effect(verb),
