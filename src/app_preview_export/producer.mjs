@@ -256,7 +256,9 @@ var RECORD_CALL_VERBS = [
 	"connections.connect",
 	"connections.ads.campaigns",
 	"catalog.call",
-	"catalog.status"
+	"catalog.status",
+	"brands.list",
+	"brands.show"
 ];
 var RECORD_SLOT_VERBS = [
 	"records.csv.import",
