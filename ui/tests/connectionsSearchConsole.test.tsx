@@ -14,6 +14,7 @@ async function main() {
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true });
 
   const calls: Array<{ id: string; body: { site_url: string } }> = [];
+  const clearCalls: string[] = [];
   const fakeApi = {
     protectedEntry: async () => ({
       configured: false,
@@ -26,12 +27,18 @@ async function main() {
         { site_url: "sc-domain:example.test", permission_level: "siteOwner" },
         { site_url: "https://www.example.test/", permission_level: "siteFullUser" },
         { site_url: "https://legacy.example.test/", permission_level: "siteRestrictedUser" },
+        { site_url: "https://unverified.example.test/", permission_level: "siteUnverifiedUser" },
+        { site_url: "sc-domain:extra.example.test", permission_level: "siteOwner" },
       ],
       selected: null,
     }),
     connectionSelectSite: async (id: string, body: { site_url: string }) => {
       calls.push({ id, body });
       return { site: { site_url: body.site_url, permission_level: "siteFullUser" } };
+    },
+    connectionClearSite: async (id: string) => {
+      clearCalls.push(id);
+      return { site: null };
     },
   };
 
@@ -103,26 +110,40 @@ async function main() {
   ok(text().includes("sc-domain:example.test"), "exact property identifier renders");
   ok(text().includes("search_console_report"), "qualified read names its capability");
   const radios = Array.from(mount.querySelectorAll('input[type="radio"]')) as HTMLInputElement[];
-  ok(radios.length === 3, `three property radios render: ${radios.length}`);
-  ok(radios[2]!.disabled, "a restricted property cannot be selected");
+  ok(radios.length === 5, `five property radios render: ${radios.length}`);
+  ok(!radios[2]!.disabled, "a restricted property can be set as default");
+  ok(radios[3]!.disabled, "an unverified property cannot be selected");
+  const filterInput = mount.querySelector('input[type="search"]') as HTMLInputElement | null;
+  ok(filterInput, "property filter renders when > 4 properties exist");
 
   await act(async () => {
     radios[1]!.click();
   });
   const buttons = Array.from(mount.querySelectorAll("button")) as HTMLButtonElement[];
-  const pin = buttons.find((button) => button.textContent?.includes("Pin property"));
-  ok(pin, "Pin property action renders");
-  ok(!pin!.disabled, "choosing a property enables Pin property");
+  const setDefault = buttons.find((button) => button.textContent?.includes("Set default"));
+  ok(setDefault, "Set default action renders");
+  ok(!setDefault!.disabled, "choosing a property enables Set default");
   await act(async () => {
-    pin!.click();
+    setDefault!.click();
   });
   await flush();
 
   ok(calls.length === 1, `one selection request: ${calls.length}`);
   ok(calls[0]!.id === "con_synthetic", "selection targets the connection");
   ok(calls[0]!.body.site_url === "https://www.example.test/", "selection sends the exact property");
-  ok(text().includes("Pinned. Search Console reports for this connection now use"), "success is explicit");
-  ok(text().includes("Used by search_console_report"), "pinned line updates");
+  ok(text().includes("Default updated. Search Console reports without site_url now use"), "success is explicit");
+  ok(text().includes("Used when site_url is omitted"), "default line updates");
+
+  const clearBtn = Array.from(mount.querySelectorAll("button")).find((button) =>
+    button.textContent?.includes("Clear default"),
+  ) as HTMLButtonElement | undefined;
+  ok(clearBtn, "Clear default button renders when a default is set");
+  await act(async () => {
+    clearBtn!.click();
+  });
+  await flush();
+  ok(clearCalls.length === 1 && clearCalls[0] === "con_synthetic", "Clear default calls DELETE endpoint");
+  ok(text().includes("No default property"), "default cleared in UI");
 
   await act(async () => {
     root.unmount();

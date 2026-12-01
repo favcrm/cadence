@@ -8,6 +8,7 @@ import type { WorkspaceSkill } from "./contract.ts";
 import {
   companyOutputSkills,
   customMcpSkills,
+  googleSearchConsoleSkills,
   operationalSkills,
   runtimeHealthSkills,
   workspaceOnboardingSkills,
@@ -130,6 +131,7 @@ export async function runtimeSkillSources(
     customMcpSkills,
     companyOutputSkills,
     workspaceOnboardingSkills,
+    googleSearchConsoleSkills,
     ...(workspace === null ? [] : [workspace]),
   ];
 }
