@@ -6,6 +6,7 @@ export {};
  */
 import type { DecisionsStore } from "../src/features/decisions/useDecisions";
 declare function require(name: string): any;
+declare const process: { cwd(): string };
 function assert(value: unknown, why: string): asserts value {
   if (!value) throw new Error(why);
 }
@@ -252,7 +253,9 @@ await React.act(async () => { root.unmount(); });
 
 // A fresh store reads the durable provider marker without a browser receipt.
 calls.length = 0;
-const durableFixture = JSON.parse(require("fs").readFileSync(`${process.cwd()}/tests/fixtures/chat-cards/external-approval-receipt.json`, "utf8"));
+const durableFixture = JSON.parse(require("fs").readFileSync(
+  `${process.cwd()}/tests/fixtures/chat-cards/external-approval-receipt.json`, "utf8",
+));
 receiptsCapability = durableFixture.external_approval_receipts;
 rows = JSON.parse(JSON.stringify(durableFixture.actions));
 ({ host, root } = await mount(true, "en", "reload-conversation", createDecisionsStore("reload-conversation")));
