@@ -144,7 +144,7 @@ impl Shared {
         Ok(self.withhold_turn_tokens(answer, peer_pid))
     }
 
-    pub(super) fn dispatch_method(
+    fn dispatch_method(
         self: &Arc<Self>,
         method: &str,
         params: &Value,

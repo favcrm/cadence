@@ -659,7 +659,7 @@ impl Shared {
     /// `new_hot` over an already-resolved lease and seam — `serve`
     /// acquires both before `hot_restart_begin` so a refused daemon
     /// leaves even the marker files untouched.
-    pub(super) fn new_leased(
+    fn new_leased(
         state_dir: &Path,
         opts: &ServeOptions,
         hot: HotStart,
