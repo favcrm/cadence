@@ -5,6 +5,7 @@ import { sessionHeaders } from "../../../lib/sessionKey";
 import { readTeamMembers, type TeamMember } from "../../../lib/teamRoster";
 import Button from "../../../ui/Button";
 import { WorkspaceDialog } from "../WorkspaceDialog";
+import { workspaceApps, type AppAgentSelection } from "../workspaceApps";
 import { exact, object } from "./screenServices";
 
 const grantKinds = {
@@ -27,7 +28,7 @@ type Recipient = {
 type Grant = Recipient & { id: string };
 type Change =
   | { kind: "revoke"; recipient: Grant }
-  | { kind: "grant"; recipient: Recipient; label: string }
+  | { kind: "grant"; recipient: Recipient; label: string; bindingRevision?: number }
   | { kind: "visibility"; to: Visibility };
 type SharingPage = {
   name: string | null;
@@ -121,9 +122,11 @@ function checkedReview(body: unknown, recordId: string, page: SharingPage, chang
   return { token: body.confirmation_token, page: shown, change };
 }
 
-function AddAccess({ busy, onReview, onClose }: {
+function AddAccess({ busy, installId, installedDigest, onReview, onClose }: {
   busy: boolean;
-  onReview: (member: TeamMember, permission: Permission, button: HTMLElement) => void;
+  installId: string;
+  installedDigest: string;
+  onReview: (recipient: Recipient, label: string, button: HTMLElement, bindingRevision?: number) => void;
   onClose: () => void;
 }) {
   const t = useTranslate();
@@ -132,6 +135,10 @@ function AddAccess({ busy, onReview, onClose }: {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [memberId, setMemberId] = useState("");
+  const [recipientType, setRecipientType] = useState<"human" | "agent">("human");
+  const [binding, setBinding] = useState<AppAgentSelection | null>(null);
+  const [bindingStatus, setBindingStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [bindingAttempt, setBindingAttempt] = useState(0);
   const [permission, setPermission] = useState<Permission>("read");
   const select = useRef<HTMLSelectElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -145,6 +152,20 @@ function AddAccess({ busy, onReview, onClose }: {
     return () => controller.abort();
   }, [attempt]);
   useEffect(() => {
+    const controller = new AbortController();
+    setBinding(null);
+    setBindingStatus("loading");
+    void workspaceApps.appAgent(installId, controller.signal).then((selection) => {
+      if (!controller.signal.aborted) {
+        setBinding(selection);
+        setBindingStatus("ready");
+      }
+    }, () => {
+      if (!controller.signal.aborted) setBindingStatus("error");
+    });
+    return () => controller.abort();
+  }, [installId, installedDigest, bindingAttempt]);
+  useEffect(() => {
     form.current?.querySelector<HTMLButtonElement>("button[type=button]")?.focus();
   }, []);
   useEffect(() => {
@@ -156,14 +177,29 @@ function AddAccess({ busy, onReview, onClose }: {
     const name = nameOf(member);
     duplicates.set(name, (duplicates.get(name) ?? 0) + 1);
   }
+  const agent = bindingStatus === "ready" && binding?.digest === installedDigest && !binding.stale ? binding.agent : null;
   return (
     <form noValidate ref={form} className="wa-sharing-form" aria-label={t("Add or edit access")} onSubmit={(event) => {
       event.preventDefault();
       const member = members?.find((row) => row.userId === memberId);
       const button = event.currentTarget.querySelector<HTMLButtonElement>("button[type=submit]");
-      if (member && button) onReview(member, permission, button);
+      if (button && recipientType === "human" && member) {
+        onReview({ kind: "human", subject_id: member.userId, permission }, nameOf(member), button);
+      } else if (button && recipientType === "agent" && agent) {
+        onReview({ kind: "agent", subject_id: `app-profile/${agent.id}`, permission }, agent.name, button, binding?.revision);
+      }
     }}>
-      <p>{t("Choose a workspace member. Other recipient types aren’t available here.")}</p>
+      <label htmlFor={`${id}-type`}>{t("Recipient type")}</label>
+      <select id={`${id}-type`} className="field" disabled={busy} value={recipientType}
+        onChange={(event) => {
+          setRecipientType(event.target.value === "agent" ? "agent" : "human");
+          setPermission("read");
+        }}>
+        <option value="human">{t("Person")}</option>
+        <option value="agent">{t("Selected app agent")}</option>
+      </select>
+      {recipientType === "human" && <>
+      <p>{t("Choose a workspace member")}</p>
       {members === null && !failed && <p role="status">{t("Loading workspace members…")}</p>}
       {failed && <div className="wa-customer-sharing-state">
         <p role="status">{t("Workspace members could not be loaded.")}</p>
@@ -181,20 +217,35 @@ function AddAccess({ busy, onReview, onClose }: {
             </option>
           ))}
         </select>
+      </>}
+      </>}
+      {recipientType === "agent" && <>
+        {bindingStatus === "loading" && <p role="status">{t("Loading selected app agent…")}</p>}
+        {bindingStatus === "error" && <div className="wa-customer-sharing-state">
+          <p role="status">{t("The selected app agent could not be loaded.")}</p>
+          <Button disabled={busy} onClick={() => setBindingAttempt((value) => value + 1)}>{t("Retry")}</Button>
+        </div>}
+        {bindingStatus === "ready" && !agent && <div className="wa-customer-sharing-state">
+          <p role="status">{t("No current app agent is available. Check the app agent settings and reload.")}</p>
+          <Button disabled={busy} onClick={() => setBindingAttempt((value) => value + 1)}>{t("Reload")}</Button>
+        </div>}
+        {agent && <p>{t("Selected app agent")}: <bdi>{agent.name}</bdi> · <bdi>{`app-profile/${agent.id}`}</bdi></p>}
+      </>}
+      {(recipientType === "human" ? !!members?.length : !!agent) && <>
         <label htmlFor={`${id}-permission`}>{t("Permission")}</label>
         <select id={`${id}-permission`} className="field" disabled={busy}
           value={permission} onChange={(event) => setPermission(event.target.value === "write" ? "write" : "read")}>
           <option value="read">{t("Can view")}</option>
           <option value="write">{t("Can edit")}</option>
         </select>
-        <Button type="submit" variant="primary" disabled={!memberId} loading={busy}>{t("Review change")}</Button>
+        <Button type="submit" variant="primary" disabled={recipientType === "human" ? !memberId : !agent} loading={busy}>{t("Review change")}</Button>
       </>}
       <Button disabled={busy} onClick={onClose}>{t("Back")}</Button>
     </form>
   );
 }
 
-function SharingDialog({ actionToken, recordId, onClose }: { actionToken: string; recordId: string; onClose: () => void }) {
+function SharingDialog({ actionToken, recordId, installId, installedDigest, onClose }: { actionToken: string; recordId: string; installId: string; installedDigest: string; onClose: () => void }) {
   const t = useTranslate();
   const [request, setRequest] = useState<{ page?: Continuation }>({});
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -255,6 +306,18 @@ function SharingDialog({ actionToken, recordId, onClose }: { actionToken: string
     setGrantError(null);
     if (change.kind === "revoke") setRevokeIssue(null);
     if (change.kind === "visibility") setVisibilityIssue(null);
+    if (change.kind === "grant" && change.recipient.kind === "agent") {
+      const current = await workspaceApps.appAgent(installId, signal).catch(() => null);
+      if (signal.aborted) return;
+      if (!current || current.stale || current.digest !== installedDigest || current.revision !== change.bindingRevision ||
+          !current.agent || `app-profile/${current.agent.id}` !== change.recipient.subject_id ||
+          current.agent.name !== change.label) {
+        setGrantError("target");
+        setEditing(false);
+        requestAnimationFrame(() => addTrigger.current?.focus());
+        return;
+      }
+    }
     const result = await sharingRequest(`${change.kind}-prepare`, actionToken, recordId, {
       policy_id: page.policy.id, revision: page.policy.revision,
       ...(change.kind === "revoke" ? { grant_id: change.recipient.id }
@@ -367,11 +430,10 @@ function SharingDialog({ actionToken, recordId, onClose }: { actionToken: string
             kind: "visibility", to: content.policy.visibility === "private" ? "workspace" : "private",
           }, event.currentTarget)}>{t(content.policy.visibility === "private" ? "Make workspace-visible" : "Make private")}</Button>}
         {grantError !== null && <p role="status">{t(grantError === "target"
-          ? "This recipient could not be verified. Check the member list and try again."
+          ? "This recipient could not be verified. Check the member list or app agent settings and try again."
           : "Adding or editing access is unavailable on this host.")}</p>}
-        {editing ? <AddAccess busy={busy} onClose={closeEditor} onReview={(member, permission, button) =>
-          void prepare(content, { kind: "grant", label: member.name.trim() || member.userId,
-            recipient: { kind: "human", subject_id: member.userId, permission } }, button)}
+        {editing ? <AddAccess busy={busy} installId={installId} installedDigest={installedDigest} onClose={closeEditor}
+          onReview={(recipient, label, button, bindingRevision) => void prepare(content, { kind: "grant", label, recipient, bindingRevision }, button)}
         /> : <button type="button" ref={addTrigger} className="btn btn-secondary" disabled={busy}
           onClick={() => { setGrantError(null); setEditing(true); }}>{t("Add or edit access")}</button>}
         <h3>{t("Access grants")}</h3>
@@ -395,7 +457,7 @@ function SharingDialog({ actionToken, recordId, onClose }: { actionToken: string
 }
 
 /** The caller keys this control to a ready primary mount and selected customer. */
-export default function CustomerSharing({ actionToken, recordId }: { actionToken: string; recordId: string }) {
+export default function CustomerSharing({ actionToken, recordId, installId, installedDigest }: { actionToken: string; recordId: string; installId: string; installedDigest: string }) {
   const t = useTranslate();
   const [open, setOpen] = useState(false);
   useEffect(() => onPrivateReadsPaused(() => setOpen(false)), []);
@@ -403,6 +465,6 @@ export default function CustomerSharing({ actionToken, recordId }: { actionToken
     <div className="wa-customer-sharing-trigger">
       <Button onClick={() => setOpen(true)}>{t("Customer sharing")}</Button>
     </div>
-    {open && <SharingDialog actionToken={actionToken} recordId={recordId} onClose={() => setOpen(false)} />}
+    {open && <SharingDialog actionToken={actionToken} recordId={recordId} installId={installId} installedDigest={installedDigest} onClose={() => setOpen(false)} />}
   </>;
 }

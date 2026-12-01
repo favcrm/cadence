@@ -25,10 +25,11 @@ import type { ChatBinding, ChatScope, MediaComposerTarget } from "./chat/types";
 import { assertRecordId, type HostScope } from "./hostActions";
 import { isDev } from "../../env";
 import AppViewContractPreview, { contractPreviewHref, contractPreviewKey } from "./app-views/AppViewContractPreview";
-import { resolveChatCollapsed, useChatCollapsed, selectConversation, setDraftSubject, campaignSubject, whatsappSubject, conversationList, type ConversationLinkRequest } from "./conversationClient";
+import { resolveChatCollapsed, useChatCollapsed, selectConversation, setDraftSubject, campaignSubject, whatsappSubject, conversationList, createConversation, type ConversationLinkRequest } from "./conversationClient";
 import { installedAppHref } from "../apps/appViewModel";
 import { useLocale } from "../../lib/locale";
 import { InstalledScreenOutlet } from "../workspace-apps/screen/ScreenHost";
+import { CustomerChatLauncher } from "../workspace-apps/screen/ScreenOutlet";
 import ScreenFailurePane from "../workspace-apps/screen/ScreenFailurePane";
 import type { ScreenDrawerSize, ScreenNavigation } from "../workspace-apps/screen/screenProtocol";
 import RunLauncher from "./RunLauncher";
@@ -1262,6 +1263,28 @@ export default function AppShell({
     () => (rawChatDescriptor ? localizeAppChat(rawChatDescriptor, locale, t) : null),
     [rawChatDescriptor, locale, t],
   );
+  const customerContext = activeContexts.find((item) => item.id === binding.scope?.context_id);
+  const customerChatReady = verified && contextAdoptionReady && !loading && !chatProjection.loading &&
+    viewer.operator === true && !viewer.readOnly && installation?.name === "crm" &&
+    binding.scope !== null && customerContext !== undefined &&
+    rawChatDescriptor?.subjects.some((subject) => subject.kind === "customer") === true;
+  const customerChatKey = customerChatReady && installation && customerContext
+    ? JSON.stringify([installId, installation.digest, customerContext.id, customerContext.revision, customerContext.digest])
+    : null;
+  const customerChatOwner = useRef<{ key: string | null; visit: number }>({ key: null, visit: 0 });
+  if (customerChatOwner.current.key !== customerChatKey) {
+    customerChatOwner.current = { key: customerChatKey, visit: customerChatOwner.current.visit + 1 };
+  }
+  const customerChat = customerChatReady && customerChatKey !== null && binding.scope !== null
+    ? async (recordId: string, isCurrent: () => boolean) => {
+        const visit = customerChatOwner.current.visit;
+        const stillCurrent = () => isCurrent() && customerChatOwner.current.key === customerChatKey &&
+          customerChatOwner.current.visit === visit;
+        if (!stillCurrent()) return;
+        await createConversation(installId, binding.scope!.context_id, `customer:${recordId}`, { shouldSelect: stillCurrent });
+        if (stillCurrent()) collapseChat(false);
+      }
+    : null;
   // The chat descriptor's screen id (D5): the mounted screen's declared
   // section when it declares navigation, else its screen tag.
   const section = effectiveNavigation ? sectionFromSearch(href.split("?")[1] ?? "", effectiveNavigation) : null;
@@ -1552,7 +1575,7 @@ export default function AppShell({
                 // screen their package declares.
                 children(attachMediaReference, scope.contextId, { onScreenDrawer: canDriveScreen ? onScreenDrawer : undefined, presentation: canDriveScreen && screenDrawer !== null ? "drawer" : "outlet", drawerTarget: independentOpen ? drawerTarget : null, restoreDrawer: canDriveScreen && screenViewer ? returnDrawer : null, onRestoreDrawerConsumed: consumeReturnDrawer, onScreenClosed: closeScreenDrawer, initialScope, onScreenState: setScreenState, suppressLoadingOverlay: true })
               ) : (
-                <InstalledScreenOutlet
+                <CustomerChatLauncher.Provider value={customerChat}><InstalledScreenOutlet
                   key={installation.name === "waba" ? `waba-screen:${wabaScreenRevision}` : undefined}
                   installation={installation} contexts={contexts} contextId={scope.contextId}
                   onScreenDrawer={canDriveScreen ? onScreenDrawer : undefined} presentation={canDriveScreen && screenDrawer !== null ? "drawer" : "outlet"}
@@ -1572,7 +1595,7 @@ export default function AppShell({
                   fallback={contextAdoptionReady
                     ? <ScreenUnavailable installation={installation} contexts={contexts} contextId={scope.contextId}
                         admitted={viewer.operator === true && !viewer.readOnly} operator={viewer.operator === true} />
-                    : null} />
+                    : null} /></CustomerChatLauncher.Provider>
               )}
             </>
           )}

@@ -52,7 +52,7 @@ async function main() {
   assert(!toolGroupOn(profile(), "cadence_writes"), "absent enabled_tools shows Cadence writes off");
   assert(!toolGroupOn(profile({ disabled_tools: [] }), "cadence_writes"), "not being in disabled_tools does not turn an opt-in group on");
   assert(toolGroupOn(profile({ enabled_tools: ["cadence_writes"] }), "cadence_writes"), "enabled_tools turns it on");
-  for (const wabaGroup of ["whatsapp_read", "whatsapp_stage", "whatsapp_manage", "channels_post"]) {
+  for (const wabaGroup of ["whatsapp_read", "whatsapp_stage", "whatsapp_manage", "channels_post", "crm_accounting_drafts"]) {
     assert(!toolGroupOn(profile(), wabaGroup), `absent enabled_tools shows ${wabaGroup} off`);
     assert(!toolGroupOn(profile({ disabled_tools: ["board"] }), wabaGroup), `not being in disabled_tools never turns ${wabaGroup} on`);
     assert(toolGroupOn(profile({ enabled_tools: [wabaGroup] }), wabaGroup), `enabled_tools turns ${wabaGroup} on`);
@@ -95,7 +95,7 @@ async function main() {
 
   await mount(profile(), true);
   assert(host.textContent?.includes("Cadence writes"), "the toggle is listed");
-  for (const label of ["WhatsApp read", "WhatsApp draft & stage", "WhatsApp lifecycle", "Proactive channel posting"]) {
+  for (const label of ["WhatsApp read", "WhatsApp draft & stage", "WhatsApp lifecycle", "Proactive channel posting", "CRM accounting drafts"]) {
     assert(host.textContent?.includes(label), `${label} toggle is listed`);
     assert(sw(label)?.getAttribute("aria-checked") === "false", `${label} defaults to off`);
   }
@@ -114,6 +114,10 @@ async function main() {
     sw("Proactive channel posting")!.click();
   });
   assert(JSON.stringify(sent[sent.length - 1]) === JSON.stringify(["channels_post"]), "an owner can toggle Proactive channel posting");
+  await React.act(async () => {
+    sw("CRM accounting drafts")!.click();
+  });
+  assert(JSON.stringify(sent[sent.length - 1]) === JSON.stringify(["crm_accounting_drafts"]), "an owner can opt in to CRM accounting drafts");
 
   await mount(profile({ enabled_tools: ["cadence_writes", "whatsapp_read", "whatsapp_stage"] }), true);
   assert(sw("WhatsApp read")?.getAttribute("aria-checked") === "true", "WhatsApp read reflects enabled_tools");
@@ -135,7 +139,7 @@ async function main() {
   assert(JSON.stringify(sent[sent.length - 1]) === "[]", "an owner turning it off saves an empty enabled_tools");
 
   assert(isMemberSafeToolGroup("cadence_writes") && isMemberSafeToolGroup("whatsapp_read"), "cadence_writes and whatsapp_read are member-safe");
-  assert(!isMemberSafeToolGroup("whatsapp_stage") && !isMemberSafeToolGroup("whatsapp_manage") && !isMemberSafeToolGroup("channels_post"), "workspace-level opt-in groups stay owner-only");
+  assert(!isMemberSafeToolGroup("whatsapp_stage") && !isMemberSafeToolGroup("whatsapp_manage") && !isMemberSafeToolGroup("channels_post") && !isMemberSafeToolGroup("crm_accounting_drafts"), "workspace-level opt-in groups stay owner-only");
 
   await mount(profile({ enabled_tools: ["cadence_writes", "whatsapp_manage"] }), false);
   assert(sw() === null && sw("WhatsApp read") === null && sw("WhatsApp lifecycle") === null, "a non-owner gets no switch on workspace agents");
@@ -143,10 +147,10 @@ async function main() {
     `${el.getAttribute("data-state")}:${el.textContent}`,
   );
   assert(
-    JSON.stringify(states) === JSON.stringify(["on:On", "off:Off", "off:Off", "on:On", "off:Off"]),
+    JSON.stringify(states) === JSON.stringify(["on:On", "off:Off", "off:Off", "on:On", "off:Off", "off:Off"]),
     `a non-owner still sees all opt-in states read-only: ${JSON.stringify(states)}`,
   );
-  assert(sent.length === 5, "a non-owner sends nothing");
+  assert(sent.length === 6, "a non-owner sends nothing");
 
   // Personal assistant member view: self-service on member-safe groups + Workspace owner only lock on others.
   await React.act(async () => {
@@ -171,11 +175,11 @@ async function main() {
     } as unknown as TabContext;
     root.render(React.createElement(AgentTabBody, { tab: "tools", c: personalMemberCtx }));
   });
-  assert(host.textContent?.includes("1 / 5 enabled"), "Opt-in tools section header shows active counter");
+  assert(host.textContent?.includes("1 / 6 enabled"), "Opt-in tools section header shows active counter");
   assert(host.textContent?.includes("Workspace owner only"), "Personal member sees Workspace owner only chip on restricted tools");
   assert(sw("Cadence writes") !== null && !sw("Cadence writes")!.disabled, "member can toggle personal-safe Cadence writes");
   assert(sw("WhatsApp read") !== null && !sw("WhatsApp read")!.disabled, "member can toggle personal-safe WhatsApp read");
-  assert(sw("WhatsApp lifecycle") === null && sw("Proactive channel posting") === null, "member cannot toggle owner-only tools on personal assistant");
+  assert(sw("WhatsApp lifecycle") === null && sw("Proactive channel posting") === null && sw("CRM accounting drafts") === null, "member cannot toggle owner-only tools on personal assistant");
 
   // The real hook: body is the stored fields plus enabled_tools at the page's revision; a 409 is a conflict.
   const writes: object[] = [];

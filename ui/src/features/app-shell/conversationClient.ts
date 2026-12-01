@@ -201,6 +201,11 @@ export function createConversation(
         fetchOp.assertCurrent();
         const c = parseConversation(raw.conversation);
         if (!c) throw new Error("The assistant did not return a conversation.");
+        // Older hosts may ignore an unknown subject and return General.
+        // Never let a customer launcher silently select that conversation.
+        if (subject?.startsWith("customer:") && (c.subject !== subject || c.isGeneral)) {
+          throw new Error("The assistant did not open the requested customer conversation.");
+        }
         return c;
       })
       .then(async (c) => {
