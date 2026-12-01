@@ -1547,7 +1547,10 @@ listStatus = 200;
   }
   onDecide = null;
   actions = [mcpEffect("mcp-denied")];
-  onDecide = (id) => { actions = actions.map((a) => a.id === id ? { ...a, status: "denied", decidedAt: Date.now(), result: null } : a); };
+  onDecide = (id) => {
+    assert(id === "mcp-denied", "the submitted decision targets the staged action");
+    actions = [{ ...mcpEffect(id), status: "denied", decidedAt: Date.now(), result: null }];
+  };
   {
     const w = await render();
     await settle(() => assert(w.cards().length === 1, "standing permission decision visible"));
