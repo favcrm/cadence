@@ -6,8 +6,13 @@
 #[cfg(feature = "test-seam")]
 use cadence_agent::store;
 
+// `cadence review` discovers suite test files by these direct declarations.
 #[cfg(feature = "test-seam")]
-mod acceptance;
+#[path = "acceptance/cad2737_native_take_acceptance.rs"]
+mod cad2737_native_take_acceptance;
+#[cfg(feature = "test-seam")]
+#[path = "acceptance/cad2739_paid_settlement_acceptance.rs"]
+mod cad2739_paid_settlement_acceptance;
 
 pub(crate) fn repo_root() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
