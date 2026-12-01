@@ -87,6 +87,18 @@ equal(hostedAccount(row({ hosted: hostedWire({ tools: undefined }) }))?.tools, [
 equal(visibilityBadge({ visibility: "personal" }), "Personal", "personal badge");
 equal(visibilityBadge({ visibility: "shared" }), "Shared", "shared badge");
 const h = hostedAccount(row({ hosted: hostedWire() }))!;
+equal(h.defaultTarget, null, "absent default_target normalizes to null");
+equal(
+  hostedAccount(row({ hosted: hostedWire({ default_target: " sc-domain:example.test " }) }))
+    ?.defaultTarget,
+  "sc-domain:example.test",
+  "non-empty default_target is preserved and trimmed",
+);
+equal(
+  hostedAccount(row({ hosted: hostedWire({ default_target: "   " }) }))?.defaultTarget,
+  null,
+  "whitespace default_target normalizes to null",
+);
 equal(hostedAccountLine(row(), h), "Gmail · chris@example.com", "account line");
 equal(hostedAccountLine(row({ account: "Gmail" }), h), "Gmail", "account line without identity");
 

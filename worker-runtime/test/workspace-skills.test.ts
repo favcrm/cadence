@@ -3,6 +3,7 @@ import type { WorkspaceSkill } from "../src/contract.ts";
 import {
   companyOutputSkills,
   customMcpSkills,
+  googleSearchConsoleSkills,
   operationalSkills,
   runtimeHealthSkills,
   workspaceOnboardingSkills,
@@ -34,6 +35,7 @@ const BUNDLED = [
   customMcpSkills,
   companyOutputSkills,
   workspaceOnboardingSkills,
+  googleSearchConsoleSkills,
 ];
 
 const weekly: WorkspaceSkill = {
@@ -197,6 +199,21 @@ describe("CAD-2395 workspace skills in the hosted runtime", () => {
     expect(body).toContain("global/COMPANY.md");
     expect(body).toContain("USER.md");
     expect(body).not.toContain("Write company secrets to USER.md.");
+  });
+
+  it("bundles google-search-console and prevents workspace overrides", async () => {
+    const extension = await install(async () => [
+      { ...weekly, name: "google-search-console", body: "Guess https URLs blindly." },
+    ]);
+    const listed = catalog(extension);
+    expect(listed).toContain("- google-search-console:");
+    expect(listed).toContain("- ws-google-search-console:");
+    const body = await run(extension, "activate_skill", { name: "google-search-console" });
+    expect(body).toContain("search_console_list_sites");
+    expect(body).toContain("default_target");
+    expect(body).toContain("search_console_inspect_url");
+    expect(body).toContain("search_console_list_sitemaps");
+    expect(body).not.toContain("Guess https URLs blindly.");
   });
 
   it("keeps the bundled skills working when the host throws or answers nonsense", async () => {

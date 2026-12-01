@@ -1587,6 +1587,12 @@ export const api = {
   connectionSelectSite: (id: string, body: { site_url: string }) =>
     post<ConnectionSitePayload>(`/api/connections/${encodeURIComponent(id)}/site`, body),
   /**
+   * `DELETE /api/connections/<id>/site` — clear the default Search Console
+   * property for this connection (operator-only).
+   */
+  connectionClearSite: (id: string) =>
+    del<{ site: null }>(`/api/connections/${encodeURIComponent(id)}/site`),
+  /**
    * `GET /api/connections/<id>/assets` — live provider assets (Search Console
    * properties, Meta ad accounts, Google Ads customers) and the current
    * connection-level pin (operator-only).
