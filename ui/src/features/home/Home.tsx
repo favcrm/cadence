@@ -1816,7 +1816,7 @@ function MasterHome({
                   profileHref={profileHref}
                 />
               </div>
-              <p className="assistant-scope">{scopeDescriptor(actor.scope, t)}</p>
+              {actor.scope === "workspace" && <p className="assistant-scope">{scopeDescriptor(actor.scope, t)}</p>}
             </div>
             <div className="assistant-heading-actions">
               {!missing && homeConversation && (

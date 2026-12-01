@@ -6,6 +6,7 @@
  * narrow rules are checked as structure (the "+N" chip and its title) and as
  * CSS text.
  */
+import type * as BrowserStoreModule from "../src/features/canvas/browserStore";
 declare function require(name: string): any;
 declare const process: any;
 export {};
@@ -93,13 +94,13 @@ const render = (props: Record<string, unknown>) => renderToStaticMarkup(React.cr
 })));
 const one = render({ options: "1 Jul – 30 Sep 2026 · Prior year" });
 assert(one.includes("Profit &amp; Loss") && one.includes("data-view-options") && one.includes("<b") === true, "the row names the view and the line carries the options");
-assert(one.includes('title="Accounting · 1 Jul – 30 Sep 2026 · Prior year · Read-only"'), "the line keeps its full text in a title");
+assert(one.includes('title="Accounting · 1 Jul – 30 Sep 2026 · Prior year"'), "the options remain available in the status tooltip");
 assert(one.includes("Read-only") && one.includes('role="tooltip"') && one.includes("Read-only here — open in Accounting to edit") && !one.includes("cv-lock"), "the word replaces the lock and keeps the note as its tooltip");
 assert(!one.includes("Shown as") && !one.includes("Live"), "no status words outside a deviation");
 const tabbed = render({ title: null, options: "Prior year", tabRow: undefined });
-assert(!tabbed.includes("cv-vtitle") && tabbed.includes("Prior year"), "with no title the header keeps the line and actions");
+assert(!tabbed.includes("cv-vtitle") && tabbed.includes("Prior year"), "with no title the header keeps the options and actions");
 const docked = render({ title: null, mark: null, tabRow: null });
-assert(docked.includes("data-docked") && !docked.includes("cv-vrow") && !docked.includes("cv-open") && docked.includes("Accounting"), "docked, the header is the line alone; its actions wait for the tab bar");
+assert(docked === "", "docked actions wait for the tab bar without a second header");
 const noAccess = render({ note: null, open: null });
 const noLink = render({ open: null });
 assert(noLink.includes("data-read-only") && !noLink.includes("cv-open"), "an app view that cannot link out is still read-only");
@@ -107,15 +108,9 @@ assert(!noAccess.includes("data-read-only") && !noAccess.includes("Read-only") &
 const sheet = render({ back: { onBack: () => {}, expanded: false }, mark: null, expand: null });
 assert(sheet.includes('aria-label="Back to chat"') && !sheet.includes("cv-mark") && !sheet.includes('aria-label="Expand canvas"') && !sheet.includes('aria-label="Close canvas"'), "the phone sheet: back chevron for the mark, no expand, no separate close");
 const expandedHead = render({ back: { onBack: () => {}, expanded: true }, expand: { expanded: true, enabled: true, onToggle: () => {} } });
-assert(expandedHead.includes("<kbd>Esc</kbd>") && !expandedHead.includes("cv-mark") && expandedHead.includes('aria-label="Collapse canvas"') && expandedHead.includes('aria-label="Close canvas"'), "expanded: Back to chat with Esc leads, the mark yields, collapse and close stay");
+assert(expandedHead.includes("<kbd>Esc</kbd>") && !expandedHead.includes("cv-mark") && expandedHead.includes('aria-label="More actions"') && expandedHead.includes('aria-label="Close canvas"'), "expanded: Back to chat leads, with overflow and close");
 assert((expandedHead.match(/<header/g) ?? []).length === 1, "one header row");
 
-// ---- the narrow rules, as written ----
-const css = require("fs").readFileSync(`${process.cwd()}/src/features/canvas/canvas.css`, "utf8") as string;
-assert(/@container cv-main \(max-width: 640px\) \{[^}]*\.cv-open-label \{ display: none; \}/.test(css), "up to 640px Open in goes icon-only");
-assert(/@container cv-main \(max-width: 480px\)[^]*\.cv-wide \{ display: none; \}[^]*\.cv-fold \{ display: inline-flex; \}/.test(css), "below 480px the actions fold into the menu");
-assert(/\.cv-meta-text \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/.test(css) && /\.cv-ro \{[^}]*flex: none;/.test(css), "the options line ends in an ellipsis and Read-only never shrinks");
-assert(/\.cv-vtitle \{[^}]*flex: 0 1 auto;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/.test(css), "the title is what truncates");
 const longTitle = render({ title: "Quarterly profit and loss by cost centre, compared with prior year", options: "Q3 2026 · Prior year · Monthly" });
 assert(longTitle.includes('class="cv-vtitle" title="Quarterly profit and loss by cost centre, compared with prior year"'), "a long title keeps its full text in a title");
 
@@ -142,7 +137,7 @@ assert(!el(hostEl, ".cv-foot") && !el(hostEl, "footer"), "the footer is gone");
 assert(!el(hostEl, ".cv-tabs"), "no tab strip for one view");
 equal(all(hostEl, "header").length, 1, "one header row");
 equal(el(hostEl, ".cv-vtitle")?.textContent, "Report a", "one view: the header names it");
-equal(el(hostEl, ".cv-meta-text")?.textContent, "Accounting · Q3 2026 · Vs prior year · By month", "the line names the app and the options");
+equal(el(hostEl, "[data-view-options]")?.getAttribute("title"), "Accounting · Q3 2026 · Vs prior year · By month", "the status retains app and options");
 equal(el(hostEl, "[data-read-only]")?.firstChild?.textContent, "Read-only", "Read-only is a word, not a lock");
 assert(!el(hostEl, ".cv-lock") && !el(hostEl, ".cv-tabactions"), "one view: no tab bar, the header keeps its own actions");
 assert(!el(hostEl, ".cv-appview-sub") && !hostEl.textContent!.includes("read-only ·"), "the mono app line is gone");
@@ -152,22 +147,54 @@ await React.act(async () => { canvasStore.openAppView(ref("b")); });
 await settle();
 equal(all(hostEl, '.cv-tabs [role="tab"]').length, 2, "two views show the strip");
 assert(!el(hostEl, ".cv-vtitle") && el(hostEl, ".cv-tab .cv-mark"), "the tab carries the mark and the header drops the title");
-equal(all(hostEl, "header").length, 1, "still one header row");
-assert(!el(hostEl, ".cv-vhead .cv-mark") && !el(hostEl, ".cv-vhead .cv-vrow") && el(hostEl, ".cv-vhead[data-docked] .cv-meta"), "the second row drops the app icon and is the line alone");
-assert(el(hostEl, ".cv-tabrow .cv-tabactions [data-expand]") && el(hostEl, ".cv-tabrow .cv-tabactions .cv-open") && el(hostEl, '.cv-tabrow .cv-tabactions [aria-label="Close canvas"]'), "Open in, expand and close sit at the right of the tab bar");
+equal(all(hostEl, "header").length, 0, "the tab row is the only app chrome");
+assert(el(hostEl, ".cv-tabrow [data-read-only]") && el(hostEl, '.cv-tabrow [aria-label="More actions"]') && el(hostEl, '.cv-tabrow [aria-label="Close canvas"]'), "status, overflow and close sit in the tab row");
+const dockedOverflow = el(hostEl, '.cv-tabrow [aria-label="More actions"]');
+await chooseAction("Expand canvas");
+assert(chrome.canvasChrome().full && el(hostEl, ".cv-tabrow .cv-back[data-expanded]"), "expanded tabbed Canvas keeps Back in the tab strip");
+assert(el(hostEl, '.cv-tabrow [aria-label="More actions"]') === dockedOverflow && document.activeElement === dockedOverflow, "expanding keeps the same overflow trigger focused");
+await chooseAction("Collapse canvas");
+assert(!chrome.canvasChrome().full && el(hostEl, '.cv-tabrow [aria-label="More actions"]') === dockedOverflow, "collapse keeps the tab row and its actions");
+await click(dockedOverflow!);
+assert(all(hostEl, '[role="menuitem"]').some((node) => node.textContent?.startsWith("Open in Accounting")), "allowed app navigation remains available in the overflow");
+await esc();
 await React.act(async () => { canvasStore.closeTab(canvasStore.canvasSnapshot().tabs[1].id); });
 await settle();
 assert(!el(hostEl, ".cv-tabs") && el(hostEl, ".cv-vtitle"), "back to one view: no strip, the title returns");
 
 // Expand: the pane stays mounted (the app frame is inside it and never reloads); the board's chrome steps aside.
 const paneBefore = body();
+async function chooseAction(label: string) {
+  await click(el(hostEl, '[aria-label="More actions"]')!);
+  const item = all(hostEl, '[role="menuitem"]').find((node) => node.textContent?.startsWith(label));
+  assert(item, `${label} is in the overflow`);
+  await click(item);
+}
 assert(!chrome.canvasChrome().full && !document.documentElement.hasAttribute("data-canvas-full"), "not expanded at first");
-await click(el(hostEl, '[aria-label="Expand canvas"]')!);
+await chooseAction("Expand canvas");
 assert(chrome.canvasChrome().full && document.documentElement.hasAttribute("data-canvas-full"), "expanded: the sidebar folds (App.tsx reads this) and the chat steps aside");
 assert(body() === paneBefore, "no remount of the app view on expand");
 assert(el(hostEl, ".cv-rail") && el(hostEl, ".cv-rail-chat"), "the chat keeps a rail");
 assert(!el(hostEl, ".cv-rail-chat .cv-dot"), "no unread dot yet");
 assert(el(hostEl, ".cv-back[data-expanded]")?.textContent?.includes("Back to chat") && !el(hostEl, ".cv-vhead .cv-mark"), "Back to chat leads the header");
+
+// A live Browser response turns the expanded single app into tabbed Canvas.
+const browserStore = require("../src/features/canvas/browserStore") as typeof BrowserStoreModule;
+const priorFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => String(input) === "/api/browser?conversation=c1"
+  ? Response.json({ state: "active", signedIn: false, url: null, instructions: null })
+  : priorFetch(input, init);
+try {
+  const inlineOverflow = el(hostEl, '.cv-vhead [aria-label="More actions"]')!;
+  inlineOverflow.focus();
+  await React.act(async () => { browserStore.feedBrowser("c1"); });
+  await settle();
+  assert(el(hostEl, "#bz-tab"), "the delayed live Browser adds the tab row");
+  assert(document.activeElement === el(hostEl, '.cv-tabactions [aria-label="More actions"]'), "the delayed Browser tab does not lose keyboard focus");
+} finally {
+  await React.act(async () => { browserStore.resetBrowser(); });
+  globalThis.fetch = priorFetch;
+}
 
 // An assistant reply while the chat is out of sight lights the rail.
 await React.act(async () => { chrome.noteChatActivity(); });
@@ -196,16 +223,16 @@ assert(!el(hostEl, "[data-canvas-drawer]"), "Esc with nothing expanded closes th
 // Back to chat and the collapse icon are the same exit.
 await React.act(async () => { canvasStore.openAppView(ref("a")); });
 await settle();
-await click(el(hostEl, '[aria-label="Expand canvas"]')!);
+await chooseAction("Expand canvas");
 await click(el(hostEl, ".cv-back[data-expanded]")!);
 assert(!chrome.canvasChrome().full && el(hostEl, "[data-canvas-drawer]"), "Back to chat restores the split");
 await React.act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))); });
-assert(document.activeElement === el(hostEl, "[data-expand]"), "after Back to chat, focus lands on the expand control");
-await click(el(hostEl, '[aria-label="Expand canvas"]')!);
-await click(el(hostEl, '[aria-label="Collapse canvas"]')!);
+assert(document.activeElement === el(hostEl, '.cv-fold button'), "after Back to chat, focus lands on the overflow control");
+await chooseAction("Expand canvas");
+await chooseAction("Collapse canvas");
 assert(!chrome.canvasChrome().full, "the collapse icon restores the split");
 // Closing while expanded gives the board back.
-await click(el(hostEl, '[aria-label="Expand canvas"]')!);
+await chooseAction("Expand canvas");
 await click(el(hostEl, '[aria-label="Close canvas"]')!);
 assert(!chrome.canvasChrome().full && !document.documentElement.hasAttribute("data-canvas-full"), "closing an expanded canvas restores the board");
 
@@ -231,7 +258,7 @@ for (const [i, [views, line]] of ([[labelled, "1 Jul – 30 Sep 2026 · vs prior
   canvasStore.resetCanvas("c1", "k", "home");
   await React.act(async () => { canvasStore.openAppView(labelRef("l", installId)); });
   await settle();
-  equal(el(hostEl, ".cv-meta-text")?.textContent, `Accounting · ${line}`, "the header line uses the declared labels, humanizing the rest");
+  equal(el(hostEl, "[data-view-options]")?.getAttribute("title"), `Accounting · ${line}`, "the status retains the declared labels");
   await React.act(async () => { cardRoot.render(React.createElement(LocaleProvider, null, React.createElement(ViewCard, { entry: cardEntry(installId) }))); });
   await settle();
   equal(document.querySelector("[data-view-params]")?.textContent, line, "the view card line uses the declared labels, humanizing the rest");

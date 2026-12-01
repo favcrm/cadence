@@ -114,7 +114,7 @@ import { UI_BUILD } from "./lib/sse";
 import { runningRelease } from "./lib/fmt";
 import { applyDraft, composerField, sessionStore, stashDraft, takeDraft } from "./lib/draft";
 import Toast, { type ToastMsg } from "./ui/Toast";
-import { IconList, IconSidebarCollapse, IconSidebarExpand } from "./ui/icons";
+import { IconList, IconRefresh, IconSidebarCollapse, IconSidebarExpand } from "./ui/icons";
 import type { BoardFilters } from "./lib/filters";
 import type { UpdateBanner } from "./lib/types";
 import { RESOURCE_NAMES, type ResourceState } from "./lib/cache";
@@ -1298,14 +1298,24 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
         ? { text: appLoadErrorCopy(installations.error, "Your apps didn't load."), retrying: false, onRetry: installations.retry }
         : null,
   };
-  // One element for both account menus (sidebar row, header avatar) so they cannot drift.
-  const versionLine = (
-    <VersionLine
-      release={runningRelease(meta)}
-      build={UI_BUILD}
-      href={hrefFor({ screen: "settings", section: "update" })}
-      updatePending={updateBanner !== null || staleBuild !== null}
-    />
+  // Keep build recovery beside the account's version link, not in the board header.
+  const accountFooter = (
+    <>
+      <button type="button" onClick={refresh} className="block w-full rounded-md px-2.5 py-2 text-left text-secondary text-ink-200 hover:bg-ink-800">
+        {t("Refresh board")}
+      </button>
+      {staleBuild !== null && staleBuild !== dismissedBuild && (
+        <button type="button" onClick={reload} className="block w-full rounded-md px-2.5 py-2 text-left text-secondary text-ink-200 hover:bg-ink-800">
+          {t("Reload to use the latest version.")}
+        </button>
+      )}
+      <VersionLine
+        release={runningRelease(meta)}
+        build={UI_BUILD}
+        href={hrefFor({ screen: "settings", section: "update" })}
+        updatePending={updateBanner !== null || staleBuild !== null}
+      />
+    </>
   );
 
   const projectsLoaded = projectsState.status === "ok" || projectsState.status === "empty";
@@ -1354,6 +1364,16 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
         hosted={meta?.hosted === true}
         signedIn={meta?.signed_in ?? null}
         accountOpen={accountOpen}
+        recovery={
+          <div className="flex flex-wrap items-center gap-1">
+            <button type="button" onClick={refresh} className="header-icon text-ink-400" aria-label={t("Refresh board")} title={t("Refresh board")}>
+              <IconRefresh size={14} />
+            </button>
+            {staleBuild !== null && staleBuild !== dismissedBuild && (
+              <BuildUpdateNotice onReload={reload} onDismiss={() => setDismissedBuild(staleBuild)} />
+            )}
+          </div>
+        }
         account={<AccountMenu
           onOpenChange={setAccountOpen}
           meta={meta}
@@ -1362,7 +1382,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
           placement="above-start"
           settingsHref={hrefFor({ screen: "settings", section: "preferences" })}
           securityHref={meta?.settings_sections?.includes("security") ? hrefFor({ screen: "settings", section: "security" }) : undefined}
-          footer={versionLine}
+          footer={accountFooter}
         />}
       />
 
@@ -1431,9 +1451,6 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
               onRefresh={refresh}
             >
               <SignIn meta={meta} onChange={refresh} access={viewer.access} recheckFinished={recheckFinished} onRetryWorkspace={reload} />
-              {staleBuild !== null && staleBuild !== dismissedBuild && (
-                <BuildUpdateNotice onReload={reload} onDismiss={() => setDismissedBuild(staleBuild)} />
-              )}
             </StatusChips>
             {/* Desktop identity lives in the sidebar footer row; signed-out viewers keep the one-click theme button. */}
             {meta?.signed_in === true ? <div className="flex lg:hidden"><AccountMenu
@@ -1443,7 +1460,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
               placement="below-end"
               settingsHref={hrefFor({ screen: "settings", section: "preferences" })}
               securityHref={meta?.settings_sections?.includes("security") ? hrefFor({ screen: "settings", section: "security" }) : undefined}
-              footer={versionLine}
+              footer={accountFooter}
             /></div> : <div className="header-local-preferences contents"><LocalLanguage /><ThemeToggle /></div>}
           </div>
           {onAppScreen && <div ref={setAppActionsTarget} className="app-header-actions-target" />}
@@ -1486,8 +1503,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
                 onNavigate={closeMenu}
               />
             </div>
-            {/* The header carries these as icons under lg — here they keep
-                their words, so the meaning is one tap away on touch. */}
+            {/* Keep the manual refresh and build recovery in the navigation menu. */}
             <div className="slabel pt-2">{t("board")}</div>
             <div role="region" aria-label={t("Board")} className="flex flex-wrap items-center gap-1.5">
               <StatusChips
@@ -1510,7 +1526,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
               placement="above-start"
               settingsHref={hrefFor({ screen: "settings", section: "preferences" })}
               securityHref={meta?.settings_sections?.includes("security") ? hrefFor({ screen: "settings", section: "security" }) : undefined}
-              footer={versionLine}
+              footer={accountFooter}
             /></div>}
             {meta?.signed_in !== true && <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-ink-700 pt-2">
               <LocalLanguage />

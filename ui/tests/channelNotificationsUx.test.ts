@@ -406,7 +406,7 @@ async function main(): Promise<void> {
   );
   const rowTime = popover.querySelector(".notification-time")?.textContent?.trim() ?? "";
   assert(rowTime.length > 0 && rowTime !== "Time unavailable", "Popover row renders formatted timestamp from Unix seconds");
-  const markAllBtn = Array.from(popover.querySelectorAll<HTMLButtonElement>("button.lnk"))
+  const markAllBtn = Array.from(popover.querySelectorAll<HTMLButtonElement>("button"))
     .find((b) => b.textContent?.trim() === "Mark all read");
   assert(
     Boolean(markAllBtn?.getAttribute("title")?.includes("without marking channel history read")),

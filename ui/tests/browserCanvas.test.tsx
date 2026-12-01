@@ -299,6 +299,7 @@ for (const [state, words] of [["none", "No browser session"], ["ended", "Session
   await React.act(async () => { canvasStore.openArtifact({ id: "art-html1", version: 1, kind: "html", title: "Doc", bytes: 12 }); });
   await settle();
   assert(tab(m), `${state}: the Browser tab is in the strip`);
+  assert(tab(m)!.querySelector("svg") && tab(m)!.querySelector(".bz-dot") && tab(m)!.querySelector(".sr-only")?.textContent === "Browser", `${state}: icon-only tab retains an accessible name and status`);
   await click(tab(m)!);
   assert(text(panel(m)).includes(words), `${state}: says "${words}": ${text(panel(m))}`);
   assert(!el(m.host, "[data-bz-dock]"), `${state}: no actions`);
@@ -2114,8 +2115,12 @@ for (const next of ["ended", "none"] as const) {
   });
   await settle();
   const artifactExpand = () => m.host.querySelector<HTMLButtonElement>('.cv-pane [aria-label="Expand canvas"]');
-  const browserExpand = () => m.host.querySelector<HTMLButtonElement>('.bz-head [aria-label="Expand canvas"]');
-  assert(artifactExpand()?.disabled && browserExpand()?.disabled, "both canvas headers disable expansion when the workspace is full");
+  const browserExpand = () => m.host.querySelector<HTMLButtonElement>('.cv-tabactions [aria-label="Expand canvas"]');
+  assert(artifactExpand()?.disabled, "artifact cannot expand when the workspace is full");
+  await click(el(m.host, "#bz-tab")!);
+  assert(browserExpand()?.disabled, "browser cannot expand when the workspace is full");
+  assert(!el(m.host, ".bz-title") && el(m.host, "#bz-panel")?.getAttribute("aria-labelledby") === "bz-tab", "the tab names Browser without a duplicate title row");
+  await click(el(m.host, '.cv-tab:not([data-kind="session"]) [role="tab"]')!);
   assert(Number.parseFloat(drawer(m)!.style.top) >= workspace.getBoundingClientRect().top, "app cover mode leaves the board header above the canvas");
   await React.act(async () => {
     room = 1100;
@@ -2123,13 +2128,20 @@ for (const next of ["ended", "none"] as const) {
     win.dispatchEvent(new Event("resize"));
   });
   await settle();
-  assert(artifactExpand() && !artifactExpand()!.disabled && browserExpand() && !browserExpand()!.disabled, "both headers offer expansion when there is room");
-  const normalWidth = Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w"));
+  await click(el(m.host, "#bz-tab")!);
+  const normalBrowserWidth = Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w"));
+  await click(el(m.host, '.cv-tab:not([data-kind="session"]) [role="tab"]')!);
+  assert(artifactExpand() && !artifactExpand()!.disabled, "artifact offers expansion when there is room");
+  const normalArtifactWidth = Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w"));
   await click(artifactExpand()!);
   equal(Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w")), room, "expansion fills the available workspace");
-  assert(room > normalWidth, "expansion actually widens the canvas");
+  assert(room > normalArtifactWidth, "expansion actually widens the canvas");
+  await click(el(m.host, "#bz-tab")!);
+  assert(browserExpand() && !browserExpand()!.disabled, "browser offers expansion in the tab bar when there is room");
   await click(browserExpand()!);
-  equal(Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w")), normalWidth, "the Browser control restores the shared canvas width");
+  equal(Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w")), normalBrowserWidth, "the Browser control restores the Browser width");
+  await click(el(m.host, '.cv-tab:not([data-kind="session"]) [role="tab"]')!);
+  equal(Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w")), normalArtifactWidth, "collapse also restores the artifact width");
   await m.unmount();
   workspace.remove();
 }
@@ -2157,6 +2169,12 @@ for (const next of ["ended", "none"] as const) {
   assert(img && img.src === "data:image/jpeg;base64,c3ludGhldGlj", "active state displays sanitized preview image");
   const takeBtn = btn(m, "takeover")!;
   assert(takeBtn && !takeBtn.classList.contains("btn-primary"), "Take over is offered as secondary action");
+  await React.act(async () => {
+    canvasStore.openArtifact({ id: "joined-doc", version: 1, kind: "md", title: "Joined document" });
+  });
+  await click(el(m.host, "#bz-tab")!);
+  assert(el(m.host, '.bz-badge[title="Reading · Read-only"] svg'), "a signed-in Browser stays visibly read-only with multiple tabs");
+  assert(!el(m.host, "#bz-heading"), "the lock does not bring back the duplicate Browser title");
   await click(takeBtn);
   equal(board.takeovers, 1, "Take over calls POST /api/browser/handoff");
   equal(board.views, 1, "Take over opens Live View");
@@ -2196,6 +2214,7 @@ for (const next of ["ended", "none"] as const) {
   });
   const toggleBtn = () => toggleHost.querySelector<HTMLButtonElement>("[data-browser-toggle]");
   assert(toggleBtn() !== null && toggleBtn()!.getAttribute("aria-pressed") === "false", "BrowserHeaderToggle renders unpressed when Browser drawer is closed");
+  assert(toggleBtn()!.querySelector("svg") && toggleBtn()!.querySelector(".bz-dot") && !toggleBtn()!.textContent?.trim() && toggleBtn()!.getAttribute("aria-label")?.includes("No session"), "header toggle shows only icon and dot, with accessible action and state");
   await click(toggleBtn()!);
   assert(toggleBtn()!.getAttribute("aria-pressed") === "true" && !panel(m)!.hasAttribute("hidden"), "BrowserHeaderToggle opens Browser panel and marks pressed");
   await click(toggleBtn()!);

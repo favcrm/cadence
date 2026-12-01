@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
+import { createPortal } from "react-dom";
 import { useTranslate } from "../../lib/locale";
 import { validateWebUrl } from "../../lib/urlInput";
 import { IconClose } from "../../ui/icons";
@@ -78,7 +79,7 @@ export function BrowserTabLabel() {
   return (
     <>
       <GlobeIcon />
-      <span>{t("Browser")}</span>
+      <span className="sr-only">{t("Browser")}</span>
       <span className="bz-dot" style={{ "--c": TONE[st.tone] } as React.CSSProperties} data-pulse={st.pulse || undefined} aria-hidden />
       <span className="sr-only">{st.text}</span>
     </>
@@ -317,7 +318,7 @@ function originOf(value: string): string | null {
  * viewer to idle so the next open fetches a fresh URL. Failures the person
  * has to act on are toasts (`alertBrowser`); the panel itself stays plain.
  */
-export default function BrowserPanel({ conversation, active, sheet, expanded, canExpand, onExpand, onClose }: {
+export default function BrowserPanel({ conversation, active, sheet, expanded, canExpand, onExpand, onClose, tabRow }: {
   conversation: string;
   active: boolean;
   sheet: boolean;
@@ -325,6 +326,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
   canExpand: boolean;
   onExpand: () => void;
   onClose: () => void;
+  tabRow?: HTMLElement | null;
 }) {
   const t = useTranslate();
   const b = useBrowserTab();
@@ -373,6 +375,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
   const head = useRef<HTMLElement | null>(null);
   const [addrBelow, setAddrBelow] = useState(false);
   const addrUrl = live && !showFrame ? b.session?.url ?? "" : "";
+  const docked = tabRow !== undefined;
   useLayoutEffect(() => {
     const el = head.current;
     if (!el || !addrUrl) {
@@ -393,7 +396,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
       cancelAnimationFrame(frame);
       ro.disconnect();
     };
-  }, [addrUrl, b.stop, phase, viewing, wait, sheet, expanded, st.text]);
+  }, [addrUrl, b.stop, phase, viewing, wait, sheet, expanded, st.text, docked]);
 
   useEffect(() => {
     if (viewOnly) {
@@ -606,41 +609,51 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
   }, [active, conversation, phase, showFrame, b.session?.url]);
 
   const hasDock = b.stop === "confirm" || stopping || live;
+  const signedInReading = phase === "active" && b.session?.signedIn === true;
   const showPreview = phase === "active" && !showFrame && preview !== null;
+  const canvasActions = sheet ? null : <>
+    <button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")} title={t("Expand canvas")}>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
+      </svg>
+    </button>
+    <button type="button" className="cv-iconbtn" onClick={onClose} aria-label={t("Close canvas")}><IconClose size={12} /></button>
+  </>;
 
   return (
     <div
       className="bz-panel"
       role="tabpanel"
       id="bz-panel"
-      aria-labelledby="bz-heading"
+      aria-labelledby={docked ? "bz-tab" : "bz-heading"}
       hidden={!active}
       ref={root}
       onKeyDown={onKeyDown}
       onFocus={onFocusIn}
       onBlur={onFocusOut}
     >
-      <header ref={head} className="cv-head bz-head" data-confirm={b.stop === "confirm" || undefined} data-addr={addrBelow ? "below" : undefined}>
-        {sheet ? (
+      {tabRow && createPortal(canvasActions, tabRow)}
+      <header ref={head} className="cv-head bz-head" hidden={docked && !live && !hasDock && !frameBusy} data-confirm={b.stop === "confirm" || undefined} data-addr={addrBelow ? "below" : undefined}>
+        {sheet && !docked ? (
           <button type="button" className="cv-iconbtn cv-back" onClick={onClose} aria-label={t("Back to chat")}>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="m15 18-6-6 6-6" />
             </svg>
           </button>
         ) : null}
-        <span className="bz-globe"><GlobeIcon size={14} /></span>
-        <span className="bz-title">
-          <b id="bz-heading" tabIndex={-1} ref={heading}>{t("Browser")}</b>
-          <span className="bz-badge" style={{ "--c": TONE[st.tone] } as React.CSSProperties} role="status">
-            {phase === "active" && b.session?.signedIn ? (
+        {!docked && <span className="bz-globe"><GlobeIcon size={14} /></span>}
+        {(!docked || signedInReading) && <span className="bz-title">
+          {!docked && <b id="bz-heading" tabIndex={-1} ref={heading}>{t("Browser")}</b>}
+          <span className="bz-badge" style={{ "--c": TONE[st.tone] } as React.CSSProperties} role="status" title={docked ? st.text : undefined}>
+            {signedInReading ? (
               <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <rect x="4" y="11" width="16" height="10" rx="2" />
                 <path d="M8 11V7a4 4 0 0 1 8 0v4" />
               </svg>
             ) : null}
-            {st.text}
+            {docked ? <span className="sr-only">{st.text}</span> : st.text}
           </span>
-        </span>
+        </span>}
         {live && !showFrame && b.session?.url ? <Address url={b.session.url} /> : <span className="bz-gap" />}
         {hasDock ? (
           <div className="bz-actions" ref={dockRef} data-bz-dock tabIndex={-1} role="group" aria-label={t("Browser session actions")}>
@@ -659,18 +672,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
             />
           </div>
         ) : null}
-        {!sheet ? (
-          <>
-            <button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")} title={t("Expand canvas")}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
-              </svg>
-            </button>
-            <button type="button" className="cv-iconbtn" onClick={onClose} aria-label={t("Close canvas")}>
-              <IconClose size={12} />
-            </button>
-          </>
-        ) : null}
+        {!docked && canvasActions}
         {frameBusy ? (
           <div className="cv-bar" aria-hidden data-bz-loading>
             <i className="cv-bar-run" />
@@ -849,7 +851,6 @@ export function BrowserHeaderToggle() {
       onClick={() => (shown ? closeBrowserDrawer() : openBrowser())}
     >
       <GlobeIcon size={14} />
-      <span className="bz-header-toggle-label">{t("Browser")}</span>
       <span
         className="bz-dot"
         style={{ "--c": TONE[st.tone] } as React.CSSProperties}

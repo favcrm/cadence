@@ -1,5 +1,5 @@
 /* AOS-711: the print page is one app view and nothing else — no board chrome, a white sheet. */
-html, body { background: #fff; margin: 0; }
+html:has([data-print-view]), body:has([data-print-view]) { background: #fff; margin: 0; }
 .print-view { position: fixed; inset: 0; background: #fff; color: #111; }
 .print-view-frame { width: 100%; height: 100%; }
 .print-view-frame > div, .print-view-frame iframe { width: 100%; height: 100%; }

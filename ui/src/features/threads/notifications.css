@@ -22,7 +22,7 @@
 
 dialog.notification-popover {
   position: fixed;
-  width: min(20rem, calc(100vw - 1.5rem));
+  width: min(23.625rem, calc(100vw - 1.5rem));
   max-height: calc(100dvh - 5rem);
   margin: 0;
   padding: 0;
@@ -50,13 +50,13 @@ dialog.notification-popover::backdrop { background: var(--color-scrim); }
   align-items: center;
   justify-content: space-between;
   gap: .75rem;
-  padding: .75rem 1rem .375rem;
+  padding: .5rem .75rem .25rem;
 }
 .notification-heading h2 {
   margin: 0;
   color: var(--color-ink-100);
   font-size: var(--text-section);
-  font-weight: 500;
+  font-weight: 600;
 }
 .notification-heading > .flex { flex: none; }
 .notification-tools {
@@ -64,11 +64,16 @@ dialog.notification-popover::backdrop { background: var(--color-scrim); }
   align-items: center;
   justify-content: space-between;
   gap: .25rem;
-  padding: 0 1rem .625rem;
-  border-bottom: 1px solid var(--color-ink-700);
+  padding: 0 .75rem .5rem;
+  border-bottom: 1px solid var(--color-edge);
 }
-.notification-tools .filter-row { display: flex; gap: .25rem; }
-.notification-unread-count { margin-inline-start: .25rem; color: var(--color-ink-500); }
+.notification-tools .filter-row {
+  display: flex;
+  gap: .125rem;
+  padding: .125rem;
+  border-radius: .375rem;
+  background: var(--color-ink-900);
+}
 .notification-tools .filter {
   border: 1px solid transparent;
   border-radius: .25rem;
@@ -86,7 +91,22 @@ dialog.notification-popover::backdrop { background: var(--color-scrim); }
   background: var(--color-ink-800);
   color: var(--color-ink-100);
 }
-.notification-tools > .lnk { min-height: 2.5rem; }
+.notification-action {
+  flex: none;
+  min-height: 2.5rem;
+  padding: .35rem .5rem;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: var(--text-label);
+  font-weight: 600;
+  cursor: pointer;
+}
+.notification-action:not(:disabled):hover { background: var(--color-ink-800); }
+.notification-action:disabled { color: var(--color-ink-500); opacity: .6; cursor: default; }
+.notification-mute { font-size: var(--text-micro); }
 .notification-popover .lnk { font-size: var(--text-micro); }
 .notification-popover .lnk:disabled {
   color: var(--color-ink-500);
@@ -96,7 +116,7 @@ dialog.notification-popover::backdrop { background: var(--color-scrim); }
 }
 .notification-list {
   display: grid;
-  gap: .25rem;
+  min-width: 0;
   max-height: min(24rem, calc(100dvh - 15rem));
   padding: .375rem;
   overflow: auto;
@@ -106,7 +126,8 @@ dialog.notification-popover::backdrop { background: var(--color-scrim); }
   display: flex;
   align-items: flex-start;
   gap: .625rem;
-  padding: .75rem .625rem;
+  min-width: 0;
+  padding: .75rem .5rem;
   border-radius: .25rem;
 }
 .notification-row:hover { background: var(--color-ink-800); }
@@ -126,29 +147,33 @@ dialog.notification-popover::backdrop { background: var(--color-scrim); }
   flex-wrap: wrap;
   align-items: center;
   gap: .25rem .375rem;
+  min-width: 0;
   margin-block-end: .3rem;
-}
-.notification-copy .chip {
-  display: inline-block;
-  flex: 0 0 auto;
-  white-space: nowrap;
-  padding: .125rem .375rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--color-accent) 10%, var(--color-ink-850));
-  color: var(--color-accent);
-  font-size: var(--text-micro);
-}
-.notification-copy .chip.chip-mention {
-  background: color-mix(in srgb, var(--color-warn) 14%, var(--color-ink-850));
-  color: var(--color-warn);
-}
-.notification-time {
-  margin-inline-start: auto;
   color: var(--color-ink-500);
   font-size: var(--text-micro);
-  white-space: nowrap;
 }
-.notification-copy strong { display: block; color: var(--color-ink-100); font-size: var(--text-secondary); font-weight: 500; overflow-wrap: anywhere; }
+.notification-source { min-width: 0; overflow-wrap: anywhere; }
+.notification-copy .chip-mention { color: var(--color-warn); }
+.notification-time { margin-inline-start: auto; white-space: nowrap; }
+.notification-unread {
+  flex: none;
+  width: .375rem;
+  height: .375rem;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+.notification-copy strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--color-ink-100);
+  font-size: var(--text-secondary);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
 .notification-preview {
   display: -webkit-box;
   margin: .2rem 0 0;
@@ -158,10 +183,10 @@ dialog.notification-popover::backdrop { background: var(--color-scrim); }
   overflow: hidden;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  line-clamp: 2;
   overflow-wrap: anywhere;
 }
 .notification-copy small { display: block; margin-block-start: .3rem; color: var(--color-ink-500); font-size: var(--text-micro); }
-.notification-row > .lnk { flex: none; margin-block-start: .125rem; }
 .notification-empty {
   display: flex;
   align-items: center;
@@ -268,7 +293,7 @@ body:has(.s-drawer[data-drawer="threads-details"], dialog.threads-create-sheet[o
 }
 @media (pointer: coarse) {
   .notification-popover .notification-heading .btn { min-width: 2.75rem; min-height: 2.75rem; }
-  .notification-tools :is(.lnk, .filter) { min-height: 2.75rem; }
+  .notification-tools :is(.notification-action, .filter), .notification-mute { min-height: 2.75rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   dialog.notification-popover[open] { animation: notification-popover-in .14s ease-out; }

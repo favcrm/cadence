@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslate } from "../../lib/locale";
 import { IconClose } from "../../ui/icons";
+import RowMenu, { type RowMenuItem } from "../../ui/RowMenu";
 import { composerDraftState, requestComposerFocus, setComposerRefs } from "../app-shell/chat/composerStore";
 import {
   chunkIndexForOffset,
@@ -12,19 +14,16 @@ import {
   type MeetingTranscriptChunk,
 } from "../home/meetingCaptureStore";
 import { makeTranscriptRef } from "./askRefs";
-import {
-  splitTranscriptWithArtifact,
-  useCanvas,
-  type TranscriptViewRef,
-} from "./canvasStore";
+import type { TranscriptViewRef } from "./canvasStore";
 
 export { chunkIndexForOffset };
 
 type TranscriptFilter = "all" | "decisions" | "actions" | "failed";
 
 export default function TranscriptViewBody({
-  tabId,
   view,
+  onOpenMinutes,
+  tabRow,
   composerKey,
   sheet,
   expanded,
@@ -33,7 +32,8 @@ export default function TranscriptViewBody({
   onClose,
   onPaneClose,
 }: {
-  tabId: string;
+  onOpenMinutes?: () => void;
+  tabRow?: HTMLElement | null;
   view: TranscriptViewRef;
   composerKey: string | null;
   sheet: boolean;
@@ -44,7 +44,6 @@ export default function TranscriptViewBody({
   onPaneClose?: () => void;
 }) {
   const t = useTranslate();
-  const canvas = useCanvas();
   const session = useOptionalMeetingSession(view.sessionId);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<TranscriptFilter>("all");
@@ -56,16 +55,6 @@ export default function TranscriptViewBody({
   const doneCount = chunks.filter((c) => c.status === "done").length;
   const failedCount = chunks.filter((c) => c.status === "failed").length;
   const isLive = session?.phase === "recording";
-
-  const mdArtifactTab = useMemo(
-    () => canvas.tabs.find((tab) => tab.kind === "md") ?? null,
-    [canvas.tabs],
-  );
-  const isAlreadySplit =
-    mdArtifactTab !== null &&
-    canvas.layout.mode !== "tabs" &&
-    canvas.layout.panes.includes(tabId) &&
-    canvas.layout.panes.includes(mdArtifactTab.id);
 
   const markerKindsByChunk = useMemo(() => {
     const map = new Map<number, Set<MeetingMarkerKind>>();
@@ -155,9 +144,20 @@ export default function TranscriptViewBody({
     `${doneCount} ${t("chunks synced")}`,
   ].filter(Boolean);
 
+  const docked = tabRow !== undefined;
+  const badge = <span title={subParts.join(" · ")} className={`arttype cv-tr-badge num${isLive ? " is-live" : ""}`}>{pillLabel}</span>;
+  const viewActions: RowMenuItem[] = [];
+  if (onOpenMinutes) viewActions.push({ key: "minutes", label: t("Open Minutes"), onSelect: onOpenMinutes });
+  if (doneCount > 0) viewActions.push({ key: "copy", label: t(copied ? "Copied" : "Copy"), onSelect: copyTranscript });
+  if (!sheet && canExpand) viewActions.push({ key: "expand", label: t(expanded ? "Collapse canvas" : "Expand canvas"), onSelect: onExpand });
+
   return (
     <div className="cv-board-wrap" data-transcript-view data-session-id={view.sessionId}>
-      <header className="cv-head">
+      {docked ? (tabRow && createPortal(<>
+        {badge}
+        {viewActions.length > 0 && <span className="cv-fold"><RowMenu label={t("More actions")} items={viewActions} /></span>}
+        {!sheet && <button type="button" className="cv-iconbtn" onClick={onClose} aria-label={t("Close canvas")}><IconClose size={12} /></button>}
+      </>, tabRow)) : <header className="cv-head">
         {sheet ? (
           <button
             type="button"
@@ -170,7 +170,7 @@ export default function TranscriptViewBody({
             </svg>
           </button>
         ) : null}
-        <span className={`arttype cv-tr-badge num${isLive ? " is-live" : ""}`}>{pillLabel}</span>
+        {badge}
         <span className="cv-title">
           <b title={session?.title ?? view.title}>{session?.title ?? view.title}</b>
           <span className="num">{subParts.join(" · ")}</span>
@@ -201,17 +201,16 @@ export default function TranscriptViewBody({
             </button>
           </>
         ) : null}
-        {(!sheet && mdArtifactTab) || doneCount > 0 ? (
+        {onOpenMinutes || doneCount > 0 ? (
           <div className="cv-tools">
-            {!sheet && mdArtifactTab ? (
+            {onOpenMinutes ? (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                aria-pressed={isAlreadySplit}
-                onClick={() => splitTranscriptWithArtifact(tabId, mdArtifactTab.id)}
-                data-tr-split
+                onClick={onOpenMinutes}
+                data-tr-minutes
               >
-                {t("Split with Minutes")}
+                {t("Open Minutes")}
               </button>
             ) : null}
             {doneCount > 0 ? (
@@ -226,7 +225,7 @@ export default function TranscriptViewBody({
             ) : null}
           </div>
         ) : null}
-      </header>
+      </header>}
 
       <div className="cv-tr-toolbar">
         <input

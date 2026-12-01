@@ -68,7 +68,6 @@ import {
   messagePlaceholder,
   personalAssistantProfileHref,
   readPersonalIdentity,
-  scopeDescriptor,
   type AvatarLook,
   type IdentityRead,
   type PersonalProfileMutation,
@@ -690,7 +689,6 @@ export default function MemberChat({
                   <span className="text-micro text-ink-500">{t("first-time setup")}</span>
                 )}
               </div>
-              <p className="assistant-scope">{scopeDescriptor("personal", t)}</p>
             </div>
             <div className="assistant-heading-actions">
               {available && loaded && conversationId && thread.data?.conversation === conversationId && supportWorkspaceId && (

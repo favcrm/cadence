@@ -786,18 +786,18 @@ export default function NotificationInbox({
         <div className="notification-heading">
           <h2 id="notification-popover-title">{t("Notifications")}</h2>
           <div className="flex gap-1">
-            <Button variant="ghost" size="sm" aria-label={t("Notification settings")} icon={<IconSettings />} onClick={() => { setSettingsOpen(true); settings.current?.showModal(); }} />
-            <Button variant="ghost" size="sm" aria-label={t("Close notifications")} icon={<IconClose />} onClick={() => close()} />
+            <Button variant="ghost" size="sm" aria-label={t("Notification settings")} title={t("Notification settings")} icon={<IconSettings />} onClick={() => { setSettingsOpen(true); settings.current?.showModal(); }} />
+            <Button variant="ghost" size="sm" aria-label={t("Close notifications")} title={t("Close notifications")} icon={<IconClose />} onClick={() => close()} />
           </div>
         </div>
         <div className="notification-tools">
           <div className="filter-row" role="group" aria-label={t("Show")}>
-            <button type="button" className={`filter ${filter === "unread" ? "selected" : ""}`} aria-pressed={filter === "unread"} onClick={() => setFilter("unread")}>{t("Unread")} <span className="notification-unread-count">{total}</span></button>
+            <button type="button" className={`filter ${filter === "unread" ? "selected" : ""}`} aria-pressed={filter === "unread"} onClick={() => setFilter("unread")}>{t("Unread")}</button>
             <button type="button" className={`filter ${filter === "all" ? "selected" : ""}`} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>{t("All")}</button>
           </div>
           <button
             type="button"
-            className="lnk"
+            className="notification-action"
             disabled={total === 0}
             title={t("Clears the inbox badge without marking channel history read.")}
             onClick={markAll}
@@ -823,9 +823,13 @@ export default function NotificationInbox({
                 className="notification-copy"
                 onClick={() => openAssignmentAlert(alert)}
               >
-                <span className="chip">{alert.chipLabel}</span>
+                <span className="notification-meta-row">
+                  <span className="notification-source">{alert.chipLabel}</span>
+                  {alert.unread && <span className="notification-unread" aria-label={t("Unread")} />}
+                </span>
                 <strong>{alert.title}</strong>
-                <small>{alert.summary}{alert.unread ? "" : ` · ${t("read")}`}</small>
+                <span className="notification-preview">{alert.summary}</span>
+                {!alert.unread && <small>{t("read")}</small>}
               </button>
             </div>
           ))}
@@ -841,16 +845,17 @@ export default function NotificationInbox({
                   onClick={() => openGroup(g)}
                   aria-label={t("Open {title}, {count} unread").replace("{title}", () => g.title).replace("{count}", String(g.unread))}
                 >
-                  <div className="notification-meta-row">
-                    <span className="chip">{g.kind === "dm" ? t("Direct message") : t("Group channel")}</span>
-                    {g.mention && <span className="chip chip-mention">@{t("Mention")}</span>}
+                  <span className="notification-meta-row">
+                    <span className="notification-source">{g.kind === "dm" ? t("Direct message") : t("Group channel")}</span>
+                    {g.mention && <span className="chip-mention">@{t("Mention")}</span>}
                     {g.latest_at ? <time className="notification-time num">{fmtTime(g.latest_at)}</time> : null}
-                  </div>
+                    {g.unread > 0 && <span className="notification-unread" aria-hidden="true" />}
+                  </span>
                   <strong>{g.title}</strong>
                   {snippet !== null && <span className="notification-preview">{snippet}</span>}
                   <small>{t("{count} unread").replace("{count}", String(g.unread))}{g.muted ? ` · ${t("muted")}` : ""}</small>
                 </button>
-                <button type="button" className="lnk" onClick={() => toggleMute(g)}>{g.muted ? t("Unmute") : t("Mute")}</button>
+                <button type="button" className="notification-action notification-mute" onClick={() => toggleMute(g)}>{g.muted ? t("Unmute") : t("Mute")}</button>
               </div>
             );
           })}
