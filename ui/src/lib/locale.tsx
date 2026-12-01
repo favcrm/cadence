@@ -5581,3 +5581,24 @@ Object.assign(zhTW, {
   "{title}: the result could not be confirmed.": "無法確認「{title}」的結果。",
   "Already decided elsewhere.": "已在其他地方作出決定。",
 });
+
+const CAD2955_ZHTW: Record<string, string> = {
+  "Removed private apps ({count})": "已移除的私人應用程式 ({count})",
+  "Removed private apps retain their data for 30 days. Connection grants are not restored.": "已移除的私人應用程式資料會保留 30 天。連線授權不會隨還原恢復。",
+  "Versions": "版本",
+  "Host keeps credentials private — apps receive only scoped handles, never raw tokens or secrets.": "主機將憑證保持私密 — 應用程式只會取得限縮範圍的代號，永不接觸原始權杖或密鑰。",
+  "Previously removed ({version}). Reinstalling keeps retained workspace data; connection grants must be set up again.": "先前已移除 ({version})。重新安裝會保留既有的工作區資料；連線授權須重新設定。",
+  "This installation was removed. Ask a workspace owner to reinstall it.": "此安裝項目已移除。請向工作區擁有者請求重新安裝。",
+  "Reinstalling…": "正在重新安裝…",
+  "Reinstall {version}": "重新安裝 {version}",
+  "Reinstall {title} {version}?": "重新安裝 {title} {version}？",
+  "Reinstall package {version}. Retained workspace data stays intact, and connection grants must be approved again.": "重新安裝套件 {version}。既有的工作區資料會完整保留，但連線授權須重新核准。",
+  "Reinstalled package {version}. Connections and execution keep their own approval checks.": "已重新安裝套件 {version}。連線與執行仍須通過各自的核准檢查。",
+  "Connections and execution keep their own approval checks.": "連線與執行仍須通過各自的核准檢查。",
+  "{title} {version} installed": "已安裝 {title} {version}",
+  "{title} {version} reinstalled": "已重新安裝 {title} {version}",
+  "{title} updated to {version}": "已將 {title} 更新至 {version}",
+};
+for (const [key, value] of Object.entries(CAD2955_ZHTW)) {
+  if (!(key in zhTW)) zhTW[key] = value;
+}

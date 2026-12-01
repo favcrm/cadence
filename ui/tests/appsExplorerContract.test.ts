@@ -49,6 +49,9 @@ const home = {
 };
 let favorites: unknown = { owner: "operator", is_default: false, favorites: [{ install_id: "inst-a", position: 0, opened_at: null }] };
 let socialState: "active" | "disabled" | "removed" | "absent" = "active";
+let socialSourceKind: "private" | null = null;
+let uploadSucceeds = false;
+let extraPrivateRemoved = false;
 let directoryFails = false;
 let removedSiblingPresent = false;
 let publicDetailMissing = false;
@@ -88,7 +91,27 @@ globalThis.fetch = async (input: any, init?: any) => {
       access_diff: { connections: { added: [], removed: [] }, capabilities: {} },
       compatibility: { schema: 1, declared: true, ok: true, compatible: true, checks: [] },
     });
-    if (path === "/api/app-installations/upload") return new Response(JSON.stringify({ error: "busy", code: "resource_busy" }), { status: 503, headers: { "Content-Type": "application/json" } });
+    if (path === "/api/app-installations/upload") {
+      if (uploadSucceeds) {
+        socialState = "active";
+        return json({
+          committed: true,
+          install_id: "inst-b",
+          name: publishedApp.app,
+          version: publishedApp.version,
+          digest: publishedApp.digest,
+          catalog_generation: "gen-2",
+          storage_kind: "workspace",
+          approval: { state: "approved" },
+          approved: true,
+          executable: true,
+          state: "active",
+          removed: null,
+          catalogue: { id: publishedApp.id, version: publishedApp.version, digest: publishedApp.digest },
+        });
+      }
+      return new Response(JSON.stringify({ error: "busy", code: "resource_busy" }), { status: 503, headers: { "Content-Type": "application/json" } });
+    }
     if (path === "/api/app-favorites") {
       const ids = (body as { install_ids?: unknown }).install_ids;
       if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string"))
@@ -99,15 +122,38 @@ globalThis.fetch = async (input: any, init?: any) => {
     return json({});
   }
   if (path === "/api/app-home") return json({
-    installations: home.installations.filter((row) => row.install_id !== "inst-b" || socialState !== "absent").map((row) => row.install_id === "inst-b"
-      ? { ...row, version: "0.9.6", attention: { ...row.attention, state: socialState === "removed" ? "removed" : socialState === "disabled" ? "off" : "ok" } }
-      : row),
+    installations: [
+      ...home.installations.filter((row) => row.install_id !== "inst-b" || socialState !== "absent").map((row) => row.install_id === "inst-b"
+        ? { ...row, version: "0.9.6", source_kind: socialSourceKind, attention: { ...row.attention, state: socialState === "removed" ? "removed" : socialState === "disabled" ? "off" : "ok" } }
+        : row),
+      ...(extraPrivateRemoved ? [{
+        install_id: "inst-priv", name: "custom-priv", title: "Private Tool", version: "1.0.0", project: null, source_kind: "private",
+        restore_until: Date.now() + 86_400_000,
+        attention: { state: "removed", message: null, action: null, count: 0 },
+      }] : []),
+    ],
   });
   if (path === "/api/apps") return json({ apps: [] });
   if (path === "/api/overview") return json({ needs_me: [] });
+  if (path === "/api/app-installations/inst-b") return json({
+    install_id: "inst-b",
+    name: publishedApp.app,
+    title: publishedApp.title,
+    version: publishedApp.version,
+    digest: publishedApp.digest,
+    catalog_generation: "gen-2",
+    storage_kind: "workspace",
+    approval: { state: "approved" },
+    approved: true,
+    executable: true,
+    state: socialState,
+    removed: null,
+    source_kind: socialSourceKind,
+    catalogue: { id: publishedApp.id, version: publishedApp.version, digest: publishedApp.digest },
+  });
   if (path === "/api/app-installations") return json([
     { install_id: "inst-a", name: "crm", title: "CRM", removed: null },
-    ...(socialState === "absent" ? [] : [{ install_id: "inst-b", name: "social-content", title: "Social Content", version: "0.9.6", removed: null, state: socialState, catalogue: { id: publishedApp.id, version: "0.9.6", digest: publishedApp.digest } }]),
+    ...(socialState === "absent" ? [] : [{ install_id: "inst-b", name: "social-content", title: "Social Content", version: "0.9.6", removed: null, state: socialState, source_kind: socialSourceKind, catalogue: { id: publishedApp.id, version: "0.9.6", digest: publishedApp.digest } }]),
     ...(removedSiblingPresent ? [{ install_id: "inst-old", name: "social-content", title: "Social Content (old)", removed: null, state: "removed", catalogue: { id: publishedApp.id, version: "0.9.6", digest: publishedApp.digest } }] : []),
   ]);
   if (path === "/api/app-favorites") return json(favorites);
@@ -261,8 +307,10 @@ async function main() {
     directoryFails = false;
     await React.act(() => root.render(React.createElement("div")));
   });
-  await check("removed installs remain in detail without becoming fresh installs", async () => {
+  await check("removed catalog installs allow operator reinstall while members and private rows stay blocked", async () => {
     socialState = "removed";
+    socialSourceKind = null;
+    uploadSucceeds = false;
     for (const viewer of [operator, { readOnly: false, operator: false }]) {
       await React.act(() => root.render(React.createElement(Explorer, { viewer })));
       await flush();
@@ -275,12 +323,67 @@ async function main() {
         const panel = host.querySelector("aside[aria-label='Your workspace']");
         assert(panel && panel.textContent?.includes("Removed") && !panel.textContent.includes("not in this workspace"),
           "the retained row is identified even through its canonical link");
-        assert(!panel.querySelector('a[href="/apps/social-content"]') &&
-          !Array.from(panel.querySelectorAll("button")).some((button) => /install|update|restore/i.test(button.textContent ?? "")),
-          "the removed record cannot be opened, installed, updated, or restored from detail");
+        assert(!panel.querySelector('a[href="/apps/social-content"]'),
+          "the removed record has no active Open link before reinstall");
+        const reinstallBtn = Array.from(panel.querySelectorAll("button")).find((button) => button.textContent?.includes("Reinstall 0.9.7"));
+        if (viewer.operator) {
+          assert(reinstallBtn, "operator can start a catalogue reinstall from the detail panel");
+        } else {
+          assert(!Array.from(panel.querySelectorAll("button")).some((button) => /install|update|restore/i.test(button.textContent ?? "")),
+            "members cannot reinstall, update, or restore removed records");
+        }
         await React.act(() => root.render(React.createElement("div")));
       }
     }
+    uploadSucceeds = true;
+    writes.length = 0;
+    history.replaceState(null, "", "/apps/catalog/social-content");
+    await React.act(() => root.render(React.createElement(CatalogDetail, { id: publishedApp.id, viewer: operator })));
+    await flush();
+    const reinstallOpener = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.includes("Reinstall 0.9.7"));
+    assert(reinstallOpener, "reinstall trigger button renders for removed catalog app");
+    await React.act(() => reinstallOpener.click());
+    await flush();
+    let dialog = host.querySelector("dialog[open]");
+    assert(dialog, "reinstall review opens in the unified dialog");
+    const confirmReinstall = Array.from(dialog.querySelectorAll("button")).find((button) => button.textContent?.includes("Reinstall 0.9.7"));
+    assert(confirmReinstall, "reinstall confirm action renders after preflight check");
+    await React.act(() => confirmReinstall.click());
+    await flush();
+    assert(writes.some((w) => w.path === "/api/app-installations/upload/check") &&
+      writes.some((w) => w.path === "/api/app-installations/upload"),
+      "operator reinstall runs upload/check followed by upload");
+    dialog = host.querySelector("dialog[open]");
+    assert(dialog && dialog.textContent?.includes("reinstalled") && dialog.querySelector('a[href="/apps/social-content"]'),
+      "completed reinstall shows post-install Open/Manage confirmation inside the unified dialog");
+    uploadSucceeds = false;
+
+    socialState = "removed";
+    socialSourceKind = "private";
+    await React.act(() => root.render(React.createElement("div")));
+    await React.act(() => root.render(React.createElement(CatalogDetail, { id: publishedApp.id, viewer: operator })));
+    await flush();
+    const privPanel = host.querySelector("aside[aria-label='Your workspace']");
+    assert(privPanel && privPanel.textContent?.includes("Removed") &&
+      !Array.from(privPanel.querySelectorAll("button")).some((button) => /install|update|restore/i.test(button.textContent ?? "")),
+      "removed private rows stay non-reinstallable from public catalog detail");
+    socialSourceKind = null;
+  });
+  await check("hosted launcher hides Recently removed and moves restorable private apps to PrivateAppDialog", async () => {
+    socialState = "removed";
+    extraPrivateRemoved = true;
+    await React.act(() => root.render(React.createElement(Apps, { hosted: true, hostedRemovalEnabled: true, viewer: operator })));
+    await flush();
+    assert(!host.querySelector("section[aria-label='Recently removed']"),
+      "hosted launcher does not render the Recently removed shelf");
+    const addPrivateBtn = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.includes("Add private app"));
+    assert(addPrivateBtn, "Add private app action renders on hosted launcher for operator");
+    await React.act(() => addPrivateBtn.click());
+    await flush();
+    const privSection = Array.from(document.querySelectorAll("details")).find((el) => el.textContent?.includes("Removed private apps (1)"));
+    assert(privSection && privSection.textContent?.includes("Private Tool") && privSection.textContent?.includes("Restore"),
+      "restorable removed private apps appear in PrivateAppDialog collapsible section");
+    extraPrivateRemoved = false;
   });
   await check("a removed sibling must not hide the active installation's Open link", async () => {
     socialState = "active";

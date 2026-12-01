@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../lib/apiError";
 import { onPrivateReadsPaused, onPrivateSessionReset, privateReadsAllowed, privateSessionGeneration } from "../../lib/privateSession";
-import { useTranslate } from "../../lib/locale";
+import { useLocale, useTranslate } from "../../lib/locale";
 import { normalizeUrlInput } from "../../lib/urlInput";
 import Button from "../../ui/Button";
 import { AppGlyph } from "../explorer/shared";
 import { installedAppHref } from "../apps/appViewModel";
-import { notifyAppsChanged, type Installation } from "./workspaceApps";
+import { localizedAppTitle, parseAppDisplayI18n } from "./appLocale";
+import { notifyAppsChanged, type HomeInstallation, type Installation } from "./workspaceApps";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import {
   applyPrivateApp,
@@ -27,13 +28,17 @@ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const STALE_REVIEW = "Workspace apps changed after this review was created. Ask the requester for a new review.";
 
 /** The owner reviews a host-checked package before explicitly committing the same File. */
-export function PrivateAppDialog({ installation, reviewId, onClose, onInstalled }: {
+export function PrivateAppDialog({ installation, reviewId, removedPrivateApps, restoringId, restoreDisabled, onRestorePrivate, onClose, onInstalled }: {
   installation?: Installation;
   reviewId?: string;
+  removedPrivateApps?: HomeInstallation[];
+  restoringId?: string | null;
+  restoreDisabled?: boolean;
+  onRestorePrivate?: (installId: string) => void;
   onClose: () => void;
   onInstalled: () => void;
 }) {
-  const t = useTranslate();
+  const { locale, t } = useLocale();
   const githubInputId = useId();
   const fileInputId = useId();
   const [file, setFile] = useState<File | null>(null);
@@ -498,6 +503,39 @@ export function PrivateAppDialog({ installation, reviewId, onClose, onInstalled 
                   <p className="alert fail" role="alert">{error}</p>
                   {errorRequestId && <p className="text-micro text-ink-400 num">Ref: {errorRequestId}</p>}
                 </div>
+              )}
+              {reviewId === undefined && !installation && removedPrivateApps && removedPrivateApps.length > 0 && onRestorePrivate && (
+                <details className="pa-tech-details">
+                  <summary>{t("Removed private apps ({count})").replace("{count}", () => String(removedPrivateApps.length))}</summary>
+                  <div className="mt-3 space-y-2">
+                    <p className="text-micro text-ink-400">{t("Removed private apps retain their data for 30 days. Connection grants are not restored.")}</p>
+                    <div className="divide-y divide-ink-800 rounded border border-ink-700">
+                      {removedPrivateApps.map((app) => {
+                        const appTitle = localizedAppTitle(
+                          { title: app.title, i18n: parseAppDisplayI18n(app.i18n, { wire: true }), listing: app.listing },
+                          locale,
+                          t,
+                        );
+                        return (
+                          <div key={app.install_id} className="flex items-center gap-3 p-2.5">
+                            <AppGlyph name={app.name} icon={app.icon} title={appTitle} size="sm" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-label font-medium text-ink-100 truncate">{appTitle}</div>
+                              <div className="text-micro text-ink-500 num">v{app.version}</div>
+                            </div>
+                            <Button
+                              className="btn-sm"
+                              disabled={restoreDisabled || busy !== null}
+                              onClick={() => onRestorePrivate(app.install_id)}
+                            >
+                              {t(restoringId === app.install_id ? "Restoring…" : "Restore")}
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </details>
               )}
             </>
           ) : (

@@ -44,10 +44,10 @@
 .pub-skeleton-workspace > .app-skeleton:last-child { height: 30px; width: 100%; }
 
 .pub-review.pub-install-review-dialog {
-  width: min(32rem, calc(100% - 2rem));
+  width: min(34rem, calc(100% - 2rem));
   max-height: calc(100% - 2rem);
   margin: auto;
-  padding: 1.25rem;
+  padding: 1.5rem;
   border: 1px solid var(--color-edge);
   border-radius: 0.625rem;
   color: var(--color-ink-100);
@@ -56,6 +56,43 @@
 }
 .pub-install-review-dialog::backdrop { background: var(--color-scrim); }
 .pub-review.pub-install-review-dialog:not([open]) { display: none; }
+.pub-dialog-head {
+  display: grid;
+  gap: 8px;
+}
+.pub-dialog-summary {
+  margin: 0;
+  color: var(--color-ink-300);
+  font-size: var(--text-label);
+  line-height: 1.55;
+}
+.pub-dialog-success {
+  display: grid;
+  gap: 14px;
+}
+.pub-dialog-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
+.pub-dialog-badge-ok {
+  color: var(--color-ok);
+  background: color-mix(in srgb, var(--color-ok) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-ok) 35%, transparent);
+}
+.pub-install-review-dialog .pub-actions {
+  flex-direction: row;
+  justify-content: flex-end;
+  align-items: center;
+  margin-top: 8px;
+}
+.pub-install-review-dialog .pub-actions .btn {
+  width: auto;
+}
 
 /* The install/update state the panel wears. */
 .pub-status {
@@ -99,6 +136,45 @@
   margin-bottom: 16px;
   font-size: var(--text-label);
 }
+.pub-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  margin: 4px 0 26px;
+}
+.pub-hero-copy {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.pub-hero-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.pub-hero-eyebrow .pub-category {
+  margin-bottom: 0;
+}
+.pub-ver-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 999px;
+  background: var(--color-ink-875);
+  color: var(--color-ink-300);
+  font: 500 var(--text-micro) var(--font-mono);
+}
+.pub-hero h1 {
+  color: var(--color-ink-100);
+  font-size: var(--text-drawer);
+  font-weight: 600;
+  margin: 0;
+}
+.pub-hero .pub-intro {
+  margin: 0;
+}
 .pub-heading {
   margin: 4px 0 26px;
 }
@@ -140,6 +216,105 @@
 }
 .pub-story {
   min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.pub-card {
+  padding: 20px;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 0.5rem;
+  background: var(--color-ink-850);
+  display: grid;
+  gap: 12px;
+}
+.pub-card h2 {
+  margin: 0;
+  color: var(--color-ink-100);
+  font-size: var(--text-cardtitle);
+  font-weight: 600;
+}
+.pub-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 14px;
+}
+.pub-card-copy {
+  margin: 0;
+  color: var(--color-ink-300);
+  font-size: var(--text-body);
+  line-height: 1.65;
+}
+.pub-subhead {
+  margin: 6px 0 0;
+  color: var(--color-ink-200);
+  font-size: var(--text-secondary);
+  font-weight: 600;
+}
+.pub-cap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-secondary);
+  line-height: 1.5;
+}
+.pub-cap-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 0.5rem;
+  background: var(--color-ink-875);
+  color: var(--color-ink-300);
+}
+.pub-cap-item svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  margin-top: 2px;
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pub-ver-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pub-ver-pill {
+  padding: 3px 9px;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 999px;
+  background: var(--color-ink-875);
+  color: var(--color-ink-300);
+  font: 500 var(--text-micro) var(--font-mono);
+  cursor: pointer;
+}
+.pub-ver-pill:hover {
+  border-color: var(--color-ink-500);
+  color: var(--color-ink-100);
+}
+.pub-ver-pill-active {
+  border-color: var(--color-accent);
+  color: var(--color-ink-100);
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--color-ink-875));
+}
+.pub-shield {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 30%, var(--color-ink-700));
+  border-radius: 0.5rem;
+  background: var(--color-ink-875);
+  color: var(--color-ink-300);
+  font-size: var(--text-label);
+  line-height: 1.55;
 }
 .pub-cover {
   margin: 0 0 26px;
@@ -409,7 +584,7 @@
   border: 0;
 }
 
-@media (width < 940px) {
+@media (width < 1024px) {
   .pub-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
@@ -420,6 +595,13 @@
   }
 }
 @media (width < 640px) {
+  .pub-hero {
+    flex-direction: column;
+    gap: 12px;
+  }
+  .pub-cap-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .pubdir-tools .field { flex-basis: 100%; }
   .pubdir-category { flex-basis: 0; min-width: 0; max-width: none; }
   .pub-version {

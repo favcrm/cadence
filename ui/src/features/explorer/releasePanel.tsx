@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "../../ui/Link";
 import Button from "../../ui/Button";
-import { useModal } from "./shared";
 import { useTranslate } from "../../lib/locale";
 import { ApiError } from "../../lib/api";
 import {
@@ -289,6 +288,7 @@ export function applyCheckedRelease(
       record.approval.state.length > 0 &&
       typeof record.approved === "boolean" &&
       typeof record.executable === "boolean" &&
+      record.state !== "removed" &&
       record.install_id === row.install_id &&
       record.name === app.app &&
       record.version === release.version &&
@@ -417,10 +417,17 @@ export default function ReleasePanel({
   const serial = useRef(0);
   const reconciliationSerial = useRef(0);
   const mounted = useRef(true);
+  type ReviewAction = "install" | "reinstall" | "update";
   const [checking, setChecking] = useState(false);
   const [reconciling, setReconciling] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [reviewingInstall, setReviewingInstall] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewAction, setReviewAction] = useState<ReviewAction>("install");
+  const [appliedSuccess, setAppliedSuccess] = useState<{
+    installId: string;
+    version: string;
+    action: ReviewAction;
+  } | null>(null);
+  const justAppliedId = useRef<string | null>(null);
   const [flow, setFlow] = useState<Flow>({ kind: "none" });
   const retainedLock = useSyncExternalStore(
     subscribeOutcomes,
@@ -429,9 +436,6 @@ export default function ReleasePanel({
   const lock = operator ? retainedLock : null;
   const applying = lock?.phase === "applying";
   const [note, setNote] = useState<PanelNote | null>(null);
-  const dialogRef = useModal<HTMLDivElement>(confirming, () => {
-    if (!applying) setConfirming(false);
-  });
   const installDialog = useRef<HTMLDialogElement>(null);
   const installOpener = useRef<HTMLElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -442,14 +446,26 @@ export default function ReleasePanel({
   const removed = install !== null && (install.state === "removed" ||
     (install.removed != null && install.removed !== 0));
 
+  // Changing app, selected release, or operator permission dismisses any modal/success state.
+  useEffect(() => {
+    justAppliedId.current = null;
+    setAppliedSuccess(null);
+    setReviewOpen(false);
+  }, [app.id, selected, release?.digest, release?.installable, operator]);
+
   // A different selection or a different install clears the check that
   // named the old one; an uncertain lock survives — it is only lifted by
   // an explicit readback.
   useEffect(() => {
     serial.current += 1;
     setChecking(false);
-    setConfirming(false);
-    setReviewingInstall(false);
+    const keepAppliedSuccess =
+      justAppliedId.current !== null && justAppliedId.current === installKey;
+    if (!keepAppliedSuccess) {
+      justAppliedId.current = null;
+      setAppliedSuccess(null);
+      setReviewOpen(false);
+    }
     setFlow({ kind: "none" });
     setNote((current) =>
       current?.observed?.installId === installKey &&
@@ -480,9 +496,10 @@ export default function ReleasePanel({
     const invalidate = () => {
       serial.current += 1;
       reconciliationSerial.current += 1;
+      justAppliedId.current = null;
+      setAppliedSuccess(null);
       setFlow({ kind: "none" });
-      setConfirming(false);
-      setReviewingInstall(false);
+      setReviewOpen(false);
       setChecking(false);
       setReconciling(false);
       setNote(null);
@@ -497,6 +514,7 @@ export default function ReleasePanel({
 
   const relation = ():
     | "removed"
+    | "reinstall"
     | "missing"
     | "unavailable"
     | "downgrade"
@@ -505,7 +523,12 @@ export default function ReleasePanel({
     | "unversioned"
     | "unordered"
     | "install" => {
-    if (removed) return "removed";
+    if (removed) {
+      if (install?.source_kind === "private") return "removed";
+      if (!release) return "missing";
+      if (!release.installable) return "unavailable";
+      return "reinstall";
+    }
     if (!release) return "missing";
     if (!release.installable) return "unavailable";
     if (install) {
@@ -558,8 +581,8 @@ export default function ReleasePanel({
     !!release &&
     release.installable &&
     !!release.digest &&
-    (mode === "install" || mode === "update") &&
-    (mode === "install" || !!(install?.digest && install?.catalog_generation));
+    (mode === "install" || mode === "reinstall" || mode === "update") &&
+    (mode !== "update" || !!(install?.digest && install?.catalog_generation));
 
   const offered =
     checkable &&
@@ -577,7 +600,13 @@ export default function ReleasePanel({
       return {
         key: "statusLocked",
         text: applying
-          ? t(lock.installId ? "Updating…" : "Installing…")
+          ? t(
+              reviewAction === "update" || (lock.installId && mode === "update")
+                ? "Updating…"
+                : reviewAction === "reinstall" || mode === "reinstall"
+                  ? "Reinstalling…"
+                  : "Installing…",
+            )
           : t("Check the installation"),
       };
     if (!installsReady || installsError)
@@ -613,27 +642,32 @@ export default function ReleasePanel({
     return { key: "statusRetained", text: t("Installed version kept") };
   };
   const statusView = status();
-  const showInstallReview = reviewingInstall && mode === "install" && !!release;
-  const ReviewSurface = showInstallReview ? "dialog" : "section";
+  const showReviewDialog =
+    reviewOpen &&
+    (appliedSuccess !== null ||
+      (!!release &&
+        (mode === "install" || mode === "reinstall" || mode === "update")));
   const cancelInstallReview = () => {
     if (applying) return;
     installDialog.current?.close();
     installOpener.current?.focus();
     serial.current += 1;
+    justAppliedId.current = null;
     setChecking(false);
-    setReviewingInstall(false);
+    setReviewOpen(false);
+    setAppliedSuccess(null);
     setFlow({ kind: "none" });
     setNote(null);
   };
   useEffect(() => {
     const dialog = installDialog.current;
-    if (!showInstallReview || !dialog) return;
+    if (!showReviewDialog || !dialog) return;
     dialog.showModal();
     return () => dialog.close();
-  }, [showInstallReview]);
+  }, [showReviewDialog]);
   useEffect(() => {
-    if (reviewingInstall || (proposalMatches && !checking)) reviewHeading.current?.focus();
-  }, [reviewingInstall, proposalMatches, checking]);
+    if (reviewOpen || (proposalMatches && !checking)) reviewHeading.current?.focus();
+  }, [reviewOpen, proposalMatches, checking, appliedSuccess]);
   useEffect(() => {
     if (note) outcomeNote.current?.focus();
   }, [note]);
@@ -660,26 +694,29 @@ export default function ReleasePanel({
       digest: release.digest,
     };
     const checkedInstall = install;
+    const targetAction: ReviewAction =
+      mode === "update" ? "update" : mode === "reinstall" ? "reinstall" : "install";
+    const kind: Receipt["kind"] = mode === "update" ? "update" : "install";
+    justAppliedId.current = null;
+    setAppliedSuccess(null);
     setChecking(true);
     setFlow({ kind: "none" });
-    if (!checkedInstall) setReviewingInstall(true);
+    setReviewAction(targetAction);
+    setReviewOpen(true);
     setNote(null);
     void (async () => {
       let proposal: InstallCheck | UpgradeProposal;
-      let kind: Receipt["kind"];
-      if (!checkedInstall) {
-        kind = "install";
+      if (kind === "install") {
         proposal = await appExplorer.uploadCheck(
           { expected_digest: release.digest, catalogue: locator },
           controller.signal,
         );
       } else {
-        kind = "update";
         proposal = await workspaceApps.upgradeCheck(
-          checkedInstall.install_id,
+          (checkedInstall as InstallRef).install_id,
           {
-            expected_digest: checkedInstall.digest as string,
-            expected_generation: checkedInstall.catalog_generation as string,
+            expected_digest: checkedInstall?.digest as string,
+            expected_generation: checkedInstall?.catalog_generation as string,
             catalogue: locator,
           },
           controller.signal,
@@ -715,8 +752,9 @@ export default function ReleasePanel({
           sessionGeneration: epoch,
           release,
           install: checkedInstall,
-          expectedDigest: checkedInstall?.digest ?? null,
-          expectedGeneration: checkedInstall?.catalog_generation ?? null,
+          expectedDigest: kind === "update" ? (checkedInstall?.digest ?? null) : null,
+          expectedGeneration:
+            kind === "update" ? (checkedInstall?.catalog_generation ?? null) : null,
           proposal,
           compatible,
           secrets,
@@ -815,12 +853,13 @@ export default function ReleasePanel({
       target: { version: release.version, digest: release.digest },
     };
     publishOutcome(app.id, pending);
-    setConfirming(false);
     setNote(null);
     const fail = (text: string) => {
       setFlow({ kind: "none" });
       setNote({ tone: "alert", text });
     };
+    const appliedAction: ReviewAction =
+      receipt.kind === "update" ? "update" : receipt.install ? "reinstall" : "install";
     void (async () => {
       const row = await applyCheckedRelease(app, release, receipt);
       settleOutcome(app.id, pending, false);
@@ -828,8 +867,14 @@ export default function ReleasePanel({
       // Never publish old-session installation data into a new private session.
       if (currentSession()) notifyAppsChanged();
       if (!live()) return;
+      justAppliedId.current = row.install_id;
       setFlow({ kind: "none" });
-      setReviewingInstall(false);
+      setAppliedSuccess({
+        installId: row.install_id,
+        version: row.version,
+        action: appliedAction,
+      });
+      setReviewOpen(true);
       setNote({
         tone: "status",
         observed: {
@@ -838,9 +883,11 @@ export default function ReleasePanel({
           selectionVersion: release.version,
         },
         text: t(
-          receipt.kind === "install"
-            ? "Installed package {version}. Connections and execution keep their own approval checks."
-            : "Updated package to {version}. Connections and execution keep their own approval checks.",
+          appliedAction === "reinstall"
+            ? "Reinstalled package {version}. Connections and execution keep their own approval checks."
+            : receipt.kind === "install"
+              ? "Installed package {version}. Connections and execution keep their own approval checks."
+              : "Updated package to {version}. Connections and execution keep their own approval checks.",
         ).replace("{version}", row.version),
       });
       onApplied(row);
@@ -858,7 +905,7 @@ export default function ReleasePanel({
             (STALE.test(cause.message) && cause.status < 500));
         settleOutcome(app.id, pending, !(busy || withdrawn || stale));
         if (!live()) return;
-        if (!busy) setReviewingInstall(false);
+        if (!busy) setReviewOpen(false);
         if (busy) {
           // Admission refused before staging; the checked proposal stays.
           setNote({
@@ -1017,7 +1064,14 @@ export default function ReleasePanel({
       </dl>
       {removed && (
         <p className="pub-note" role="status">
-          {t("This installation was removed and cannot be opened or changed here.")}
+          {mode === "reinstall"
+            ? operator
+              ? t("Previously removed ({version}). Reinstalling keeps retained workspace data; connection grants must be set up again.").replace(
+                  "{version}",
+                  install?.version ?? "—",
+                )
+              : t("This installation was removed. Ask a workspace owner to reinstall it.")
+            : t("This installation was removed and cannot be opened or changed here.")}
         </p>
       )}
 
@@ -1074,7 +1128,7 @@ export default function ReleasePanel({
           {t("Loading published versions…")}
         </p>
       )}
-      {note && !reviewingInstall && (
+      {note && !showReviewDialog && (
         <p
           ref={outcomeNote}
           tabIndex={-1}
@@ -1149,153 +1203,230 @@ export default function ReleasePanel({
         </p>
       )}
 
-      {release && (showInstallReview || (proposalMatches && flow.kind === "checked" && mode === "update")) && (
-        <ReviewSurface
-          ref={showInstallReview ? installDialog : undefined}
-          className={showInstallReview ? "pub-review pub-install-review-dialog" : "pub-review"}
-          aria-labelledby={showInstallReview ? "pub-install-review-title" : undefined}
+      {showReviewDialog && (
+        <dialog
+          ref={installDialog}
+          className="pub-review pub-install-review-dialog"
+          aria-labelledby="pub-install-review-title"
           aria-live="polite"
-          onCancel={showInstallReview ? (event) => { event.preventDefault(); cancelInstallReview(); } : undefined}
-          data-version={release.version}
-          data-digest={release.digest}
+          onCancel={(event) => {
+            event.preventDefault();
+            cancelInstallReview();
+          }}
+          data-version={appliedSuccess?.version ?? release?.version}
+          data-digest={release?.digest}
         >
-          <h2 id={showInstallReview ? "pub-install-review-title" : undefined} ref={reviewHeading} tabIndex={-1}>
-            {showInstallReview
-              ? t("Install {title} {version}?").replace("{title}", () => app.title).replace("{version}", () => release.version)
-              : t("Review version {version}").replace("{version}", () => release.version)}
-          </h2>
-          {reviewingInstall && (
-            <p>
-              {t("Install exactly package {version}. Connections and execution need their own approval checks. Later releases will not install automatically.").replace("{version}", release.version)}
-            </p>
-          )}
-          {checking && <p role="status">{t("Checking…")}</p>}
-          {note && reviewingInstall && (
-            <p ref={outcomeNote} tabIndex={-1} className="pub-note" data-tone={note.tone} role={note.tone === "alert" ? "alert" : "status"}>
-              {note.text}
-            </p>
-          )}
-          {proposalMatches && flow.kind === "checked" && (
-            <>
-          {release.release_notes && (
-            <div>
-              <h3>{t("Release notes")}</h3>
-              <p>{release.release_notes}</p>
-            </div>
-          )}
-          <AccessReview
-            diff={flow.receipt.proposal.access_diff}
-            fresh={!install}
-            t={t}
-          />
-          <div>
-            <h3>{t("Compatibility")}</h3>
-            {!flow.receipt.compatible && (
-              <p className="pub-note" data-tone="alert">
-                {t(
-                  "Not compatible with this workspace. This release cannot be applied.",
-                )}
+          {appliedSuccess ? (
+            <div className="pub-dialog-success">
+              <div className="pub-dialog-head">
+                <span className="pub-dialog-badge pub-dialog-badge-ok">{t("Ready")}</span>
+                <h2 id="pub-install-review-title" ref={reviewHeading} tabIndex={-1}>
+                  {t(
+                    appliedSuccess.action === "update"
+                      ? "{title} updated to {version}"
+                      : appliedSuccess.action === "reinstall"
+                        ? "{title} {version} reinstalled"
+                        : "{title} {version} installed",
+                  )
+                    .replace("{title}", () => app.title)
+                    .replace("{version}", () => appliedSuccess.version)}
+                </h2>
+              </div>
+              <p className="pub-dialog-summary">
+                {t("Connections and execution keep their own approval checks.")}
               </p>
-            )}
-            <CompatibilityLines
-              proposal={flow.receipt.proposal}
-              compatible={flow.receipt.compatible}
-              t={t}
-            />
-          </div>
-          {!!flow.receipt.proposal.notes?.length && (
-            <div>
-              <h3>{t("Notes")}</h3>
-              <ul>
-                {flow.receipt.proposal.notes.map((item, i) => (
-                  <li key={i}>{item}</li>
-                ))}
-              </ul>
+              <div className="pub-actions">
+                <Button onClick={cancelInstallReview}>{t("Close")}</Button>
+                <Link
+                  className="btn"
+                  href={`/apps/manage/${encodeURIComponent(appliedSuccess.installId)}`}
+                >
+                  {t("Manage")}
+                </Link>
+                {openHref && (
+                  <Link className="btn btn-primary" href={openHref}>
+                    {t("Open {title}").replace("{title}", () => app.title)}
+                  </Link>
+                )}
+              </div>
             </div>
-          )}
-          {flow.receipt.secrets.length > 0 && (
-            <p className="pub-note" data-tone="alert">
-              {t(
-                "Package validation reported secret warnings; this release cannot be applied from here.",
-              )}
-            </p>
-          )}
-          {flow.receipt.kind === "update" && (
-            <div>
-              <h3>{t("Package changes")}</h3>
-              <ul>
-                {(["added", "changed", "removed"] as const).map((kind) => (
-                  <li key={kind}>
+          ) : (
+            release && (
+              <>
+                <div className="pub-dialog-head">
+                  <h2 id="pub-install-review-title" ref={reviewHeading} tabIndex={-1}>
                     {t(
-                      kind === "added"
-                        ? "Added"
-                        : kind === "removed"
-                          ? "Removed"
-                          : "Changed",
+                      reviewAction === "update"
+                        ? "Update {title} to {version}?"
+                        : reviewAction === "reinstall"
+                          ? "Reinstall {title} {version}?"
+                          : "Install {title} {version}?",
+                    )
+                      .replace("{title}", () => app.title)
+                      .replace("{version}", () => release.version)}
+                  </h2>
+                  <p className="pub-dialog-summary">
+                    {reviewAction === "update"
+                      ? t(
+                          "Update the package from {from} to {version}. Connections and execution keep their own approval checks. Later releases will not install automatically.",
+                        )
+                          .replace("{from}", () => install?.version ?? "—")
+                          .replace("{version}", () => release.version)
+                      : reviewAction === "reinstall"
+                        ? t(
+                            "Reinstall package {version}. Retained workspace data stays intact, and connection grants must be approved again.",
+                          ).replace("{version}", () => release.version)
+                        : t(
+                            "Install exactly package {version}. Connections and execution need their own approval checks. Later releases will not install automatically.",
+                          ).replace("{version}", () => release.version)}
+                  </p>
+                </div>
+                {checking && <p role="status">{t("Checking…")}</p>}
+                {note && (
+                  <p
+                    ref={outcomeNote}
+                    tabIndex={-1}
+                    className="pub-note"
+                    data-tone={note.tone}
+                    role={note.tone === "alert" ? "alert" : "status"}
+                  >
+                    {note.text}
+                  </p>
+                )}
+                {proposalMatches && flow.kind === "checked" && (
+                  <>
+                    {release.release_notes && (
+                      <div>
+                        <h3>{t("Release notes")}</h3>
+                        <p>{release.release_notes}</p>
+                      </div>
                     )}
-                    :{" "}
-                    {(flow.receipt.proposal as UpgradeProposal).structural_diff[
-                      kind
-                    ].join(", ") || t("none")}
-                  </li>
-                ))}
-              </ul>
-            </div>
+                    <AccessReview
+                      diff={flow.receipt.proposal.access_diff}
+                      fresh={reviewAction !== "update"}
+                      t={t}
+                    />
+                    <div>
+                      <h3>{t("Compatibility")}</h3>
+                      {!flow.receipt.compatible && (
+                        <p className="pub-note" data-tone="alert">
+                          {t(
+                            "Not compatible with this workspace. This release cannot be applied.",
+                          )}
+                        </p>
+                      )}
+                      <CompatibilityLines
+                        proposal={flow.receipt.proposal}
+                        compatible={flow.receipt.compatible}
+                        t={t}
+                      />
+                    </div>
+                    {!!flow.receipt.proposal.notes?.length && (
+                      <div>
+                        <h3>{t("Notes")}</h3>
+                        <ul>
+                          {flow.receipt.proposal.notes.map((item, i) => (
+                            <li key={i}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {flow.receipt.secrets.length > 0 && (
+                      <p className="pub-note" data-tone="alert">
+                        {t(
+                          "Package validation reported secret warnings; this release cannot be applied from here.",
+                        )}
+                      </p>
+                    )}
+                    {flow.receipt.kind === "update" && (
+                      <div>
+                        <h3>{t("Package changes")}</h3>
+                        <ul>
+                          {(["added", "changed", "removed"] as const).map((kind) => (
+                            <li key={kind}>
+                              {t(
+                                kind === "added"
+                                  ? "Added"
+                                  : kind === "removed"
+                                    ? "Removed"
+                                    : "Changed",
+                              )}
+                              :{" "}
+                              {(flow.receipt.proposal as UpgradeProposal).structural_diff[
+                                kind
+                              ].join(", ") || t("none")}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <details className="pub-package">
+                      <summary>{t("Package details")}</summary>
+                      <p className="pub-digest">
+                        {t("Digest")}: {release.digest}
+                      </p>
+                      <p className="pub-digest">
+                        {t("Catalogue")}: {app.id}
+                      </p>
+                    </details>
+                  </>
+                )}
+                <div className="pub-actions">
+                  <Button onClick={cancelInstallReview} disabled={applying}>
+                    {t("Cancel")}
+                  </Button>
+                  {!checking && !proposalMatches && (
+                    <Button onClick={startCheck} disabled={!checkable}>
+                      {t("Retry")}
+                    </Button>
+                  )}
+                  {offered && (
+                    <Button variant="primary" disabled={applying} onClick={startApply}>
+                      {applying
+                        ? t(
+                            reviewAction === "update"
+                              ? "Updating…"
+                              : reviewAction === "reinstall"
+                                ? "Reinstalling…"
+                                : "Installing…",
+                          )
+                        : t(
+                            reviewAction === "update"
+                              ? "Update to {version}"
+                              : reviewAction === "reinstall"
+                                ? "Reinstall {version}"
+                                : "Install {version}",
+                          ).replace("{version}", () => release.version)}
+                    </Button>
+                  )}
+                </div>
+              </>
+            )
           )}
-          <details className="pub-package">
-            <summary>{t("Package details")}</summary>
-            <p className="pub-digest">
-              {t("Digest")}: {release.digest}
-            </p>
-            <p className="pub-digest">
-              {t("Catalogue")}: {app.id}
-            </p>
-          </details>
-            </>
-          )}
-          {reviewingInstall && (
-            <div className="pub-actions">
-              <Button onClick={cancelInstallReview} disabled={applying}>
-                {t("Cancel")}
-              </Button>
-              {!checking && !proposalMatches && (
-                <Button onClick={startCheck} disabled={!checkable}>
-                  {t("Retry")}
-                </Button>
-              )}
-              {offered && (
-                <Button variant="primary" onClick={startApply}>
-                  {t("Install {version}").replace("{version}", release.version)}
-                </Button>
-              )}
-            </div>
-          )}
-        </ReviewSurface>
+        </dialog>
       )}
 
       {!chooser && (
         <div className="pub-actions">
-          {offered && flow.kind === "checked" && release && mode === "update" && (
-            <Button variant="primary" onClick={() => setConfirming(true)}>
-              {t("Update to {version}").replace("{version}", release.version)}
-            </Button>
-          )}
           {operator &&
             !isLocked &&
             release &&
-            (mode === "install" || mode === "update") && (
+            (mode === "install" || mode === "reinstall" || mode === "update") && (
               <Button
-                variant={proposalMatches && mode === "update" ? "secondary" : "primary"}
-                disabled={!showInstallReview && !checkable}
+                variant="primary"
+                disabled={!showReviewDialog && !checkable}
                 onClick={(event) => {
-                  if (mode === "install") installOpener.current = event.currentTarget;
+                  installOpener.current = event.currentTarget;
                   startCheck();
                 }}
               >
-                {mode === "install" ? t("Review & install")
-                  : checking ? t("Checking…")
-                  : proposalMatches ? t("Check again")
-                  : t("Review update")}
+                {checking
+                  ? t("Checking…")
+                  : mode === "install"
+                    ? t("Review & install")
+                    : mode === "reinstall"
+                      ? t("Reinstall {version}").replace("{version}", () => release.version)
+                      : t("Review update")}
               </Button>
             )}
           {isLocked && operator && (
@@ -1334,6 +1465,7 @@ export default function ReleasePanel({
               if (recommended === item.version) marks.push(t("Recommended"));
               if (install?.version === item.version) marks.push(t("Installed"));
               if (
+                !removed &&
                 install?.version &&
                 item.installable &&
                 compareVersions(item.version, install.version) === -1
@@ -1359,78 +1491,6 @@ export default function ReleasePanel({
             })}
           </fieldset>
         </details>
-      )}
-
-      {confirming && offered && flow.kind === "checked" && release && (
-        <div
-          className="scrim fixed inset-0 bg-black/50 z-50 grid place-items-center p-4"
-          role="presentation"
-          onClick={() => {
-            if (!applying) setConfirming(false);
-          }}
-        >
-          <div
-            ref={dialogRef}
-            tabIndex={-1}
-            className="modal card p-5 max-w-lg w-full"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="pub-confirm-title"
-            aria-describedby="pub-confirm-body"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2
-              id="pub-confirm-title"
-              className="text-cardtitle font-medium text-ink-100 mb-3"
-            >
-              {install
-                ? t("Update {title} to {version}?")
-                    .replace("{title}", app.title)
-                    .replace("{version}", release.version)
-                : t("Install {title} {version}?")
-                    .replace("{title}", app.title)
-                    .replace("{version}", release.version)}
-            </h2>
-            <div id="pub-confirm-body">
-              <p className="text-label text-ink-400 mb-2">
-                {install
-                  ? t(
-                      "Update the package from {from} to {version}. Connections and execution keep their own approval checks. Later releases will not install automatically.",
-                    )
-                      .replace("{from}", install.version ?? "—")
-                      .replace("{version}", release.version)
-                  : t(
-                      "Install exactly package {version}. Connections and execution need their own approval checks. Later releases will not install automatically.",
-                    ).replace("{version}", release.version)}
-              </p>
-              <p className="pub-digest mb-4">{release.digest}</p>
-            </div>
-            <div className="flex gap-2 justify-end">
-              <Button onClick={() => setConfirming(false)} disabled={applying}>
-                {t("Cancel")}
-              </Button>
-              <Button
-                className="btn-primary"
-                disabled={applying}
-                onClick={startApply}
-              >
-                {applying
-                  ? install
-                    ? t("Updating…")
-                    : t("Installing…")
-                  : install
-                    ? t("Update to {version}").replace(
-                        "{version}",
-                        release.version,
-                      )
-                    : t("Install {version}").replace(
-                        "{version}",
-                        release.version,
-                      )}
-              </Button>
-            </div>
-          </div>
-        </div>
       )}
     </aside>
   );
