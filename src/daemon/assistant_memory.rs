@@ -44,6 +44,12 @@ const HISTORY_FILE_MAX: u64 = 4 * 1024 * 1024;
 pub const SEARCH_MAX_HITS: usize = 20;
 const HISTORY_FILE: &str = ".memory-history.jsonl";
 const SOURCE_SEPARATOR: &str = " · from: ";
+/// Quarantine target filename inside `memory/` for background `job_event` `remember` writes.
+pub const INBOX_FILE: &str = "inbox.md";
+/// Relative path of the `job_event` quarantine note file from the assistant root.
+pub const INBOX_REL_PATH: &str = "memory/inbox.md";
+const INBOX_SEED: &str =
+    "# Inbox\n\nBackground job-event notes quarantined out of preloaded MEMORY.md.\n\n";
 
 /// Snapshot of a personal assistant's context files for 3-layer turn delivery.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -411,11 +417,15 @@ pub(super) fn normalize_fact_body(line: &str) -> String {
 }
 
 pub(super) fn insert_fact_newest_first(current: &str, new_line: &str) -> String {
+    insert_fact_newest_first_with_seed(current, new_line, MEMORY_SEED)
+}
+
+fn insert_fact_newest_first_with_seed(current: &str, new_line: &str, seed: &str) -> String {
     let mut lines: Vec<String> = current.lines().map(str::to_string).collect();
     if lines.is_empty() {
-        return format!("{MEMORY_SEED}{new_line}\n");
+        return format!("{seed}{new_line}\n");
     }
-    // Place immediately after `# Memory` + optional intro/blank header lines.
+    // Place immediately after header (`# Memory` / `# Inbox`) + optional intro/blank lines.
     let mut insert_at = 0usize;
     if lines
         .first()
@@ -426,6 +436,7 @@ pub(super) fn insert_fact_newest_first(current: &str, new_line: &str) -> String 
             let trimmed = lines[insert_at].trim();
             if trimmed.is_empty()
                 || trimmed.starts_with("One line per fact")
+                || trimmed.starts_with("Background job-event notes")
                 || trimmed.starts_with('#')
             {
                 insert_at += 1;
@@ -497,9 +508,42 @@ pub fn remember_with_context(
     }
     crate::secret::guard("assistant memory remember", cleaned)?;
     let root_fd = open_root(root)?;
-    let before_opt = read_child_text(&root_fd, MEMORY, MEMORY_FILE_MAX)?;
+    let clean_source = clean_source_tag(source_tag);
+    // Quarantine background `job_event` facts into `memory/inbox.md` so they
+    // stay searchable and undoable without polluting preloaded `MEMORY.md`.
+    let quarantined = clean_source == Some("job_event");
+    let (write_dir, filename, target, cap, seed, cap_err, before_opt) = if quarantined {
+        let mem_dir = open_memory_dir(&root_fd, true)?
+            .ok_or_else(|| Error::internal("memory directory missing after create"))?;
+        let existing = read_child_text(&mem_dir, INBOX_FILE, TOPIC_FILE_MAX)?;
+        if existing.is_none() && sorted_md_entries(&mem_dir)?.len() >= TOPIC_FILES_MAX {
+            return Err(Error::rejected(format!(
+                "cannot exceed {TOPIC_FILES_MAX} topic files in memory/"
+            )));
+        }
+        (
+            mem_dir,
+            INBOX_FILE,
+            INBOX_REL_PATH,
+            TOPIC_FILE_MAX,
+            INBOX_SEED,
+            "memory/inbox.md exceeds 20 KiB — forget or archive old background notes",
+            existing,
+        )
+    } else {
+        let existing = read_child_text(&root_fd, MEMORY, MEMORY_FILE_MAX)?;
+        (
+            root_fd.try_clone()?,
+            MEMORY,
+            MEMORY,
+            MEMORY_FILE_MAX,
+            MEMORY_SEED,
+            "MEMORY.md exceeds 32 KiB — move older details into memory/<topic>.md or forget stale facts",
+            existing,
+        )
+    };
     let before_exists = before_opt.is_some();
-    let before_text = before_opt.unwrap_or_else(|| MEMORY_SEED.to_string());
+    let before_text = before_opt.unwrap_or_else(|| seed.to_string());
     let before_sha = sha256_hex(before_text.as_bytes());
     let want_norm = normalize_fact_body(cleaned);
     if before_text
@@ -507,14 +551,22 @@ pub fn remember_with_context(
         .filter(|l| l.trim_start().starts_with("- ") || l.trim_start().starts_with("* "))
         .any(|l| normalize_fact_body(l) == want_norm)
     {
-        return Ok(json!({
+        let mut response = json!({
             "added": false,
             "duplicate": true,
             "revision_sha": before_sha,
             "line_count": before_text.lines().count(),
-        }));
+        });
+        if quarantined {
+            if let Some(obj) = response.as_object_mut() {
+                obj.insert("quarantined".to_string(), json!(true));
+                obj.insert("target".to_string(), json!(INBOX_REL_PATH));
+                obj.insert("path".to_string(), json!(INBOX_REL_PATH));
+                obj.insert("source".to_string(), json!("job_event"));
+            }
+        }
+        return Ok(response);
     }
-    let clean_source = clean_source_tag(source_tag);
     let mut bullet = format!("- {}: {}", current_date_utc_at(now_epoch), cleaned);
     if let Some(src) = clean_source {
         bullet.push_str(SOURCE_SEPARATOR);
@@ -527,7 +579,7 @@ pub fn remember_with_context(
         now_epoch,
     )? {
         super::assistant_memory_tidy::append_to_archive(&root_fd, &bullet)?;
-        return Ok(json!({
+        let mut response = json!({
             "added": false,
             "duplicate": false,
             "readd_guarded": true,
@@ -536,18 +588,24 @@ pub fn remember_with_context(
             "line": bullet,
             "revision_sha": before_sha,
             "line_count": before_text.lines().count(),
-        }));
+        });
+        if quarantined {
+            if let Some(obj) = response.as_object_mut() {
+                obj.insert("quarantined".to_string(), json!(true));
+                obj.insert("target".to_string(), json!(INBOX_REL_PATH));
+                obj.insert("source".to_string(), json!("job_event"));
+            }
+        }
+        return Ok(response);
     }
     let similar = find_similar_existing(&before_text, cleaned, 3);
-    let next = insert_fact_newest_first(&before_text, &bullet);
-    if next.len() as u64 > MEMORY_FILE_MAX {
-        return Err(Error::rejected(
-            "MEMORY.md exceeds 32 KiB — move older details into memory/<topic>.md or forget stale facts",
-        ));
+    let next = insert_fact_newest_first_with_seed(&before_text, &bullet, seed);
+    if next.len() as u64 > cap {
+        return Err(Error::rejected(cap_err));
     }
     let after_sha = sha256_hex(next.as_bytes());
-    let cname = c_name(MEMORY)?;
-    replace_child_in_dir(&root_fd, MEMORY, &cname, &next)?;
+    let cname = c_name(filename)?;
+    replace_child_in_dir(&write_dir, filename, &cname, &next)?;
     let rows = load_history(&root_fd)?;
     let history_id = next_history_id(&rows, "remember", &after_sha);
     append_history(
@@ -556,7 +614,7 @@ pub fn remember_with_context(
             id: history_id.clone(),
             at: time::iso(now_epoch),
             op: "remember".to_string(),
-            target: MEMORY.to_string(),
+            target: target.to_string(),
             actor: actor.to_string(),
             turn_id: turn_id.to_string(),
             before_exists,
@@ -577,6 +635,15 @@ pub fn remember_with_context(
         "revision_sha": after_sha,
         "history_id": history_id,
     });
+    if quarantined {
+        if let Some(obj) = response.as_object_mut() {
+            obj.insert("quarantined".to_string(), json!(true));
+            obj.insert("target".to_string(), json!(INBOX_REL_PATH));
+            obj.insert("path".to_string(), json!(INBOX_REL_PATH));
+            obj.insert("diverted_to".to_string(), json!(INBOX_REL_PATH));
+            obj.insert("source".to_string(), json!("job_event"));
+        }
+    }
     if !similar.is_empty() {
         if let Some(obj) = response.as_object_mut() {
             obj.insert("similar_existing".to_string(), json!(similar));
@@ -1657,12 +1724,12 @@ mod tests {
         let r2 = remember(
             dir.path(),
             "Deploy window closes at 17:00 UTC.",
-            Some("job_event"),
+            Some("member"),
             "assist-u1",
             "turn-3",
         )
         .unwrap();
-        assert!(r2["line"].as_str().unwrap().contains(" · from: job_event"));
+        assert!(r2["line"].as_str().unwrap().contains(" · from: member"));
 
         let fg = forget(dir.path(), "Deploy window", "assist-u1", "turn-4").unwrap();
         assert_eq!(fg["forgot"], true);
@@ -1686,6 +1753,83 @@ mod tests {
 
         // Stale undo (file changed after h1) refuses.
         assert!(undo(dir.path(), &h1, "assist-u1", "turn-6").is_err());
+    }
+
+    #[test]
+    fn job_event_remember_quarantines_to_inbox_without_touching_memory_index() {
+        let dir = setup_root();
+        let mem_before = std::fs::read(dir.path().join("MEMORY.md")).unwrap();
+
+        let first = remember(
+            dir.path(),
+            "Worker finished CAD-2933 smoke run.",
+            Some("job_event"),
+            "assist-u1",
+            "job-turn-1",
+        )
+        .unwrap();
+        assert_eq!(first["added"], true);
+        assert_eq!(first["quarantined"], true);
+        assert_eq!(first["target"], INBOX_REL_PATH);
+        assert_eq!(first["path"], INBOX_REL_PATH);
+        assert_eq!(first["diverted_to"], INBOX_REL_PATH);
+        assert_eq!(first["source"], "job_event");
+        assert!(first["line"]
+            .as_str()
+            .unwrap()
+            .contains(" · from: job_event"));
+
+        // Preloaded MEMORY.md must stay byte-identical.
+        assert_eq!(
+            std::fs::read(dir.path().join("MEMORY.md")).unwrap(),
+            mem_before
+        );
+
+        let inbox = read_allowed_file(dir.path(), INBOX_REL_PATH).unwrap();
+        let inbox_text = inbox["text"].as_str().unwrap();
+        assert!(inbox_text.starts_with("# Inbox\n\nBackground job-event notes"));
+        assert!(inbox_text.contains("Worker finished CAD-2933 smoke run. · from: job_event"));
+
+        // Duplicate job_event write deduplicates inside memory/inbox.md.
+        let dup = remember(
+            dir.path(),
+            "worker finished CAD-2933 smoke run.",
+            Some("job_event"),
+            "assist-u1",
+            "job-turn-2",
+        )
+        .unwrap();
+        assert_eq!(dup["added"], false);
+        assert_eq!(dup["duplicate"], true);
+        assert_eq!(dup["quarantined"], true);
+        assert_eq!(dup["target"], INBOX_REL_PATH);
+
+        // Search and UI memory inspection both surface memory/inbox.md.
+        let hits = search_memory(dir.path(), "CAD-2933 smoke run", 5).unwrap();
+        let hit_arr = hits["hits"].as_array().unwrap();
+        assert_eq!(hit_arr.len(), 1);
+        assert_eq!(hit_arr[0]["file"], INBOX_REL_PATH);
+        let inspected = inspect_member_memory(dir.path()).unwrap();
+        assert!(inspected["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["slug"] == "inbox" && t["target"] == INBOX_REL_PATH));
+
+        // 1-click undo cleanly unlinks memory/inbox.md since it did not exist before.
+        let undid = undo(
+            dir.path(),
+            first["history_id"].as_str().unwrap(),
+            "assist-u1",
+            "user-turn-3",
+        )
+        .unwrap();
+        assert_eq!(undid["target"], INBOX_REL_PATH);
+        assert!(!dir.path().join(INBOX_REL_PATH).exists());
+        assert_eq!(
+            std::fs::read(dir.path().join("MEMORY.md")).unwrap(),
+            mem_before
+        );
     }
 
     #[test]

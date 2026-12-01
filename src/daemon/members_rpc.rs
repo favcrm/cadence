@@ -4211,9 +4211,18 @@ impl Shared {
         let changed = out.get("added").and_then(Value::as_bool).unwrap_or(true)
             && out.get("forgot").and_then(Value::as_bool).unwrap_or(true);
         if changed {
-            let path_str = out.get("path").and_then(Value::as_str).unwrap_or_default();
+            let path_str = out
+                .get("path")
+                .or_else(|| out.get("target"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             let targets = match op {
                 "update_soul" => vec![MemberRefreshTarget::Soul],
+                "remember"
+                    if !path_str.is_empty() && path_str != super::bootstrap_files::MEMORY =>
+                {
+                    vec![MemberRefreshTarget::Topic(path_str)]
+                }
                 "remember" | "forget" => vec![MemberRefreshTarget::Memory],
                 "write_topic" => vec![MemberRefreshTarget::Topic(path_str)],
                 _ => Vec::new(),

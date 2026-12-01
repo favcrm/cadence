@@ -34,6 +34,8 @@ When the user asks about a past preference, decision, person, recurring format, 
   - Lasting user preferences, formatting rules, recurring schedules, key contacts/roles, and settled decisions.
 - **Save to `memory/<topic>.md`** (`cadence assist memory topic <topic> --text "..."`):
   - Multi-line background context, project notes, or reference checklists that would clutter the 200-line `MEMORY.md` index. Add a 1-line pointer in `MEMORY.md`.
+- **Background `job_event` quarantine**:
+  - `remember` writes during background `job_event` turns are automatically diverted into `memory/inbox.md` (with provenance) rather than `MEMORY.md` so background notices stay searchable and undoable without cluttering the preloaded index.
 - **Never save**:
   - Secrets, API keys, passwords, tokens, or OTPs.
   - Ephemeral status snapshots (single-turn progress, transient errors, unverified guesses).
