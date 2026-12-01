@@ -3,18 +3,22 @@ import { useTranslate } from "../../lib/locale";
 import { notifyPrivateSessionRequired, onPrivateReadsPaused, withPrivateOperation } from "../../lib/privateSession";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { IconClose } from "../../ui/icons";
-import StagedWriteDetail from "../decisions/StagedWriteDetail";
-import { createDecisionsStore, useDecisions } from "../decisions/useDecisions";
+import StagedWriteDetail, { noticeText } from "../decisions/StagedWriteDetail";
+import { deliveryDecisions, useDecisions } from "../decisions/useDecisions";
 import { parseIncomingDeliveryRead, type IncomingDelivery, type IncomingDeliveryRead } from "./incomingDelivery";
 
 type ReadState = { status: "loading" | "denied" | "unavailable" | "unconfirmed" } | { status: "ready"; value: IncomingDeliveryRead };
 
-function DeliveryProposalReview({ delivery, id, onClose }: { delivery: IncomingDelivery; id: string; onClose: () => void }) {
+function DeliveryProposalReview({ endpointId, deliveryId, id, open, onOpen, onClose }: {
+  endpointId: string; deliveryId: string; id: string; open: boolean; onOpen: () => void; onClose: () => void;
+}) {
   const t = useTranslate();
-  const [store] = useState(() => createDecisionsStore(null, undefined, {
-    endpointId: delivery.endpoint_id, deliveryId: delivery.id, actionId: id,
-  }));
+  const [store] = useState(() => deliveryDecisions(endpointId, deliveryId, id));
   const decisions = useDecisions(true, store);
+  if (!open) return decisions.notice ? <div>
+    <p className="m-0 text-label text-ink-300" role="status">{noticeText(decisions.notice, t, "delivery")}</p>
+    {decisions.notice.outcome !== "still-waiting" && <button type="button" className="btn btn-ghost" onClick={onOpen}>{t("View decision")}</button>}
+  </div> : null;
   if (decisions.phase !== "ready") return <div role="status">
     <p>{decisions.phase === "unavailable" ? t("Staged approvals are not available in this view.") : decisions.phase === "error" ? t("Incoming delivery unavailable.") : t("Loading…")}</p>
     {decisions.phase === "error" && <button type="button" onClick={() => void store.reloadDecisions()}>{t("Retry")}</button>}
@@ -31,7 +35,7 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
   const t = useTranslate();
   const [state, setState] = useState<ReadState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
-  const [proposal, setProposal] = useState<string | null>(null);
+  const [proposal, setProposal] = useState<{ endpointId: string; deliveryId: string; id: string; open: boolean } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     const unsubscribe = onPrivateReadsPaused(() => { controller.abort(); setState({ status: "denied" }); });
@@ -75,6 +79,11 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
       {!sheet && <><button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")}>⛶</button><button type="button" className="cv-iconbtn" onClick={onPaneClose ?? onClose} aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}><IconClose size={12} /></button></>}
     </header>
     <div className="cv-body cv-record-body" data-canvas-body data-incoming-delivery>
+      {proposal && proposal.endpointId === view.endpoint_id && proposal.deliveryId === view.id && <DeliveryProposalReview
+        key={JSON.stringify([proposal.endpointId, proposal.deliveryId, proposal.id])}
+        endpointId={proposal.endpointId} deliveryId={proposal.deliveryId} id={proposal.id} open={proposal.open}
+        onOpen={() => setProposal((current) => current && { ...current, open: true })}
+        onClose={() => { setProposal((current) => current && { ...current, open: false }); setAttempt((n) => n + 1); }} />}
       {state.status === "loading" && <p role="status">{t("Loading delivery…")}</p>}
       {(state.status === "denied" || state.status === "unavailable" || state.status === "unconfirmed") && <div role="status">
         <p>{state.status === "denied" ? t("Delivery access is unavailable. Check your session or permissions.")
@@ -88,7 +97,7 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
         {state.status === "ready" && state.value.proposals && state.value.proposals.length > 0 && <>
           <h3>{t("Proposed actions")}</h3>
           <ul>{state.value.proposals.map(({ id }) => <li key={id}>
-            <button type="button" className="btn btn-ghost" onClick={() => setProposal(id)}>{t("Review request")} · {id}</button>
+            <button type="button" className="btn btn-ghost" onClick={() => setProposal({ endpointId: view.endpoint_id, deliveryId: view.id, id, open: true })}>{t("Review request")} · {id}</button>
           </li>)}</ul>
         </>}
         <h3>{t("Evidence")}</h3>
@@ -96,6 +105,5 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
       </>}
     </div>
     <footer className="cv-foot"><span className="cv-foot-ro">{t("read-only")}</span></footer>
-    {proposal && d && <DeliveryProposalReview key={proposal} delivery={d} id={proposal} onClose={() => { setProposal(null); setAttempt((n) => n + 1); }} />}
   </>;
 }

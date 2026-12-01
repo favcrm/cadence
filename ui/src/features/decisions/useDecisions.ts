@@ -575,6 +575,21 @@ export function conversationDecisions(conversation: string): DecisionsStore {
   return store;
 }
 
+// Like conversation stores, keep only unresolved attempts, not delivery rows.
+const unresolvedDeliveries = new Map<string, DecisionsStore>();
+
+export function deliveryDecisions(endpointId: string, deliveryId: string, actionId: string): DecisionsStore {
+  const key = JSON.stringify([endpointId, deliveryId, actionId]);
+  const existing = unresolvedDeliveries.get(key);
+  if (existing) return existing;
+  let store: DecisionsStore;
+  store = createDecisionsStore(null, (unresolved) => {
+    if (unresolved) unresolvedDeliveries.set(key, store);
+    else if (unresolvedDeliveries.get(key) === store) unresolvedDeliveries.delete(key);
+  }, { endpointId, deliveryId, actionId });
+  return store;
+}
+
 /**
  * Whether this viewer is asked for owner decisions at all: signed in, on a
  * hosted board, and not a member. One predicate for the badge and the rail.
