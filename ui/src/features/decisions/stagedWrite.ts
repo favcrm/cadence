@@ -834,7 +834,6 @@ const CONNECTED_REASONS: Readonly<Record<string, string>> = {
   insufficient_funds: "there are not enough funds to run it",
   invalid_provider_response: "the provider's reply could not be understood",
   upstream_error: "the provider reported an error",
-  uncertain: "the provider may have acted, so do not assume it did not",
 };
 
 const CUSTOM_MCP_REASONS: Readonly<Record<string, string>> = {
@@ -852,13 +851,13 @@ const CUSTOM_MCP_REASONS: Readonly<Record<string, string>> = {
   mcp_upstream_error: "the remote Custom MCP server reported an error",
   upstream_error: "the remote Custom MCP server reported an error",
   timeout: "the remote Custom MCP server timed out",
-  uncertain: "the provider may have acted, so do not assume it did not",
 };
 
 export function failureReason(write: StagedWrite): string {
   if (write.kind === "action_batch" && write.batch) {
     return write.batch.lastError ?? `${write.batch.failedCount || "some"} batch items failed`;
   }
+  if (isExternalToolDecision(write) && isUncertain(write)) return "the provider may have acted, so do not assume it did not";
   const code = write.result?.code;
   if (write.cli) return `refused (${code ?? "unknown"})`;
   if (write.customMcp != null) return (code && CUSTOM_MCP_REASONS[code]) || `refused (${code ?? "unknown"})`;

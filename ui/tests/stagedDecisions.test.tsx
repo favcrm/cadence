@@ -524,6 +524,16 @@ listStatus = 200;
   assert(document.activeElement === rawToggle, "a refreshed receipt keeps focus on the raw disclosure");
   await click(labelled(fd, "Close"));
   await settle(() => assert(!document.querySelector('[data-drawer="feed-detail"]'), "feed detail closes"));
+  await click(line.querySelector(".rc-title"));
+  const reopened = document.querySelector('[data-drawer="feed-detail"]')!;
+  assert(labelled(reopened, "Show raw") && !reopened.querySelector("pre"), "reopening the receipt intentionally resets raw disclosure");
+  const receiptRows = actions;
+  actions = [];
+  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  assert(!document.querySelector('[data-drawer="feed-detail"]'), "a removed receipt closes its drawer");
+  actions = receiptRows;
+  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  assert(rail.querySelector("[data-fail]") && !document.querySelector('[data-drawer="feed-detail"]'), "a relisted receipt never reopens the closed drawer");
   onDecide = null;
   await v.done();
 }
@@ -1448,6 +1458,21 @@ listStatus = 200;
     await w.done();
   }
   onDecide = null;
+
+  actions = [{
+    ...mcpEffect("mcp-unknown"),
+    status: "approved",
+    decidedAt: Date.now(),
+    result: { ok: false, code: "capability_unavailable", retry: true },
+  }];
+  const w = await render();
+  await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
+  const line = document.querySelector(".needsdrawer [data-decided-write]")!;
+  assert(text(line).includes("Tool execution unconfirmed") && text(line).includes("may have acted") && !text(line).includes("refused"), "retry-marked result stays uncertain in Activity even with a different code");
+  await click(line.querySelector(".rc-title"));
+  const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
+  assert(labelled(receipt, "Check again") && text(receipt).includes("may have acted") && !text(receipt).includes("refused"), "Activity detail does not claim an uncertain tool was refused");
+  await w.done();
 }
 
 // CAD-2825: /?action=<actionId> deep-link opens exact pending staged decision,

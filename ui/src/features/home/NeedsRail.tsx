@@ -281,6 +281,13 @@ export default function NeedsRail({
     if (restoreFocus !== false) restoreRailFocus(detailOpener.current);
   };
 
+  const currentFeedWrite = feedTarget?.kind === "staged_receipt" && decisionsOn
+    ? staged.rows.find((row) => row.id === feedTarget.write.id)
+    : undefined;
+  useLayoutEffect(() => {
+    if (feedTarget?.kind === "staged_receipt" && currentFeedWrite === undefined) closeFeedDetail();
+  }, [feedTarget, currentFeedWrite]);
+
   const cards = useMemo(() => todo.filter((n) => !marksFor(local, n).hidden), [todo, local]);
   const isDone = (n: HomeNeed) => marksFor(local, n).doneText !== undefined;
 
@@ -1080,10 +1087,7 @@ export default function NeedsRail({
       />
       <RailFeedDrawer
         target={feedTarget?.kind === "staged_receipt"
-          ? (() => {
-              const write = decisionsOn ? staged.rows.find((row) => row.id === feedTarget.write.id) : undefined;
-              return write ? { kind: "staged_receipt", write } : null;
-            })()
+          ? currentFeedWrite ? { kind: "staged_receipt", write: currentFeedWrite } : null
           : feedTarget}
         readOnly={readOnly}
         onCheckDecision={(id) => homeDecisions.checkDecision(id)}
