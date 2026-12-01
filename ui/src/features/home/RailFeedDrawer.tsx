@@ -267,8 +267,8 @@ export default function RailFeedDrawer({
     const statusLabel = decidedWriteStatusLabel(write, outcome, t);
     const external = isExternalToolDecision(write);
     const receipt = external ? externalToolReceipt(write) : null;
-    const pendingToolReceipt = external && write.status === "pending";
-    const destination = pendingToolReceipt ? externalToolDestination(write) : null;
+    const checkable = receipt !== null && (write.status === "pending" || receipt.execution === "Tool execution unconfirmed");
+    const destination = checkable ? externalToolDestination(write) : null;
 
     return (
       <DrawerShell
@@ -280,7 +280,7 @@ export default function RailFeedDrawer({
         trapFocus
         title={<bdi>{isolate(titleOf(write, t))}</bdi>}
         subtitle={`${statusLabel} · ${when}`}
-        pills={<span className="s-status-pill" data-tone={pendingToolReceipt || outcome === "failed" || outcome === "unconfirmed" ? "warn" : "ok"}>{statusLabel}</span>}
+        pills={<span className="s-status-pill" data-tone={checkable || outcome === "failed" || outcome === "unconfirmed" ? "warn" : "ok"}>{statusLabel}</span>}
         note={t("Read-only activity")}
         primary={<Button size="sm" variant="ghost" onClick={() => onClose()}>{t("Close")}</Button>}
         tabs={[{
@@ -295,7 +295,7 @@ export default function RailFeedDrawer({
                   {receipt.execution && <div className="dx-kv-line"><dt>{t("Tool result")}</dt><dd>{t(receipt.execution)}</dd></div>}
                 </dl>
               )}
-              {(pendingToolReceipt || receipt?.execution === "Tool execution unconfirmed") && <CheckActionStatus onCheck={() => onCheckDecision(write.id)} />}
+              {checkable && <CheckActionStatus onCheck={() => onCheckDecision(write.id)} />}
               {write.batch && (
                 <dl className="dx-kv-card">
                   <div className="dx-kv-line">
@@ -316,10 +316,10 @@ export default function RailFeedDrawer({
                   )}
                 </dl>
               )}
-              {(outcome === "failed" || ((pendingToolReceipt || outcome === "unconfirmed") && external && isUncertain(write))) && (
+              {(outcome === "failed" || (checkable && isUncertain(write))) && (
                 <p className="text-label text-ink-300">{reasonText(failureReason(write), t)}</p>
               )}
-              {(outcome === "failed" || pendingToolReceipt) && (
+              {(outcome === "failed" || checkable) && (
                 <div className="dx-why">
                   <button type="button" className="lnk dx-rawbtn" aria-expanded={showRaw} onClick={() => setShowRaw((r) => !r)}>
                     {showRaw ? t("Hide raw") : t("Show raw")}

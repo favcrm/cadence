@@ -864,7 +864,7 @@ export default function NeedsRail({
       const summary = [receipt?.decision ? t(receipt.decision) : null, reason].filter(Boolean).join(" · ");
       recent.push({
         at,
-        categories: write.status === "pending" ? ["external"] : feedCategoriesForDecidedWrite(write),
+        categories: external && outcome === "unconfirmed" ? ["external"] : feedCategoriesForDecidedWrite(write),
         scope: "workspace",
         row: (
           <li key={`write:${write.id}`} className="needrow" data-decided-write={write.status !== "pending" ? "" : undefined} data-fail={outcome === "failed" ? "" : undefined}>

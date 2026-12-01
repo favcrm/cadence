@@ -1387,6 +1387,20 @@ listStatus = 200;
     await click(recent.querySelector(".rc-title"));
     const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
     assert(labelled(receipt, "Check again") && !labelled(receipt, "Allow once") && text(receipt).includes("ops@example.com"), "Activity receipt preserves the exact account and is check-only");
+    const disclose = labelled(receipt, "Show raw")!;
+    await click(disclose);
+    disclose.focus();
+    const raw = receipt.querySelector("pre")!;
+    actions = [effect("u1", { status: "approved", decidedAt: Date.now(), result: { ok: false, code: "uncertain", retry: true } })];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(text(receipt).includes("Approval recorded") && text(receipt).includes("ops@example.com") && labelled(receipt, "Check again"), "an acknowledged decision retains the unresolved receipt");
+    assert(receipt.querySelector("pre") === raw && raw.textContent?.includes("to") && document.activeElement === disclose, "same-action evidence and focus survive acknowledgement");
+    await click(labelled(receipt, "Close"));
+    await React.act(async () => {
+      filter.value = "completed";
+      filter.dispatchEvent(new win.Event("change", { bubbles: true }));
+    });
+    assert(!text(recent).includes("Tool execution unconfirmed"), "acknowledged approval without a provider result is not Completed activity");
     await w.done();
   }
   {
