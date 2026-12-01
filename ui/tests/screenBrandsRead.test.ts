@@ -35,6 +35,7 @@ class Port {
   onmessageerror: (() => void) | null = null;
   closed = false;
   private sent: Reply[] = [];
+  screens: ScreenPush[] = [];
   private waiters = new Map<string, { resolve: (reply: Reply) => void; reject: (error: Error) => void }>();
   start(): void {}
   close(): void {
@@ -43,7 +44,13 @@ class Port {
     this.waiters.clear();
   }
   postMessage(value: unknown): void {
-    if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string") return;
+    if (!value || typeof value !== "object" || !("v" in value) || !("op" in value)) return;
+    if (value.v === 1 && value.op === "screen") {
+      // Screen pushes originate from the in-process bridge.
+      this.screens.push(value as ScreenPush);
+      return;
+    }
+    if (value.v !== 2 || value.op !== "reply" || !("id" in value) || typeof value.id !== "string") return;
     // Messages originate from the in-process bridge under test.
     const reply = value as Reply;
     this.sent.push(reply);
@@ -55,8 +62,18 @@ class Port {
     const found = this.sent.find(value => value.id === id);
     if (found) return Promise.resolve(found);
     if (this.closed) return Promise.reject(new Error("Frame closed before reply"));
+    // Fail loudly if the bridge never replies; successful replies clear the guard immediately.
     // The tests target ES2023, which does not declare Promise.withResolvers.
-    return new Promise((resolve, reject) => { this.waiters.set(id, { resolve, reject }); });
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(id);
+        reject(new Error(`Timed out waiting for bridge reply ${id}`));
+      }, 3000);
+      this.waiters.set(id, {
+        resolve: reply => { clearTimeout(timer); resolve(reply); },
+        reject: error => { clearTimeout(timer); reject(error); },
+      });
+    });
   }
 }
 
@@ -75,7 +92,7 @@ async function main(): Promise<void> {
     assert.equal(init?.method, "POST", "read is forwarded as a service call");
     const body = JSON.parse(String(init?.body));
     requests.push(body);
-    const response = deny ? { code: "owner_required", error: privateText }
+    const response = deny ? { code: "screen_access_denied", error: privateText }
       : body.operation === "brands.list" ? list : show;
     return new Response(JSON.stringify(response), { status: deny ? 403 : 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
@@ -88,11 +105,15 @@ async function main(): Promise<void> {
     if (!parsed) throw new Error("the granted records receipt must mount");
     const readOnly = readOnlyReceipt(parsed);
     assert.equal(JSON.stringify(readOnly.operations), JSON.stringify(verbs), "Canvas advertises both brand reads but not the granted write");
-    const services = recordServices(readOnly, "brands-read-test", {
-      current: () => true, refused: () => { retired++; }, command: () => {},
-    });
     const source = {} as Window;
-    function mount(grant: MountReceipt): Port {
+    function mount(grant: MountReceipt) {
+      let current = true;
+      let retirements = 0;
+      const services = recordServices(grant, "brands-read-test", {
+        current: () => current,
+        refused: () => { current = false; retirements++; retired++; },
+        command: () => {},
+      });
       const port = new Port();
       const channel = new ScreenChannel(source, grant, projection, () => {}, () => {}, () => {}, async () => null, {
         call: (verb, args) => services.call(verb as RecordCallVerb, args),
@@ -101,9 +122,17 @@ async function main(): Promise<void> {
       });
       channel.receive({ source, origin: "null", data: { v: 1, op: "init", tag: "app", bridge_nonce: grant.bridge_nonce, generation: 1 }, ports: [port as unknown as MessagePort] });
       port.receive({ v: 1, op: "ready", accepts: ["screen.v2", "screen-records.v1"] });
-      return port;
+      return { port, services, retirements: () => retirements };
     }
-    const port = mount(readOnly);
+    function assertActions(port: Port, granted: readonly string[]): void {
+      assert.equal(port.screens.length, 1, "the frame receives its screen push");
+      const actions = port.screens[0].actions ?? [];
+      for (const verb of [...verbs, "records.create"]) {
+        assert.equal(actions.includes(verb), granted.includes(verb), `${verb} advertisement follows the read-only receipt`);
+      }
+    }
+    const { port } = mount(readOnly);
+    assertActions(port, verbs);
     for (const [id, verb, args, expected] of [
       ["list", "brands.list", {}, list],
       ["show", "brands.show", { slug: "acme" }, show],
@@ -123,7 +152,8 @@ async function main(): Promise<void> {
     for (const verb of verbs) {
       const other = verbs.filter(value => value !== verb);
       assert.equal(parseChild({ v: 2, op: "call", id: "missing", verb, args: {} }, other), null, `${verb} is refused without its receipt grant`);
-      const ungranted = mount({ ...readOnly, operations: other });
+      const { port: ungranted } = mount({ ...readOnly, operations: other });
+      assertActions(ungranted, other);
       const before = requests.length;
       ungranted.receive({ v: 2, op: "call", id: "missing", verb, args: {} });
       assert.equal(ungranted.closed, true, `${verb} without a grant closes the frame`);
@@ -131,27 +161,24 @@ async function main(): Promise<void> {
     }
 
     deny = true;
-    // Compare against the established read path rather than duplicating its wording.
-    const referenceServices = recordServices({ ...receipt, operations: ["records.list"] }, "brands-read-test", {
-      current: () => true, refused: () => { retired++; }, command: () => {},
-    });
-    const beforeReference = requests.length;
-    const reference = await referenceServices.call("records.list", {});
-    assert.equal(requests.length, beforeReference + 1, "the reference read reaches the server");
-    assert.equal(reference.ok, false, "the established read receives the server refusal");
-    if (reference.ok) throw new Error("expected read refusal");
-    assert.equal(reference.refusal.code, "owner_required", "the reference is the owner-specific read refusal");
     for (const verb of verbs) {
+      const denied = mount(readOnly);
+      assertActions(denied.port, verbs);
       const id = `denied-${verb.replace(".", "-")}`;
-      port.receive({ v: 2, op: "call", id, verb, args: {} });
-      const reply = await port.reply(id);
+      const before = requests.length;
+      denied.port.receive({ v: 2, op: "call", id, verb, args: {} });
+      const reply = await denied.port.reply(id);
+      assert.equal(requests.length, before + 1, `${verb} reaches the server authorization check`);
       assert.equal(reply.ok, false, `${verb} returns the server refusal`);
-      assert.equal(reply.refusal?.code, "owner_required", `${verb} keeps the authorization code`);
-      assert.equal(reply.refusal?.text, reference.refusal.text, `${verb} uses the existing read-specific wording`);
-      assert.equal(reply.refusal?.text?.includes(privateText), false, `${verb} does not expose private server text`);
+      assert.equal(reply.data, undefined, `${verb} refusal exposes no data`);
+      assert.equal(JSON.stringify(reply).includes(privateText), false, `${verb} does not expose private server text`);
+      assert.equal(denied.retirements(), 1, `${verb} access denial retires the mount`);
+      const after = requests.length;
+      const result = await denied.services.call(verb as RecordCallVerb, {});
+      assert.equal(result.ok, false, `${verb} refuses after retirement`);
+      assert.equal(requests.length, after, `${verb} is not forwarded after retirement`);
     }
-    assert.equal(port.closed, false, "owner-required reads do not close the frame");
-    assert.equal(retired, 0, "owner-required reads do not invalidate the mount");
+    assert.equal(retired, 2, "each server access denial retires its own mount");
     assert.equal(planners, 0, "no read enters the Planner");
   } finally {
     globalThis.fetch = savedFetch;
