@@ -9,6 +9,7 @@ import { displayName } from "../assistant/identity";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import { ageText, externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
 import CheckActionStatus from "../decisions/CheckActionStatus";
+import type { Attempt } from "../decisions/useDecisions";
 import { agentWorkHref } from "./agentUpdateModel";
 import { feedToneForState, formatFeedAge, isLiveFeedState } from "./feedRailModel";
 import { ageWords, metaLine, updateTitle, type HomeNeed } from "./needs";
@@ -26,6 +27,7 @@ export type RailFeedTarget =
  */
 export default function RailFeedDrawer({
   target,
+  attempt,
   readOnly,
   onAskFeedItem,
   onAskNeed,
@@ -35,6 +37,7 @@ export default function RailFeedDrawer({
   onReviewDecision,
 }: {
   target: RailFeedTarget | null;
+  attempt?: Attempt;
   readOnly: boolean;
   onAskFeedItem?: (item: AgentFeedItem) => void;
   onAskNeed?: (need: HomeNeed) => void;
@@ -268,10 +271,13 @@ export default function RailFeedDrawer({
     const write = target.write;
     const outcome = outcomeOf(write);
     const when = ageText(write.decidedAt ?? write.createdAt, t);
-    const statusLabel = decidedWriteStatusLabel(write, outcome, t);
     const external = isExternalToolDecision(write);
+    const unresolved = external && write.status === "pending" && (isUncertain(write) || attempt?.phase === "unconfirmed");
+    const statusLabel = external && write.status === "pending"
+      ? t(unresolved ? "Decision not confirmed" : "Waiting for review")
+      : decidedWriteStatusLabel(write, outcome, t);
     const receipt = external ? externalToolReceipt(write) : null;
-    const checkable = receipt !== null && (write.status === "pending" || receipt.execution === "Tool execution unconfirmed");
+    const checkable = receipt !== null && (unresolved || receipt.execution === "Tool execution unconfirmed");
     const destination = externalToolDestination(write);
 
     return (
@@ -295,12 +301,13 @@ export default function RailFeedDrawer({
               {receipt && (
                 <dl className="dx-kv-card">
                   {destination && <div className="dx-kv-line"><dt>{t("Destination")}</dt><dd><bdi>{isolate(destination)}</bdi></dd></div>}
+                  {unresolved && !receipt.decision && <div className="dx-kv-line"><dt>{t("Decision")}</dt><dd>{t("Decision not confirmed")}</dd></div>}
                   {receipt.decision && <div className="dx-kv-line"><dt>{t("Decision")}</dt><dd>{t(receipt.decision)}</dd></div>}
                   {receipt.execution && <div className="dx-kv-line"><dt>{t("Tool result")}</dt><dd>{t(receipt.execution)}</dd></div>}
                 </dl>
               )}
               {checkable && <CheckActionStatus onCheck={() => onCheckDecision(write.id)} returnFocusTo={receiptPanel} />}
-              {write.status === "pending" && !isUncertain(write) && (
+              {write.status === "pending" && !unresolved && !isUncertain(write) && (
                 <Button size="sm" onClick={() => onReviewDecision(write.id)}>{t("Review")}</Button>
               )}
               {write.batch && (

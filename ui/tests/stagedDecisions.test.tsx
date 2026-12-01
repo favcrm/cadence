@@ -1424,11 +1424,63 @@ listStatus = 200;
     const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
     actions = [effect("restore")];
     await click(labelled(receipt, "Check again"));
-    await settle(() => assert(labelled(receipt, "Review") && text(receipt).includes("Waiting"), "restored pending action offers review"));
-    assert(!text(receipt).includes("Decision not confirmed") && !text(receipt).includes("Tool execution unconfirmed"), "untouched restored row is not labelled unconfirmed");
+    await settle(() => assert(labelled(receipt, "Review") && text(receipt).includes("Waiting for review"), "restored pending action offers review"));
+    assert(!labelled(receipt, "Check again") && !text(receipt).includes("Decision not confirmed") && !text(receipt).includes("Tool execution unconfirmed"), "untouched restored row is not labelled unconfirmed or checkable");
     await click(labelled(receipt, "Review"));
     await settle(() => assert(drawerEl() && labelled(drawerEl()!, "Allow once"), "review opens the current pending details"));
     assert(sent() === 0, "checking and reviewing never decide the action");
+    await w.done();
+  }
+  // A genuinely lost local POST leaves no durable marker until an authoritative check.
+  actions = [effect("local-lost")];
+  decideThrows["local-lost"] = true;
+  {
+    const w = await render();
+    await settle(() => assert(w.cards().length === 1, "local lost request starts as a reviewable action"));
+    await click(w.cards()[0].querySelector(".todo-hit"));
+    await click(labelled(drawerEl()!, "Allow once"));
+    await settle(() => assert(labelled(drawerEl()!, "Check again"), "lost POST creates a local unconfirmed attempt"));
+    await click(labelled(drawerEl()!, "Not now"));
+    await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
+    const recent = document.querySelector('.needsdrawer [aria-label="Recent activity"]')!;
+    await settle(() => assert(recent.querySelector(".rc-title"), "local uncertainty appears in Activity"));
+    await click(recent.querySelector(".rc-title"));
+    const receipt = document.querySelector<HTMLElement>('[data-drawer="feed-detail"]')!;
+    assert(text(receipt).includes("Decision not confirmed") && labelled(receipt, "Check again") && !labelled(receipt, "Review"), "local lost POST is unconfirmed and check-only");
+    // Without the row fence, a read cannot resolve the local attempt.
+    actions = [effect("local-lost", { externalApprovalReceipts: false })];
+    await click(labelled(receipt, "Check again"));
+    assert(text(receipt).includes("Decision not confirmed") && labelled(receipt, "Check again") && !labelled(receipt, "Review"), "unfenced pending row stays unconfirmed");
+    actions = [effect("local-lost")];
+    const check = labelled(receipt, "Check again")!;
+    check.focus();
+    await click(check);
+    await settle(() => assert(text(receipt).includes("Waiting for review") && labelled(receipt, "Review") && !labelled(receipt, "Check again"), "fenced check restores explicit review only"));
+    await settle(() => assert(receipt.contains(document.activeElement), "focus stays in the Activity drawer after Check disappears"));
+    assert(sent() === 1, "checks do not repeat the lost POST");
+    await click(labelled(receipt, "Review"));
+    await settle(() => assert(drawerEl() && labelled(drawerEl()!, "Allow once"), "review opens the restored action"));
+    await w.done();
+  }
+  decideThrows = {};
+  // A background read preserves the focused control and last published capability.
+  actions = [effect("focus-refresh")];
+  {
+    const w = await render();
+    await settle(() => assert(w.cards().length === 1, "refresh target is ready"));
+    await click(w.cards()[0].querySelector(".todo-hit"));
+    const drawer = drawerEl()!;
+    const control = labelled(drawer, "Allow once")!;
+    control.focus();
+    const gate = Promise.withResolvers<void>();
+    listHold = gate.promise;
+    let pending!: Promise<readonly StagedWriteModule.StagedWrite[] | null>;
+    await React.act(async () => { pending = homeDecisions.reloadDecisions(); await Promise.resolve(); });
+    assert(document.activeElement === control && labelled(drawer, "Allow once") === control && !text(drawer).includes("newer board API"), "pending GET keeps the focused control and capability presentation");
+    assert(await homeDecisions.decide("focus-refresh", "approve") === "unavailable" && sent() === 0, "an unresolved list generation cannot submit");
+    listHold = null;
+    await React.act(async () => { gate.resolve(); await pending; });
+    assert(document.activeElement === control && labelled(drawer, "Allow once") === control, "focus remains on the same control after the GET");
     await w.done();
   }
   {

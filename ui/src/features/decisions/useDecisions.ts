@@ -162,7 +162,6 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
   async function reloadDecisions(): Promise<readonly StagedWrite[] | null> {
     const mine = ++generation;
     listSource = null;
-    if (state.externalApprovalReceipts) patch({ externalApprovalReceipts: false });
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;

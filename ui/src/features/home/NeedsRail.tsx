@@ -1089,6 +1089,7 @@ export default function NeedsRail({
         target={feedTarget?.kind === "staged_receipt"
           ? currentFeedWrite ? { kind: "staged_receipt", write: currentFeedWrite } : null
           : feedTarget}
+        attempt={currentFeedWrite ? staged.attempts.get(currentFeedWrite.id) : undefined}
         readOnly={readOnly}
         onCheckDecision={(id) => homeDecisions.checkDecision(id)}
         onReviewDecision={(id) => {
