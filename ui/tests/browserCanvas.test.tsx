@@ -2115,8 +2115,12 @@ for (const next of ["ended", "none"] as const) {
   });
   await settle();
   const artifactExpand = () => m.host.querySelector<HTMLButtonElement>('.cv-pane [aria-label="Expand canvas"]');
-  const browserExpand = () => m.host.querySelector<HTMLButtonElement>('.bz-head [aria-label="Expand canvas"]');
-  assert(artifactExpand()?.disabled && browserExpand()?.disabled, "both canvas headers disable expansion when the workspace is full");
+  const browserExpand = () => m.host.querySelector<HTMLButtonElement>('.cv-tabactions [aria-label="Expand canvas"]');
+  assert(artifactExpand()?.disabled, "artifact cannot expand when the workspace is full");
+  await click(el(m.host, "#bz-tab")!);
+  assert(browserExpand()?.disabled, "browser cannot expand when the workspace is full");
+  assert(!el(m.host, ".bz-title") && el(m.host, "#bz-panel")?.getAttribute("aria-labelledby") === "bz-tab", "the tab names Browser without a duplicate title row");
+  await click(el(m.host, '.cv-tab:not([data-kind="session"]) [role="tab"]')!);
   assert(Number.parseFloat(drawer(m)!.style.top) >= workspace.getBoundingClientRect().top, "app cover mode leaves the board header above the canvas");
   await React.act(async () => {
     room = 1100;
@@ -2124,13 +2128,20 @@ for (const next of ["ended", "none"] as const) {
     win.dispatchEvent(new Event("resize"));
   });
   await settle();
-  assert(artifactExpand() && !artifactExpand()!.disabled && browserExpand() && !browserExpand()!.disabled, "both headers offer expansion when there is room");
-  const normalWidth = Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w"));
+  await click(el(m.host, "#bz-tab")!);
+  const normalBrowserWidth = Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w"));
+  await click(el(m.host, '.cv-tab:not([data-kind="session"]) [role="tab"]')!);
+  assert(artifactExpand() && !artifactExpand()!.disabled, "artifact offers expansion when there is room");
+  const normalArtifactWidth = Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w"));
   await click(artifactExpand()!);
   equal(Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w")), room, "expansion fills the available workspace");
-  assert(room > normalWidth, "expansion actually widens the canvas");
+  assert(room > normalArtifactWidth, "expansion actually widens the canvas");
+  await click(el(m.host, "#bz-tab")!);
+  assert(browserExpand() && !browserExpand()!.disabled, "browser offers expansion in the tab bar when there is room");
   await click(browserExpand()!);
-  equal(Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w")), normalWidth, "the Browser control restores the shared canvas width");
+  equal(Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w")), normalBrowserWidth, "the Browser control restores the Browser width");
+  await click(el(m.host, '.cv-tab:not([data-kind="session"]) [role="tab"]')!);
+  equal(Number.parseFloat(document.documentElement.style.getPropertyValue("--canvas-w")), normalArtifactWidth, "collapse also restores the artifact width");
   await m.unmount();
   workspace.remove();
 }

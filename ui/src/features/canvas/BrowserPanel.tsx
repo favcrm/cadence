@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
+import { createPortal } from "react-dom";
 import { useTranslate } from "../../lib/locale";
 import { validateWebUrl } from "../../lib/urlInput";
 import { IconClose } from "../../ui/icons";
@@ -317,7 +318,7 @@ function originOf(value: string): string | null {
  * viewer to idle so the next open fetches a fresh URL. Failures the person
  * has to act on are toasts (`alertBrowser`); the panel itself stays plain.
  */
-export default function BrowserPanel({ conversation, active, sheet, expanded, canExpand, onExpand, onClose }: {
+export default function BrowserPanel({ conversation, active, sheet, expanded, canExpand, onExpand, onClose, tabRow }: {
   conversation: string;
   active: boolean;
   sheet: boolean;
@@ -325,6 +326,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
   canExpand: boolean;
   onExpand: () => void;
   onClose: () => void;
+  tabRow?: HTMLElement | null;
 }) {
   const t = useTranslate();
   const b = useBrowserTab();
@@ -373,6 +375,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
   const head = useRef<HTMLElement | null>(null);
   const [addrBelow, setAddrBelow] = useState(false);
   const addrUrl = live && !showFrame ? b.session?.url ?? "" : "";
+  const docked = tabRow !== undefined;
   useLayoutEffect(() => {
     const el = head.current;
     if (!el || !addrUrl) {
@@ -393,7 +396,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
       cancelAnimationFrame(frame);
       ro.disconnect();
     };
-  }, [addrUrl, b.stop, phase, viewing, wait, sheet, expanded, st.text]);
+  }, [addrUrl, b.stop, phase, viewing, wait, sheet, expanded, st.text, docked]);
 
   useEffect(() => {
     if (viewOnly) {
@@ -607,27 +610,37 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
 
   const hasDock = b.stop === "confirm" || stopping || live;
   const showPreview = phase === "active" && !showFrame && preview !== null;
+  const canvasActions = sheet ? null : <>
+    <button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")} title={t("Expand canvas")}>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
+      </svg>
+    </button>
+    <button type="button" className="cv-iconbtn" onClick={onClose} aria-label={t("Close canvas")}><IconClose size={12} /></button>
+  </>;
 
   return (
     <div
       className="bz-panel"
       role="tabpanel"
       id="bz-panel"
-      aria-labelledby="bz-heading"
+      aria-labelledby={docked ? "bz-tab" : "bz-heading"}
       hidden={!active}
       ref={root}
       onKeyDown={onKeyDown}
       onFocus={onFocusIn}
       onBlur={onFocusOut}
     >
-      <header ref={head} className="cv-head bz-head" data-confirm={b.stop === "confirm" || undefined} data-addr={addrBelow ? "below" : undefined}>
-        {sheet ? (
+      {tabRow && createPortal(canvasActions, tabRow)}
+      <header ref={head} className="cv-head bz-head" hidden={docked && !live && !hasDock && !frameBusy} data-confirm={b.stop === "confirm" || undefined} data-addr={addrBelow ? "below" : undefined}>
+        {sheet && !docked ? (
           <button type="button" className="cv-iconbtn cv-back" onClick={onClose} aria-label={t("Back to chat")}>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="m15 18-6-6 6-6" />
             </svg>
           </button>
         ) : null}
+        {!docked && <>
         <span className="bz-globe"><GlobeIcon size={14} /></span>
         <span className="bz-title">
           <b id="bz-heading" tabIndex={-1} ref={heading}>{t("Browser")}</b>
@@ -641,6 +654,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
             {st.text}
           </span>
         </span>
+        </>}
         {live && !showFrame && b.session?.url ? <Address url={b.session.url} /> : <span className="bz-gap" />}
         {hasDock ? (
           <div className="bz-actions" ref={dockRef} data-bz-dock tabIndex={-1} role="group" aria-label={t("Browser session actions")}>
@@ -659,18 +673,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
             />
           </div>
         ) : null}
-        {!sheet ? (
-          <>
-            <button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")} title={t("Expand canvas")}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                {expanded ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}
-              </svg>
-            </button>
-            <button type="button" className="cv-iconbtn" onClick={onClose} aria-label={t("Close canvas")}>
-              <IconClose size={12} />
-            </button>
-          </>
-        ) : null}
+        {!docked && canvasActions}
         {frameBusy ? (
           <div className="cv-bar" aria-hidden data-bz-loading>
             <i className="cv-bar-run" />

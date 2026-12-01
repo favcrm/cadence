@@ -25,7 +25,7 @@ export default function ViewHeader({ mark, back, title, appName, options, note, 
   const t = useTranslate();
   const head = useRef<HTMLElement | null>(null);
   const tip = useId();
-  const docked = tabRow !== undefined && !back?.expanded && pane === null;
+  const docked = tabRow !== undefined && pane === null;
   const folded: RowMenuItem[] = [];
   if (pane) folded.push({ key: "tab", label: t("Move to tab"), onSelect: pane.onMoveToTab });
   if (edit) folded.push({ key: "edit", label: edit.label, onSelect: edit.onToggle });

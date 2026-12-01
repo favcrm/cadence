@@ -114,7 +114,7 @@ import { UI_BUILD } from "./lib/sse";
 import { runningRelease } from "./lib/fmt";
 import { applyDraft, composerField, sessionStore, stashDraft, takeDraft } from "./lib/draft";
 import Toast, { type ToastMsg } from "./ui/Toast";
-import { IconList, IconSidebarCollapse, IconSidebarExpand } from "./ui/icons";
+import { IconList, IconRefresh, IconSidebarCollapse, IconSidebarExpand } from "./ui/icons";
 import type { BoardFilters } from "./lib/filters";
 import type { UpdateBanner } from "./lib/types";
 import { RESOURCE_NAMES, type ResourceState } from "./lib/cache";
@@ -1301,6 +1301,9 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   // Keep build recovery beside the account's version link, not in the board header.
   const accountFooter = (
     <>
+      <button type="button" onClick={refresh} className="block w-full rounded-md px-2.5 py-2 text-left text-secondary text-ink-200 hover:bg-ink-800">
+        {t("Refresh board")}
+      </button>
       {staleBuild !== null && staleBuild !== dismissedBuild && (
         <button type="button" onClick={reload} className="block w-full rounded-md px-2.5 py-2 text-left text-secondary text-ink-200 hover:bg-ink-800">
           {t("Reload to use the latest version.")}
@@ -1361,6 +1364,16 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
         hosted={meta?.hosted === true}
         signedIn={meta?.signed_in ?? null}
         accountOpen={accountOpen}
+        signedOutActions={
+          <div className="flex flex-wrap items-center gap-1">
+            <button type="button" onClick={refresh} className="header-icon text-ink-400" aria-label={t("Refresh board")} title={t("Refresh board")}>
+              <IconRefresh size={14} />
+            </button>
+            {staleBuild !== null && staleBuild !== dismissedBuild && (
+              <BuildUpdateNotice onReload={reload} onDismiss={() => setDismissedBuild(staleBuild)} />
+            )}
+          </div>
+        }
         account={<AccountMenu
           onOpenChange={setAccountOpen}
           meta={meta}

@@ -27,6 +27,7 @@ interface Props {
   signedIn?: boolean | null;
   /** The signed-in account row (an AccountMenu trigger="row"); App owns its data. */
   account?: ReactNode;
+  signedOutActions?: ReactNode;
   /** The account dialog is open: raise the aside over the page's own layers, only then. */
   accountOpen?: boolean;
   /** Nested submenu for the verified active installation, or null
@@ -44,7 +45,7 @@ interface Props {
   hosted?: boolean;
 }
 
-export default function Sidebar({ screen, navHref, project, projectHref, projects, issues, projectsError, signedIn = null, account, accountOpen = false, appMenu = null, homeCount = 0, noWiki = false, hiddenScreens, hosted = false, collapsed, onExpand }: Props) {
+export default function Sidebar({ screen, navHref, project, projectHref, projects, issues, projectsError, signedIn = null, account, signedOutActions, accountOpen = false, appMenu = null, homeCount = 0, noWiki = false, hiddenScreens, hosted = false, collapsed, onExpand }: Props) {
   const { t } = useLocale();
   const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
   const showTip = (target: EventTarget | null) => {
@@ -87,7 +88,10 @@ export default function Sidebar({ screen, navHref, project, projectHref, project
       </div>
       <div data-sidebar-footer className="pt-1 border-t border-ink-700 text-label text-ink-500">
         {signedIn === true ? account : (
-          <div className="px-2 leading-9 truncate">{signedIn === false ? t("not signed in · read only") : "…"}</div>
+          <>
+            {!collapsed && <div className="px-2 leading-9 truncate">{signedIn === false ? t("not signed in · read only") : "…"}</div>}
+            {signedIn === false && signedOutActions}
+          </>
         )}
       </div>
       {tip && createPortal(<span className="sidebar-tooltip" role="tooltip" style={{ top: tip.top, left: tip.left }}>{tip.text}</span>, document.body)}

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslate } from "../../lib/locale";
 import { onPrivateReadsPaused, privateReadsAllowed } from "../../lib/privateSession";
 import { navigate, useHref } from "../../lib/useLocation";
@@ -24,7 +24,7 @@ import ProjectViewBody from "./ProjectViewBody";
 import RecordViewBody from "./RecordViewBody";
 import IncomingDeliveryBody from "./IncomingDeliveryBody";
 import TranscriptViewBody from "./TranscriptViewBody";
-import { jumpToTranscriptTimestamp, syncMinutesMarkers } from "../home/meetingCaptureStore";
+import { jumpToTranscriptTimestamp, minutesSessionId, syncMinutesMarkers } from "../home/meetingCaptureStore";
 import { findWorksApp } from "./worksApp";
 import WorkbookPreview from "./workbook/WorkbookPreview";
 import { installedAppHref } from "../apps/appViewModel";
@@ -48,6 +48,7 @@ import {
   openIssueView,
   readWidth,
   selectVersion,
+  transcriptViewId,
   openAppViewEditable,
   useCanvas,
   writeWidth,
@@ -129,7 +130,7 @@ function isTextField(el: Element | null): boolean {
   return el instanceof HTMLElement && (el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || el instanceof HTMLInputElement);
 }
 
-function Body({ conversation, tab, composerKey, working, sheet, expanded, canExpand, onExpand, onClose, onPaneClose, htmlView, onHtmlView, hosted, templateReviewEnabled, onJumpTimestamp, linkedTranscriptSessionId = null }: {
+function Body({ conversation, tab, composerKey, working, sheet, expanded, canExpand, onExpand, onClose, onPaneClose, htmlView, onHtmlView, hosted, templateReviewEnabled, transcriptIds, onLinkMinutes, onJumpTimestamp }: {
   conversation: string;
   tab: ArtifactTab;
   composerKey: string | null;
@@ -145,8 +146,9 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
   templateReviewEnabled: boolean;
   htmlView: HtmlView;
   onHtmlView: (view: HtmlView) => void;
-  onJumpTimestamp?: (offsetMs: number) => void;
-  linkedTranscriptSessionId?: string | null;
+  transcriptIds: ReadonlySet<string>;
+  onLinkMinutes: (artifactKey: string, sessionId: string) => void;
+  onJumpTimestamp: (sessionId: string, offsetMs: number) => void;
 }) {
   const t = useTranslate();
   const writeGate = useContext(WriteGate);
@@ -167,11 +169,22 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
     hosted && isOffice && writeGate === null ? findWorksApp(readInstallationsSnapshot()) : null,
   );
 
-  useEffect(() => {
-    if (tab.kind !== "md" || !linkedTranscriptSessionId || state.status !== "ready") return;
+  const minutes = useMemo(() => {
+    if (tab.kind !== "md" || state.status !== "ready") return null;
     const text = new TextDecoder("utf-8").decode(state.data.bytes);
-    syncMinutesMarkers(linkedTranscriptSessionId, text);
-  }, [tab.kind, linkedTranscriptSessionId, state]);
+    const sessionId = minutesSessionId(text);
+    return sessionId === null ? null : { text, sessionId };
+  }, [tab.kind, state]);
+  const artifactKey = minutesArtifactKey(conversation, tab);
+  useEffect(() => {
+    if (!minutes) return;
+    onLinkMinutes(artifactKey, minutes.sessionId);
+    if (transcriptIds.has(minutes.sessionId)) syncMinutesMarkers(minutes.sessionId, minutes.text);
+  }, [artifactKey, minutes, onLinkMinutes, transcriptIds]);
+  const jumpTimestamp = useMemo(() => {
+    if (!minutes || !transcriptIds.has(minutes.sessionId)) return undefined;
+    return (offsetMs: number) => onJumpTimestamp(minutes.sessionId, offsetMs);
+  }, [minutes, transcriptIds, onJumpTimestamp]);
 
   useEffect(() => {
     if (!hosted || !isOffice || writeGate !== null) {
@@ -497,7 +510,7 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
         {state.status === "loading" ? <p className="text-label text-ink-500 p-3">{t("Loading…")}</p> : null}
         {state.status === "failed" ? <p className="text-label text-fail p-3" role="alert">{state.error}</p> : null}
         {state.status === "ready" ? (
-          <ArtifactView kind={tab.kind} title={tab.title} data={state.data} contentRef={contentRef} htmlView={htmlView} aspect={tab.aspect} onOpenInWorks={openInWorks} onJumpTimestamp={onJumpTimestamp} />
+          <ArtifactView kind={tab.kind} title={tab.title} data={state.data} contentRef={contentRef} htmlView={htmlView} aspect={tab.aspect} onOpenInWorks={openInWorks} onJumpTimestamp={jumpTimestamp} />
         ) : null}
       </div>
       {image ? null : (
@@ -513,6 +526,10 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
       )}
     </>
   );
+}
+
+function minutesArtifactKey(conversation: string, tab: ArtifactTab): string {
+  return JSON.stringify([conversation, tab.id, tab.selected]);
 }
 
 /**
@@ -534,18 +551,17 @@ export default function CanvasDrawer({
   const canvas = useCanvas();
   const browser = useBrowserTab();
   const viewport = useViewport();
-  const linkedTranscriptSessionId =
-    canvas.tabs.find((candidate) => candidate.transcript !== undefined)?.transcript?.sessionId ?? null;
-  const linkedTranscriptSessionRef = useRef<string | null>(linkedTranscriptSessionId);
-  linkedTranscriptSessionRef.current = linkedTranscriptSessionId;
-  const handleJumpTranscriptTimestamp = useCallback((offsetMs: number) => {
-    const sessionId = linkedTranscriptSessionRef.current;
-    if (sessionId) {
-      const transcript = canvasSnapshot().tabs.find((candidate) => candidate.transcript?.sessionId === sessionId);
-      if (transcript) focusTab(transcript.id);
-      jumpToTranscriptTimestamp(sessionId, offsetMs);
-    }
+  // Only inspected Markdown versions with explicit session metadata are linked.
+  const [minutesLinks, setMinutesLinks] = useState<Record<string, string>>({});
+  useEffect(() => onPrivateReadsPaused(() => setMinutesLinks({})), []);
+  const linkMinutes = useCallback((artifactKey: string, sessionId: string) => {
+    setMinutesLinks((links) => links[artifactKey] === sessionId ? links : { ...links, [artifactKey]: sessionId });
   }, []);
+  const transcriptIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of canvas.tabs) if (item.transcript) ids.add(item.transcript.sessionId);
+    return ids;
+  }, [canvas.tabs]);
   // The width the operator dragged to wins; until then each kind has its own.
   const [dragWidth, setDragWidth] = useState(readWidth);
   const [expanded, setExpanded] = useState(false);
@@ -565,12 +581,6 @@ export default function CanvasDrawer({
   const tab = canvas.tabs.find((x) => x.id === canvas.active) ?? canvas.tabs[0] ?? null;
   const showBrowser = isBrowserPanelShown(canvas, browser);
   const rootRef = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    if (open) {
-      rootRef.current?.querySelector('[role="tab"][aria-selected="true"]')
-        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-  }, [open, tab?.id, showBrowser, hasBrowser, canvas.tabs.length]);
   const lastArtifactIdRef = useRef<string | null>(tab?.id ?? null);
   lastArtifactIdRef.current = tab?.id ?? lastArtifactIdRef.current;
   // Where focus goes when a control inside the drawer goes away (a closed or
@@ -580,7 +590,7 @@ export default function CanvasDrawer({
   const handFocusOn = useCallback(() => {
     const at = document.activeElement;
     const mine = at === document.body || !!rootRef.current?.contains(at);
-    const fallbackId = tab?.id ?? lastArtifactIdRef.current;
+    const fallbackId = lastArtifactIdRef.current;
     requestAnimationFrame(() => {
       if (!mine) return;
       const current = document.activeElement;
@@ -597,6 +607,11 @@ export default function CanvasDrawer({
       (root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? root).focus();
     });
   }, [canvas.composerKey]);
+  const handleJumpTranscriptTimestamp = useCallback((sessionId: string, offsetMs: number) => {
+    handFocusOn();
+    focusTab(transcriptViewId(sessionId));
+    jumpToTranscriptTimestamp(sessionId, offsetMs);
+  }, [handFocusOn]);
   const closeAll = useCallback(() => {
     handFocusOn();
     closeDrawer();
@@ -827,9 +842,16 @@ export default function CanvasDrawer({
       <div className="cv-main">
       {tabbed ? (
         <div className="cv-tabrow">
-        {sheet && !showBrowser && tab?.app ? (
-          <button type="button" className="cv-iconbtn cv-back" onClick={closeAll} aria-label={t("Back to chat")}>
+        {(sheet && (showBrowser || tab?.app || tab?.transcript)) || (expanded && !showBrowser && tab?.app) ? (
+          <button type="button" className="cv-iconbtn cv-back" data-expanded={expanded || undefined} onClick={() => {
+            if (sheet) closeAll();
+            else {
+              setExpanded(false);
+              rootRef.current?.querySelector<HTMLElement>(".cv-tabactions .cv-fold button")?.focus();
+            }
+          }} aria-label={t("Back to chat")}>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m15 18-6-6 6-6" /></svg>
+            {expanded && !sheet ? <><span>{t("Back to chat")}</span><kbd>Esc</kbd></> : null}
           </button>
         ) : null}
         <div className="cv-tabs" role="tablist" aria-label={t("Artifacts")} onKeyDown={onTabListKeyDown}>
@@ -885,10 +907,13 @@ export default function CanvasDrawer({
           active={tab.id}
           hidden={showBrowser}
           renderBody={(x) => {
+            const minutes = x.transcript ? canvas.tabs.find((candidate) =>
+              candidate.kind === "md" && isArtifactTab(candidate) &&
+              minutesLinks[minutesArtifactKey(canvas.conversation ?? conversation, candidate)] === x.transcript?.sessionId) : undefined;
             const paneClose = undefined;
             return isArtifactTab(x) ? (
               <Body
-                key={`${x.id}@${x.selected}`}
+                key={minutesArtifactKey(canvas.conversation ?? conversation, x)}
                 conversation={canvas.conversation ?? conversation}
                 tab={x}
                 composerKey={canvas.composerKey}
@@ -903,17 +928,15 @@ export default function CanvasDrawer({
                 templateReviewEnabled={templateReviewEnabled}
                 htmlView={htmlViews[x.id] ?? "rendered"}
                 onHtmlView={(view) => setHtmlViews((views) => ({ ...views, [x.id]: view }))}
-                onJumpTimestamp={
-                  x.kind === "md" && linkedTranscriptSessionId
-                    ? handleJumpTranscriptTimestamp
-                    : undefined
-                }
-                linkedTranscriptSessionId={x.kind === "md" ? linkedTranscriptSessionId : null}
+                onJumpTimestamp={handleJumpTranscriptTimestamp}
+                transcriptIds={transcriptIds}
+                onLinkMinutes={linkMinutes}
               />
             ) : x.transcript ? (
               <TranscriptViewBody
                 key={x.id}
-                tabId={x.id}
+                onOpenMinutes={minutes ? () => { handFocusOn(); focusTab(minutes.id); } : undefined}
+                tabRow={tabbed ? (showBrowser ? null : tabActions) : undefined}
                 view={x.transcript}
                 composerKey={canvas.composerKey}
                 sheet={sheet}
@@ -1025,6 +1048,7 @@ export default function CanvasDrawer({
           canExpand={canExpand}
           onExpand={() => setExpanded((x) => !x)}
           onClose={closeAll}
+          tabRow={tabbed ? (showBrowser ? tabActions : null) : undefined}
         />
       ) : null}
       {canvas.pdfOverlay ? (

@@ -725,14 +725,15 @@ export function formatMeetingTranscriptMessage(session: MeetingCaptureSession): 
       transcriptLines.push(`${ts} [untranscribed audio segment]`);
     }
   }
-  const parts = [header, meta];
+  const parts = [
+    header,
+    meta,
+    `Draft Meeting Minutes v1 as a markdown artifact (\`artifact_put\`) with [MM:SS] citations and explicit To Confirm items. Include the standalone line "Session: ${session.sessionId}" under the title so the board can link each citation to this transcript.`,
+  ];
   if (markerLines.length > 0) {
     parts.push(["Markers:", ...markerLines].join("\n"));
   }
   parts.push(["Transcript:", ...transcriptLines].join("\n"));
-  parts.push(
-    "Draft Meeting Minutes v1 as a markdown artifact (`artifact_put`) with [MM:SS] citations and explicit To Confirm items.",
-  );
   return clampTranscriptUtf8(parts.join("\n\n"));
 }
 
@@ -864,6 +865,10 @@ function classifyMinutesHeading(heading: string): MeetingMarkerKind | null {
   return null;
 }
 
+export function minutesSessionId(markdown: string): string | null {
+  return /^Session:[ \t]*(mc_[a-zA-Z0-9_-]+)[ \t]*\r?$/m.exec(markdown)?.[1] ?? null;
+}
+
 /**
  * Extract `decision` and `action` `[MM:SS]` timestamp markers (plus optional `mc_...` session id)
  * from a Meeting Minutes Markdown artifact.
@@ -872,8 +877,7 @@ export function extractMinutesMarkers(markdown: string): {
   sessionId: string | null;
   markers: Array<{ kind: MeetingMarkerKind; offsetMs: number }>;
 } {
-  const sessionMatch = MINUTES_SESSION_RE.exec(markdown);
-  const sessionId = sessionMatch?.[1] ?? null;
+  const sessionId = minutesSessionId(markdown) ?? MINUTES_SESSION_RE.exec(markdown)?.[1] ?? null;
   const markers: Array<{ kind: MeetingMarkerKind; offsetMs: number }> = [];
   const seen = new Set<string>();
   let currentKind: MeetingMarkerKind | null = null;

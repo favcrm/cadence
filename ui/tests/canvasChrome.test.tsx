@@ -148,18 +148,27 @@ equal(all(hostEl, '.cv-tabs [role="tab"]').length, 2, "two views show the strip"
 assert(!el(hostEl, ".cv-vtitle") && el(hostEl, ".cv-tab .cv-mark"), "the tab carries the mark and the header drops the title");
 equal(all(hostEl, "header").length, 0, "the tab row is the only app chrome");
 assert(el(hostEl, ".cv-tabrow [data-read-only]") && el(hostEl, '.cv-tabrow [aria-label="More actions"]') && el(hostEl, '.cv-tabrow [aria-label="Close canvas"]'), "status, overflow and close sit in the tab row");
+const dockedOverflow = el(hostEl, '.cv-tabrow [aria-label="More actions"]');
+await chooseAction("Expand canvas");
+assert(chrome.canvasChrome().full && el(hostEl, ".cv-tabrow .cv-back[data-expanded]"), "expanded tabbed Canvas keeps Back in the tab strip");
+assert(el(hostEl, '.cv-tabrow [aria-label="More actions"]') === dockedOverflow && document.activeElement === dockedOverflow, "expanding keeps the same overflow trigger focused");
+await chooseAction("Collapse canvas");
+assert(!chrome.canvasChrome().full && el(hostEl, '.cv-tabrow [aria-label="More actions"]') === dockedOverflow, "collapse keeps the tab row and its actions");
+await click(dockedOverflow!);
+assert(all(hostEl, '[role="menuitem"]').some((node) => node.textContent?.startsWith("Open in Accounting")), "allowed app navigation remains available in the overflow");
+await esc();
 await React.act(async () => { canvasStore.closeTab(canvasStore.canvasSnapshot().tabs[1].id); });
 await settle();
 assert(!el(hostEl, ".cv-tabs") && el(hostEl, ".cv-vtitle"), "back to one view: no strip, the title returns");
 
 // Expand: the pane stays mounted (the app frame is inside it and never reloads); the board's chrome steps aside.
 const paneBefore = body();
-const chooseAction = async (label: string) => {
+async function chooseAction(label: string) {
   await click(el(hostEl, '[aria-label="More actions"]')!);
   const item = all(hostEl, '[role="menuitem"]').find((node) => node.textContent?.startsWith(label));
   assert(item, `${label} is in the overflow`);
   await click(item);
-};
+}
 assert(!chrome.canvasChrome().full && !document.documentElement.hasAttribute("data-canvas-full"), "not expanded at first");
 await chooseAction("Expand canvas");
 assert(chrome.canvasChrome().full && document.documentElement.hasAttribute("data-canvas-full"), "expanded: the sidebar folds (App.tsx reads this) and the chat steps aside");

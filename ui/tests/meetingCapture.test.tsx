@@ -1,5 +1,5 @@
-/** CAD-2924: strict meeting_capture card parser (AOS-836 fixtures), MeetingCaptureCard lifecycle, live Transcript Canvas tab, Split with Minutes, + Cite in chat, and [MM:SS] jump highlights. */
-export {};
+/** CAD-2924: MeetingCaptureCard lifecycle, linked transcript/minutes tabs, and citation navigation. */
+import type CanvasDrawerComponent from "../src/features/canvas/CanvasDrawer";
 declare function require(name: string): any;
 declare const process: { cwd(): string; exit(code: number): never };
 
@@ -84,15 +84,16 @@ async function main() {
   } = require("../src/features/home/meetingCaptureStore") as typeof import("../src/features/home/meetingCaptureStore");
   const {
     canvasSnapshot,
+    feedCanvas,
     focusTab,
     openArtifact,
+    openTranscriptView,
     resetCanvas,
   } = require("../src/features/canvas/canvasStore") as typeof import("../src/features/canvas/canvasStore");
   const { askBody, askLabel } = require("../src/features/canvas/askRefs") as typeof import("../src/features/canvas/askRefs");
   const { composerDraftState } = require("../src/features/app-shell/chat/composerStore") as typeof import("../src/features/app-shell/chat/composerStore");
-  const TranscriptViewBody = require("../src/features/canvas/TranscriptViewBody").default as typeof import("../src/features/canvas/TranscriptViewBody").default;
+  const CanvasDrawer = require("../src/features/canvas/CanvasDrawer").default as typeof CanvasDrawerComponent;
   const mdMod = require("../src/ui/Md") as typeof import("../src/ui/Md");
-  const Md = mdMod.default;
 
   const entryOf = (raw: Record<string, unknown>, seq = 1) => {
     const e = asEntry({ seq, ...raw });
@@ -219,13 +220,26 @@ async function main() {
     check(ready(), what);
   };
 
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.startsWith("/api/artifacts/art-unrelated/")) {
+      return new Response("# Unrelated notes\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
+    }
+    if (url.startsWith("/api/artifacts/art-min1/")) {
+      return new Response("# Meeting Minutes v1\nSession: mc_7a91b2c3d4e5f60718293a4b\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
+    }
+    throw new Error(`Unexpected fixture request: ${url}`);
+  };
   try {
     const validEntry = entryOf(validFixture, 10);
     const malformedEntry = entryOf({ ...validFixture, payload: { ...validFixture.payload, session_id: "bad" } }, 11);
 
+    win.happyDOM.setWindowSize({ width: 1440, height: 900 });
+    await act(async () => {
+      feedCanvas({ conversation: "conv-meeting-1", surface: "home", composerKey: "home:conv-meeting-1", cards: [], working: null, turn: null });
+    });
     const renderView = async () => {
-      const snap = canvasSnapshot();
-      const trTab = snap.tabs.find((t) => t.transcript !== undefined);
       await act(async () => {
         root.render(
           React.createElement(
@@ -239,22 +253,7 @@ async function main() {
                 null,
                 React.createElement(MeetingCaptureCard, { entry: validEntry }),
                 React.createElement(MeetingCaptureCard, { entry: malformedEntry }),
-                trTab?.transcript
-                  ? React.createElement(TranscriptViewBody, {
-                      tabId: trTab.id,
-                      view: trTab.transcript,
-                      composerKey: "home:conv-meeting-1",
-                      sheet: false,
-                      expanded: false,
-                      canExpand: true,
-                      onExpand: () => {},
-                      onClose: () => {},
-                    })
-                  : null,
-                React.createElement(Md, {
-                  text: "Decision [00:00] and follow-up [00:10].",
-                  onJumpTimestamp: (ms) => jumpToTranscriptTimestamp("mc_7a91b2c3d4e5f60718293a4b", ms),
-                }),
+                React.createElement(CanvasDrawer),
               ),
             ),
           ),
@@ -379,25 +378,34 @@ async function main() {
       "Submitted transcript message preserves [MM:SS] lines",
     );
 
-    // Linked minutes open in their own tab; the transcript remains available.
-    const transcriptTab = canvasSnapshot().tabs.find((tab) => tab.transcript);
-    check(transcriptTab !== undefined, "Transcript has a Canvas tab");
-    await act(async () => {
-      openArtifact({ id: "art-min1", version: 1, kind: "md", title: "Meeting Minutes v1" });
-      focusTab(transcriptTab!.id);
-    });
-    await renderView();
-    const minutesBtn = container.querySelector<HTMLButtonElement>("[data-tr-minutes]");
-    check(minutesBtn !== null, "Open Minutes is available when the Markdown tab exists");
-    await act(async () => { minutesBtn!.click(); });
-    const afterMinutes = canvasSnapshot();
-    equal(afterMinutes.tabs.find((tab) => tab.id === afterMinutes.active)?.title, "Meeting Minutes v1", "Open Minutes focuses the minutes tab");
-    check(afterMinutes.tabs.some((tab) => tab.id === transcriptTab!.id), "Opening minutes leaves the transcript tab available");
-
     const headEl = container.querySelector<HTMLElement>("[data-transcript-view] > header.cv-head");
     check(headEl !== null && !headEl.classList.contains("cv-board-head"), "Transcript header uses canonical .cv-head");
     check(container.querySelector("[data-transcript-view] > header.cv-head > .cv-tr-badge") !== null, "Badge is direct child of .cv-head");
     check(container.querySelector("[data-transcript-view] > header.cv-head > .cv-title") !== null, "Title is direct child of .cv-head");
+
+    // Linked minutes open in their own tab; the transcript remains available.
+    const transcriptTab = canvasSnapshot().tabs.find((tab) => tab.transcript);
+    check(transcriptTab !== undefined, "Transcript has a Canvas tab");
+    await act(async () => { openArtifact({ id: "art-unrelated", version: 1, kind: "md", title: "Unrelated notes" }); });
+    check(container.querySelector(".md-ts-jump") === null, "Unrelated Markdown cannot jump to a meeting");
+    await act(async () => { openArtifact({ id: "art-min1", version: 1, kind: "md", title: "Meeting Minutes v1" }); });
+    await act(async () => { openTranscriptView({ sessionId: "mc_other", title: "Unrelated meeting" }); });
+    const selectMinutesMenu = async () => {
+      const menu = container.querySelector<HTMLButtonElement>('.cv-tabactions [aria-label="More actions"]');
+      if (!menu) return undefined;
+      await act(async () => { menu.click(); });
+      return [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === "Open Minutes");
+    };
+    check(await selectMinutesMenu() === undefined, "Other meeting cannot open unrelated minutes");
+    await act(async () => { focusTab(transcriptTab!.id); });
+    const minutesBtn = await selectMinutesMenu();
+    check(minutesBtn !== undefined, "Open Minutes is available when this meeting's Markdown tab exists");
+    await act(async () => { minutesBtn!.click(); });
+    await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
+    equal(document.activeElement?.textContent, "Meeting Minutes v1", "Opening minutes moves focus to its selected tab");
+    const afterMinutes = canvasSnapshot();
+    equal(afterMinutes.tabs.find((tab) => tab.id === afterMinutes.active)?.title, "Meeting Minutes v1", "Open Minutes focuses the minutes tab");
+    check(afterMinutes.tabs.some((tab) => tab.id === transcriptTab!.id), "Opening minutes leaves the transcript tab available");
 
     const stableJump = (ms: number) => jumpToTranscriptTimestamp("mc_7a91b2c3d4e5f60718293a4b", ms);
     equal(
@@ -409,11 +417,17 @@ async function main() {
     equal(parseTimestampTokenMs("00:10"), 10000, "parseTimestampTokenMs parses MM:SS");
     const jumpBtn = container.querySelector<HTMLButtonElement>('.md-ts-jump[data-ts-ms="10000"]');
     check(jumpBtn !== null, "Md renders clickable [00:10] jump button");
+    await act(async () => { focusTab("transcript:mc_other"); focusTab("art-min1"); });
     await act(async () => {
-      jumpBtn!.click();
+      const timestamp = container.querySelector<HTMLButtonElement>('.md-ts-jump[data-ts-ms="10000"]')!;
+      timestamp.focus();
+      timestamp.click();
     });
+    await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
+    equal(document.activeElement?.getAttribute("aria-selected"), "true", "Timestamp moves focus to the selected transcript tab");
     await renderView();
     const row1 = container.querySelector<HTMLElement>('[data-chunk-index="1"]');
+    equal(container.querySelector("[data-transcript-view]")?.getAttribute("data-session-id"), "mc_7a91b2c3d4e5f60718293a4b", "Timestamp opens the linked transcript, not the previously active meeting");
     equal(row1?.getAttribute("data-highlighted"), "true", "Jumping to [00:10] highlights chunk 1");
 
     // Auto-sync markers from drafted EN and zh-HK Meeting Minutes artifacts
@@ -558,6 +572,7 @@ async function main() {
 
     console.log("meetingCapture checks passed");
   } finally {
+    globalThis.fetch = previousFetch;
     resetMeetingCaptureStore();
     resetCanvas();
     await act(async () => {

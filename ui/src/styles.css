@@ -3299,6 +3299,8 @@ button.refchip:hover {
 .header-update-trigger:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .header-control-wrap.header-update[data-open="true"] .header-tooltip { visibility: hidden; opacity: 0; }
 .header-update-panel { position: absolute; top: calc(100% + .4rem); right: 0; width: min(18rem, calc(100vw - 2rem)); z-index: 50; }
+[data-sidebar-footer] .header-update-panel { top: auto; bottom: calc(100% + .4rem); right: auto; left: 0; }
+[data-sidebar-rail] [data-sidebar-footer] .header-update-trigger > span + span { display: none; }
 @media (width < 640px) {
   .header-update-trigger { width: 2rem; justify-content: center; }
   .header-update-panel { position: fixed; top: 2.5rem; right: 1rem; }
