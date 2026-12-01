@@ -49,10 +49,19 @@ async function main() {
   const root = createRoot(host);
   const flush = () => React.act(async () => { await new Promise<void>(resolve => setTimeout(resolve, 0)); });
   const button = (label: string) => Array.from(host.querySelectorAll("button")).find(item => item.textContent?.trim() === label);
+  const escape = async () => {
+    const dialog = host.querySelector("dialog[open]");
+    assert(dialog, "an open dialog receives the browser's Escape cancel event");
+    // happy-dom does not synthesize the native dialog cancel event from keydown.
+    await React.act(async () => dialog.dispatchEvent(new Event("cancel", { cancelable: true })));
+    await flush();
+  };
   const click = async (label: string) => { const item = button(label); assert(item, `missing ${label}`); await React.act(async () => item.click()); await flush(); };
   const open = async () => {
     await React.act(async () => root.render(<LocaleProvider><CustomerSharing actionToken="token" recordId={customer} installId="install-1" installedDigest={digest} /></LocaleProvider>));
+    button("Customer sharing")?.focus();
     await click("Customer sharing");
+    assert(document.activeElement === host.querySelector("dialog[open]"), "opening the dialog moves focus inside");
     await click("Add or edit access");
     const type = Array.from(host.querySelectorAll("select")).find(item => Array.from(item.options).some(option => option.value === "agent"));
     assert(type, "recipient type is offered");
@@ -65,8 +74,15 @@ async function main() {
   await click("Review change");
   assert(prepares.length === 1 && JSON.stringify(prepares[0].target) === JSON.stringify({ kind: "agent", id: "app-profile/profile-1" }) && prepares[0].permission === "read", "prepare uses explicit selected profile and view permission");
   assert(host.textContent?.includes("Review access change"), "canonical grant is presented for review");
+  assert(document.activeElement === button("Cancel"), "review focuses the non-mutating decision first");
+  await escape();
+  assert(confirmations.length === 1 && confirmations[0].confirmed === false, "Escape cancels and never applies the prepared change");
+  assert(document.activeElement === button("Review change"), "cancelling returns focus to the review trigger");
+  await click("Review change");
   await click("Confirm access change");
-  assert(confirmations.length === 1 && confirmations[0].confirmed === true, "confirmation uses the ordinary confirmation flow");
+  assert(Number(confirmations.length) === 2 && confirmations[1].confirmed === true, "confirmation uses the ordinary confirmation flow");
+  await escape();
+  assert(!host.querySelector("dialog") && document.activeElement === button("Customer sharing"), "Escape closes sharing and restores opener focus");
   await React.act(async () => root.unmount());
 
   const second = createRoot(host);
@@ -82,7 +98,7 @@ async function main() {
   await click("Reload");
   bindingRevision = 2;
   await click("Review change");
-  assert(prepares.length === 1 && host.textContent?.includes("could not be verified"), "changed selection is refused before prepare");
+  assert(Number(prepares.length) === 2 && host.textContent?.includes("could not be verified"), "changed selection is refused before prepare");
   await click("Add or edit access");
   const typeAgain = Array.from(host.querySelectorAll("select")).find(item => Array.from(item.options).some(option => option.value === "agent"));
   assert(typeAgain, "recipient selector is restored");
@@ -90,7 +106,7 @@ async function main() {
   await flush();
   mismatchedGrant = true;
   await click("Review change");
-  assert(Number(prepares.length) === 2 && !button("Confirm access change"), "mismatched canonical grant cannot be confirmed");
+  assert(Number(prepares.length) === 3 && !button("Confirm access change"), "mismatched canonical grant cannot be confirmed");
   await React.act(async () => second.unmount());
 }
 void main();

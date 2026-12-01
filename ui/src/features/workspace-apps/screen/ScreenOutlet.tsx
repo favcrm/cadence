@@ -1176,7 +1176,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     {drawerToken && sharingRoute?.section === "customers" && sharingRoute.view === "list" && sharingRoute.record_id &&
       <CustomerSharing key={`${scope}:${attempt}:${projection.installation.install_id}:${projection.installation.digest}:${sharingRoute.record_id}`} actionToken={drawerToken} recordId={sharingRoute.record_id} installId={projection.installation.install_id} installedDigest={projection.installation.digest} />}
     {customerChat && sharingRoute?.section === "customers" && sharingRoute.view === "list" &&
-      typeof sharingRoute.record_id === "string" && /^[a-f0-9]{32}$/.test(sharingRoute.record_id) &&
+      typeof sharingRoute.record_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(sharingRoute.record_id) &&
       <CustomerChatButton key={`${scope}:${attempt}:${sharingRoute.record_id}`} recordId={sharingRoute.record_id} launch={customerChat} />}
     <div data-installed-app-screen="" aria-label={t("Installed app screen")} style={{ position: "relative", flex: "1 1 0%", minHeight: 0, height: "100%", display: state === "fallback" ? "none" : "flex", flexDirection: "column" }}>
       <div style={{ position: "relative", flex: "1 1 0%", minHeight: 0 }}>
