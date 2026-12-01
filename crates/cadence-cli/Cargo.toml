@@ -40,6 +40,7 @@ path = "../../tests/suite.rs"
 [dependencies]
 cadence-agent = { path = "../.." }
 cadence-core = { path = "../cadence-core", features = ["custody-crypto"] }
+cadence-git = { path = "../cadence-git" }
 cadence-ops = { path = "../cadence-ops" }
 cadence-daemon = { path = "../cadence-daemon" }
 cadence-ui = { path = "../cadence-ui" }

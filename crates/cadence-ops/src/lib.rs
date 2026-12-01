@@ -25,9 +25,9 @@ pub use cadence_agent::send_row_gate_take;
 use cadence_agent::{
     adapter, agent_uid, backup, board_identity, business_templates, client, confine, daemon,
     delivery, doctor, error, gh_guard, home, ident, inbox, issue, issuer_transport, master,
-    master_perm, memory, needs_dismiss, operator_auth, output, platform, printed_command, proc,
-    proto, reaper, remote_auth, remote_cli, remote_enrollment, rollout, sandbox, secret, skill,
-    slots, store, test_seam, thread_search, ui, worktree, WORKSPACE_MANIFEST_DIR,
+    master_perm, memory, needs_dismiss, operator_auth, origin, output, platform, printed_command,
+    proc, proto, reaper, remote_auth, remote_cli, remote_enrollment, rollout, sandbox, secret,
+    skill, slots, store, test_seam, thread_search, ui, worktree, WORKSPACE_MANIFEST_DIR,
 };
 
 #[path = "../../../src/assistant_actor.rs"]
@@ -60,8 +60,6 @@ pub mod mcp_agent;
 pub mod notify_bridge;
 #[path = "../../../src/notify_host.rs"]
 pub mod notify_host;
-#[path = "../../../src/origin.rs"]
-mod origin;
 #[path = "../../../src/overview.rs"]
 pub mod overview;
 #[path = "../../../src/private_app_update.rs"]

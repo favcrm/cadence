@@ -11,7 +11,6 @@ pub mod delivery_rules;
 pub mod error;
 pub mod evaluate;
 pub mod frontmatter;
-pub mod github;
 pub mod issue;
 pub mod public_board;
 pub mod works;

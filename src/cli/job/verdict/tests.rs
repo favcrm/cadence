@@ -98,7 +98,7 @@ fn status_post_requires_a_supported_github_origin() {
     }
 
     assert_eq!(
-        cadence_core::github::origin_slug("ssh://g%69t@github.com/example/widgets.git"),
+        cadence_git::github::origin_slug("ssh://g%69t@github.com/example/widgets.git"),
         Some("example/widgets")
     );
 

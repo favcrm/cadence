@@ -205,7 +205,8 @@ pub mod model_defaults;
 pub mod needs_dismiss;
 #[path = "operator_auth_shared.rs"]
 pub mod operator_auth;
-mod origin;
+#[doc(hidden)]
+pub mod origin;
 pub mod output;
 /// Build identity constants and check-rollup predicate shared across core, ops, daemon, ui and cli.
 pub mod overview {
