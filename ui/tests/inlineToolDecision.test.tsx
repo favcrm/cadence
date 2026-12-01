@@ -252,7 +252,7 @@ await React.act(async () => { root.unmount(); });
 
 // A fresh store reads the durable provider marker without a browser receipt.
 calls.length = 0;
-const durableFixture = require("./fixtures/chat-cards/external-approval-receipt.json");
+const durableFixture = JSON.parse(require("fs").readFileSync(`${process.cwd()}/tests/fixtures/chat-cards/external-approval-receipt.json`, "utf8"));
 receiptsCapability = durableFixture.external_approval_receipts;
 rows = JSON.parse(JSON.stringify(durableFixture.actions));
 ({ host, root } = await mount(true, "en", "reload-conversation", createDecisionsStore("reload-conversation")));
