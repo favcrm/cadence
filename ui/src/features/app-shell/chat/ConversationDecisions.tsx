@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslate } from "../../../lib/locale";
 import StagedWriteDetail, { noticeText } from "../../decisions/StagedWriteDetail";
-import { failureReason, isolate, outcomeOf, sourceLine, type StagedWrite } from "../../decisions/stagedWrite";
+import { externalToolReceipt, failureReason, isExternalToolDecision, isolate, outcomeOf, sourceLine, type StagedWrite } from "../../decisions/stagedWrite";
+import CheckActionStatus from "../../decisions/CheckActionStatus";
 import { api } from "../../../lib/api";
 import { customMcpErrorText } from "../../settings/customMcpView";
 import InlineToolDecision, { isInlineTool, type InlineEntry, type InlineVerb } from "./InlineToolDecision";
@@ -29,31 +30,32 @@ export default function ConversationDecisions({
   const [store] = useState(() => shared ?? conversationDecisions(conversation));
   const decisions = useDecisions(true, store);
   const [review, setReview] = useState<{ queue: string[]; at: number } | null>(null);
-  const [inline, setInline] = useState<Record<string, InlineEntry>>({});
-  const patchInline = (id: string, next: InlineEntry) => setInline((cur) => ({ ...cur, [id]: next }));
+  const [inline, setInline] = useState<Record<string, Omit<InlineEntry, "write">>>({});
+  const patchInline = (id: string, next: Omit<InlineEntry, "write">) => setInline((cur) => ({ ...cur, [id]: next }));
 
   const decideInline = async (write: StagedWrite, verb: InlineVerb) => {
-    patchInline(write.id, { write, busy: true, note: undefined });
+    patchInline(write.id, { busy: true, note: undefined });
     const result = await store.decide(write.id, verb === "reject" ? "deny" : "approve");
     if (result !== "decided") {
       const note = result === "access" ? t("Only the workspace owner can decide this request.")
         : result === "elsewhere" ? t("Already decided elsewhere. See Feed.")
-        : t("{title}: the result could not be confirmed. See Feed.").replace("{title}", () => write.title);
-      patchInline(write.id, { write, busy: false, note });
+        : undefined;
+      patchInline(write.id, { busy: false, note });
       return;
     }
-    if (verb === "reject") return patchInline(write.id, { write, busy: false, done: "Rejected" });
-    if (verb === "approve" || write.customMcp == null) return patchInline(write.id, { write, busy: false, done: "Approved" });
+    const current = store.currentDecisions().rows.find((row) => row.id === write.id);
+    if (verb !== "always" || current?.status !== "approved" || write.customMcp == null)
+      return patchInline(write.id, { busy: false });
     try {
       await api.customMcpUpdateTools(write.customMcp.connectionId, [{ tool_name: write.customMcp.tool, mode: "read" }]);
-      patchInline(write.id, { write, busy: false, done: "Always allowed" });
+      patchInline(write.id, { busy: false, alwaysAllowed: true });
     } catch (e: unknown) {
-      // The call stays approved once; only the standing permission was refused.
-      patchInline(write.id, { write, busy: false, done: "Approved", note: t(customMcpErrorText(e)) });
+      // The standing permission was refused, independently of the call.
+      patchInline(write.id, { busy: false, note: t(customMcpErrorText(e)) });
     }
   };
-  const inlineCard = (entry: InlineEntry) => (
-    <InlineToolDecision key={entry.write.id} entry={entry} canAlwaysAllow={canAlwaysAllow} t={t} onDecide={(verb) => void decideInline(entry.write, verb)} />
+  const inlineCard = (write: StagedWrite) => (
+    <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} onCheck={() => store.checkDecision(write.id)} onDecide={(verb) => void decideInline(write, verb)} />
   );
   const opener = useRef<HTMLElement | null>(null);
   const activity = useRef<HTMLElement | null>(null);
@@ -93,7 +95,7 @@ export default function ConversationDecisions({
   return (
     <>
       {decisions.notice && review === null && <p className="m-0 text-label text-ink-300" role="status">{noticeText(decisions.notice, t)}</p>}
-      {(decisions.phase === "error" || decisions.phase === "unavailable" || decisions.pending.length > 0 || Object.keys(inline).length > 0) && (
+      {(decisions.phase === "error" || decisions.phase === "unavailable" || decisions.pending.length > 0 || decisions.decided.some((row) => isInlineTool(row) && inline[row.id] !== undefined)) && (
         <section ref={activity} className="app-assistant-activity" aria-label={t("Decisions")} tabIndex={-1}>
           {decisions.phase === "error" && (
             <p className="text-label text-fail" role="alert">
@@ -105,13 +107,13 @@ export default function ConversationDecisions({
             <p className="text-label text-fail" role="alert">{t("Decisions are unavailable.")}</p>
           )}
           {decisions.pending.map((write) => {
-            if (isInlineTool(write)) return inlineCard(inline[write.id] ?? { write, busy: false });
+            if (isInlineTool(write)) return inlineCard(write);
             const source = sourceLine(write, t);
             const batchBadge = write.batch
               ? write.batch.status === "running"
                 ? `${t("Running")} · ${write.batch.completedCount}/${write.batch.totalCount}`
                 : write.batch.status === "partial_failed"
-                  ? `${t("Failed")} · ${write.batch.failedCount}/${write.batch.totalCount}`
+                  ? write.batch.completedCount === 0 ? t("Paused") : t("Partially applied · {done}/{total}").replace("{done}", String(write.batch.completedCount)).replace("{total}", String(write.batch.totalCount))
                   : `${write.batch.totalCount} ${t("items")}`
               : t("Waiting");
             return (
@@ -127,9 +129,7 @@ export default function ConversationDecisions({
               </article>
             );
           })}
-          {Object.values(inline)
-            .filter((entry) => !decisions.pending.some((row) => row.id === entry.write.id))
-            .map(inlineCard)}
+          {decisions.decided.filter((row) => isInlineTool(row) && inline[row.id] !== undefined).map(inlineCard)}
         </section>
       )}
       {decisions.decided.length > 0 && (
@@ -138,10 +138,12 @@ export default function ConversationDecisions({
           <ul>
             {decisions.decided.map((write) => {
               const outcome = outcomeOf(write);
+              const receipt = isExternalToolDecision(write) ? externalToolReceipt(write) : null;
               const label = outcome === "applied" ? t("Applied") : outcome === "denied" ? t("Denied") : outcome === "failed" ? t("Did not apply") : t("Result not confirmed");
               return (
                 <li key={write.id} className="text-label text-ink-300">
-                  <bdi>{isolate(write.title)}</bdi> · {label}{outcome === "failed" ? ` · ${t(failureReason(write))}` : ""}
+                  <bdi>{isolate(write.title)}</bdi> · {receipt ? [receipt.decision, receipt.execution].filter((part): part is NonNullable<typeof part> => part !== null).map(t).join(" · ") : label}{outcome === "failed" ? ` · ${t(failureReason(write))}` : ""}
+                  {receipt?.execution === "Tool execution unconfirmed" && <CheckActionStatus onCheck={() => store.checkDecision(write.id)} />}
                 </li>
               );
             })}

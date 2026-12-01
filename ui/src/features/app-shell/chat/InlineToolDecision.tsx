@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ARM_MS } from "../../decisions/StagedWriteDetail";
-import { isolate, type StagedWrite } from "../../decisions/stagedWrite";
+import { externalToolReceipt, isolate, type StagedWrite } from "../../decisions/stagedWrite";
+import CheckActionStatus from "../../decisions/CheckActionStatus";
 import Button from "../../../ui/Button";
 
 /** CAD-2755: the staged writes decided right in the chat card, with no drawer. */
@@ -12,8 +13,8 @@ export type InlineVerb = "approve" | "always" | "reject";
 export interface InlineEntry {
   write: StagedWrite;
   busy: boolean;
-  /** "Approved", "Always allowed" or "Rejected": the card shrinks to this. */
-  done?: "Approved" | "Always allowed" | "Rejected";
+  /** Standing permission is separate from the decision and provider receipt. */
+  alwaysAllowed?: boolean;
   /** One line shown under the result or the buttons: a refusal or a failure. */
   note?: string;
 }
@@ -37,14 +38,18 @@ export default function InlineToolDecision({
   entry,
   canAlwaysAllow,
   onDecide,
+  onCheck,
+  unconfirmed,
   t,
 }: {
   entry: InlineEntry;
   canAlwaysAllow: boolean;
   onDecide: (verb: InlineVerb) => void;
+  onCheck: () => Promise<unknown>;
+  unconfirmed: boolean;
   t: (key: string) => string;
 }) {
-  const { write, busy, done, note } = entry;
+  const { write, busy, alwaysAllowed, note } = entry;
   // Same guard as the drawer: a new card ignores Approve and Always allow until armed, and a double-click.
   const armedAt = useRef(Date.now() + ARM_MS);
   const [armed, setArmed] = useState(false);
@@ -57,13 +62,17 @@ export default function InlineToolDecision({
     onDecide(verb);
   };
   const { tool, connection } = names(write);
-  if (done !== undefined) {
+  const receipt = externalToolReceipt(write);
+  if (unconfirmed || receipt.decision !== null) {
     return (
       <article className="app-assistant-card" data-chat-staged data-inline-decided>
         <p className="m-0 text-label text-ink-300">
-          {t(done)} · <bdi>{isolate(tool)}</bdi>
+          {t(unconfirmed && receipt.decision === null ? "Decision not confirmed" : receipt.decision!)} · <bdi>{isolate(tool)}</bdi>
         </p>
+        {receipt.execution && <p className="m-0 text-label text-ink-300">{t(receipt.execution)}</p>}
+        {alwaysAllowed && <p className="m-0 text-label text-ink-400">{t("Always allowed")}</p>}
         {note && <p className="m-0 text-label text-ink-400" role="status">{note}</p>}
+        {(unconfirmed || receipt.execution === "Tool execution unconfirmed") && <CheckActionStatus onCheck={onCheck} />}
       </article>
     );
   }

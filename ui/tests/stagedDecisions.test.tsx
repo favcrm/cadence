@@ -1295,7 +1295,7 @@ listStatus = 200;
   await settle(() => assert(!drawerEl(), "closed"));
   assert(/unconfirmed/.test(text(v.host)) && /may have acted/.test(text(v.host)) && !/Drafted/.test(text(v.host)), `uncertain is not success (${text(v.host)})`);
   const lines = Array.from(v.host.querySelectorAll("[data-decided-write]")).map((l) => text(l));
-  assert(lines.some((l) => l.includes("Sent") && l.includes("gmail_send_email")) && lines.some((l) => l.includes("Result not confirmed") && l.includes("do not assume it did not")), `Feed (${lines.join("|")})`);
+  assert(lines.some((l) => l.includes("Approval recorded") && l.includes("Sent") && l.includes("gmail_send_email")) && lines.some((l) => l.includes("Approval recorded") && l.includes("Tool execution unconfirmed") && l.includes("do not assume it did not")), `Feed (${lines.join("|")})`);
   onDecide = null;
   await v.done();
 

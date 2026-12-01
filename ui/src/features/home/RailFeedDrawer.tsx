@@ -7,7 +7,8 @@ import AgentAvatar, { agentLook } from "../agents/AgentAvatar";
 import { useAssistantActor } from "../assistant/AssistantIdentity";
 import { displayName } from "../assistant/identity";
 import DrawerShell from "../app-shell/shared/DrawerShell";
-import { ageText, failureReason, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
+import { ageText, externalToolReceipt, failureReason, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
+import CheckActionStatus from "../decisions/CheckActionStatus";
 import { agentWorkHref } from "./agentUpdateModel";
 import { feedToneForState, formatFeedAge, isLiveFeedState } from "./feedRailModel";
 import { ageWords, metaLine, updateTitle, type HomeNeed } from "./needs";
@@ -30,12 +31,14 @@ export default function RailFeedDrawer({
   onAskNeed,
   onOpenIssue,
   onClose,
+  onCheckDecision,
 }: {
   target: RailFeedTarget | null;
   readOnly: boolean;
   onAskFeedItem?: (item: AgentFeedItem) => void;
   onAskNeed?: (need: HomeNeed) => void;
   onOpenIssue?: (id: string) => void;
+  onCheckDecision: (id: string) => Promise<unknown>;
   onClose: (restoreFocus?: boolean) => void;
 }) {
   const t = useTranslate();
@@ -259,6 +262,8 @@ export default function RailFeedDrawer({
     const outcome = outcomeOf(write);
     const when = ageText(write.decidedAt ?? write.createdAt, t);
     const statusLabel = decidedWriteStatusLabel(write, outcome, t);
+    const external = isExternalToolDecision(write);
+    const receipt = external ? externalToolReceipt(write) : null;
 
     return (
       <DrawerShell
@@ -278,6 +283,13 @@ export default function RailFeedDrawer({
           label: t("Details"),
           panel: (
             <div className="dx-panel">
+              {receipt && (
+                <dl className="dx-kv-card">
+                  {receipt.decision && <div className="dx-kv-line"><dt>{t("Decision")}</dt><dd>{t(receipt.decision)}</dd></div>}
+                  {receipt.execution && <div className="dx-kv-line"><dt>{t("Tool result")}</dt><dd>{t(receipt.execution)}</dd></div>}
+                </dl>
+              )}
+              {receipt?.execution === "Tool execution unconfirmed" && <CheckActionStatus onCheck={() => onCheckDecision(write.id)} />}
               {write.batch && (
                 <dl className="dx-kv-card">
                   <div className="dx-kv-line">
@@ -298,7 +310,7 @@ export default function RailFeedDrawer({
                   )}
                 </dl>
               )}
-              {(outcome === "failed" || (outcome === "unconfirmed" && write.connected !== null && isUncertain(write))) && (
+              {(outcome === "failed" || (outcome === "unconfirmed" && external && isUncertain(write))) && (
                 <p className="text-label text-ink-300">{reasonText(failureReason(write), t)}</p>
               )}
               {outcome === "failed" && (

@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseStagedRow, type StagedWrite } from "../src/features/decisions/stagedWrite";
 import type { DecisionsState } from "../src/features/decisions/useDecisions";
-import { SkillDraftReviewContext, TurnSkillDraftCards, TurnSources, TurnStagedCards, type SkillDraftLiveState, type SkillDraftReviewSource } from "../src/features/home/TurnRichCards";
+import { HomeToolReceipt, SkillDraftReviewContext, TurnSkillDraftCards, TurnSources, TurnStagedCards, type SkillDraftLiveState, type SkillDraftReviewSource } from "../src/features/home/TurnRichCards";
 import type { ThreadEntry } from "../src/features/home/thread";
 import type { WorkspaceSkillSummary } from "../src/lib/types";
 import { turnSources } from "../src/features/home/turnCards";
@@ -105,7 +105,7 @@ const row = (status: string, result: Record<string, unknown> | undefined = undef
 
 function sourceWith(rows: StagedWrite[]): StagedSource {
   const state = { phase: "ready", rows, pending: rows.filter((r) => r.status === "pending"), decided: [], attempts: new Map(), notice: null } as unknown as DecisionsState;
-  return { subscribe: () => () => {}, currentDecisions: () => state, requestReview: () => {} };
+  return { subscribe: () => () => {}, currentDecisions: () => state, requestReview: () => {}, checkDecision: async () => "unconfirmed" };
 }
 const renderCards = (rows: StagedWrite[]): string =>
   renderToStaticMarkup(
@@ -200,6 +200,18 @@ check(
   check(sentHtml.includes(">Sent<") && !sentHtml.includes("data-outside-domain"), `an applied send reads Sent: ${sentHtml}`);
   check(!sentHtml.includes("data-staged-body-toggle") && !sentHtml.includes("data-clamped"), "a short body has no toggle and no clamp");
   check(html.includes('class="turncard-message-box"'), "the padding sits on the box, not the clamped text");
+}
+
+// Decision and provider outcome remain distinct in the Home receipt.
+{
+  const input = { slug: "gmail_send", toolkit: "gmail", effect: "send", connection_id: "c", account: "a@b.test", args: "{}" };
+  const approved = parseStagedRow({ id: ID, tool: "connected_effect", status: "approved", createdAt: 1, input })!;
+  const unconfirmed = renderToStaticMarkup(createElement(HomeToolReceipt, { write: approved, source: sourceWith([approved]) }));
+  check(unconfirmed.includes("Approval recorded") && unconfirmed.includes("Tool execution unconfirmed"), "approval without provider success remains unconfirmed");
+  check(unconfirmed.includes("Check again") && !unconfirmed.includes(">Sent<"), "unconfirmed receipt offers a read without claiming a send");
+  const sent = { ...approved, result: { ok: true } };
+  const sentHtml = renderToStaticMarkup(createElement(HomeToolReceipt, { write: sent, source: sourceWith([sent]) }));
+  check(sentHtml.includes("Approval recorded") && sentHtml.includes(">Sent<") && !sentHtml.includes("Check again"), "explicit provider success records the send separately");
 }
 
 // CAD-2463 QA: an attachment chip's tooltip is the full id, named or not.

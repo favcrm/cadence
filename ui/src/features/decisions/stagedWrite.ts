@@ -748,9 +748,13 @@ export function parseStagedList(body: unknown): StagedWrite[] | null {
   return body.actions.map(parseStagedRow).filter((r): r is StagedWrite => r !== null);
 }
 
+export function isExternalToolDecision(write: Pick<StagedWrite, "kind">): boolean {
+  return write.kind === "connected_effect" || write.kind === "custom_mcp_effect";
+}
+
 /** The provider may have acted: not a failure, not a success, and not "nothing ran", whatever the row's status. */
 export const isUncertain = (write: StagedWrite): boolean =>
-  (write.connected !== null || write.whatsapp != null) &&
+  (isExternalToolDecision(write) || write.whatsapp != null) &&
   write.result?.ok === false &&
   (write.result.code === "uncertain" || write.result.retry === true);
 
@@ -769,6 +773,23 @@ export function outcomeOf(write: StagedWrite): StagedOutcome {
   // Success is only ever what the row says: ok === true (or the ticket a create made).
   if (write.result?.ok === true || (write.kind === "create_issue" && write.result?.ticket)) return "applied";
   return "unconfirmed";
+}
+
+type ToolReceipt = {
+  decision: "Approval recorded" | "Denial recorded" | null;
+  execution: "Applied" | "Sent" | "Drafted" | "Did not apply" | "Tool execution unconfirmed" | null;
+};
+
+/** Labels for the decision and the separate provider result of an external tool. */
+export function externalToolReceipt(write: StagedWrite): ToolReceipt {
+  if (write.status === "pending") return { decision: null, execution: null };
+  if (write.status === "denied") return { decision: "Denial recorded", execution: isUncertain(write) ? "Tool execution unconfirmed" : null };
+
+  const outcome = outcomeOf(write);
+  const execution = outcome === "applied"
+    ? write.connected === null ? "Applied" : write.connected.effect === "send" ? "Sent" : "Drafted"
+    : outcome === "failed" ? "Did not apply" : "Tool execution unconfirmed";
+  return { decision: "Approval recorded", execution };
 }
 
 /** Plain reasons for the closed set of apply codes; anything else says so. */
@@ -818,6 +839,7 @@ const CUSTOM_MCP_REASONS: Readonly<Record<string, string>> = {
   mcp_upstream_error: "the remote Custom MCP server reported an error",
   upstream_error: "the remote Custom MCP server reported an error",
   timeout: "the remote Custom MCP server timed out",
+  uncertain: "the provider may have acted, so do not assume it did not",
 };
 
 export function failureReason(write: StagedWrite): string {

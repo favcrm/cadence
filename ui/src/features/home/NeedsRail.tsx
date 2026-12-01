@@ -5,7 +5,7 @@ import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssign
 import { activityTimeMs } from "../../lib/fmt";
 import { ageWords, kindSpec, stagedNeed, todoSplit, updateTitle, withStaged, type HomeNeed } from "./needs";
 import StagedWriteDetail, { noticeText } from "../decisions/StagedWriteDetail";
-import { ageText, failureReason, isUncertain, isolate, outcomeOf, reasonText, titleOf } from "../decisions/stagedWrite";
+import { ageText, externalToolReceipt, failureReason, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf } from "../decisions/stagedWrite";
 import { homeDecisions, useDecisions } from "../decisions/useDecisions";
 import AgentUpdates from "./AgentUpdates";
 import { useTranslate } from "../../lib/locale";
@@ -836,10 +836,13 @@ export default function NeedsRail({
       const outcome = outcomeOf(write);
       const at = write.decidedAt ?? write.createdAt;
       const status = decidedWriteStatusLabel(write, outcome, t);
+      const external = isExternalToolDecision(write);
+      const receipt = external ? externalToolReceipt(write) : null;
       const reason =
-        outcome === "failed" || (outcome === "unconfirmed" && write.connected !== null && isUncertain(write))
+        outcome === "failed" || (outcome === "unconfirmed" && external && isUncertain(write))
           ? reasonText(failureReason(write), t)
           : write.target?.label;
+      const summary = [receipt?.decision ? t(receipt.decision) : null, reason].filter(Boolean).join(" · ");
       recent.push({
         at,
         categories: feedCategoriesForDecidedWrite(write),
@@ -853,9 +856,9 @@ export default function NeedsRail({
               source={write.app ? <bdi>{isolate(write.app)}</bdi> : t("Workspace")}
               title={<bdi>{isolate(titleOf(write, t))}</bdi>}
               age={ageText(at, t)}
-              summary={reason ? <bdi>{isolate(reason)}</bdi> : undefined}
-              meta={write.connected !== null ? t("External") : undefined}
-              external={write.connected !== null}
+              summary={summary ? <bdi>{isolate(summary)}</bdi> : undefined}
+              meta={external ? t("External") : undefined}
+              external={external}
               onOpen={(event) => openFeedDetail({ kind: "decided_write", write }, event.currentTarget)}
             />
           </li>
@@ -1064,8 +1067,14 @@ export default function NeedsRail({
         onClose={closeTodoDetail}
       />
       <RailFeedDrawer
-        target={feedTarget}
+        target={feedTarget?.kind === "decided_write"
+          ? (() => {
+              const write = decisionsOn ? staged.rows.find((row) => row.id === feedTarget.write.id) : undefined;
+              return write ? { kind: "decided_write", write } : null;
+            })()
+          : feedTarget}
         readOnly={readOnly}
+        onCheckDecision={(id) => homeDecisions.checkDecision(id)}
         onAskFeedItem={onAskFeedItem ? (item) => {
           closeDrawerImmediate();
           onAskFeedItem(item);

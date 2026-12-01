@@ -58,15 +58,17 @@ export default function TodoCard({
   const batch = action.type === "staged" ? action.batch ?? null : null;
   const batchTone =
     batch?.status === "partial_failed"
-      ? ("fail" as const)
+      ? ("warn" as const)
       : batch?.status === "running"
         ? ("info" as const)
         : pres.tone;
   const batchKindLabel = batch
     ? batch.status === "partial_failed"
-      ? t("Failed · {done}/{total}")
-          .replace("{done}", String(batch.completedCount))
-          .replace("{total}", String(batch.totalCount))
+      ? batch.completedCount === 0
+        ? t("Paused")
+        : t("Partially applied · {done}/{total}")
+            .replace("{done}", String(batch.completedCount))
+            .replace("{total}", String(batch.totalCount))
       : batch.status === "running"
         ? t("Running · {done}/{total}")
             .replace("{done}", String(batch.completedCount))

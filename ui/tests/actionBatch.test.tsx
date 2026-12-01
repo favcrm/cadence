@@ -70,6 +70,8 @@ async function main() {
   const NeedsRail = (require("../src/features/home/NeedsRail") as typeof import("../src/features/home/NeedsRail")).default;
   const { resetTodoLocal } = require("../src/features/home/todoLocal") as typeof import("../src/features/home/todoLocal");
   const { homeDecisions } = require("../src/features/decisions/useDecisions") as typeof import("../src/features/decisions/useDecisions");
+  const Md = (require("../src/ui/Md") as typeof import("../src/ui/Md")).default;
+  const { StagedSourceContext } = require("../src/ui/StagedChip") as typeof import("../src/ui/StagedChip");
   const { parseStagedRow } = require("../src/features/decisions/stagedWrite") as typeof import("../src/features/decisions/stagedWrite");
   const { canvasSnapshot, resetCanvas } = require("../src/features/canvas/canvasStore") as typeof import("../src/features/canvas/canvasStore");
 
@@ -251,11 +253,12 @@ async function main() {
     const root = createRoot(host);
     await act(async () => {
       root.render(
-        React.createElement(NeedsRail, {
-          overview: overviewReady,
-          readOnly: false,
-          decisions: true,
-        }),
+        React.createElement(
+          StagedSourceContext.Provider,
+          { value: homeDecisions },
+          React.createElement(NeedsRail, { overview: overviewReady, readOnly: false, decisions: true }),
+          React.createElement(Md, { text: `Staged batch \`${batchId}\``, idTokens: true }),
+        ),
       );
     });
     return {
@@ -375,11 +378,22 @@ async function main() {
       await settle(() => {
         const paused = drawerEl()!;
         assert(paused.querySelector("[data-batch-failures]") !== null, "Failed items section appears on partial_failed");
+        assert(text(paused.querySelector("[data-batch-status]")).includes("Partially applied · 17/22"), "the receipt distinguishes applied items from the failure");
+        assert(text(rail.cards()[0]).includes("Partially applied · 17/22"), "Activity shows the same partial receipt");
         assert(text(paused.querySelector("[data-batch-failures]")).includes("Timed out delivering report #18"), "Shows item #18 failure message");
         assert(paused.querySelector("[data-batch-retry]") !== null, "Shows Retry Failed Only button");
         const progress = rail.cards()[0]?.querySelector('[role="progressbar"]');
         assert(progress?.getAttribute("aria-valuenow") === "17" && progress.getAttribute("aria-valuemax") === "22", "the Activity card preserves paused batch progress");
       });
+
+      // The receipt remains openable from the original chat answer.
+      await click([...drawerEl()!.querySelectorAll("button")].find((b) => text(b) === "Close") ?? null);
+      const chip = rail.host.querySelector("[data-staged-chip]");
+      assert(chip?.getAttribute("aria-disabled") === null && text(chip).includes("Partially applied"), "the partial result remains an enabled chip");
+      const postsBeforeOpen = calls.filter((call) => call.method === "POST").length;
+      await click(chip);
+      await settle(() => assert(drawerEl()?.querySelector("[data-batch-retry]"), "the chat chip reopens the existing failed-items review"));
+      assert(calls.filter((call) => call.method === "POST").length === postsBeforeOpen, "reopening the receipt never retries");
 
       // Retry Failed Only completes all 22 items and records the receipt in Recent activity.
       fakeNow += 1_000;

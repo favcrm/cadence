@@ -47,16 +47,35 @@ const appRow = (id: string) => ({
 let rows: Array<{ id: string; status: string; [k: string]: unknown }> = [];
 const calls: string[] = [];
 let toolsStatus = 200;
+let losePost = false;
+let uncertainExecution = false;
+let reads = 0;
+let holdRead = false;
+let releaseRead: (() => void) | undefined;
+const readQueries: string[] = [];
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   const url = new URL(String(input), "http://localhost");
-  if (url.pathname === "/api/assist/actions") return json({ actions: rows });
+  if (url.pathname === "/api/assist/actions") {
+    reads++;
+    readQueries.push(url.search);
+    if (holdRead) {
+      holdRead = false;
+      const snapshot = JSON.parse(JSON.stringify(rows));
+      const gate = Promise.withResolvers<void>();
+      releaseRead = gate.resolve;
+      await gate.promise;
+      return json({ actions: snapshot });
+    }
+    return json({ actions: rows });
+  }
   const m = /^\/api\/assist\/actions\/([^/]+)\/(approve|deny)$/.exec(url.pathname);
   if (m && init?.method === "POST") {
     calls.push(`${m[2]}:${m[1]}`);
     const row = rows.find((r) => r.id === m[1])!;
     row.status = m[2] === "approve" ? "approved" : "denied";
-    if (m[2] === "approve") row.result = { ok: true };
+    if (m[2] === "approve") row.result = uncertainExecution ? { ok: false, code: "uncertain" } : { ok: true };
+    if (losePost) throw new Error("reply lost");
     return json({ ok: true });
   }
   if (url.pathname === "/api/connections/mcp/conn_1/tools" && init?.method === "POST") {
@@ -118,7 +137,7 @@ assert(text(host).includes("Run create_invoice on Acme Billing?") && text(host).
 await click(button(host, "Approve"), true);
 assert(calls.length === 0, "a click before arming does nothing");
 await click(button(host, "Approve"));
-await settle(() => assert(text(host).includes("Approved · create_invoice") && !button(host, "Approve"), "the card shrinks to one line"));
+await settle(() => assert(text(host).includes("Approval recorded · create_invoice") && text(host).includes("Applied") && !button(host, "Approve"), "separate approval and execution receipt"));
 assert(calls.join("|") === "approve:a1", "approve called once, no tool-mode update");
 await React.act(async () => { root.unmount(); });
 
@@ -127,7 +146,7 @@ calls.length = 0; rows = [mcpRow("a2")];
 ({ host, root } = await mount(true, "en", "c2"));
 await settle(() => assert(button(host, "Always allow"), "loaded"));
 await click(button(host, "Always allow"));
-await settle(() => assert(text(host).includes("Always allowed · create_invoice"), "always allowed line"));
+await settle(() => assert(text(host).includes("Approval recorded · create_invoice") && text(host).includes("Always allowed"), "standing permission note"));
 assert(calls.length === 2 && calls[0] === "approve:a2" && calls[1] === `tools:${JSON.stringify({ tools: [{ tool_name: "create_invoice", mode: "read" }] })}`, "approve then read: " + calls.join("|"));
 await React.act(async () => { root.unmount(); });
 
@@ -136,8 +155,8 @@ calls.length = 0; rows = [mcpRow("a3")]; toolsStatus = 409;
 ({ host, root } = await mount(true, "en", "c3"));
 await settle(() => assert(button(host, "Always allow"), "loaded"));
 await click(button(host, "Always allow"));
-await settle(() => assert(text(host).includes("Approved · create_invoice") && !text(host).includes("Always allowed"), "approved only"));
-assert(calls.join("|").startsWith("approve:a3") && text(host).length > "Approved · create_invoice".length, "a reason line is shown");
+await settle(() => assert(text(host).includes("Approval recorded · create_invoice") && !text(host).includes("Always allowed"), "approved only"));
+assert(calls.join("|").startsWith("approve:a3") && text(host).length > "Approval recorded · create_invoice".length, "a reason line is shown");
 toolsStatus = 200;
 await React.act(async () => { root.unmount(); });
 
@@ -146,7 +165,7 @@ calls.length = 0; rows = [mcpRow("a4")];
 ({ host, root } = await mount(true, "en", "c4"));
 await settle(() => assert(button(host, "Reject"), "loaded"));
 await click(button(host, "Reject"));
-await settle(() => assert(text(host).includes("Rejected · create_invoice"), "rejected line"));
+await settle(() => assert(text(host).includes("Denial recorded · create_invoice"), "denial receipt"));
 assert(calls.join("|") === "deny:a4", "deny called once");
 await React.act(async () => { root.unmount(); });
 
@@ -161,6 +180,44 @@ await React.act(async () => { root.unmount(); });
 rows = [appRow("a6")];
 ({ host, root } = await mount(true, "en", "c6"));
 await settle(() => assert(button(host, "Review") && !button(host, "Approve") && !button(host, "Always allow"), "app_call keeps Review"));
+await React.act(async () => { root.unmount(); });
+
+// A lost POST is never replayed; checking uses only a scoped GET and cannot grant standing permission.
+calls.length = 0; rows = [mcpRow("lost")]; losePost = true;
+({ host, root } = await mount(true, "en", "lost-conversation"));
+await settle(() => assert(button(host, "Always allow"), "lost POST card loaded"));
+await click(button(host, "Always allow"));
+await settle(() => assert(text(host).includes("Decision not confirmed") && button(host, "Check again"), "unconfirmed decision offers a check"));
+assert(!button(host, "Approve") && !button(host, "Reject") && !button(host, "Always allow"), "unconfirmed decision cannot be resubmitted");
+const beforeCheck = reads;
+losePost = false;
+await click(button(host, "Check again"));
+await settle(() => assert(text(host).includes("Approval recorded") && text(host).includes("Applied"), "check updates the same receipt"));
+assert(reads === beforeCheck + 1 && calls.join("|") === "approve:lost", "check only reads; no standing permission write");
+await React.act(async () => { root.unmount(); });
+
+// Acknowledgement and uncertain provider execution remain distinct, including after remount.
+calls.length = 0; rows = [mcpRow("uncertain")]; uncertainExecution = true;
+({ host, root } = await mount(true, "en", "uncertain-conversation"));
+await settle(() => assert(button(host, "Approve"), "uncertain execution card loaded"));
+await click(button(host, "Approve"));
+await settle(() => assert(text(host).includes("Approval recorded") && text(host).includes("Tool execution unconfirmed"), "acknowledged approval is not execution success"));
+await React.act(async () => { root.unmount(); });
+({ host, root } = await mount(true, "en", "uncertain-conversation"));
+await settle(() => assert(text(host).includes("Tool execution unconfirmed") && button(host, "Check again"), "history offers a check after remount"));
+holdRead = true;
+await React.act(async () => { win.dispatchEvent(new win.Event("focus")); });
+assert(releaseRead, "older ambient read is in flight");
+rows[0].result = { ok: true };
+const beforeExecutionCheck = reads;
+await click(button(host, "Check again"));
+await settle(() => assert(text(host).includes("Approval recorded") && text(host).includes("Applied") && !text(host).includes("Tool execution unconfirmed"), "history updates to provider success"));
+await React.act(async () => { releaseRead!(); });
+await flush();
+assert(text(host).includes("Applied") && !text(host).includes("Tool execution unconfirmed"), "older ambient response cannot overwrite the checked receipt");
+assert(readQueries[readQueries.length - 1] === "?conversation=uncertain-conversation", "check retains conversation scope");
+assert(reads === beforeExecutionCheck + 1 && calls.join("|") === "approve:uncertain", "execution check only reads");
+uncertainExecution = false;
 await React.act(async () => { root.unmount(); });
 
 // zh-TW render.

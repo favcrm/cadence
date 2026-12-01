@@ -292,6 +292,7 @@ async function main() {
             subscribe: () => () => {},
             currentDecisions: () => snapshot,
             requestReview: () => {},
+            checkDecision: async () => "unconfirmed" as const,
           },
         },
         React.createElement(TurnStagedCards, { toolEntries: entries, density: "full" }),

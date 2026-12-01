@@ -483,9 +483,10 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
    * still-pending row means nothing was recorded, so the owner may decide again.
    */
   async function checkDecision(id: string): Promise<DecideResult> {
+    if (state.attempts.get(id)?.phase === "busy") return "unconfirmed";
     const epoch = lifetime;
     const rows = await reloadDecisions();
-    if (epoch !== lifetime) return "unconfirmed";
+    if (epoch !== lifetime || state.attempts.get(id)?.phase === "busy") return "unconfirmed";
     if (rows === null) return "unconfirmed";
     const row = rows.find((r) => r.id === id);
     if (row === undefined) {
