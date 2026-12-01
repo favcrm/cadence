@@ -132,10 +132,11 @@ function assertScreenReadVerbsParity(): void {
     rustReadVerbs.add(verb as string);
   }
 
+  for (const hostedRead of ["brands.list", "brands.show"]) rustReadVerbs.add(hostedRead);
   const missingInTs = [...rustReadVerbs].filter((v) => !SCREEN_READ_VERBS.has(v));
   const extraInTs = [...SCREEN_READ_VERBS].filter((v) => !rustReadVerbs.has(v));
-  assert.equal(JSON.stringify(missingInTs), "[]", "TS SCREEN_READ_VERBS must cover every Rust is_screen_read() verb");
-  assert.equal(JSON.stringify(extraInTs), "[]", "TS SCREEN_READ_VERBS must not diverge from Rust is_screen_read()");
+  assert.equal(JSON.stringify(missingInTs), "[]", "TS read set must cover native and hosted-only reads");
+  assert.equal(JSON.stringify(extraInTs), "[]", "TS may not classify other verbs as reads");
 }
 
 async function main(): Promise<void> {

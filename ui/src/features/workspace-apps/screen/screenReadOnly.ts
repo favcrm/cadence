@@ -7,9 +7,9 @@
  * has no path to the server.
  *
  * An allowlist, never a denylist: an operation added later is closed until it
- * is listed here. The list is the daemon's own read set for a member mount
- * (`ScreenOperation::is_screen_read`), so a screen that already runs for a
- * read-only member sees the operations it expects.
+ * is listed here. Includes the daemon's read set for a member mount
+ * (`ScreenOperation::is_screen_read`) and the hosted shared Brands reads.
+ * A mount only exposes operations granted by its receipt.
  */
 import type { MountReceipt } from "./screenLifecycle";
 
@@ -25,6 +25,7 @@ export const READ_ONLY_OPERATIONS: readonly string[] = [
   "whatsapp.reply.status", "whatsapp.templates.list", "whatsapp.template.show", "whatsapp.template.status",
   "whatsapp.broadcasts.list", "whatsapp.broadcast.show", "whatsapp.broadcast.estimate", "whatsapp.broadcast.results",
   "whatsapp.draft.show", "campaign-work.show", "calendar.query", "records.aggregate", "works.query", "works.get",
+  "brands.list", "brands.show",
 ];
 
 /** The receipt a read-only mount is held to: operations narrowed to reads. */

@@ -100,7 +100,7 @@ const WRITES = new Set([
   "works.request_review", "campaign-work.save", "sends.cancel",
 ]);
 const SLOTS = new Set<string>(RECORD_SLOT_VERBS);
-/** Mirrors `ScreenOperation::is_screen_read` in `crates/cadence-core/src/app_screen_decl.rs`. */
+/** Native `ScreenOperation::is_screen_read` plus the hosted shared Brands reads. */
 export const SCREEN_READ_VERBS: ReadonlySet<string> = new Set([
   "records.list", "records.show", "catalog.status", "segments.list", "segments.show",
   "exclusions.list", "exclusions.show", "suppressions.list", "audience.preview",
@@ -112,6 +112,7 @@ export const SCREEN_READ_VERBS: ReadonlySet<string> = new Set([
   "whatsapp.templates.list", "whatsapp.template.show", "whatsapp.template.status",
   "whatsapp.broadcasts.list", "whatsapp.broadcast.show", "whatsapp.broadcast.estimate",
   "whatsapp.broadcast.results", "whatsapp.draft.show", "campaign-work.show", "calendar.query", "records.aggregate", "works.query", "works.get",
+  "brands.list", "brands.show",
 ]);
 const READ_ONLY_CALL_MESSAGE = "a read-only screen admits only read operations";
 
