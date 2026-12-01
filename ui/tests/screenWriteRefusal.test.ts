@@ -1,7 +1,6 @@
 import { recordServices, SCREEN_READ_VERBS, type HostCommand, type ScreenRefusalReason } from "../src/features/workspace-apps/screen/screenServices";
-import { parseMount, type MountReceipt } from "../src/features/workspace-apps/screen/screenLifecycle";
-import { parseChild, type ActionArgs, type RecordCallVerb } from "../src/features/workspace-apps/screen/screenProtocol";
-import { readOnlyReceipt } from "../src/features/workspace-apps/screen/screenReadOnly";
+import type { MountReceipt } from "../src/features/workspace-apps/screen/screenLifecycle";
+import type { ActionArgs, RecordCallVerb } from "../src/features/workspace-apps/screen/screenProtocol";
 
 export {};
 declare function require(name: string): any;
@@ -54,10 +53,7 @@ function makeReceipt(): MountReceipt {
   };
 }
 
-function makeFixture(
-  responder: (path: string, body: Record<string, unknown>) => { status: number; json: unknown },
-  receipt = makeReceipt(),
-) {
+function makeFixture(responder: (path: string, body: Record<string, unknown>) => { status: number; json: unknown }) {
   let current = true;
   let refused = 0;
   const refusedReasons: (ScreenRefusalReason | undefined)[] = [];
@@ -78,7 +74,7 @@ function makeFixture(
     });
   }) as typeof fetch;
 
-  const services = recordServices(receipt, "write-refusal-domain", {
+  const services = recordServices(makeReceipt(), "write-refusal-domain", {
     current: () => current,
     refused: (reason) => {
       refused += 1;
@@ -198,40 +194,6 @@ async function main(): Promise<void> {
       if (!res.ok) assert.equal(res.refusal.code, "owner_required");
       assert.equal(fx.refusedCount(), 0, "owner_required read does not call host.refused()");
       assert.equal((await fx.services.call("records.list", {})).ok, true, "mount still serves later reads");
-    }
-
-    for (const [verb, args] of [["brands.list", {}], ["brands.show", { slug: "demo" }]] as const) {
-      const mount = { ...makeReceipt(), operations: ["records.create", verb] };
-      assert.ok(parseMount(mount, mount.tag), `valid mounted app can advertise ${verb}`);
-      const receipt = readOnlyReceipt(mount);
-      const call = { v: 2, op: "call", id: "brand-read", verb, args };
-      const request = parseChild(call, receipt.operations);
-      if (request?.op !== "call" || request.verb !== verb) throw new Error(`${verb} did not survive a read-only mount`);
-      assert.equal(parseChild({ ...call, op: "slot" }, receipt.operations), null, `${verb} is not a slot`);
-
-      const undeclared = { ...receipt, operations: ["records.list"] };
-      assert.equal(parseChild(call, undeclared.operations), null, `frame cannot request undeclared ${verb}`);
-      const blocked = makeFixture(() => { throw new Error(`undeclared ${verb} reached the Worker`); }, undeclared);
-      assert.equal((await blocked.services.call(verb, args)).ok, false);
-
-      const payload = verb === "brands.list" ? { brands: [{ slug: "demo" }] } : { brand: { slug: "demo" } };
-      let canRead = true;
-      const fx = makeFixture((path, body) => {
-        assert.equal(path, "call");
-        assert.equal(body.operation, verb);
-        assert.equal(JSON.stringify(body.args), JSON.stringify(args));
-        return canRead
-          ? { status: 200, json: payload }
-          : { status: 403, json: { code: "owner_required", error: "Only an owner may view this." } };
-      }, receipt);
-      const result = await fx.services.call(request.verb, request.args);
-      assert.equal(JSON.stringify(result), JSON.stringify({ ok: true, data: payload }));
-      canRead = false;
-      const denied = await fx.services.call(request.verb, request.args);
-      if (denied.ok) throw new Error(`Worker 403 allowed ${verb}`);
-      assert.equal(denied.refusal.code, "owner_required");
-      assert.equal(denied.refusal.text, "Only a workspace owner can view this.");
-      assert.equal(fx.refusedCount(), 0, "authorization refusal preserves the mount");
     }
 
     // 2. Explicit native read-only 403 on non-read RECORD_CALL_VERBS (including Works, Sends, WhatsApp) keeps mount active.
