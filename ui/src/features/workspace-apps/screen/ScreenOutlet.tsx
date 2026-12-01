@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { sessionHeaders } from "../../../lib/sessionKey";
 import { beginPrivateOperation, onPrivateReadsPaused, privateFetch, privateReadsAllowed, privateSessionGeneration, type PrivateOperation } from "../../../lib/privateSession";
@@ -55,6 +55,44 @@ import WhatsAppReplyComposer, {
 /** The pane renderer: the outlet's typed failure and a retry that re-mounts
  *  this same projection without a reload. */
 export type ScreenFailurePane = (failure: ScreenPaneState, retry: () => void) => ReactNode;
+
+/** Shell-owned capability; the frame cannot invoke or supply this callback. */
+export const CustomerChatLauncher = createContext<((recordId: string, isCurrent: () => boolean) => Promise<void>) | null>(null);
+
+export function CustomerChatButton({ recordId, launch }: {
+  recordId: string;
+  launch: (recordId: string, isCurrent: () => boolean) => Promise<void>;
+}) {
+  const { t } = useLocale();
+  const current = useRef(false);
+  const busy = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  useLayoutEffect(() => {
+    current.current = true;
+    return () => { current.current = false; };
+  }, []);
+  const open = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setError(false);
+    try {
+      await launch(recordId, () => current.current);
+    } catch {
+      if (current.current) setError(true);
+    } finally {
+      busy.current = false;
+      if (current.current) setPending(false);
+    }
+  };
+  return <div>
+    <Button size="sm" disabled={pending} onClick={() => void open()}>
+      {t(pending ? "Opening customer chat…" : "Open customer chat")}
+    </Button>
+    {error && <p role="alert" className="text-secondary text-fail">{t("Customer chat could not be opened. Please try again.")}</p>}
+  </div>;
+}
 
 /** The tenant's structured refusal carries `error.code`; anything else is null. */
 function mountRefusalCode(body: unknown): string | null {
@@ -162,6 +200,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   onStateChange?: (state: "loading" | "ready" | "fallback") => void;
 }) {
   const { t, locale } = useLocale();
+  const customerChat = useContext(CustomerChatLauncher);
   const presentationLocale = useRef(locale);
   presentationLocale.current = locale;
   const href = useHref();
@@ -1135,7 +1174,10 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     : null;
   return <>
     {drawerToken && sharingRoute?.section === "customers" && sharingRoute.view === "list" && sharingRoute.record_id &&
-      <CustomerSharing key={`${scope}:${attempt}:${sharingRoute.record_id}`} actionToken={drawerToken} recordId={sharingRoute.record_id} />}
+      <CustomerSharing key={`${scope}:${attempt}:${projection.installation.install_id}:${projection.installation.digest}:${sharingRoute.record_id}`} actionToken={drawerToken} recordId={sharingRoute.record_id} installId={projection.installation.install_id} installedDigest={projection.installation.digest} />}
+    {customerChat && sharingRoute?.section === "customers" && sharingRoute.view === "list" &&
+      typeof sharingRoute.record_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(sharingRoute.record_id) &&
+      <CustomerChatButton key={`${scope}:${attempt}:${sharingRoute.record_id}`} recordId={sharingRoute.record_id} launch={customerChat} />}
     <div data-installed-app-screen="" aria-label={t("Installed app screen")} style={{ position: "relative", flex: "1 1 0%", minHeight: 0, height: "100%", display: state === "fallback" ? "none" : "flex", flexDirection: "column" }}>
       <div style={{ position: "relative", flex: "1 1 0%", minHeight: 0 }}>
         <div

@@ -35,6 +35,12 @@ export const OPT_IN_TOOL_GROUPS: { id: string; label: string; text: string; memb
     text: "Lets this agent post to channels it belongs to when running autonomously",
     memberSafe: false,
   },
+  {
+    id: "crm_accounting_drafts",
+    label: "CRM accounting drafts",
+    text: "Lets this agent draft accounting actions for customers it can access; an owner must review each action",
+    memberSafe: false,
+  },
 ];
 
 export function isMemberSafeToolGroup(group: string): boolean {
