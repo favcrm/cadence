@@ -224,10 +224,10 @@ async function main() {
   globalThis.fetch = async (input) => {
     const url = String(input);
     if (url.startsWith("/api/artifacts/art-unrelated/")) {
-      return new Response("# Unrelated notes\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
+      return new Response("# Unrelated notes\n\n```text\nSession: mc_7a91b2c3d4e5f60718293a4b\n```\n\n<!--\nSession: mc_other\n-->\n\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
     }
     if (url.startsWith("/api/artifacts/art-min1/")) {
-      return new Response("# Meeting Minutes v1\nSession: mc_7a91b2c3d4e5f60718293a4b\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
+      return new Response("# Meeting Minutes v1\n\nSession: mc_7a91b2c3d4e5f60718293a4b\n\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
     }
     throw new Error(`Unexpected fixture request: ${url}`);
   };
@@ -387,7 +387,7 @@ async function main() {
     const transcriptTab = canvasSnapshot().tabs.find((tab) => tab.transcript);
     check(transcriptTab !== undefined, "Transcript has a Canvas tab");
     await act(async () => { openArtifact({ id: "art-unrelated", version: 1, kind: "md", title: "Unrelated notes" }); });
-    check(container.querySelector(".md-ts-jump") === null, "Unrelated Markdown cannot jump to a meeting");
+    check(container.querySelector(".md-ts-jump") === null, "Session lines in code fences and comments do not link unrelated Markdown");
     await act(async () => { openArtifact({ id: "art-min1", version: 1, kind: "md", title: "Meeting Minutes v1" }); });
     await act(async () => { openTranscriptView({ sessionId: "mc_other", title: "Unrelated meeting" }); });
     const selectMinutesMenu = async () => {

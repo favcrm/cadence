@@ -728,7 +728,7 @@ export function formatMeetingTranscriptMessage(session: MeetingCaptureSession): 
   const parts = [
     header,
     meta,
-    `Draft Meeting Minutes v1 as a markdown artifact (\`artifact_put\`) with [MM:SS] citations and explicit To Confirm items. Include the standalone line "Session: ${session.sessionId}" under the title so the board can link each citation to this transcript.`,
+    `Draft Meeting Minutes v1 as a markdown artifact (\`artifact_put\`) with [MM:SS] citations and explicit To Confirm items. Start with a Markdown # title, then the standalone paragraph "Session: ${session.sessionId}", then a blank line. This header links the citations to this transcript.`,
   ];
   if (markerLines.length > 0) {
     parts.push(["Markers:", ...markerLines].join("\n"));
@@ -865,8 +865,10 @@ function classifyMinutesHeading(heading: string): MeetingMarkerKind | null {
   return null;
 }
 
+/** The session paragraph immediately below the title is the only declaration.
+ * Session-like text elsewhere, such as snippets or comments, is content. */
 export function minutesSessionId(markdown: string): string | null {
-  return /^Session:[ \t]*(mc_[a-zA-Z0-9_-]+)[ \t]*\r?$/m.exec(markdown)?.[1] ?? null;
+  return /^ {0,3}#[ \t]+[^\r\n]+\r?\n(?:[ \t]*\r?\n)* {0,3}Session:[ \t]*(mc_[a-zA-Z0-9_-]+)[ \t]*(?=\r?\n(?:[ \t]*\r?\n|$)|$)/.exec(markdown)?.[1] ?? null;
 }
 
 /**
