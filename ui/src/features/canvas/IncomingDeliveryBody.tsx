@@ -78,11 +78,11 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
   const d = state.status === "ready" ? state.value.delivery : null;
   const evidence = state.status === "ready" ? state.value.evidence : null;
   const rows: [string, string | null][] = d ? [
-    [t("From"), d.sender], [t("Endpoint"), d.endpoint_slug], [t("Endpoint ID"), d.endpoint_id], [t("Target"), d.target_kind],
+    [t("From"), d.sender], [t("Endpoint"), d.endpoint_slug], [t("Endpoint ID"), d.endpoint_id], [t("Delivery target"), d.target_kind && t(d.target_kind)],
     [t("Received"), Number.isFinite(new Date(d.created_at).getTime()) ? new Date(d.created_at).toLocaleString() : null],
-    [t("Delivery"), d.outcome === "unconfirmed" ? t("Delivery unconfirmed") : d.outcome],
+    [t("Delivery"), t(d.outcome === "unconfirmed" ? "Delivery unconfirmed" : d.outcome)],
     [t("Event ID"), d.event_id], [t("Delivery ID"), d.id], [t("Routine ID"), d.routine_id],
-    [t("Run ID"), d.run_id], [t("Run status"), d.run_status],
+    [t("Run ID"), d.run_id], [t("Run status"), d.run_status && t(d.run_status)],
     [t("Authentication"), d.auth_withheld ? t("Withheld") : t("Not withheld")],
   ] : [];
   return <>

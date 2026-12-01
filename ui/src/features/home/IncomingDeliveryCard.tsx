@@ -11,7 +11,7 @@ export function IncomingDeliveryCard({ entry, density = "full" }: { entry: Threa
   const title = delivery.subject || (delivery.kind === "email" ? t("Incoming email") : t("Incoming webhook"));
   const status = delivery.auth_withheld
     ? t("Evidence withheld")
-    : delivery.outcome === "unconfirmed" ? t("Delivery unconfirmed") : delivery.outcome;
+    : t(delivery.outcome === "unconfirmed" ? "Delivery unconfirmed" : delivery.outcome);
   const tone = delivery.outcome === "refused"
     ? "fail"
     : delivery.auth_withheld || delivery.outcome === "held" || delivery.outcome === "unconfirmed" ? "warn" : "muted";
@@ -23,7 +23,7 @@ export function IncomingDeliveryCard({ entry, density = "full" }: { entry: Threa
       status={{ text: status, tone }}
       footer={<button type="button" className="btn btn-ghost" onClick={() => openIncomingDelivery(delivery)}>{t("Open delivery")}</button>}>
       <div className="chatcard-line break-words">{t("From")}: {delivery.sender}</div>
-      <div className="chatcard-line break-words">{t("Endpoint")}: {delivery.endpoint_slug}{delivery.target_kind && <> · {delivery.target_kind}</>}</div>
+      <div className="chatcard-line break-words">{t("Endpoint")}: {delivery.endpoint_slug}{delivery.target_kind && <> · {t(delivery.target_kind)}</>}</div>
       <div className="chatcard-line">{t("View evidence and delivery trace in Canvas")}</div>
     </TurnCard>
   );
