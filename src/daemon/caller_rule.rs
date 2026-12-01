@@ -2392,12 +2392,9 @@ mod tests {
         );
         assert_eq!(rule_of("update_status"), Some(Rule::Read));
         assert!(!rule_of("update_status").unwrap().checks_connection());
-        // `Handler` means the table admits nobody: the handler itself
-        // proves the connection (`daemon.rs`'s arm runs
-        // `operator_connection`, pinned by
-        // `cad561_update_drain_is_operator_gated_in_the_dispatch`), so
-        // an agent can never pass by being an agent. A table rule that
-        // checked the connection would be the weaker shape.
+        // `Handler` leaves the operator proof to the handler. The
+        // lifecycle acceptance test drives that dispatch as a pane
+        // caller and checks the refusal and unchanged drain state.
         assert!(!rule_of("update_drain").unwrap().checks_connection());
         assert!(!rule_of("update_status").unwrap().checks_connection());
     }
