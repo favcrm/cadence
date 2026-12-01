@@ -1,4 +1,3 @@
-import type * as WorkspaceApps from "../src/features/workspace-apps/workspaceApps";
 declare function require(name: string): any;
 declare const process: any;
 export {};
@@ -80,9 +79,6 @@ async function main() {
     return originalRequire.apply(this, arguments);
   };
 
-  let installFetches = 0;
-  let resolveInitialInstallations!: (response: Response) => void;
-  let deferInitialInstallations = false;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
@@ -99,11 +95,6 @@ async function main() {
       });
     }
     if (url.includes("/api/app-installations")) {
-      installFetches += 1;
-      if (deferInitialInstallations) {
-        deferInitialInstallations = false;
-        return new Promise<Response>((resolve) => { resolveInitialInstallations = resolve; });
-      }
       return new Response(JSON.stringify([WORKS_INSTALL]), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -122,8 +113,6 @@ async function main() {
     const store = require("../src/features/canvas/canvasStore") as typeof import("../src/features/canvas/canvasStore");
     const ViewHeader = require("../src/features/canvas/ViewHeader").default;
     const AppViewBody = require("../src/features/canvas/AppViewBody").default;
-    const WorksCanvasLauncher = require("../src/features/canvas/WorksCanvasLauncher").default;
-    const { dropInstallationsSnapshot, notifyAppsChanged } = require("../src/features/workspace-apps/workspaceApps") as typeof WorkspaceApps;
 
     const settle = async () => {
       await React.act(async () => {
@@ -181,7 +170,7 @@ async function main() {
         }),
       ),
     );
-    assert(roHtml.includes("Edit here") && roHtml.includes("Read-only"), "read-only header shows Edit here toggle and Read-only status");
+    assert(roHtml.includes("More actions") && roHtml.includes("Read-only"), "read-only header shows the action menu and status");
 
     const editHtml = renderToStaticMarkup(
       React.createElement(
@@ -202,88 +191,15 @@ async function main() {
         }),
       ),
     );
-    assert(editHtml.includes("Done editing") && editHtml.includes("Editing") && !editHtml.includes("data-read-only"), "editing header shows Done editing and Editing status");
+    assert(editHtml.includes("More actions") && editHtml.includes("Editing") && !editHtml.includes("data-read-only"), "editing header shows the action menu and Editing status");
 
-    // 4. Refused cases: blocked WriteGate or HireBlock never renders WorksCanvasLauncher or editable AppViewBody.
+    // Refused cases: write and hiring gates keep editable app views read-only.
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
-
-    const mountLauncher = async (writeGate: string | null, hireBlock: string | null) => {
-      await React.act(async () => {
-        root.render(
-          React.createElement(
-            LocaleProvider,
-            null,
-            React.createElement(
-              WriteGate.Provider,
-              { value: writeGate },
-              React.createElement(
-                HireBlock.Provider,
-                { value: hireBlock },
-                React.createElement(WorksCanvasLauncher, null),
-              ),
-            ),
-          ),
-        );
-      });
-      await settle();
-    };
-
-    dropInstallationsSnapshot();
-    installFetches = 0;
-    await mountLauncher("Member cannot write", null);
-    assert(host.querySelector("[data-works-canvas-new]") === null, "WriteGate hides WorksCanvasLauncher");
-    assert(installFetches === 0, "blocked launcher skips installation fetch");
-
-    await mountLauncher(null, "Hiring blocked");
-    assert(host.querySelector("[data-works-canvas-new]") === null, "HireBlock hides WorksCanvasLauncher");
-    assert(installFetches === 0, "hire-blocked launcher skips installation fetch");
-    // A mutation while the initial list is pending invalidates that read. The
-    // launcher must request a fresh list rather than silently losing Works.
-    deferInitialInstallations = true;
-    await mountLauncher(null, null);
-    assert(!deferInitialInstallations && host.querySelector("[data-works-canvas-new]") === null, "initial Works read is pending");
-    await React.act(async () => { notifyAppsChanged(); });
-    await settle();
-    assert(Number(installFetches) === 2 && host.querySelector("[data-works-canvas-new]") !== null, "app mutation refreshes the launcher list");
-    await React.act(async () => {
-      resolveInitialInstallations(new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } }));
-    });
-    await settle();
-    assert(host.querySelector("[data-works-canvas-new]") !== null, "invalidated initial answer cannot replace the fresh list");
-
-
     store.resetCanvas("conv_1", "k", "app");
-    await mountLauncher(null, null);
-    const newBtn = host.querySelector("[data-works-canvas-new]");
-    assert(newBtn !== null && installFetches >= 1, "unblocked operator sees WorksCanvasLauncher");
-    await click(newBtn);
-    const menuItems = Array.from(host.querySelectorAll('[role="menuitem"]')).map((n) => n.textContent);
-    assert(
-      menuItems.includes("New Doc") &&
-        menuItems.includes("New Sheet") &&
-        menuItems.includes("New Deck") &&
-        menuItems.includes("Import file…"),
-      "launcher menu lists New Doc, New Sheet, New Deck, Import file…",
-    );
-    await click(Array.from(host.querySelectorAll('[role="menuitem"]')).find((n) => n.textContent === "Import file…") ?? null);
-    assert(
-      store.canvasSnapshot().tabs[0]?.app?.editable === true &&
-        store.canvasSnapshot().tabs[0]?.app?.route.section === "all" &&
-        store.canvasSnapshot().tabs[0]?.app?.route.view === "new",
-      "clicking Import file… opens an editable Works Canvas tab",
-    );
+    assert(store.openAppViewEditable(sampleRef()), "open editable Works view");
 
-    store.resetCanvas("conv_1", "k", "app");
-    await click(host.querySelector("[data-works-canvas-new]"));
-    await click(host.querySelector('[role="menuitem"]'));
-    assert(
-      store.canvasSnapshot().tabs[0]?.app?.editable === true &&
-        store.canvasSnapshot().tabs[0]?.app?.route.section === "docs" &&
-        store.canvasSnapshot().tabs[0]?.app?.route.view === "new",
-      "clicking New Doc opens an editable Works Canvas tab",
-    );
 
     const editableTab = store.canvasSnapshot().tabs[0]!;
     const mountBody = async (writeGate: string | null, hireBlock: string | null) => {
@@ -319,26 +235,31 @@ async function main() {
 
     await mountBody("Member cannot write", null);
     assert(
-      host.querySelector("[data-canvas-edit]") === null &&
-        host.querySelector("[data-canvas-editing]") === null &&
+      host.querySelector("[data-canvas-editing]") === null &&
         host.querySelector("[data-read-only]") !== null,
       "WriteGate forces AppViewBody read-only even when app.editable is true",
     );
+    await click(host.querySelector('[aria-label="More actions"]'));
+    assert(!Array.from(host.querySelectorAll('[role="menuitem"]')).some((item) => /Edit here|Done editing/.test(item.textContent ?? "")), "WriteGate removes edit from the menu");
+    await click(host.querySelector('[aria-label="More actions"]'));
 
     await mountBody(null, "Hire blocked");
     assert(
-      host.querySelector("[data-canvas-edit]") === null &&
-        host.querySelector("[data-canvas-editing]") === null &&
+      host.querySelector("[data-canvas-editing]") === null &&
         host.querySelector("[data-read-only]") !== null,
       "HireBlock forces AppViewBody read-only even when app.editable is true",
     );
+    await click(host.querySelector('[aria-label="More actions"]'));
+    assert(!Array.from(host.querySelectorAll('[role="menuitem"]')).some((item) => /Edit here|Done editing/.test(item.textContent ?? "")), "HireBlock removes edit from the menu");
+    await click(host.querySelector('[aria-label="More actions"]'));
 
     await mountBody(null, null);
     assert(
-      host.querySelector("[data-canvas-edit]")?.textContent === "Done editing" &&
-        host.querySelector("[data-canvas-editing]")?.textContent === "Editing",
-      "unblocked operator sees Done editing and Editing on editable tab",
+      host.querySelector("[data-canvas-editing]")?.textContent === "Editing",
+      "unblocked operator sees Editing on editable tab",
     );
+    await click(host.querySelector('[aria-label="More actions"]'));
+    assert(Array.from(host.querySelectorAll('[role="menuitem"]')).some((item) => item.textContent?.includes("Done editing")), "editing action is available in the overflow menu");
 
     await React.act(async () => {
       root.unmount();

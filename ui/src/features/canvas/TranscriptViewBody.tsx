@@ -13,7 +13,7 @@ import {
 } from "../home/meetingCaptureStore";
 import { makeTranscriptRef } from "./askRefs";
 import {
-  splitTranscriptWithArtifact,
+  focusTab,
   useCanvas,
   type TranscriptViewRef,
 } from "./canvasStore";
@@ -23,7 +23,6 @@ export { chunkIndexForOffset };
 type TranscriptFilter = "all" | "decisions" | "actions" | "failed";
 
 export default function TranscriptViewBody({
-  tabId,
   view,
   composerKey,
   sheet,
@@ -61,11 +60,6 @@ export default function TranscriptViewBody({
     () => canvas.tabs.find((tab) => tab.kind === "md") ?? null,
     [canvas.tabs],
   );
-  const isAlreadySplit =
-    mdArtifactTab !== null &&
-    canvas.layout.mode !== "tabs" &&
-    canvas.layout.panes.includes(tabId) &&
-    canvas.layout.panes.includes(mdArtifactTab.id);
 
   const markerKindsByChunk = useMemo(() => {
     const map = new Map<number, Set<MeetingMarkerKind>>();
@@ -201,17 +195,16 @@ export default function TranscriptViewBody({
             </button>
           </>
         ) : null}
-        {(!sheet && mdArtifactTab) || doneCount > 0 ? (
+        {mdArtifactTab || doneCount > 0 ? (
           <div className="cv-tools">
-            {!sheet && mdArtifactTab ? (
+            {mdArtifactTab ? (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                aria-pressed={isAlreadySplit}
-                onClick={() => splitTranscriptWithArtifact(tabId, mdArtifactTab.id)}
-                data-tr-split
+                onClick={() => focusTab(mdArtifactTab.id)}
+                data-tr-minutes
               >
-                {t("Split with Minutes")}
+                {t("Open Minutes")}
               </button>
             ) : null}
             {doneCount > 0 ? (

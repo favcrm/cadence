@@ -73,7 +73,7 @@ async function main(): Promise<void> {
       },
       {
         id: "thinkingmachines/inkling-2-mini",
-        label: "Inkling 2 Mini",
+        label: "ThinkingMachines Inkling 2 Mini",
         is_default: false,
         efforts: ["low", "medium", "high"],
         default_effort: "low",
@@ -167,9 +167,13 @@ async function main(): Promise<void> {
   const modelBtn = host.querySelector("[data-composer-model]") as HTMLButtonElement | null;
   const effortBtn = host.querySelector("[data-composer-effort]") as HTMLButtonElement | null;
   assert(modelBtn !== null && effortBtn !== null, "renders both model and effort pills");
-  assert(modelBtn.textContent?.includes("Inkling 2 Mini"), `model pill shows friendly label (got ${modelBtn.textContent})`);
+  assert(modelBtn.querySelector(".composer-pill-label")?.textContent === "Inkling 2 Mini", "model trigger omits the repeated provider");
+  assert(
+    modelBtn.getAttribute("aria-label")?.includes("ThinkingMachines Inkling 2 Mini (thinkingmachines/inkling-2-mini)"),
+    "the compact trigger still names the full selected model and route",
+  );
   assert(!effortBtn.textContent?.includes("Effort:"), `effort pill omits Effort: prefix (got ${effortBtn.textContent})`);
-  assert(effortBtn.textContent?.includes("Low"), `effort pill shows short label Low (got ${effortBtn.textContent})`);
+  assert(effortBtn.getAttribute("aria-label")?.includes("Low"), "the effort icon still names the selected level");
   assert(
     effortBtn.querySelector(".effort-meter")?.getAttribute("data-bars") === "1",
     "low effort lights 1 bar on 3-bar meter",

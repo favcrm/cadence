@@ -84,6 +84,7 @@ async function main() {
   } = require("../src/features/home/meetingCaptureStore") as typeof import("../src/features/home/meetingCaptureStore");
   const {
     canvasSnapshot,
+    focusTab,
     openArtifact,
     resetCanvas,
   } = require("../src/features/canvas/canvasStore") as typeof import("../src/features/canvas/canvasStore");
@@ -378,17 +379,20 @@ async function main() {
       "Submitted transcript message preserves [MM:SS] lines",
     );
 
-    // Pair with an md artifact tab and test Split with Minutes + clickable [MM:SS] jump highlight
+    // Linked minutes open in their own tab; the transcript remains available.
+    const transcriptTab = canvasSnapshot().tabs.find((tab) => tab.transcript);
+    check(transcriptTab !== undefined, "Transcript has a Canvas tab");
     await act(async () => {
       openArtifact({ id: "art-min1", version: 1, kind: "md", title: "Meeting Minutes v1" });
+      focusTab(transcriptTab!.id);
     });
     await renderView();
-    const splitBtn = container.querySelector<HTMLButtonElement>("[data-tr-split]");
-    check(splitBtn !== null, "Split with Minutes button shown when md artifact is open");
-    await act(async () => {
-      splitBtn!.click();
-    });
-    equal(canvasSnapshot().layout.mode, "split", "Split with Minutes enters Canvas split layout");
+    const minutesBtn = container.querySelector<HTMLButtonElement>("[data-tr-minutes]");
+    check(minutesBtn !== null, "Open Minutes is available when the Markdown tab exists");
+    await act(async () => { minutesBtn!.click(); });
+    const afterMinutes = canvasSnapshot();
+    equal(afterMinutes.tabs.find((tab) => tab.id === afterMinutes.active)?.title, "Meeting Minutes v1", "Open Minutes focuses the minutes tab");
+    check(afterMinutes.tabs.some((tab) => tab.id === transcriptTab!.id), "Opening minutes leaves the transcript tab available");
 
     const headEl = container.querySelector<HTMLElement>("[data-transcript-view] > header.cv-head");
     check(headEl !== null && !headEl.classList.contains("cv-board-head"), "Transcript header uses canonical .cv-head");
@@ -399,7 +403,7 @@ async function main() {
     equal(
       mdMod.componentsFor(undefined, undefined, false, stableJump) === mdMod.componentsFor(undefined, undefined, false, stableJump),
       true,
-      "componentsFor returns stable component map for identical onJumpTimestamp callback (prevents Split View mid-click remount)",
+      "componentsFor returns a stable component map for identical onJumpTimestamp callbacks",
     );
 
     equal(parseTimestampTokenMs("00:10"), 10000, "parseTimestampTokenMs parses MM:SS");

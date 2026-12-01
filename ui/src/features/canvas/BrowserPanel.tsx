@@ -78,7 +78,7 @@ export function BrowserTabLabel() {
   return (
     <>
       <GlobeIcon />
-      <span>{t("Browser")}</span>
+      <span className="sr-only">{t("Browser")}</span>
       <span className="bz-dot" style={{ "--c": TONE[st.tone] } as React.CSSProperties} data-pulse={st.pulse || undefined} aria-hidden />
       <span className="sr-only">{st.text}</span>
     </>
@@ -849,7 +849,6 @@ export function BrowserHeaderToggle() {
       onClick={() => (shown ? closeBrowserDrawer() : openBrowser())}
     >
       <GlobeIcon size={14} />
-      <span className="bz-header-toggle-label">{t("Browser")}</span>
       <span
         className="bz-dot"
         style={{ "--c": TONE[st.tone] } as React.CSSProperties}

@@ -299,6 +299,7 @@ for (const [state, words] of [["none", "No browser session"], ["ended", "Session
   await React.act(async () => { canvasStore.openArtifact({ id: "art-html1", version: 1, kind: "html", title: "Doc", bytes: 12 }); });
   await settle();
   assert(tab(m), `${state}: the Browser tab is in the strip`);
+  assert(tab(m)!.querySelector("svg") && tab(m)!.querySelector(".bz-dot") && tab(m)!.querySelector(".sr-only")?.textContent === "Browser", `${state}: icon-only tab retains an accessible name and status`);
   await click(tab(m)!);
   assert(text(panel(m)).includes(words), `${state}: says "${words}": ${text(panel(m))}`);
   assert(!el(m.host, "[data-bz-dock]"), `${state}: no actions`);
@@ -2196,6 +2197,7 @@ for (const next of ["ended", "none"] as const) {
   });
   const toggleBtn = () => toggleHost.querySelector<HTMLButtonElement>("[data-browser-toggle]");
   assert(toggleBtn() !== null && toggleBtn()!.getAttribute("aria-pressed") === "false", "BrowserHeaderToggle renders unpressed when Browser drawer is closed");
+  assert(toggleBtn()!.querySelector("svg") && toggleBtn()!.querySelector(".bz-dot") && !toggleBtn()!.textContent?.trim() && toggleBtn()!.getAttribute("aria-label")?.includes("No session"), "header toggle shows only icon and dot, with accessible action and state");
   await click(toggleBtn()!);
   assert(toggleBtn()!.getAttribute("aria-pressed") === "true" && !panel(m)!.hasAttribute("hidden"), "BrowserHeaderToggle opens Browser panel and marks pressed");
   await click(toggleBtn()!);

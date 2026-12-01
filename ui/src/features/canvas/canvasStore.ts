@@ -25,12 +25,8 @@
  *   `detail` record card (an email). It holds the card's own content, never
  *   fetches, and follows the same rules: a tap opens it, the feed opens one
  *   only for a live card under the once-per-operator-turn rule;
- * - the arrangement (canvasLayout.ts, CAD-2635): tabs, or 2-4 views on stage in
- *   panes. `layout` is saved per conversation; a view's pane is its tab, so a
- *   pane's close returns it to the strip and closing the tab closes the view.
- *   A card's `placement` puts a view in a pane next to the focused one
- *   (`beside`, `below`) or leaves it a tab, and an explicit placement is
- *   the one thing the once-per-turn rule lets past.
+ * - legacy explicit placement hints still open their views past the once-per-turn
+ *   rule, but each view is shown as a single active tab.
  */
 import { useSyncExternalStore } from "react";
 import { onPrivateReadsPaused, onPrivateSessionReset, privateReadsAllowed } from "../../lib/privateSession";
@@ -47,10 +43,7 @@ import {
   type ProjectViewRef,
 } from "./boardView";
 import type { IssueRefTab, ProjectRefFilter, ProjectRefSection } from "../home/chatCards";
-import {
-  addPane, chooseMode, clampShare, clearSavedLayouts, dropPane, livePanes, readLayout, removePane, replacePane, writeLayout,
-  MAX_PANES, type DropZone, type LayoutMode, type PaneLayout, type Placement,
-} from "./canvasLayout";
+import { clearSavedLayouts, TABS_LAYOUT, type PaneLayout, type Placement } from "./canvasLayout";
 
 export type ArtifactKind = "md" | "pdf" | "html" | "image" | "csv" | "docx" | "xlsx" | "pptx";
 /** A tab's kind includes views that are not versioned artifacts. */
@@ -166,9 +159,9 @@ export interface CanvasState {
   tabs: CanvasTab[];
   active: string | null;
   working: Working | null;
-  /** The saved arrangement; read it through `canvasLayout.effective` (it may name tabs not open yet). */
+  /** The single-view layout; old saved split layouts are not restored. */
   layout: PaneLayout;
-  /** The last view opened: where `beside`/`below` land when nothing is focused. */
+  /** The most recently opened view. */
   lastOpened: string | null;
   /** CAD-2883: wide/full-canvas PDF overlay drawer stacked above the stage without unmounting tabs. */
   pdfOverlay: PdfOverlayDoc | null;
@@ -264,7 +257,7 @@ function emptyState(
   composerKey: string | null = null,
   surface: Surface = "home",
 ): CanvasState {
-  return { conversation, surface, composerKey, open: false, tabs: [], active: null, working: null, layout: readLayout(conversation), lastOpened: null, pdfOverlay: null };
+  return { conversation, surface, composerKey, open: false, tabs: [], active: null, working: null, layout: TABS_LAYOUT, lastOpened: null, pdfOverlay: null };
 }
 
 /** An artifact took the active tab: "user" for a card or tab click, "auto"
@@ -287,15 +280,9 @@ export function onArtifactsEmptied(listener: () => boolean): void {
 
 const WORKBOOK_TAB_PREFIX = "chat-xlsx:";
 
-function saveLayout(conversation: string | null, layout: PaneLayout): void {
-  const panes = layout.panes.filter((id) => !id.startsWith(WORKBOOK_TAB_PREFIX));
-  writeLayout(conversation, panes.length === layout.panes.length ? layout :
-    panes.length < 2 ? { ...layout, panes: [], mode: "tabs" } : { ...layout, panes });
-}
 
-function set(next: CanvasState, save = true): void {
+function set(next: CanvasState): void {
   if (next === state) return;
-  if (save && next.layout !== state.layout) saveLayout(next.conversation, next.layout);
   state = next;
   for (const l of [...listeners]) l();
 }
@@ -323,7 +310,7 @@ export function resetCanvas(
   closedTurns = new Set();
   autoOpened = new Set();
   currentTurn = null;
-  set(emptyState(conversation, composerKey, surface), false);
+  set(emptyState(conversation, composerKey, surface));
 }
 
 function sameWorking(a: Working | null, b: Working | null): boolean {
@@ -361,44 +348,17 @@ function withVersion(t: CanvasTab, ref: ArtifactRef, turn: string | null): Canva
   };
 }
 
-const idsOf = (tabs: CanvasTab[]): string[] => tabs.map((t) => t.id);
 
 interface Stage {
   layout: PaneLayout;
   active: string | null;
 }
 
-/**
- * Bring tab `id` (already in `tabs`) on stage. `beside`/`below` anchor to the
- * focused pane, else the last opened view; with four panes showing the view
- * stays a background tab. With panes showing, a view with no placement takes
- * the focused pane's place (the one that was there returns to its tab) and
- * an explicit `tab` stays in the strip. With no panes it is simply the shown tab.
- */
-function present(tabs: CanvasTab[], active: string | null, lastOpened: string | null, layout: PaneLayout, id: string, placement?: Placement): Stage {
-  const ids = idsOf(tabs);
-  const live = livePanes(layout, ids);
-  const focused = active !== null && live.includes(active) ? active : (live[0] ?? null);
-  if (placement === "beside" || placement === "below") {
-    if (live.includes(id)) return { layout, active: id };
-    if (live.length >= MAX_PANES) return { layout, active };
-    const others = ids.filter((x) => x !== id);
-    const anchor = [focused, active, lastOpened].find((x) => x !== null && others.includes(x)) ?? others[others.length - 1] ?? null;
-    const placed = addPane(layout, ids, id, anchor, placement === "beside" ? "split" : "stack");
-    return { layout: placed.layout, active: id };
-  }
-  if (live.length < 2) return { layout, active: id };
-  if (placement === "tab") return { layout, active };
-  if (live.includes(id)) return { layout, active: id };
-  const swapped = replacePane(layout, ids, focused, id);
-  return { layout: swapped.layout, active: swapped.placed ? id : active };
+/** Focus an opened view; legacy placement hints do not create panes. */
+function present(_tabs: CanvasTab[], _active: string | null, _lastOpened: string | null, layout: PaneLayout, id: string, _placement?: Placement): Stage {
+  return { layout, active: id };
 }
 
-/** With panes showing, the active view is one of them. */
-function onStage(tabs: CanvasTab[], active: string | null, layout: PaneLayout): string | null {
-  const live = livePanes(layout, idsOf(tabs));
-  return live.length >= 2 && (active === null || !live.includes(active)) ? live[0] : active;
-}
 
 /**
  * Fold the conversation's cards and working state in. Idempotent: the
@@ -488,7 +448,6 @@ export function feedCanvas(input: FeedInput): void {
   } else if (active === null || !tabs.some((t) => t.id === active)) {
     active = tabs[0].id;
   }
-  active = onStage(tabs, active, layout);
   if (focused) artifactFocused("auto");
   const composerKey = input.composerKey;
   const working = sameWorking(input.working, state.working) ? state.working : input.working;
@@ -579,21 +538,6 @@ export function openTranscriptView(
   return true;
 }
 
-/** Arrange a transcript tab and a companion Markdown minutes artifact side-by-side in Split View. */
-export function splitTranscriptWithArtifact(transcriptTabId: string, artifactTabId: string): boolean {
-  const ids = idsOf(state.tabs);
-  if (!ids.includes(transcriptTabId) || !ids.includes(artifactTabId)) return false;
-  const placed = addPane(state.layout, ids, transcriptTabId, artifactTabId, "split");
-  set({
-    ...state,
-    layout: placed.layout,
-    active: transcriptTabId,
-    lastOpened: transcriptTabId,
-    open: true,
-  });
-  artifactFocused("user");
-  return true;
-}
 
 /** Open (or focus) a project inside the Canvas drawer. */
 export function openProjectView(input: {
@@ -826,61 +770,16 @@ export function closeTab(id: string): void {
   const index = state.tabs.findIndex((t) => t.id === id);
   if (index < 0) return;
   const tabs = state.tabs.filter((t) => t.id !== id);
-  // The view is closed, so its place in the arrangement goes too; fewer than two saved is no arrangement.
-  const saved = state.layout.panes.filter((p) => p !== id);
-  const layout = saved.length === state.layout.panes.length ? state.layout : saved.length < 2 ? { ...state.layout, mode: "tabs" as const, panes: [] } : { ...state.layout, panes: saved };
   if (tabs.length === 0) {
     const kept = [...emptiedListeners].some((l) => l());
     if (!kept) closeDrawerFor(currentTurn);
-    set({ ...state, tabs, layout, active: null, open: false });
+    set({ ...state, tabs, active: null, open: false });
     return;
   }
-  const before = livePanes(state.layout, idsOf(state.tabs));
-  const rest = before.filter((p) => p !== id);
-  // A pane that closes hands focus to the pane beside it, and the last one left becomes the shown view.
-  const next = before.includes(id) && rest.length > 0 && (rest.length === 1 || state.active === id) ? rest[Math.min(before.indexOf(id), rest.length - 1)] : null;
-  const active = next ?? (state.active === id ? tabs[Math.min(index, tabs.length - 1)].id : state.active);
-  set({ ...state, tabs, layout, active: onStage(tabs, active, layout) });
+  const active = state.active === id ? tabs[Math.min(index, tabs.length - 1)].id : state.active;
+  set({ ...state, tabs, active });
 }
 
-// ---- the arrangement (CAD-2635) ----
-
-/** The layout switcher. Tabs returns every pane to the strip; the others arrange the open views. */
-export function setLayoutMode(mode: LayoutMode): void {
-  const layout = chooseMode(state.layout, idsOf(state.tabs), state.active, mode);
-  if (layout === state.layout) return;
-  set({ ...state, layout, active: onStage(state.tabs, state.active, layout) });
-}
-
-/** A pane's close (and "Move to tab"): the view goes back to a tab. */
-export function unpane(id: string): void {
-  const ids = idsOf(state.tabs);
-  const before = livePanes(state.layout, ids);
-  if (!before.includes(id)) return;
-  const layout = removePane(state.layout, ids, id);
-  const rest = before.filter((p) => p !== id);
-  const active = rest.length === 1 || state.active === id ? rest[Math.min(before.indexOf(id), rest.length - 1)] : state.active;
-  set({ ...state, layout, active });
-}
-
-/** A tab dropped on the stage: left, right or bottom of the focused view, or in its place. */
-export function dropTab(id: string, zone: DropZone): boolean {
-  const anchor = state.active !== null && state.active !== id ? state.active : null;
-  const dropped = dropPane(state.layout, idsOf(state.tabs), id, anchor, zone);
-  if (!dropped.placed) return false;
-  set({ ...state, layout: dropped.layout, active: id, lastOpened: id });
-  return true;
-}
-
-/** A divider moved. `commit` false while a drag is under way: the share is shown, not yet saved. */
-export function setPaneShare(axis: "cols" | "rows", share: number, commit = true): void {
-  const next = clampShare(share);
-  if (next === state.layout[axis]) {
-    if (commit) saveLayout(state.conversation, state.layout);
-    return;
-  }
-  set({ ...state, layout: { ...state.layout, [axis]: next } }, commit);
-}
 
 function closeDrawerFor(turn: string | null): void {
   if (turn) closedTurns.add(turn);

@@ -25,7 +25,7 @@ import RecordViewBody from "./RecordViewBody";
 import IncomingDeliveryBody from "./IncomingDeliveryBody";
 import TranscriptViewBody from "./TranscriptViewBody";
 import { jumpToTranscriptTimestamp, syncMinutesMarkers } from "../home/meetingCaptureStore";
-import WorksCanvasLauncher, { findWorksApp } from "./WorksCanvasLauncher";
+import { findWorksApp } from "./worksApp";
 import WorkbookPreview from "./workbook/WorkbookPreview";
 import { installedAppHref } from "../apps/appViewModel";
 import { readInstallationsGuarded, readInstallationsSnapshot, type Installation } from "../workspace-apps/workspaceApps";
@@ -34,9 +34,7 @@ import { attachmentHref } from "../home/AttachmentMedia";
 import BrowserPanel, { BrowserTabLabel } from "./BrowserPanel";
 import PdfOverlayDrawer from "./PdfOverlayDrawer";
 import { canvasChrome, setCanvasFull, setChatPeek, useCanvasChrome } from "./canvasChrome";
-import { effective, MULTI_MIN_WIDTH } from "./canvasLayout";
-import LayoutSwitcher from "./LayoutSwitcher";
-import PaneStage, { TAB_DRAG_TYPE } from "./PaneStage";
+import PaneStage from "./PaneStage";
 import { closeBrowserDrawer, focusBrowser, hideBrowser, isBrowserPanelShown, tabVisible, useBrowserTab } from "./browserStore";
 import {
   canvasSnapshot,
@@ -50,9 +48,7 @@ import {
   openIssueView,
   readWidth,
   selectVersion,
-  setLayoutMode,
   openAppViewEditable,
-  unpane,
   useCanvas,
   writeWidth,
   isArtifactTab,
@@ -544,18 +540,16 @@ export default function CanvasDrawer({
   linkedTranscriptSessionRef.current = linkedTranscriptSessionId;
   const handleJumpTranscriptTimestamp = useCallback((offsetMs: number) => {
     const sessionId = linkedTranscriptSessionRef.current;
-    if (sessionId) jumpToTranscriptTimestamp(sessionId, offsetMs);
+    if (sessionId) {
+      const transcript = canvasSnapshot().tabs.find((candidate) => candidate.transcript?.sessionId === sessionId);
+      if (transcript) focusTab(transcript.id);
+      jumpToTranscriptTimestamp(sessionId, offsetMs);
+    }
   }, []);
   // The width the operator dragged to wins; until then each kind has its own.
   const [dragWidth, setDragWidth] = useState(readWidth);
   const [expanded, setExpanded] = useState(false);
   const [canExpand, setCanExpand] = useState(false);
-  // The canvas can be as wide as panes need (it asks for that width itself once panes are chosen); the layout switcher is off where it cannot.
-  const [fits, setFits] = useState(false);
-  // Expanding would make it wide enough (the "panes saved" chip then offers that).
-  const [expandFits, setExpandFits] = useState(false);
-  // A tab being dragged by its strip entry lights the stage's drop zones.
-  const [dragged, setDragged] = useState<string | null>(null);
   // CAD-2690: the tab bar's right end, where an app view docks its actions.
   const [tabActions, setTabActions] = useState<HTMLElement | null>(null);
   const chrome = useCanvasChrome();
@@ -571,6 +565,12 @@ export default function CanvasDrawer({
   const tab = canvas.tabs.find((x) => x.id === canvas.active) ?? canvas.tabs[0] ?? null;
   const showBrowser = isBrowserPanelShown(canvas, browser);
   const rootRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (open) {
+      rootRef.current?.querySelector('[role="tab"][aria-selected="true"]')
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [open, tab?.id, showBrowser, hasBrowser, canvas.tabs.length]);
   const lastArtifactIdRef = useRef<string | null>(tab?.id ?? null);
   lastArtifactIdRef.current = tab?.id ?? lastArtifactIdRef.current;
   // Where focus goes when a control inside the drawer goes away (a closed or
@@ -603,7 +603,6 @@ export default function CanvasDrawer({
     closeBrowserDrawer();
   }, [handFocusOn]);
   const baseWant = dragWidth !== null ? clampWidth(dragWidth, viewport) : defaultWidthFor(showBrowser ? "html" : (tab?.kind ?? "md"), viewport);
-  const saved = effective(canvas.layout, canvas.tabs.map((x) => x.id));
   const [layout, setLayout] = useState<DrawerLayout>({ mode: "push", width: baseWant });
   const [canvasTop, setCanvasTop] = useState(0);
   const [, measureWorkspace] = useState(0);
@@ -623,17 +622,11 @@ export default function CanvasDrawer({
     if (!open) return;
     const surface: Surface = canvas.surface;
     const workspace = surface === "app" ? appWorkspaceBounds() : null;
-    // Saved panes ask for the width they need, but only where that width is really there: otherwise the canvas stays as it was.
-    const asked = drawerLayout(viewport, Math.max(baseWant, MULTI_MIN_WIDTH), surface, workspace, expanded);
-    const roomy = asked.mode !== "sheet" && asked.width >= MULTI_MIN_WIDTH;
-    const wanted = saved.panes.length >= 2 && roomy ? Math.max(baseWant, MULTI_MIN_WIDTH) : baseWant;
-    const next = drawerLayout(viewport, wanted, surface, workspace, expanded);
+    const next = drawerLayout(viewport, baseWant, surface, workspace, expanded);
     setLayout((cur) => (cur.mode === next.mode && cur.width === next.width && cur.right === next.right && cur.full === next.full ? cur : next));
     setCanvasTop(surface === "app" && next.mode === "cover" && !next.full && workspace !== null ? Math.max(0, workspace.top) : 0);
-    const widest = drawerLayout(viewport, wanted, surface, workspace, true);
+    const widest = drawerLayout(viewport, baseWant, surface, workspace, true);
     setCanExpand(expanded || widest.width > next.width);
-    setExpandFits(widest.mode !== "sheet" && widest.width >= MULTI_MIN_WIDTH);
-    setFits(roomy);
   });
 
   // The page makes room (push) or steps aside through these two attributes.
@@ -787,10 +780,6 @@ export default function CanvasDrawer({
 
   if (!open || (!tab && !showBrowser) || conversation === null) return null;
   const sheet = layout.mode === "sheet";
-  // Narrower than this, or on a phone sheet, panes fall back to tabs; the arrangement stays saved.
-  const multi = !sheet && layout.width >= MULTI_MIN_WIDTH;
-  // Where panes can be had: now, or by the canvas asking for the width (a layout choice or a drop does).
-  const canSplit = !sheet && (multi || fits);
 
   const working = canvas.working;
   const tabbed = canvas.tabs.length + (hasBrowser ? 1 : 0) > 1;
@@ -838,6 +827,11 @@ export default function CanvasDrawer({
       <div className="cv-main">
       {tabbed ? (
         <div className="cv-tabrow">
+        {sheet && !showBrowser && tab?.app ? (
+          <button type="button" className="cv-iconbtn cv-back" onClick={closeAll} aria-label={t("Back to chat")}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m15 18-6-6 6-6" /></svg>
+          </button>
+        ) : null}
         <div className="cv-tabs" role="tablist" aria-label={t("Artifacts")} onKeyDown={onTabListKeyDown}>
           {canvas.tabs.map((x) => {
             const on = !showBrowser && tab !== null && x.id === tab.id;
@@ -846,15 +840,6 @@ export default function CanvasDrawer({
                 key={x.id}
                 className="cv-tab"
                 data-active={on || undefined}
-                data-paned={(multi && saved.panes.includes(x.id)) || undefined}
-                draggable={canSplit}
-                onDragStart={(e) => {
-                  e.dataTransfer.setData(TAB_DRAG_TYPE, x.id);
-                  e.dataTransfer.setData("text/plain", x.title);
-                  e.dataTransfer.effectAllowed = "move";
-                  setDragged(x.id);
-                }}
-                onDragEnd={() => setDragged(null)}
               >
                 <button type="button" role="tab" aria-selected={on} className="cv-tab-label" onClick={() => focusTab(x.id)}>
                   {x.app ? <span className="cv-mark"><AppGlyph name={x.app.appLabel ?? x.app.tag} size="xs" /></span> : x.transcript ? <span className="cv-tab-kind num">REC</span> : x.project ? <span className="cv-tab-kind num">PRJ</span> : x.issue ? <span className="cv-tab-kind num">ISS</span> : null}
@@ -889,17 +874,6 @@ export default function CanvasDrawer({
             </span>
           ) : null}
         </div>
-        {canvas.tabs.length >= 2 ? (
-          <LayoutSwitcher
-            mode={multi ? saved.mode : "tabs"}
-            enabled={canSplit}
-            saved={multi ? 0 : saved.panes.length}
-            canExpand={canExpand && !expanded && expandFits}
-            onChoose={setLayoutMode}
-            onExpand={() => setExpanded(true)}
-          />
-        ) : null}
-        {hosted ? <WorksCanvasLauncher compact /> : null}
         <div className="cv-tabactions" ref={setTabActions} />
         </div>
       ) : null}
@@ -909,14 +883,9 @@ export default function CanvasDrawer({
         <PaneStage
           tabs={canvas.tabs}
           active={tab.id}
-          layout={canvas.layout}
-          multi={multi}
-          droppable={canSplit}
           hidden={showBrowser}
-          dragged={dragged}
-          onDragDone={() => setDragged(null)}
-          renderBody={(x, paned) => {
-            const paneClose = paned ? () => unpane(x.id) : undefined;
+          renderBody={(x) => {
+            const paneClose = undefined;
             return isArtifactTab(x) ? (
               <Body
                 key={`${x.id}@${x.selected}`}

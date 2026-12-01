@@ -34,12 +34,17 @@ async function main() {
     root.render(React.createElement(StatusChips, { readOnly: false, health: null, onRefresh: () => {}, variant: "header" }));
   });
   ok(aria().includes("Checking connection"), `pending header probe still checks: ${aria()}`);
+  ok(!mount.querySelector('button[aria-label="Refresh board"]'), "the header has no standalone refresh button");
 
+  let retried = false;
   await act(async () => {
-    root.render(React.createElement(StatusChips, { readOnly: false, health: "unavailable", onRefresh: () => {}, variant: "header" }));
+    root.render(React.createElement(StatusChips, { readOnly: false, health: "unavailable", onRefresh: () => { retried = true; }, variant: "header" }));
   });
   ok(aria().includes("Connection unavailable"), `failed header probe is unavailable: ${aria()}`);
   ok(!aria().includes("Checking connection"), `failed probe is not "checking": ${aria()}`);
+  const retry = mount.querySelector<HTMLButtonElement>('button[aria-label^="Connection unavailable"]');
+  retry?.click();
+  ok(retried, "the failed connection indicator still retries the request");
 
   await act(async () => {
     root.render(React.createElement(StatusChips, { readOnly: false, health: health("reachable"), onRefresh: () => {}, variant: "header" }));

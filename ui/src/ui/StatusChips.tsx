@@ -24,7 +24,6 @@ export default function StatusChips({
   const t = useTranslate();
   const header = variant === "header";
   const statusId = useId();
-  const refreshId = useId();
   const labelCls = header ? "sr-only" : undefined;
   const checking = health === null;
   const failed = health === "unavailable";
@@ -57,21 +56,21 @@ export default function StatusChips({
         <>
           {showDaemonState && (
             <span className="header-control-wrap">
-              <span tabIndex={0} role="img" aria-label={connection} aria-describedby={statusId}
-                className={`header-icon connection-icon ${checking ? "text-ink-500" : reachable ? "text-ink-400" : "text-warn"}`}>
-                {!checking && !reachable ? <IconWarning size={14} /> : <IconConnection size={14} />}
-                {reachable && <span className="connection-dot" aria-hidden />}
-              </span>
+              {failed ? (
+                <button type="button" onClick={onRefresh} className="header-icon connection-icon text-warn"
+                  aria-label={connection} aria-describedby={statusId}>
+                  <IconWarning size={14} />
+                </button>
+              ) : (
+                <span tabIndex={0} role="img" aria-label={connection} aria-describedby={statusId}
+                  className={`header-icon connection-icon ${checking ? "text-ink-500" : reachable ? "text-ink-400" : "text-warn"}`}>
+                  {!checking && !reachable ? <IconWarning size={14} /> : <IconConnection size={14} />}
+                  {reachable && <span className="connection-dot" aria-hidden />}
+                </span>
+              )}
               <span id={statusId} role="tooltip" className="header-tooltip">{connection}</span>
             </span>
           )}
-          <span className="header-control-wrap">
-            <button type="button" onClick={onRefresh} className="header-icon text-ink-400"
-              aria-label={t("Refresh board")} aria-describedby={refreshId}>
-              <IconRefresh size={14} />
-            </button>
-            <span id={refreshId} role="tooltip" className="header-tooltip">{t("Refresh board")}</span>
-          </span>
         </>
       ) : (
         <>

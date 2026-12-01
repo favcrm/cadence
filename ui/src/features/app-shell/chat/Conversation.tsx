@@ -2107,7 +2107,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
                 </span>
               )}
             </div>
-            <span className="assistant-scope truncate">{scopeDescriptor(actor.scope, t)}</span>
+            {actor.scope === "workspace" && <span className="assistant-scope truncate">{scopeDescriptor(actor.scope, t)}</span>}
           </div>
         </div>
         <div className="app-chat-head-tools">

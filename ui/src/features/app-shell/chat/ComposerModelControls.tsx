@@ -24,6 +24,16 @@ function EffortMeter({ bars }: { bars: 0 | 1 | 2 | 3 }) {
   );
 }
 
+function compactModelLabel(label: string, id: string): string {
+  const slash = id.indexOf("/");
+  if (slash === -1) return label;
+  if (label === id) return id.slice(id.lastIndexOf("/") + 1) || label;
+  const provider = id.slice(0, slash);
+  return label.slice(0, slash + 1).toLowerCase() === `${provider.toLowerCase()} `
+    ? label.slice(slash + 1)
+    : label;
+}
+
 /**
  * CAD-2792: Upward-opening searchable Model picker and direct 3-bar Thinking
  * Effort selector docked inside the chat composer footer.
@@ -196,7 +206,14 @@ export default function ComposerModelControls({
 
   if (!canPickModel) return null;
 
-  const displayModelLabel = activeEntry?.label ?? masterLabel ?? modelId ?? t("Default model");
+  const pendingModel = pending?.kind === "model" ? pending.id : null;
+  const displayModelId = pendingModel ?? modelId ?? activeSource?.model ?? activeEntry?.id ?? "";
+  const displayModelLabel = pendingModel
+    ? activeSource?.models.find((model) => model.id === pendingModel)?.label ?? pendingModel
+    : (activeEntry?.id === displayModelId ? activeEntry.label : masterLabel) ?? (displayModelId || t("Default model"));
+  const fullModelName = displayModelId && displayModelLabel !== displayModelId
+    ? `${displayModelLabel} (${displayModelId})`
+    : displayModelLabel;
   const activeEffort =
     master?.effort ??
     row?.effort ??
@@ -206,8 +223,9 @@ export default function ComposerModelControls({
     availableEfforts[0] ??
     null;
 
-  const showEffortPill =
-    canPickEffort && availableEfforts.length > 0 && activeEffort !== null;
+  const pendingEffort = pending?.kind === "effort" ? pending.id : null;
+  const effort = pendingEffort ?? activeEffort;
+  const effortLabel = effort === null ? null : t(effortShortLabel(effort));
 
   const toggle = (which: "model" | "effort") => {
     if (open === which) {
@@ -245,14 +263,15 @@ export default function ComposerModelControls({
           type="button"
           className="composer-pill"
           data-composer-model=""
-          title={`${modelId ?? activeSource?.model ?? displayModelLabel} — ${t("Configured model — pick a model")}`}
+          title={`${fullModelName} — ${t("Configured model — pick a model")}`}
+          aria-label={`${fullModelName} — ${t("Configured model — pick a model")}`}
           aria-haspopup="menu"
           aria-expanded={open === "model"}
           disabled={readOnly}
           onClick={() => toggle("model")}
         >
           <span className="composer-pill-label truncate">
-            {pending?.kind === "model" ? `${pending.id}…` : displayModelLabel}
+            {compactModelLabel(displayModelLabel, displayModelId)}{pendingModel !== null && "…"}
           </span>
           <span className="composer-pill-caret" aria-hidden="true">▾</span>
         </button>
@@ -351,27 +370,22 @@ export default function ComposerModelControls({
           )}
       </div>
 
-      {showEffortPill && (
+      {canPickEffort && availableEfforts.length > 0 && effortLabel !== null && (
         <div className="composer-pill-wrap">
           <button
             ref={effortTriggerRef}
             type="button"
             className="composer-pill composer-pill-effort"
             data-composer-effort=""
-            title={t("Thinking effort — pick a level")}
+            title={`${t("Thinking effort — pick a level")}: ${effortLabel}`}
+            aria-label={`${t("Thinking effort — pick a level")}: ${effortLabel}`}
             aria-haspopup="menu"
             aria-expanded={open === "effort"}
             disabled={readOnly}
             onClick={() => toggle("effort")}
           >
-            <EffortMeter
-              bars={effortMeterBars(pending?.kind === "effort" ? pending.id : activeEffort)}
-            />
-            <span className="composer-pill-label">
-              {pending?.kind === "effort"
-                ? `${t(effortShortLabel(pending.id))}…`
-                : t(effortShortLabel(activeEffort))}
-            </span>
+            <EffortMeter bars={effortMeterBars(effort)} />
+            <span className="composer-pill-label">{effortLabel}{pendingEffort !== null && "…"}</span>
             <span className="composer-pill-caret" aria-hidden="true">▾</span>
           </button>
 
