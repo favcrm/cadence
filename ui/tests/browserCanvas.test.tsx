@@ -2169,6 +2169,12 @@ for (const next of ["ended", "none"] as const) {
   assert(img && img.src === "data:image/jpeg;base64,c3ludGhldGlj", "active state displays sanitized preview image");
   const takeBtn = btn(m, "takeover")!;
   assert(takeBtn && !takeBtn.classList.contains("btn-primary"), "Take over is offered as secondary action");
+  await React.act(async () => {
+    canvasStore.openArtifact({ id: "joined-doc", version: 1, kind: "md", title: "Joined document" });
+  });
+  await click(el(m.host, "#bz-tab")!);
+  assert(el(m.host, '.bz-badge[title="Reading · Read-only"] svg'), "a signed-in Browser stays visibly read-only with multiple tabs");
+  assert(!el(m.host, "#bz-heading"), "the lock does not bring back the duplicate Browser title");
   await click(takeBtn);
   equal(board.takeovers, 1, "Take over calls POST /api/browser/handoff");
   equal(board.views, 1, "Take over opens Live View");

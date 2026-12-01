@@ -609,6 +609,7 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
   }, [active, conversation, phase, showFrame, b.session?.url]);
 
   const hasDock = b.stop === "confirm" || stopping || live;
+  const signedInReading = phase === "active" && b.session?.signedIn === true;
   const showPreview = phase === "active" && !showFrame && preview !== null;
   const canvasActions = sheet ? null : <>
     <button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")} title={t("Expand canvas")}>
@@ -640,21 +641,19 @@ export default function BrowserPanel({ conversation, active, sheet, expanded, ca
             </svg>
           </button>
         ) : null}
-        {!docked && <>
-        <span className="bz-globe"><GlobeIcon size={14} /></span>
-        <span className="bz-title">
-          <b id="bz-heading" tabIndex={-1} ref={heading}>{t("Browser")}</b>
-          <span className="bz-badge" style={{ "--c": TONE[st.tone] } as React.CSSProperties} role="status">
-            {phase === "active" && b.session?.signedIn ? (
+        {!docked && <span className="bz-globe"><GlobeIcon size={14} /></span>}
+        {(!docked || signedInReading) && <span className="bz-title">
+          {!docked && <b id="bz-heading" tabIndex={-1} ref={heading}>{t("Browser")}</b>}
+          <span className="bz-badge" style={{ "--c": TONE[st.tone] } as React.CSSProperties} role="status" title={docked ? st.text : undefined}>
+            {signedInReading ? (
               <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <rect x="4" y="11" width="16" height="10" rx="2" />
                 <path d="M8 11V7a4 4 0 0 1 8 0v4" />
               </svg>
             ) : null}
-            {st.text}
+            {docked ? <span className="sr-only">{st.text}</span> : st.text}
           </span>
-        </span>
-        </>}
+        </span>}
         {live && !showFrame && b.session?.url ? <Address url={b.session.url} /> : <span className="bz-gap" />}
         {hasDock ? (
           <div className="bz-actions" ref={dockRef} data-bz-dock tabIndex={-1} role="group" aria-label={t("Browser session actions")}>
