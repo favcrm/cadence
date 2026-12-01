@@ -30,6 +30,7 @@ import { Evidence } from "./Evidence";
 import { Fields } from "./Fields";
 import { PRIORITY_CHIP, STATUS_CHIP } from "./chips";
 import { WorkResult } from "./WorkResult";
+import DeliverableCard from "./DeliverableCard";
 import { Links } from "./Links";
 import { type IssuePageProps as Props } from "./issuePageProps";
 import { useLocale } from "../../lib/locale";
@@ -251,6 +252,11 @@ function PageBody({
 }) {
   const { t } = useLocale();
   const fieldsId = useId();
+  const projectsState = useQuery(resources.projects);
+  const projectPreset = useMemo(
+    () => (projectsState.data ?? []).find((p) => p.key === project)?.preset ?? null,
+    [projectsState.data, project],
+  );
   const { people, teammates } = useWorkspacePeopleDirectory(hosted === true, viewerSub);
   const items = useMemo(() => acceptanceItems(detail.body), [detail.body]);
   const pr = prRef(detail.refs);
@@ -467,7 +473,13 @@ function PageBody({
             </section>
           )}
           {activeTab === "overview" && (
-            <WorkResult
+            <>
+              <DeliverableCard
+                issue={detail}
+                readOnly={readOnly}
+                onUpdated={(resp) => onWrite(resp, `${detail.id} deliverable`)}
+              />
+              <WorkResult
               detail={detail}
               lane={lane}
               laneLoading={laneLoading}
@@ -530,6 +542,7 @@ function PageBody({
                 </>
               )}
             </WorkResult>
+            </>
           )}
           {activeTab === "activity" && (
             <Activity
@@ -606,6 +619,7 @@ function PageBody({
           <Fields
             detail={detail}
             epics={epics}
+            projectPreset={projectPreset}
             readOnly={readOnly}
             hosted={hosted === true}
             people={people}

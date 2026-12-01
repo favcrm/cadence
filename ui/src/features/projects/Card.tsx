@@ -72,6 +72,27 @@ export default function Card({
     );
   }
   if (pr) meta.push(<span key="pr">{pr}</span>);
+  if (t.due_date) {
+    const overdue = t.status !== "done" && t.status !== "dropped" && t.due_date < new Date().toISOString().slice(0, 10);
+    meta.push(
+      <span key="due" className={overdue ? "text-fail font-medium num" : "text-ink-400 num"} title={tr("Due date")}>
+        {overdue ? `${tr("Overdue")} ${t.due_date}` : t.due_date}
+      </span>,
+    );
+  }
+  if (t.deliverable) {
+    meta.push(
+      <span
+        key="deliv"
+        className={t.deliverable.status === "approved" ? "text-ok font-medium" : "text-accent font-medium"}
+        title={t.deliverable.summary}
+      >
+        {t.deliverable.status === "approved"
+          ? `${tr("Approved")} v${t.deliverable.version}`
+          : `${tr("Review")} v${t.deliverable.version}`}
+      </span>,
+    );
+  }
   if (t.checks.total > 0) {
     meta.push(
       <span key="ck" title={tr("checklist")}>

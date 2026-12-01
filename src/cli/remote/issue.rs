@@ -63,6 +63,10 @@ pub(super) fn build(action: &IssueAction, ctx: &Ctx<'_>) -> Result<Built> {
             file,
             status,
             request_id,
+            start_date,
+            due_date,
+            work_type,
+            checks,
         } => {
             // Every flag the hosted `issue_new` cannot honour is refused
             // here — never silently dropped onto the wire. The hosted
@@ -79,6 +83,18 @@ pub(super) fn build(action: &IssueAction, ctx: &Ctx<'_>) -> Result<Built> {
             }
             if id.is_some() {
                 unsupported.push("--id");
+            }
+            if start_date.is_some() {
+                unsupported.push("--start-date");
+            }
+            if due_date.is_some() {
+                unsupported.push("--due-date");
+            }
+            if work_type.is_some() {
+                unsupported.push("--work-type");
+            }
+            if !checks.is_empty() {
+                unsupported.push("--check");
             }
             if status.is_some() {
                 unsupported.push("--status");

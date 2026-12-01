@@ -38,16 +38,25 @@ export function ProjectDetailsCard({
   const baseName = projectDisplayName(resolvedProject ?? { key: projectKey });
   const baseGoal = resolvedProject?.goal?.trim() ?? "";
   const basePreset: ProjectPreset | "" = normalizeProjectPreset(resolvedProject?.preset);
-  const baselineSignature = `${projectKey}\n${baseName}\n${baseGoal}\n${basePreset}`;
+  const baseClient = resolvedProject?.client?.trim() ?? "";
+  const baseTargetDate = resolvedProject?.target_date?.trim() ?? "";
+  const baseFinancials = Boolean(resolvedProject?.financials_enabled);
+  const baselineSignature = `${projectKey}\n${baseName}\n${baseGoal}\n${basePreset}\n${baseClient}\n${baseTargetDate}\n${baseFinancials}`;
 
   const [name, setName] = useState(baseName);
   const [goal, setGoal] = useState(baseGoal);
   const [preset, setPreset] = useState<ProjectPreset | "">(basePreset);
+  const [clientName, setClientName] = useState(baseClient);
+  const [targetDate, setTargetDate] = useState(baseTargetDate);
+  const [financialsEnabled, setFinancialsEnabled] = useState(baseFinancials);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const nameId = useId();
   const goalId = useId();
+  const clientId = useId();
+  const targetDateId = useId();
+  const financialsId = useId();
   const presetLabelId = useId();
 
   const lastSyncedRef = useRef({
@@ -80,6 +89,9 @@ export function ProjectDetailsCard({
       setName(baseName);
       setGoal(baseGoal);
       setPreset(basePreset);
+      setClientName(baseClient);
+      setTargetDate(baseTargetDate);
+      setFinancialsEnabled(baseFinancials);
       setBusy(false);
       setError(null);
       lastSyncedRef.current = {
@@ -96,9 +108,12 @@ export function ProjectDetailsCard({
       setName(baseName);
       setGoal(baseGoal);
       setPreset(basePreset);
+      setClientName(baseClient);
+      setTargetDate(baseTargetDate);
+      setFinancialsEnabled(baseFinancials);
       lastSyncedRef.current.signature = baselineSignature;
     }
-  }, [projectKey, baselineSignature, baseName, baseGoal, basePreset]);
+  }, [projectKey, baselineSignature, baseName, baseGoal, basePreset, baseClient, baseTargetDate, baseFinancials]);
 
   const locked = readOnlyReason !== null;
   useEffect(() => {
@@ -106,10 +121,14 @@ export function ProjectDetailsCard({
   }, [locked]);
   const trimmedName = name.trim();
   const trimmedGoal = goal.trim();
+  const trimmedClient = clientName.trim();
   const dirty =
     trimmedName !== baseName.trim() ||
     trimmedGoal !== baseGoal ||
-    preset !== basePreset;
+    preset !== basePreset ||
+    trimmedClient !== baseClient ||
+    targetDate !== baseTargetDate ||
+    financialsEnabled !== baseFinancials;
 
   function markEdited() {
     lastSyncedRef.current.userEdited = true;
@@ -120,6 +139,9 @@ export function ProjectDetailsCard({
     setName(baseName);
     setGoal(baseGoal);
     setPreset(basePreset);
+    setClientName(baseClient);
+    setTargetDate(baseTargetDate);
+    setFinancialsEnabled(baseFinancials);
     setError(null);
     lastSyncedRef.current = {
       key: projectKey,
@@ -140,6 +162,9 @@ export function ProjectDetailsCard({
     if (trimmedName !== baseName.trim()) payload.name = trimmedName;
     if (trimmedGoal !== baseGoal) payload.goal = trimmedGoal;
     if (preset !== basePreset) payload.preset = preset;
+    if (trimmedClient !== baseClient) payload.client = trimmedClient;
+    if (targetDate !== baseTargetDate) payload.target_date = targetDate;
+    if (financialsEnabled !== baseFinancials) payload.financials_enabled = financialsEnabled;
 
     const epoch = activeRef.current.epoch;
     const generation = privateSessionGeneration();
@@ -281,6 +306,57 @@ export function ProjectDetailsCard({
             </p>
           )}
         </div>
+
+        <div className="project-create-row">
+          <div className="project-create-field">
+            <label className="project-create-label" htmlFor={clientId}>
+              {t("Client / Account")} <span className="project-create-optional">({t("optional")})</span>
+            </label>
+            <input
+              id={clientId}
+              className="project-create-input"
+              type="text"
+              value={clientName}
+              disabled={locked || busy}
+              onChange={(event) => {
+                markEdited();
+                setClientName(event.target.value);
+              }}
+              placeholder={t("e.g. Pacific Coffee HK")}
+              maxLength={120}
+            />
+          </div>
+          <div className="project-create-field">
+            <label className="project-create-label" htmlFor={targetDateId}>
+              {t("Target date")} <span className="project-create-optional">({t("optional")})</span>
+            </label>
+            <input
+              id={targetDateId}
+              className="project-create-input"
+              type="date"
+              value={targetDate}
+              disabled={locked || busy}
+              onChange={(event) => {
+                markEdited();
+                setTargetDate(event.target.value);
+              }}
+            />
+          </div>
+        </div>
+
+        <label htmlFor={financialsId} className="flex items-center gap-2 text-label text-ink-300 cursor-pointer">
+          <input
+            id={financialsId}
+            type="checkbox"
+            checked={financialsEnabled}
+            disabled={locked || busy}
+            onChange={(event) => {
+              markEdited();
+              setFinancialsEnabled(event.target.checked);
+            }}
+          />
+          <span>{t("Enable Project Financials tab (budget, quotations, invoices & vendors)")}</span>
+        </label>
 
         {readOnlyReason && (
           <p className="text-label text-ink-400">{readOnlyReason}</p>

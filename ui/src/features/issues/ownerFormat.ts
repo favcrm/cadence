@@ -4,7 +4,7 @@ import { slugifyHandle } from "../mentions/mentions";
 import type { HumanPerson } from "../threads/humanThreadsClient";
 import { selectCloudSpecialists } from "./hostedDispatchModel";
 
-/** Format stored ticket owners (`agents/<id>` -> `@alias`, `@handle` unchanged). */
+/** Format stored ticket owners (`agents/<id>` -> `@alias` when known, `usr_<id>` -> human label). */
 export function formatTicketOwner(
   owner: string | null | undefined,
   profiles?: readonly AgentProfile[] | null,
@@ -14,6 +14,10 @@ export function formatTicketOwner(
     const profileId = owner.slice("agents/".length);
     const profile = profiles?.find((p) => p.id === profileId);
     if (profile?.alias) return `@${profile.alias}`;
+  }
+  if (owner.startsWith("usr_")) {
+    const suffix = owner.slice(4);
+    return suffix.length > 8 ? `Member (${suffix.slice(0, 6)})` : `Member (${suffix})`;
   }
   return owner;
 }

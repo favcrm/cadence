@@ -123,6 +123,19 @@ pub struct Project {
     pub archive_changed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_changed_by: Option<String>,
+    /// CAD-2942: human display name, goal, domain preset, client, target date, and financials flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub financials_enabled: Option<bool>,
 }
 
 fn is_zero_u64(v: &u64) -> bool {
@@ -163,6 +176,11 @@ impl Project {
 /// Mint a new immutable project identity (AOS-274).
 pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
+}
+
+/// Look up one project by key (active or archived).
+pub fn get(pm_dir: &std::path::Path, key: &str) -> Result<Option<Project>> {
+    Ok(list(pm_dir)?.into_iter().find(|p| p.key == key))
 }
 
 /// Project visibility (AOS-274 / TASK-003). Exactly two values: there is
@@ -386,6 +404,12 @@ mod tests {
         for (key, prefix) in [("alpha", "ALP"), ("beta", "BET")] {
             let project = Project {
                 key: key.to_string(),
+                name: None,
+                goal: None,
+                preset: None,
+                client: None,
+                target_date: None,
+                financials_enabled: None,
                 prefix: prefix.to_string(),
                 repos: vec![Repo {
                     path: Some(repo.to_string_lossy().to_string()),
@@ -581,6 +605,12 @@ mod tests {
     fn identity_and_policy_round_trip() {
         let project = Project {
             key: "x".into(),
+            name: None,
+            goal: None,
+            preset: None,
+            client: None,
+            target_date: None,
+            financials_enabled: None,
             prefix: "X".into(),
             repos: Vec::new(),
             components: Vec::new(),

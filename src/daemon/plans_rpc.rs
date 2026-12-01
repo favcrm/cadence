@@ -1449,6 +1449,11 @@ impl Shared {
             issue: text("issue"),
             visibility,
             grants,
+            name: text("name"),
+            preset: text("preset"),
+            client: text("client"),
+            target_date: text("target_date"),
+            financials_enabled: params.get("financials_enabled").and_then(Value::as_bool),
         };
         let pm = self.pm()?;
         let out = crate::issue::project_new::run(

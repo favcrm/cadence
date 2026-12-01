@@ -69,6 +69,12 @@ pub fn card_rev(view: &View, rev: &str) -> IssueCard {
             done: view.checks_done,
             total: view.checks_total,
         },
+        start_date: f.start_date.clone(),
+        due_date: f.due_date.clone(),
+        work_type: f.work_type.clone(),
+        custom_fields: f.custom_fields.clone(),
+        deliverable: f.deliverable.clone(),
+        commercial: f.commercial.clone(),
     }
 }
 

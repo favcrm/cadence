@@ -90,6 +90,7 @@ import type {
   UpdateProjectInput,
   UpdateProjectResponse,
   ProjectContext,
+  ProjectFinancialsSummary,
   ProjectLifecycle,
   ProjectReviewWorkflowResponse,
   SaveProjectReviewWorkflowInput,
@@ -896,6 +897,107 @@ export const api = {
     post<ProjectLifecycle>(`/api/projects/${encodeURIComponent(project)}/archive`, req),
   restoreProject: (project: string, req: { confirmation: string; expected_revision: number }) =>
     post<ProjectLifecycle>(`/api/projects/${encodeURIComponent(project)}/restore`, req),
+  upsertMilestone: (
+    project: string,
+    req: {
+      id: string;
+      title: string;
+      exit?: string;
+      description?: string;
+      owner?: string;
+      start_date?: string;
+      target_date?: string;
+      status?: "planned" | "active" | "achieved" | "cancelled";
+    },
+  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/milestones`, req),
+  submitDeliverable: (id: string, req: { summary: string; artifact?: string }) =>
+    post<WriteResp>(`/api/issues/${encodeURIComponent(id)}/deliverable/submit`, req),
+  decideDeliverable: (
+    id: string,
+    req: { decision: "approved" | "changes_requested"; version: number; source: string; note?: string },
+  ) => post<WriteResp>(`/api/issues/${encodeURIComponent(id)}/deliverable/decide`, req),
+  projectFinancials: (project: string) =>
+    get<ProjectFinancialsSummary>(`/api/projects/${encodeURIComponent(project)}/financials`),
+  upsertBudgetLine: (
+    project: string,
+    req: { code: string; category: string; budget_minor: number; vendor_name?: string; currency?: string },
+  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/financials/budget`, req),
+  proposeVariation: (
+    project: string,
+    req: { title: string; cost_code: string; revenue_delta_minor?: number; cost_delta_minor?: number; task_id?: string },
+  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/financials/variations`, req),
+  approveVariation: (project: string, itemId: string, source = "board") =>
+    post<unknown>(
+      `/api/projects/${encodeURIComponent(project)}/financials/variations/${encodeURIComponent(itemId)}/approve`,
+      { source },
+    ),
+  draftQuotation: (
+    project: string,
+    req: {
+      direction: "client_quote" | "vendor_quote";
+      title: string;
+      amount_minor: number;
+      vendor_name?: string;
+      trade?: string;
+      cost_code?: string;
+      template_name?: string;
+      note?: string;
+      task_id?: string;
+    },
+  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/financials/quotations`, req),
+  awardVendorQuote: (project: string, itemId: string) =>
+    post<unknown>(
+      `/api/projects/${encodeURIComponent(project)}/financials/quotations/${encodeURIComponent(itemId)}/award`,
+      {},
+    ),
+  advanceClientQuote: (project: string, itemId: string) =>
+    post<unknown>(
+      `/api/projects/${encodeURIComponent(project)}/financials/quotations/${encodeURIComponent(itemId)}/advance`,
+      {},
+    ),
+  submitBill: (
+    project: string,
+    req: {
+      title: string;
+      amount_minor: number;
+      direction?: "vendor_bill" | "client_invoice";
+      vendor_name?: string;
+      cost_code?: string;
+      milestone_id?: string;
+      due_date?: string;
+      po_match?: boolean;
+      verified_match?: boolean;
+      flag_note?: string;
+      task_id?: string;
+    },
+  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/financials/invoices`, req),
+  draftClientInvoice: (project: string, itemId: string) =>
+    post<unknown>(
+      `/api/projects/${encodeURIComponent(project)}/financials/invoices/${encodeURIComponent(itemId)}/draft`,
+      {},
+    ),
+  approveVendorBill: (project: string, itemId: string) =>
+    post<unknown>(
+      `/api/projects/${encodeURIComponent(project)}/financials/bills/${encodeURIComponent(itemId)}/approve`,
+      {},
+    ),
+  assignVendor: (
+    project: string,
+    req: { name: string; trade?: string; contact_name?: string; payment_terms?: string; accounting_contact_ref?: string },
+  ) => post<unknown>(`/api/projects/${encodeURIComponent(project)}/financials/vendors`, req),
+  createShareLink: (
+    project: string,
+    req: { task_id: string; kind: "client_signoff" | "vendor_upload"; version?: number },
+  ) =>
+    post<{ id: string; url: string; token: string; task_id: string; kind: string; version: number }>(
+      `/api/projects/${encodeURIComponent(project)}/share-links`,
+      req,
+    ),
+  revokeShareLink: (project: string, itemId: string) =>
+    post<unknown>(
+      `/api/projects/${encodeURIComponent(project)}/share-links/${encodeURIComponent(itemId)}/revoke`,
+      {},
+    ),
   /** `GET /api/projects/<key>/policy` — the board's own policy record. The
    *  native and hosted shapes differ (CAD-2255), so this is handed back
    *  untyped and `features/projects/policyContract` validates it. */
@@ -985,6 +1087,11 @@ export const api = {
     blocked_by?: string[];
     /** CAD-140: the report/idea description, filed with the issue. */
     body?: string;
+    start_date?: string;
+    due_date?: string;
+    work_type?: string;
+    milestone?: string;
+    checklist?: string[];
     /** CAD-2188: a retry with the same key answers the ticket the first call made. */
     idempotency_key?: string;
   }) => write("POST", "/api/issues", req),
@@ -1000,6 +1107,11 @@ export const api = {
       body?: string;
       /** Replaces the tag list; `[]` clears it. */
       tags?: string[];
+      start_date?: string;
+      due_date?: string;
+      work_type?: string;
+      milestone?: string;
+      custom_fields?: Record<string, string>;
     },
     ifRev?: string,
   ) => write("PATCH", `/api/issues/${id}`, { ...patch, if_rev: ifRev }),

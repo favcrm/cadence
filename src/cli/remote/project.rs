@@ -25,6 +25,10 @@ pub(super) fn build(action: &ProjectCmd) -> Result<Built> {
             issue,
             visibility,
             grants,
+            preset,
+            client,
+            target_date,
+            financials,
         } => {
             // CAD-1950: the hosted create contract is `{key, name, prefix?}`
             // and records no access policy. Accepting the flags here would
@@ -53,6 +57,18 @@ pub(super) fn build(action: &ProjectCmd) -> Result<Built> {
             }
             if issue.is_some() {
                 local.push("--issue");
+            }
+            if preset.is_some() {
+                local.push("--preset");
+            }
+            if client.is_some() {
+                local.push("--client");
+            }
+            if target_date.is_some() {
+                local.push("--target-date");
+            }
+            if financials.is_some() {
+                local.push("--financials");
             }
             if !local.is_empty() {
                 return Err(Error::rejected(format!(
@@ -105,6 +121,13 @@ pub(super) fn build(action: &ProjectCmd) -> Result<Built> {
                 }
             }
             "project_ls"
+        }
+        ProjectCmd::Edit { .. } | ProjectCmd::Schema { .. } | ProjectCmd::Financials { .. } => {
+            return Err(unsupported(
+                "project edit/financials",
+                "remote org",
+                "hosted project edit and financials ship in AOS-842; run locally or via the board",
+            ));
         }
         ProjectCmd::Archive { .. } | ProjectCmd::Restore { .. } => {
             return Err(unsupported(

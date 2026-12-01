@@ -450,17 +450,14 @@ pub(crate) fn post_project(request: &mut Request, state_dir: &Path) -> HttpResp 
         prefix: Option<String>,
         goal: Option<String>,
         preset: Option<String>,
+        client: Option<String>,
+        target_date: Option<String>,
+        financials_enabled: Option<bool>,
         visibility: Option<String>,
         repo: Option<String>,
     }
 
-    const PRESETS: &[&str] = &[
-        "general",
-        "client_delivery",
-        "marketing",
-        "software",
-        "operations",
-    ];
+    const PRESETS: &[&str] = cadence_core::issue::PRESETS;
 
     let bytes = match read_body(request, JSON_CAP) {
         Ok(b) => b,
@@ -564,6 +561,24 @@ pub(crate) fn post_project(request: &mut Request, state_dir: &Path) -> HttpResp 
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    let client_name = req
+        .client
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let target_date = match req
+        .target_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => match cadence_core::issue::check_iso_date(raw) {
+            Ok(d) => Some(d),
+            Err(err) => return coded_response(400, "validation_failed", &err.to_string(), None),
+        },
+        None => None,
+    };
     let repo = req
         .repo
         .as_deref()
@@ -573,11 +588,26 @@ pub(crate) fn post_project(request: &mut Request, state_dir: &Path) -> HttpResp 
 
     let mut params = serde_json::Map::new();
     params.insert("key".to_string(), json!(key));
+    if let Some(name) = &name {
+        params.insert("name".to_string(), json!(name));
+    }
     if let Some(prefix) = &prefix {
         params.insert("prefix".to_string(), json!(prefix));
     }
     if let Some(goal) = &goal {
         params.insert("goal".to_string(), json!(goal));
+    }
+    if let Some(preset) = &preset {
+        params.insert("preset".to_string(), json!(preset));
+    }
+    if let Some(client_name) = &client_name {
+        params.insert("client".to_string(), json!(client_name));
+    }
+    if let Some(target_date) = &target_date {
+        params.insert("target_date".to_string(), json!(target_date));
+    }
+    if let Some(fin) = req.financials_enabled {
+        params.insert("financials_enabled".to_string(), json!(fin));
     }
     if let Some(repo) = &repo {
         params.insert("repo".to_string(), json!(repo));
@@ -605,6 +635,10 @@ pub(crate) fn post_project(request: &mut Request, state_dir: &Path) -> HttpResp 
             } else {
                 json!([])
             };
+            let fin_enabled = out
+                .get("financials_enabled")
+                .and_then(Value::as_bool)
+                .or(req.financials_enabled);
             let body = json!({
                 "project": {
                     "key": key,
@@ -612,6 +646,9 @@ pub(crate) fn post_project(request: &mut Request, state_dir: &Path) -> HttpResp 
                     "prefix": out_prefix,
                     "goal": goal,
                     "preset": preset,
+                    "client": client_name,
+                    "target_date": target_date,
+                    "financials_enabled": fin_enabled,
                     "components": [],
                     "repos": repos,
                 },
@@ -691,6 +728,142 @@ fn project_create_rpc_err(err: &Error) -> HttpResp {
         return coded_response(400, "validation_failed", &text, None);
     }
     super::home::rpc_err(err, "project_new")
+}
+
+fn relay_business_rpc(
+    request: &mut Request,
+    state_dir: &Path,
+    method: &str,
+    inject: &[(&str, &str)],
+    created: bool,
+) -> HttpResp {
+    let bytes = match read_body(request, JSON_CAP) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    let mut map = if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        serde_json::Map::new()
+    } else {
+        match parse_json::<Value>(&bytes) {
+            Ok(Value::Object(m)) => m,
+            Ok(_) => return err_response(400, "request body must be a JSON object"),
+            Err(resp) => return resp,
+        }
+    };
+    for (k, v) in inject {
+        map.insert((*k).to_string(), json!(v));
+    }
+    match client::rpc(state_dir, method, Value::Object(map)) {
+        Ok(out) => {
+            let body = serde_json::to_vec_pretty(&out).unwrap_or_default();
+            let mut resp = Response::from_data(body).with_status_code(StatusCode(if created {
+                201
+            } else {
+                200
+            }));
+            resp.add_header(Header::from_bytes("Content-Type", "application/json").unwrap());
+            resp
+        }
+        Err(err) if matches!(err, Error::Rejected(_)) || err.kind() == "rejected" => {
+            err_response(400, &err.to_string())
+        }
+        Err(err) => super::home::rpc_err(&err, method),
+    }
+}
+
+fn relay_agent_project_rpc(
+    request: &mut Request,
+    state_dir: &Path,
+    pm_dir: &Path,
+    key: &str,
+    caller: Option<&operator::Caller>,
+    method: &str,
+    created: bool,
+) -> HttpResp {
+    let Some(caller) = caller else {
+        return err_response(500, "unadmitted write");
+    };
+    let pm = match Pm::at(pm_dir) {
+        Ok(pm) => pm,
+        Err(e) => return err_response(503, &e.to_string()),
+    };
+    if crate::issue::project::get(&pm.dir, key)
+        .ok()
+        .flatten()
+        .is_none()
+        || super::project_policy::refused(&pm, key, caller.actor())
+    {
+        return err_response(404, "unknown project");
+    }
+    relay_business_rpc(request, state_dir, method, &[("project", key)], created)
+}
+
+fn post_deliverable_submit(
+    request: &mut Request,
+    state_dir: &Path,
+    pm_dir: &Path,
+    id: &str,
+    actor: &str,
+) -> HttpResp {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct DeliverableSubmitReq {
+        summary: String,
+        artifact: Option<String>,
+    }
+    let bytes = match read_body(request, JSON_CAP) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    let req: DeliverableSubmitReq = match parse_json(&bytes) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let pm = match Pm::at(pm_dir) {
+        Ok(pm) => pm,
+        Err(e) => return err_response(503, &e.to_string()),
+    };
+    match crate::issue::board::find_issue(&pm.dir, id) {
+        Ok(issue) => {
+            if super::project_policy::refused(&pm, &issue.project, actor) {
+                return err_response(404, "unknown issue");
+            }
+        }
+        Err(Error::Rejected(_)) => return err_response(404, "unknown issue"),
+        Err(e) => return err_response(503, &e.to_string()),
+    }
+    match issue_write::submit_deliverable(&pm, id, &req.summary, req.artifact.as_deref(), actor) {
+        Ok(out) => write_reply(&pm, state_dir, id, out, false),
+        Err(e) => write_err(&e),
+    }
+}
+
+fn post_deliverable_decide(
+    request: &mut Request,
+    state_dir: &Path,
+    pm_dir: &Path,
+    id: &str,
+) -> HttpResp {
+    let bytes = match read_body(request, JSON_CAP) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    let mut map = match parse_json::<Value>(&bytes) {
+        Ok(Value::Object(m)) => m,
+        Ok(_) => return err_response(400, "request body must be a JSON object"),
+        Err(resp) => return resp,
+    };
+    map.insert("id".to_string(), json!(id));
+    match client::rpc(state_dir, "issue_deliverable_decide", Value::Object(map)) {
+        Ok(out) => match Pm::at(pm_dir) {
+            Ok(pm) => write_reply(&pm, state_dir, id, out, false),
+            Err(_) => json_response(out),
+        },
+        Err(err) if matches!(err, Error::Rejected(_)) || err.kind() == "rejected" => {
+            err_response(400, &err.to_string())
+        }
+        Err(err) => super::home::rpc_err(&err, "issue_deliverable_decide"),
+    }
 }
 
 /// `POST /api/projects/<key>/policy` (CAD-1950): replace a project's
@@ -1481,7 +1654,8 @@ pub(crate) fn write_route(
             | RouteId::AgentRoles
             | RouteId::AutomaticUpdatesGet
             | RouteId::MemberAccessGet
-            | RouteId::ProjectLifecycle => {
+            | RouteId::ProjectLifecycle
+            | RouteId::ProjectFinancialsGet => {
                 err_response(500, "a read row reached the write dispatcher")
             }
             RouteId::SessionOpen => operator::open(&mut request, state_dir, opts),
@@ -1647,6 +1821,144 @@ pub(crate) fn write_route(
                 ),
                 None => err_response(500, "unadmitted write"),
             },
+            RouteId::ProjectPatch => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "project_patch",
+                &[("key", bound.get("key").unwrap_or_default())],
+                false,
+            ),
+            RouteId::MilestoneCreate => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "milestone_upsert",
+                &[("project", bound.get("key").unwrap_or_default())],
+                true,
+            ),
+            RouteId::IssueDeliverableSubmit => match caller.as_ref() {
+                Some(caller) => post_deliverable_submit(
+                    &mut request,
+                    state_dir,
+                    pm_dir,
+                    bound.get("issue").unwrap_or_default(),
+                    caller.actor(),
+                ),
+                None => err_response(500, "unadmitted write"),
+            },
+            RouteId::IssueDeliverableDecide => post_deliverable_decide(
+                &mut request,
+                state_dir,
+                pm_dir,
+                bound.get("issue").unwrap_or_default(),
+            ),
+            RouteId::ProjectBudgetUpsert => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "project_budget_upsert",
+                &[("project", bound.get("key").unwrap_or_default())],
+                false,
+            ),
+            RouteId::ProjectVariationPropose => relay_agent_project_rpc(
+                &mut request,
+                state_dir,
+                pm_dir,
+                bound.get("key").unwrap_or_default(),
+                caller.as_ref(),
+                "project_variation_propose",
+                true,
+            ),
+            RouteId::ProjectVariationApprove => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "project_variation_approve",
+                &[
+                    ("project", bound.get("key").unwrap_or_default()),
+                    ("id", bound.get("item").unwrap_or_default()),
+                ],
+                false,
+            ),
+            RouteId::ProjectQuotationDraft => relay_agent_project_rpc(
+                &mut request,
+                state_dir,
+                pm_dir,
+                bound.get("key").unwrap_or_default(),
+                caller.as_ref(),
+                "project_quotation_draft",
+                true,
+            ),
+            RouteId::ProjectVendorQuoteAward => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "project_vendor_quote_award",
+                &[
+                    ("project", bound.get("key").unwrap_or_default()),
+                    ("id", bound.get("item").unwrap_or_default()),
+                ],
+                false,
+            ),
+            RouteId::ProjectClientQuoteAdvance => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "project_client_quote_advance",
+                &[
+                    ("project", bound.get("key").unwrap_or_default()),
+                    ("id", bound.get("item").unwrap_or_default()),
+                ],
+                false,
+            ),
+            RouteId::ProjectBillSubmit => relay_agent_project_rpc(
+                &mut request,
+                state_dir,
+                pm_dir,
+                bound.get("key").unwrap_or_default(),
+                caller.as_ref(),
+                "project_bill_submit",
+                true,
+            ),
+            RouteId::ProjectClientInvoiceDraft => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "project_client_invoice_draft",
+                &[
+                    ("project", bound.get("key").unwrap_or_default()),
+                    ("id", bound.get("item").unwrap_or_default()),
+                ],
+                false,
+            ),
+            RouteId::ProjectVendorBillApprove => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "project_vendor_bill_approve",
+                &[
+                    ("project", bound.get("key").unwrap_or_default()),
+                    ("id", bound.get("item").unwrap_or_default()),
+                ],
+                false,
+            ),
+            RouteId::ProjectVendorAssign => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "project_vendor_assign",
+                &[("project", bound.get("key").unwrap_or_default())],
+                true,
+            ),
+            RouteId::ProjectShareLinkCreate => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "project_share_link_create",
+                &[("project", bound.get("key").unwrap_or_default())],
+                true,
+            ),
+            RouteId::ProjectShareLinkRevoke => relay_business_rpc(
+                &mut request,
+                state_dir,
+                "project_share_link_revoke",
+                &[
+                    ("project", bound.get("key").unwrap_or_default()),
+                    ("id", bound.get("item").unwrap_or_default()),
+                ],
+                false,
+            ),
             RouteId::CatalogInstall => explorer_write(
                 &mut request,
                 state_dir,
@@ -2519,7 +2831,11 @@ pub(crate) fn write_route(
         // CAD-140: a blank body keeps `new_issue`'s default; a real one
         // is capped like `cadence report`'s (BODY_MAX) so a paste cannot
         // stuff the tracker through the board in one call.
-        let body = req.body.as_deref().map(str::trim).filter(|b| !b.is_empty());
+        let composed_body = issue_write::append_acceptance_checklist(
+            req.body.as_deref(),
+            req.checklist.as_deref().unwrap_or(&[]),
+        );
+        let body = composed_body.as_deref();
         if body.is_some_and(|b| b.len() > crate::issue::report::BODY_MAX) {
             send(
                 request,
@@ -2568,6 +2884,33 @@ pub(crate) fn write_route(
         ) {
             Ok(out) => {
                 let new_id = out["id"].as_str().unwrap_or_default().to_string();
+                let has_extra = req.start_date.is_some()
+                    || req.due_date.is_some()
+                    || req.work_type.is_some()
+                    || req.milestone.is_some()
+                    || req.custom_fields.is_some()
+                    || req.commercial.is_some();
+                if has_extra {
+                    if let Err(e) = issue_write::patch_issue(
+                        &pm,
+                        &new_id,
+                        &issue_write::IssuePatch {
+                            start_date: req.start_date,
+                            due_date: req.due_date,
+                            work_type: req.work_type,
+                            milestone: req.milestone,
+                            custom_fields: req.custom_fields,
+                            commercial: req.commercial,
+                            ..Default::default()
+                        },
+                        None,
+                        &actor,
+                        Some(state_dir),
+                    ) {
+                        send(request, write_err(&e));
+                        return;
+                    }
+                }
                 send(request, write_reply(&pm, state_dir, &new_id, out, true));
             }
             Err(e) => send(request, write_err(&e)),
@@ -2657,6 +3000,12 @@ pub(crate) fn write_route(
                             title: req.title,
                             body: req.body,
                             tags: req.tags,
+                            start_date: req.start_date,
+                            due_date: req.due_date,
+                            work_type: req.work_type,
+                            milestone: req.milestone,
+                            custom_fields: req.custom_fields,
+                            commercial: req.commercial,
                         },
                         req.if_rev.as_deref(),
                         &actor,

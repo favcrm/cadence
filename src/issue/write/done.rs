@@ -21,6 +21,22 @@ pub(crate) fn apply_pairs(
                  `cadence issue epic stage <EPIC> <stage>`",
             ));
         }
+        if let Some(custom_key) = key.strip_prefix("custom.") {
+            if !model::valid_custom_key(custom_key) {
+                return Err(Error::rejected(format!(
+                    "Invalid custom field key '{custom_key}'"
+                )));
+            }
+            if value.trim().is_empty() {
+                front.custom_fields.remove(custom_key);
+            } else {
+                let mut next = front.custom_fields.clone();
+                next.insert(custom_key.to_string(), value.trim().to_string());
+                front.custom_fields = model::normalize_custom_fields(&next)?;
+            }
+            changed.push(format!("{key}={value}"));
+            continue;
+        }
         if !model::SETTABLE.contains(&key) {
             return Err(Error::rejected(format!(
                 "'{key}' is not settable — one of {}",
@@ -83,6 +99,26 @@ pub(crate) fn apply_pairs(
                     )));
                 }
                 front.size = (!size.is_empty()).then_some(size);
+            }
+            "start_date" => {
+                if !value.is_empty() {
+                    model::check_iso_date(value)?;
+                }
+                front.start_date = (!value.is_empty()).then(|| value.to_string());
+            }
+            "due_date" => {
+                if !value.is_empty() {
+                    model::check_iso_date(value)?;
+                }
+                front.due_date = (!value.is_empty()).then(|| value.to_string());
+            }
+            "work_type" => {
+                if !value.is_empty() && !model::valid_custom_key(value) {
+                    return Err(Error::rejected(format!(
+                        "Invalid work_type '{value}' — lowercase letters, digits or underscores"
+                    )));
+                }
+                front.work_type = (!value.is_empty()).then(|| value.to_string());
             }
             _ => unreachable!(),
         }

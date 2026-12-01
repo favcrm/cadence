@@ -4355,6 +4355,10 @@ mod read_contract_tests {
                 issue: None,
                 visibility: None,
                 grants: vec![],
+                preset: None,
+                client: None,
+                target_date: None,
+                financials: None,
             },
         })
         .unwrap();
@@ -4377,6 +4381,10 @@ mod read_contract_tests {
                 issue: None,
                 visibility: None,
                 grants: vec![],
+                preset: None,
+                client: None,
+                target_date: None,
+                financials: None,
             },
         })
         .unwrap_err();
@@ -4392,6 +4400,10 @@ mod read_contract_tests {
                 issue: None,
                 visibility: None,
                 grants: vec![],
+                preset: None,
+                client: None,
+                target_date: None,
+                financials: None,
             },
         })
         .unwrap_err();
@@ -4428,6 +4440,10 @@ mod read_contract_tests {
                     issue: None,
                     visibility,
                     grants,
+                    preset: None,
+                    client: None,
+                    target_date: None,
+                    financials: None,
                 },
             })
             .unwrap_err();

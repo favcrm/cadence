@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::issue::model::{self, Front, Ref};
 use crate::issue::{board, parse, project, time, Pm, PmLock};
 
+mod deliverable;
 mod done;
 mod edit;
 mod new;
@@ -22,6 +23,29 @@ mod projects;
 mod rev;
 mod stage;
 mod ticket;
+
+pub use deliverable::{decide_deliverable, submit_deliverable};
+
+/// Append non-empty checklist items as a `## Acceptance` `- [ ]` block.
+pub fn append_acceptance_checklist(body: Option<&str>, items: &[String]) -> Option<String> {
+    let base = body.map(str::trim).filter(|b| !b.is_empty());
+    let clean: Vec<&str> = items
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if clean.is_empty() {
+        return base.map(str::to_string);
+    }
+    let mut block = String::from("## Acceptance\n");
+    for item in clean {
+        block.push_str(&format!("- [ ] {item}\n"));
+    }
+    Some(match base {
+        Some(existing) => format!("{existing}\n\n{block}"),
+        None => block,
+    })
+}
 
 use done::check_done_evidence;
 #[cfg(test)]
@@ -63,9 +87,9 @@ pub use projects::save_front;
 #[cfg(not(all(debug_assertions, feature = "test-seam")))]
 pub(crate) use projects::save_front;
 pub use projects::{
-    archive_project, private_available, project_add, project_blockers, project_lifecycle_checked,
-    read_project_policy, require_project_active, restore_project, set_acceptance,
-    set_project_policy, set_project_remote, PRIVATE_UNAVAILABLE,
+    archive_project, patch_project, private_available, project_add, project_blockers,
+    project_lifecycle_checked, read_project_policy, require_project_active, restore_project,
+    set_acceptance, set_project_policy, set_project_remote, ProjectPatch, PRIVATE_UNAVAILABLE,
 };
 pub(crate) use projects::{check_tags, split_tags};
 #[doc(hidden)]
@@ -1081,6 +1105,7 @@ mod tests {
                 title: None,
                 body: None,
                 tags: None,
+                ..Default::default()
             },
             None,
             "t",
@@ -1132,6 +1157,7 @@ mod tests {
                 title: None,
                 body: None,
                 tags: None,
+                ..Default::default()
             },
             None,
             "t",

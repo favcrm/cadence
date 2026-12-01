@@ -15,6 +15,7 @@ import {
   type CardAccessState,
 } from "../canvas/boardView";
 import { openProjectView, useCanvas } from "../canvas/canvasStore";
+import { projectPresetLabel } from "../projects/projectCreate";
 import { parseProjectRef, plainText, type ProjectCardModel } from "./chatCards";
 import type { ThreadEntry } from "./thread";
 
@@ -188,6 +189,15 @@ function ProjectCardLoaded({
         <div className="projcard-metrics">
           <div className="projcard-headmeta">
             <span className="projcard-key num">{projectRow?.prefix ?? model.project.toUpperCase()}</span>
+            {projectPresetLabel(projectRow?.preset) && (
+              <span className="chip bg-ink-800 text-ink-300">{projectPresetLabel(projectRow?.preset)}</span>
+            )}
+            {projectRow?.client && (
+              <span className="text-micro text-ink-400">{projectRow.client}</span>
+            )}
+            {projectRow?.target_date && (
+              <span className="num text-micro text-ink-400">· {t("Target")} {projectRow.target_date}</span>
+            )}
             {stats && stats.total > 0 ? (
               <>
                 <span className={`projcard-health projcard-health-${healthTone}`}>{healthLabel}</span>

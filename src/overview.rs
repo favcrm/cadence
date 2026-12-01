@@ -2877,6 +2877,12 @@ mod tests {
             archive_revision: 0,
             archive_changed_at: None,
             archive_changed_by: None,
+            name: None,
+            goal: None,
+            preset: None,
+            client: None,
+            target_date: None,
+            financials_enabled: None,
         };
         // Path match against BUILD_ROOT (this crate's checkout) never
         // hits the temp clone — remote match does when remote differs…
@@ -2921,6 +2927,12 @@ mod tests {
             archive_revision: 0,
             archive_changed_at: None,
             archive_changed_by: None,
+            name: None,
+            goal: None,
+            preset: None,
+            client: None,
+            target_date: None,
+            financials_enabled: None,
         };
         assert!(build_repo_match(&[other]).is_none());
     }

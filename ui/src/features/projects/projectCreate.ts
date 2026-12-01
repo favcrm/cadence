@@ -24,6 +24,16 @@ export const PROJECT_PRESETS: readonly ProjectPresetOption[] = [
     hint: "Campaigns, content calendars, and launches",
   },
   {
+    value: "design",
+    label: "Design",
+    hint: "Brand systems, creative concepts, and client sign-offs",
+  },
+  {
+    value: "construction",
+    label: "Construction",
+    hint: "Site fit-outs, trade subcontracts, inspections, and variations",
+  },
+  {
     value: "software",
     label: "Software",
     hint: "Engineering tasks, repositories, and releases",

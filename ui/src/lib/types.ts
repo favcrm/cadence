@@ -291,6 +291,9 @@ export interface Project {
   prefix: string;
   goal?: string | null;
   preset?: string | null;
+  client?: string | null;
+  target_date?: string | null;
+  financials_enabled?: boolean | null;
   components: string[];
   /** Declared tag vocabulary — empty accepts any well-formed tag. */
   tags?: string[];
@@ -306,8 +309,106 @@ export type ProjectPreset =
   | "general"
   | "client_delivery"
   | "marketing"
+  | "design"
+  | "construction"
   | "software"
   | "operations";
+
+export interface ProjectBudgetLine {
+  id: string;
+  code: string;
+  category: string;
+  vendor_name: string;
+  currency: string;
+  budget_minor: number;
+  committed_minor: number;
+  actual_minor: number;
+}
+
+export interface ProjectVariation {
+  id: string;
+  title: string;
+  cost_code: string;
+  revenue_delta_minor: number;
+  cost_delta_minor: number;
+  status: "pending" | "approved" | "rejected";
+  task_id?: string | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
+}
+
+export interface ProjectQuotation {
+  id: string;
+  direction: "client_quote" | "vendor_quote";
+  title: string;
+  vendor_name: string;
+  trade: string;
+  cost_code: string;
+  template_name: string;
+  amount_minor: number;
+  status: string;
+  note: string;
+  task_id?: string | null;
+}
+
+export interface ProjectInvoiceBill {
+  id: string;
+  direction: "client_invoice" | "vendor_bill";
+  title: string;
+  vendor_name: string;
+  cost_code: string;
+  milestone_id?: string | null;
+  amount_minor: number;
+  due_date: string;
+  status: string;
+  po_match: boolean;
+  verified_match: boolean;
+  flag_note: string;
+  accounting_doc_ref?: string | null;
+  task_id?: string | null;
+}
+
+export interface ProjectVendor {
+  id: string;
+  name: string;
+  trade: string;
+  contact_name: string;
+  payment_terms: string;
+  accounting_contact_ref: string;
+  committed_minor: number;
+  paid_minor: number;
+}
+
+export interface ProjectShareLink {
+  id: string;
+  task_id: string;
+  kind: "client_signoff" | "vendor_upload";
+  version: number;
+  status: "active" | "revoked";
+  created_by: string;
+  created_at: string;
+}
+
+export interface ProjectFinancialsSummary {
+  project: string;
+  currency: string;
+  kpis: {
+    contract_minor: number;
+    budget_minor: number;
+    committed_minor: number;
+    actual_minor: number;
+    billed_minor: number;
+    forecast_margin_pct: number;
+    pending_variations: number;
+    pending_bills: number;
+  };
+  budget_lines: ProjectBudgetLine[];
+  variations: ProjectVariation[];
+  quotations: ProjectQuotation[];
+  invoices_bills: ProjectInvoiceBill[];
+  vendors: ProjectVendor[];
+  share_links: ProjectShareLink[];
+}
 
 export type ReviewWorkflowEvidenceKind = "standards" | "spec-security" | "general";
 
@@ -370,6 +471,9 @@ export interface CreateProjectInput {
   prefix?: string;
   goal?: string;
   preset?: ProjectPreset;
+  client?: string;
+  target_date?: string;
+  financials_enabled?: boolean;
   visibility?: "workspace-visible" | "private";
   repo?: string;
 }
@@ -384,6 +488,9 @@ export interface UpdateProjectInput {
   name?: string;
   goal?: string | null;
   preset?: ProjectPreset | "" | null;
+  client?: string | null;
+  target_date?: string | null;
+  financials_enabled?: boolean;
 }
 
 export interface UpdateProjectResponse {

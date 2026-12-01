@@ -1912,6 +1912,34 @@ fn read_dispatch(
                 Err(error) => err_response(503, &error.to_string()),
             }
         }
+        endpoints::RouteId::ProjectFinancialsGet => {
+            let key = bound.get("key").unwrap_or_default();
+            let actor = match admission.map(|a| operator::read_actor(a, request, state_dir, opts)) {
+                Some(Ok(actor)) => actor,
+                Some(Err(resp)) => return resp,
+                None => return err_response(503, "read admission is missing"),
+            };
+            let pm = match Pm::at(pm_dir) {
+                Ok(pm) => pm,
+                Err(error) => return err_response(503, &error.to_string()),
+            };
+            if crate::issue::project::get(&pm.dir, key)
+                .ok()
+                .flatten()
+                .is_none()
+                || super::project_policy::refused(&pm, key, &actor)
+            {
+                return err_response(404, "unknown project");
+            }
+            match client::rpc(
+                state_dir,
+                "project_financials_summary",
+                json!({ "project": key }),
+            ) {
+                Ok(out) => json_response(out),
+                Err(e) => err_response(503, &e.to_string()),
+            }
+        }
         _ => err_response(500, "a write row reached the read dispatcher"),
     }
 }

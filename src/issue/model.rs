@@ -6,12 +6,14 @@
 //! parent.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use crate::error::{Error, Result};
 
 pub use cadence_core::issue::{
-    check_id, check_key, check_priority, check_status, normalize_tags, valid_id, valid_key,
-    valid_tag, Ref, PRIORITIES, STATUSES, TAG_MAX,
+    check_id, check_iso_date, check_key, check_preset, check_priority, check_status,
+    normalize_custom_fields, normalize_tags, valid_custom_key, valid_id, valid_key, valid_tag,
+    DeliverableRecord, Ref, TaskCommercial, PRESETS, PRIORITIES, STATUSES, TAG_MAX,
 };
 
 /// Link fields stored on one side only; inverses are computed.
@@ -31,6 +33,9 @@ pub const SETTABLE: &[&str] = &[
     "milestone",
     "size",
     "paths",
+    "start_date",
+    "due_date",
+    "work_type",
 ];
 /// CAD-405 work-item types. An issue without `type` is an `epic` when
 /// it has children (or carries a plan) and a `task` otherwise.
@@ -147,6 +152,23 @@ pub struct Front {
     pub duplicate_of: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<Ref>,
+    /// CAD-2942: optional calendar start/due dates (`YYYY-MM-DD`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    /// CAD-2942: business-friendly work item type (e.g. `deliverable`, `inspection`, `campaign`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_type: Option<String>,
+    /// CAD-2943: preset-seeded custom fields (`key -> value`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub custom_fields: BTreeMap<String, String>,
+    /// CAD-2941: structured deliverable submission & owner sign-off record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliverable: Option<DeliverableRecord>,
+    /// CAD-2944: optional commercial/financial link metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commercial: Option<TaskCommercial>,
     pub created: String,
 }
 
@@ -176,6 +198,12 @@ impl Front {
             relates: vec![],
             duplicate_of: None,
             refs: vec![],
+            start_date: None,
+            due_date: None,
+            work_type: None,
+            custom_fields: BTreeMap::new(),
+            deliverable: None,
+            commercial: None,
             created: created.to_string(),
         }
     }

@@ -1223,6 +1223,72 @@ fn build_and_finalize_start(
     Ok(out)
 }
 
+/// CAD-2942: start a task on a repo-less business project by creating a
+/// task-scoped workspace directory `<pm>/<project>/<ID>/workspace/`, moving
+/// `backlog|ready` -> `doing`, and recording claim + workspace ref.
+fn start_repoless_workspace(req: &StartRequest<'_>, pre: &PreClaimContext) -> Result<Value> {
+    if let Some(by) = &req.args.by {
+        claim::check_alias(by, "--by")?;
+    }
+    let requester = write::actor_who(req.actor, req.args.by.as_deref());
+    let ws = pre.dir.join("workspace");
+    std::fs::create_dir_all(&ws).map_err(|e| {
+        Error::rejected(format!(
+            "cannot create task workspace {}: {e}",
+            ws.display()
+        ))
+    })?;
+    let ws_str = ws.to_string_lossy().into_owned();
+
+    let lock = req.pm.lock_for_paths(std::slice::from_ref(&pre.dir))?;
+    let (mut front, body) = write::load_front(&pre.dir)?;
+    if matches!(front.status.as_str(), "backlog" | "ready") {
+        front.status = "doing".to_string();
+    }
+    if front.claim.is_none() {
+        front.claim = Some(claim::new_claim(&requester, req.args.take_over.clone()));
+    }
+    if let Some(owner) = &req.args.owner {
+        front.owner = Some(owner.clone());
+    } else if front.owner.is_none() {
+        front.owner = Some(requester.clone());
+    }
+    let has_ws = front
+        .refs
+        .iter()
+        .any(|r| r.kind == "workspace" && r.path.as_deref() == Some(ws_str.as_str()));
+    if !has_ws {
+        front.refs.push(Ref {
+            kind: "workspace".to_string(),
+            url: None,
+            path: Some(ws_str.clone()),
+            label: Some("task workspace".to_string()),
+            closed: None,
+            worktree: None,
+            cargo_target: None,
+            agent: None,
+        });
+    }
+    let file = pre.dir.join("issue.md");
+    write::save_front(&pre.dir, &front, &body)?;
+    write::commit_scoped(
+        req.pm,
+        &lock,
+        std::slice::from_ref(&file),
+        &format!("{}: start workspace", front.id),
+        &[front.id.as_str()],
+        req.actor,
+    )?;
+    Ok(json!({
+        "id": front.id,
+        "mode": "workspace",
+        "workspace": ws_str,
+        "status": front.status,
+        "owner": front.owner,
+        "committed": true,
+    }))
+}
+
 pub(super) fn run_with_verified_job(
     pm: &Pm,
     id: &str,
@@ -1240,6 +1306,9 @@ pub(super) fn run_with_verified_job(
         verified_job: verified_draft.map(|(job, _)| job),
     };
     let pre = validate_pre_claim(&req)?;
+    if args.repo.is_none() && declared_repos(&pre.project).is_empty() && args.job.is_none() {
+        return start_repoless_workspace(&req, &pre);
+    }
     let init = resolve_initial_base(args, &pre, verified_draft)?;
 
     // CAD-383: who is asking, and the owner this start would record.

@@ -169,6 +169,8 @@ mod assistant_memory_tidy;
 mod automatic_upgrade_consent;
 #[path = "daemon/bootstrap_files.rs"]
 mod bootstrap_files;
+#[path = "daemon/business_rpc.rs"]
+mod business_rpc;
 #[cfg(all(test, unix, feature = "test-seam"))]
 #[path = "daemon/cached_return_tests.rs"]
 mod cached_return_tests;

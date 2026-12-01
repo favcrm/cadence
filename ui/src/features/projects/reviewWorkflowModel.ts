@@ -193,11 +193,43 @@ const GENERAL_SUGGESTIONS: PresetSlotTemplate[] = [
   },
 ];
 
+const DESIGN_SLOTS: PresetSlotTemplate[] = [
+  {
+    key: "visual-direction",
+    label: "Visual direction & brand",
+    evidence_kind: "standards",
+    brief: "Check visual hierarchy, brand typography, spacing, and alignment with the creative brief.",
+  },
+  {
+    key: "client-readiness",
+    label: "Client presentation readiness",
+    evidence_kind: "general",
+    brief: "Confirm mockups, export specs, and notes are ready for client critique and sign-off.",
+  },
+];
+
+const CONSTRUCTION_SLOTS: PresetSlotTemplate[] = [
+  {
+    key: "site-inspection",
+    label: "Site & safety inspection",
+    evidence_kind: "spec-security",
+    brief: "Verify drawings, site photos, material specs, and safety compliance before handover.",
+  },
+  {
+    key: "cost-variation-check",
+    label: "Cost & variation check",
+    evidence_kind: "general",
+    brief: "Confirm trade scope, cost codes, and variation orders match approved commercial terms.",
+  },
+];
+
 export function normalizePreset(preset: string | null | undefined): ProjectPreset {
   if (
     preset === "software" ||
     preset === "client_delivery" ||
     preset === "marketing" ||
+    preset === "design" ||
+    preset === "construction" ||
     preset === "operations" ||
     preset === "general"
   ) {
@@ -208,6 +240,20 @@ export function normalizePreset(preset: string | null | undefined): ProjectPrese
 
 export function presetWorkflowDefaults(preset: string | null | undefined): PresetWorkflowDefaults {
   switch (normalizePreset(preset)) {
+    case "design":
+      return {
+        label: "Design & Creative",
+        defaultAction: "accept_artifact",
+        starterSlots: DESIGN_SLOTS,
+        suggestions: GENERAL_SUGGESTIONS,
+      };
+    case "construction":
+      return {
+        label: "Construction & Fit-Out",
+        defaultAction: "accept_artifact",
+        starterSlots: CONSTRUCTION_SLOTS,
+        suggestions: OPERATIONS_SUGGESTIONS,
+      };
     case "software":
       return {
         label: "Software engineering",

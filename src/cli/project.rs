@@ -101,6 +101,145 @@ pub(crate) enum ProjectCmd {
         /// re-running this verb — use `issue project policy`.
         #[arg(long = "grant")]
         grants: Vec<String>,
+        /// Business preset (`general`, `client_delivery`, `marketing`, `design`,
+        /// `construction`, `operations`, `software`).
+        #[arg(long)]
+        preset: Option<String>,
+        /// Optional client or account name.
+        #[arg(long)]
+        client: Option<String>,
+        /// Optional target completion date (`YYYY-MM-DD`).
+        #[arg(long = "target-date")]
+        target_date: Option<String>,
+        /// Enable or disable the Project Financials tab (`true` or `false`).
+        #[arg(long)]
+        financials: Option<bool>,
+    },
+    /// Update project display metadata (operator-only).
+    Edit {
+        /// Project key.
+        key: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        goal: Option<String>,
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long)]
+        client: Option<String>,
+        #[arg(long = "target-date")]
+        target_date: Option<String>,
+        #[arg(long)]
+        financials: Option<bool>,
+    },
+    /// Inspect a project's preset, stages, curated custom_fields, and milestones.
+    Schema {
+        /// Project key.
+        key: String,
+    },
+    /// Project Financials: budget lines, variations, quotations, invoices/bills, and vendors.
+    Financials {
+        /// Project key.
+        key: String,
+        #[command(subcommand)]
+        action: FinancialsCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum FinancialsCmd {
+    /// Show KPI summary, budget lines, variations, quotations, invoices/bills, and vendors.
+    Summary,
+    /// Upsert a cost-code budget line (operator-only).
+    BudgetSet {
+        #[arg(long)]
+        code: String,
+        #[arg(long)]
+        category: String,
+        #[arg(long = "budget-minor")]
+        budget_minor: i64,
+        #[arg(long)]
+        vendor: Option<String>,
+        #[arg(long)]
+        currency: Option<String>,
+    },
+    /// Propose a change-order variation (starts pending).
+    VariationPropose {
+        #[arg(long)]
+        title: String,
+        #[arg(long = "cost-code")]
+        cost_code: String,
+        #[arg(long = "revenue-delta-minor", default_value_t = 0)]
+        revenue_delta_minor: i64,
+        #[arg(long = "cost-delta-minor", default_value_t = 0)]
+        cost_delta_minor: i64,
+        #[arg(long)]
+        task: Option<String>,
+    },
+    /// Approve a pending variation (operator-only).
+    VariationApprove {
+        id: String,
+        #[arg(long, default_value = "operator-cli")]
+        source: String,
+    },
+    /// Draft a client or vendor quotation.
+    QuoteDraft {
+        #[arg(long)]
+        direction: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long = "amount-minor")]
+        amount_minor: i64,
+        #[arg(long)]
+        vendor: Option<String>,
+        #[arg(long)]
+        trade: Option<String>,
+        #[arg(long = "cost-code")]
+        cost_code: Option<String>,
+        #[arg(long)]
+        template: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Award a vendor quotation (operator-only).
+    QuoteAward { id: String },
+    /// Advance a client quotation (`draft` -> `sent` -> `accepted`, operator-only).
+    QuoteAdvance { id: String },
+    /// Submit a vendor bill or milestone invoice line.
+    BillSubmit {
+        #[arg(long)]
+        title: String,
+        #[arg(long = "amount-minor")]
+        amount_minor: i64,
+        #[arg(long, default_value = "vendor_bill")]
+        direction: String,
+        #[arg(long)]
+        vendor: Option<String>,
+        #[arg(long = "cost-code")]
+        cost_code: Option<String>,
+        #[arg(long = "due-date")]
+        due_date: Option<String>,
+        #[arg(long = "po-match")]
+        po_match: bool,
+        #[arg(long = "verified-match")]
+        verified_match: bool,
+        #[arg(long = "flag-note")]
+        flag_note: Option<String>,
+    },
+    /// Approve a matched vendor bill (operator-only).
+    BillApprove { id: String },
+    /// Stage a draft client invoice in Accounting Sales (operator-only).
+    InvoiceDraft { id: String },
+    /// Assign a vendor to the project roster (operator-only).
+    VendorAdd {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        trade: Option<String>,
+        #[arg(long)]
+        contact: Option<String>,
+        #[arg(long = "payment-terms")]
+        payment_terms: Option<String>,
     },
 }
 
@@ -146,17 +285,11 @@ pub(super) fn run_project(state_dir: &Path, action: ProjectCmd) -> Result<i32> {
             issue,
             visibility,
             grants,
+            preset,
+            client,
+            target_date,
+            financials,
         } => {
-            // CAD-1999: a hosted org stores a project name beside its key.
-            // A local project has no name field — its key names the folder
-            // and the PROJECT.md heading — so the flag refuses instead of
-            // being silently dropped.
-            if name.is_some() {
-                return Err(Error::rejected(
-                    "`--name` is a hosted-org project field; a local project is \
-                     named by its key and its PROJECT.md heading — nothing written",
-                ));
-            }
             if repo
                 .as_ref()
                 .is_some_and(|repo| repo.as_os_str().is_empty())
@@ -182,12 +315,179 @@ pub(super) fn run_project(state_dir: &Path, action: ProjectCmd) -> Result<i32> {
             print_json(&client::rpc(
                 state_dir,
                 "project_new",
-                json!({"key": key, "repo": repo, "prefix": prefix, "goal": goal,
-                       "agents": agents, "issue": issue,
-                       "visibility": visibility
-                           .unwrap_or(PolicyVisibility::WorkspaceVisible).wire(),
-                       "grants": grants}),
+                json!({
+                    "key": key,
+                    "name": name,
+                    "repo": repo,
+                    "prefix": prefix,
+                    "goal": goal,
+                    "preset": preset,
+                    "client": client,
+                    "target_date": target_date,
+                    "financials_enabled": financials,
+                    "agents": agents,
+                    "issue": issue,
+                    "visibility": visibility
+                        .unwrap_or(PolicyVisibility::WorkspaceVisible).wire(),
+                    "grants": grants
+                }),
             )?);
+            Ok(0)
+        }
+        ProjectCmd::Edit {
+            key,
+            name,
+            goal,
+            preset,
+            client,
+            target_date,
+            financials,
+        } => {
+            print_json(&client::rpc(
+                state_dir,
+                "project_patch",
+                json!({
+                    "key": key,
+                    "name": name,
+                    "goal": goal,
+                    "preset": preset,
+                    "client": client,
+                    "target_date": target_date,
+                    "financials_enabled": financials,
+                }),
+            )?);
+            Ok(0)
+        }
+        ProjectCmd::Schema { key } => {
+            print_json(&client::rpc(
+                state_dir,
+                "project_schema",
+                json!({ "project": key }),
+            )?);
+            Ok(0)
+        }
+        ProjectCmd::Financials { key, action } => {
+            let (method, params) = match action {
+                FinancialsCmd::Summary => ("project_financials_summary", json!({ "project": key })),
+                FinancialsCmd::BudgetSet {
+                    code,
+                    category,
+                    budget_minor,
+                    vendor,
+                    currency,
+                } => (
+                    "project_budget_upsert",
+                    json!({
+                        "project": key,
+                        "code": code,
+                        "category": category,
+                        "budget_minor": budget_minor,
+                        "vendor_name": vendor,
+                        "currency": currency,
+                    }),
+                ),
+                FinancialsCmd::VariationPropose {
+                    title,
+                    cost_code,
+                    revenue_delta_minor,
+                    cost_delta_minor,
+                    task,
+                } => (
+                    "project_variation_propose",
+                    json!({
+                        "project": key,
+                        "title": title,
+                        "cost_code": cost_code,
+                        "revenue_delta_minor": revenue_delta_minor,
+                        "cost_delta_minor": cost_delta_minor,
+                        "task_id": task,
+                    }),
+                ),
+                FinancialsCmd::VariationApprove { id, source } => (
+                    "project_variation_approve",
+                    json!({ "project": key, "id": id, "source": source }),
+                ),
+                FinancialsCmd::QuoteDraft {
+                    direction,
+                    title,
+                    amount_minor,
+                    vendor,
+                    trade,
+                    cost_code,
+                    template,
+                    note,
+                } => (
+                    "project_quotation_draft",
+                    json!({
+                        "project": key,
+                        "direction": direction,
+                        "title": title,
+                        "amount_minor": amount_minor,
+                        "vendor_name": vendor,
+                        "trade": trade,
+                        "cost_code": cost_code,
+                        "template_name": template,
+                        "note": note,
+                    }),
+                ),
+                FinancialsCmd::QuoteAward { id } => (
+                    "project_vendor_quote_award",
+                    json!({ "project": key, "id": id }),
+                ),
+                FinancialsCmd::QuoteAdvance { id } => (
+                    "project_client_quote_advance",
+                    json!({ "project": key, "id": id }),
+                ),
+                FinancialsCmd::BillSubmit {
+                    title,
+                    amount_minor,
+                    direction,
+                    vendor,
+                    cost_code,
+                    due_date,
+                    po_match,
+                    verified_match,
+                    flag_note,
+                } => (
+                    "project_bill_submit",
+                    json!({
+                        "project": key,
+                        "direction": direction,
+                        "title": title,
+                        "amount_minor": amount_minor,
+                        "vendor_name": vendor,
+                        "cost_code": cost_code,
+                        "due_date": due_date,
+                        "po_match": po_match,
+                        "verified_match": verified_match,
+                        "flag_note": flag_note,
+                    }),
+                ),
+                FinancialsCmd::BillApprove { id } => (
+                    "project_vendor_bill_approve",
+                    json!({ "project": key, "id": id }),
+                ),
+                FinancialsCmd::InvoiceDraft { id } => (
+                    "project_client_invoice_draft",
+                    json!({ "project": key, "id": id }),
+                ),
+                FinancialsCmd::VendorAdd {
+                    name,
+                    trade,
+                    contact,
+                    payment_terms,
+                } => (
+                    "project_vendor_assign",
+                    json!({
+                        "project": key,
+                        "name": name,
+                        "trade": trade,
+                        "contact_name": contact,
+                        "payment_terms": payment_terms,
+                    }),
+                ),
+            };
+            print_json(&client::rpc(state_dir, method, params)?);
             Ok(0)
         }
     }

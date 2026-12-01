@@ -932,6 +932,12 @@ mod tests {
         std::fs::write(pm_dir.join("pm.yaml"), "schema: 1\n").unwrap();
         let project = crate::issue::project::Project {
             key: "demo".to_string(),
+            name: None,
+            goal: None,
+            preset: None,
+            client: None,
+            target_date: None,
+            financials_enabled: None,
             prefix: "D".to_string(),
             repos: vec![crate::issue::project::Repo {
                 path: Some(repo.display().to_string()),

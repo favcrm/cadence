@@ -13,6 +13,7 @@ import {
   deriveProjectPrefix,
   slugifyProjectKey,
 } from "./projectCreate";
+import { presetPresentation } from "./presetModel";
 
 export default function NewProjectModal({
   open,
@@ -33,6 +34,9 @@ export default function NewProjectModal({
   const titleId = useId();
   const nameId = useId();
   const goalId = useId();
+  const clientId = useId();
+  const targetDateId = useId();
+  const financialsId = useId();
   const advancedId = useId();
   const keyId = useId();
   const prefixId = useId();
@@ -45,6 +49,10 @@ export default function NewProjectModal({
   const [name, setName] = useState("");
   const [goal, setGoal] = useState("");
   const [preset, setPreset] = useState<ProjectPreset | null>(null);
+  const [clientName, setClientName] = useState("");
+  const [targetDate, setTargetDate] = useState("");
+  const [financialsEnabled, setFinancialsEnabled] = useState(false);
+  const [financialsEdited, setFinancialsEdited] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [key, setKey] = useState("");
   const [keyEdited, setKeyEdited] = useState(false);
@@ -64,6 +72,10 @@ export default function NewProjectModal({
     setName("");
     setGoal("");
     setPreset(null);
+    setClientName("");
+    setTargetDate("");
+    setFinancialsEnabled(false);
+    setFinancialsEdited(false);
     setAdvancedOpen(false);
     setKey("");
     setKeyEdited(false);
@@ -175,6 +187,7 @@ export default function NewProjectModal({
     }
 
     const trimmedGoal = goal.trim();
+    const trimmedClient = clientName.trim();
     const trimmedRepo = repo.trim();
     const payload: CreateProjectInput = {
       name: trimmedName,
@@ -182,6 +195,9 @@ export default function NewProjectModal({
       ...(effectivePrefix ? { prefix: effectivePrefix } : {}),
       ...(trimmedGoal ? { goal: trimmedGoal } : {}),
       ...(preset ? { preset } : {}),
+      ...(trimmedClient ? { client: trimmedClient } : {}),
+      ...(targetDate ? { target_date: targetDate } : {}),
+      financials_enabled: financialsEnabled,
       ...(visibilitySupported ? { visibility } : {}),
       ...(!hosted && trimmedRepo ? { repo: trimmedRepo } : {}),
     };
@@ -276,11 +292,38 @@ export default function NewProjectModal({
               autoComplete="off"
               disabled={busy}
             />
-            {!hosted && goal.trim().length > 0 && repo.trim().length === 0 && (
-              <p className="project-create-hint">
-                {t("On native boards, setting a goal also requires a repository path in Advanced.")}
-              </p>
-            )}
+          </div>
+
+          <div className="project-create-row">
+            <div className="project-create-field">
+              <label htmlFor={clientId} className="project-create-label">
+                {t("Client / Account")} <span className="project-create-optional">({t("optional")})</span>
+              </label>
+              <input
+                id={clientId}
+                type="text"
+                className="project-create-input"
+                value={clientName}
+                onChange={(e) => setClientName(e.target.value)}
+                placeholder={t("e.g. Pacific Coffee HK")}
+                maxLength={120}
+                autoComplete="off"
+                disabled={busy}
+              />
+            </div>
+            <div className="project-create-field">
+              <label htmlFor={targetDateId} className="project-create-label">
+                {t("Target date")} <span className="project-create-optional">({t("optional")})</span>
+              </label>
+              <input
+                id={targetDateId}
+                type="date"
+                className="project-create-input"
+                value={targetDate}
+                onChange={(e) => setTargetDate(e.target.value)}
+                disabled={busy}
+              />
+            </div>
           </div>
 
           <div className="project-create-field">
@@ -296,7 +339,13 @@ export default function NewProjectModal({
                     type="button"
                     className={`project-create-preset${selected ? " is-selected" : ""}`}
                     aria-pressed={selected}
-                    onClick={() => setPreset(selected ? null : opt.value)}
+                    onClick={() => {
+                      const next = selected ? null : opt.value;
+                      setPreset(next);
+                      if (!financialsEdited) {
+                        setFinancialsEnabled(presetPresentation(next).defaultFinancialsEnabled);
+                      }
+                    }}
                     disabled={busy}
                     title={t(opt.hint)}
                   >
@@ -305,6 +354,35 @@ export default function NewProjectModal({
                 );
               })}
             </div>
+            {preset && (
+              <div className="mt-2 rounded-md border border-edge bg-surface-1 px-3 py-2 text-micro text-ink-400">
+                <div>
+                  <span className="font-medium text-ink-200">{t("Stages:")}</span>{" "}
+                  {Object.values(presetPresentation(preset).columns).join(" → ")}
+                </div>
+                {presetPresentation(preset).customFields.length > 0 && (
+                  <div className="mt-1">
+                    <span className="font-medium text-ink-200">{t("Fields:")}</span>{" "}
+                    {presetPresentation(preset)
+                      .customFields.map((f) => t(f.label))
+                      .join(", ")}
+                  </div>
+                )}
+                <label htmlFor={financialsId} className="mt-1.5 flex items-center gap-2 text-ink-300 cursor-pointer">
+                  <input
+                    id={financialsId}
+                    type="checkbox"
+                    checked={financialsEnabled}
+                    onChange={(e) => {
+                      setFinancialsEdited(true);
+                      setFinancialsEnabled(e.target.checked);
+                    }}
+                    disabled={busy}
+                  />
+                  <span>{t("Enable Project Financials (budget, quotations, invoices & vendors)")}</span>
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="project-create-advanced">

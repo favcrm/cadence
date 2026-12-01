@@ -19,11 +19,56 @@
         "null"
       ]
     },
+    "checklist": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "default": null,
+      "items": {
+        "type": "string"
+      }
+    },
+    "commercial": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TaskCommercial"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "component": {
       "type": [
         "string",
         "null"
       ]
+    },
+    "custom_fields": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": null
+    },
+    "due_date": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "milestone": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
     },
     "owner": {
       "type": [
@@ -46,6 +91,13 @@
     "project": {
       "type": "string"
     },
+    "start_date": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "tags": {
       "type": [
         "array",
@@ -57,11 +109,50 @@
     },
     "title": {
       "type": "string"
+    },
+    "work_type": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
     }
   },
   "additionalProperties": false,
   "required": [
     "project",
     "title"
-  ]
+  ],
+  "$defs": {
+    "TaskCommercial": {
+      "description": "Optional commercial/financial link metadata on a task (CAD-2944).",
+      "type": "object",
+      "properties": {
+        "budget_impact": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cost_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "linked_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vendor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
 }

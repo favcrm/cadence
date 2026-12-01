@@ -45,7 +45,7 @@ import type { DocumentStage } from "../features/documents/documentsClient";
  * routing is unit-tested in plain node (tests/router.test.ts).
  */
 
-export type ProjectSection = "overview" | "timeline" | "issues" | "plan" | "epics" | "milestones" | "context" | "workflows" | "documents" | "settings";
+export type ProjectSection = "overview" | "timeline" | "issues" | "plan" | "epics" | "milestones" | "context" | "workflows" | "documents" | "financials" | "settings";
 export type ProjectSettingsTab = "general" | "review" | "team";
 /** `members` is hosted-only (CAD-2115): a native board serves no tenant member
  *  list, so nothing links there. `matchRoute` still parses the URL — dropping
@@ -257,7 +257,7 @@ export function matchRoute(pathname: string): Route {
       if (!a) return { screen: "projects", slug: null, section: "overview" };
       const slug = segment(a);
       if (slug && !b) return { screen: "projects", slug, section: "overview" };
-      if (slug && (b === "overview" || b === "timeline" || b === "issues" || b === "plan" || b === "context" || b === "epics" || b === "milestones" || b === "workflows" || b === "documents" || b === "settings")) {
+      if (slug && (b === "overview" || b === "timeline" || b === "issues" || b === "plan" || b === "context" || b === "epics" || b === "milestones" || b === "workflows" || b === "documents" || b === "financials" || b === "settings")) {
         return { screen: "projects", slug, section: b };
       }
     }

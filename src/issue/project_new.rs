@@ -60,6 +60,12 @@ pub struct Request {
     /// visibility, because a stored grant list that never applies is a
     /// policy the caller cannot see the effect of.
     pub grants: Vec<String>,
+    /// CAD-2942: optional display name, domain preset, client, target date, and financials flag.
+    pub name: Option<String>,
+    pub preset: Option<String>,
+    pub client: Option<String>,
+    pub target_date: Option<String>,
+    pub financials_enabled: Option<bool>,
 }
 
 /// A project key `project new` accepts: well formed and not reserved.
@@ -178,11 +184,55 @@ pub fn run(pm: &Pm, req: &Request, actor: &str, guarded: &[(&str, &Path)]) -> Re
         }
         None => None,
     };
-    if req.repo.is_none() && (req.goal.is_some() || !req.agents.is_empty()) {
+    if req.repo.is_none() && !req.agents.is_empty() {
         return Err(Error::rejected(
-            "--goal and --agent require --repo; they seed repository-local PROJECT.md",
+            "--agent requires --repo; it seeds repository-local PROJECT.md",
         ));
     }
+    let preset = match req
+        .preset
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(p) => {
+            model::check_preset(p)?;
+            Some(p.to_string())
+        }
+        None => None,
+    };
+    let target_date = match req
+        .target_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(d) => {
+            model::check_iso_date(d)?;
+            Some(d.to_string())
+        }
+        None => None,
+    };
+    let display_name = req
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let client = req
+        .client
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let financials_enabled = req.financials_enabled.or_else(|| {
+        preset.as_deref().map(|p| {
+            matches!(
+                p,
+                "construction" | "client_delivery" | "marketing" | "design"
+            )
+        })
+    });
     // CAD-1950: the visibility choice is part of creating the project, so it
     // is validated here — before the lock and before anything is written.
     if req.visibility == project::Visibility::Private && !write::private_available() {
@@ -414,6 +464,17 @@ pub fn run(pm: &Pm, req: &Request, actor: &str, guarded: &[(&str, &Path)]) -> Re
                 archive_revision: 0,
                 archive_changed_at: None,
                 archive_changed_by: None,
+                name: display_name.clone(),
+                goal: req
+                    .goal
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                preset: preset.clone(),
+                client: client.clone(),
+                target_date: target_date.clone(),
+                financials_enabled,
             })
             .map_err(|e| Error::internal(format!("project.yaml: {e}")))?;
             let file = dir.join("project.yaml");

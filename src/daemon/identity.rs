@@ -616,6 +616,31 @@ impl Shared {
         Ok(())
     }
 
+    /// Refuse an unknown, unadmitted, or (when `require_active`) archived project.
+    /// Restricted projects answer identically to absent ones (AOS-274).
+    pub(super) fn admit_project(
+        &self,
+        peer_pid: u32,
+        verb: &str,
+        key: &str,
+        require_active: bool,
+    ) -> Result<()> {
+        let key = crate::issue::model::check_key(key)?;
+        let pm = self.pm()?;
+        let proj = crate::issue::project::get(&pm.dir, &key)?
+            .ok_or_else(|| Error::rejected(format!("unknown project '{key}'")))?;
+        let caller = self.agent_caller(peer_pid, verb)?;
+        if matches!(caller, AgentCaller::Agent(_))
+            && !project_keys_for(&pm, &caller).contains(&proj.key)
+        {
+            return Err(Error::rejected(format!("unknown project '{key}'")));
+        }
+        if require_active && proj.archived {
+            return Err(Error::rejected(format!("project '{key}' is archived")));
+        }
+        Ok(())
+    }
+
     /// A proven operator keeps the unscoped management view. Other callers
     /// need a readable tracker and an issue-to-project binding; an absent
     /// tracker supplies no bindings, while an unreadable tracker refuses.

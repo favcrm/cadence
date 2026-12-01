@@ -35,13 +35,13 @@ pub const DEFAULT_STAGE_LIMIT_DAYS: u64 = 5;
 /// approval's twin (work may start), `release` ships.
 pub const DEFAULT_OPERATOR_STAGES: &[&str] = &["build", "release"];
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, serde::Serialize, PartialEq)]
 pub struct Stage {
     pub id: String,
     pub exit: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum MilestoneStatus {
     #[default]
@@ -62,7 +62,7 @@ impl MilestoneStatus {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, serde::Serialize, PartialEq)]
 pub struct Milestone {
     pub id: String,
     pub title: Option<String>,
@@ -237,7 +237,7 @@ pub fn parse_config(text: &str) -> Result<WorkConfig> {
     Ok(cfg)
 }
 
-fn check_config(cfg: &WorkConfig) -> Result<()> {
+pub(super) fn check_config(cfg: &WorkConfig) -> Result<()> {
     let bad = |m: String| Err(Error::rejected(format!("PROJECT.md: {m}")));
     if cfg.stages.len() < 2 {
         return bad("stages needs at least two entries — a first stage and a terminal one".into());

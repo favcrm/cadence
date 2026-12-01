@@ -18,7 +18,7 @@ import { unwrapHarnessText } from "./turnText";
  */
 
 export type ThreadRole = "operator" | "agent" | "system";
-export type ThreadKind = "message" | "assistant_text" | "tool_call" | "tool_result" | "turn_result" | "artifact" | "image_job" | "video_job" | "hire_proposal" | "ticket_proposal" | "surface" | "connect_ref" | "record_ref" | "view_ref" | "project_ref" | "issue_ref" | "meeting_capture" | "app_install_ref" | "share_request" | "access_request" | "context_receipt" | "incoming_delivery_ref";
+export type ThreadKind = "message" | "assistant_text" | "tool_call" | "tool_result" | "turn_result" | "artifact" | "image_job" | "video_job" | "hire_proposal" | "ticket_proposal" | "surface" | "connect_ref" | "record_ref" | "view_ref" | "project_ref" | "issue_ref" | "deliverable_review" | "budget_summary" | "vendor_quote_compare" | "bill_match" | "external_signoff_link" | "meeting_capture" | "app_install_ref" | "share_request" | "access_request" | "context_receipt" | "incoming_delivery_ref";
 
 /** One stored entry (`thread_read` / the stream's `entry` frame). */
 export interface ThreadEntry {
@@ -374,6 +374,7 @@ export type ThreadItem =
   | { type: "view"; key: string; entry: ThreadEntry }
   | { type: "project"; key: string; entry: ThreadEntry }
   | { type: "issue"; key: string; entry: ThreadEntry }
+  | { type: "business_card"; key: string; entry: ThreadEntry }
   | { type: "meeting_capture"; key: string; entry: ThreadEntry }
   | { type: "app_install"; key: string; entry: ThreadEntry }
   | { type: "share"; key: string; entry: ThreadEntry }
@@ -419,7 +420,7 @@ export function formStatus(seq: number, entries: ThreadEntry[], pending: Pending
 const TOOL_KINDS = new Set(["tool_call", "tool_result"]);
 
 /** The item type of an entry kind that is a card in a turn; null otherwise. */
-const cardType = (kind: string): "artifact" | "image" | "video" | "connect" | "record" | "view" | "project" | "issue" | "meeting_capture" | "app_install" | "share" | "access" | "context_receipt" | "incoming_delivery" | null =>
+const cardType = (kind: string): "artifact" | "image" | "video" | "connect" | "record" | "view" | "project" | "issue" | "business_card" | "meeting_capture" | "app_install" | "share" | "access" | "context_receipt" | "incoming_delivery" | null =>
   kind === "artifact"
     ? "artifact"
     : kind === "image_job"
@@ -436,7 +437,13 @@ const cardType = (kind: string): "artifact" | "image" | "video" | "connect" | "r
                 ? "project"
                 : kind === "issue_ref"
                   ? "issue"
-                  : kind === "meeting_capture"
+                  : kind === "deliverable_review" ||
+                      kind === "budget_summary" ||
+                      kind === "vendor_quote_compare" ||
+                      kind === "bill_match" ||
+                      kind === "external_signoff_link"
+                    ? "business_card"
+                    : kind === "meeting_capture"
                     ? "meeting_capture"
                     : kind === "app_install_ref"
                       ? "app_install"
@@ -525,6 +532,14 @@ export function threadItems(state: ThreadState | null, homeToolApprovals = false
     } else if (entry.kind === "issue_ref") {
       // CAD-2913: the host's issue reference card — opens Issue Canvas.
       items.push({ type: "issue", key, entry });
+    } else if (
+      entry.kind === "deliverable_review" ||
+      entry.kind === "budget_summary" ||
+      entry.kind === "vendor_quote_compare" ||
+      entry.kind === "bill_match" ||
+      entry.kind === "external_signoff_link"
+    ) {
+      items.push({ type: "business_card", key, entry });
     } else if (entry.kind === "meeting_capture") {
       // CAD-2924: host-owned Meeting Minutes capture card — controls live inside the card, transcript in Canvas.
       items.push({ type: "meeting_capture", key, entry });

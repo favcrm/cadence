@@ -678,6 +678,12 @@ mod tests {
             archive_revision: 0,
             archive_changed_at: None,
             archive_changed_by: None,
+            name: None,
+            goal: None,
+            preset: None,
+            client: None,
+            target_date: None,
+            financials_enabled: None,
         }
     }
 

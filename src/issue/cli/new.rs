@@ -19,6 +19,10 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
             file,
             status,
             request_id,
+            start_date,
+            due_date,
+            work_type,
+            checks,
         } => {
             crate::master::refuse_in_app_conversation("issue new")?;
             if request_id.is_some() {
@@ -51,6 +55,7 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
                 )?),
                 None => None,
             };
+            let body = write::append_acceptance_checklist(body.as_deref(), checks);
             let pm = open_pm()?;
             let cwd = std::env::current_dir()?;
             let actor = if caller_is_master {
@@ -73,6 +78,23 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
                 body.as_deref(),
                 actor,
             )?;
+            if start_date.is_some() || due_date.is_some() || work_type.is_some() {
+                if let Some(new_id) = out["id"].as_str() {
+                    write::patch_issue(
+                        &pm,
+                        new_id,
+                        &write::IssuePatch {
+                            start_date: start_date.clone(),
+                            due_date: due_date.clone(),
+                            work_type: work_type.clone(),
+                            ..Default::default()
+                        },
+                        None,
+                        actor,
+                        Some(state_dir),
+                    )?;
+                }
+            }
             print_json(&out);
             Ok(0)
         }
@@ -100,6 +122,10 @@ mod tests {
             file: None,
             status: None,
             request_id: Some("retry-1".into()),
+            start_date: None,
+            due_date: None,
+            work_type: None,
+            checks: vec![],
         };
         let error = run(&action, Path::new("/unused")).unwrap_err();
         assert!(error.to_string().contains("--request-id"), "{error}");

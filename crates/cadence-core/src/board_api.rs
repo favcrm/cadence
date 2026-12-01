@@ -8,7 +8,7 @@
 //! report, a stored session) stays a `serde_json::Value`; `schemars(with)`
 //! then documents the shape without changing a byte of output. A key the
 //! daemon omits is `skip_serializing_if`; a key it sends as `null` is not.
-use crate::issue::{CardChecks, ClaimCard, IssueCard, Ref};
+use crate::issue::{CardChecks, ClaimCard, DeliverableRecord, IssueCard, Ref, TaskCommercial};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -955,6 +955,18 @@ pub struct IssueDetail {
     pub work: Option<WorkBlock>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agents: Option<Vec<CardAgent>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_type: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub custom_fields: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliverable: Option<DeliverableRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commercial: Option<TaskCommercial>,
 }
 
 // ---- Request bodies (CAD-1798) ----
@@ -979,6 +991,20 @@ pub struct NewIssueReq {
     /// with the issue — one call instead of create-then-comment.
     /// `None`/blank keeps `new_issue`'s default body.
     pub body: Option<String>,
+    #[serde(default)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub due_date: Option<String>,
+    #[serde(default)]
+    pub work_type: Option<String>,
+    #[serde(default)]
+    pub milestone: Option<String>,
+    #[serde(default)]
+    pub checklist: Option<Vec<String>>,
+    #[serde(default)]
+    pub custom_fields: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub commercial: Option<TaskCommercial>,
 }
 
 /// CAD-140: `POST /api/reports` — file a question, feedback, idea or
@@ -1010,6 +1036,22 @@ pub struct PatchReq {
     pub body: Option<String>,
     /// Replaces the tag list; `[]` clears it.
     pub tags: Option<Vec<String>>,
+    /// `""` clears start_date.
+    #[serde(default)]
+    pub start_date: Option<String>,
+    /// `""` clears due_date.
+    #[serde(default)]
+    pub due_date: Option<String>,
+    /// `""` clears work_type.
+    #[serde(default)]
+    pub work_type: Option<String>,
+    /// `""` clears milestone.
+    #[serde(default)]
+    pub milestone: Option<String>,
+    #[serde(default)]
+    pub custom_fields: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub commercial: Option<TaskCommercial>,
     pub if_rev: Option<String>,
 }
 

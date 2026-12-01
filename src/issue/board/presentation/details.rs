@@ -133,6 +133,12 @@ pub fn detail(pm_dir: &Path, view: &View, views_by_id: &HashMap<String, &View>) 
         },
         work: None,
         agents: None,
+        start_date: f.start_date.clone(),
+        due_date: f.due_date.clone(),
+        work_type: f.work_type.clone(),
+        custom_fields: f.custom_fields.clone(),
+        deliverable: f.deliverable.clone(),
+        commercial: f.commercial.clone(),
     }
 }
 

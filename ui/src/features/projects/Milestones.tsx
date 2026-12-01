@@ -1,8 +1,10 @@
 import SafeLink from "../../ui/SafeLink";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+import { api } from "../../lib/api";
 import type { ResourceState } from "../../lib/cache";
 import { useTranslate } from "../../lib/locale";
 import type { IssueCard, MilestoneRow } from "../../lib/types";
+import Button from "../../ui/Button";
 import { ResourceGate, StaleChip } from "../../ui/ResourceStatus";
 import { HealthBadge, HealthReasons, ProgressBar } from "./HealthBadge";
 import { checkpointDate, checkpointLabel, checkpointWork, scheduleLabel } from "./roadmap";
@@ -15,12 +17,43 @@ export default function Milestones({ project, issues, onOpenIssue, embedded = fa
   const t = useTranslate();
   const { state, retry } = useMilestones(project, issues.asOf);
   const [showClosed, setShowClosed] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [mId, setMId] = useState("");
+  const [mTitle, setMTitle] = useState("");
+  const [mDate, setMDate] = useState("");
+  const [mExit, setMExit] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
   const rows = state.data ?? [];
   const closed = rows.filter((m) => m.status === "achieved" || m.status === "cancelled");
   const visible = rows.filter((m) => showClosed || !closed.includes(m));
   const undefinedCount = rows.filter((m) => !m.configured).length;
   const errors = [...new Set(rows.map((m) => m.config_error).filter(Boolean))];
   const Wrap = embedded ? "section" : "main";
+  const createMilestone = (e: FormEvent) => {
+    e.preventDefault();
+    if (!mId.trim() || !mTitle.trim() || saving) return;
+    setSaving(true);
+    setSaveErr(null);
+    api
+      .upsertMilestone(project, {
+        id: mId.trim(),
+        title: mTitle.trim(),
+        target_date: mDate || undefined,
+        exit: mExit.trim() || undefined,
+        status: "planned",
+      })
+      .then(() => {
+        setAdding(false);
+        setMId("");
+        setMTitle("");
+        setMDate("");
+        setMExit("");
+        retry();
+      })
+      .catch((err: unknown) => setSaveErr(err instanceof Error ? err.message : String(err)))
+      .finally(() => setSaving(false));
+  };
   return <Wrap className={embedded ? "mb-8 min-w-0" : "px-4 lg:px-8 pt-5 pb-9 min-w-0"} aria-label={t("milestones")}>
     <div className="flex flex-wrap items-center gap-3 mb-2">
       {embedded ? (
@@ -29,8 +62,27 @@ export default function Milestones({ project, issues, onOpenIssue, embedded = fa
         <h1 className="text-section font-semibold text-ink-100">{t("Milestones")}</h1>
       )}
       <StaleChip state={state} />
+      {project && project !== "all" && (
+        <Button size="sm" variant="ghost" onClick={() => setAdding((v) => !v)}>
+          {adding ? t("Cancel") : t("+ New milestone")}
+        </Button>
+      )}
       {closed.length > 0 && <button className="lnk text-label ml-auto" aria-pressed={showClosed} onClick={() => setShowClosed(!showClosed)}>{showClosed ? t("Hide achieved & cancelled") : t("Show achieved & cancelled")} ({closed.length})</button>}
     </div>
+    {adding && (
+      <form noValidate onSubmit={createMilestone} className="card p-4 mb-4 space-y-2">
+        <div className="grid gap-2 sm:grid-cols-3">
+          <input className="field" placeholder={t("ID (e.g. m2)")} value={mId} onChange={(e) => setMId(e.target.value)} required />
+          <input className="field" placeholder={t("Milestone title")} value={mTitle} onChange={(e) => setMTitle(e.target.value)} required />
+          <input className="field" type="date" value={mDate} onChange={(e) => setMDate(e.target.value)} />
+        </div>
+        <input className="field w-full" placeholder={t("Completion criteria (optional)")} value={mExit} onChange={(e) => setMExit(e.target.value)} />
+        {saveErr && <p className="text-label text-fail" role="alert">{saveErr}</p>}
+        <div className="flex justify-end">
+          <Button type="submit" size="sm" variant="primary" loading={saving}>{t("Save milestone")}</Button>
+        </div>
+      </form>
+    )}
     {!embedded && <p className="text-label text-ink-500 mb-5">{t("Delivery checkpoints: what needs to be true, who owns it, and when it’s due.")}</p>}
     <ResourceGate state={state} loading="Loading roadmap…" failed="Could not load milestones" onRetry={retry} />
     {errors.map((error) => <p key={error} className="project-summary-card p-3 mb-3 text-label text-warn" role="note">{error}</p>)}

@@ -1354,6 +1354,12 @@ mod tests {
             .to_string();
         let fixture = |key: &str| project::Project {
             key: key.to_string(),
+            name: None,
+            goal: None,
+            preset: None,
+            client: None,
+            target_date: None,
+            financials_enabled: None,
             prefix: key[..3].to_uppercase(),
             repos: vec![project::Repo {
                 path: Some(repo.path().to_string_lossy().to_string()),

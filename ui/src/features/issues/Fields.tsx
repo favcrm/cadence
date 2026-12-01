@@ -4,6 +4,7 @@ import type { AgentProfile } from "../../lib/generated/board-api";
 import type { IssueCard, IssueDetail } from "../../lib/types";
 import Select from "../../ui/Select";
 import { noDragReason } from "../projects/Card";
+import { presetPresentation, type CustomFieldSpec } from "../projects/presetModel";
 import type { HumanPerson } from "../threads/humanThreadsClient";
 import { useLocale } from "../../lib/locale";
 import { selectCloudSpecialists } from "./hostedDispatchModel";
@@ -13,11 +14,36 @@ import { buildOwnerSelectOptions } from "./ownerFormat";
 const STATUSES = ["backlog", "ready", "doing", "review", "done", "dropped"];
 const PRIORITIES = ["P0", "P1", "P2", "P3"];
 
-type SavingField = "status" | "priority" | "owner" | "epic" | null;
+type SavingField =
+  | "status"
+  | "priority"
+  | "owner"
+  | "epic"
+  | "due_date"
+  | "start_date"
+  | "work_type"
+  | "custom_fields"
+  | null;
+
+function humanizeCustomKey(key: string): string {
+  return key
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function sameCustomMap(a: Record<string, string>, b: Record<string, string>): boolean {
+  const aKeys = Object.keys(a).sort();
+  const bKeys = Object.keys(b).sort();
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((k, idx) => k === bKeys[idx] && a[k] === b[k]);
+}
 
 export function Fields({
   detail,
   epics,
+  projectPreset = null,
   readOnly,
   hosted = false,
   people = [],
@@ -28,6 +54,7 @@ export function Fields({
 }: {
   detail: IssueDetail;
   epics: IssueCard[];
+  projectPreset?: string | null;
   readOnly: boolean;
   hosted?: boolean;
   people?: readonly HumanPerson[];
@@ -39,9 +66,35 @@ export function Fields({
   const { t } = useLocale();
   const locked = noDragReason(detail);
   const [owner, setOwner] = useState(detail.owner ?? "");
+  const [customDraft, setCustomDraft] = useState<Record<string, string>>(
+    () => detail.custom_fields ?? {},
+  );
   const [savingField, setSavingField] = useState<SavingField>(null);
   const ownerSavingRef = useRef(false);
   useEffect(() => setOwner(detail.owner ?? ""), [detail.owner, detail.rev]);
+  useEffect(() => setCustomDraft(detail.custom_fields ?? {}), [detail.custom_fields, detail.rev]);
+
+  const customSpecs = useMemo<readonly CustomFieldSpec[]>(() => {
+    const seeded = presetPresentation(projectPreset).customFields;
+    const seen = new Set(seeded.map((s) => s.key));
+    const extras: CustomFieldSpec[] = Object.keys(detail.custom_fields ?? {})
+      .filter((k) => !seen.has(k))
+      .sort()
+      .map((k) => ({ key: k, label: humanizeCustomKey(k), placeholder: "" }));
+    return [...seeded, ...extras];
+  }, [projectPreset, detail.custom_fields]);
+
+  const commitCustomFields = (draft: Record<string, string>) => {
+    const next: Record<string, string> = {};
+    for (const [k, v] of Object.entries(draft)) {
+      const trimmed = v.trim();
+      if (trimmed) next[k] = trimmed;
+    }
+    const prev = detail.custom_fields ?? {};
+    if (!sameCustomMap(prev, next)) {
+      runPatch("custom_fields", { custom_fields: next }, `${detail.id} custom fields`);
+    }
+  };
 
   const usePicker =
     Boolean(hosted) &&
@@ -192,6 +245,80 @@ export function Fields({
           onChange={setEpic}
         />
       </label>
+      <label className="issue-field">
+        <span>{t("Due date")}</span>
+        <input
+          type="date"
+          className="field w-full"
+          value={detail.due_date ?? ""}
+          disabled={readOnly}
+          aria-label={t("Due date")}
+          onChange={(e) => runPatch("due_date", { due_date: e.target.value }, `${detail.id} due date`)}
+        />
+      </label>
+      <label className="issue-field">
+        <span>{t("Start date")}</span>
+        <input
+          type="date"
+          className="field w-full"
+          value={detail.start_date ?? ""}
+          disabled={readOnly}
+          aria-label={t("Start date")}
+          onChange={(e) => runPatch("start_date", { start_date: e.target.value }, `${detail.id} start date`)}
+        />
+      </label>
+      <label className="issue-field">
+        <span>{t("Work type")}</span>
+        <input
+          type="text"
+          className="field w-full"
+          value={detail.work_type ?? ""}
+          disabled={readOnly}
+          placeholder={t("e.g. deliverable, campaign, inspection")}
+          aria-label={t("Work type")}
+          onBlur={(e) => {
+            const next = e.target.value.trim();
+            if ((detail.work_type ?? "") !== next) {
+              runPatch("work_type", { work_type: next }, `${detail.id} work type`);
+            }
+          }}
+        />
+      </label>
+      {customSpecs.map((spec) => (
+        <label key={spec.key} className="issue-field">
+          <span>{t(spec.label)}</span>
+          <input
+            type="text"
+            className="field w-full"
+            value={customDraft[spec.key] ?? ""}
+            disabled={readOnly}
+            placeholder={spec.placeholder ? t(spec.placeholder) : undefined}
+            aria-label={t(spec.label)}
+            data-custom-field={spec.key}
+            onChange={(e) => {
+              const value = e.target.value;
+              setCustomDraft((prev) => ({ ...prev, [spec.key]: value }));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitCustomFields(customDraft);
+                e.currentTarget.blur();
+              }
+            }}
+            onBlur={() => commitCustomFields(customDraft)}
+          />
+        </label>
+      ))}
+      {detail.commercial && (
+        <div className="rounded-md border border-edge bg-surface-1 p-3 text-micro space-y-1">
+          <div className="slabel text-ink-300">{t("Commercials")}</div>
+          {detail.commercial.cost_code && <div>{t("Cost code:")} <span className="num text-ink-100">{detail.commercial.cost_code}</span></div>}
+          {detail.commercial.vendor && <div>{t("Vendor:")} <span className="text-ink-100">{detail.commercial.vendor}</span></div>}
+          {detail.commercial.linked_ref && <div>{t("Ref:")} <span className="num text-ink-100">{detail.commercial.linked_ref}</span></div>}
+          {detail.commercial.budget_impact && <div>{t("Budget impact:")} <span className="num text-ink-100">{detail.commercial.budget_impact}</span></div>}
+        </div>
+      )}
     </section>
   );
 }
