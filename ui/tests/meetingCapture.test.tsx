@@ -227,7 +227,7 @@ async function main() {
       return new Response("# Unrelated notes\n\n```text\nSession: mc_7a91b2c3d4e5f60718293a4b\n```\n\n<!--\nSession: mc_other\n-->\n\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
     }
     if (url.startsWith("/api/artifacts/art-min1/")) {
-      return new Response("# Meeting Minutes v1\n\nSession: mc_7a91b2c3d4e5f60718293a4b\n\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
+      return new Response("# Meeting Minutes v1\nSession: mc_7a91b2c3d4e5f60718293a4b\n## Executive Summary\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
     }
     throw new Error(`Unexpected fixture request: ${url}`);
   };

@@ -1,4 +1,5 @@
 /** One active Canvas view, including legacy placement hints and saved layouts. */
+import type * as PrivateSessionModule from "../src/lib/privateSession";
 declare function require(name: string): any;
 declare const process: any;
 export {};
@@ -33,6 +34,7 @@ const CanvasDrawer = require("../src/features/canvas/CanvasDrawer").default;
 const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
 const store = require("../src/features/canvas/canvasStore") as typeof import("../src/features/canvas/canvasStore");
 const layoutLib = require("../src/features/canvas/canvasLayout") as typeof import("../src/features/canvas/canvasLayout");
+const { resetPrivateSession, allowPrivateReads } = require("../src/lib/privateSession") as typeof PrivateSessionModule;
 const { appViewId, appViewRef } = require("../src/features/canvas/appView") as typeof import("../src/features/canvas/appView");
 const { parseViewRef } = require("../src/features/home/chatCards") as typeof import("../src/features/home/chatCards");
 const { asEntry } = require("../src/features/home/thread") as typeof import("../src/features/home/thread");
@@ -85,6 +87,9 @@ globalThis.localStorage.setItem("cadence.canvas.layout.c1", JSON.stringify({ mod
 fresh("c1", true);
 open("a", "b");
 equal([snap().layout.mode, snap().active], ["tabs", id("b")], "saved split opens as single active tab");
+resetPrivateSession();
+equal(globalThis.localStorage.getItem("cadence.canvas.layout.c1"), null, "changing identity clears cached legacy view IDs");
+allowPrivateReads();
 
 // ---- the real drawer ----
 const click = async (n: HTMLElement) => { await React.act(async () => { n.dispatchEvent(new MouseEvent("click", { bubbles: true })); }); await settle(); };

@@ -868,7 +868,7 @@ function classifyMinutesHeading(heading: string): MeetingMarkerKind | null {
 /** The session paragraph immediately below the title is the only declaration.
  * Session-like text elsewhere, such as snippets or comments, is content. */
 export function minutesSessionId(markdown: string): string | null {
-  return /^ {0,3}#[ \t]+[^\r\n]+\r?\n(?:[ \t]*\r?\n)* {0,3}Session:[ \t]*(mc_[a-zA-Z0-9_-]+)[ \t]*(?=\r?\n(?:[ \t]*\r?\n|$)|$)/.exec(markdown)?.[1] ?? null;
+  return /^ {0,3}#[ \t]+[^\r\n]+\r?\n(?:[ \t]*\r?\n)* {0,3}Session:[ \t]*(mc_[a-zA-Z0-9_-]+)[ \t]*(?=\r?\n(?:[ \t]*\r?\n| {0,3}#{1,6}(?:[ \t]|\r?\n|$)|$)|$)/.exec(markdown)?.[1] ?? null;
 }
 
 /**

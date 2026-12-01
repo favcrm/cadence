@@ -1364,7 +1364,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
         hosted={meta?.hosted === true}
         signedIn={meta?.signed_in ?? null}
         accountOpen={accountOpen}
-        signedOutActions={
+        recovery={
           <div className="flex flex-wrap items-center gap-1">
             <button type="button" onClick={refresh} className="header-icon text-ink-400" aria-label={t("Refresh board")} title={t("Refresh board")}>
               <IconRefresh size={14} />

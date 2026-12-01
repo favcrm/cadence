@@ -6,6 +6,7 @@
  * narrow rules are checked as structure (the "+N" chip and its title) and as
  * CSS text.
  */
+import type * as BrowserStoreModule from "../src/features/canvas/browserStore";
 declare function require(name: string): any;
 declare const process: any;
 export {};
@@ -176,6 +177,24 @@ assert(body() === paneBefore, "no remount of the app view on expand");
 assert(el(hostEl, ".cv-rail") && el(hostEl, ".cv-rail-chat"), "the chat keeps a rail");
 assert(!el(hostEl, ".cv-rail-chat .cv-dot"), "no unread dot yet");
 assert(el(hostEl, ".cv-back[data-expanded]")?.textContent?.includes("Back to chat") && !el(hostEl, ".cv-vhead .cv-mark"), "Back to chat leads the header");
+
+// A live Browser response turns the expanded single app into tabbed Canvas.
+const browserStore = require("../src/features/canvas/browserStore") as typeof BrowserStoreModule;
+const priorFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => String(input) === "/api/browser?conversation=c1"
+  ? Response.json({ state: "active", signedIn: false, url: null, instructions: null })
+  : priorFetch(input, init);
+try {
+  const inlineOverflow = el(hostEl, '.cv-vhead [aria-label="More actions"]')!;
+  inlineOverflow.focus();
+  await React.act(async () => { browserStore.feedBrowser("c1"); });
+  await settle();
+  assert(el(hostEl, "#bz-tab"), "the delayed live Browser adds the tab row");
+  assert(document.activeElement === el(hostEl, '.cv-tabactions [aria-label="More actions"]'), "the delayed Browser tab does not lose keyboard focus");
+} finally {
+  await React.act(async () => { browserStore.resetBrowser(); });
+  globalThis.fetch = priorFetch;
+}
 
 // An assistant reply while the chat is out of sight lights the rail.
 await React.act(async () => { chrome.noteChatActivity(); });

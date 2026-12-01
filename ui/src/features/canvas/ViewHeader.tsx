@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from "react";
+import { useCallback, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslate } from "../../lib/locale";
 import { navigate } from "../../lib/useLocation";
@@ -23,7 +23,18 @@ export interface ViewHeaderProps {
 
 export default function ViewHeader({ mark, back, title, appName, options, note, open, expand, pane = null, editing = false, edit = null, onClose, tabRow }: ViewHeaderProps) {
   const t = useTranslate();
-  const head = useRef<HTMLElement | null>(null);
+  const overflow = useRef<HTMLSpanElement | null>(null);
+  const restoreOverflowFocus = useRef(false);
+  // A newly visible tab can move the menu into a portal. Capture focus before
+  // React removes the old trigger, and leave it alone if the user moved on.
+  const attachOverflow = useCallback((node: HTMLSpanElement | null) => {
+    if (node === null && overflow.current?.contains(document.activeElement)) restoreOverflowFocus.current = true;
+    overflow.current = node;
+    if (node !== null && restoreOverflowFocus.current) {
+      restoreOverflowFocus.current = false;
+      if (document.activeElement === document.body) node.querySelector("button")?.focus();
+    }
+  }, []);
   const tip = useId();
   const docked = tabRow !== undefined && pane === null;
   const folded: RowMenuItem[] = [];
@@ -35,15 +46,15 @@ export default function ViewHeader({ mark, back, title, appName, options, note, 
     <span className="cv-meta" data-view-options title={[appName, options].filter(Boolean).join(" · ")}>
       {editing ? <span className="cv-editing" data-canvas-editing>{t("Editing")}</span> : note === null ? null : <span className="cv-ro" tabIndex={0} aria-describedby={tip} data-read-only>{t("Read-only")}<span id={tip} className="cv-tip" role="tooltip">{note}</span></span>}
     </span>
-    {folded.length ? <span className="cv-fold"><RowMenu label={t("More actions")} items={folded} /></span> : null}
+    {folded.length ? <span ref={attachOverflow} className="cv-fold"><RowMenu label={t("More actions")} items={folded} /></span> : null}
     {back && !back.expanded ? null : <button type="button" className="cv-iconbtn" onClick={onClose} aria-label={t("Close canvas")}><IconClose size={12} /></button>}
   </>;
   if (docked) return tabRow ? createPortal(actions, tabRow) : null;
-  return <header ref={head} className="cv-head cv-vhead" data-view-header>
+  return <header className="cv-head cv-vhead" data-view-header>
     <div className="cv-vrow">
       {back ? <button type="button" className="cv-iconbtn cv-back" data-expanded={back.expanded || undefined} onClick={() => {
         back.onBack();
-        if (back.expanded) requestAnimationFrame(() => (head.current?.querySelector<HTMLElement>(".cv-fold button") ?? document.querySelector<HTMLElement>(".cv-tabactions .cv-fold button"))?.focus());
+        if (back.expanded) requestAnimationFrame(() => overflow.current?.querySelector("button")?.focus());
       }} aria-label={t("Back to chat")}>
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m15 18-6-6 6-6" /></svg>
         {back.expanded ? <><span>{t("Back to chat")}</span><kbd>Esc</kbd></> : null}
