@@ -1,5 +1,6 @@
 import { isCardItem, threadItems, threadRuns, type ThreadEntry, type ThreadState } from "../src/features/home/thread";
-import { createAndAssign, parseTicketProposal, proposalCapabilities } from "../src/features/agents/ticketProposal";
+import { createAndAssign, parseTicketProposal, proposalCapabilities, ProposalOutcomeUnconfirmed } from "../src/features/agents/ticketProposal";
+import { ApiError } from "../src/lib/apiError";
 
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(`ticketProposal: ${message}`);
@@ -87,13 +88,27 @@ check(parseTicketProposal({ ...proposal, run: { state: "finished", reason: null 
 check(parseTicketProposal({ ...proposal, ticket: "CAD-2188" })?.run === undefined, "a ticket without a run is not shown");
 check(parseTicketProposal({ ...proposal, ticket: "CAD-2188", run: { state: 7 } })?.run === undefined, "a malformed run is dropped");
 
+const wire = JSON.parse(require("node:fs").readFileSync("tests/fixtures/aos859-proposal-start.json", "utf8")) as {
+  proposal: Record<string, unknown>;
+  request: Record<string, unknown>;
+  start: { receipt: Record<string, unknown>; issue: { id: string }; replayed: boolean };
+};
+const pinned = parseTicketProposal(wire.proposal);
+check(pinned?.artifacts[0]?.artifact_id === "art-brief" && pinned.artifacts[0].version === 3, "the v2 pin is shown at the exact version");
+check(parseTicketProposal({ ...wire.proposal, artifact_ids: [{ artifact_id: "art-brief", version: "3" }] }) === null, "malformed pin cannot become an artifact-free card");
+check(parseTicketProposal({ ...wire.proposal, artifact_ids: Array(2).fill({ artifact_id: "art-brief", version: 3 }) }) === null, "duplicate artifact refs are refused");
+
 // The action is create (idempotency key = the card id) then assign at the
 // created revision. A replay of the create is answered by the board with the
 // ticket's current revision and `replayed`, so it must not patch again.
 const creates: { idempotency_key: string; project: string; title: string }[] = [];
 const patches: { id: string; owner: string; ifRev?: string }[] = [];
 let createsSeen = 0;
+const legacyStart = async (): Promise<never> => { throw new ApiError("no such write route", 404); };
+const nativeMeta = async () => ({ hosted: false });
 const client = {
+  startProposal: legacyStart,
+  meta: nativeMeta,
   create: async (req: { project: string; title: string; body: string; idempotency_key: string }) => {
     creates.push({ idempotency_key: req.idempotency_key, project: req.project, title: req.title });
     createsSeen += 1;
@@ -124,6 +139,8 @@ async function main(): Promise<void> {
   // A ticket that already has an owner is reported, never reassigned — even
   // when the create was not itself a replay.
   const owned = {
+    startProposal: legacyStart,
+    meta: nativeMeta,
     create: async () => ({ issue: { id: "DEMO-2", owner: "user_owner" }, card: { rev: "r9", owner: "user_owner" } }),
     patch: async () => {
       throw new Error("an owned ticket must not be patched");
@@ -136,6 +153,8 @@ async function main(): Promise<void> {
   // The create committed and the assign was refused: the card still names the
   // ticket and does not claim the agent was not assigned.
   const refused = {
+    startProposal: legacyStart,
+    meta: nativeMeta,
     create: async () => ({ issue: { id: "DEMO-3" }, card: { rev: "r1" } }),
     patch: async () => {
       throw new Error("The owner names an agent profile that does not exist or is archived.");
@@ -148,6 +167,8 @@ async function main(): Promise<void> {
 
   // The PATCH committed but its answer was lost: the ticket says so.
   const landed = {
+    startProposal: legacyStart,
+    meta: nativeMeta,
     create: async () => ({ issue: { id: "DEMO-4" }, card: { rev: "r1" } }),
     patch: async () => {
       throw new Error("network reset");
@@ -156,6 +177,74 @@ async function main(): Promise<void> {
   };
   const settled = await createAndAssign(landed, parsed!);
   check(settled.state === "assigned", "a lost answer is settled by reading the ticket");
+
+  const unexpectedCreate = async (): Promise<never> => { throw new Error("must not fall back"); };
+  const confirmed = {
+    ...client,
+    create: unexpectedCreate,
+    patch: unexpectedCreate,
+    startProposal: async (id: string, request: Record<string, unknown>) => {
+      check(
+        id === pinned!.id && JSON.stringify(request) === JSON.stringify(wire.request),
+        "start matches the shared v2 request and does not send client-authored pins",
+      );
+      return wire.start;
+    },
+  };
+  const started = await createAndAssign(confirmed, pinned!);
+  check(started.state === "assigned" && started.ticket === "SYN-1", "assign is proved by the matched v2 receipt");
+  const changed = await createAndAssign({
+    ...confirmed,
+    startProposal: async () => ({ ...wire.start, replayed: true, receipt: { ...wire.start.receipt, owner: "user-other" } }),
+  }, pinned!);
+  check(changed.state === "owned", "a replay reports the new owner without reassigning");
+  const refusedStart = await createAndAssign({
+    ...confirmed,
+    startProposal: async () => ({ ...wire.start, receipt: { ...wire.start.receipt, state: "refused", owner: null } }),
+  }, pinned!);
+  check(refusedStart.state === "refused", "a refused receipt cannot be reported as assigned");
+  for (const [state, reason] of [["pending", null], ["refused", "agent_not_permitted"], ["refused", "agent_unknown"]] as const) {
+    const outcome = await createAndAssign({
+      ...confirmed,
+      startProposal: async () => ({ ...wire.start, receipt: { ...wire.start.receipt, state, reason, owner: null } }),
+    }, pinned!);
+    check("retry" in outcome && outcome.retry === true, "the same proposal can recover a nonfinal receipt");
+  }
+  const terminal = await createAndAssign({
+    ...confirmed,
+    startProposal: async () => ({ ...wire.start, receipt: { ...wire.start.receipt, state: "refused", reason: "ticket_changed", owner: null } }),
+  }, pinned!);
+  check(!("retry" in terminal), "a changed ticket does not offer a retry");
+
+  async function expectRefusal(startProposal: () => Promise<unknown>, match: RegExp, card = pinned!) {
+    const outcome = await createAndAssign({ ...confirmed, startProposal }, card).catch((error: unknown) => error);
+    check(outcome instanceof Error && match.test(outcome.message), "the refusal remains visible without legacy writes");
+  }
+  await expectRefusal(legacyStart, /cannot start proposals with input artifacts/);
+  await expectRefusal(async () => { throw new ApiError("unknown project", 404, { code: "not_found" }); }, /unknown project/, parsed!);
+  await expectRefusal(async () => { throw new ApiError("Forbidden", 403); }, /Forbidden/, parsed!);
+  const unknownStarts = [
+    async () => { throw new ApiError("404 Not Found", 404); },
+    async () => { throw new ApiError("permission denied", 404); },
+    async () => { throw new Error("network reset"); },
+    async () => ({ ...wire.start, receipt: { ...wire.start.receipt, ticket: "WRONG-1" } }),
+  ];
+  for (const startProposal of unknownStarts) {
+    const outcome = await createAndAssign({ ...confirmed, startProposal }, parsed!).catch((error: unknown) => error);
+    check(outcome instanceof ProposalOutcomeUnconfirmed, "unknown outcome uses neither legacy writes nor definite failure");
+  }
+  const lostThenMissing = await createAndAssign({ ...confirmed, startProposal: legacyStart }, parsed!, true)
+    .catch((error: unknown) => error);
+  check(lostThenMissing instanceof ProposalOutcomeUnconfirmed, "a receipt retry cannot fall back even when the route disappears");
+  for (const meta of [
+    async () => ({ hosted: true }),
+    async () => ({ hosted: false, session: { origin: "public" } }),
+    async () => { throw new Error("metadata unavailable"); },
+  ]) {
+    const outcome = await createAndAssign({ ...confirmed, startProposal: legacyStart, meta }, parsed!)
+      .catch((error: unknown) => error);
+    check(outcome instanceof ProposalOutcomeUnconfirmed, "an unmatched hosted or unknown board cannot fall back, even after remount");
+  }
 }
 
 void main();

@@ -1126,6 +1126,14 @@ export const api = {
     idempotency_key?: string;
   }) => write("POST", "/api/issues", req),
 
+  startProposal: (id: string, req: {
+    project: string;
+    title: string;
+    body: string;
+    agent: string;
+    confirm_artifacts?: true;
+  }) => post<unknown>(`/api/issues/proposals/${encodeURIComponent(id)}/start`, req),
+
   patch: (
     id: string,
     patch: {
