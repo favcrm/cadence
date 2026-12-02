@@ -48,16 +48,23 @@ on:
         description: Full 40-character head commit SHA the review is for
         required: true
         type: string
+      assignment_id:
+        description: Cadence-assigned review attempt (requires generation)
+        required: false
+        type: string
+      generation:
+        description: Generation of the Cadence-assigned review attempt (requires assignment_id)
+        required: false
+        type: string
 
 run-name: review-standards PR ${{ inputs.pr }} at ${{ inputs.head_sha }} # per axis
 
 permissions: {}
 
 concurrency:
-  # CAD-2198 (from CAD-2194): keyed by PR, not by head, so a newer head cancels an
-  # older review that has not finished. Dispatch now starts two reviews per push, and
-  # a queued run for a superseded head would otherwise buy a model call the gate never reads.
-  group: review-standards-${{ inputs.pr }} # per axis
+  # Legacy reviews supersede by PR. Assigned runs already have server-owned
+  # generations; neither a legacy run nor another slot should cancel them.
+  group: review-standards-${{ (inputs.assignment_id != '' || inputs.generation != '') && format('assigned-{0}', github.run_id) || format('legacy-{0}', inputs.pr) }} # per axis
   cancel-in-progress: true
 
 env:
@@ -69,6 +76,8 @@ env:
   CHECKS: scope,repo-rules,check-integrity,clarity # per axis
   PR: ${{ inputs.pr }}
   HEAD: ${{ inputs.head_sha }}
+  ASSIGNMENT_ID: ${{ inputs.assignment_id }}
+  GENERATION: ${{ inputs.generation }}
 
 jobs:
   prepare:
@@ -99,12 +108,13 @@ jobs:
           process.on('uncaughtException', () => die('unexpected internal error; nothing filed'));
           process.on('unhandledRejection', () => die('unexpected internal error; nothing filed'));
           const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-          // Sealing: RSA-OAEP-SHA256 wraps a random AES-256-GCM key; the AAD binds repo, PR, head and label.
-          const aad = (l) => Buffer.from(`cadence-review-seal:v1:${REPO}:${PR}:${HEAD}:${l}`);
+          // Bind assigned artifacts to the exact workflow run and attempt as well as the PR.
+          const assignedSeal = E.ASSIGNMENT_ID ? `:${KIND}:${E.ASSIGNMENT_ID}:${E.GENERATION}:${E.GITHUB_RUN_ID}:${E.GITHUB_RUN_ATTEMPT}` : '';
+          const aad = (l) => Buffer.from(`cadence-review-seal:v1:${REPO}:${PR}:${HEAD}:${l}${assignedSeal}`);
           const OAEP = { oaepHash: 'sha256', padding: crypto.constants.RSA_PKCS1_OAEP_PADDING };
           // Every sealed blob has one fixed plaintext size per label (4-byte length, data, zero padding, all
           // inside the authenticated encryption), so artifact sizes say nothing about the ticket or the output.
-          const SIZES = { ticket: 131072, 'review-output': 65536, selftest: 1024 };
+          const SIZES = { ticket: 131072, claim: 1024, 'review-output': 65536, selftest: 1024 };
           function seal(pub, label, obj) {
             const data = Buffer.from(JSON.stringify(obj), 'utf8'), size = SIZES[label];
             if (!size || data.length + 4 > size) throw new Error('sealed data does not fit');
@@ -197,13 +207,19 @@ jobs:
           const pub = publicKey(); // before any token is minted or context read
           if (!/^[1-9][0-9]{0,8}$/.test(PR || '') || !/^[0-9a-f]{40}$/.test(HEAD || ''))
             die('inputs rejected: pr must be a number and head_sha a full lowercase 40-hex commit');
+          const assigned = Boolean(E.ASSIGNMENT_ID || E.GENERATION);
+          if (assigned && (!/^rva_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(E.ASSIGNMENT_ID || '') || !/^[1-9][0-9]{0,8}$/.test(E.GENERATION || '')))
+            die('inputs rejected: assignment_id and generation must specify one assigned attempt');
+          const selector = assigned ? { project: PROJECT, assignment_id: E.ASSIGNMENT_ID, generation: Number(E.GENERATION) } : null;
           const gh = (p, accept = 'application/vnd.github+json') => fetch(`https://api.github.com/repos/${REPO}/${p}`, {
             headers: { authorization: `Bearer ${E.GH_TOKEN}`, accept, 'x-github-api-version': '2022-11-28', 'user-agent': 'cadence-review' },
             signal: AbortSignal.timeout(60000),
           });
           // A fresh token for every attempt: the tenant spends a jti once.
           async function mint() {
-            const aud = `cadence-review:${REPO}:${PR}:${HEAD}`;
+            const aud = assigned
+              ? `cadence-review-assignment:${selector.assignment_id}:${selector.generation}:${REPO}:${PR}:${HEAD}`
+              : `cadence-review:${REPO}:${PR}:${HEAD}`;
             const r = await fetch(`${E.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${encodeURIComponent(aud)}`, {
               headers: { authorization: `Bearer ${E.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` }, signal: AbortSignal.timeout(30000),
             });
@@ -237,15 +253,45 @@ jobs:
           if (live.base?.ref !== 'main') die('the PR does not target main');
           if (live.head.sha !== HEAD) die('head moved: the PR is no longer at the dispatched head');
 
-          let ctx = null;
-          for (let i = 1; i <= 3 && !ctx; i++) {
-            const r = await tenant('context', { project: PROJECT });
-            if (r.status === 200 && r.json?.state === 'ok') { ctx = r.json; break; }
-            if (r.status === 0 || r.status >= 500) { out(`context attempt ${i}: tenant unavailable (${r.status})`); await sleep(i * 5000); continue; }
-            const code = codeOf(r);
-            die(`context refused: HTTP ${r.status} ${code}${code === 'pull_request_fork' ? ' (fork PR: no workflow verdict is ever filed for a fork)' : ''}`);
+          async function readContext(action, body, state) {
+            for (let i = 1; i <= 3; i++) {
+              const r = await tenant(action, body);
+              if (r.status === 200 && r.json?.state === state) return r.json;
+              const code = codeOf(r);
+              if (r.status === 0 || r.status >= 500 || (action === 'claim' && r.status === 409 && code === 'review_run_pending')) {
+                out(`${action} attempt ${i}: not available (${r.status} ${code})`);
+                await sleep(i * 5000);
+                continue;
+              }
+              die(`${action} refused: HTTP ${r.status} ${code}`);
+            }
+            die(`${action} unavailable after 3 attempts; nothing filed`);
           }
-          if (!ctx) die('context unavailable after 3 attempts; nothing filed');
+          let ctx, claimId, profile;
+          if (!assigned) {
+            ctx = await readContext('context', { project: PROJECT }, 'ok');
+          } else {
+            const claim = await readContext('claim', selector, 'claimed');
+            const a = claim.assignment;
+            claimId = claim.claim_id;
+            // A combined slot requires more than either of these single-axis workflows.
+            if (!a || a.kind !== KIND || a.focus !== KIND || a.project !== PROJECT || a.issue !== a.ticket?.id
+              || a.assignment_id !== selector.assignment_id || a.generation !== selector.generation
+              || a.base_sha !== live.base.sha || a.playbook_ref !== 'AGENTS.md'
+              || typeof claimId !== 'string' || !/^rvc_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(claimId))
+              die('assigned claim does not match the dispatch or supported review axis');
+            const { id, title, status, body } = { ...a.ticket };
+            ctx = {
+              kind: a.kind, repo: a.repo, pr: a.pr, head: a.head,
+              pull: { title: live.title, body: live.body ?? '', author: live.user?.login, base: live.base.ref, head: live.head.sha, base_sha: a.base_sha },
+              ticket: { id, title, status }, ticket_body: body,
+            };
+            const r = await readContext('profile', { ...selector, claim_id: claimId }, 'profile');
+            if (!r.profile || r.profile.id !== a.profile_id || r.profile.revision !== a.profile_revision)
+              die('assigned profile does not match the claim');
+            profile = JSON.stringify({ name: r.profile.name, role: r.profile.role, responsibilities: r.profile.responsibilities, skills: r.profile.skills });
+            if (Buffer.byteLength(profile) > 20000) die('assigned profile is too large to review');
+          }
           const issue = ctx.ticket?.id;
           if (ctx.kind !== KIND || ctx.repo !== REPO || ctx.pr !== Number(PR) || ctx.head !== HEAD
             || ctx.pull?.base !== 'main' || ctx.pull?.head !== HEAD || !/^[0-9a-f]{40}$/.test(ctx.pull?.base_sha || '')
@@ -262,8 +308,8 @@ jobs:
           // diff taken from it hides what the squash really lands. So the diff is the three-dot compare of the
           // pinned main with the head: merge base to head. The base_sha the verdict row records stays what the
           // writer takes from the live PR; the review does not rest on it.
-          const mr = await gh('git/ref/heads/main');
-          const mainSha = mr.ok ? (await mr.json())?.object?.sha : null;
+          const mr = assigned ? null : await gh('git/ref/heads/main');
+          const mainSha = assigned ? ctx.pull.base_sha : mr.ok ? (await mr.json())?.object?.sha : null;
           if (!/^[0-9a-f]{40}$/.test(mainSha || '')) die('cannot resolve main to a commit');
           // One read: GitHub lists at most 300 files in a comparison and does not page them, so a list at the
           // cap cannot be proved complete.
@@ -299,7 +345,7 @@ jobs:
             return t;
           };
           let sealed_ticket;
-          try { sealed_ticket = seal(pub, 'ticket', { ticket: ctx.ticket, body: ctx.ticket_body }); } catch { die('the ticket or the PR text is too large (or malformed) to review; nothing filed'); }
+          try { sealed_ticket = seal(pub, 'ticket', { ticket: ctx.ticket, body: ctx.ticket_body, profile }); } catch { die('the private review context is too large to review; nothing filed'); }
           const dir = `${E.RUNNER_TEMP}/out`;
           fs.mkdirSync(dir, { recursive: true });
           fs.writeFileSync(`${dir}/review-input.json`, JSON.stringify({
@@ -307,12 +353,15 @@ jobs:
             sealed_ticket, diff: reviewedDiff,
             agents_md: await doc('AGENTS.md'), risk_classes: await doc('docs/roles/risk-classes.md'),
           }));
-          fs.writeFileSync(`${dir}/file-input.json`, JSON.stringify({ repo: REPO, pr: Number(PR), head: HEAD, issue, diff: reviewedDiff }));
+          fs.writeFileSync(`${dir}/file-input.json`, JSON.stringify({
+            repo: REPO, pr: Number(PR), head: HEAD, issue, diff: reviewedDiff,
+            ...(assigned ? { sealed_claim: seal(pub, 'claim', { claim_id: claimId }) } : {}),
+          }));
           out(`prepared ${issue} PR ${PR} head ${HEAD.slice(0, 12)} main ${mainSha.slice(0, 12)}`);
           JS
       # A public repo's artifacts are downloadable by any signed-in GitHub user, so
       # this one holds only public data (diff, PR text, repo docs) and the sealed
-      # ticket; one day of retention.
+      # ticket, profile and claim; one day of retention.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: review-input
@@ -454,8 +503,9 @@ jobs:
           process.on('uncaughtException', () => die('unexpected internal error; nothing filed'));
           process.on('unhandledRejection', () => die('unexpected internal error; nothing filed'));
           const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-          // Sealing: RSA-OAEP-SHA256 wraps a random AES-256-GCM key; the AAD binds repo, PR, head and label.
-          const aad = (l) => Buffer.from(`cadence-review-seal:v1:${REPO}:${PR}:${HEAD}:${l}`);
+          // Use the same run-bound seal domain as prepare and file.
+          const assignedSeal = E.ASSIGNMENT_ID ? `:${E.KIND}:${E.ASSIGNMENT_ID}:${E.GENERATION}:${E.GITHUB_RUN_ID}:${E.GITHUB_RUN_ATTEMPT}` : '';
+          const aad = (l) => Buffer.from(`cadence-review-seal:v1:${REPO}:${PR}:${HEAD}:${l}${assignedSeal}`);
           const OAEP = { oaepHash: 'sha256', padding: crypto.constants.RSA_PKCS1_OAEP_PADDING };
           // Every sealed blob has one fixed plaintext size per label (4-byte length, data, zero padding, all
           // inside the authenticated encryption), so artifact sizes say nothing about the ticket or the output.
@@ -516,6 +566,7 @@ jobs:
             block('repository_standards', input.agents_md),
             block('risk_classes', input.risk_classes),
             block('ticket', `${input.ticket.id}: ${input.ticket.title}\nstatus: ${input.ticket.status}\n\n${input.ticket_body}`),
+            ...(sealed.profile ? [block('assigned_profile_context', sealed.profile)] : []),
             block('pull_request_text', `title: ${input.pull.title}\nauthor: ${input.pull.author}\n\n${input.pull.body}`),
             block('diff', input.diff),
           ].join('\n\n');
@@ -733,7 +784,7 @@ jobs:
           import fs from 'node:fs';
           import crypto from 'node:crypto';
           import { pathToFileURL } from 'node:url';
-          const E = process.env, { PR, HEAD, REPO, TENANT, KIND } = E;
+          const E = process.env, { PR, HEAD, REPO, PROJECT, TENANT, KIND } = E;
           if (Number(process.versions.node.split('.')[0]) < 20) { console.log('::error::Node 20 or newer is required'); process.exit(1); }
           // Log hygiene: only fixed text, numbers and enum-checked names are printed; nothing taken from
           // the model output, the PR, the ticket or a response body reaches a log. clean() is a last guard.
@@ -743,12 +794,15 @@ jobs:
           process.on('uncaughtException', () => die('unexpected internal error; nothing filed'));
           process.on('unhandledRejection', () => die('unexpected internal error; nothing filed'));
           const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-          // Sealing: RSA-OAEP-SHA256 wraps a random AES-256-GCM key; the AAD binds repo, PR, head and label.
-          const aad = (l) => Buffer.from(`cadence-review-seal:v1:${REPO}:${PR}:${HEAD}:${l}`);
+          const assigned = Boolean(E.ASSIGNMENT_ID || E.GENERATION);
+          if (assigned && (!/^rva_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(E.ASSIGNMENT_ID || '') || !/^[1-9][0-9]{0,8}$/.test(E.GENERATION || '')))
+            die('inputs rejected: assignment_id and generation must specify one assigned attempt');
+          const assignedSeal = assigned ? `:${KIND}:${E.ASSIGNMENT_ID}:${E.GENERATION}:${E.GITHUB_RUN_ID}:${E.GITHUB_RUN_ATTEMPT}` : '';
+          const aad = (l) => Buffer.from(`cadence-review-seal:v1:${REPO}:${PR}:${HEAD}:${l}${assignedSeal}`);
           const OAEP = { oaepHash: 'sha256', padding: crypto.constants.RSA_PKCS1_OAEP_PADDING };
           // Every sealed blob has one fixed plaintext size per label (4-byte length, data, zero padding, all
           // inside the authenticated encryption), so artifact sizes say nothing about the ticket or the output.
-          const SIZES = { ticket: 131072, 'review-output': 65536, selftest: 1024 };
+          const SIZES = { ticket: 131072, claim: 1024, 'review-output': 65536, selftest: 1024 };
           function unseal(priv, label, s) {
             if (!s || s.v !== 1) throw new Error('bad seal');
             const d = crypto.createDecipheriv('aes-256-gcm', crypto.privateDecrypt({ key: priv, ...OAEP }, Buffer.from(s.k, 'base64')), Buffer.from(s.iv, 'base64'));
@@ -763,8 +817,9 @@ jobs:
           }
           const rd = (p) => JSON.parse(fs.readFileSync(`${E.RUNNER_TEMP}/in/${p}`, 'utf8'));
           const input = rd('file-input/file-input.json');
+          const priv = privateKey();
           let review;
-          try { review = unseal(privateKey(), 'review-output', rd('review-output/review-output.json')); } catch { die('the sealed review output does not open (tampered or sealed to another key); nothing filed'); }
+          try { review = unseal(priv, 'review-output', rd('review-output/review-output.json')); } catch { die('the sealed review output does not open (tampered or sealed to another key); nothing filed'); }
           if (input.head !== HEAD || String(input.pr) !== PR || input.repo !== REPO) die('file input is not for this dispatch');
           if (!/^[A-Za-z][A-Za-z0-9]{1,15}-[0-9]{1,9}$/.test(input.issue || '')) die('file input has no valid ticket id');
           let payload;
@@ -772,11 +827,22 @@ jobs:
             const { parseDiff, validate } = await import(pathToFileURL(`${E.RUNNER_TEMP}/review-validator.mjs`));
             payload = validate(review, input, parseDiff(input.diff).files);
           } catch { die('model output failed validation; nothing filed'); }
+          const generation = Number(E.GENERATION);
+          if (assigned) {
+            let claimId;
+            try { claimId = unseal(priv, 'claim', input.sealed_claim).claim_id; } catch { die('missing or invalid sealed assignment claim; nothing filed'); }
+            if (typeof claimId !== 'string' || !/^rvc_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(claimId))
+              die('malformed assignment claim; nothing filed');
+            const { issue: _issue, ...verdict } = payload;
+            payload = { ...verdict, assignment_id: E.ASSIGNMENT_ID, generation, claim_id: claimId };
+          }
 
           // A fresh token for every attempt; the identical payload each time, so a retry
           // after a lost response reads back as a duplicate of the same run attempt.
           async function mint() {
-            const aud = `cadence-review:${REPO}:${PR}:${HEAD}`;
+            const aud = assigned
+              ? `cadence-review-assignment:${E.ASSIGNMENT_ID}:${generation}:${REPO}:${PR}:${HEAD}`
+              : `cadence-review:${REPO}:${PR}:${HEAD}`;
             const r = await fetch(`${E.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${encodeURIComponent(aud)}`, {
               headers: { authorization: `Bearer ${E.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` }, signal: AbortSignal.timeout(30000),
             });
@@ -791,7 +857,7 @@ jobs:
             const token = await mint();
             let status = 0, json = null;
             try {
-              const r = await fetch(`${TENANT}/__platform/review-jobs/verdict`, {
+              const r = await fetch(`${TENANT}/__platform/review-jobs/${assigned ? 'result' : 'verdict'}`, {
                 method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
                 body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(60000),
               });
@@ -802,6 +868,9 @@ jobs:
             if (status === 200 && json?.state === 'recorded') {
               const stored = json.verdict?.outcome;
               if (!['pass', 'revise'].includes(stored) || json.head !== HEAD || json.pr !== Number(PR)) die('the tenant answered with an unexpected record; check the board');
+              if (assigned && (json.project !== PROJECT || json.issue !== input.issue || json.repo !== REPO
+                || json.verdict.identity_source !== 'assigned-review' || json.verdict.assignment_id !== E.ASSIGNMENT_ID
+                || json.verdict.assignment_generation !== generation)) die('the tenant answered for a different assignment; check the board');
               // The stored row is the verdict, not this run's opinion.
               if (json.duplicate) console.log(`::notice::${clean(`duplicate of this run attempt's own earlier filing; stored outcome ${stored}`)}`);
               out(`filed ${KIND} verdict for ${input.issue} PR ${PR} head ${HEAD.slice(0, 12)}: outcome ${stored}, duplicate ${json.duplicate === true}`);
