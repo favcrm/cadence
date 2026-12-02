@@ -32,13 +32,16 @@ export default function ConversationDecisions({
   const [inline, setInline] = useState<Record<string, Omit<InlineEntry, "write">>>({});
   // Keep an in-flight or unresolved receipt mounted if the latest list omits it.
   const [retained, setRetained] = useState<ReadonlyMap<string, StagedWrite>>(() => new Map());
+  const receiptOperations = useRef(new Set<string>());
   const liveIds = useMemo(() => new Set(decisions.rows.map((row) => row.id)), [decisions.rows]);
   const previousLiveIds = useRef(liveIds);
   const patchInline = (id: string, next: Omit<InlineEntry, "write">) => setInline((cur) => ({ ...cur, [id]: next }));
   const retain = (write: StagedWrite) => {
+    receiptOperations.current.add(write.id);
     setRetained((current) => current.get(write.id) === write ? current : new Map(current).set(write.id, write));
   };
   const settleRetention = (id: string, unconfirmed: boolean) => {
+    receiptOperations.current.delete(id);
     const current = store.currentDecisions();
     if (unconfirmed && current.phase === "ready" && !current.rows.some((row) => row.id === id)) return;
     setRetained((previous) => {
@@ -98,14 +101,14 @@ export default function ConversationDecisions({
   const historySummary = useRef<HTMLElement | null>(null);
   const previousRevision = useRef(revision);
 
-  // A receipt that returns on a background refresh must not resurrect its old fallback later.
+  // Retire a restored fallback unless it still keeps an active operation mounted.
   useEffect(() => {
     const previous = previousLiveIds.current;
     previousLiveIds.current = liveIds;
     setRetained((current) => {
       let next: Map<string, StagedWrite> | undefined;
       for (const id of current.keys()) {
-        if (decisions.phase !== "ready" || (!previous.has(id) && liveIds.has(id))) {
+        if (decisions.phase !== "ready" || (!receiptOperations.current.has(id) && !previous.has(id) && liveIds.has(id))) {
           (next ??= new Map(current)).delete(id);
         }
       }

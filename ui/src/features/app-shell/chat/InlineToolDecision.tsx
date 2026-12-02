@@ -105,7 +105,7 @@ export default function InlineToolDecision({
         <>
           {!missing && note && <p className="m-0 text-label text-ink-400" role="status">{note}</p>}
           {!missing && legacy && <p className="m-0 text-label text-ink-400">{t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</p>}
-          {(missing || unconfirmed || uncertain) && <CheckActionStatus onCheck={onCheck} />}
+          {(missing || uncertain || (unconfirmed && receipt.decision === null)) && <CheckActionStatus onCheck={onCheck} />}
         </>
       ) : legacy ? (
         <p className="m-0 text-label text-ink-400">{t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</p>
