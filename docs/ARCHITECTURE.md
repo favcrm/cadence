@@ -88,6 +88,8 @@ crate in production.
 [Native board snapshots](../src/ui/read_model.rs) use one `agent_list` reply
 for agent projection and change detection. The projection borrows input
 rows; the cached payload owns the projected fields after the reply is dropped.
+`job_list` reads state counts and compact task details in one Store snapshot.
+Private-delivery recovery still reads full task records.
 
 The operational tier uses named assignment locks and typed portable migration
 requests. The root agent owns lock files, issuer validation, HTTP request
