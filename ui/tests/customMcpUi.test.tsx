@@ -126,8 +126,9 @@ async function main() {
   const innerFetch = globalThis.fetch;
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     const url = String(input);
+    const pathname = new URL(url, "http://localhost").pathname;
     const method = init?.method ?? "GET";
-    if (url.endsWith("/api/connections/mcp") && method === "GET") return jsonRes({
+    if (pathname === "/api/connections/mcp" && method === "GET") return jsonRes({
       connections: [returnedMcp], ...(standingProfile ? { standing_read_offers: [{ profile: "inventory_v2", endpoint_url: "https://inventory.example/", required_scopes: ["stock:read"], tool_name: "stock.lookup" }] } : {}),
     });
     if (url.endsWith(`/api/connections/mcp/${sampleMcp.id}/allow-catalog-reads`) && method === "POST") {
@@ -198,9 +199,9 @@ async function main() {
       }
       return jsonRes({ ok: true });
     }
-    if (url.endsWith("/api/connections")) return jsonRes({ connections: platformRows });
-    if (url.endsWith("/api/connection-providers")) return jsonRes({ providers: [] });
-    if (url.endsWith("/api/agents")) return jsonRes({ agents: [{ alias: "nova" }] });
+    if (pathname === "/api/connections") return jsonRes({ connections: platformRows });
+    if (pathname === "/api/connection-providers") return jsonRes({ providers: [] });
+    if (pathname === "/api/agents") return jsonRes({ agents: [{ alias: "nova" }] });
     if (url.endsWith(`/api/connections/${sampleMcp.id}/policy`)) {
       policyCalls.push(`${method} ${url}`);
       return jsonRes({
@@ -700,8 +701,9 @@ async function main() {
   };
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     const url = String(input);
+    const pathname = new URL(url, "http://localhost").pathname;
     const method = init?.method ?? "GET";
-    if (url.endsWith("/api/connections/mcp") && method === "GET") return jsonRes({ connections: [driftedConn] });
+    if (pathname === "/api/connections/mcp" && method === "GET") return jsonRes({ connections: [driftedConn] });
     if (url.endsWith(`/api/connections/mcp/${sampleMcp.id}/accept-drift`) && method === "POST") {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       acceptPayloads.push(body);
@@ -717,9 +719,9 @@ async function main() {
       };
       return jsonRes({ connection: driftedConn });
     }
-    if (url.endsWith("/api/connections")) return jsonRes({ connections: platformRows });
-    if (url.endsWith("/api/connection-providers")) return jsonRes({ providers: [] });
-    if (url.endsWith("/api/agents")) return jsonRes({ agents: [{ alias: "nova" }] });
+    if (pathname === "/api/connections") return jsonRes({ connections: platformRows });
+    if (pathname === "/api/connection-providers") return jsonRes({ providers: [] });
+    if (pathname === "/api/agents") return jsonRes({ agents: [{ alias: "nova" }] });
     return jsonRes({ ok: true });
   }) as typeof fetch;
 

@@ -355,6 +355,38 @@ export function CustomMcpInspectDrawer({
     }
   }, [canEditPolicy, tab]);
   const [policyLoaded, setPolicyLoaded] = useState(!canEditPolicy);
+  const needsDetails = connection.tools === undefined;
+  const [detailsLoading, setDetailsLoading] = useState(needsDetails);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const onUpdatedRef = useRef(onUpdated);
+  onUpdatedRef.current = onUpdated;
+
+  useEffect(() => {
+    if (!needsDetails) {
+      setDetailsLoading(false);
+      setDetailsError(null);
+      return;
+    }
+    let alive = true;
+    setDetailsLoading(true);
+    setDetailsError(null);
+    api
+      .customMcpList(true)
+      .then((res) => {
+        if (!alive) return;
+        const full = res.connections.find((item) => item.id === connection.id);
+        if (full) onUpdatedRef.current(full);
+        setDetailsLoading(false);
+      })
+      .catch((e: unknown) => {
+        if (!alive) return;
+        setDetailsError(customMcpErrorText(e));
+        setDetailsLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [connection.id, needsDetails]);
   const [baseVis, setBaseVis] = useState<"shared" | "personal">(connection.visibility);
   const [baseWriteMode, setBaseWriteMode] = useState<"ask_approval" | "read_only">("ask_approval");
   const [baseExt, setBaseExt] = useState(false);
@@ -761,7 +793,11 @@ export function CustomMcpInspectDrawer({
           )}
         </div>
       )}
-      {tools.length === 0 ? (
+      {detailsLoading ? (
+        <p className="text-label text-ink-400" role="status">{t("Loading tools…")}</p>
+      ) : detailsError && needsDetails ? (
+        <p className="text-label text-fail" role="alert">{detailsError}</p>
+      ) : tools.length === 0 ? (
         <p className="text-label text-ink-400">{t("No tools are currently pinned for this server. Run Sync tools after sign-in finishes.")}</p>
       ) : (
         <ul className="custmcp-tools" aria-label={t("Pinned MCP tools")}>
@@ -854,7 +890,9 @@ export function CustomMcpInspectDrawer({
         <p className="text-micro text-ink-500 break-words">
           {t("Captured automatically when syncing tools and passed to agents on-demand inside an untrusted data wrapper.")}
         </p>
-        {connection.server_instructions?.trim() ? (
+        {detailsLoading && connection.server_instructions === undefined ? (
+          <p className="text-label text-ink-400" role="status">{t("Loading tools…")}</p>
+        ) : connection.server_instructions?.trim() ? (
           <pre className="custmcp-pre" tabIndex={0}>{connection.server_instructions}</pre>
         ) : (
           <p className="text-label text-ink-400">{t("This server did not report initialize.instructions.")}</p>

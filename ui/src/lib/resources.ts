@@ -43,10 +43,14 @@ let connectionsListPartial = false;
 const unavailablePrivateRecord = (error: unknown) => error instanceof ApiError &&
   (error.status === 401 || error.status === 403 || error.status === 404);
 
-/** Hosted-only projection. Native connection routes reject query parameters. */
-function readHostedSmtpConnections(): Promise<ConnectionsPayload> {
+/** Hosted-only projections. Native connection routes reject query parameters. */
+function readHostedConnections(
+  path: string,
+  errorFallback: string,
+  invalidMessage: string,
+): Promise<ConnectionsPayload> {
   return usingPrivateOperation(undefined, async (operation) => {
-    const response = await privateFetch("/api/connections?scope=smtp", {
+    const response = await privateFetch(path, {
       credentials: "same-origin",
       cache: "no-store",
       headers: sessionHeaders(),
@@ -54,13 +58,35 @@ function readHostedSmtpConnections(): Promise<ConnectionsPayload> {
     const body: unknown = await response.json().catch(() => null);
     operation.assertCurrent();
     if (!response.ok) {
-      throw new ApiError(errorMessage(body, "Email accounts could not be loaded."), response.status);
+      throw new ApiError(errorMessage(body, errorFallback), response.status);
     }
     if (!body || typeof body !== "object" || !("connections" in body) || !Array.isArray(body.connections)) {
-      throw new ApiError("The server returned an invalid email account list.", 502);
+      throw new ApiError(invalidMessage, 502);
     }
     return body as ConnectionsPayload;
   });
+}
+
+function readHostedSmtpConnections(): Promise<ConnectionsPayload> {
+  return readHostedConnections(
+    "/api/connections?scope=smtp",
+    "Email accounts could not be loaded.",
+    "The server returned an invalid email account list.",
+  );
+}
+
+function readHostedConnectionsSummary(): Promise<ConnectionsPayload> {
+  return readHostedConnections(
+    "/api/connections?view=summary",
+    "Connections could not be loaded.",
+    "The server returned an invalid connections list.",
+  );
+}
+
+function projectConnectionsListPayload(payload: ConnectionsPayload): Connection[] {
+  connectionsListPartial = payload.connections_unavailable !== undefined;
+  resources.connectionsPartial.write(() => ({ partial: connectionsListPartial }));
+  return payload.connections;
 }
 
 let myWorkController: AbortController | null = null;
@@ -354,11 +380,22 @@ export const resources = {
    * only (CAD-585). Operator-only, like the providers read.
    */
   connections: cache.resource<Connection[]>("connections", () =>
-    api.connections().then((r) => {
-      connectionsListPartial = r.connections_unavailable !== undefined;
-      resources.connectionsPartial.write(() => ({ partial: connectionsListPartial }));
-      return r.connections;
-    }),
+    api.connections().then(projectConnectionsListPayload),
+  ),
+  /**
+   * `GET /api/connections?view=summary` — lightweight hosted Connections index
+   * snapshot (CAD-2968 / AOS-854), skipping full tool catalogs until a row opens.
+   */
+  connectionsSummary: cache.resource<Connection[]>(
+    "connections-summary",
+    () => readHostedConnectionsSummary().then(projectConnectionsListPayload),
+    { freshMs: 15_000 },
+  ),
+  /** `GET /api/connections/<id>` — one connection's hydrated detail (CAD-2968). */
+  connectionDetail: cache.family<string, Connection>(
+    "connection-detail",
+    (id) => api.connection(id).then((r) => r.connection),
+    { discardOnError: unavailablePrivateRecord },
   ),
   /** One warm snapshot per board transport, still fenced to the private session. */
   smtpConnections: cache.family("smtp-connections",

@@ -1165,7 +1165,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   const browsingApps = onAppsBrowserRoute || route.screen === "appsCatalog" || route.screen === "appsManage";
   const appsSidebarVisible = appsOpen && (menuOpen || (desktopSidebar && !sidebarCollapsed));
   const waitForApp = onAppScreen && activeApp === null;
-  const deferUnreadProbes = waitForApp || (browsingApps && !appsSidebarVisible);
+  const deferUnreadProbes = waitForApp || route.screen === "settings" || (browsingApps && !appsSidebarVisible);
   const [unreadProbesMounted, setUnreadProbesMounted] = useState(false);
   useEffect(() => {
     if (!listReader) {

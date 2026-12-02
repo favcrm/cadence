@@ -676,7 +676,8 @@ async function main() {
   {
     const earlierFetch = globalThis.fetch;
     globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
-      if (String(input).endsWith("/api/connections") && (init?.method ?? "GET") === "GET")
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/connections" && (init?.method ?? "GET") === "GET")
         return new Response(JSON.stringify({ connections: [], hosted_smtp: true, connections_unavailable: { code: "x" } }), {
           status: 200, headers: { "Content-Type": "application/json" },
         });
@@ -692,7 +693,7 @@ async function main() {
       }));
     });
     await act(async () => {
-      await resources.connections.refresh();
+      await resources.connectionsSummary.refresh();
     });
     await settle(() => {
       const text = hostP.textContent ?? "";
@@ -702,7 +703,7 @@ async function main() {
     }, 30000);
     await act(async () => rootP.unmount());
     globalThis.fetch = earlierFetch;
-    await act(async () => { await resources.connections.refresh(); });
+    await act(async () => { await Promise.all([resources.connections.refresh(), resources.connectionsSummary.refresh()]); });
   }
 
   // The built-in Local outbox detail has NO edit/disconnect actions.

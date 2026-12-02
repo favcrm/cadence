@@ -329,22 +329,14 @@ function ConnectionsIndex({
   canWrite: boolean;
 }) {
   const t = useTranslate();
-  const listRes = viewer.operator ? resources.connections : null;
-  const providersRes = viewer.operator ? resources.connectionProviders : null;
+  const listRes = viewer.operator
+    ? (hostedBoard ? resources.connectionsSummary : resources.connections)
+    : null;
   const listState = useMaybeResource(listRes);
-  const providersState = useMaybeResource(providersRes);
   useEffect(() => {
     if (listRes) void listRes.revalidate();
   }, [listRes]);
-  useEffect(() => {
-    if (providersRes) void providersRes.revalidate();
-  }, [providersRes]);
   const rows = listState?.data ?? [];
-  const providers = providersState?.data ?? [];
-  const catalogUnavailable = providersState?.status === "empty";
-  const partialRes = viewer.operator && hostedBoard ? resources.connectionsPartial : null;
-  const partialState = useMaybeResource(partialRes);
-  const partial = partialState?.data?.partial === true;
 
   // CAD-2556: Custom MCP servers (hosted workspaces only; older deployments returning 404 degrade quietly).
   const [mcpRows, setMcpRows] = useState<CustomMcpConnectionSummary[]>([]);
@@ -371,8 +363,52 @@ function ConnectionsIndex({
   const servicesTabRef = useRef<HTMLButtonElement | null>(null);
   const tempTabRef = useRef<HTMLButtonElement | null>(null);
 
+  const visibleRows = rows.filter((row) => !(emailAvailable && isSmtpSender(row)) && (!mcpLoaded || row.provider !== "custom_mcp"));
+  const [openId, setOpenId] = useState<string | null>(null);
+  const open = visibleRows.find((row) => row.id === openId) ?? null;
+  const openMcp = mcpRows.find((row) => row.id === openMcpId) ?? null;
+  // CAD-2428: a hosted connect returns here with `?aos_connect=…&toolkit=…`. The URL is read once,
+  // then dropped so a reload does not repeat the banner; the account shown comes from the list.
+  const [returned, setReturned] = useState(() =>
+    typeof window === "undefined" ? null : hostedReturn(window.location.search),
+  );
+
+  // On hosted boards the index renders directly from `/api/connections?view=summary`;
+  // `/api/connection-providers` is loaded only on `+ Add`, native boards, or non-hosted details.
+  const needProviders = Boolean(
+    viewer.operator &&
+      (!hostedBoard ||
+        (open !== null && !hostedAccount(open)) ||
+        (returned !== null && returned.toolkit !== "custom_mcp")),
+  );
+  const providersRes = needProviders ? resources.connectionProviders : null;
+  const providersState = useMaybeResource(providersRes);
   useEffect(() => {
-    if (!hostedBoard || viewer.operator === null) return;
+    if (providersRes) void providersRes.revalidate();
+  }, [providersRes]);
+  const providers = providersState?.data ?? [];
+  const catalogUnavailable = providersRes !== null && providersState?.status === "empty";
+  const partialRes = viewer.operator && hostedBoard ? resources.connectionsPartial : null;
+  const partialState = useMaybeResource(partialRes);
+  const partial = partialState?.data?.partial === true;
+
+  const detailRes = viewer.operator && hostedBoard && open !== null ? resources.connectionDetail(open.id) : null;
+  const detailState = useMaybeResource(detailRes);
+  useEffect(() => {
+    if (detailRes) void detailRes.revalidate();
+  }, [detailRes]);
+  const drawerRow = detailState?.data ?? open;
+  const toolsLoading = Boolean(
+    hostedBoard &&
+      open !== null &&
+      !detailState?.data &&
+      (detailState?.status === "loading" || detailState?.inFlight) &&
+      (hostedAccount(open)?.tools.length ?? 0) === 0,
+  );
+
+  const snapshotSettled = !viewer.operator || listState?.data !== null || listState?.status === "failed";
+  useEffect(() => {
+    if (!hostedBoard || viewer.operator === null || !snapshotSettled) return;
     let alive = true;
     void api
       .tempChannelsList({ limit: 1 })
@@ -385,12 +421,12 @@ function ConnectionsIndex({
     return () => {
       alive = false;
     };
-  }, [hostedBoard, viewer.operator]);
+  }, [hostedBoard, viewer.operator, snapshotSettled]);
 
   const loadCustomMcp = (stillMounted?: () => boolean) => {
     if (!hostedBoard || viewer.operator === null) return;
     api
-      .customMcpList(true)
+      .customMcpList(false)
       .then((res) => {
         if (stillMounted && !stillMounted()) return;
         setMcpRows(res.connections ?? []);
@@ -409,21 +445,20 @@ function ConnectionsIndex({
     };
   }, [hostedBoard, viewer.operator]);
 
+  const invalidateConnections = () => {
+    void resources.connectionsSummary.invalidate();
+    void resources.connections.invalidate();
+    if (detailRes) void detailRes.invalidate();
+    cache.invalidate("smtp-connections");
+  };
+
   const refresh = () => {
     if (listRes) void listRes.refresh();
+    if (detailRes) void detailRes.refresh();
     if (providersRes) void providersRes.revalidate();
     loadCustomMcp();
   };
-  const visibleRows = rows.filter((row) => !(emailAvailable && isSmtpSender(row)) && (!mcpLoaded || row.provider !== "custom_mcp"));
   const groups = serviceGroups(providers, visibleRows);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const open = visibleRows.find((row) => row.id === openId) ?? null;
-  const openMcp = mcpRows.find((row) => row.id === openMcpId) ?? null;
-  // CAD-2428: a hosted connect returns here with `?aos_connect=…&toolkit=…`. The URL is read once,
-  // then dropped so a reload does not repeat the banner; the account shown comes from the list.
-  const [returned, setReturned] = useState(() =>
-    typeof window === "undefined" ? null : hostedReturn(window.location.search),
-  );
   useEffect(() => {
     if (returned === null && mcpReturned === null && mcpFocus === null) return;
     navigate(
@@ -488,7 +523,7 @@ function ConnectionsIndex({
         {(viewer.operator || (!viewer.readOnly && hostedBoard)) && (!hostedBoard || activeTab === "services") && (
           <div className="flex flex-wrap gap-1.5 shrink-0 items-center">
             {viewer.operator && <StaleChip state={listState ?? emptyGate} />}
-            {viewer.operator && <StaleChip state={providersState ?? emptyGate} />}
+            {providersRes && <StaleChip state={providersState ?? emptyGate} />}
             {!viewer.readOnly && hostedBoard && (
               <Button
                 size="sm"
@@ -687,14 +722,14 @@ function ConnectionsIndex({
             <p className="text-label text-ink-500 break-words" data-state="catalogue-unavailable">
               {t("The service catalogue is not available on this board.")}
             </p>
-          ) : (
+          ) : providersRes ? (
             <ResourceGate
               state={providersState ?? emptyGate}
               loading="loading services…"
               failed="could not load the registered services"
               onRetry={refresh}
             />
-          )}
+          ) : null}
           {listState?.data && (
             <div className="space-y-4 min-w-0">
               {partial && (
@@ -733,30 +768,28 @@ function ConnectionsIndex({
               )}
             </div>
           )}
-          {open && (
+          {drawerRow && (
             // Keyed to the account: rows stay reachable by keyboard behind the drawer, and a
             // typed credential or armed Disconnect must never carry over to another account.
             <ConnectionDetailDrawer
-              key={open.id}
-              row={open}
-              provider={providers.find((item) => item.provider === open.provider) ?? null}
-              capabilities={connectionCapabilities(providers, open.provider)}
+              key={drawerRow.id}
+              row={drawerRow}
+              provider={providers.find((item) => item.provider === drawerRow.provider) ?? null}
+              capabilities={connectionCapabilities(providers, drawerRow.provider)}
               canWrite={canWrite}
               hostedBoard={hostedBoard}
+              toolsLoading={toolsLoading}
               providerMetaPending={
-                !providers.some((item) => item.provider === open.provider) &&
+                providersRes !== null &&
+                !providers.some((item) => item.provider === drawerRow.provider) &&
                 providersState?.status !== "ok" &&
                 !catalogUnavailable
               }
               onClose={() => setOpenId(null)}
-              onChanged={() => {
-                if (listRes) void listRes.invalidate();
-                cache.invalidate("smtp-connections");
-              }}
+              onChanged={invalidateConnections}
               onRevoked={() => {
                 setOpenId(null);
-                if (listRes) void listRes.invalidate();
-                cache.invalidate("smtp-connections");
+                invalidateConnections();
               }}
             />
           )}
@@ -1951,6 +1984,7 @@ function ConnectionDetailBody({
   canWrite,
   hostedBoard,
   providerMetaPending,
+  toolsLoading = false,
   inDrawer,
   actions,
   onChanged,
@@ -1961,6 +1995,7 @@ function ConnectionDetailBody({
   canWrite: boolean;
   hostedBoard: boolean;
   providerMetaPending: boolean;
+  toolsLoading?: boolean;
   inDrawer: boolean;
   actions: ReturnType<typeof useConnectionDetailActions>;
   onChanged: () => void;
@@ -2037,6 +2072,7 @@ function ConnectionDetailBody({
           row={row}
           hosted={hosted}
           canWrite={canWrite}
+          toolsLoading={toolsLoading}
           onChanged={onChanged}
           onVisibilityChange={onVisibilityChange}
         />
@@ -2317,6 +2353,7 @@ function ConnectionDetailDrawer({
   canWrite,
   providerMetaPending = false,
   hostedBoard = false,
+  toolsLoading = false,
   onClose,
   onChanged,
   onRevoked,
@@ -2327,6 +2364,7 @@ function ConnectionDetailDrawer({
   canWrite: boolean;
   providerMetaPending?: boolean;
   hostedBoard?: boolean;
+  toolsLoading?: boolean;
   onClose: () => void;
   onChanged: () => void;
   onRevoked: () => void;
@@ -2435,6 +2473,7 @@ function ConnectionDetailDrawer({
         canWrite={canWrite}
         hostedBoard={hostedBoard}
         providerMetaPending={providerMetaPending}
+        toolsLoading={toolsLoading}
         inDrawer
         actions={actions}
         onChanged={onChanged}
@@ -2611,12 +2650,14 @@ function HostedAccountPanel({
   row,
   hosted,
   canWrite,
+  toolsLoading = false,
   onChanged,
   onVisibilityChange,
 }: {
   row: Connection;
   hosted: HostedAccount;
   canWrite: boolean;
+  toolsLoading?: boolean;
   onChanged: () => void;
   onVisibilityChange?: (vis: "personal" | "shared") => void;
 }) {
@@ -2662,7 +2703,11 @@ function HostedAccountPanel({
     <>
       <section className="conn-section" data-hosted-account>
         <span className="slabel">{t("What Nova can do")}</span>
-        {hosted.tools.length === 0 ? (
+        {toolsLoading ? (
+          <div className="conn-group">
+            <p className="text-micro text-ink-500 break-words m-0" role="status">{t("Loading tools…")}</p>
+          </div>
+        ) : hosted.tools.length === 0 ? (
           <div className="conn-group">
             <p className="text-micro text-ink-500 break-words m-0">{t("No tools are available for this account right now.")}</p>
           </div>
