@@ -41,6 +41,9 @@ function makeReceipt(): MountReceipt {
       "works.export",
       "sends.prepare",
       "whatsapp.reply.prepare",
+      "whatsapp.ai_rules.upsert",
+      "whatsapp.ai_rules.delete",
+      "whatsapp.ai_pause.set",
       "content.approve",
     ],
     navigation: null,
@@ -132,7 +135,7 @@ function assertScreenReadVerbsParity(): void {
     rustReadVerbs.add(verb as string);
   }
 
-  for (const hostedRead of ["brands.list", "brands.show"]) rustReadVerbs.add(hostedRead);
+  for (const hostedRead of ["brands.list", "brands.show", "whatsapp.ai_rules.list"]) rustReadVerbs.add(hostedRead);
   const missingInTs = [...rustReadVerbs].filter((v) => !SCREEN_READ_VERBS.has(v));
   const extraInTs = [...SCREEN_READ_VERBS].filter((v) => !rustReadVerbs.has(v));
   assert.equal(JSON.stringify(missingInTs), "[]", "TS read set must cover native and hosted-only reads");
@@ -197,7 +200,7 @@ async function main(): Promise<void> {
     }
 
     // 2. Explicit native read-only 403 on non-read RECORD_CALL_VERBS (including Works, Sends, WhatsApp) keeps mount active.
-    for (const verb of ["records.update", "records.merge", "works.create", "works.patch", "works.trash", "works.restore", "works.request_review", "sends.prepare", "whatsapp.reply.prepare"] as const satisfies readonly RecordCallVerb[]) {
+    for (const verb of ["records.update", "records.merge", "works.create", "works.patch", "works.trash", "works.restore", "works.request_review", "sends.prepare", "whatsapp.reply.prepare", "whatsapp.ai_rules.upsert", "whatsapp.ai_rules.delete", "whatsapp.ai_pause.set"] as const satisfies readonly RecordCallVerb[]) {
       const fx = makeFixture((_path, body) => {
         if (body.operation === verb) {
           return { status: 403, json: { code: "forbidden", error: "a read-only screen admits only read operations" } };
