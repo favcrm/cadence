@@ -194,7 +194,10 @@ CAD-2956 owns the Git increment: `cadence-git` holds checkout-origin command
 policy, GitHub identity parsing and exact-head QA status posting. The native
 agent still owns bounded child execution; ops uses that same origin adapter.
 The new crate does not depend on a native Cadence crate or enter the core wasm
-graph. Store extraction is a separate dependency decision.
+graph. `cadence-store` stays in place: `src/store/schema.rs` calls native
+rollout migration authorization, and `src/rollout.rs` uses `Store`. The
+provider registry is coupled to Store types as well. Break those dependencies
+before making another crate.
 
 ### S3 — Test topology
 
@@ -203,6 +206,12 @@ Move acceptance modules to `tests/acceptance/*.rs` targets (or a
 adjacent to the code they test. Acceptance: `changed-tests` still selects the
 same coverage, the suite runs the moved targets, and no test is deleted or
 weakened.
+
+CAD-2961 moves the native task-take and persisted-settlement checks (CAD-2737
+and CAD-2739) into `tests/acceptance/`, registered in the existing `suite`
+target under `test-seam`. Their files and assertions are unchanged. The
+selector's existing fallback for `tests/**` still runs both the suite and the
+daemon test tree.
 
 ## Verification used by every stage
 
