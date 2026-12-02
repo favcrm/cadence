@@ -12,7 +12,7 @@
 
 use super::Shared;
 use crate::error::Result;
-use crate::store::routines::{schedule_text, Routine};
+use crate::store::routines::{schedule_text, utf16_prefix, Routine};
 use chrono::{TimeZone, Utc};
 use chrono_tz::Tz;
 use serde_json::{json, Map, Value};
@@ -21,23 +21,6 @@ use serde_json::{json, Map, Value};
 const ROWS_MAX: usize = 500;
 const NAME_MAX: usize = 200;
 const AGENT_MAX: usize = 120;
-const SCHEDULE_MAX: usize = 300;
-
-/// The longest borrowed prefix that fits the Calendar app's JS string cap.
-pub(super) fn utf16_prefix(text: &str, mut remaining: usize) -> &str {
-    // UTF-8 needs at least as many bytes as UTF-16 needs code units.
-    if text.len() <= remaining {
-        return text;
-    }
-    for (offset, ch) in text.char_indices() {
-        let width = ch.len_utf16();
-        if width > remaining {
-            return &text[..offset];
-        }
-        remaining -= width;
-    }
-    text
-}
 
 /// `on`, `paused`, `waiting` or `repoint`, from the stored `on`, `paused`,
 /// `waiting_approval` and `repoint_required`. Anything else reads as paused:
@@ -59,9 +42,10 @@ fn row(routine: &Routine, company: Tz) -> Value {
         "agent".into(),
         json!(utf16_prefix(&routine.agent_alias, AGENT_MAX)),
     );
-    let mut schedule = schedule_text(routine, company);
-    schedule.truncate(utf16_prefix(&schedule, SCHEDULE_MAX).len());
-    row.insert("schedule_text".into(), Value::String(schedule));
+    row.insert(
+        "schedule_text".into(),
+        Value::String(schedule_text(routine, company)),
+    );
     if let Some(at) = routine
         .next_due_at
         .and_then(|secs| Utc.timestamp_opt(secs, 0).single())

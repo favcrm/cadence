@@ -16,13 +16,12 @@
 //! (`crm`) are not readable host-side without calling the remote door, so
 //! `crm` is not attempted and is absent from `sources`.
 
-use super::app_routines_list::utf16_prefix;
 use super::app_screen_services_rpc::ScreenServiceProof;
 use super::Shared;
 use crate::error::{Error, Result};
 use crate::issue::work::{self, MilestoneStatus};
 use crate::store::app_campaign_work::CampaignDue;
-use crate::store::routines::{next_due_instant, Routine, RoutineRun};
+use crate::store::routines::{next_due_instant, utf16_prefix, Routine, RoutineRun};
 use crate::store::social_publish::CalendarIntent;
 use chrono::{NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
