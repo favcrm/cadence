@@ -322,7 +322,16 @@ await settle(() => assert(button(host, "Check again") && !button(host, "Approve"
 await React.act(async () => { root.unmount(); });
 ({ host, root } = await mount(true, "en", "reload-conversation", createDecisionsStore("reload-conversation")));
 await settle(() => assert(button(host, "Check again") && !button(host, "Approve"), "durable fixture stays read-only in another fresh store"));
-await click(button(host, "Check again"));
+const durableCheck = button(host, "Check again")!;
+durableCheck.focus();
+holdRead = true;
+const beforeDurableRead = reads;
+const activate = () => durableCheck.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+await React.act(async () => { activate(); activate(); });
+assert(reads === beforeDurableRead + 1 && releaseRead, "only one scoped check while the list is in flight");
+assert(document.activeElement === durableCheck && durableCheck.getAttribute("aria-disabled") === "true", "the pending check stays focused and announces that it cannot be activated");
+await React.act(async () => { releaseRead!(); });
+await settle(() => assert(button(host, "Check again") === durableCheck && document.activeElement === durableCheck, "refreshing the unchanged receipt keeps focus on Check again"));
 assert(calls.length === 0 && text(host).includes("Decision not confirmed"), "durable marker remains read-only");
 rows[0].status = "approved";
 rows[0].result = { ok: false, code: "uncertain" };

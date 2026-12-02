@@ -505,10 +505,8 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     if (epoch !== lifetime || deciding()) return "unconfirmed";
     if (rows === null || listSource?.rows !== rows || listSource.generation !== generation) return "unconfirmed";
     const row = rows.find((r) => r.id === id);
-    if (row === undefined) {
-      setAttempt(id, { phase: "elsewhere" });
-      return "elsewhere";
-    }
+    // Absence is not evidence of a decision; keep any unconfirmed attempt intact.
+    if (row === undefined) return "unconfirmed";
     if (row.status === "pending" && isExternalToolDecision(row)) {
       if (hasPendingExternalUncertainty(row)) return "unconfirmed";
       // A request may still arrive later; the server fence prevents provider replay.

@@ -11,6 +11,7 @@ import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
 import ActionBatchDrawer from "./ActionBatchDrawer";
 import ShareRequestDrawer from "./ShareRequestDrawer";
+import CheckActionStatus from "./CheckActionStatus";
 import { withPrivateOperation } from "../../lib/privateSession";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { openIncomingDelivery } from "../canvas/canvasStore";
@@ -734,14 +735,13 @@ export default function StagedWriteDetail({
       setAlwaysNote(t(customMcpErrorText(e)));
     }
   };
-  const check = () => {
+  const check = async () => {
     if (busy !== undefined || alwaysBusy) return;
     const control = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    void run(() => store.checkDecision(idRef.current)).then(() => {
-      if (control) document.defaultView?.requestAnimationFrame(() => {
-        if (!control.isConnected && document.activeElement === document.body)
-          document.querySelector<HTMLElement>('.crm-drawer[data-drawer="staged"] .crm-drawer-title')?.focus({ preventScroll: true });
-      });
+    await run(() => store.checkDecision(idRef.current));
+    if (control) document.defaultView?.requestAnimationFrame(() => {
+      if (!control.isConnected && document.activeElement === document.body)
+        document.querySelector<HTMLElement>('.crm-drawer[data-drawer="staged"] .crm-drawer-title')?.focus({ preventScroll: true });
     });
   };
   const skip = () => {
@@ -762,12 +762,12 @@ export default function StagedWriteDetail({
         scrim="board"
         size="md"
         label={label}
-        title={t("This request is no longer waiting")}
+        title={t(lost ? "Decision" : "Receipt unavailable")}
         foot={
           <div className="crm-drawer-actions">
-            <button type="button" className="btn btn-sm btn-primary" onClick={lost ? onClose : uncertain ? check : advance}>
-              {lost ? t("Close") : uncertain ? t("Check again") : t("Continue")}
-            </button>
+            {lost
+              ? <button type="button" className="btn btn-sm btn-primary" onClick={onClose}>{t("Close")}</button>
+              : <><CheckActionStatus onCheck={check} /><button type="button" className="btn btn-sm" onClick={advance}>{t("Continue")}</button></>}
           </div>
         }
         onClose={onClose}
@@ -775,9 +775,7 @@ export default function StagedWriteDetail({
         <p className="issue-peek-note warn m-0" role="alert">
           {lost
             ? t("Only the workspace owner can decide this request.")
-            : uncertain
-              ? t("We could not confirm the result. It may already have gone through, so do not approve again; check first.")
-              : t("Already decided elsewhere. See Feed.")}
+            : t("The latest list does not include this request. Its outcome is still unknown.")}
         </p>
       </DrawerShell>
     );
