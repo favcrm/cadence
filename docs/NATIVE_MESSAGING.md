@@ -34,6 +34,12 @@ cadence inbox observer --peek --reader pm
 cadence inbox ack observer <seq> --reader pm
 ```
 
+To wait for a specific message, add `--message <message-id>` to
+`--until reported`. A message that ends as `cancelled`, `interrupted` or
+`unknown` returns `reason: settled` rather than `reported`. Without a message
+ID, `--until reported` watches for subsequent `turn_finished` events. A
+cancellation alone does not emit that event, so the wait can time out (exit 75).
+
 Nudges retain the existing operator-or-recipient-PM authority gate. A peer's
 warning can use an ordinary informational message; being a peer does not grant
 steering, operator, approval or task-mutation authority. Nudges are limited to

@@ -464,10 +464,13 @@ cadence agent wait <worker>                       # block until it reports,
                                                     #  `capture`/`probe` in a loop
                                                     #  asking "is it done yet" —
                                                     #  one `wait` replaces the loop.
-                                                    #  A turn that ends without a
-                                                    #  report (interrupted/unknown/
-                                                    #  cancelled) returns
-                                                    #  `reason: settled`, never hangs.
+                                                    #  For a specific message, use
+                                                    #  --until reported --message <id>.
+                                                    #  A cancelled, interrupted or
+                                                    #  unknown message then returns
+                                                    #  `reason: settled`. Without
+                                                    #  --message, cancellation alone
+                                                    #  does not satisfy --until reported.
 cadence events <worker> --follow                    # watch results land
 cadence attach [name]                               # open a live terminal
 cadence resume <group>                              # PM-first group resume + attach
