@@ -40,6 +40,7 @@ export default function InlineToolDecision({
   onDecide,
   onCheck,
   unconfirmed,
+  missing,
   externalApprovalReceipts,
   t,
 }: {
@@ -48,6 +49,7 @@ export default function InlineToolDecision({
   onDecide: (verb: InlineVerb) => void;
   onCheck: () => Promise<unknown>;
   unconfirmed: boolean;
+  missing: boolean;
   externalApprovalReceipts: boolean;
   t: (key: string) => string;
 }) {
@@ -66,7 +68,7 @@ export default function InlineToolDecision({
   const { tool, connection } = names(write);
   const receipt = externalToolReceipt(write);
   const uncertain = receipt.execution === "Tool execution unconfirmed";
-  const decided = unconfirmed || receipt.decision !== null || uncertain;
+  const decided = missing || unconfirmed || receipt.decision !== null || uncertain;
   const legacy = write.status === "pending" && (!externalApprovalReceipts || write.externalApprovalReceipts !== true);
   const heading = t("Run {tool} on {connection}?")
     .replace("{tool}", () => `⁨${isolate(tool)}⁩`)
@@ -78,10 +80,12 @@ export default function InlineToolDecision({
       {decided ? (
         <>
           <p className="m-0 text-label text-ink-300">
-            {t(receipt.decision ?? "Decision not confirmed")} · <bdi>{isolate(tool)}</bdi>
+            {t(missing ? "Receipt unavailable" : receipt.decision ?? "Decision not confirmed")} · <bdi>{isolate(tool)}</bdi>
           </p>
-          {receipt.execution && <p className="m-0 text-label text-ink-300">{t(receipt.execution)}</p>}
-          {alwaysAllowed && <p className="m-0 text-label text-ink-400">{t("Always allowed")}</p>}
+          {missing
+            ? <p className="m-0 text-label text-ink-300" role="status">{t("The latest list does not include this request. Its outcome is still unknown.")}</p>
+            : receipt.execution && <p className="m-0 text-label text-ink-300">{t(receipt.execution)}</p>}
+          {!missing && alwaysAllowed && <p className="m-0 text-label text-ink-400">{t("Always allowed")}</p>}
         </>
       ) : (
         <div className="app-assistant-card-head">
@@ -89,17 +93,19 @@ export default function InlineToolDecision({
           <span className="text-micro text-ink-400">{t("Waiting")}</span>
         </div>
       )}
-      {destination && <p className="m-0 text-label text-ink-300"><bdi>{isolate(visible(destination))}</bdi></p>}
-      {operation && <p className="m-0 text-label text-ink-300"><bdi>{isolate(operation)}</bdi></p>}
-      <details>
-        <summary className="text-label text-ink-300">{t("Show input")}</summary>
-        <pre className="text-label text-ink-300" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{isolate(write.raw)}</pre>
-      </details>
+      {!missing && destination && <p className="m-0 text-label text-ink-300"><bdi>{isolate(visible(destination))}</bdi></p>}
+      {!missing && operation && <p className="m-0 text-label text-ink-300"><bdi>{isolate(operation)}</bdi></p>}
+      {!missing && (
+        <details>
+          <summary className="text-label text-ink-300">{t("Show input")}</summary>
+          <pre className="text-label text-ink-300" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{isolate(write.raw)}</pre>
+        </details>
+      )}
       {decided ? (
         <>
-          {note && <p className="m-0 text-label text-ink-400" role="status">{note}</p>}
-          {legacy && <p className="m-0 text-label text-ink-400">{t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</p>}
-          {(unconfirmed || uncertain) && <CheckActionStatus onCheck={onCheck} />}
+          {!missing && note && <p className="m-0 text-label text-ink-400" role="status">{note}</p>}
+          {!missing && legacy && <p className="m-0 text-label text-ink-400">{t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</p>}
+          {(missing || unconfirmed || uncertain) && <CheckActionStatus onCheck={onCheck} />}
         </>
       ) : legacy ? (
         <p className="m-0 text-label text-ink-400">{t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</p>

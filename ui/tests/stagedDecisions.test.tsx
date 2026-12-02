@@ -593,6 +593,16 @@ listStatus = 200;
   await settle(() => assert(!drawerEl(), "and Continue ends the queue"));
   decideStatus.a1 = 200;
   await x.done();
+
+  actions = [customer("a1")];
+  onDecide = () => { actions = []; };
+  const y = await render({ deepLinkActionId: "a1" });
+  await settle(() => assert(labelled(drawerEl()!, "Approve"), "the fresh row can be approved"));
+  await click(labelled(drawerEl()!, "Approve"));
+  await settle(() => assert(text(drawerEl()).includes("Its outcome is still unknown.") && labelled(drawerEl()!, "Check again"), "POST acknowledgement without a receipt is unconfirmed"));
+  assert(sent() === 1 && !labelled(drawerEl()!, "Approve"), "missing settlement cannot trigger a second decision");
+  onDecide = null;
+  await y.done();
 }
 
 // ---- 9. Not now decides nothing; read-only decides nothing; no shortcut approves; Tab stays inside ----
@@ -1365,7 +1375,15 @@ listStatus = 200;
     const body = text(drawerEl());
     assert(!body.includes("Nothing has been sent yet") && body.includes("may have acted"), `a pending uncertain row never says nothing was sent (${body.slice(0, 300)})`);
     const reads = listCalls;
-    await click(labelled(drawerEl()!, "Check again"));
+    const held = Promise.withResolvers<void>();
+    listHold = held.promise;
+    const detailCheck = labelled(drawerEl()!, "Check again")!;
+    detailCheck.focus();
+    await click(detailCheck);
+    await click(detailCheck);
+    assert(listCalls === reads + 1 && document.activeElement === detailCheck, "duplicate activations while the drawer GET is in flight do not send another read or drop focus");
+    listHold = null;
+    await React.act(async () => { held.resolve(); });
     await settle(() => assert(listCalls > reads && labelled(drawerEl()!, "Check again"), "still unconfirmed after a fresh GET"));
     assert(!labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Don’t allow"), "no decision affordance after rereading durable uncertainty");
     assert(sent() === 0 && !text(drawerEl()).includes("Nothing was recorded"), "checking durable provider uncertainty does not POST or assert no effect");

@@ -479,12 +479,8 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     if (epoch !== lifetime) return "unconfirmed";
     const rows = read ?? (state.phase === "ready" ? state.rows : null);
     const row = rows?.find((r) => r.id === id);
-    if (row === undefined) {
-      // The list did not come back, or the row left it: we cannot say what happened.
-      setAttempt(id, rows === null ? { phase: "unconfirmed", verb } : { phase: "elsewhere" });
-      return rows === null ? "unconfirmed" : "elsewhere";
-    }
-    if (row.status === "pending") {
+    if (row === undefined || row.status === "pending") {
+      // A successful reply without a matching terminal receipt does not settle the attempt.
       setAttempt(id, { phase: "unconfirmed", verb });
       return "unconfirmed";
     }

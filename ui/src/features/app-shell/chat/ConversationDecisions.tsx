@@ -30,6 +30,8 @@ export default function ConversationDecisions({
   const decisions = useDecisions(true, store);
   const [review, setReview] = useState<{ queue: string[]; at: number } | null>(null);
   const [inline, setInline] = useState<Record<string, Omit<InlineEntry, "write">>>({});
+  // Keep a checked receipt mounted if the latest list omits it. The snapshot is not authority.
+  const [checked, setChecked] = useState<ReadonlyMap<string, StagedWrite>>(() => new Map());
   const patchInline = (id: string, next: Omit<InlineEntry, "write">) => setInline((cur) => ({ ...cur, [id]: next }));
 
   const decideInline = async (write: StagedWrite, verb: InlineVerb) => {
@@ -53,14 +55,23 @@ export default function ConversationDecisions({
       patchInline(write.id, { busy: false, note: t(customMcpErrorText(e)) });
     }
   };
-  const inlineCard = (write: StagedWrite) => (
-    <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t} externalApprovalReceipts={decisions.externalApprovalReceipts} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} onCheck={async () => {
+  const inlineCard = (write: StagedWrite, missing: boolean) => (
+    <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t} externalApprovalReceipts={decisions.externalApprovalReceipts} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} missing={missing} onCheck={async () => {
       const control = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const card = control?.closest<HTMLElement>("[data-inline-decided]");
+      setChecked((current) => current.get(write.id) === write ? current : new Map(current).set(write.id, write));
       if (write.status === "pending") {
         setInline((current) => ({ ...current, [write.id]: current[write.id] ?? { busy: false } }));
       }
       const result = await store.checkDecision(write.id);
+      const current = store.currentDecisions();
+      if (current.phase !== "ready" || current.rows.some((row) => row.id === write.id)) {
+        setChecked((previous) => {
+          const next = new Map(previous);
+          next.delete(write.id);
+          return next;
+        });
+      }
       if (control && card) document.defaultView?.requestAnimationFrame(() => {
         if (!control.isConnected && document.activeElement === document.body && card.isConnected)
           card.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
@@ -68,8 +79,11 @@ export default function ConversationDecisions({
       return result;
     }} onDecide={(verb) => void decideInline(write, verb)} />
   );
-  const active = [...decisions.pending, ...decisions.decided.filter((row) => isInlineTool(row) && inline[row.id] !== undefined)];
-  const history = decisions.decided.filter((row) => !isInlineTool(row) || inline[row.id] === undefined);
+  const liveIds = new Set(decisions.rows.map((row) => row.id));
+  const missing = decisions.phase === "ready" ? [...checked.values()].filter((row) => !liveIds.has(row.id)) : [];
+  const inActivity = (row: StagedWrite) => isInlineTool(row) && (row.status === "pending" || inline[row.id] !== undefined);
+  const active = [...decisions.pending, ...decisions.decided.filter(inActivity), ...missing.filter(inActivity)];
+  const history = [...decisions.decided.filter((row) => !inActivity(row)), ...missing.filter((row) => !inActivity(row))];
   const opener = useRef<HTMLElement | null>(null);
   const activity = useRef<HTMLElement | null>(null);
   const historySummary = useRef<HTMLElement | null>(null);
@@ -120,7 +134,7 @@ export default function ConversationDecisions({
             <p className="text-label text-fail" role="alert">{t("Decisions are unavailable.")}</p>
           )}
           {active.map((write) => {
-            if (isInlineTool(write)) return inlineCard(write);
+            if (isInlineTool(write)) return inlineCard(write, !liveIds.has(write.id));
             const source = sourceLine(write, t);
             const batchBadge = write.batch
               ? write.batch.status === "running"
@@ -149,7 +163,7 @@ export default function ConversationDecisions({
           <summary ref={historySummary} className="text-label text-ink-300">{t("Updates")} ({history.length})</summary>
           <ul>
             {history.map((write) => {
-              if (isInlineTool(write)) return <li key={write.id}>{inlineCard(write)}</li>;
+              if (isInlineTool(write)) return <li key={write.id}>{inlineCard(write, !liveIds.has(write.id))}</li>;
               const outcome = outcomeOf(write);
               const label = outcome === "applied" ? t("Applied") : outcome === "denied" ? t("Denied") : outcome === "failed" ? t("Did not apply") : t("Result not confirmed");
               return (

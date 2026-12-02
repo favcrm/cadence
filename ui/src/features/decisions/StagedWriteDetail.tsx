@@ -753,6 +753,7 @@ export default function StagedWriteDetail({
   const n = queue.length;
   const label = t("Decision");
   if (write === null) {
+    const toldElsewhere = attempt?.phase === "elsewhere";
     // Gone from the list: nothing to approve here.
     return (
       <DrawerShell
@@ -762,12 +763,13 @@ export default function StagedWriteDetail({
         scrim="board"
         size="md"
         label={label}
-        title={t(lost ? "Decision" : "Receipt unavailable")}
+        title={lost || toldElsewhere ? label : t("Receipt unavailable")}
         foot={
           <div className="crm-drawer-actions">
-            {lost
-              ? <button type="button" className="btn btn-sm btn-primary" onClick={onClose}>{t("Close")}</button>
-              : <><CheckActionStatus onCheck={check} /><button type="button" className="btn btn-sm" onClick={advance}>{t("Continue")}</button></>}
+            {!lost && !toldElsewhere && <CheckActionStatus onCheck={check} />}
+            <button type="button" className={`btn btn-sm${lost || toldElsewhere ? " btn-primary" : ""}`} onClick={lost ? onClose : advance}>
+              {lost ? t("Close") : t("Continue")}
+            </button>
           </div>
         }
         onClose={onClose}
@@ -775,7 +777,9 @@ export default function StagedWriteDetail({
         <p className="issue-peek-note warn m-0" role="alert">
           {lost
             ? t("Only the workspace owner can decide this request.")
-            : t("The latest list does not include this request. Its outcome is still unknown.")}
+            : toldElsewhere
+              ? t("Already decided elsewhere. See Feed.")
+              : t("The latest list does not include this request. Its outcome is still unknown.")}
         </p>
       </DrawerShell>
     );
@@ -998,9 +1002,7 @@ export default function StagedWriteDetail({
                 {t("Continue")}
               </button>
             ) : uncertain ? (
-              <button type="button" className="btn btn-sm btn-primary" aria-disabled={busy !== undefined || undefined} onClick={check}>
-                {t("Check again")}
-              </button>
+              <CheckActionStatus onCheck={check} />
             ) : legacyExternal ? null : (
               <>
                 <button

@@ -333,6 +333,12 @@ assert(document.activeElement === durableCheck && durableCheck.getAttribute("ari
 await React.act(async () => { releaseRead!(); });
 await settle(() => assert(button(host, "Check again") === durableCheck && document.activeElement === durableCheck, "refreshing the unchanged receipt keeps focus on Check again"));
 assert(calls.length === 0 && text(host).includes("Decision not confirmed"), "durable marker remains read-only");
+const durableRows = rows;
+rows = [];
+await click(durableCheck);
+await settle(() => assert(text(host).includes("Its outcome is still unknown.") && button(host, "Check again") === durableCheck && document.activeElement === durableCheck, "a missing receipt remains unknown and checkable without losing focus"));
+assert(!button(host, "Approve") && !button(host, "Reject"), "a missing receipt cannot be decided");
+rows = durableRows;
 rows[0].status = "approved";
 rows[0].result = { ok: false, code: "uncertain" };
 await click(button(host, "Check again"));
