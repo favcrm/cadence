@@ -599,18 +599,43 @@ fn parse_cron_checked(expr: &str) -> Result<(ParsedCron, i64)> {
 
 const DAY_NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-/// CAD-2402: a plain summary of a routine's trigger for an app. A schedule
-/// is written in the zone it runs in, which is the company zone unless the
-/// routine names another (then that zone is named, never silently shifted).
+/// The longest borrowed prefix at complete scalars within a JS string limit.
+pub fn utf16_prefix(text: &str, mut remaining: usize) -> &str {
+    // UTF-8 needs at least as many bytes as UTF-16 needs code units.
+    if text.len() <= remaining {
+        return text;
+    }
+    for (offset, ch) in text.char_indices() {
+        let width = ch.len_utf16();
+        if width > remaining {
+            return &text[..offset];
+        }
+        remaining -= width;
+    }
+    text
+}
+
+/// CAD-2402: a plain summary of a routine's trigger for an app, capped at
+/// 300 UTF-16 units. A schedule is written in its own zone, which is the
+/// company zone unless the routine names another.
 /// Examples: "Weekdays at 09:00 (Asia/Hong_Kong)", "Every 15 min",
 /// "When <event>".
 pub fn schedule_text(routine: &Routine, company: Tz) -> String {
-    let text = if routine.trigger_kind == "event" {
-        match routine.event_source.as_deref().filter(|s| !s.is_empty()) {
-            Some(event) => format!("When {event}"),
+    const MAX: usize = 300;
+    if routine.trigger_kind == "event" {
+        return match routine.event_source.as_deref().filter(|s| !s.is_empty()) {
+            Some(event) => {
+                const PREFIX: &str = "When ";
+                let event = utf16_prefix(event, MAX - PREFIX.len());
+                let mut text = String::with_capacity(PREFIX.len() + event.len());
+                text.push_str(PREFIX);
+                text.push_str(event);
+                text
+            }
             None => "When an event arrives".to_string(),
-        }
-    } else if let Some(mins) = routine.interval_mins {
+        };
+    }
+    let mut text = if let Some(mins) = routine.interval_mins {
         if mins >= 60 && mins % 60 == 0 {
             format!("Every {} h", mins / 60)
         } else {
@@ -626,7 +651,8 @@ pub fn schedule_text(routine: &Routine, company: Tz) -> String {
     } else {
         "No schedule".to_string()
     };
-    text.chars().take(300).collect()
+    text.truncate(utf16_prefix(&text, MAX).len());
+    text
 }
 
 fn cron_text(expr: &str) -> String {

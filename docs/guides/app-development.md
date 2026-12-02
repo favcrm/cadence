@@ -181,6 +181,7 @@ other apps' records. It is a read, so members and read-only mounts may call it.
   - `entry` is `{source, id, title, state, needs_you}` plus exactly one of
     `starts_at` (an RFC 3339 UTC instant) or `date` (an all-day `YYYY-MM-DD`).
     `source` is `post`, `crm`, `routine`, `task` or `holiday`.
+    `title` is capped at 300 UTF-16 code units without splitting a character.
   - `sources` is `{source, ok}` for each source the host attempted. A source
     that could not be read is `ok: false`; the others still return. A source
     the host did not attempt is absent.
@@ -191,6 +192,9 @@ other apps' records. It is a read, so members and read-only mounts may call it.
   from the routine's schedule in its own zone, plus its runs), `task` (a
   project milestone's `target_date` and a campaign work `due_at`, all-day on
   that date only). `crm` and `holiday` are not served yet.
+  Native reads report the routine source as `ok: false` if the window has
+  more than 600 recorded runs, even when daily summaries would fit. Other
+  sources still return; no partial routine history is presented as complete.
 - It carries titles, times and status only: never a customer list, message
   text, caption or recipient. The consent page shows the host's own sentence
   for an app that declares it; the bundle cannot reword it.
@@ -207,10 +211,10 @@ refusal as any other operator-only call, and no row is returned.
 - Reply exactly `{routines: [row]}`, at most 500 rows, ordered by agent then
   name. A row has exactly these keys:
   - `id`: the routine id.
-  - `name`: at most 200 characters.
-  - `agent`: the owning agent alias, at most 120 characters.
-  - `schedule_text`: a plain summary of the trigger, at most 300 characters,
-    such as "Weekdays at 09:00 (Asia/Hong_Kong)", "Every 15 min" or
+  - `name`: at most 200 UTF-16 code units.
+  - `agent`: the owning agent alias for display, at most 120 UTF-16 code units.
+  - `schedule_text`: a plain summary of the trigger, at most 300 UTF-16 code
+    units, such as "Weekdays at 09:00 (Asia/Hong_Kong)", "Every 15 min" or
     "When <event>". A schedule is written in the company time zone; a routine
     that names a different zone is written in its own zone, named in the text.
   - `next_run_at`: optional, an RFC 3339 UTC instant of the next due time.

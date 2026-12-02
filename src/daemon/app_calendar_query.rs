@@ -21,7 +21,7 @@ use super::Shared;
 use crate::error::{Error, Result};
 use crate::issue::work::{self, MilestoneStatus};
 use crate::store::app_campaign_work::CampaignDue;
-use crate::store::routines::{next_due_instant, Routine, RoutineRun};
+use crate::store::routines::{next_due_instant, utf16_prefix, Routine, RoutineRun};
 use crate::store::social_publish::CalendarIntent;
 use chrono::{NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
@@ -151,14 +151,14 @@ fn state_word(raw: &str) -> String {
     word
 }
 
-fn title_of(raw: &str, fallback: &str) -> String {
+fn title_of<'a>(raw: &'a str, fallback: &'a str) -> &'a str {
     let trimmed = raw.trim();
     let text = if trimmed.is_empty() {
         fallback
     } else {
         trimmed
     };
-    text.chars().take(TITLE_MAX).collect()
+    utf16_prefix(text, TITLE_MAX)
 }
 
 impl Entry {
@@ -352,7 +352,7 @@ fn state_rank(state: &str) -> u8 {
 /// day instead (title `<name> · every N min` or `· several times a day`),
 /// whose state is the worst of that day's runs and planned slots. A schedule
 /// the engine cannot expand adds no slots; it is not a failed source. Past
-/// the per-source bound the whole source fails.
+/// either the raw history or projected-entry bound the whole source fails.
 pub(super) fn routine_entries(
     routines: &[RoutineFacts],
     runs: &[RoutineRun],
@@ -360,6 +360,12 @@ pub(super) fn routine_entries(
     to: i64,
     now: i64,
 ) -> Result<Vec<Entry>> {
+    // The history read includes one sentinel row past the budget. Collapsing
+    // a busy routine into days must not turn incomplete history into success.
+    if runs.len() > SOURCE_MAX {
+        return Err(Error::rejected("routine runs exceed the calendar bound"));
+    }
+
     let mut out = Vec::new();
     for facts in routines {
         let routine = &facts.routine;
@@ -382,6 +388,7 @@ pub(super) fn routine_entries(
         } else {
             "scheduled"
         };
+        let title = title_of(&routine.name, "Routine");
         if let Some(suffix) = frequent_suffix(routine, zone, from) {
             // (rank, state, has a planned slot) of each local day.
             let mut days: BTreeMap<NaiveDate, (u8, String, bool)> = BTreeMap::new();
@@ -404,13 +411,14 @@ pub(super) fn routine_entries(
             for slot in &upcoming {
                 note(local_day(zone, *slot), planned, true);
             }
-            let title = format!("{} · {suffix}", title_of(&routine.name, "Routine"));
+            let mut title = format!("{title} · {suffix}");
+            title.truncate(utf16_prefix(&title, TITLE_MAX).len());
             for (day, (_, state, has_plan)) in days {
                 out.push(Entry {
                     source: "routine",
                     id: entry_id(&["routine", &routine.id, "day", &day.to_string()]),
                     when: When::Day(day),
-                    title: title.chars().take(TITLE_MAX).collect(),
+                    title: title.clone(),
                     state,
                     needs_you: repoint && has_plan,
                 });
@@ -423,7 +431,7 @@ pub(super) fn routine_entries(
                     source: "routine",
                     id: entry_id(&["routine", &routine.id, &run.due_instant.to_string()]),
                     when: When::At(run.due_instant),
-                    title: title_of(&routine.name, "Routine"),
+                    title: title.to_owned(),
                     state: state_word(&run.state),
                     needs_you: false,
                 });
@@ -433,7 +441,7 @@ pub(super) fn routine_entries(
                     source: "routine",
                     id: entry_id(&["routine", &routine.id, &slot.to_string()]),
                     when: When::At(slot),
-                    title: title_of(&routine.name, "Routine"),
+                    title: title.to_owned(),
                     state: planned.to_string(),
                     needs_you: repoint,
                 });
@@ -461,7 +469,7 @@ pub(super) fn milestone_entries(
                 source: "task",
                 id: entry_id(&["milestone", project, &m.id]),
                 when: When::Day(day),
-                title: title_of(m.title.as_deref().unwrap_or(""), &m.id),
+                title: title_of(m.title.as_deref().unwrap_or(""), &m.id).to_owned(),
                 state: m.status.as_str().to_string(),
                 needs_you: false,
             })
@@ -479,7 +487,7 @@ pub(super) fn campaign_entries(install: &str, rows: &[CampaignDue]) -> Vec<Entry
                 source: "task",
                 id: entry_id(&["campaign", install, &row.context_id, &row.campaign_id]),
                 when: When::Day(day),
-                title: title_of(row.name.as_deref().unwrap_or(""), &row.campaign_id),
+                title: title_of(row.name.as_deref().unwrap_or(""), &row.campaign_id).to_owned(),
                 state: state_word(row.status.as_deref().unwrap_or("planned")),
                 needs_you: false,
             })
@@ -1048,6 +1056,121 @@ mod tests {
             })
             .collect();
         assert!(routine_entries(&many, &[], from, from + 86_400, from - 1).is_err());
+    }
+
+    #[test]
+    fn routine_history_budget_fails_closed_before_daily_collapse() {
+        let from = day_start(Tz::UTC, week().from);
+        let to = day_start(Tz::UTC, week().to);
+        let mut busy = routine("rt_history", "on", None, "UTC");
+        busy.interval_mins = Some(15);
+        let facts = [RoutineFacts {
+            routine: busy,
+            thread_live: true,
+        }];
+        let runs: Vec<_> = (0..=SOURCE_MAX)
+            .map(|n| run("rt_history", from + n as i64 * 15 * 60, "succeeded"))
+            .collect();
+        let posts = post_entries(
+            &[CalendarIntent {
+                intent_id: "spi_history".into(),
+                state: "queued".into(),
+                due_epoch: from,
+                toolkit: "instagram".into(),
+            }],
+            to,
+        );
+        let reply = |history: &[RoutineRun]| {
+            assemble(
+                Tz::UTC,
+                vec![
+                    SourceResult::from_result(
+                        "routine",
+                        routine_entries(&facts, history, from, to, to),
+                    ),
+                    SourceResult::from_result("post", Ok(posts.clone())),
+                ],
+            )
+        };
+
+        let at_cap = reply(&runs[..SOURCE_MAX]);
+        assert_eq!(
+            at_cap["sources"],
+            json!([{"source": "routine", "ok": true}, {"source": "post", "ok": true}])
+        );
+        let entries = at_cap["entries"].as_array().unwrap();
+        assert_eq!(
+            entries.iter().filter(|e| e["source"] == "routine").count(),
+            7
+        );
+        assert_eq!(entries.iter().filter(|e| e["source"] == "post").count(), 1);
+
+        let over_cap = reply(&runs);
+        assert_eq!(
+            over_cap["sources"],
+            json!([{"source": "routine", "ok": false}, {"source": "post", "ok": true}])
+        );
+        let entries = over_cap["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["source"], "post");
+        assert_eq!(entries[0]["title"], "Instagram post");
+    }
+
+    #[test]
+    fn built_titles_fit_javascript_utf16_limit_without_splitting_scalars() {
+        let from = day_start(Tz::UTC, week().from);
+        let mut busy = routine("rt_title", "on", None, "UTC");
+        busy.interval_mins = Some(15);
+        busy.name = "😀".repeat(146);
+        let routine_rows = routine_entries(
+            &[RoutineFacts {
+                routine: busy,
+                thread_live: true,
+            }],
+            &[],
+            from,
+            from + 86_400,
+            from - 1,
+        );
+        let long_title = format!("a{}", "😀".repeat(151));
+        let tasks = milestone_entries(
+            &[(
+                "CAD".into(),
+                Milestone {
+                    id: "title".into(),
+                    title: Some(long_title),
+                    target_date: Some("2026-11-16".into()),
+                    ..Milestone::default()
+                },
+            )],
+            week(),
+        );
+        let reply = assemble(
+            Tz::UTC,
+            vec![
+                SourceResult::from_result("routine", routine_rows),
+                SourceResult::from_result("task", Ok(tasks)),
+            ],
+        );
+        assert_eq!(
+            reply["sources"],
+            json!([{"source": "routine", "ok": true}, {"source": "task", "ok": true}])
+        );
+        let entries = reply["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        let title = |source: &str| {
+            entries.iter().find(|e| e["source"] == source).unwrap()["title"]
+                .as_str()
+                .unwrap()
+        };
+        assert_eq!(title("task"), format!("a{}", "😀".repeat(149)));
+        assert_eq!(title("routine"), format!("{} · every", "😀".repeat(146)));
+        assert!(entries.iter().all(|entry| entry["title"]
+            .as_str()
+            .unwrap()
+            .encode_utf16()
+            .count()
+            <= 300));
     }
 
     #[test]
