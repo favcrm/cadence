@@ -85,6 +85,7 @@ import { connectionLabel } from "../../lib/connections";
 import { hostedConnectError, hostedConnectUrl, UI_HOSTED_REFUSED } from "./hostedConnect";
 import { useTranslate } from "../../lib/locale";
 import { ConnectionAssetPicker, isAssetPinningProvider } from "./ConnectionAssetPicker";
+import CalendarSetup, { useCalendarSetup } from "./CalendarSetup";
 import "./connections.css";
 
 /**
@@ -329,6 +330,7 @@ function ConnectionsIndex({
   canWrite: boolean;
 }) {
   const t = useTranslate();
+  const calendarSetup = useCalendarSetup(hostedBoard && !viewer.readOnly && viewer.operator !== null);
   const listRes = viewer.operator
     ? (hostedBoard ? resources.connectionsSummary : resources.connections)
     : null;
@@ -607,6 +609,7 @@ function ConnectionsIndex({
               <p className="text-label text-ink-400 break-words">
                 {t("Workspace-wide integrations are managed by the owner. Your personal Custom MCP servers appear below.")}
               </p>
+              <CalendarSetup {...calendarSetup} />
               {mcpRows.length > 0 ? (
                 <CustomMcpServerList
                   rows={mcpRows}
@@ -676,6 +679,7 @@ function ConnectionsIndex({
           role={hostedBoard ? "tabpanel" : undefined}
           aria-labelledby={hostedBoard ? "conn-tab-services" : undefined}
         >
+          {hostedBoard && !viewer.readOnly && <CalendarSetup {...calendarSetup} />}
           {mcpReturned !== null && (
             <CustomMcpReturnBanner
               returned={mcpReturned}

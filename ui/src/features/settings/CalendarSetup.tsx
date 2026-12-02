@@ -1,0 +1,190 @@
+import { useEffect, useId, useState } from "react";
+import { api, ApiError } from "../../lib/api";
+import { useTranslate } from "../../lib/locale";
+import type { CalendarBoardSetup, ConnectionAssetsPayload } from "../../lib/types";
+import Button from "../../ui/Button";
+import { hostedConnectError, hostedConnectUrl, UI_HOSTED_REFUSED } from "./hostedConnect";
+
+type Mode = "personal" | "shared";
+type Load = "loading" | "unsupported" | "error" | CalendarBoardSetup;
+
+export function useCalendarSetup(enabled: boolean) {
+  const [state, setState] = useState<Load>("loading");
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    const abort = new AbortController();
+    setState("loading");
+    api.calendarSetup(abort.signal).then((setup) => {
+      if (!abort.signal.aborted) setState(setup);
+    }).catch((error: unknown) => {
+      if (abort.signal.aborted) return;
+      setState(error instanceof ApiError && [401, 403, 404].includes(error.status) ? "unsupported" : "error");
+    });
+    return () => abort.abort();
+  }, [enabled, revision]);
+  return { state, refresh: () => setRevision((n) => n + 1) };
+}
+
+export default function CalendarSetup({ state, refresh }: { state: Load; refresh: () => void }) {
+  const t = useTranslate();
+  const headingId = useId();
+  if (state === "unsupported") return null;
+  return (
+    <section className="min-w-0 space-y-2 mb-4" aria-labelledby={headingId}>
+      <h2 id={headingId} className="slabel">Google Calendar</h2>
+      {state === "loading" ? <p role="status" className="text-label text-ink-400">{t("Loading Google Calendar…")}</p> :
+        state === "error" || !["available", "disabled", "unavailable"].includes(state.availability) ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-label text-ink-400">{t("Google Calendar setup could not be loaded.")}</p>
+            <Button size="sm" onClick={refresh}>{t("Retry")}</Button>
+          </div>
+        ) : (
+          <>
+            {state.availability !== "available" && (
+              <p className="text-label text-ink-400">
+                {state.availability === "disabled" ? t("Google Calendar enrollment is off.") : t("Google Calendar setup is unavailable.")}
+              </p>
+            )}
+            <div className="settings-rows">
+              <CalendarLane key={state.personal?.id ?? "personal"} mode="personal" lane={state.personal} available={state.availability === "available"} refresh={refresh} />
+              {state.can_share === true && <CalendarLane key={state.shared?.id ?? "shared"} mode="shared" lane={state.shared} available={state.availability === "available"} refresh={refresh} />}
+            </div>
+          </>
+        )}
+    </section>
+  );
+}
+
+function CalendarLane({ mode, lane, available, refresh }: {
+  mode: Mode;
+  lane: CalendarBoardSetup[Mode];
+  available: boolean;
+  refresh: () => void;
+}) {
+  const t = useTranslate();
+  const titleId = useId();
+  const selectId = useId();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [picker, setPicker] = useState<ConnectionAssetsPayload | null>(null);
+  const [draft, setDraft] = useState("");
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const personal = mode === "personal";
+  const active = lane?.status === "active";
+
+  const connect = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const raw = hostedConnectUrl(await api.calendarConnect(mode, lane?.id));
+      const url = raw === null ? null : new URL(raw);
+      if (url === null || url.username || url.password || url.pathname !== "/v2/connectors/google-calendar/consent") {
+        setError(UI_HOSTED_REFUSED);
+        return;
+      }
+      window.location.assign(url.href);
+    } catch (cause) {
+      setError(hostedConnectError(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const choose = async () => {
+    if (lane === null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const assets = await api.calendarAssets(lane.id);
+      if (assets.kind !== "google_calendar") throw new Error("Unexpected provider asset kind");
+      setPicker(assets);
+      setDraft(assets.selected ?? "");
+    } catch {
+      setError("Google Calendar could not list your calendars.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pin = async () => {
+    if (lane === null || !picker?.assets.some((asset) => asset.value === draft && asset.selectable)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { asset } = await api.calendarPin(lane.id, draft);
+      if (asset.kind !== "google_calendar" || asset.value !== draft) throw new Error("Unconfirmed calendar pin");
+      setPicker(null);
+      refresh();
+    } catch {
+      setError("Could not confirm that the calendar was pinned. Reload before retrying.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disconnect = async () => {
+    if (lane === null || !confirmDisconnect) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await api.calendarDisconnect(lane.id);
+      if (!response.revoked || response.connection_id !== lane.id) throw new Error("Unconfirmed disconnect");
+      setConfirmDisconnect(false);
+      refresh();
+    } catch {
+      setError("Could not confirm that Google Calendar was disconnected. Reload before retrying.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="min-w-0 space-y-2 px-3 py-2.5" aria-labelledby={titleId}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 space-y-1">
+          <h3 id={titleId} className="text-label font-medium text-ink-100">{personal ? t("User only") : t("Workspace shared")}</h3>
+          <p className="text-label text-ink-400 break-words">{personal ? t("Only you can use the calendar you select.") : t("Authorised members and agents can use the calendar you select.")}</p>
+          {lane !== null && <p className="text-label text-ink-300 break-words">{active ? lane.selected_calendar ?? t("No calendar pinned") : t("Reconnect needed")}</p>}
+        </div>
+        {!confirmDisconnect && picker === null && (
+          <div className="flex flex-wrap gap-1.5">
+            {available && (active ? (
+              <Button size="sm" loading={busy} onClick={() => void choose()}>{t("Choose calendar")}</Button>
+            ) : (
+              <Button size="sm" loading={busy} onClick={() => void connect()}>{lane === null ? t("Connect Google Calendar") : t("Reconnect Google Calendar")}</Button>
+            ))}
+            {lane !== null && <Button size="sm" disabled={busy} onClick={() => { setError(null); setConfirmDisconnect(true); }}>{t("Disconnect account")}</Button>}
+          </div>
+        )}
+      </div>
+      {picker !== null && (
+        <form className="space-y-2" aria-labelledby={titleId} onSubmit={(event) => { event.preventDefault(); if (!busy) void pin(); }}>
+          {picker.assets.some((asset) => asset.selectable) ? (
+            <div className="grid gap-1 max-w-sm">
+              <label htmlFor={selectId} className="text-label text-ink-200">{t("Calendar to pin")}</label>
+              <select id={selectId} name="calendar" className="input w-full min-w-0" value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)}>
+                <option value="">{t("Choose calendar")}</option>
+                {picker.assets.map((asset) => <option key={asset.value} value={asset.value} disabled={!asset.selectable}>{asset.label}</option>)}
+              </select>
+            </div>
+          ) : <p className="text-label text-ink-400">{t("No calendars are available to pin for this connection.")}</p>}
+          <div className="flex flex-wrap gap-1.5">
+            <Button size="sm" type="submit" variant="primary" loading={busy} disabled={draft === picker.selected || !picker.assets.some((asset) => asset.value === draft && asset.selectable)}>{t("Pin calendar")}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setPicker(null); setError(null); }}>{t("Cancel")}</Button>
+          </div>
+        </form>
+      )}
+      {confirmDisconnect && (
+        <div className="space-y-2">
+          <p className="text-label text-ink-400">{t("Disconnecting stops future reads. It does not delete earlier results.")}</p>
+          <div className="flex flex-wrap gap-1.5">
+            <Button size="sm" variant="danger" loading={busy} onClick={() => void disconnect()}>{t("Disconnect account")}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setConfirmDisconnect(false); setError(null); }}>{t("Cancel")}</Button>
+          </div>
+        </div>
+      )}
+      {error && <p className="text-label text-fail break-words" role="alert">{t(error)}</p>}
+    </section>
+  );
+}
