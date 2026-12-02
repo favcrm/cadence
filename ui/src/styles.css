@@ -1581,7 +1581,7 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
 .surface-tbl th:last-child, .surface-tbl td:last-child { padding-right: 1.25rem; }
 .surface-tbl td { padding: .68rem .7rem; border-top: 1px solid color-mix(in srgb, var(--color-ink-700) 70%, transparent); vertical-align: top; color: var(--color-ink-200); }
 .surface-tbl tr:first-child td { border-top: 0; }
-.surface-issue-ref { display: inline-flex; align-items: center; padding: .08rem .4rem; border-radius: .28rem; border: 1px solid var(--color-ink-700); background: var(--color-ink-875); font: 500 var(--text-micro) var(--font-mono); color: var(--color-accent); }
+.surface-issue-ref { display: inline-flex; align-items: center; padding: .08rem .4rem; border-radius: .28rem; border: 1px solid var(--color-ink-700); background: var(--color-ink-875); font: 500 var(--text-micro) var(--font-mono); color: var(--color-accent); white-space: nowrap; }
 .surface-inline-status { margin-left: 0; }
 .surface-row-details { margin-top: .3rem; }
 .surface-row-details summary { cursor: pointer; font-size: var(--text-micro); color: var(--color-ink-500); }
@@ -4892,6 +4892,8 @@ button.refchip:hover {
      toward ink it is at least 5.37:1 light and 6.70:1 dark for every tone. */
   color: color-mix(in srgb, var(--tone) 75%, var(--color-ink-100));
   font: 500 .6875rem var(--font-chat);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .turncard-status[data-tone="ok"] { --tone: var(--color-ok); }
 .turncard-status[data-tone="warn"] { --tone: var(--color-warn); }
