@@ -232,6 +232,24 @@ async function main() {
   ok(text().includes("No default property"), "default cleared in UI");
 
   await act(async () => {
+    const firstRadio = mount.querySelector('input[type="radio"]') as HTMLInputElement | null;
+    firstRadio!.click();
+  });
+  const cancelBtn = Array.from(mount.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "Cancel",
+  ) as HTMLButtonElement | undefined;
+  ok(cancelBtn !== undefined, "dirty Search Console save bar renders Cancel");
+  await act(async () => {
+    cancelBtn!.click();
+  });
+  ok(
+    !Array.from(mount.querySelectorAll("button")).some((button) =>
+      button.textContent?.includes("Set default"),
+    ),
+    "Cancel hides dirty Search Console save bar",
+  );
+
+  await act(async () => {
     root.unmount();
   });
   console.log("Search Console property checks passed");
