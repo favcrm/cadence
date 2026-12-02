@@ -85,6 +85,10 @@ crates may also use `cadence-agent` directly). The root agent retains shared
 daemon primitives needed by its own modules; it does not depend on the daemon
 crate in production.
 
+[Native board snapshots](../src/ui/read_model.rs) use one `agent_list` reply
+for agent projection and change detection. The projection borrows input
+rows; the cached payload owns the projected fields after the reply is dropped.
+
 The operational tier uses named assignment locks and typed portable migration
 requests. The root agent owns lock files, issuer validation, HTTP request
 shapes and deadlines; downstream crates receive neither a lock file handle nor

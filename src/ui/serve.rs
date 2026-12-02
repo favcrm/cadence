@@ -1211,7 +1211,7 @@ pub(crate) fn agent_events_tail(
 #[cfg(test)]
 pub(crate) fn agents_payload_from(
     state_dir: &Path,
-    list: Option<Value>,
+    list: Option<&Value>,
     jobs: Option<&Value>,
 ) -> Value {
     serde_json::to_value(agents_payload_typed(state_dir, list, jobs)).expect("agents serialize")
@@ -1219,7 +1219,7 @@ pub(crate) fn agents_payload_from(
 
 pub(crate) fn agents_payload_typed(
     state_dir: &Path,
-    list: Option<Value>,
+    list: Option<&Value>,
     jobs: Option<&Value>,
 ) -> AgentsPayload {
     let Some(list) = list else {
@@ -1234,11 +1234,11 @@ pub(crate) fn agents_payload_typed(
     let task_map = jobs
         .map(|jobs| task_issue_map_from(state_dir, jobs))
         .unwrap_or_default();
-    let agents = list["agents"].as_array().cloned().unwrap_or_default();
+    let agents = list["agents"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let mut out = Vec::new();
     let mut by_issue: BTreeMap<String, Vec<CardAgent>> = BTreeMap::new();
     let mut totals = AgentTotals::default();
-    for agent in &agents {
+    for agent in agents {
         let alias = agent["alias"].as_str().unwrap_or_default();
         let provider = agent["provider"].as_str().unwrap_or_default();
         let kind = agent["endpoint_kind"].as_str().unwrap_or_default();

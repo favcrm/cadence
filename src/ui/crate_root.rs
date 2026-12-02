@@ -642,7 +642,7 @@ mod tests {
                 {"created": "2026-02-31T04:00:00Z"}
             ]}
         }]});
-        let out = agents_payload_from(dir.path(), Some(list), None);
+        let out = agents_payload_from(dir.path(), Some(&list), None);
         assert_eq!(
             out["agents"][0]["last_activity"],
             "2026-09-29T03:00:00+02:00"
@@ -704,7 +704,7 @@ mod tests {
             "params": Value::Null, "dead": false,
             "inbox": {"queued": 3, "oldest_age_secs": 42.0},
         }]});
-        let out = agents_payload_from(dir.path(), Some(list), None);
+        let out = agents_payload_from(dir.path(), Some(&list), None);
         let row = &out["agents"][0];
         assert_eq!(row["inbox"], true, "{row}");
         assert_eq!(row["queued"], 3, "{row}");
