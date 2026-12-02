@@ -1028,12 +1028,17 @@ function MasterHome({
   const gateBlock = useContext(WriteGate);
   const writeBlock = useWriteBlock(readOnly) ?? gateBlock;
   const block = composerBlock(writeBlock, status, hosted);
+  const preparing =
+    writeBlock === null &&
+    (status.kind === "unknown" || (hosted === null && (status.kind === "absent" || status.kind === "stopped")));
   const effectiveReadOnly = readOnly || writeBlock !== null || operator !== true;
   const modelState = useAssistantModelState({
     hosted,
     readOnly: readOnly || writeBlock !== null,
+    requireLoaded: true,
   });
   const master = modelState.state;
+  const modelLoading = preparing || (master.data === null && master.status !== "failed");
   const offered = modelState.offered;
   const showToolApprovals = hosted === true && decisions;
   const items = useMemo(() => threadItems(thread.data, showToolApprovals), [thread.data, showToolApprovals]);
@@ -2014,7 +2019,10 @@ function MasterHome({
               />
             )}
             <Composer
-              block={block}
+              preparing={preparing}
+              block={preparing ? null : block}
+              blockKind={writeBlock !== null ? "readonly" : "unavailable"}
+              blockedPlaceholder={writeBlock !== null ? "Read-only · Sending is unavailable" : "Assistant is currently unavailable…"}
               seed={seed}
               onCommand={runCommand}
               commands={offered}
@@ -2028,6 +2036,7 @@ function MasterHome({
               attachDestination={attachDestination}
               modelPicker={{
                 ...modelState.modelPicker,
+                loading: modelLoading,
                 row: masterRow,
                 conversation: hosted ? (homeConversation ?? undefined) : undefined,
               }}

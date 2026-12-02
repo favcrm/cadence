@@ -3412,6 +3412,9 @@ button.refchip:hover {
 .chatdock > [data-composer][data-blocked] {
   border-style: dashed;
 }
+.chatdock > [data-composer][data-preparing] {
+  border-color: var(--color-ink-700);
+}
 
 /* A dock whose textarea has grown: the card's own scrollbar stays
    inside the rounded corners. */
@@ -3431,7 +3434,6 @@ button.refchip:hover {
 .home-workspace .issue-reader p { text-wrap: pretty; }
 .home-workspace .master-heading { padding-block: .25rem .75rem; }
 .home-workspace [data-composer][data-blocked] { background: var(--color-ink-875); border-style: solid; }
-.home-workspace [data-composer][data-blocked] :is(textarea, .composer-hl-mirror) { min-height: 2rem; }
 .activity-tabs { display: flex; gap: 1.25rem; padding: 0 1rem; border-bottom: 1px solid var(--color-ink-700); }
 .activity-tabs button { padding: .8rem 0; font-size: var(--text-label); color: var(--color-ink-500); border-bottom: 2px solid transparent; }
 .activity-tabs button[aria-pressed="true"] { color: var(--color-accent); border-color: var(--color-accent); }
@@ -4630,25 +4632,6 @@ button.refchip:hover {
 @container composer-foot (max-width: 22rem) {
   .composer-hint { display: none; }
 }
-.app-chat-attach-label {
-  display: none;
-}
-@media (min-width: 640px) {
-  .composer-foot .app-chat-attach,
-  .app-chat-composer-tools .app-chat-attach {
-    display: inline-flex;
-    align-items: center;
-    gap: .3rem;
-    width: auto;
-    padding: 0 .4rem;
-    border-radius: .375rem;
-    font-size: var(--text-micro);
-  }
-  .composer-foot .app-chat-attach-label,
-  .app-chat-composer-tools .app-chat-attach-label {
-    display: inline;
-  }
-}
 
 /* Narrow Home keeps the transcript unmasked and puts Latest in the header.
    Only the dock's content catches input; the measured height still reserves
@@ -4757,11 +4740,8 @@ button.refchip:hover {
   .composer-foot .app-chat-send,
   .app-chat-composer-tools .app-chat-attach,
   .app-chat-composer-tools .app-chat-send {
-    height: 1.625rem;
-  }
-  .composer-foot .app-chat-send,
-  .app-chat-composer-tools .app-chat-send {
     width: 1.625rem;
+    height: 1.625rem;
   }
   .composer-foot .app-chat-attach svg,
   .composer-foot .app-chat-send svg,
@@ -5317,12 +5297,20 @@ button.turnsource:hover {
   position: relative;
   min-width: 0;
 }
+.composer-pill-wrap:has([data-composer-model]) {
+  flex: 0 1 auto;
+  max-inline-size: min(14rem, 100%);
+}
+.composer-model-controls.compact .composer-pill-wrap:has([data-composer-model]) {
+  max-inline-size: min(11rem, 100%);
+}
 .composer-pill-wrap:has(.composer-pill-effort) { flex: none; }
 .composer-pill {
   display: inline-flex;
   align-items: center;
   gap: .35rem;
   height: 1.625rem;
+  max-inline-size: 100%;
   padding: 0 .5rem;
   border: 1px solid var(--color-ink-700);
   border-radius: .375rem;
@@ -5337,8 +5325,66 @@ button.turnsource:hover {
   height: 1.5rem;
   padding: 0 .4rem;
 }
-.composer-model-controls [data-composer-model] { max-inline-size: min(9rem, 100%); }
-:root[data-canvas] .composer-pill-effort :is(.composer-pill-label, .composer-pill-caret) { display: none; }
+.composer-pill-effort {
+  width: 1.625rem;
+  padding: 0;
+  justify-content: center;
+}
+.composer-model-controls.compact .composer-pill-effort {
+  width: 1.5rem;
+  padding: 0;
+}
+.composer-pill-effort[data-pending] {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-ink-700));
+}
+.composer-pill-spin {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
+  border-top-color: var(--color-accent);
+  animation: btn-spin .75s linear infinite;
+  flex-shrink: 0;
+}
+.composer-pill-skeleton {
+  display: inline-flex;
+  height: 1.625rem;
+  border-radius: .375rem;
+  border: 1px solid color-mix(in srgb, var(--color-ink-700) 70%, transparent);
+  background: color-mix(in srgb, var(--color-ink-700) 45%, transparent);
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.composer-model-controls.compact .composer-pill-skeleton {
+  height: 1.5rem;
+}
+.composer-pill-skeleton-model {
+  width: 7.5rem;
+}
+.composer-pill-skeleton-effort {
+  width: 1.625rem;
+}
+.composer-model-controls.compact .composer-pill-skeleton-effort {
+  width: 1.5rem;
+}
+.composer-pill-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-ink-500) 20%, transparent), transparent);
+  animation: composer-pill-shimmer 1.6s infinite;
+}
+@keyframes composer-pill-shimmer {
+  100% { transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-pill-spin,
+  .composer-pill-skeleton::after {
+    animation: none;
+  }
+}
 .composer-pill:hover:not(:disabled),
 .composer-pill[aria-expanded="true"]:not(:disabled) {
   border-color: var(--color-edge-hover);
@@ -5487,8 +5533,7 @@ button.turnsource:hover {
     display: flex;
     align-items: center;
     gap: .375rem;
-    padding: .25rem .375rem .2rem;
-    border-top: 1px solid color-mix(in srgb, var(--color-ink-700) 45%, transparent);
+    padding: .125rem .375rem .25rem;
   }
   .home-master [data-composer-block] {
     order: 5;

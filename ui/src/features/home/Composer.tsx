@@ -22,6 +22,10 @@ import { useAssistantComposerLabels } from "../assistant/AssistantIdentity";
  */
 export default function Composer({
   block,
+  preparing,
+  preparingPlaceholder,
+  blockKind,
+  blockedPlaceholder,
   seed,
   onCommand,
   commands,
@@ -38,6 +42,10 @@ export default function Composer({
   modelControls,
 }: {
   block: string | null;
+  preparing?: boolean;
+  preparingPlaceholder?: string;
+  blockKind?: "readonly" | "unavailable";
+  blockedPlaceholder?: string;
   seed: { text: string; n: number; refs?: ThreadRef[] };
   onCommand: (name: string, arg: string) => boolean | void;
   commands?: readonly SlashCommand[];
@@ -61,6 +69,10 @@ export default function Composer({
       density="full"
       storeKey="home"
       block={block}
+      preparing={preparing}
+      preparingPlaceholder={preparingPlaceholder}
+      blockKind={blockKind}
+      blockedPlaceholder={blockedPlaceholder}
       seed={seed}
       onCommand={onCommand}
       commands={commands}
