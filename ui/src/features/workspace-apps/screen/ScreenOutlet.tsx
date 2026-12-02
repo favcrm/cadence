@@ -17,7 +17,7 @@ import { workspaceApps } from "../workspaceApps";
 import { translateUiText, useLocale } from "../../../lib/locale";
 import { appliedFrameTheme, onAppliedThemeChange, type FrameTheme } from "../../../lib/theme";
 import { downscaleToDataUrl } from "./screenAssets";
-import { registerNavigationGuard, useHref } from "../../../lib/useLocation";
+import { navigate, registerNavigationGuard, useHref } from "../../../lib/useLocation";
 import { recordServices, object, exact, type HostCommand } from "./screenServices";
 import { hydrateDisplaySession, purgeDisplayCache, withReadObservations } from "./screenDisplayCache";
 import InertPreviewLayer, { type InertPreview } from "./InertPreviewLayer";
@@ -645,6 +645,9 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         }
         if (!isCurrent() || !container.current) return;
         mounted.current = receipt;
+        const crmLinkage = primary && !readOnly && current.installation.name === "waba" &&
+          receipt.host_contract === "screen-records.v1" && receipt.operations?.includes("records.show") &&
+          receipt.operations.includes("records.update");
         navigationCallbacks.current.onMounted?.({ hostContract: receipt.host_contract ?? null });
         if (receipt.host_contract === "screen-records.v1") {
           await hydrateDisplaySession(receipt.display_session_key!);
@@ -653,6 +656,16 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
           setRemoteImages(receipt.remote_images ?? []);
           services = recordServices(receipt, JSON.stringify([current.install_id, current.context_id]), {
             current: isCurrent,
+            ...(crmLinkage ? { crmNavigation: {
+              location: () => isCurrent() && mounted.current === receipt &&
+                /^\/apps\/waba\/?$/.test(location.pathname) && !navigationCallbacks.current.route &&
+                frameRoute(receipt.navigation, receipt.tag, navigationCallbacks.current).section === "inbox"
+                ? location.pathname + location.search : null,
+              open: (href: string) => {
+                navigate(href);
+                return location.pathname + location.search === href;
+              },
+            } } : {}),
             command,
             refused: reason => {
               if (
@@ -757,6 +770,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
           mountQuery.set("wa_pdf_preview", "1");
         }
         if (whatsappUxEnabled) mountQuery.set("wa_ux", "1");
+        if (crmLinkage) mountQuery.set("wa_crm_link", "1");
         frame.src = `${receipt.mount}${mountQuery.size ? `?${mountQuery}` : ""}${composeServices ? WHATSAPP_COMPOSE_HASH : ""}`;
         // The URL carries the pick at mount time; a change during the load can
         // only be delivered once the document's listener runs, so repeat the
