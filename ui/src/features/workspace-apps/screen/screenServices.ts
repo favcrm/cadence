@@ -4,9 +4,12 @@ import { displayEpoch, displayPlanKey, invalidateDisplay, observeRead, purgeDisp
 import {
   LINKED_MEDIA_MAX_BYTES,
   LINKED_MEDIA_MAX_IMAGE_BYTES,
+  MEDIA_ARTIFACT_MAX_BYTES,
+  MEDIA_ARTIFACT_REF,
   RECORD_CALL_VERBS,
   RECORD_SLOT_VERBS,
   validLinkedMediaId,
+  validMediaArtifactRef,
   type ActionArgs,
   type ActionRefusal,
   type ActionResult,
@@ -55,9 +58,17 @@ const SAFE_LINKED_MEDIA_MIMES = new Set<string>([
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 ]);
 
-function normalizedSafeMime(raw: string | null): string | null {
+const SAFE_MEDIA_ARTIFACT_MIMES = new Set<string>([
+  "video/mp4",
+  "video/webm",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+
+function normalizedSafeMime(raw: string | null, allowlist: ReadonlySet<string> = SAFE_LINKED_MEDIA_MIMES): string | null {
   const base = (raw ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-  return SAFE_LINKED_MEDIA_MIMES.has(base) ? base : null;
+  return allowlist.has(base) ? base : null;
 }
 
 async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
@@ -101,7 +112,7 @@ const WRITES = new Set([
   "works.request_review", "campaign-work.save", "sends.cancel",
 ]);
 const SLOTS = new Set<string>(RECORD_SLOT_VERBS);
-/** Native `ScreenOperation::is_screen_read` plus hosted reads (`brands.list`, `brands.show`, `whatsapp.ai_rules.list`). */
+/** Native `ScreenOperation::is_screen_read` plus hosted reads (`brands.list`, `brands.show`, `media.artifact.read`, `whatsapp.ai_rules.list`). */
 export const SCREEN_READ_VERBS: ReadonlySet<string> = new Set([
   "records.list", "records.show", "catalog.status", "segments.list", "segments.show",
   "exclusions.list", "exclusions.show", "suppressions.list", "audience.preview",
@@ -113,7 +124,7 @@ export const SCREEN_READ_VERBS: ReadonlySet<string> = new Set([
   "whatsapp.templates.list", "whatsapp.template.show", "whatsapp.template.status",
   "whatsapp.broadcasts.list", "whatsapp.broadcast.show", "whatsapp.broadcast.estimate",
   "whatsapp.broadcast.results", "whatsapp.draft.show", "whatsapp.ai_rules.list", "campaign-work.show", "calendar.query", "records.aggregate", "works.query", "works.get",
-  "brands.list", "brands.show",
+  "brands.list", "brands.show", "media.artifact.read",
 ]);
 const READ_ONLY_CALL_MESSAGE = "a read-only screen admits only read operations";
 
@@ -331,10 +342,94 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
     }
     return sanitized(raw);
   }
+  async function readMediaArtifact(args: ActionArgs, signal?: AbortSignal): Promise<ActionResult> {
+    if (Object.keys(args).length !== 1 || !validMediaArtifactRef(args.media_ref)) {
+      return { ok: false, refusal: { code: "validation_failed", text: "Invalid media reference." } };
+    }
+    const mediaRef = args.media_ref;
+    const expectedHex = MEDIA_ARTIFACT_REF.exec(mediaRef)![2];
+    if (signal?.aborted) {
+      return { ok: false, refusal: { code: "cancelled", text: "Download was cancelled." } };
+    }
+    let response: Response;
+    try {
+      response = await fetch("/api/app-screen-services/media-artifact/download", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Cadence-Board": "1", ...sessionHeaders() },
+        body: JSON.stringify({ action_token: receipt.action_token, media_ref: mediaRef }),
+        ...(signal ? { signal } : {}),
+      });
+    } catch {
+      return {
+        ok: false,
+        refusal: signal?.aborted
+          ? { code: "cancelled", text: "Download was cancelled." }
+          : { code: "failed", text: "Could not download media clip." },
+      };
+    }
+    if (!current()) return { ok: false, refusal: { code: "forbidden", text: "Mount retired." } };
+    if (!response.ok) {
+      let value: unknown = null;
+      try {
+        value = await response.json();
+      } catch {
+        value = null;
+      }
+      const code = serverErrorCode(value);
+      const text = serverErrorText(value) ?? "Media clip is unavailable.";
+      if (response.status === 401 || response.status === 403) {
+        return {
+          ok: false,
+          refusal: failed(new ApiError(text, response.status, code ? { code } : undefined), "media.artifact.read"),
+        };
+      }
+      return {
+        ok: false,
+        refusal: {
+          code: code && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : "media_unavailable",
+          text,
+        },
+      };
+    }
+    const mimeType = normalizedSafeMime(response.headers.get("content-type"), SAFE_MEDIA_ARTIFACT_MIMES);
+    const headerSha = (response.headers.get("x-media-artifact-sha256") ?? "").trim().toLowerCase();
+    if (!mimeType || headerSha !== expectedHex) {
+      return { ok: false, refusal: { code: "media_unavailable", text: "Media artifact metadata is invalid." } };
+    }
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await response.arrayBuffer();
+    } catch {
+      return {
+        ok: false,
+        refusal: signal?.aborted
+          ? { code: "cancelled", text: "Download was cancelled." }
+          : { code: "failed", text: "Could not read media clip." },
+      };
+    }
+    if (signal?.aborted) {
+      return { ok: false, refusal: { code: "cancelled", text: "Download was cancelled." } };
+    }
+    if (!current() || bytes.byteLength < 1 || bytes.byteLength > MEDIA_ARTIFACT_MAX_BYTES) {
+      return { ok: false, refusal: { code: "too_large", text: "Media clip exceeds size limit." } };
+    }
+    if (typeof globalThis.crypto?.subtle?.digest === "function") {
+      if ((await sha256Hex(bytes)) !== expectedHex) {
+        return { ok: false, refusal: { code: "media_corrupt", text: "Media clip failed integrity verification." } };
+      }
+    }
+    if (signal?.aborted || !current()) {
+      return { ok: false, refusal: { code: signal?.aborted ? "cancelled" : "forbidden", text: "Media request aborted." } };
+    }
+    return { ok: true, data: { bytes, mime_type: mimeType, sha256: expectedHex } };
+  }
   return {
     retire() { retired = true; csv.clear(); },
-    async call(operation: RecordCallVerb, args: ActionArgs): Promise<ActionResult> {
+    async call(operation: RecordCallVerb, args: ActionArgs, ui?: { signal?: AbortSignal }): Promise<ActionResult> {
       if (!permitted(operation) || !(RECORD_CALL_VERBS as readonly string[]).includes(operation)) return { ok: false, refusal: { code: "forbidden", text: "This operation is unavailable." } };
+      if (operation === "media.artifact.read") return readMediaArtifact(args, ui?.signal);
       const epoch = displayEpoch(domain);
       const previewId = (operation === "screen.preview.show" || operation === "screen.preview.clear") && typeof args.preview_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(args.preview_id) ? args.preview_id : null;
       let revision = previewRevision;

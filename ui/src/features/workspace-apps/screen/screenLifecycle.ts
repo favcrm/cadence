@@ -1,4 +1,4 @@
-import { ASSET_BYTES_MAX, ASSET_DATA_URL, ORIGINAL_DOWNLOAD_VERB, parseActionRefusal, parseChild, parseInit, parseScreenAudioCapture, parseScreenAudioSessionSnapshot, pushedAssetRefs, shapeFor, shapeOf,
+import { ASSET_BYTES_MAX, ASSET_DATA_URL, MEDIA_ARTIFACT_MAX_BYTES, ORIGINAL_DOWNLOAD_VERB, parseActionRefusal, parseChild, parseInit, parseScreenAudioCapture, parseScreenAudioSessionSnapshot, pushedAssetRefs, shapeFor, shapeOf,
   wantsActions, wantsMedia, isMediaVerb, isScreenDrawerVerb, parseScreenDrawerCall, SCREEN_AUDIO_V1, SCREEN_AUDIO_V2, SCREEN_DRAWER_CHILD_VERBS, SCREEN_DRAWER_VERBS, SCREEN_MEDIA_V1, SCREEN_SURFACES_V1, SCREEN_CANVAS_V1, SCREEN_ROUTE_PARAMS_V1, TOOL_ALIAS, ASSET_REF, SCREEN_RECORDS_V1, SCREEN_LOCALE_V1, SCREEN_PRESENTATION_V1, SCREEN_V2, RECORD_OPERATIONS, RECORD_CALL_VERBS, RECORD_SLOT_VERBS, CALL_VERBS, SLOT_VERBS,
   type ScreenNavigation,
   type ScreenSection,
@@ -652,11 +652,11 @@ export class ScreenChannel extends FrameChannel {
     this.calls++;
     const retire = new AbortController();
     this.callRetire.push(retire);
-    const reply = (message: ReplyMessage) => {
+    const reply = (message: ReplyMessage, transfer: Transferable[] = []) => {
       if (this.closed) return;
-      if (this.records && jsonBytes(message) > RECORD_REPLY_WIRE_BYTES_MAX) {
+      if (transfer.length === 0 && this.records && jsonBytes(message) > RECORD_REPLY_WIRE_BYTES_MAX) {
         this.port?.postMessage({ v: 2, op: "reply", id: request.id, ok: false, refusal: { code: "too_large", text: "That is too large to show." } });
-      } else this.port?.postMessage(message);
+      } else this.port?.postMessage(message, transfer);
     };
     void actions.call(request.verb, request.args, { showLink: url => actions.onLink(url), actionToken: this.receipt.action_token ?? undefined, signal: retire.signal, openScreenDrawer: actions.onScreenDrawer ? (surface: string) => { actions.onScreenDrawer?.("drawer", surface); return true; } : undefined, closeScreenDrawer: actions.onScreenDrawer ? () => { actions.onScreenDrawer?.("outlet"); return true; } : undefined })
       .catch((): ActionResult => ({ ok: false, refusal: { code: "failed", text: "That didn't work." } }))
@@ -665,6 +665,22 @@ export class ScreenChannel extends FrameChannel {
         if (csv) this.csvBusy = false;
         if (this.closed) return;
         if (!result.ok) { reply({ v: 2, op: "reply", id: request.id, ok: false, refusal: result.refusal }); return; }
+        if (request.verb === "media.artifact.read") {
+          const payload = result.data as { bytes?: unknown; mime_type?: unknown; sha256?: unknown } | null;
+          if (
+            !payload ||
+            !(payload.bytes instanceof ArrayBuffer) ||
+            payload.bytes.byteLength < 1 ||
+            payload.bytes.byteLength > MEDIA_ARTIFACT_MAX_BYTES ||
+            typeof payload.mime_type !== "string" ||
+            typeof payload.sha256 !== "string"
+          ) {
+            reply({ v: 2, op: "reply", id: request.id, ok: false, refusal: { code: "failed", text: "That media artifact is invalid." } });
+            return;
+          }
+          reply({ v: 2, op: "reply", id: request.id, ok: true, data: payload }, [payload.bytes]);
+          return;
+        }
         const previewBytes = request.verb === "media.read" && request.args.kind === "preview" ? 2 * 1024 * 1024 * 4 / 3 + 1024 : 0;
         const size = jsonBytes(result.data ?? null);
         if (size > Math.max(this.records ? RECORD_REPLY_BYTES_MAX : REPLY_BYTES_MAX, previewBytes)) reply({ v: 2, op: "reply", id: request.id, ok: false, refusal: { code: "too_large", text: "That is too large to show." } });
