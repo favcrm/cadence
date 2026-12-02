@@ -538,7 +538,7 @@
   --conn-drawer-canvas: var(--color-ink-800);
   --conn-section-surface: var(--color-ink-850);
   --conn-section-inset: var(--color-ink-800);
-  --conn-section-shadow: 0 1px 2px rgb(0 0 0 / 0.045);
+  --conn-section-shadow: 0 1px 2px color-mix(in srgb, var(--color-ink-100) 6%, transparent);
 }
 
 @media (prefers-color-scheme: light) {
@@ -547,7 +547,7 @@
     --conn-drawer-canvas: var(--color-ink-800);
     --conn-section-surface: var(--color-ink-850);
     --conn-section-inset: var(--color-ink-800);
-    --conn-section-shadow: 0 1px 2px rgb(0 0 0 / 0.045);
+    --conn-section-shadow: 0 1px 2px color-mix(in srgb, var(--color-ink-100) 6%, transparent);
   }
 }
 
@@ -789,9 +789,13 @@
 }
 
 .conn-filter-input:focus {
-  outline: none;
   background: var(--conn-section-inset);
   border-color: color-mix(in srgb, var(--color-accent) 60%, transparent);
+}
+
+.conn-filter-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-accent) 65%, transparent);
+  outline-offset: 1px;
 }
 
 .conn-asset-list {
