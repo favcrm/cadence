@@ -1,5 +1,6 @@
 import type * as ReactModule from "react";
 import type { Root } from "react-dom/client";
+import type * as ComposerModule from "../src/features/app-shell/chat/ComposerModelControls";
 import type * as InboxModule from "../src/features/threads/NotificationInbox";
 import type * as ToastModule from "../src/features/threads/NotificationToast";
 import type * as ClientModule from "../src/features/threads/humanThreadsClient";
@@ -55,6 +56,7 @@ async function main(): Promise<void> {
 
   const React = require<typeof ReactModule>("react");
   const { createRoot } = require<{ createRoot: (host: Element) => Root }>("react-dom/client");
+  const ComposerModelControls = require<typeof ComposerModule>("../src/features/app-shell/chat/ComposerModelControls").default;
   const NotificationInbox = require<typeof InboxModule>("../src/features/threads/NotificationInbox").default;
   const { NotificationToastProvider } = require<typeof ToastModule>("../src/features/threads/NotificationToast");
   const { translateUiText } = require<typeof LocaleModule>("../src/lib/locale");
@@ -103,6 +105,7 @@ async function main(): Promise<void> {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input: RequestInfo | URL) => {
     const path = new URL(input instanceof Request ? input.url : String(input), "http://localhost").pathname;
+    if (path === "/api/master/models") return json({ models: [], efforts: [] });
     if (path === "/api/human-threads/notifications") return json(emptyFeed);
     if (path === "/api/human-threads/push/subscriptions/rebind") {
       return ++rebinds === 1 ? json({ error: "temporarily unavailable" }, 503) : json({ device_id: null });
@@ -125,7 +128,10 @@ async function main(): Promise<void> {
     allowPrivateReads();
     await React.act(async () => {
       root?.render(
-        React.createElement(NotificationToastProvider, null, React.createElement(NotificationInbox, { authEpoch: "ux-1" })),
+        React.createElement(NotificationToastProvider, null,
+          React.createElement(NotificationInbox, { authEpoch: "ux-1" }),
+          React.createElement(ComposerModelControls, { master: null, readOnly: false }),
+        ),
       );
     });
     await settle(() => host.querySelector("button.bell-button") !== null, "notification bell mounts");
@@ -152,6 +158,25 @@ async function main(): Promise<void> {
     });
     assert(!popover().open && bell().getAttribute("aria-expanded") === "false", "Escape closes non-modal popover");
     assert(document.activeElement === bell(), "Escape returns focus to the bell button");
+
+    // Opening Notifications from the keyboard does not dispatch an outside
+    // pointerdown. Escape must still go to Notifications, not the composer.
+    const model = host.querySelector<HTMLButtonElement>("[data-composer-model]")!;
+    await React.act(async () => { model.focus(); model.click(); });
+    assert(model.getAttribute("aria-expanded") === "true", "composer model picker opens before moving to Notifications");
+    await React.act(async () => { bell().focus(); bell().click(); });
+    assert(popover().open, "keyboard activation can open Notifications after leaving the composer");
+    await React.act(async () => {
+      closeBtn.focus();
+      closeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    assert(!popover().open && document.activeElement === bell(), "Escape dismisses Notifications and restores bell focus after leaving the model picker");
+    assert(model.getAttribute("aria-expanded") === "true", "Escape from Notifications does not dismiss the unrelated composer picker");
+    await React.act(async () => {
+      model.focus();
+      model.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    assert(model.getAttribute("aria-expanded") === "false", "Escape still dismisses the picker when focus returns to its trigger");
 
     // Outside pointerdown closes the popover.
     await React.act(async () => { bell().click(); });

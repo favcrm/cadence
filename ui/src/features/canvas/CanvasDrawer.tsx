@@ -700,6 +700,8 @@ export default function CanvasDrawer({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (canvas.pdfOverlay) return;
+      // The picker also handles Escape on window when it has lost focus.
+      if (document.querySelector("[data-composer-picker-open]")) return;
       if (!expanded) {
         closeAll();
         return;
