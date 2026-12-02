@@ -406,9 +406,8 @@ function ConnectionsIndex({
       (hostedAccount(open)?.tools.length ?? 0) === 0,
   );
 
-  const snapshotSettled = !viewer.operator || listState?.data !== null || listState?.status === "failed";
   useEffect(() => {
-    if (!hostedBoard || viewer.operator === null || !snapshotSettled) return;
+    if (!hostedBoard || viewer.operator === null) return;
     let alive = true;
     void api
       .tempChannelsList({ limit: 1 })
@@ -421,7 +420,7 @@ function ConnectionsIndex({
     return () => {
       alive = false;
     };
-  }, [hostedBoard, viewer.operator, snapshotSettled]);
+  }, [hostedBoard, viewer.operator]);
 
   const loadCustomMcp = (stillMounted?: () => boolean) => {
     if (!hostedBoard || viewer.operator === null) return;

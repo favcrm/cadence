@@ -195,6 +195,8 @@ async function main() {
   };
 
   let requests: string[] = [];
+  let holdSummary = false;
+  let releaseSummary: (() => void) | null = null;
   let releaseDetail: (() => void) | null = null;
   let releaseMcpFull: (() => void) | null = null;
   const jsonRes = (body: unknown, status = 200) =>
@@ -210,6 +212,11 @@ async function main() {
     requests.push(pathWithQuery);
 
     if (url.pathname === "/api/connections") {
+      if (url.searchParams.get("view") === "summary" && holdSummary) {
+        await new Promise<void>((resolve) => {
+          releaseSummary = resolve;
+        });
+      }
       return jsonRes({ connections: [summaryGsc, summaryLegacy] });
     }
     if (url.pathname === "/api/connections/con_gsc_1") {
@@ -273,6 +280,7 @@ async function main() {
   const text = () => document.body.textContent ?? "";
 
   // 1. Hosted mode: summary-first index, deferred detail, no eager connection-providers.
+  holdSummary = true;
   act(() => {
     root.render(
       React.createElement(Connections, {
@@ -281,6 +289,20 @@ async function main() {
       }),
     );
   });
+
+  await settle(() => {
+    assert(requests.includes("/api/connections?view=summary"), "hosted index starts ?view=summary");
+    assert(
+      requests.includes("/api/connections/temp-channels?limit=1"),
+      "hosted index fetches temp-channels in parallel while summary is pending",
+    );
+    assert(releaseSummary !== null, "summary request is still in flight");
+  });
+  holdSummary = false;
+  await act(async () => {
+    (releaseSummary as (() => void) | null)?.();
+  });
+  releaseSummary = null;
 
   await settle(() => {
     assert(text().includes("Google Search Console"), "GSC row renders from summary");
