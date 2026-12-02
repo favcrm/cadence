@@ -245,6 +245,27 @@ async function main(): Promise<void> {
     const corruptReply = await port.reply("corrupt");
     assert.equal(corruptReply.value.ok, false, "digest mismatch fails");
     assert.equal(corruptReply.value.refusal?.code, "media_corrupt", "digest mismatch returns media_corrupt");
+
+    // 7. Missing crypto.subtle fails closed as media_unavailable
+    nextResponse = () =>
+      new Response(sampleBytes, {
+        status: 200,
+        headers: { "content-type": "video/mp4", "x-media-artifact-sha256": sampleSha },
+      });
+    const savedCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+    Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true, writable: true });
+    try {
+      port.receive({ v: 2, op: "call", id: "nocrypto", verb: "media.artifact.read", args: { media_ref: sampleRef } });
+      const noCryptoReply = await port.reply("nocrypto");
+      assert.equal(noCryptoReply.value.ok, false, "missing WebCrypto fails closed");
+      assert.equal(noCryptoReply.value.refusal?.code, "media_unavailable", "missing WebCrypto returns media_unavailable");
+    } finally {
+      if (savedCryptoDescriptor) {
+        Object.defineProperty(globalThis, "crypto", savedCryptoDescriptor);
+      } else {
+        delete (globalThis as { crypto?: unknown }).crypto;
+      }
+    }
   } finally {
     globalThis.fetch = savedFetch;
   }

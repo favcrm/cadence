@@ -415,10 +415,11 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
     if (!current() || bytes.byteLength < 1 || bytes.byteLength > MEDIA_ARTIFACT_MAX_BYTES) {
       return { ok: false, refusal: { code: "too_large", text: "Media clip exceeds size limit." } };
     }
-    if (typeof globalThis.crypto?.subtle?.digest === "function") {
-      if ((await sha256Hex(bytes)) !== expectedHex) {
-        return { ok: false, refusal: { code: "media_corrupt", text: "Media clip failed integrity verification." } };
-      }
+    if (typeof globalThis.crypto?.subtle?.digest !== "function") {
+      return { ok: false, refusal: { code: "media_unavailable", text: "Media integrity verification is unavailable." } };
+    }
+    if ((await sha256Hex(bytes)) !== expectedHex) {
+      return { ok: false, refusal: { code: "media_corrupt", text: "Media clip failed integrity verification." } };
     }
     if (signal?.aborted || !current()) {
       return { ok: false, refusal: { code: signal?.aborted ? "cancelled" : "forbidden", text: "Media request aborted." } };
