@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslate } from "../../../lib/locale";
 import StagedWriteDetail, { noticeText } from "../../decisions/StagedWriteDetail";
 import { failureReason, isolate, outcomeOf, sourceLine, type StagedWrite } from "../../decisions/stagedWrite";
@@ -33,8 +33,8 @@ export default function ConversationDecisions({
   // Keep an in-flight or unresolved receipt mounted if the latest list omits it.
   const [retained, setRetained] = useState<ReadonlyMap<string, StagedWrite>>(() => new Map());
   const receiptOperations = useRef(new Set<string>());
-  const liveIds = useMemo(() => new Set(decisions.rows.map((row) => row.id)), [decisions.rows]);
-  const previousLiveIds = useRef(liveIds);
+  const liveRows = useMemo(() => new Map(decisions.rows.map((row) => [row.id, row])), [decisions.rows]);
+  const previousLiveRows = useRef(liveRows);
   const patchInline = (id: string, next: Omit<InlineEntry, "write">) => setInline((cur) => ({ ...cur, [id]: next }));
   const retain = (write: StagedWrite) => {
     receiptOperations.current.add(write.id);
@@ -77,22 +77,14 @@ export default function ConversationDecisions({
   };
   const inlineCard = (write: StagedWrite, missing: boolean) => (
     <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t} externalApprovalReceipts={decisions.externalApprovalReceipts} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} missing={missing} onCheck={async () => {
-      const control = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const card = control?.closest<HTMLElement>("[data-inline-decided]");
       retain(write);
       if (write.status === "pending") {
         setInline((current) => ({ ...current, [write.id]: current[write.id] ?? { busy: false } }));
       }
-      const result = await store.checkDecision(write.id);
-      settleRetention(write.id, result === "unconfirmed");
-      if (control && card) document.defaultView?.requestAnimationFrame(() => {
-        if (!control.isConnected && document.activeElement === document.body && card.isConnected)
-          card.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
-      });
-      return result;
+      settleRetention(write.id, await store.checkDecision(write.id) === "unconfirmed");
     }} onDecide={(verb) => void decideInline(write, verb)} />
   );
-  const missing = decisions.phase === "ready" ? [...retained.values()].filter((row) => !liveIds.has(row.id)) : [];
+  const missing = decisions.phase === "ready" ? [...retained.values()].filter((row) => !liveRows.has(row.id)) : [];
   const inActivity = (row: StagedWrite) => isInlineTool(row) && (row.status === "pending" || inline[row.id] !== undefined);
   const active = [...decisions.pending, ...decisions.decided.filter(inActivity), ...missing.filter(inActivity)];
   const history = [...decisions.decided.filter((row) => !inActivity(row)), ...missing.filter((row) => !inActivity(row))];
@@ -101,20 +93,24 @@ export default function ConversationDecisions({
   const historySummary = useRef<HTMLElement | null>(null);
   const previousRevision = useRef(revision);
 
-  // Retire a restored fallback unless it still keeps an active operation mounted.
-  useEffect(() => {
-    const previous = previousLiveIds.current;
-    previousLiveIds.current = liveIds;
+  // A definitive outcome retires an unknown fallback even if an older check is held.
+  useLayoutEffect(() => {
+    const previous = previousLiveRows.current;
+    previousLiveRows.current = liveRows;
     setRetained((current) => {
       let next: Map<string, StagedWrite> | undefined;
       for (const id of current.keys()) {
-        if (decisions.phase !== "ready" || (!receiptOperations.current.has(id) && !previous.has(id) && liveIds.has(id))) {
+        const row = liveRows.get(id);
+        const outcome = row && outcomeOf(row);
+        const resolved = outcome === "applied" || outcome === "failed" || outcome === "denied";
+        const restored = row !== undefined && !previous.has(id) && !receiptOperations.current.has(id);
+        if (decisions.phase !== "ready" || resolved || restored) {
           (next ??= new Map(current)).delete(id);
         }
       }
       return next ?? current;
     });
-  }, [liveIds, decisions.phase]);
+  }, [liveRows, decisions.phase]);
 
   useEffect(() => {
     onPendingChange?.(conversation, decisions.pending.length > 0);
@@ -161,7 +157,7 @@ export default function ConversationDecisions({
             <p className="text-label text-fail" role="alert">{t("Decisions are unavailable.")}</p>
           )}
           {active.map((write) => {
-            if (isInlineTool(write)) return inlineCard(write, !liveIds.has(write.id));
+            if (isInlineTool(write)) return inlineCard(write, !liveRows.has(write.id));
             const source = sourceLine(write, t);
             const batchBadge = write.batch
               ? write.batch.status === "running"
@@ -190,7 +186,7 @@ export default function ConversationDecisions({
           <summary ref={historySummary} className="text-label text-ink-300">{t("Updates")} ({history.length})</summary>
           <ul>
             {history.map((write) => {
-              if (isInlineTool(write)) return <li key={write.id}>{inlineCard(write, !liveIds.has(write.id))}</li>;
+              if (isInlineTool(write)) return <li key={write.id}>{inlineCard(write, !liveRows.has(write.id))}</li>;
               const outcome = outcomeOf(write);
               const label = outcome === "applied" ? t("Applied") : outcome === "denied" ? t("Denied") : outcome === "failed" ? t("Did not apply") : t("Result not confirmed");
               return (

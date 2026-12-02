@@ -301,12 +301,20 @@ await settle(() => assert(button(host, "Always allow"), "approvable compact prop
 await click(button(host, "Always allow"));
 await settle(() => assert(text(host).includes("Its outcome is still unknown.") && button(host, "Check again"), "omitted inline settlement remains visible and unconfirmed"));
 assert(!button(host, "Approve") && !button(host, "Always allow") && !button(host, "Reject"), "missing compact receipt has no decision actions");
+const missingCheck = button(host, "Check again")!;
+missingCheck.focus();
+holdRead = true;
+await click(missingCheck);
+assert(missingCheck.getAttribute("aria-busy") === "true", "the missing receipt check is held in flight");
 rows = [eventualReceipt]; omitPostReceipt = false;
 await React.act(async () => { await missingSettlementStore.reloadDecisions(); });
 await settle(() => assert(text(host).includes("Approval recorded") && text(host).includes("Applied") && !button(host, "Check again"), "a confirmed provider receipt replaces the local unknown state"));
+await settle(() => assert(document.activeElement === host.querySelector("summary"), "ambient confirmation moves focus to the receipt disclosure before the check settles"));
 rows = [];
 await React.act(async () => { await missingSettlementStore.reloadDecisions(); });
-assert(!button(host, "Check again") && !text(host).includes("Its outcome is still unknown."), "later omission does not bring back the old unknown state");
+assert(!button(host, "Check again") && !text(host).includes("Its outcome is still unknown."), "later omission does not bring back the old unknown state during a held check");
+await React.act(async () => { releaseRead!(); });
+assert(!button(host, "Check again") && !text(host).includes("Its outcome is still unknown."), "the superseded check cannot restore the retired fallback");
 assert(calls.join("|") === "approve:absent-after-approval", "no replay or standing grant after an unconfirmed POST");
 await React.act(async () => { root.unmount(); });
 

@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslate } from "../../lib/locale";
 
 /** Refresh the existing receipt; this control never submits a decision. */
@@ -9,27 +9,32 @@ export default function CheckActionStatus({ onCheck, returnFocusTo }: {
   const t = useTranslate();
   const [checking, setChecking] = useState(false);
   const inFlight = useRef(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const control = button.current;
+    if (!control || !returnFocusTo) return;
+    const doc = control.ownerDocument;
+    return () => {
+      if (doc.activeElement !== control) return;
+      // A newer read can remove the control before its own check returns.
+      doc.defaultView?.requestAnimationFrame(() => {
+        const target = returnFocusTo.current;
+        if (!control.isConnected && doc.activeElement === doc.body && target?.isConnected) {
+          target.focus({ preventScroll: true });
+        }
+      });
+    };
+  }, [returnFocusTo]);
   return (
-    <button type="button" className="btn btn-sm" aria-disabled={checking || undefined} aria-busy={checking || undefined} onClick={async (event) => {
+    <button ref={button} type="button" className="btn btn-sm" aria-disabled={checking || undefined} aria-busy={checking || undefined} onClick={async () => {
       if (inFlight.current) return;
       inFlight.current = true;
-      const control = event.currentTarget;
-      const doc = control.ownerDocument;
-      const wasFocused = doc.activeElement === control;
       setChecking(true);
       try {
         await onCheck();
       } finally {
         inFlight.current = false;
         setChecking(false);
-        if (wasFocused && returnFocusTo) {
-          doc.defaultView?.requestAnimationFrame(() => {
-            // Do not take focus if the reader moved on during the check.
-            if (doc.activeElement !== doc.body) return;
-            const target = control.isConnected ? control : returnFocusTo.current;
-            if (target?.isConnected) target.focus({ preventScroll: true });
-          });
-        }
       }
     }}>
       <span className="btn-label">{t(checking ? "Checking…" : "Check again")}</span>

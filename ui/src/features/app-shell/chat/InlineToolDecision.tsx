@@ -57,6 +57,7 @@ export default function InlineToolDecision({
   // Same guard as the drawer: a new card ignores Approve and Always allow until armed, and a double-click.
   const armedAt = useRef(Date.now() + ARM_MS);
   const [armed, setArmed] = useState(false);
+  const disclosure = useRef<HTMLElement>(null);
   useEffect(() => {
     const timer = setTimeout(() => setArmed(true), ARM_MS);
     return () => clearTimeout(timer);
@@ -97,7 +98,7 @@ export default function InlineToolDecision({
       {!missing && operation && <p className="m-0 text-label text-ink-300"><bdi>{isolate(operation)}</bdi></p>}
       {!missing && (
         <details>
-          <summary className="text-label text-ink-300">{t("Show input")}</summary>
+          <summary ref={disclosure} className="text-label text-ink-300">{t("Show input")}</summary>
           <pre className="text-label text-ink-300" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{isolate(write.raw)}</pre>
         </details>
       )}
@@ -105,7 +106,7 @@ export default function InlineToolDecision({
         <>
           {!missing && note && <p className="m-0 text-label text-ink-400" role="status">{note}</p>}
           {!missing && legacy && <p className="m-0 text-label text-ink-400">{t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</p>}
-          {(missing || uncertain || (unconfirmed && receipt.decision === null)) && <CheckActionStatus onCheck={onCheck} />}
+          {(missing || uncertain || (unconfirmed && receipt.decision === null)) && <CheckActionStatus onCheck={onCheck} returnFocusTo={disclosure} />}
         </>
       ) : legacy ? (
         <p className="m-0 text-label text-ink-400">{t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</p>
