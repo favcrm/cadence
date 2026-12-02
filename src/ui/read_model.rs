@@ -734,7 +734,7 @@ fn fetch_daemon(state_dir: &Path) -> DaemonSnap {
     });
     let agents_down = list.is_none();
     let failed = agents_down || jobs.is_none();
-    let agents = agents_payload_typed(state_dir, list.clone(), jobs.as_ref());
+    let agents = agents_payload_typed(state_dir, list.as_ref(), jobs.as_ref());
     let agents_fp = list.map(|l| {
         let rows = serde_json::to_value(&agents.agents).expect("agent rows serialize");
         value_fp(&json!([

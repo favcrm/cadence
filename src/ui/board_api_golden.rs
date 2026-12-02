@@ -86,7 +86,7 @@ fn jobs() -> Value {
 #[test]
 fn agents_payload_bytes_are_unchanged() {
     let dir = tempfile::TempDir::new().unwrap();
-    let full = agents_payload_from(dir.path(), Some(roster()), Some(&jobs()));
+    let full = agents_payload_from(dir.path(), Some(&roster()), Some(&jobs()));
     golden("agents_operator.json", &full);
     golden(
         "agents_unreachable.json",
@@ -94,7 +94,7 @@ fn agents_payload_bytes_are_unchanged() {
     );
     golden(
         "agents_no_jobs.json",
-        &agents_payload_from(dir.path(), Some(roster()), None),
+        &agents_payload_from(dir.path(), Some(&roster()), None),
     );
 }
 
