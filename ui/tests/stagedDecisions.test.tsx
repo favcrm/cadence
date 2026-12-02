@@ -1555,11 +1555,12 @@ listStatus = 200;
     await w.done();
   }
   // The real approve: the reply is fine, the row stays pending carrying the uncertain result.
-  actions = [effect("u5")];
+  const nextAfterUncertain = effect("u5-next", { createdAt: Date.now() }, { slug: "gmail_create_email_draft", effect: "draft" });
+  actions = [effect("u5"), nextAfterUncertain];
   onDecide = (id) => { actions = actions.map((a: any) => a.id === id ? { ...a, result: { ok: false, code: "uncertain", retry: true } } : a); };
   {
     const w = await render();
-    await settle(() => assert(w.cards().length === 1, "one card"));
+    await settle(() => assert(w.cards().length === 2, "the unresolved action has a second queued decision"));
     await click(w.cards()[0].querySelector(".todo-hit"));
     await settle(() => assert(drawerEl(), "open"));
     await click(labelled(drawerEl()!, "Allow once"));
@@ -1568,6 +1569,10 @@ listStatus = 200;
     await click(labelled(drawerEl()!, "Check again"));
     const n = text(drawerEl()!);
     assert(sent() === 1 && n.includes("Tool execution unconfirmed") && n.includes("may have acted") && !n.includes("Nothing was recorded"), `Check again does not claim nothing was recorded (${n.slice(0, 400)})`);
+    actions = [effect("u5", { status: "approved", decidedAt: Date.now(), result: { ok: false, code: "uncertain" } }), nextAfterUncertain];
+    await click(labelled(drawerEl()!, "Check again"));
+    await settle(() => assert(text(drawerEl()).includes("Approval recorded · Tool execution unconfirmed"), "the confirmed approval does not settle provider execution"));
+    assert(labelled(drawerEl()!, "Check again") && !labelled(drawerEl()!, "Allow once") && sent() === 1, "an unresolved check stays on the receipt without offering the next decision or another submit");
     await w.done();
   }
   onDecide = null;

@@ -5,7 +5,7 @@ import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
 import { api } from "../../lib/api";
 import { customMcpErrorText } from "../settings/customMcpView";
-import { ageText, approvable, askedBy, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
+import { ageText, approvable, askedBy, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
 import type { DecisionNotice, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
 import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
@@ -19,6 +19,9 @@ import { parseIncomingDeliveryRead } from "../canvas/incomingDelivery";
 import "./decisions.css";
 
 type Say = (english: string) => string;
+
+const toolReceipt = (write: StagedWrite | null | undefined) =>
+  write && isExternalToolDecision(write) ? externalToolReceipt(write) : null;
 
 /** The record link is the API's word; only a same-origin path or an https link is followed. */
 function safeLink(href: string | null): string | null {
@@ -609,7 +612,8 @@ export default function StagedWriteDetail({
   const mine = useRef<string | null>(null);
   // This drawer may reopen while its own request from a previous mount settles.
   const resumed = useRef<string | null>(attempt?.phase === "busy" ? id : null);
-  const providerUncertain = write !== null && hasPendingExternalUncertainty(write);
+  const receipt = toolReceipt(write);
+  const providerUncertain = receipt?.execution === "Tool execution unconfirmed";
   const uncertain = providerUncertain || attempt?.phase === "unconfirmed";
   const legacyExternal = write !== null && pending && isExternalToolDecision(write) && (!decisions.externalApprovalReceipts || write.externalApprovalReceipts !== true);
   // Unsure of our own decision wins over "decided elsewhere": Check again reports the real outcome.
@@ -668,7 +672,7 @@ export default function StagedWriteDetail({
     onClose();
   };
 
-  const run = async (work: () => Promise<string>, reportUnavailable = false) => {
+  const run = async (work: () => Promise<string>, mode?: "decision" | "check") => {
     const activeId = idRef.current;
     const activeScope = scope.current;
     mine.current = activeId;
@@ -676,14 +680,17 @@ export default function StagedWriteDetail({
     if (!alive.current || idRef.current !== activeId || scope.current !== activeScope) return;
     if (result === "decided") {
       const latest = store.currentDecisions().rows.find((r) => r.id === activeId);
-      if (latest?.kind === "action_batch" && (latest.batch?.status === "running" || latest.batch?.status === "partial_failed")) {
+      if (
+        (latest?.kind === "action_batch" && (latest.batch?.status === "running" || latest.batch?.status === "partial_failed")) ||
+        (mode === "check" && toolReceipt(latest)?.execution === "Tool execution unconfirmed")
+      ) {
         mine.current = null;
         return;
       }
       advance();
     } else {
       mine.current = null;
-      if (reportUnavailable && result === "unavailable") setDecisionUnavailable(true);
+      if (mode === "decision" && result === "unavailable") setDecisionUnavailable(true);
     }
   };
   // A new item is not armed at once: a second click of a double-click that
@@ -706,7 +713,7 @@ export default function StagedWriteDetail({
     if (verb === "approve" && write !== null && !approvable(write)) return;
     const reason = verb === "deny" && denyOpen ? denyReason : undefined;
     setDecisionUnavailable(false);
-    void run(() => store.decide(forId, verb, reason), true);
+    void run(() => store.decide(forId, verb, reason), "decision");
   };
   const actAlways = async (target: StagedWrite, clicks: number) => {
     if (clicks > 1 || Date.now() < armedAt.current) return;
@@ -746,7 +753,7 @@ export default function StagedWriteDetail({
   const check = async () => {
     if (busy !== undefined || alwaysBusy) return;
     const control = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    await run(() => store.checkDecision(idRef.current));
+    await run(() => store.checkDecision(idRef.current), "check");
     if (control) document.defaultView?.requestAnimationFrame(() => {
       if (!control.isConnected && document.activeElement === document.body)
         document.querySelector<HTMLElement>('.crm-drawer[data-drawer="staged"] .crm-drawer-title')?.focus({ preventScroll: true });
@@ -899,6 +906,7 @@ export default function StagedWriteDetail({
     </p>
   ) : providerUncertain ? (
     <p className="issue-peek-note warn m-0" role="status">
+      {receipt?.decision && <>{t(receipt.decision)} · </>}
       {t("Tool execution unconfirmed")} · {t("The provider may have acted.")}
     </p>
   ) : elsewhere || attempt?.phase === "elsewhere" ? (
