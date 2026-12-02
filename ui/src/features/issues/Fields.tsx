@@ -311,7 +311,7 @@ export function Fields({
         </label>
       ))}
       {detail.commercial && (
-        <div className="rounded-md border border-edge bg-surface-1 p-3 text-micro space-y-1">
+        <div className="fin-callout text-micro space-y-1">
           <div className="slabel text-ink-300">{t("Commercials")}</div>
           {detail.commercial.cost_code && <div>{t("Cost code:")} <span className="num text-ink-100">{detail.commercial.cost_code}</span></div>}
           {detail.commercial.vendor && <div>{t("Vendor:")} <span className="text-ink-100">{detail.commercial.vendor}</span></div>}
