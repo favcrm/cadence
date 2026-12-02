@@ -234,23 +234,24 @@ export default function ProjectFinancials({
     });
   };
 
+  const budgetLines = useMemo(() => data?.budget_lines ?? [], [data]);
+  const statement = useMemo(
+    () => (data ? buildProfitStatement(data, { includePendingVariations: includePending }) : null),
+    [data, includePending],
+  );
+  const existingCodes = useMemo(() => budgetLines.map((b) => b.code), [budgetLines]);
+
   if (loading && !data) {
     return <div className="p-6 text-label text-ink-400">{t("Loading project financials…")}</div>;
   }
 
   const cur = data?.currency || "HK$";
   const kpis = data?.kpis;
-  const budgetLines = data?.budget_lines ?? [];
   const variations = data?.variations ?? [];
   const quotations = data?.quotations ?? [];
   const invoicesBills = data?.invoices_bills ?? [];
   const vendors = data?.vendors ?? [];
 
-  const statement = useMemo(
-    () => (data ? buildProfitStatement(data, { includePendingVariations: includePending }) : null),
-    [data, includePending],
-  );
-  const existingCodes = useMemo(() => budgetLines.map((b) => b.code), [budgetLines]);
   const contractMinor = statement?.projectedRevenueMinor ?? kpis?.contract_minor;
   const actualMinor = statement?.totalActualMinor ?? kpis?.actual_minor;
   const marginText = statement
