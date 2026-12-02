@@ -184,7 +184,9 @@ impl Shared {
         // counts and lists come from one query each, not one per job.
         let detail = params.get("tasks_detail").and_then(Value::as_bool) == Some(true);
         let open_only = params.get("open_tasks_only").and_then(Value::as_bool) == Some(true);
-        let mut summary = self.store.job_list_task_summary(detail.then_some(open_only))?;
+        let mut summary = self
+            .store
+            .job_list_task_summary(detail.then_some(open_only))?;
         let mut out = Vec::new();
         // The rows this reply actually carries, so the reproof below judges
         // them rather than the reader's whole hidden set.
