@@ -96,11 +96,12 @@ const WRITES = new Set([
   "records.create", "records.update", "records.batch", "records.merge", "segments.save", "exclusions.save",
   "suppressions.add", "audience.prepare", "content.save", "content.clone", "proposals.apply",
   "proposals.discard", "sender-bindings.save", "whatsapp.broadcast.draft", "whatsapp.handoff.set",
-  "whatsapp.draft.discard", "works.create", "works.patch", "works.trash", "works.restore",
+  "whatsapp.draft.discard", "whatsapp.ai_rules.upsert", "whatsapp.ai_rules.delete", "whatsapp.ai_pause.set",
+  "works.create", "works.patch", "works.trash", "works.restore",
   "works.request_review", "campaign-work.save", "sends.cancel",
 ]);
 const SLOTS = new Set<string>(RECORD_SLOT_VERBS);
-/** Native `ScreenOperation::is_screen_read` plus the hosted shared Brands reads. */
+/** Native `ScreenOperation::is_screen_read` plus hosted reads (`brands.list`, `brands.show`, `whatsapp.ai_rules.list`). */
 export const SCREEN_READ_VERBS: ReadonlySet<string> = new Set([
   "records.list", "records.show", "catalog.status", "segments.list", "segments.show",
   "exclusions.list", "exclusions.show", "suppressions.list", "audience.preview",
@@ -111,7 +112,7 @@ export const SCREEN_READ_VERBS: ReadonlySet<string> = new Set([
   "whatsapp.conversations.show", "whatsapp.messages", "whatsapp.reply.status",
   "whatsapp.templates.list", "whatsapp.template.show", "whatsapp.template.status",
   "whatsapp.broadcasts.list", "whatsapp.broadcast.show", "whatsapp.broadcast.estimate",
-  "whatsapp.broadcast.results", "whatsapp.draft.show", "campaign-work.show", "calendar.query", "records.aggregate", "works.query", "works.get",
+  "whatsapp.broadcast.results", "whatsapp.draft.show", "whatsapp.ai_rules.list", "campaign-work.show", "calendar.query", "records.aggregate", "works.query", "works.get",
   "brands.list", "brands.show",
 ]);
 const READ_ONLY_CALL_MESSAGE = "a read-only screen admits only read operations";
