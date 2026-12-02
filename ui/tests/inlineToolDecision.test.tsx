@@ -60,6 +60,7 @@ let toolsStatus = 200;
 let losePost = false;
 let denySettlement = false;
 let uncertainExecution = false;
+let omitPostReceipt = false;
 let receiptsCapability: unknown = true;
 let reads = 0;
 let holdRead = false;
@@ -89,6 +90,7 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     row.status = m[2] === "approve" && !denySettlement ? "approved" : "denied";
     if (m[2] === "approve") row.result = uncertainExecution ? { ok: false, code: "uncertain" } : { ok: true };
     if (losePost) throw new Error("reply lost");
+    if (omitPostReceipt) rows = rows.filter((candidate) => candidate !== row);
     return json({ ok: true });
   }
   if (url.pathname === "/api/connections/mcp/conn_1/tools" && init?.method === "POST") {
@@ -288,6 +290,24 @@ losePost = false;
 await click(button(host, "Check again"));
 await settle(() => assert(text(host).includes("Approval recorded") && text(host).includes("Applied"), "check updates the same receipt"));
 assert(reads === beforeCheck + 2 && calls.join("|") === "approve:lost", "both checks only read; no standing permission write");
+await React.act(async () => { root.unmount(); });
+
+// A 2xx inline decision doesn't prove its outcome if the next list omits the receipt.
+calls.length = 0; rows = [mcpRow("absent-after-approval")]; omitPostReceipt = true; receiptsCapability = true;
+const [eventualReceipt] = rows;
+const missingSettlementStore = createDecisionsStore("absent-after-approval");
+({ host, root } = await mount(true, "en", "absent-after-approval", missingSettlementStore));
+await settle(() => assert(button(host, "Always allow"), "approvable compact proposal"));
+await click(button(host, "Always allow"));
+await settle(() => assert(text(host).includes("Its outcome is still unknown.") && button(host, "Check again"), "omitted inline settlement remains visible and unconfirmed"));
+assert(!button(host, "Approve") && !button(host, "Always allow") && !button(host, "Reject"), "missing compact receipt has no decision actions");
+rows = [eventualReceipt]; omitPostReceipt = false;
+await React.act(async () => { await missingSettlementStore.reloadDecisions(); });
+await settle(() => assert(text(host).includes("Approval recorded") && text(host).includes("Applied"), "a subsequent scoped read can confirm the original decision"));
+rows = [];
+await React.act(async () => { await missingSettlementStore.reloadDecisions(); });
+assert(!button(host, "Check again") && !text(host).includes("Its outcome is still unknown."), "later omission does not bring back the old unknown state");
+assert(calls.join("|") === "approve:absent-after-approval", "no replay or standing grant after an unconfirmed POST");
 await React.act(async () => { root.unmount(); });
 
 // The current API permits explicit review after a plain pending check, but never resends.

@@ -112,6 +112,7 @@ async function main() {
   let retryStatus = 200;
   let denyStatus = 200;
   let batchDetailStatus = 200;
+  let listStatus = 200;
   const calls: { method: string; path: string; body?: unknown }[] = [];
 
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
@@ -122,7 +123,7 @@ async function main() {
 
     if (url.pathname === "/api/assist/actions" && method === "GET") {
       return new Response(JSON.stringify({ actions: currentRow ? [currentRow] : [] }), {
-        status: 200,
+        status: listStatus,
         headers: { "content-type": "application/json" },
       });
     }
@@ -395,9 +396,18 @@ async function main() {
       await settle(() => assert(drawerEl()?.querySelector("[data-batch-retry]"), "the chat chip reopens the existing failed-items review"));
       assert(calls.filter((call) => call.method === "POST").length === postsBeforeOpen, "reopening the receipt never retries");
 
-      // Retry Failed Only completes all 22 items and records the receipt in Recent activity.
+      // A failed settlement read leaves the retry unconfirmed instead of trusting the pre-retry receipt.
+      listStatus = 503;
+      const retryPosts = () => calls.filter((call) => call.method === "POST" && call.path.endsWith("/retry-failed")).length;
+      const beforeRetry = retryPosts();
       fakeNow += 1_000;
       await click(drawerEl()!.querySelector("[data-batch-retry]"));
+      await settle(() => assert([...drawerEl()!.querySelectorAll("button")].some((button) => text(button) === "Check again"), "retry remains unconfirmed without a fresh receipt"));
+      const retry = drawerEl()!.querySelector<HTMLElement>("[data-batch-retry]");
+      assert(!retry || retry.getAttribute("aria-disabled") === "true", "a stale receipt does not rearm retry");
+      assert(retryPosts() === beforeRetry + 1, "exactly one retry submitted");
+      listStatus = 200;
+      await click([...drawerEl()!.querySelectorAll("button")].find((button) => text(button) === "Check again") ?? null);
       await settle(() => {
         assert(rail.cards().length === 0, "Completed batch leaves the action queue");
         const receipt = rail.host.querySelector("[data-decided-write] .decided-card");

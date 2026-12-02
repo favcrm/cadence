@@ -766,7 +766,7 @@ export default function StagedWriteDetail({
         title={lost || toldElsewhere ? label : t("Receipt unavailable")}
         foot={
           <div className="crm-drawer-actions">
-            {!lost && !toldElsewhere && <CheckActionStatus onCheck={check} />}
+            {!lost && !toldElsewhere && <CheckActionStatus key={id} onCheck={check} />}
             <button type="button" className={`btn btn-sm${lost || toldElsewhere ? " btn-primary" : ""}`} onClick={lost ? onClose : advance}>
               {lost ? t("Close") : t("Continue")}
             </button>
@@ -1002,7 +1002,7 @@ export default function StagedWriteDetail({
                 {t("Continue")}
               </button>
             ) : uncertain ? (
-              <CheckActionStatus onCheck={check} />
+              <CheckActionStatus key={id} onCheck={check} />
             ) : legacyExternal ? null : (
               <>
                 <button

@@ -474,10 +474,11 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
 
   /** After a reply that says it worked, trust the list, not the reply. */
   async function settle(id: string, verb: Verb, epoch: number): Promise<DecideResult> {
-    // If this read was superseded, the list that superseded it is as good.
-    const read = await reloadDecisions();
+    const beforeRead = generation;
+    await reloadDecisions();
     if (epoch !== lifetime) return "unconfirmed";
-    const rows = read ?? (state.phase === "ready" ? state.rows : null);
+    // A failed or overtaken read cannot confirm with a list from before this POST.
+    const rows = listSource !== null && listSource.generation > beforeRead && listSource.generation === generation ? listSource.rows : null;
     const row = rows?.find((r) => r.id === id);
     if (row === undefined || row.status === "pending") {
       // A successful reply without a matching terminal receipt does not settle the attempt.

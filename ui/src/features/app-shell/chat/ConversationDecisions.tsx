@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslate } from "../../../lib/locale";
 import StagedWriteDetail, { noticeText } from "../../decisions/StagedWriteDetail";
 import { failureReason, isolate, outcomeOf, sourceLine, type StagedWrite } from "../../decisions/stagedWrite";
@@ -30,13 +30,30 @@ export default function ConversationDecisions({
   const decisions = useDecisions(true, store);
   const [review, setReview] = useState<{ queue: string[]; at: number } | null>(null);
   const [inline, setInline] = useState<Record<string, Omit<InlineEntry, "write">>>({});
-  // Keep a checked receipt mounted if the latest list omits it. The snapshot is not authority.
-  const [checked, setChecked] = useState<ReadonlyMap<string, StagedWrite>>(() => new Map());
+  // Keep an in-flight or unresolved receipt mounted if the latest list omits it.
+  const [retained, setRetained] = useState<ReadonlyMap<string, StagedWrite>>(() => new Map());
+  const liveIds = useMemo(() => new Set(decisions.rows.map((row) => row.id)), [decisions.rows]);
+  const previousLiveIds = useRef(liveIds);
   const patchInline = (id: string, next: Omit<InlineEntry, "write">) => setInline((cur) => ({ ...cur, [id]: next }));
+  const retain = (write: StagedWrite) => {
+    setRetained((current) => current.get(write.id) === write ? current : new Map(current).set(write.id, write));
+  };
+  const settleRetention = (id: string, unconfirmed: boolean) => {
+    const current = store.currentDecisions();
+    if (unconfirmed && current.phase === "ready" && !current.rows.some((row) => row.id === id)) return;
+    setRetained((previous) => {
+      if (!previous.has(id)) return previous;
+      const next = new Map(previous);
+      next.delete(id);
+      return next;
+    });
+  };
 
   const decideInline = async (write: StagedWrite, verb: InlineVerb) => {
+    retain(write);
     patchInline(write.id, { busy: true, note: undefined });
     const result = await store.decide(write.id, verb === "reject" ? "deny" : "approve");
+    settleRetention(write.id, result === "unconfirmed");
     if (result !== "decided") {
       const note = result === "access" ? t("Only the workspace owner can decide this request.")
         : result === "elsewhere" ? t("Already decided elsewhere. See Feed.")
@@ -59,19 +76,12 @@ export default function ConversationDecisions({
     <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t} externalApprovalReceipts={decisions.externalApprovalReceipts} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} missing={missing} onCheck={async () => {
       const control = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const card = control?.closest<HTMLElement>("[data-inline-decided]");
-      setChecked((current) => current.get(write.id) === write ? current : new Map(current).set(write.id, write));
+      retain(write);
       if (write.status === "pending") {
         setInline((current) => ({ ...current, [write.id]: current[write.id] ?? { busy: false } }));
       }
       const result = await store.checkDecision(write.id);
-      const current = store.currentDecisions();
-      if (current.phase !== "ready" || current.rows.some((row) => row.id === write.id)) {
-        setChecked((previous) => {
-          const next = new Map(previous);
-          next.delete(write.id);
-          return next;
-        });
-      }
+      settleRetention(write.id, result === "unconfirmed");
       if (control && card) document.defaultView?.requestAnimationFrame(() => {
         if (!control.isConnected && document.activeElement === document.body && card.isConnected)
           card.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
@@ -79,8 +89,7 @@ export default function ConversationDecisions({
       return result;
     }} onDecide={(verb) => void decideInline(write, verb)} />
   );
-  const liveIds = new Set(decisions.rows.map((row) => row.id));
-  const missing = decisions.phase === "ready" ? [...checked.values()].filter((row) => !liveIds.has(row.id)) : [];
+  const missing = decisions.phase === "ready" ? [...retained.values()].filter((row) => !liveIds.has(row.id)) : [];
   const inActivity = (row: StagedWrite) => isInlineTool(row) && (row.status === "pending" || inline[row.id] !== undefined);
   const active = [...decisions.pending, ...decisions.decided.filter(inActivity), ...missing.filter(inActivity)];
   const history = [...decisions.decided.filter((row) => !inActivity(row)), ...missing.filter((row) => !inActivity(row))];
@@ -88,6 +97,21 @@ export default function ConversationDecisions({
   const activity = useRef<HTMLElement | null>(null);
   const historySummary = useRef<HTMLElement | null>(null);
   const previousRevision = useRef(revision);
+
+  // A receipt that returns on a background refresh must not resurrect its old fallback later.
+  useEffect(() => {
+    const previous = previousLiveIds.current;
+    previousLiveIds.current = liveIds;
+    setRetained((current) => {
+      let next: Map<string, StagedWrite> | undefined;
+      for (const id of current.keys()) {
+        if (decisions.phase !== "ready" || (!previous.has(id) && liveIds.has(id))) {
+          (next ??= new Map(current)).delete(id);
+        }
+      }
+      return next ?? current;
+    });
+  }, [liveIds, decisions.phase]);
 
   useEffect(() => {
     onPendingChange?.(conversation, decisions.pending.length > 0);
