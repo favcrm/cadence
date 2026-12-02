@@ -2675,11 +2675,12 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
 
 
 /* The floating drawer button (<1100px) — above the chat's dock
-   (CAD-600), whose measured height `--dock-h` carries. */
+   (CAD-600), whose measured height `--dock-h` carries, plus `<main>`'s `pb-3`
+   (`.75rem`) and a `1rem` clearance gap. */
 .needbtn {
   position: fixed;
   right: 1rem;
-  bottom: calc(var(--dock-h, 7rem) + 1.5rem);
+  bottom: calc(var(--dock-h, 7rem) + 1.75rem);
   z-index: 45;
   display: flex;
   align-items: center;
@@ -3317,6 +3318,9 @@ button.refchip:hover {
    button, which is fixed in that band. */
 
 .chat-scroll {
+  /* Contain position:absolute descendants (e.g. .sr-only) inside the scroller
+     rather than letting them inflate [data-chat-panel] / [data-app-shell]. */
+  position: relative;
   overscroll-behavior: contain;
   /* CAD-1533/1799: the tail clearance — 28px, past the 24px fade band
      below, so the last line separates from the composer card. */

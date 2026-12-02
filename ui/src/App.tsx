@@ -1346,7 +1346,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
       data-app-shell
       data-sidebar-collapsed={sidebarCollapsed || undefined}
       className={`app-shell-root grid bg-ink-900 ${
-        fullHeight ? "app-workspace h-[100dvh] grid-rows-[minmax(0,1fr)] overflow-hidden" : "min-h-screen"
+        fullHeight ? "app-workspace h-[100dvh] grid-rows-[minmax(0,1fr)] overflow-clip" : "min-h-screen"
       }`}
     >
       <Sidebar
