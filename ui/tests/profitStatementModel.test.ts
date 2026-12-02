@@ -77,7 +77,7 @@ equal(s1.estimatedProfitMinor, 50_000, "estimated profit drops by 100k overrun")
 equal(s1.estimatedMarginPct, 5, "margin pct becomes 5.0%");
 equal(s1.totalVarianceMinor, -100_000, "negative variance highlights 100k overrun");
 
-// 2. Hosted vs native approved variation cost never double-counts
+// 2. Hosted explicit variation fields vs native single-field budget never double-counts
 const hostedWithVo: ProjectFinancialsSummary = {
   ...overrunSummary,
   kpis: {
@@ -94,8 +94,11 @@ const hostedWithVo: ProjectFinancialsSummary = {
       vendor_name: "Pacific MEP",
       currency: "HK$",
       budget_minor: 500_000, // hosted stores base budget
+      approved_variation_cost_minor: 50_000,
+      revised_budget_minor: 550_000,
       committed_minor: 450_000,
       actual_minor: 150_000,
+      forecast_cost_minor: 550_000,
     },
     {
       id: "02-JOINERY",
@@ -104,8 +107,11 @@ const hostedWithVo: ProjectFinancialsSummary = {
       vendor_name: "",
       currency: "HK$",
       budget_minor: 350_000,
+      approved_variation_cost_minor: 0,
+      revised_budget_minor: 350_000,
       committed_minor: 0,
       actual_minor: 0,
+      forecast_cost_minor: 350_000,
     },
   ],
   variations: [
@@ -133,17 +139,36 @@ equal(hostedBase.projectedRevenueMinor, 1_100_000, "hosted base projected revenu
 equal(hostedBase.totalRevisedBudgetMinor, 900_000, "hosted adds approved VO cost once");
 equal(hostedBase.costLines[0]?.originalBudgetMinor, 500_000, "hosted original budget preserved");
 equal(hostedBase.costLines[0]?.revisedBudgetMinor, 550_000, "hosted line revised budget = 550k");
+equal(hostedBase.costLines[0]?.addsVoExternally, true, "hosted line flags external VO delta");
 
 const nativeWithVo: ProjectFinancialsSummary = {
   ...hostedWithVo,
   budget_lines: [
-    { ...hostedWithVo.budget_lines[0], budget_minor: 550_000 }, // native already mutated budget_minor
-    hostedWithVo.budget_lines[1],
+    {
+      id: "01-MEP",
+      code: "01-MEP",
+      category: "MEP Fitout",
+      vendor_name: "Pacific MEP",
+      currency: "HK$",
+      budget_minor: 550_000, // native already mutated budget_minor without explicit revised field
+      committed_minor: 450_000,
+      actual_minor: 150_000,
+    },
+    {
+      id: "02-JOINERY",
+      code: "02-JOINERY",
+      category: "Joinery",
+      vendor_name: "",
+      currency: "HK$",
+      budget_minor: 350_000,
+      committed_minor: 0,
+      actual_minor: 0,
+    },
   ],
 };
 const nativeBase = buildProfitStatement(nativeWithVo, { includePendingVariations: false });
-equal(nativeBase.totalRevisedBudgetMinor, 900_000, "native does not double-count approved VO cost");
-equal(nativeBase.costLines[0]?.originalBudgetMinor, 500_000, "native backs out original budget");
+equal(nativeBase.totalRevisedBudgetMinor, 900_000, "native uses budget_minor without double-counting");
+equal(nativeBase.costLines[0]?.addsVoExternally, false, "native line stores revised budget directly");
 
 // 3. Pending variations toggle updates projected revenue, cost, profit, and margin
 const withPending = buildProfitStatement(hostedWithVo, { includePendingVariations: true });

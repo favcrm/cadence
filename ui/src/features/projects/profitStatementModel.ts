@@ -93,14 +93,6 @@ export interface ProfitStatementData {
   wipDeltaMinor: number;
 }
 
-type SummaryCompat = ProjectFinancialsSummary & {
-  bills?: ProjectInvoiceBill[];
-  kpis?: Partial<ProjectFinancialsSummary["kpis"]> & {
-    contract_value_minor?: number;
-    actual_spend_minor?: number;
-  };
-};
-
 function num(value: number | undefined | null, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
@@ -125,12 +117,11 @@ function sumByCode(items: ProjectVariation[], status: "approved" | "pending"): M
  * beneath unspent budget in other cost codes.
  */
 export function buildProfitStatement(
-  rawSummary: ProjectFinancialsSummary,
+  summary: ProjectFinancialsSummary,
   options: { includePendingVariations: boolean },
 ): ProfitStatementData {
-  const summary = rawSummary as SummaryCompat;
   const currency = summary.currency || "HK$";
-  const kpis = summary.kpis ?? {};
+  const kpis = summary.kpis ?? ({} as Partial<ProjectFinancialsSummary["kpis"]>);
   const budgetLines: ProjectBudgetLine[] = Array.isArray(summary.budget_lines)
     ? summary.budget_lines
     : [];
@@ -138,9 +129,7 @@ export function buildProfitStatement(
   const quotations: ProjectQuotation[] = Array.isArray(summary.quotations) ? summary.quotations : [];
   const invoicesBills: ProjectInvoiceBill[] = Array.isArray(summary.invoices_bills)
     ? summary.invoices_bills
-    : Array.isArray(summary.bills)
-      ? summary.bills
-      : [];
+    : [];
 
   // Revenue composition
   const baseRevenueLines: ProfitRevenueLine[] = [];
@@ -195,11 +184,10 @@ export function buildProfitStatement(
   );
 
   // Respect explicit contract KPI if client quotes are absent (e.g. partial summary fixtures)
-  const kpiContract = kpis.contract_minor ?? kpis.contract_value_minor;
   const baseContractMinor =
     baseRevenueLines.length > 0
       ? baseFromQuotes
-      : Math.max(0, num(kpiContract) - approvedVariationRevMinor);
+      : Math.max(0, num(kpis.contract_minor) - approvedVariationRevMinor);
 
   const projectedRevenueMinor =
     baseContractMinor +
@@ -258,45 +246,15 @@ export function buildProfitStatement(
     }
   }
 
-  // Detect hosted (base budget_minor + VO delta) vs native (budget_minor already includes approved VO)
-  const approvedVarCostByCode = sumByCode(approvedVariations, "approved");
   const pendingVarCostByCode = sumByCode(pendingVariations, "pending");
-  const approvedVarCostTotal = approvedVariations.reduce(
-    (acc, v) => acc + num(v.cost_delta_minor),
-    0,
-  );
-  const rawBudgetSum = budgetLines.reduce((acc, b) => acc + num(b.budget_minor), 0);
-  const hasExplicitRevisedField = budgetLines.some(
-    (b) =>
-      typeof b.revised_budget_minor === "number" ||
-      typeof b.approved_variation_cost_minor === "number",
-  );
-  const kpiBudget = num(kpis.budget_minor, rawBudgetSum);
-  const hostedAddsVoToBudget =
-    !hasExplicitRevisedField &&
-    approvedVarCostTotal !== 0 &&
-    Math.abs(kpiBudget - (rawBudgetSum + approvedVarCostTotal)) <
-      Math.abs(kpiBudget - rawBudgetSum);
 
   const costLines: ProfitCostLine[] = budgetLines.map((b) => {
     const rawBudget = num(b.budget_minor);
+    const hasExplicitRevised = typeof b.revised_budget_minor === "number";
     const codeApprovedVo =
-      typeof b.approved_variation_cost_minor === "number"
-        ? b.approved_variation_cost_minor
-        : (approvedVarCostByCode.get(b.code) ?? 0);
-
-    let originalBudgetMinor = rawBudget;
-    let baseRevisedMinor = rawBudget;
-    if (typeof b.revised_budget_minor === "number") {
-      baseRevisedMinor = b.revised_budget_minor;
-      originalBudgetMinor = baseRevisedMinor - codeApprovedVo;
-    } else if (hostedAddsVoToBudget) {
-      originalBudgetMinor = rawBudget;
-      baseRevisedMinor = rawBudget + codeApprovedVo;
-    } else if (codeApprovedVo !== 0) {
-      originalBudgetMinor = rawBudget - codeApprovedVo;
-      baseRevisedMinor = rawBudget;
-    }
+      typeof b.approved_variation_cost_minor === "number" ? b.approved_variation_cost_minor : 0;
+    const baseRevisedMinor = hasExplicitRevised ? b.revised_budget_minor! : rawBudget;
+    const originalBudgetMinor = hasExplicitRevised ? baseRevisedMinor - codeApprovedVo : rawBudget;
 
     const pendingVarCostMinor = pendingVarCostByCode.get(b.code) ?? 0;
     const revisedBudgetMinor =
@@ -320,7 +278,7 @@ export function buildProfitStatement(
       vendorName: b.vendor_name || "",
       isUnallocated: false,
       storedBudgetMinor: rawBudget,
-      addsVoExternally: hostedAddsVoToBudget || typeof b.revised_budget_minor === "number",
+      addsVoExternally: hasExplicitRevised,
       originalBudgetMinor,
       approvedVarCostMinor: codeApprovedVo,
       pendingVarCostMinor,
@@ -386,9 +344,7 @@ export function buildProfitStatement(
       ? costLines.reduce((acc, c) => acc + c.committedMinor, 0)
       : num(kpis.committed_minor);
   const totalActualMinor =
-    costLines.length > 0
-      ? costLines.reduce((acc, c) => acc + c.actualMinor, 0)
-      : num(kpis.actual_minor ?? kpis.actual_spend_minor);
+    costLines.length > 0 ? costLines.reduce((acc, c) => acc + c.actualMinor, 0) : num(kpis.actual_minor);
   const totalForecastCostMinor =
     costLines.length > 0
       ? costLines.reduce((acc, c) => acc + c.forecastCostMinor, 0)

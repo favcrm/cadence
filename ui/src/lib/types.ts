@@ -403,8 +403,6 @@ export interface ProjectFinancialsSummary {
     billed_minor: number;
     collected_minor?: number;
     paid_minor?: number;
-    forecast_cost_minor?: number;
-    forecast_profit_minor?: number;
     forecast_margin_pct: number;
     pending_variations: number;
     pending_bills: number;

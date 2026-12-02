@@ -1,20 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../../lib/api";
 import { useLocale } from "../../lib/locale";
-import type { ProjectFinancialsSummary, ProjectInvoiceBill } from "../../lib/types";
+import type { ProjectFinancialsSummary } from "../../lib/types";
 import Button from "../../ui/Button";
 import ProfitStatement from "./ProfitStatement";
 import { buildProfitStatement, fmtDelta, fmtMoney } from "./profitStatementModel";
 
 type SubTab = "statement" | "budget" | "quotations" | "invoices" | "vendors";
-
-type SummaryWithCompat = ProjectFinancialsSummary & {
-  bills?: ProjectInvoiceBill[];
-  kpis?: ProjectFinancialsSummary["kpis"] & {
-    contract_value_minor?: number;
-    actual_spend_minor?: number;
-  };
-};
 
 const STATUS_META: Record<string, { label: string; tone: string }> = {
   pending: { label: "Pending", tone: "is-warn" },
@@ -58,6 +50,7 @@ export default function ProjectFinancials({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<SubTab>("statement");
+  const [includePending, setIncludePending] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Quick-add form toggles
@@ -246,17 +239,20 @@ export default function ProjectFinancials({
   }
 
   const cur = data?.currency || "HK$";
-  const compat = data as SummaryWithCompat | null;
-  const kpis = compat?.kpis;
+  const kpis = data?.kpis;
   const budgetLines = data?.budget_lines ?? [];
   const variations = data?.variations ?? [];
   const quotations = data?.quotations ?? [];
-  const invoicesBills = compat?.invoices_bills ?? compat?.bills ?? [];
+  const invoicesBills = data?.invoices_bills ?? [];
   const vendors = data?.vendors ?? [];
 
-  const statement = data ? buildProfitStatement(data, { includePendingVariations: false }) : null;
-  const contractMinor = statement?.projectedRevenueMinor ?? kpis?.contract_minor ?? kpis?.contract_value_minor;
-  const actualMinor = statement?.totalActualMinor ?? kpis?.actual_minor ?? kpis?.actual_spend_minor;
+  const statement = useMemo(
+    () => (data ? buildProfitStatement(data, { includePendingVariations: includePending }) : null),
+    [data, includePending],
+  );
+  const existingCodes = useMemo(() => budgetLines.map((b) => b.code), [budgetLines]);
+  const contractMinor = statement?.projectedRevenueMinor ?? kpis?.contract_minor;
+  const actualMinor = statement?.totalActualMinor ?? kpis?.actual_minor;
   const marginText = statement
     ? `${statement.estimatedMarginPct.toFixed(1)}% ${t("margin")}`
     : typeof kpis?.forecast_margin_pct === "number" && Number.isFinite(kpis.forecast_margin_pct)
@@ -318,12 +314,15 @@ export default function ProjectFinancials({
         ))}
       </div>
 
-      {tab === "statement" && data && (
+      {tab === "statement" && statement && (
         <ProfitStatement
           project={project}
           projectTitle={projectTitle}
           clientName={clientName}
-          data={data}
+          statement={statement}
+          existingCodes={existingCodes}
+          includePending={includePending}
+          onTogglePending={() => setIncludePending((v) => !v)}
           readOnly={readOnly}
           onChanged={reload}
           onToast={onToast}
@@ -628,7 +627,7 @@ export default function ProjectFinancials({
           ) : (
             <div className="space-y-2">
               {vendors.map((v) => {
-                const contact = v.contact_name || (v as { contact?: string }).contact || "";
+                const contact = v.contact_name || "";
                 return (
                   <div key={v.id || v.name} className="fin-row">
                     <div className="min-w-0 space-y-1">

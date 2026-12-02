@@ -1,15 +1,14 @@
 import { useId, useState, type FormEvent } from "react";
 import { api } from "../../lib/api";
 import { useLocale } from "../../lib/locale";
-import type { ProjectFinancialsSummary } from "../../lib/types";
 import Button from "../../ui/Button";
 import {
-  buildProfitStatement,
   fmtDelta,
   fmtMoney,
   profitStatementToCsv,
   suggestNextCostCode,
   type ProfitCostLine,
+  type ProfitStatementData,
 } from "./profitStatementModel";
 
 const COST_PRESETS = [
@@ -40,7 +39,10 @@ export default function ProfitStatement({
   project,
   projectTitle,
   clientName,
-  data,
+  statement,
+  existingCodes,
+  includePending,
+  onTogglePending,
   readOnly,
   onChanged,
   onToast,
@@ -49,14 +51,16 @@ export default function ProfitStatement({
   project: string;
   projectTitle?: string;
   clientName?: string;
-  data: ProjectFinancialsSummary;
+  statement: ProfitStatementData;
+  existingCodes: string[];
+  includePending: boolean;
+  onTogglePending: () => void;
   readOnly: boolean;
   onChanged: () => void;
   onToast: (text: string) => void;
   onError: (text: string | null) => void;
 }) {
   const { t } = useLocale();
-  const [includePending, setIncludePending] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Inline revenue line creation
@@ -79,9 +83,7 @@ export default function ProfitStatement({
   const [editAmt, setEditAmt] = useState("");
   const [editVendor, setEditVendor] = useState("");
 
-  const statement = buildProfitStatement(data, { includePendingVariations: includePending });
   const cur = statement.currency;
-  const existingCodes = (data.budget_lines ?? []).map((b) => b.code);
 
   const openAddCost = () => {
     setAddingRev(false);
@@ -286,7 +288,7 @@ export default function ProfitStatement({
                 type="button"
                 aria-pressed={includePending}
                 className={`fin-toggle-pill ${includePending ? "is-on" : ""}`}
-                onClick={() => setIncludePending((v) => !v)}
+                onClick={onTogglePending}
               >
                 {t("Include pending VOs")} ({statement.pendingVariationsCount})
               </button>
