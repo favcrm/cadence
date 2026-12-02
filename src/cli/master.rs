@@ -143,7 +143,7 @@ pub(crate) enum MasterAction {
     ///   disclosure), optional `filterColumn`, `disclosureKey`.
     /// - `"compare"` (read-only side-by-side decision options): `id`, `title`,
     ///   `options` (2-4 `{id, title, badge?, badgeTone?, recommended?,
-    ///   details?: 0-6 {label, value}}`).
+    ///   details: 1-6 {label, value}}`).
     ///
     /// Use `form` for structured intake, `metrics` for KPIs/trends, `breakdown`
     /// for interactive allocation splits, `table` for structured rows/issues,
