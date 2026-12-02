@@ -262,7 +262,8 @@ var RECORD_CALL_VERBS = [
 	"catalog.call",
 	"catalog.status",
 	"brands.list",
-	"brands.show"
+	"brands.show",
+	"media.artifact.read"
 ];
 var RECORD_SLOT_VERBS = [
 	"records.csv.import",

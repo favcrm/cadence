@@ -805,7 +805,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
           services || (!readOnly && acting.current) ? {
             call: (verb, args, ui) => {
               if (services) return (RECORD_CALL_VERBS as readonly string[]).includes(verb)
-                ? services.call(verb as RecordCallVerb, args)
+                ? services.call(verb as RecordCallVerb, args, ui?.signal ? { signal: ui.signal } : undefined)
                 : Promise.resolve({ ok: false as const, refusal: { code: "forbidden", text: "This operation is unavailable." } });
               const attach = navigationCallbacks.current.onMediaAttach;
               return acting.current!.call(verb, args, {
