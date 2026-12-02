@@ -32,6 +32,7 @@ export function isBareMasterStreamSnapshot(snapshot: MasterState): boolean {
 export function mergeMasterStreamSnapshot(
   prev: MasterState | null,
   snapshot: MasterState,
+  { preserveActorIdentity = false }: { preserveActorIdentity?: boolean } = {},
 ): MasterState {
   if (prev === null) return snapshot;
   const keepCommands = hasPickerCommands(prev.commands) && !hasPickerCommands(snapshot.commands);
@@ -44,8 +45,13 @@ export function mergeMasterStreamSnapshot(
     typeof prev.model_label === "string" &&
     prev.model_label !== "" &&
     (snapshot.model_label == null || snapshot.model_label === snapshot.model);
+  const actorIdentity =
+    preserveActorIdentity && prev.actor_identity !== undefined
+      ? { actor_identity: prev.actor_identity }
+      : {};
   return {
     ...snapshot,
+    ...actorIdentity,
     model: nextModel,
     model_label: preserveLabel ? prev.model_label : snapshot.model_label,
     effort: preserveEffort ? prev.effort : snapshot.effort,
@@ -61,10 +67,15 @@ export function mergeMasterStreamSnapshot(
 export function writeMasterStreamSnapshot(
   source: CoreResource<MasterState>,
   snapshot: MasterState,
-  { invalidateIfBare = true }: { invalidateIfBare?: boolean } = {},
+  {
+    invalidateIfBare = true,
+    preserveActorIdentity = false,
+  }: { invalidateIfBare?: boolean; preserveActorIdentity?: boolean } = {},
 ): void {
   const hadData = source.get().data !== null;
-  source.write((prev) => mergeMasterStreamSnapshot(prev, snapshot));
+  source.write((prev) =>
+    mergeMasterStreamSnapshot(prev, snapshot, { preserveActorIdentity }),
+  );
   if (invalidateIfBare && (!hadData || isBareMasterStreamSnapshot(snapshot))) {
     void source.invalidate();
   }

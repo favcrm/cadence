@@ -101,6 +101,7 @@ export function useThreadStream(
     // Until this subscription has been live or has failed, an open is still
     // its first attempt, not a reconnect.
     let settled = false;
+    let reconciledActorIdentity: string | null = null;
     const session = privateSessionGeneration();
     const grace = setTimeout(() => {
       if (settled) return;
@@ -118,6 +119,7 @@ export function useThreadStream(
       onOpen: () => {
         // A new connection's master must arrive before any preview paints.
         accepted = false;
+        reconciledActorIdentity = null;
         onLink(settled ? "reconnecting" : "connecting");
       },
       onEvent: (event) => {
@@ -157,11 +159,26 @@ export function useThreadStream(
                 onLink("reconnecting");
                 return data ?? EMPTY_THREAD;
               }
-              // A connection snapshot can arrive after a newer identity GET.
-              // Reconcile through the canonical reader rather than rolling back
-              // its opaque revision. If an older read is in flight, invalidate
-              // schedules the trailing read that observes this turn change.
-              void resources.masterConversation(conversation).invalidate();
+              // Merge live turn/queue/model updates in place while preserving the
+              // canonical actor_identity revision; only hit GET /api/master/state
+              // when the resource has not loaded yet, the frame lacks capability
+              // commands, or its actor_identity disagrees with the held one.
+              const target = resources.masterConversation(conversation);
+              const prev = target.get().data;
+              const incomingKey = JSON.stringify(snapshot.actor_identity);
+              writeMasterStreamSnapshot(target, snapshot, {
+                invalidateIfBare: true,
+                preserveActorIdentity: true,
+              });
+              if (
+                prev !== null &&
+                prev.actor_identity !== undefined &&
+                JSON.stringify(prev.actor_identity) !== incomingKey &&
+                reconciledActorIdentity !== incomingKey
+              ) {
+                reconciledActorIdentity = incomingKey;
+                void target.invalidate();
+              }
               if (resources.masterThread.get().data?.conversation === conversation) {
                 writeMasterStreamSnapshot(resources.masterState, snapshot);
               }

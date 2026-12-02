@@ -150,19 +150,13 @@ export async function readAllRecords<C>(scan: EntryScan<C>): Promise<EntryRecord
   return records;
 }
 
-/**
- * Map the engine's committed records, including durable input metadata, into
- * the board's entries.
- *
- * Message identity is stored alongside the input, never inferred from its
- * text. Thinking is an owner view: a caller that does not ask for it gets
- * none, redacted or not.
- */
-export function threadEntries(
+function projectEntrySlice(
   records: readonly EntryRecord[],
   includeThinking: boolean,
   budgetProof?: BudgetProof,
   settledBudgetProof?: BudgetProof,
+  seqOffset = 0,
+  initialPreviousEntry?: ThreadEntry,
 ): ThreadEntry[] {
   const entries: ThreadEntry[] = [];
   const visible = records.filter((record) => record.kind !== COMPACTION_KIND);
@@ -176,13 +170,13 @@ export function threadEntries(
     if (record.kind === RESET_KIND) {
       position += 1;
       // A reset with nothing before it, or right after another, marks nothing.
-      const previous = entries.at(-1);
+      const previous = entries.at(-1) ?? initialPreviousEntry;
       if (
         previous !== undefined &&
         !(previous.role === "system" && previous.text === FRESH_START_TEXT)
       ) {
         entries.push({
-          seq: entries.length + 1,
+          seq: seqOffset + entries.length + 1,
           role: "system",
           kind: "message",
           text: FRESH_START_TEXT,
@@ -224,7 +218,7 @@ export function threadEntries(
           .join("\n")
           .trim();
         entries.push({
-          seq: entries.length + 1,
+          seq: seqOffset + entries.length + 1,
           role: "agent",
           kind: "tool_result",
           text,
@@ -256,7 +250,7 @@ export function threadEntries(
         if (part.type === "thinking") {
           if (!includeThinking || part.thinking.trim().length === 0) continue;
           entries.push({
-            seq: entries.length + 1,
+            seq: seqOffset + entries.length + 1,
             role: "agent",
             kind: "thinking",
             text: part.thinking.trim(),
@@ -269,7 +263,7 @@ export function threadEntries(
         }
         if (part.type === "toolCall") {
           entries.push({
-            seq: entries.length + 1,
+            seq: seqOffset + entries.length + 1,
             role: "agent",
             kind: "tool_call",
             text: toolCallText(
@@ -285,7 +279,7 @@ export function threadEntries(
         textSeen += 1;
         const final = agent && terminal && textSeen === textCount;
         entries.push({
-          seq: entries.length + 1,
+          seq: seqOffset + entries.length + 1,
           role: operator ? "operator" : agent ? "agent" : "system",
           kind: agent ? (final ? "turn_result" : "assistant_text") : "message",
           text: part.text,
@@ -308,7 +302,7 @@ export function threadEntries(
           settledBudgetProof?.(record, message.errorMessage) === true)
       ) {
         entries.push({
-          seq: entries.length + 1,
+          seq: seqOffset + entries.length + 1,
           role: "agent",
           kind: "turn_result",
           text: "",
@@ -326,4 +320,97 @@ export function threadEntries(
     }
   }
   return entries;
+}
+
+/**
+ * Find the largest record prefix whose projected entries can never change when
+ * future records append: ends right after a record whose last message in `all`
+ * is neither an assistant error (which `terminalError`/`settledBudgetProof`
+ * revisit) nor absent.
+ */
+function settledRecordPrefixCount(records: readonly EntryRecord[]): number {
+  for (let i = records.length - 1; i >= 0; i--) {
+    const record = records[i]!;
+    if (record.kind === COMPACTION_KIND) continue;
+    const lastMessage = record.model?.at(-1);
+    if (lastMessage === undefined) {
+      if (record.kind === RESET_KIND) return i + 1;
+      continue;
+    }
+    if (lastMessage.role !== "assistant" || lastMessage.stopReason !== "error") {
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Incremental base-entry projector for append-only stored conversation records.
+ * Keeps the settled prefix cached so steady-state updates only project the tail.
+ */
+export class IncrementalTranscript {
+  private settledRecordCount = 0;
+  private settledEntries: ThreadEntry[] = [];
+
+  constructor(private readonly includeThinking: boolean) {}
+
+  reset(): void {
+    this.settledRecordCount = 0;
+    this.settledEntries = [];
+  }
+
+  project(
+    records: readonly EntryRecord[],
+    budgetProof?: BudgetProof,
+    settledBudgetProof?: BudgetProof,
+  ): ThreadEntry[] {
+    if (records.length < this.settledRecordCount) this.reset();
+    const nextSettled = settledRecordPrefixCount(records);
+    if (nextSettled > this.settledRecordCount) {
+      const newlySettled = projectEntrySlice(
+        records.slice(this.settledRecordCount, nextSettled),
+        this.includeThinking,
+        budgetProof,
+        settledBudgetProof,
+        this.settledEntries.length,
+        this.settledEntries.at(-1),
+      );
+      this.settledEntries.push(...newlySettled);
+      this.settledRecordCount = nextSettled;
+    }
+    if (this.settledRecordCount === records.length) {
+      return [...this.settledEntries];
+    }
+    const tailEntries = projectEntrySlice(
+      records.slice(this.settledRecordCount),
+      this.includeThinking,
+      budgetProof,
+      settledBudgetProof,
+      this.settledEntries.length,
+      this.settledEntries.at(-1),
+    );
+    return [...this.settledEntries, ...tailEntries];
+  }
+}
+
+/**
+ * Map the engine's committed records, including durable input metadata, into
+ * the board's entries.
+ *
+ * Message identity is stored alongside the input, never inferred from its
+ * text. Thinking is an owner view: a caller that does not ask for it gets
+ * none, redacted or not.
+ */
+export function threadEntries(
+  records: readonly EntryRecord[],
+  includeThinking: boolean,
+  budgetProof?: BudgetProof,
+  settledBudgetProof?: BudgetProof,
+): ThreadEntry[] {
+  return projectEntrySlice(
+    records,
+    includeThinking,
+    budgetProof,
+    settledBudgetProof,
+  );
 }

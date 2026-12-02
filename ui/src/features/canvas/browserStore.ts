@@ -320,6 +320,7 @@ export function watchBrowser(running: boolean): void {
  *  read once more and left; a new revision restarts it. Leaving ends it all. */
 export function useBrowserFeed(conversation: string | null, running: boolean, revision: string): void {
   const [expired, setExpired] = useState(false);
+  const synced = useRef<{ conversation: string | null; revision: string } | null>(null);
   useEffect(() => {
     setExpired(false);
     if (!running) return;
@@ -327,11 +328,24 @@ export function useBrowserFeed(conversation: string | null, running: boolean, re
     return () => clearTimeout(id);
   }, [conversation, running, revision]);
   useEffect(() => {
+    synced.current = { conversation, revision };
     feedBrowser(conversation);
-    return () => feedBrowser(null);
+    return () => {
+      synced.current = null;
+      feedBrowser(null);
+    };
   }, [conversation]);
   useEffect(() => {
-    if (conversation !== null) void refreshBrowser();
+    if (conversation === null) return;
+    if (
+      synced.current !== null &&
+      synced.current.conversation === conversation &&
+      synced.current.revision === revision
+    ) {
+      return;
+    }
+    synced.current = { conversation, revision };
+    void refreshBrowser();
   }, [conversation, revision]);
   useEffect(() => {
     if (conversation === null || typeof document === "undefined") return;

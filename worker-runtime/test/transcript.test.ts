@@ -1,9 +1,17 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { BOARD_MESSAGE_KIND } from "../src/contract.ts";
 import { CONTEXT_BUDGET_EXCEEDED_TEXT } from "../src/model.ts";
-import { projectedThreadEntries, threadEntries } from "../src/transcript.ts";
+import {
+  COMPACTION_KIND,
+  IncrementalTranscript,
+  RESET_KIND,
+  projectedThreadEntries,
+  threadEntries,
+} from "../src/transcript.ts";
+import { answer, cleanups, session } from "./support/hosted-session.ts";
 
 const input = (
   id: string,
@@ -583,5 +591,108 @@ describe("projectedThreadEntries", () => {
     });
     expect(given).toEqual(app);
     expect(seen[0]?.payload?.app).toEqual(app);
+  });
+});
+
+describe("IncrementalTranscript & hosted tail cache", () => {
+  afterEach(async () => {
+    while (cleanups.length > 0) await cleanups.pop()!();
+  });
+
+  it("matches full threadEntries across incremental appends, retries, resets, compaction, and thinking", () => {
+    const retryErr = (id: string): EntryRecord =>
+      assistant(id, [], "error");
+    const reset = (id: string): EntryRecord => ({
+      id: Number(id) as EntryRecord["id"],
+      conversationId: 1 as EntryRecord["conversationId"],
+      kind: RESET_KIND,
+      model: [],
+    });
+    const compaction = (id: string): EntryRecord => ({
+      id: Number(id) as EntryRecord["id"],
+      conversationId: 1 as EntryRecord["conversationId"],
+      kind: COMPACTION_KIND,
+      model: [],
+    });
+
+    const sequence: EntryRecord[] = [
+      input("1", "hi", { messageId: "m1" }),
+      assistant("2", [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Hello" }], "stop"),
+      retryErr("3"),
+      retryErr("4"),
+      input("5", "again", { messageId: "m2" }),
+      reset("6"),
+      compaction("7"),
+      reset("8"),
+      assistant("9", [{ type: "toolCall", id: "tc1", name: "read", arguments: { path: "a.md" } }], "toolUse"),
+      toolResult("10", "tc1", "ok"),
+      retryErr("11"),
+      retryErr("12"),
+      retryErr("13"),
+      retryErr("14"),
+    ];
+    for (const r of sequence) {
+      if (r.kind === "pi.assistant" && r.model?.[0]?.role === "assistant" && r.model[0].stopReason === "error") {
+        (r.model[0] as { errorMessage?: string }).errorMessage = "Request timed out";
+      }
+    }
+
+    for (const includeThinking of [false, true]) {
+      const incremental = new IncrementalTranscript(includeThinking);
+      const history: EntryRecord[] = [];
+      for (const record of sequence) {
+        history.push(record);
+        expect(incremental.project(history)).toEqual(
+          threadEntries(history, includeThinking),
+        );
+      }
+      // Repeat read with no new records stays identical.
+      expect(incremental.project(history)).toEqual(
+        threadEntries(history, includeThinking),
+      );
+    }
+  });
+
+  it("reads only newly appended pi_entries rows after cold warm-up", async () => {
+    let reply = 0;
+    const run = await session(async () => answer(`Reply ${++reply}`));
+    const op1 = await run.submit("first");
+    await op1.wait(BACKGROUND_CONTEXT);
+    const t1 = await run.hosted.transcript(false);
+    expect(t1.map((e) => e.text)).toEqual(["first", "Reply 1"]);
+
+    const op2 = await run.submit("second");
+    await op2.wait(BACKGROUND_CONTEXT);
+
+    // Spy on pi_entries queries during transcript() after warm-up: only COUNT and id > lastId tail read run.
+    const rawSql = (run.hosted as unknown as {
+      ctx: { storage: { sql: { exec: (q: string, ...args: unknown[]) => { toArray: () => unknown[] } } } };
+    }).ctx.storage.sql;
+    const origExec = rawSql.exec.bind(rawSql);
+    const fullScanQueries: string[] = [];
+    const tailQueries: { query: string; args: unknown[] }[] = [];
+    rawSql.exec = (query: string, ...args: unknown[]) => {
+      if (query.includes("FROM pi_entries")) {
+        if (query.includes("SELECT COUNT(*)")) {
+          // cache validation query
+        } else if (query.includes("id > ?")) {
+          tailQueries.push({ query, args });
+        } else {
+          fullScanQueries.push(query);
+        }
+      }
+      return origExec(query, ...args);
+    };
+
+    const t2 = await run.hosted.transcript(false);
+    expect(t2.map((e) => e.text)).toEqual(["first", "Reply 1", "second", "Reply 2"]);
+    expect(fullScanQueries).toHaveLength(0);
+    expect(tailQueries.length).toBe(1);
+    expect(tailQueries[0]?.args[1]).toBeGreaterThan(0);
+    // Repeated read with no new rows still does 0 full scans.
+    const t2Again = await run.hosted.transcript(false);
+    expect(t2Again).toEqual(t2);
+    expect(fullScanQueries).toHaveLength(0);
+    expect(tailQueries.length).toBe(2);
   });
 });

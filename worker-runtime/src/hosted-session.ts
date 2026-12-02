@@ -6,6 +6,7 @@ import type { Op } from "@earendil-works/chord/delta";
 import {
   type LiveState,
   type Cursor,
+  type EntryRecord,
   CompactionTask,
   GenerationTask,
   createRegistry,
@@ -92,7 +93,10 @@ import { readSessionTurnDiagnostics } from "./session-turn-diagnostics.ts";
 import { renderSummarySource } from "./summary-source.ts";
 import type { ToolAuthority } from "./tool-policy.ts";
 import { BOARD_MESSAGE_KIND } from "./contract.ts";
-import { projectedThreadEntries, readAllRecords } from "./transcript.ts";
+import {
+  IncrementalTranscript,
+  readAllRecords,
+} from "./transcript.ts";
 
 /**
  * The last model the platform gateway reported serving for this conversation.
@@ -190,6 +194,12 @@ export class HostedSession<
   private readonly harness: PiHarness;
   /** The last model the gateway reported in this object's lifetime. */
   private resolvedModel: string | null = null;
+  private cachedTranscriptConversationId: number | null = null;
+  private cachedTranscriptRecords?: EntryRecord[];
+  private incrementalTranscript?: {
+    summary: IncrementalTranscript;
+    thinking: IncrementalTranscript;
+  };
 
   constructor(
     ctx: DurableObjectState,
@@ -639,25 +649,104 @@ export class HostedSession<
     };
   }
 
+  private resetTranscriptCache(): void {
+    this.cachedTranscriptConversationId = null;
+    this.cachedTranscriptRecords = [];
+    this.incrementalTranscript?.summary.reset();
+    this.incrementalTranscript?.thinking.reset();
+  }
+
+  private async transcriptRecords(conversation: {
+    id: number;
+    entries: (
+      query: { order: "ascending" },
+      limit: number,
+      cursor: Cursor | undefined,
+      context: typeof BACKGROUND_CONTEXT,
+    ) => Promise<{ readonly items: readonly EntryRecord[]; readonly next?: Cursor }>;
+  }): Promise<readonly EntryRecord[]> {
+    const sql = (this.ctx as { storage?: { sql?: TaskSql } } | undefined)?.storage?.sql;
+    const conversationId = conversation.id;
+    const cached = (this.cachedTranscriptRecords ??= []);
+    const lastId = cached.at(-1)?.id;
+    if (
+      sql !== undefined &&
+      this.cachedTranscriptConversationId === conversationId &&
+      cached.length > 0 &&
+      typeof lastId === "number"
+    ) {
+      try {
+        const countRow = sql
+          .exec(
+            "SELECT COUNT(*) AS count FROM pi_entries WHERE conversation_id = ? AND id <= ?",
+            conversationId,
+            lastId,
+          )
+          .toArray()[0];
+        if (Number(countRow?.count) === cached.length) {
+          const tailRows = sql
+            .exec(
+              "SELECT id, record FROM pi_entries WHERE conversation_id = ? AND id > ? ORDER BY id ASC",
+              conversationId,
+              lastId,
+            )
+            .toArray();
+          const appended: EntryRecord[] = [];
+          let valid = true;
+          for (const row of tailRows) {
+            if (typeof row.id !== "number" || typeof row.record !== "string") {
+              valid = false;
+              break;
+            }
+            const parsed = JSON.parse(row.record) as EntryRecord;
+            if (parsed.id !== row.id || parsed.conversationId !== conversationId) {
+              valid = false;
+              break;
+            }
+            appended.push(parsed);
+          }
+          if (valid) {
+            if (appended.length > 0) cached.push(...appended);
+            return cached;
+          }
+        }
+      } catch {
+        // Fall through to authoritative full scan on schema/parse mismatch.
+      }
+    }
+    this.resetTranscriptCache();
+    const records = await readAllRecords<Cursor>((cursor, limit) =>
+      conversation.entries(
+        { order: "ascending" },
+        limit,
+        cursor,
+        BACKGROUND_CONTEXT,
+      ),
+    );
+    this.cachedTranscriptConversationId = conversationId;
+    this.cachedTranscriptRecords = records;
+    return records;
+  }
+
   /** Map the engine's committed records, including durable input metadata, for the board. */
   async transcript(includeThinking: boolean): Promise<ThreadEntry[]> {
     const conversation = await this.harness.conversation(
       this.harness.session().id,
     );
-    return projectedThreadEntries(
-      await readAllRecords<Cursor>((cursor, limit) =>
-        conversation.entries(
-          { order: "ascending" },
-          limit,
-          cursor,
-          BACKGROUND_CONTEXT,
-        ),
-      ),
-      includeThinking,
-      this.options.projectThread,
+    const records = await this.transcriptRecords(conversation);
+    const projectors = (this.incrementalTranscript ??= {
+      summary: new IncrementalTranscript(false),
+      thinking: new IncrementalTranscript(true),
+    });
+    const projector = includeThinking ? projectors.thinking : projectors.summary;
+    const entries = projector.project(
+      records,
       (entry, message) => this.contextBudgetProofs.matches(entry, message),
       (entry, message) => this.contextBudgetProofs.settled(entry, message),
     );
+    return this.options.projectThread
+      ? [...this.options.projectThread(entries)]
+      : entries;
   }
 
   /**
