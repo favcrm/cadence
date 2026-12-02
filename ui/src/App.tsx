@@ -27,10 +27,8 @@ import { documentsViewer } from "./features/documents/documentsAccess";
 import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
 import { settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
 import { useHostedTemplatePendingCount } from "./features/templates/HostedTemplateReview";
-const Home = lazy(() => import("./features/home/Home"));
 import type { DocumentFollowUpState } from "./features/home/NeedsRail";
 import { ownerDecisionsOn, useDecisions } from "./features/decisions/useDecisions";
-const MyWork = lazy(() => import("./features/home/MyWork"));
 import { useHomeCount } from "./features/home/todoLocal";
 import { useManagedDeliveryActivity } from "./features/home/useManagedDeliveryActivity";
 import { contextNavigationSearch } from "./features/projects/contextRoute";
@@ -86,6 +84,8 @@ import { WhatsAppUnreadProbes } from "./features/app-shell/WhatsAppUnreadProbes"
 import { cache, onIssueUnavailable, resources, type MyWorkList } from "./lib/resources";
 import { useMaybeResource, useResource } from "./lib/useResource";
 
+const Home = lazy(() => import("./features/home/Home"));
+const MyWork = lazy(() => import("./features/home/MyWork"));
 const Agents = lazy(() => import("./features/agents/Agents"));
 const Apps = lazy(() => import("./features/apps/Apps"));
 const AppDetail = lazy(() => import("./features/apps/AppDetail"));
@@ -1616,6 +1616,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             }
           />
         )}
+        </Suspense>
         {(route.screen === "issue" || (route.screen === "projects" && route.slug)) && (
           <SectionTabs
             label={route.screen === "issue" ? route.project : route.slug!}
@@ -1723,6 +1724,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             <span>{t("Viewer access · Read-only")}</span>
           </div>
         )}
+        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>{t("Loading…")}</Loading></div>}>
         {route.screen === "projects" && route.section === "overview" && (
           <ProjectsOverview
             project={project}

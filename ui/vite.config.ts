@@ -150,6 +150,13 @@ export default defineConfig(({ command, isPreview }) => ({
     command === "serve" && !isPreview
       ? { proxy: { "/api": `http://127.0.0.1:${devBoardPort()}` } }
       : undefined,
+  worker: {
+    rollupOptions: {
+      output: {
+        hashCharacters: "hex",
+      },
+    },
+  },
   build: {
     assetsInlineLimit: 0,
     cssCodeSplit: false,

@@ -10,9 +10,11 @@ fn main() {
 fn emit_embedded_ui_assets() {
     let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let assets_dir = Path::new(&manifest_dir).join("../../ui/dist/assets");
-    println!("cargo:rerun-if-changed={}", assets_dir.display());
+    let canon_dir = assets_dir.canonicalize();
+    let watch_dir = canon_dir.as_deref().unwrap_or(&assets_dir);
+    println!("cargo:rerun-if-changed={}", watch_dir.display());
     let mut raw_entries: Vec<(String, PathBuf, Option<PathBuf>, Option<PathBuf>)> = Vec::new();
-    if let Ok(canon_dir) = assets_dir.canonicalize() {
+    if let Ok(canon_dir) = canon_dir {
         if let Ok(read_dir) = std::fs::read_dir(&canon_dir) {
             let mut names: Vec<String> = read_dir
                 .filter_map(|entry| entry.ok())
@@ -28,9 +30,7 @@ fn emit_embedded_ui_assets() {
                 let is_font = name.ends_with(".woff2");
                 let is_chunk = (name.ends_with(".js") || name.ends_with(".css"))
                     && name != "index.js"
-                    && name != "index.css"
-                    && !name.starts_with("pdf.worker")
-                    && !name.starts_with("workbook.worker");
+                    && name != "index.css";
                 if !is_font && !is_chunk {
                     continue;
                 }
