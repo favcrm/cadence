@@ -1,0 +1,21 @@
+{
+  "external_approval_receipts": true,
+  "actions": [
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tool": "custom_mcp_effect",
+      "status": "pending",
+      "externalApprovalReceipts": true,
+      "createdAt": 1700000000000,
+      "input": {
+        "connection_id": "conn_1",
+        "connection_name": "Acme Billing",
+        "endpoint_host": "mcp.acme.example",
+        "tool": "create_invoice",
+        "snapshot_revision": 3,
+        "args": "{\"customer\":\"Marlow Books\"}"
+      },
+      "result": { "ok": false, "code": "decision_submission_unconfirmed", "retry": true }
+    }
+  ]
+}

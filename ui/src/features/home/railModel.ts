@@ -7,7 +7,7 @@ import type {
   StagedRoutineProposal,
 } from "../../lib/types";
 import type { TemplateSummary } from "../templates/templatesApi";
-import type { StagedOutcome, StagedWrite } from "../decisions/stagedWrite";
+import { externalToolReceipt, isExternalToolDecision, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
 import type { AgentUpdate } from "./agentUpdateModel";
 import type { HomeNeed } from "./needs";
 
@@ -138,8 +138,8 @@ export function presentTodoCategories(
   })).filter((entry) => entry.count > 0);
 }
 
-export function feedCategoriesForDecidedWrite(write: Pick<StagedWrite, "connected">): FeedCategoryKey[] {
-  return write.connected !== null ? ["completed", "external"] : ["completed"];
+export function feedCategoriesForDecidedWrite(write: Pick<StagedWrite, "kind">): FeedCategoryKey[] {
+  return isExternalToolDecision(write) ? ["completed", "external"] : ["completed"];
 }
 
 const UPLOAD_HINT = /\b(upload|uploaded|file|files|doc|document|wiki|template|deliverable|artifact|pdf|png|html|md)\b/i;
@@ -206,7 +206,7 @@ export function waitingRoutineReason(
 
 /** Shared status label for decided staged writes in Feed cards and the Feed drawer. */
 export function decidedWriteStatusLabel(
-  write: Pick<StagedWrite, "kind" | "result" | "connected" | "batch">,
+  write: StagedWrite,
   outcome: StagedOutcome,
   t: (english: string) => string,
 ): string {
@@ -217,9 +217,14 @@ export function decidedWriteStatusLabel(
         .replace("{done}", String(write.batch.completedCount))
         .replace("{total}", String(write.batch.totalCount));
     }
-    return t("Partial failure · {done}/{total}")
+    if (write.batch.completedCount === 0) return t("Paused");
+    return t("Partially applied · {done}/{total}")
       .replace("{done}", String(write.batch.completedCount))
       .replace("{total}", String(write.batch.totalCount));
+  }
+  if (isExternalToolDecision(write)) {
+    const receipt = externalToolReceipt(write);
+    return t(receipt.execution ?? receipt.decision ?? (write.status === "pending" ? "Waiting" : "Decision not confirmed"));
   }
   if (outcome === "failed") return t("Did not apply");
   if (outcome === "unconfirmed") return t("Result not confirmed");

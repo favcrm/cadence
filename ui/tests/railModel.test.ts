@@ -58,8 +58,9 @@ const pres = todoPresentation(blockedNeed);
 assert(pres.tone === "fail" && pres.cueLabel === "Inspect", "blocked presentation uses fail dot and Inspect cue");
 
 // 3. Feed categorization & counting
-assert(feedCategoriesForDecidedWrite({ connected: null }).join(",") === "completed", "internal decided write is completed");
-assert(feedCategoriesForDecidedWrite({ connected: { app: "gmail", account: "a", effect: "send" } as any }).join(",") === "completed,external", "connected decided write is completed+external");
+assert(feedCategoriesForDecidedWrite({ kind: "app_call" }).join(",") === "completed", "internal decided write is completed");
+assert(feedCategoriesForDecidedWrite({ kind: "connected_effect" }).join(",") === "completed,external", "connected decided write is completed+external");
+assert(feedCategoriesForDecidedWrite({ kind: "custom_mcp_effect" }).join(",") === "completed,external", "custom MCP decided write is completed+external");
 
 const workingCats = feedCategoriesForAgent({ running: 1 }, true, [{ label: "Uploaded report.pdf", text: "uploaded" }]);
 assert(workingCats.includes("working") && workingCats.includes("uploaded"), "working + upload update");

@@ -44,7 +44,7 @@ const NeedsRail = (require("../src/features/home/NeedsRail") as typeof import(".
 const ConversationDecisions = (require("../src/features/app-shell/chat/ConversationDecisions") as typeof import("../src/features/app-shell/chat/ConversationDecisions")).default;
 const RecruitChat = (require("../src/features/agents/RecruitChat") as typeof import("../src/features/agents/RecruitChat")).default;
 const { resetTodoLocal, useHomeCount } = require("../src/features/home/todoLocal") as typeof import("../src/features/home/todoLocal");
-const { homeDecisions, useDecisions } = require("../src/features/decisions/useDecisions") as typeof import("../src/features/decisions/useDecisions");
+const { createDecisionsStore, homeDecisions, useDecisions } = require("../src/features/decisions/useDecisions") as typeof import("../src/features/decisions/useDecisions");
 const { parseStagedRow, parseStagedList, askedBy, sourceLine, outcomeOf, stagedDomain } = require("../src/features/decisions/stagedWrite") as typeof StagedWriteModule;
 // ---- a fake board: the staged list and the decide routes ----
 const AGO = 2 * 60_000;
@@ -73,6 +73,7 @@ const issueRow = (id: string) => ({
 let actions: unknown[] = [];
 const scopedActions = new Map<string, Array<{ id: string; status: string; [key: string]: unknown }>>();
 let listStatus = 200;
+let receiptsCapability: unknown = true;
 let listCalls = 0;
 const listScopes: (string | null)[] = [];
 let recruitStream: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -83,6 +84,7 @@ let onDecide: ((id: string, verb: string) => void) | null = null;
 let onScopedDecide: ((conversation: string, id: string, verb: string) => void) | null = null;
 let hold: Promise<void> | null = null;
 let listHold: Promise<void> | null = null;
+let onListRead: (() => void) | null = null;
 /** The server records the decision, then the reply is lost. */
 let lostReply: Record<string, boolean> = {};
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
@@ -90,10 +92,11 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   const url = new URL(String(input), "http://localhost");
   if (url.pathname === "/api/assist/actions") {
     listCalls++;
+    onListRead?.();
     await listHold;
     listScopes.push(url.searchParams.get("conversation"));
     const conversation = url.searchParams.get("conversation");
-    return listStatus === 200 ? json({ actions: conversation === null ? actions : scopedActions.get(conversation) ?? [] }) : json({ error: { code: "x" } }, listStatus);
+    return listStatus === 200 ? json({ actions: conversation === null ? actions : scopedActions.get(conversation) ?? [], external_approval_receipts: receiptsCapability }) : json({ error: { code: "x" } }, listStatus);
   }
   const m = /^\/api\/assist\/actions\/([^/]+)\/(approve|deny)$/.exec(url.pathname);
   if (m && init?.method === "POST") {
@@ -515,8 +518,23 @@ listStatus = 200;
   assert(!fd.querySelector("pre"), "raw code stays closed until Show raw");
   await click(labelled(fd, "Show raw"));
   assert(fd.querySelector("pre")?.textContent?.includes("revision_conflict"), "code under raw");
+  const rawToggle = labelled(fd, "Hide raw")!;
+  rawToggle.focus();
+  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  assert(fd.querySelector("pre")?.textContent?.includes("revision_conflict"), "a refreshed receipt keeps its raw evidence open");
+  assert(document.activeElement === rawToggle, "a refreshed receipt keeps focus on the raw disclosure");
   await click(labelled(fd, "Close"));
   await settle(() => assert(!document.querySelector('[data-drawer="feed-detail"]'), "feed detail closes"));
+  await click(line.querySelector(".rc-title"));
+  const reopened = document.querySelector('[data-drawer="feed-detail"]')!;
+  assert(labelled(reopened, "Show raw") && !reopened.querySelector("pre"), "reopening the receipt intentionally resets raw disclosure");
+  const receiptRows = actions;
+  actions = [];
+  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  assert(!document.querySelector('[data-drawer="feed-detail"]'), "a removed receipt closes its drawer");
+  actions = receiptRows;
+  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  assert(rail.querySelector("[data-fail]") && !document.querySelector('[data-drawer="feed-detail"]'), "a relisted receipt never reopens the closed drawer");
   onDecide = null;
   await v.done();
 }
@@ -575,6 +593,16 @@ listStatus = 200;
   await settle(() => assert(!drawerEl(), "and Continue ends the queue"));
   decideStatus.a1 = 200;
   await x.done();
+
+  actions = [customer("a1")];
+  onDecide = () => { actions = []; };
+  const y = await render({ deepLinkActionId: "a1" });
+  await settle(() => assert(labelled(drawerEl()!, "Approve"), "the fresh row can be approved"));
+  await click(labelled(drawerEl()!, "Approve"));
+  await settle(() => assert(text(drawerEl()).includes("Its outcome is still unknown.") && labelled(drawerEl()!, "Check again"), "POST acknowledgement without a receipt is unconfirmed"));
+  assert(sent() === 1 && !labelled(drawerEl()!, "Approve"), "missing settlement cannot trigger a second decision");
+  onDecide = null;
+  await y.done();
 }
 
 // ---- 9. Not now decides nothing; read-only decides nothing; no shortcut approves; Tab stays inside ----
@@ -817,6 +845,39 @@ listStatus = 200;
   await settle(() => assert(!drawerEl(), "settled and closed"));
   assert(/Applied/.test(text(w.host.querySelector(".todo-note"))) && !/could not be confirmed/.test(text(w.host)), "reported as applied, not unconfirmed");
   onDecide = null;
+
+  // Checking a previous receipt cannot supersede the settlement read of a separate decision.
+  const scope = "receipt-race";
+  scopedActions.set(scope, [
+    { ...customer("r1"), status: "approved", result: null },
+    customer("r2"),
+  ]);
+  const store = createDecisionsStore(scope);
+  store.acquire();
+  await store.reloadDecisions();
+  let finishRead!: () => void;
+  const settledRead = new Promise<void>((resolve) => { onListRead = resolve; });
+  listHold = new Promise<void>((resolve) => { finishRead = resolve; });
+  onScopedDecide = (conversation, id) => {
+    scopedActions.set(conversation, scopedActions.get(conversation)!.map((row) =>
+      row.id === id ? { ...row, status: "approved", result: { ok: true } } : row));
+  };
+  const beforeDecide = listCalls;
+  const deciding = store.decide("r2", "approve");
+  await settledRead;
+  onListRead = null;
+  const beforeCheck = listCalls;
+  assert(beforeCheck === beforeDecide + 1, "approval settlement issued the held GET");
+  const checking = store.checkDecision("r1");
+  const afterCheck = listCalls;
+  finishRead();
+  listHold = null;
+  const [result] = await Promise.all([deciding, checking]);
+  assert(afterCheck === beforeCheck && result === "decided", "checking a different receipt does not cancel a valid approval confirmation");
+  onScopedDecide = null;
+  store.release();
+  store.resetDecisions();
+  scopedActions.delete(scope);
 
   // A hidden tab is not polled.
   Object.defineProperty(win.document, "visibilityState", { value: "hidden", configurable: true });
@@ -1248,6 +1309,7 @@ listStatus = 200;
   const ARGS = { to: "<b>Ana</b>@example.com", subject: "Quote", body: "Line one\n<img src=x onerror=alert(1)>", cc: null, n: 3, opts: { a: [1] } };
   const effect = (id: string, extra: Record<string, unknown> = {}, input: Record<string, unknown> = {}) => ({
     id, tool: "connected_effect", status: "pending", createdAt: Date.now() - AGO, decidedAt: null,
+    externalApprovalReceipts: true,
     origin: { via: "mcp", kind: "agent", label: "Atlas" },
     input: { slug: "gmail_send_email", toolkit: "gmail", effect: "send", connection_id: "ca_1", account: "ops@example.com", args: JSON.stringify(ARGS), ...input },
     ...extra,
@@ -1295,7 +1357,7 @@ listStatus = 200;
   await settle(() => assert(!drawerEl(), "closed"));
   assert(/unconfirmed/.test(text(v.host)) && /may have acted/.test(text(v.host)) && !/Drafted/.test(text(v.host)), `uncertain is not success (${text(v.host)})`);
   const lines = Array.from(v.host.querySelectorAll("[data-decided-write]")).map((l) => text(l));
-  assert(lines.some((l) => l.includes("Sent") && l.includes("gmail_send_email")) && lines.some((l) => l.includes("Result not confirmed") && l.includes("do not assume it did not")), `Feed (${lines.join("|")})`);
+  assert(lines.some((l) => l.includes("Approval recorded") && l.includes("Sent") && l.includes("gmail_send_email")) && lines.some((l) => l.includes("Approval recorded") && l.includes("Tool execution unconfirmed") && l.includes("do not assume it did not")), `Feed (${lines.join("|")})`);
   onDecide = null;
   await v.done();
 
@@ -1308,28 +1370,209 @@ listStatus = 200;
   assert(lost !== null && outcomeOf(lost) === "unconfirmed", "denied after any unsettled (retry) attempt is not 'nothing ran'");
   actions = [effect("u1", { result: { ok: false, code: "uncertain", retry: true } })];
   {
-    const w = await render();
-    await settle(() => assert(w.cards().length === 1, "still a card"));
-    await click(w.cards()[0].querySelector(".todo-hit"));
+    const w = await render({ deepLinkActionId: "u1" });
     await settle(() => assert(drawerEl(), "open"));
     const body = text(drawerEl());
     assert(!body.includes("Nothing has been sent yet") && body.includes("may have acted"), `a pending uncertain row never says nothing was sent (${body.slice(0, 300)})`);
+    const reads = listCalls;
+    const held = Promise.withResolvers<void>();
+    listHold = held.promise;
+    const detailCheck = labelled(drawerEl()!, "Check again")!;
+    detailCheck.focus();
+    await click(detailCheck);
+    await click(detailCheck);
+    assert(listCalls === reads + 1 && document.activeElement === detailCheck, "duplicate activations while the drawer GET is in flight do not send another read or drop focus");
+    listHold = null;
+    await React.act(async () => { held.resolve(); });
+    await settle(() => assert(listCalls > reads && labelled(drawerEl()!, "Check again"), "still unconfirmed after a fresh GET"));
+    assert(!labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Don’t allow"), "no decision affordance after rereading durable uncertainty");
+    assert(sent() === 0 && !text(drawerEl()).includes("Nothing was recorded"), "checking durable provider uncertainty does not POST or assert no effect");
     await click(labelled(drawerEl()!, "Audit"));
     assert(text(drawerEl()!).includes("Result not confirmed: the provider may have acted") && !text(drawerEl()!).includes("Did not apply"), `the Audit receipt of a pending uncertain row (${text(drawerEl()!).slice(0, 400)})`);
+    const pendingReceipt = actions;
+    actions = [];
+    const beforeMissingRead = listCalls;
+    await click(labelled(drawerEl()!, "Check again"));
+    await settle(() => assert(text(drawerEl()).includes("Its outcome is still unknown."), "an absent receipt says the outcome is unknown"));
+    assert(!text(drawerEl()).includes("Already decided elsewhere") && !labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Don’t allow"), "missing receipt does not imply a decision or offer to resubmit");
+    assert(listCalls === beforeMissingRead + 1 && sent() === 0, "checking a missing receipt only reads once");
+    actions = pendingReceipt;
+    await click(labelled(drawerEl()!, "Check again"));
+    await settle(() => assert(text(drawerEl()).includes("may have acted") && labelled(drawerEl()!, "Check again"), "the same unresolved receipt can be checked again"));
+    await click(labelled(drawerEl()!, "Not now"));
+    await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
+    const rail = document.querySelector(".needsdrawer")!;
+    const filter = rail.querySelector<HTMLSelectElement>('select[aria-label="Filter recent activity"]')!;
+    await React.act(async () => {
+      filter.value = "completed";
+      filter.dispatchEvent(new win.Event("change", { bubbles: true }));
+    });
+    const recent = rail.querySelector('[aria-label="Recent activity"]')!;
+    assert(!text(recent).includes("Tool execution unconfirmed"), "a pending provider result is not Completed activity");
+    await React.act(async () => {
+      filter.value = "external";
+      filter.dispatchEvent(new win.Event("change", { bubbles: true }));
+    });
+    assert(!rail.querySelector('[aria-label="Pending approval"]') && text(recent).includes("Tool execution unconfirmed"), "unknown provider result appears under External, not Pending approval");
+    await click(recent.querySelector(".rc-title"));
+    const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
+    assert(labelled(receipt, "Check again") && !labelled(receipt, "Allow once") && text(receipt).includes("ops@example.com"), "Activity receipt preserves the exact account and is check-only");
+    const disclose = labelled(receipt, "Show raw")!;
+    await click(disclose);
+    disclose.focus();
+    const raw = receipt.querySelector("pre")!;
+    actions = [effect("u1", { status: "approved", decidedAt: Date.now(), result: { ok: false, code: "uncertain", retry: true } })];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(text(receipt).includes("Approval recorded") && text(receipt).includes("ops@example.com") && labelled(receipt, "Check again"), "an acknowledged decision retains the unresolved receipt");
+    assert(receipt.querySelector("pre") === raw && raw.textContent?.includes("to") && document.activeElement === disclose, "same-action evidence and focus survive acknowledgement");
+    await React.act(async () => {
+      filter.value = "completed";
+      filter.dispatchEvent(new win.Event("change", { bubbles: true }));
+    });
+    assert(!text(recent).includes("Tool execution unconfirmed"), "acknowledged approval without a provider result is not Completed activity");
+    const unresolvedRows = actions;
+    const sameCheck = labelled(receipt, "Check again")!;
+    sameCheck.focus();
+    actions = [];
+    const readsBeforeOmission = listCalls;
+    await click(sameCheck);
+    await settle(() => assert(text(receipt).includes("Its outcome is still unknown."), "an omitted Activity receipt stays open as unknown"));
+    assert(labelled(receipt, "Check again") === sameCheck && document.activeElement === sameCheck, "the same read control stays focused through omission");
+    assert(!receipt.querySelector("pre") && !text(receipt).includes("ops@example.com") && !labelled(receipt, "Review"), "the omitted receipt offers no decision and keeps no prior input or destination on display");
+    assert(listCalls === readsBeforeOmission + 1 && sent() === 0, "checking an omitted Activity receipt only reads");
+    actions = unresolvedRows;
+    await click(sameCheck);
+    await settle(() => assert(text(receipt).includes("ops@example.com") && labelled(receipt, "Show raw"), "the same receipt recovers from a fresh row with raw closed"));
+    await click(labelled(receipt, "Show raw"));
+    receipt.querySelector("pre")!.focus();
+    actions = [];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    await settle(() => assert(document.activeElement === receipt.querySelector(".dx-panel"), "when an ambient omission removes focused raw evidence, focus stays in Activity"));
+    actions = unresolvedRows;
+    await click(labelled(receipt, "Check again"));
+    await settle(() => assert(labelled(receipt, "Show raw"), "the restored receipt does not restore prior disclosure"));
+    await click(labelled(receipt, "Show raw"));
+    const restoredRaw = receipt.querySelector("pre");
+    actions = [effect("u1", { status: "approved", decidedAt: Date.now(), result: { ok: true } })];
+    const statusCheck = labelled(receipt, "Check again")!;
+    statusCheck.focus();
+    await click(statusCheck);
+    await settle(() => assert(text(receipt).includes("Sent") && !labelled(receipt, "Check again"), "a terminal provider result updates the open receipt"));
+    await settle(() => assert(document.activeElement === receipt.querySelector(".dx-panel"), "focus remains in the dialog when the check disappears"));
+    assert(restoredRaw && receipt.querySelector("pre") === restoredRaw && text(receipt).includes("ops@example.com"), "open evidence and destination survive resolution");
+    await click(labelled(receipt, "Close"));
+    assert(text(recent).includes("Sent"), "a confirmed send enters Completed activity");
+    await w.done();
+  }
+  // A restored untouched pending row is waiting, with an explicit handoff to review.
+  actions = [effect("restore", { result: { ok: false, code: "uncertain" } })];
+  {
+    const w = await render();
+    await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
+    const recent = document.querySelector('.needsdrawer [aria-label="Recent activity"]')!;
+    await settle(() => assert(recent.querySelector(".rc-title"), "uncertain action appears in Activity"));
+    await click(recent.querySelector(".rc-title"));
+    const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
+    actions = [effect("restore")];
+    await click(labelled(receipt, "Check again"));
+    await settle(() => assert(labelled(receipt, "Review") && text(receipt).includes("Waiting for review"), "restored pending action offers review"));
+    assert(!labelled(receipt, "Check again") && !text(receipt).includes("Decision not confirmed") && !text(receipt).includes("Tool execution unconfirmed"), "untouched restored row is not labelled unconfirmed or checkable");
+    await click(labelled(receipt, "Review"));
+    await settle(() => assert(drawerEl() && labelled(drawerEl()!, "Allow once"), "review opens the current pending details"));
+    assert(sent() === 0, "checking and reviewing never decide the action");
+    await w.done();
+  }
+  // A genuinely lost local POST leaves no durable marker until an authoritative check.
+  actions = [effect("local-lost")];
+  decideThrows["local-lost"] = true;
+  {
+    const w = await render();
+    await settle(() => assert(w.cards().length === 1, "local lost request starts as a reviewable action"));
+    await click(w.cards()[0].querySelector(".todo-hit"));
+    await click(labelled(drawerEl()!, "Allow once"));
+    await settle(() => assert(labelled(drawerEl()!, "Check again"), "lost POST creates a local unconfirmed attempt"));
+    await click(labelled(drawerEl()!, "Not now"));
+    await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
+    const recent = document.querySelector('.needsdrawer [aria-label="Recent activity"]')!;
+    await settle(() => assert(recent.querySelector(".rc-title"), "local uncertainty appears in Activity"));
+    await click(recent.querySelector(".rc-title"));
+    const receipt = document.querySelector<HTMLElement>('[data-drawer="feed-detail"]')!;
+    assert(text(receipt).includes("Decision not confirmed") && labelled(receipt, "Check again") && !labelled(receipt, "Review"), "local lost POST is unconfirmed and check-only");
+    // Without the row fence, a read cannot resolve the local attempt.
+    actions = [effect("local-lost", { externalApprovalReceipts: false })];
+    await click(labelled(receipt, "Check again"));
+    assert(text(receipt).includes("Decision not confirmed") && labelled(receipt, "Check again") && !labelled(receipt, "Review"), "unfenced pending row stays unconfirmed");
+    actions = [effect("local-lost")];
+    const check = labelled(receipt, "Check again")!;
+    check.focus();
+    await click(check);
+    await settle(() => assert(text(receipt).includes("Waiting for review") && labelled(receipt, "Review") && !labelled(receipt, "Check again"), "fenced check restores explicit review only"));
+    await settle(() => assert(receipt.contains(document.activeElement), "focus stays in the Activity drawer after Check disappears"));
+    assert(sent() === 1, "checks do not repeat the lost POST");
+    await click(labelled(receipt, "Review"));
+    await settle(() => assert(drawerEl() && labelled(drawerEl()!, "Allow once"), "review opens the restored action"));
+    await w.done();
+  }
+  decideThrows = {};
+  // A background read preserves the focused control and last published capability.
+  actions = [effect("focus-refresh")];
+  {
+    const w = await render();
+    await settle(() => assert(w.cards().length === 1, "refresh target is ready"));
+    await click(w.cards()[0].querySelector(".todo-hit"));
+    const drawer = drawerEl()!;
+    const control = labelled(drawer, "Allow once")!;
+    control.focus();
+    const gate = Promise.withResolvers<void>();
+    listHold = gate.promise;
+    let pending!: Promise<readonly StagedWriteModule.StagedWrite[] | null>;
+    await React.act(async () => { pending = homeDecisions.reloadDecisions(); await Promise.resolve(); });
+    assert(document.activeElement === control && labelled(drawer, "Allow once") === control && !text(drawer).includes("newer board API"), "pending GET keeps the focused control and capability presentation");
+    await click(control);
+    assert(text(drawer.querySelector('[role="alert"]')).includes("Decision not sent.") && sent() === 0, "the blocked click announces that it made no submission");
+    listHold = null;
+    await React.act(async () => { gate.resolve(); await pending; });
+    assert(document.activeElement === control && labelled(drawer, "Allow once") === control, "focus remains on the same control after the GET");
+    assert(sent() === 0, "the refreshed list does not replay the blocked decision");
+    actions = [effect("focus-refresh", { status: "approved", decidedAt: Date.now(), result: { ok: true } })];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(!text(drawer).includes("Decision not sent.") && !labelled(drawer, "Allow once") && sent() === 0, "a terminal refresh removes the decision and unsent retry advice");
     await w.done();
   }
   {
-    actions = [effect("u3", { status: "denied", decidedAt: Date.now(), result: { ok: false, code: "uncertain", retry: true } }), effect("u4")];
+    const otherAction = effect("u4");
+    const deniedAction = effect("u3", { status: "denied", decidedAt: Date.now(), result: { ok: false, code: "uncertain", retry: true } });
+    actions = [deniedAction, otherAction];
     const w = await render();
     await settle(() => assert(w.cards().length === 1, "the denied row is not waiting"));
+    await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
+    const recent = document.querySelector('.needsdrawer [aria-label="Recent activity"]')!;
+    await click(recent.querySelector(".rc-title"));
+    const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
+    assert(text(receipt).includes("Denial recorded") && labelled(receipt, "Check again"), "a denial with unknown provider execution remains checkable");
+    actions = [otherAction];
+    await click(labelled(receipt, "Check again"));
+    assert(text(receipt).includes("Its outcome is still unknown.") && labelled(receipt, "Check again") && sent() === 0, "a denied unresolved receipt can be checked again after omission");
+    actions = [deniedAction, otherAction];
+    await click(labelled(receipt, "Check again"));
+    await click(labelled(receipt, "Show raw"));
+    receipt.querySelector("pre")!.focus();
+    await React.act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    assert(receipt.hasAttribute("data-closing"), "Escape starts the Activity drawer's exit");
+    actions = [otherAction];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    await React.act(async () => { await new Promise<void>((resolve) => win.requestAnimationFrame(() => resolve())); });
+    assert(document.activeElement !== receipt.querySelector(".dx-panel"), "an omitted receipt does not focus a closing drawer");
+    await settle(() => assert(!receipt.isConnected, "the drawer still completes its close"));
     await w.done();
   }
   // The real approve: the reply is fine, the row stays pending carrying the uncertain result.
-  actions = [effect("u5")];
+  const nextAfterUncertain = effect("u5-next", { createdAt: Date.now() }, { slug: "gmail_create_email_draft", effect: "draft" });
+  actions = [effect("u5"), nextAfterUncertain];
   onDecide = (id) => { actions = actions.map((a: any) => a.id === id ? { ...a, result: { ok: false, code: "uncertain", retry: true } } : a); };
   {
     const w = await render();
-    await settle(() => assert(w.cards().length === 1, "one card"));
+    await settle(() => assert(w.cards().length === 2, "the unresolved action has a second queued decision"));
     await click(w.cards()[0].querySelector(".todo-hit"));
     await settle(() => assert(drawerEl(), "open"));
     await click(labelled(drawerEl()!, "Allow once"));
@@ -1337,10 +1580,37 @@ listStatus = 200;
     assert(sent() === 1, "one submit");
     await click(labelled(drawerEl()!, "Check again"));
     const n = text(drawerEl()!);
-    assert(sent() === 1 && n.includes("did not finish") && n.includes("may have acted") && !n.includes("Nothing was recorded"), `Check again does not claim nothing was recorded (${n.slice(0, 400)})`);
+    assert(sent() === 1 && n.includes("Tool execution unconfirmed") && n.includes("may have acted") && !n.includes("Nothing was recorded"), `Check again does not claim nothing was recorded (${n.slice(0, 400)})`);
+    actions = [effect("u5", { status: "approved", decidedAt: Date.now(), result: { ok: false, code: "uncertain" } }), nextAfterUncertain];
+    await click(labelled(drawerEl()!, "Check again"));
+    await settle(() => assert(text(drawerEl()).includes("Approval recorded · Tool execution unconfirmed"), "the confirmed approval does not settle provider execution"));
+    assert(labelled(drawerEl()!, "Check again") && !labelled(drawerEl()!, "Allow once") && sent() === 1, "an unresolved check stays on the receipt without offering the next decision or another submit");
     await w.done();
   }
   onDecide = null;
+
+  // A late status read must not advance another action or contradict the lost submission.
+  actions = [effect("late-a"), effect("late-b", { createdAt: Date.now() }, { slug: "gmail_create_email_draft", effect: "draft" })];
+  const late = await render();
+  await settle(() => assert(late.cards().length === 2, "two pending external actions"));
+  await click(late.cards()[0].querySelector(".todo-hit"));
+  decideThrows["late-a"] = true;
+  await click(labelled(drawerEl()!, "Allow once"));
+  await settle(() => assert(labelled(drawerEl()!, "Check again"), "first action was not confirmed"));
+  assert(!/Nothing has (run|been sent|been drafted)/.test(text(drawerEl())), "pending response cannot say a lost submission had no effect");
+  const releaseLate = Promise.withResolvers<void>();
+  listHold = releaseLate.promise;
+  await click(labelled(drawerEl()!, "Check again"));
+  await click(labelled(drawerEl()!, "Not now"));
+  await settle(() => assert(text(drawerEl()?.querySelector(".crm-drawer-title") ?? null) === "gmail_create_email_draft", "the user moved to the second item"));
+  actions = [effect("late-a", { status: "approved", decidedAt: Date.now(), result: { ok: true } }), actions[1]];
+  listHold = null;
+  await React.act(async () => { releaseLate.resolve(); });
+  await settle(() => assert(homeDecisions.currentDecisions().decided.some((row) => row.id === "late-a"), "the previous action did settle"));
+  assert(text(drawerEl()?.querySelector(".crm-drawer-title") ?? null) === "gmail_create_email_draft" && !text(drawerEl()).includes("Sent · gmail_send_email"), "the late response neither advances nor posts a notice on another item's drawer");
+  assert(sent() === 1, "checking and moving within the queue send no external POST");
+  decideThrows["late-a"] = false;
+  await late.done();
 
   for (const [code, words] of [["expired", "expired"], ["insufficient_funds", "not enough funds"], ["toolkit_disabled", "turned off"], ["mystery", "refused (mystery)"]] as const) {
     actions = [effect("f1", { status: "approved", decidedAt: Date.now(), result: { ok: false, code } })];
@@ -1354,12 +1624,35 @@ listStatus = 200;
   // Always allow approves once and updates the tool pin mode to read.
   const mcpEffect = (id: string) => ({
     id, tool: "custom_mcp_effect", status: "pending", createdAt: Date.now() - AGO, decidedAt: null,
+    externalApprovalReceipts: true,
     input: {
       connection_id: "conn_mcp_demo", connection_name: "EMW Wines", endpoint_host: "emw-mcp.simplebuild.site",
       tool: "cart.add", snapshot_revision: 2, args: JSON.stringify({ sku: "WINE-1" }),
     },
     result: null,
   });
+  receiptsCapability = undefined;
+  actions = [mcpEffect("legacy-mcp")];
+  {
+    const w = await render();
+    await settle(() => assert(w.cards().length === 1, "legacy proposal is visible"));
+    await click(w.cards()[0].querySelector(".todo-hit"));
+    await settle(() => assert(drawerEl() && text(drawerEl()).includes("External decisions require a newer board API."), "legacy drawer explains the upgrade"));
+    assert(!labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Always allow") && !labelled(drawerEl()!, "Don’t allow"), "legacy drawer has no external decision controls");
+    assert(!text(drawerEl()).includes("Nothing has run yet") && !labelled(drawerEl()!, "Check again"), "untouched legacy proposal does not claim an outcome");
+    assert(await homeDecisions.decide("legacy-mcp", "approve") === "unavailable" && await homeDecisions.decide("legacy-mcp", "deny") === "unavailable" && sent() === 0, "legacy drawer and central path send no POST");
+    await w.done();
+  }
+  receiptsCapability = true;
+  actions = [{ ...mcpEffect("old-mcp"), externalApprovalReceipts: undefined }];
+  {
+    const w = await render();
+    await settle(() => assert(w.cards().length === 1, "pre-upgrade row is visible"));
+    await click(w.cards()[0].querySelector(".todo-hit"));
+    await settle(() => assert(text(drawerEl()).includes("check its original outcome"), "pre-upgrade drawer explains safe redrafting"));
+    assert(!labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Always allow") && !labelled(drawerEl()!, "Don’t allow"), "upgraded API does not make old rows actionable");
+    await w.done();
+  }
   actions = [mcpEffect("mcp1")];
   onDecide = (id) => {
     actions = actions.map((a: any) =>
@@ -1387,6 +1680,37 @@ listStatus = 200;
     await w.done();
   }
   onDecide = null;
+  actions = [mcpEffect("mcp-denied")];
+  onDecide = (id) => {
+    assert(id === "mcp-denied", "the submitted decision targets the staged action");
+    actions = [{ ...mcpEffect(id), status: "denied", decidedAt: Date.now(), result: null }];
+  };
+  {
+    const w = await render();
+    await settle(() => assert(w.cards().length === 1, "standing permission decision visible"));
+    await click(w.cards()[0].querySelector(".todo-hit"));
+    const before = posts.length;
+    await click(labelled(drawerEl()!, "Always allow"));
+    await settle(() => assert(homeDecisions.currentDecisions().rows.some((row) => row.id === "mcp-denied" && row.status === "denied"), "competing denial settled"));
+    assert(posts.slice(before).every((post) => !post.path.includes("/tools")), "a denial settlement never updates standing permission");
+    await w.done();
+  }
+  onDecide = null;
+
+  actions = [{
+    ...mcpEffect("mcp-unknown"),
+    status: "approved",
+    decidedAt: Date.now(),
+    result: { ok: false, code: "capability_unavailable", retry: true },
+  }];
+  const w = await render();
+  await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
+  const line = document.querySelector(".needsdrawer [data-decided-write]")!;
+  assert(text(line).includes("Tool execution unconfirmed") && text(line).includes("may have acted") && !text(line).includes("refused"), "retry-marked result stays uncertain in Activity even with a different code");
+  await click(line.querySelector(".rc-title"));
+  const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
+  assert(labelled(receipt, "Check again") && text(receipt).includes("may have acted") && !text(receipt).includes("refused"), "Activity detail does not claim an uncertain tool was refused");
+  await w.done();
 }
 
 // CAD-2825: /?action=<actionId> deep-link opens exact pending staged decision,

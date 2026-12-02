@@ -1361,6 +1361,11 @@ Object.assign(zhTW, {
   "Allow once": "允許一次",
   "Approval recorded": "已記錄核准",
   "Denial recorded": "已記錄拒絕",
+  "Decision not confirmed": "決定尚未確認",
+  "External decisions require a newer board API.": "外部決定需要較新版本的看板 API。",
+  "For a request staged before the upgrade, check its original outcome before starting a fresh request.": "對於升級前提出的請求，請先確認原本的結果，再提出新的請求。",
+  "Partially applied": "已部分套用",
+  "Partially applied · {done}/{total}": "已部分套用 · {done}/{total}",
   "Tool decision recorded.": "已記錄工具決定。",
   "Approval scope": "核准範圍",
   "This request": "這項要求",
@@ -3065,6 +3070,8 @@ Object.assign(zhTW, {
   "Consent supplied with this write · reported, not verified": "此寫入附帶的同意資料 · 僅為申報，未經驗證",
   "Continue": "繼續",
   "Decision": "決定",
+  "Receipt unavailable": "暫時無法取得收據",
+  "The latest list does not include this request. Its outcome is still unknown.": "最新清單未包含此請求，結果仍未確認。",
   "Decisions": "決定",
   "Decisions are unavailable.": "無法取得待處理決定。",
   "Denying…": "拒絕中…",
@@ -3077,7 +3084,6 @@ Object.assign(zhTW, {
   "Show raw": "顯示原始內容",
   "The assistant": "助理",
   "the assistant": "助理",
-  "This request is no longer waiting": "此請求已不在等待中",
   "This summary may be incomplete. Check the raw call.": "此摘要可能不完整。請查閱原始呼叫內容。",
   "This was already decided elsewhere. The list has been refreshed.": "此項已在別處決定，清單已重新整理。",
   "View in Feed": "在「動態」中查看",
@@ -5719,3 +5725,7 @@ const CAD2964_ZHTW: Record<string, string> = {
 for (const [key, value] of Object.entries(CAD2964_ZHTW)) {
   if (!(key in zhTW)) zhTW[key] = value;
 }
+
+Object.assign(zhTW, {
+  "Decision not sent. Try again after the request refreshes.": "決定未送出。請待請求重新整理後再試一次。",
+});

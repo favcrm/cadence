@@ -4,7 +4,7 @@ import { requestThreadReload, subscribeMasterChanged } from "../../lib/masterCha
 import { decideAccessRequest, type AccessOutcome, type AccessRequestDuration, type AccessRequestScope } from "../home/accessRequest";
 import { decideShareRequest, type ShareOutcome } from "../home/shareRequest";
 import { isBatchActive } from "./actionBatch";
-import { failureReason, outcomeOf, parseStagedList, type StagedOutcome, type StagedWrite } from "./stagedWrite";
+import { failureReason, hasPendingExternalUncertainty, isExternalToolDecision, outcomeOf, parseStagedList, type StagedOutcome, type StagedWrite } from "./stagedWrite";
 
 /**
  * CAD-2186: the owner's staged decisions as one shared store. The To do rail
@@ -33,10 +33,12 @@ export type Attempt =
   | { phase: "refused"; message: string };
 
 export type Verb = "approve" | "deny";
-export type DecideResult = "decided" | "elsewhere" | "access" | "unconfirmed";
+export type DecideResult = "decided" | "elsewhere" | "access" | "unconfirmed" | "unavailable";
 
 export interface DecisionNotice {
   outcome: StagedOutcome | "elsewhere" | "still-waiting";
+  /** An explicit receipt check reports only on the action it asked about. */
+  actionId?: string;
   title: string;
   /** English reason for a failed apply (translated where shown). */
   reason?: string;
@@ -56,6 +58,8 @@ export interface DecisionsState {
   /** Decided, newest first. */
   decided: readonly StagedWrite[];
   attempts: ReadonlyMap<string, Attempt>;
+  /** The currently published list explicitly supports durable external receipts. */
+  externalApprovalReceipts: boolean;
   notice: DecisionNotice | null;
   /** A write that was approved and did not apply, not yet seen in Updates. */
   failedUnseen: boolean;
@@ -67,9 +71,11 @@ const EMPTY: DecisionsState = {
   pending: [],
   decided: [],
   attempts: new Map(),
+  externalApprovalReceipts: false,
   notice: null,
   failedUnseen: false,
 };
+
 
 function hasUnresolved(attempts: ReadonlyMap<string, Attempt>): boolean {
   for (const attempt of attempts.values())
@@ -116,8 +122,8 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     for (const fn of listeners) fn();
   }
 
-  const patch = (change: Partial<Pick<DecisionsState, "phase" | "rows" | "attempts" | "notice">>) =>
-    publish({ phase: state.phase, rows: state.rows, attempts: state.attempts, notice: state.notice, ...change });
+  const patch = (change: Partial<Pick<DecisionsState, "phase" | "rows" | "attempts" | "notice" | "externalApprovalReceipts">>) =>
+    publish({ phase: state.phase, rows: state.rows, attempts: state.attempts, notice: state.notice, externalApprovalReceipts: state.externalApprovalReceipts, ...change });
 
   function setAttempt(id: string, attempt: Attempt | null) {
     const attempts = new Map(state.attempts);
@@ -126,9 +132,12 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     patch({ attempts });
   }
 
+
   // ---- reading ----
 
   let generation = 0;
+  // Capability belongs to the exact published list, never an earlier session or read.
+  let listSource: { rows: readonly StagedWrite[]; generation: number; receipts: boolean } | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let holders = 0;
   let stopMaster: (() => void) | null = null;
@@ -152,6 +161,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
   /** Read the list. Only the newest read may publish; returns the rows it published. */
   async function reloadDecisions(): Promise<readonly StagedWrite[] | null> {
     const mine = ++generation;
+    listSource = null;
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;
@@ -173,7 +183,13 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
       const rows = ok ? parseStagedList(body) : null;
       if (rows === null) throw new Error("unreadable");
       failures = 0;
-      patch({ phase: "ready", rows });
+      listSource = {
+        rows,
+        generation: mine,
+        receipts: typeof body === "object" && body !== null && !Array.isArray(body) &&
+          (body as Record<string, unknown>).external_approval_receipts === true,
+      };
+      patch({ phase: "ready", rows, externalApprovalReceipts: listSource.receipts });
       return rows;
     } catch {
       if (mine !== generation) return null;
@@ -228,6 +244,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     if (holders > 0) return;
     holders = 0;
     generation += 1;
+    listSource = null;
     const attempts = new Map<string, Attempt>();
     for (const [id, attempt] of state.attempts)
       if (attempt.phase === "busy" || attempt.phase === "unconfirmed") attempts.set(id, attempt);
@@ -272,7 +289,8 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     const current = state.rows.find((r) => r.id === id);
     // One decision at a time: a second click while one is in flight is dropped.
     if (current === undefined || current.status !== "pending") return "elsewhere";
-    for (const attempt of state.attempts.values()) if (attempt.phase === "busy") return "unconfirmed";
+    if (isExternalToolDecision(current) && (current.externalApprovalReceipts !== true || listSource?.rows !== state.rows || listSource.generation !== generation || !listSource.receipts)) return "unavailable";
+    if (deciding() || hasPendingExternalUncertainty(current)) return "unconfirmed";
     if (state.attempts.get(id)?.phase === "unconfirmed") return "unconfirmed";
     setAttempt(id, { phase: "busy", verb });
     const note = verb === "deny" && typeof reason === "string" ? reason.trim().slice(0, 500) : "";
@@ -456,17 +474,14 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
 
   /** After a reply that says it worked, trust the list, not the reply. */
   async function settle(id: string, verb: Verb, epoch: number): Promise<DecideResult> {
-    // If this read was superseded, the list that superseded it is as good.
-    const read = await reloadDecisions();
+    const beforeRead = generation;
+    await reloadDecisions();
     if (epoch !== lifetime) return "unconfirmed";
-    const rows = read ?? (state.phase === "ready" ? state.rows : null);
+    // A failed or overtaken read cannot confirm with a list from before this POST.
+    const rows = listSource !== null && listSource.generation > beforeRead && listSource.generation === generation ? listSource.rows : null;
     const row = rows?.find((r) => r.id === id);
-    if (row === undefined) {
-      // The list did not come back, or the row left it: we cannot say what happened.
-      setAttempt(id, rows === null ? { phase: "unconfirmed", verb } : { phase: "elsewhere" });
-      return rows === null ? "unconfirmed" : "elsewhere";
-    }
-    if (row.status === "pending") {
+    if (row === undefined || row.status === "pending") {
+      // A successful reply without a matching terminal receipt does not settle the attempt.
       setAttempt(id, { phase: "unconfirmed", verb });
       return "unconfirmed";
     }
@@ -478,30 +493,32 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     return "decided";
   }
 
-  /**
-   * "Check again" after an unconfirmed decision: re-read, never resubmit. A
-   * still-pending row means nothing was recorded, so the owner may decide again.
-   */
+  /** "Check again" re-reads the scope, never resubmits. */
   async function checkDecision(id: string): Promise<DecideResult> {
+    // Reads share a generation within this store, including other actions' settlement reads.
+    if (deciding()) return "unconfirmed";
     const epoch = lifetime;
     const rows = await reloadDecisions();
-    if (epoch !== lifetime) return "unconfirmed";
-    if (rows === null) return "unconfirmed";
+    if (epoch !== lifetime || deciding()) return "unconfirmed";
+    if (rows === null || listSource?.rows !== rows || listSource.generation !== generation) return "unconfirmed";
     const row = rows.find((r) => r.id === id);
-    if (row === undefined) {
-      setAttempt(id, { phase: "elsewhere" });
-      return "elsewhere";
+    // Absence is not evidence of a decision; keep any unconfirmed attempt intact.
+    if (row === undefined) return "unconfirmed";
+    if (row.status === "pending" && isExternalToolDecision(row)) {
+      if (hasPendingExternalUncertainty(row)) return "unconfirmed";
+      // A request may still arrive later; the server fence prevents provider replay.
+      if (state.attempts.get(id)?.phase === "unconfirmed" && (!listSource.receipts || row.externalApprovalReceipts !== true)) return "unconfirmed";
     }
     if (row.status === "pending") {
       const attempts = new Map(state.attempts);
       attempts.delete(id);
-      patch({ attempts, notice: { outcome: "still-waiting", title: row.title, ...(row.connected !== null && row.result?.ok === false ? { effect: row.connected.effect, reason: failureReason(row) } : {}) } });
+      patch({ attempts, notice: isExternalToolDecision(row) ? null : { outcome: "still-waiting", actionId: id, title: row.title, ...(row.connected !== null && row.result?.ok === false ? { effect: row.connected.effect, reason: failureReason(row) } : {}) } });
       return "unconfirmed";
     }
     const attempts = new Map(state.attempts);
     attempts.delete(id);
     const batchInFlight = row.kind === "action_batch" && row.batch?.status === "running";
-    patch({ attempts, ...(batchInFlight ? {} : { notice: failedOrDone(row) }) });
+    patch({ attempts, ...(batchInFlight ? {} : { notice: { ...failedOrDone(row), actionId: id } }) });
     return "decided";
   }
 
@@ -523,6 +540,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
   function resetDecisions() {
     lifetime += 1;
     generation += 1;
+    listSource = null;
     seenFailed.clear();
     clearTimeout(batchPollTimer ?? undefined);
     batchPollTimer = null;

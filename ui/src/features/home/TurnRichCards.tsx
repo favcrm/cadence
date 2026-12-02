@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useTranslate } from "../../lib/locale";
 import type { WorkspaceSkillSummary } from "../../lib/types";
 import Link from "../../ui/Link";
@@ -9,7 +9,8 @@ import { openArtifact, openProjectView } from "../canvas/canvasStore";
 import { artifactRef } from "../canvas/feed";
 import { useImageConversation } from "../canvas/imageConversation";
 import { stagedChipView } from "../decisions/stagedRef";
-import { failureReason, reasonText, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
+import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, visible, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
+import CheckActionStatus from "../decisions/CheckActionStatus";
 import { openAttachmentInTab } from "./AttachmentMedia";
 import type { ThreadEntry } from "./thread";
 import {
@@ -148,7 +149,7 @@ export function TurnSources({
 }
 
 export function isExternalToolDecision(write: StagedWrite): boolean {
-  return write.kind === "custom_mcp_effect" || write.kind === "connected_effect";
+  return isExternalTool(write);
 }
 
 function toolReviewLabel(write: StagedWrite) {
@@ -160,33 +161,62 @@ function toolReviewLabel(write: StagedWrite) {
   };
 }
 
-export function HomeToolReceipt({ write }: { write: StagedWrite }) {
+export const HomeToolFocusScope = createContext<RefObject<HTMLOListElement | null> | null>(null);
+
+function useHomeToolFocus(id: string, local: RefObject<HTMLElement | null>) {
+  const scope = useContext(HomeToolFocusScope);
+  return useCallback(() => {
+    if (local.current?.isConnected) return local.current;
+    // A decision marker can move this receipt to another row in the same log.
+    for (const target of scope?.current?.querySelectorAll<HTMLElement>("[data-home-tool-receipt]") ?? []) {
+      if (target.getAttribute("data-home-tool-receipt") === id) return target;
+    }
+    return null;
+  }, [id, local, scope]);
+}
+
+export function HomeToolReceipt({ write, source: providedSource, focusTarget }: {
+  write: StagedWrite;
+  source?: StagedSource;
+  focusTarget?: RefObject<HTMLElement | null>;
+}) {
   const t = useTranslate();
+  const contextSource = useContext(StagedSourceContext);
+  const source = providedSource ?? contextSource;
+  const ownSummary = useRef<HTMLElement>(null);
+  const summary = focusTarget ?? ownSummary;
+  const returnFocusTo = useHomeToolFocus(write.id, summary);
   const { title, connection, tool } = toolReviewLabel(write);
+  const destination = externalToolDestination(write);
+  const { decision, execution } = externalToolReceipt(write);
   const approved = write.status === "approved";
-  const uncertain = write.result?.ok === false && (write.result.retry === true || write.result.code === "uncertain");
+  const uncertain = execution === "Tool execution unconfirmed";
   const at = write.decidedAt === null ? null : new Date(write.decidedAt);
   return (
     <div className="min-w-0 text-right" data-chat-message="user" data-tool-decision-receipt>
       <details className="form-receipt tool-decision-receipt">
-        <summary>
+        <summary ref={summary} data-home-tool-receipt={write.id}>
           <span className={approved ? "text-ok" : "text-ink-400"} aria-hidden>{approved ? "✓" : "↳"}</span>
-          <strong>{t(approved ? "Approval recorded" : "Denial recorded")}</strong>
+          {decision && <strong>{t(decision)}</strong>}
           {at !== null && Number.isFinite(at.getTime()) && (
             <time className="num text-ink-500">{at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</time>
           )}
           <span className="tool-decision-subject"><bdi>{title}</bdi>{connection && <> · <bdi>{connection}</bdi></>}</span>
-          {uncertain && <span className="tool-decision-subject text-warn">{t("Tool execution unconfirmed")}</span>}
+          {execution && <span className={`tool-decision-subject${uncertain ? " text-warn" : ""}`}>{t(execution)}</span>}
         </summary>
         <dl className="turncard-fields">
           <div className="turncard-field"><dt>{t("Tool")}</dt><dd><bdi>{tool}</bdi></dd></div>
+          {destination && <div className="turncard-field"><dt>{t("Destination")}</dt><dd><bdi>{destination}</bdi></dd></div>}
+          <div className="turncard-field"><dt>{t("Arguments")}</dt><dd><bdi>{visible(write.raw)}</bdi></dd></div>
           {approved && <div className="turncard-field"><dt>{t("Approval scope")}</dt><dd>{t("This request")}</dd></div>}
+          {execution && <div className="turncard-field"><dt>{t("Tool result")}</dt><dd>{t(execution)}</dd></div>}
           {uncertain ? (
             <div className="turncard-field"><dt>{t("Tool result")}</dt><dd>{t("The provider may have acted.")}</dd></div>
           ) : approved && write.result?.ok === false && (
             <div className="turncard-field"><dt>{t("Tool result")}</dt><dd>{reasonText(failureReason(write), t)}</dd></div>
           )}
         </dl>
+        {uncertain && source && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} returnFocusTo={returnFocusTo} />}
       </details>
     </div>
   );
@@ -196,9 +226,18 @@ export function homeToolWrites(entries: readonly ThreadEntry[], rows: readonly S
   return stagedInTurn(entries, rows).filter(isExternalToolDecision);
 }
 
-function HomeToolRequest({ write, source }: { write: StagedWrite; source: StagedSource }) {
+function HomeToolRequest({ write, source, focusTarget }: {
+  write: StagedWrite;
+  source: StagedSource;
+  focusTarget: RefObject<HTMLElement | null>;
+}) {
   const t = useTranslate();
+  const returnFocusTo = useHomeToolFocus(write.id, focusTarget);
   const { title, connection } = toolReviewLabel(write);
+  const unconfirmed = source.currentDecisions().attempts.get(write.id)?.phase === "unconfirmed";
+  const destination = externalToolDestination(write);
+  const execution = externalToolReceipt(write).execution;
+  const uncertain = execution === "Tool execution unconfirmed";
   return (
     <TurnCard
       kind="staged"
@@ -209,14 +248,28 @@ function HomeToolRequest({ write, source }: { write: StagedWrite; source: Staged
       data-outcome="pending"
       label={`${t("Tool approval")}: ${title}`}
       kindLabel={t("External tool")}
-      status={{ text: t("Needs approval"), tone: "warn" }}
-      footer={<button type="button" className="btn btn-sm" data-staged-review aria-haspopup="dialog" onClick={(e) => source.requestReview(write.id, e.currentTarget)}>{t("Review request")}</button>}
+      status={{ text: t(unconfirmed ? "Decision not confirmed" : uncertain ? "Tool execution unconfirmed" : "Needs approval"), tone: "warn" }}
+      footer={<>
+        <button ref={(button) => { focusTarget.current = button; }} type="button" className="btn btn-sm" data-staged-review aria-haspopup="dialog" onClick={(e) => source.requestReview(write.id, e.currentTarget)}>{t("Review request")}</button>
+        {(unconfirmed || uncertain) && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} returnFocusTo={returnFocusTo} />}
+      </>}
     >
       <p className="turncard-title"><bdi>{title}</bdi></p>
       {connection && <p className="turncard-from"><bdi>{connection}</bdi></p>}
-      <p className="text-label text-ink-400">{t("This tool is paused until you decide.")}</p>
+      {destination && <p className="turncard-from">{t("Destination")}: <bdi>{destination}</bdi></p>}
+      {unconfirmed && uncertain && <p className="text-label text-warn">{t("Tool execution unconfirmed")}</p>}
+      {uncertain && <p className="text-label text-ink-400">{t("The provider may have acted.")}</p>}
+      {!unconfirmed && !uncertain && <p className="text-label text-ink-400">{t("This tool is paused until you decide.")}</p>}
     </TurnCard>
   );
+}
+
+function HomeToolCard({ write, source }: { write: StagedWrite; source: StagedSource }) {
+  // The same action can replace its request with a receipt during a check.
+  const focusTarget = useRef<HTMLElement>(null);
+  return write.status === "pending"
+    ? <HomeToolRequest write={write} source={source} focusTarget={focusTarget} />
+    : <HomeToolReceipt write={write} source={source} focusTarget={focusTarget} />;
 }
 
 function HomeToolCards({ writes, source }: {
@@ -225,9 +278,7 @@ function HomeToolCards({ writes, source }: {
   if (writes.length === 0) return null;
   return (
     <div className="turn-artifacts turn-staged" data-kind="staged-actions">
-      {writes.map((write) => write.status === "pending"
-        ? <HomeToolRequest key={write.id} write={write} source={source} />
-        : <HomeToolReceipt key={write.id} write={write} />)}
+      {writes.map((write) => <HomeToolCard key={write.id} write={write} source={source} />)}
     </div>
   );
 }
@@ -262,7 +313,7 @@ function StagedActionCard({ write, source, density }: { write: StagedWrite; sour
   const [fullBody, setFullBody] = useState(false);
   const view = stagedChipView(write);
   const receipt = view.outcome === "applied" || view.outcome === "denied";
-  const collapsed = view.pending && folded;
+  const collapsed = view.reviewable && folded;
   const { fields, more, body } = stagedFields(write);
   const preview = write.connected?.preview ?? write.customMcp?.preview;
   const title = preview?.title ?? view.title;
@@ -319,7 +370,7 @@ function StagedActionCard({ write, source, density }: { write: StagedWrite; sour
         </p>
       )}
       {more > 0 && <p className="text-micro text-ink-500">{t("More on the review card")} (+{more})</p>}
-      {!view.pending && <p className="text-micro text-ink-500">{t("Decided on the board")}</p>}
+      {!view.reviewable && <p className="text-micro text-ink-500">{t("Decided on the board")}</p>}
     </>
   );
   return (
@@ -337,10 +388,10 @@ function StagedActionCard({ write, source, density }: { write: StagedWrite; sour
         </svg>
       }
       kindLabel={[app, t(view.kind)].filter(Boolean).join(" · ")}
-      status={{ text: t(status), tone: TONE[view.outcome] }}
+      status={{ text: t(status), tone: write.kind === "action_batch" && write.batch?.status === "partial_failed" ? "warn" : TONE[view.outcome] }}
       data-folded={collapsed || undefined}
       footer={
-        view.pending ? (
+        view.reviewable ? (
           <>
             <button type="button" className="btn btn-sm" data-staged-later aria-expanded={!collapsed} onClick={() => setFolded((v) => !v)}>
               {collapsed ? t("Show") : t("Not now")}

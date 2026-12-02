@@ -11,6 +11,7 @@ import { api } from "../src/lib/api";
 import { ApiError } from "../src/lib/apiError";
 import { guardedMcpReadRequest } from "./custom-mcp-read-guard.fixture";
 import {
+  externalToolReceipt,
   failureReason,
   outcomeOf,
   parseStagedRow,
@@ -170,6 +171,7 @@ equal(
 const ACTION_ID = "a1b2c3d4e5f678901234567890abcdef";
 const rawRow = {
   id: ACTION_ID, tool: "custom_mcp_effect", status: "pending", createdAt: 1_795_000_000_000,
+  externalApprovalReceipts: true,
   input: {
     connection_id: "conn_mcp_abcdefgh", connection_name: "Acme Billing", endpoint_host: "mcp.acme.example",
     tool: "create_invoice", snapshot_revision: 2, args: JSON.stringify({ customer_id: "cus_1", amount: 2500 }),
@@ -190,6 +192,9 @@ equal(stagedStatus(parsed, "pending", "Waiting"), "Waiting", "pending keeps rail
 const appliedRow = parseStagedRow({ ...rawRow, status: "approved", decidedAt: 1_795_000_010_000, result: { ok: true } })!;
 equal(outcomeOf(appliedRow), "applied", "approved + ok:true is applied");
 equal(stagedStatus(appliedRow, "applied", "Applied"), "Ran", "applied custom_mcp_effect reads Ran");
+const legacyApplied = parseStagedRow({ ...rawRow, externalApprovalReceipts: undefined, status: "approved", result: { ok: true } })!;
+equal(outcomeOf(legacyApplied), "unconfirmed", "legacy MCP ok:true does not prove provider success");
+equal(externalToolReceipt(legacyApplied), { decision: "Approval recorded", execution: "Tool execution unconfirmed" }, "legacy success remains an unconfirmed execution receipt");
 
 const driftFailed = parseStagedRow({ ...rawRow, status: "approved", decidedAt: 1_795_000_010_000, result: { ok: false, code: "stale_revision" } })!;
 equal(outcomeOf(driftFailed), "failed", "ok:false is failed");

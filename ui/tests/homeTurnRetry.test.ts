@@ -578,10 +578,18 @@ async function main() {
   assert(!host.querySelector("[data-tool-decision-receipt]"), "the early continuation is not proof of the decision");
   assert(host.querySelectorAll('[data-chat-message="user"]').length === 2, "the early continuation does not paint a user bubble");
   const { homeDecisions } = require<typeof Decisions>("../src/features/decisions/useDecisions");
+  stagedActions = [{ ...action, result: { ok: false, code: "uncertain", retry: true } }];
+  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  const check = [...host.querySelectorAll<HTMLButtonElement>("[data-staged-id] button")].find((button) => button.textContent?.trim() === "Check again");
+  assert(check, "the still-pending action offers a status check");
+  check.focus();
   const decided = { ...action, status: "denied", decidedAt: Date.now(), result: { ok: false, code: "uncertain", retry: true } };
   stagedActions = [decided];
-  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  await React.act(async () => { check.click(); });
   await settle();
+  await React.act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
+  const markedReceipt = host.querySelector("[data-tool-decision-receipt] summary");
+  assert(markedReceipt && document.activeElement === markedReceipt, "Check focus follows the same receipt to the marker's transcript row");
   assert(
     !host.querySelector('[data-kind="typing"], [aria-label="Stop this turn"]') &&
       host.querySelector("[data-assistant-status]")?.textContent?.trim() !== "Working",

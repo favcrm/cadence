@@ -5,7 +5,7 @@ import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssign
 import { activityTimeMs } from "../../lib/fmt";
 import { ageWords, kindSpec, stagedNeed, todoSplit, updateTitle, withStaged, type HomeNeed } from "./needs";
 import StagedWriteDetail, { noticeText } from "../decisions/StagedWriteDetail";
-import { ageText, failureReason, isUncertain, isolate, outcomeOf, reasonText, titleOf } from "../decisions/stagedWrite";
+import { ageText, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
 import { homeDecisions, useDecisions } from "../decisions/useDecisions";
 import AgentUpdates from "./AgentUpdates";
 import { useTranslate } from "../../lib/locale";
@@ -13,7 +13,7 @@ import { READ_ONLY_COPY } from "./AnswerForm";
 import TodoCard from "./TodoCard";
 import { RailCard } from "./RailCard";
 import RailTodoDrawer, { type RailTodoTarget } from "./RailTodoDrawer";
-import RailFeedDrawer, { type RailFeedTarget } from "./RailFeedDrawer";
+import RailFeedDrawer, { canCheckActivityReceipt, type RailFeedTarget } from "./RailFeedDrawer";
 import { feedBucketForState, feedCategoriesForItem, feedToneForState, isLiveFeedState } from "./feedRailModel";
 import {
   decidedWriteStatusLabel,
@@ -56,6 +56,9 @@ const RAIL_WIDTH = 1100;
 type ActivityFilter = FeedCategory | "tickets" | "workspace";
 type DeliveryCard = ManagedDeliveryActivity["cards"][number];
 const NO_DELIVERY_CARDS: readonly DeliveryCard[] = [];
+type FeedOpenTarget = Exclude<RailFeedTarget, { kind: "missing_receipt" }>;
+type FeedSelection = Exclude<FeedOpenTarget, { kind: "staged_receipt" }>
+  | { kind: "staged_receipt"; id: string; checkable: boolean };
 
 interface ActivityEntry {
   at: number;
@@ -128,7 +131,7 @@ export default function NeedsRail({
   const [expanded, setExpanded] = useState(false);
   const [feedFilter, setFeedFilter] = useState<ActivityFilter>("all");
   const [todoTarget, setTodoTarget] = useState<RailTodoTarget | null>(null);
-  const [feedTarget, setFeedTarget] = useState<RailFeedTarget | null>(null);
+  const [feedTarget, setFeedTarget] = useState<FeedSelection | null>(null);
   const [deliveryTarget, setDeliveryTarget] = useState<(ManagedDeliveryTarget & { head: string }) | null>(null);
 
   const block = useWriteBlock(readOnly);
@@ -152,7 +155,19 @@ export default function NeedsRail({
   const routineProposals = (overviewData?.routine_proposals ?? []).filter((p) => !local.decidedRoutines.has(p.id));
   const routineStepHolds = (overviewData?.routine_step_holds ?? []).filter((run) => !local.decidedRoutines.has(run.id));
 
-  const stagedCards = useMemo(() => staged.pending.map((w) => stagedNeed(w, t)), [staged.pending, t]);
+  const { stagedCards, pendingToolReceipts } = useMemo(() => {
+    const stagedCards: HomeNeed[] = [];
+    const pendingToolReceipts: StagedWrite[] = [];
+    for (const write of staged.pending) {
+      if (isExternalToolDecision(write) &&
+          (hasPendingExternalUncertainty(write) || staged.attempts.get(write.id)?.phase === "unconfirmed")) {
+        pendingToolReceipts.push(write);
+      } else {
+        stagedCards.push(stagedNeed(write, t));
+      }
+    }
+    return { stagedCards, pendingToolReceipts };
+  }, [staged.pending, staged.attempts, t]);
   const todo = useMemo(() => withStaged(split.todo.filter((need) =>
     need.action.type !== "merge" || readOnly ||
       !managedDelivery?.replaces(need.action.issue, need.action.pr, need.action.sha),
@@ -256,18 +271,38 @@ export default function NeedsRail({
     if (restoreFocus !== false) restoreRailFocus(detailOpener.current);
   };
 
-  const openFeedDetail = (next: RailFeedTarget, opener: HTMLElement | null) => {
+  const openFeedDetail = (next: FeedOpenTarget, opener: HTMLElement | null) => {
     detailOpener.current = opener;
-    if (next.kind === "decided_write" && outcomeOf(next.write) === "failed") {
+    if (next.kind === "staged_receipt" && outcomeOf(next.write) === "failed") {
       homeDecisions.markFailedSeen();
     }
-    setFeedTarget(next);
+    setFeedTarget(next.kind === "staged_receipt"
+      ? { kind: "staged_receipt", id: next.write.id, checkable: canCheckActivityReceipt(next.write, staged.attempts.get(next.write.id)) }
+      : next);
   };
 
   const closeFeedDetail = (restoreFocus = true) => {
     setFeedTarget(null);
     if (restoreFocus !== false) restoreRailFocus(detailOpener.current);
   };
+
+  const currentFeedWrite = feedTarget?.kind === "staged_receipt" && decisionsOn
+    ? staged.rows.find((row) => row.id === feedTarget.id)
+    : undefined;
+  const previousPrivateHome = useRef(privateHome);
+  useLayoutEffect(() => {
+    const privateReset = !previousPrivateHome.current && privateHome;
+    previousPrivateHome.current = privateHome;
+    if (feedTarget?.kind !== "staged_receipt") return;
+    if (!decisionsOn || staged.phase === "unavailable" || privateReset) {
+      closeFeedDetail(false);
+    } else if (currentFeedWrite) {
+      const checkable = canCheckActivityReceipt(currentFeedWrite, staged.attempts.get(currentFeedWrite.id));
+      if (feedTarget.checkable !== checkable) setFeedTarget({ ...feedTarget, checkable });
+    } else if (staged.phase !== "ready" || !feedTarget.checkable) {
+      closeFeedDetail();
+    }
+  }, [feedTarget, currentFeedWrite, decisionsOn, staged.phase, staged.attempts, privateHome]);
 
   const cards = useMemo(() => todo.filter((n) => !marksFor(local, n).hidden), [todo, local]);
   const isDone = (n: HomeNeed) => marksFor(local, n).doneText !== undefined;
@@ -375,7 +410,7 @@ export default function NeedsRail({
   const visibleApprovals = expanded ? approvals : approvals.slice(0, APPROVAL_PREVIEW);
   const settled = unifiedTodos.filter((row) => row.kind === "need" && isDone(row.need));
 
-  const count = pending.length + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
+  const count = pending.length + pendingToolReceipts.length + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
   const countKnown =
     !deliveryLoading &&
     (Boolean(overviewData) ||
@@ -476,7 +511,7 @@ export default function NeedsRail({
       const msg = t("That staged action has already been decided.");
       setDeepLinkNotice(msg);
       onToast?.(msg);
-      openFeedDetail({ kind: "decided_write", write: decidedMatch }, null);
+      openFeedDetail({ kind: "staged_receipt", write: decidedMatch }, null);
       onClearDeepLinkAction?.();
       return;
     }
@@ -832,20 +867,23 @@ export default function NeedsRail({
         ),
       });
     }
-    for (const write of staged.decided.slice(0, 8)) {
-      const outcome = outcomeOf(write);
+    for (const write of [...pendingToolReceipts, ...staged.decided.slice(0, 8)]) {
+      const outcome = write.status === "pending" ? "unconfirmed" : outcomeOf(write);
       const at = write.decidedAt ?? write.createdAt;
       const status = decidedWriteStatusLabel(write, outcome, t);
+      const external = isExternalToolDecision(write);
+      const receipt = external ? externalToolReceipt(write) : null;
       const reason =
-        outcome === "failed" || (outcome === "unconfirmed" && write.connected !== null && isUncertain(write))
+        outcome === "failed" || (outcome === "unconfirmed" && external && isUncertain(write))
           ? reasonText(failureReason(write), t)
           : write.target?.label;
+      const summary = [receipt?.decision ? t(receipt.decision) : null, reason].filter(Boolean).join(" · ");
       recent.push({
         at,
-        categories: feedCategoriesForDecidedWrite(write),
+        categories: external && outcome === "unconfirmed" ? ["external"] : feedCategoriesForDecidedWrite(write),
         scope: "workspace",
         row: (
-          <li key={`write:${write.id}`} className="needrow" data-decided-write data-fail={outcome === "failed" ? "" : undefined}>
+          <li key={`write:${write.id}`} className="needrow" data-decided-write={write.status !== "pending" ? "" : undefined} data-fail={outcome === "failed" ? "" : undefined}>
             <RailCard
               className="decided-card"
               tone={outcome === "failed" ? "fail" : outcome === "unconfirmed" ? "warn" : "ok"}
@@ -853,10 +891,10 @@ export default function NeedsRail({
               source={write.app ? <bdi>{isolate(write.app)}</bdi> : t("Workspace")}
               title={<bdi>{isolate(titleOf(write, t))}</bdi>}
               age={ageText(at, t)}
-              summary={reason ? <bdi>{isolate(reason)}</bdi> : undefined}
-              meta={write.connected !== null ? t("External") : undefined}
-              external={write.connected !== null}
-              onOpen={(event) => openFeedDetail({ kind: "decided_write", write }, event.currentTarget)}
+              summary={summary ? <bdi>{isolate(summary)}</bdi> : undefined}
+              meta={external ? t("External") : undefined}
+              external={external}
+              onOpen={(event) => openFeedDetail({ kind: "staged_receipt", write }, event.currentTarget)}
             />
           </li>
         ),
@@ -1064,8 +1102,20 @@ export default function NeedsRail({
         onClose={closeTodoDetail}
       />
       <RailFeedDrawer
-        target={feedTarget}
+        target={feedTarget?.kind === "staged_receipt"
+          ? currentFeedWrite ? { kind: "staged_receipt", write: currentFeedWrite }
+            : decisionsOn && staged.phase === "ready" && feedTarget.checkable ? { kind: "missing_receipt", id: feedTarget.id } : null
+          : feedTarget}
+        attempt={currentFeedWrite ? staged.attempts.get(currentFeedWrite.id) : undefined}
         readOnly={readOnly}
+        onCheckDecision={(id) => homeDecisions.checkDecision(id)}
+        onReviewDecision={(id) => {
+          const queue = staged.pending.map((write) => write.id);
+          const at = queue.indexOf(id);
+          if (at < 0) return;
+          closeFeedDetail(false);
+          reviewStaged(queue, at, detailOpener.current);
+        }}
         onAskFeedItem={onAskFeedItem ? (item) => {
           closeDrawerImmediate();
           onAskFeedItem(item);

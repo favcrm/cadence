@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslate } from "../../lib/locale";
 import type { AgentFeedItem, DocumentFollowUp } from "../../lib/types";
 import Button from "../../ui/Button";
@@ -7,7 +7,9 @@ import AgentAvatar, { agentLook } from "../agents/AgentAvatar";
 import { useAssistantActor } from "../assistant/AssistantIdentity";
 import { displayName } from "../assistant/identity";
 import DrawerShell from "../app-shell/shared/DrawerShell";
-import { ageText, failureReason, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
+import { ageText, externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
+import CheckActionStatus from "../decisions/CheckActionStatus";
+import type { Attempt } from "../decisions/useDecisions";
 import { agentWorkHref } from "./agentUpdateModel";
 import { feedToneForState, formatFeedAge, isLiveFeedState } from "./feedRailModel";
 import { ageWords, metaLine, updateTitle, type HomeNeed } from "./needs";
@@ -16,8 +18,16 @@ import { decidedWriteStatusLabel } from "./railModel";
 export type RailFeedTarget =
   | { kind: "feed_item"; item: AgentFeedItem }
   | { kind: "document"; doc: DocumentFollowUp & { outcome: "approved" | "delivered" } }
-  | { kind: "decided_write"; write: StagedWrite }
+  | { kind: "staged_receipt"; write: StagedWrite }
+  | { kind: "missing_receipt"; id: string }
   | { kind: "info_need"; need: HomeNeed };
+
+export function canCheckActivityReceipt(write: StagedWrite, attempt?: Attempt): boolean {
+  return isExternalToolDecision(write) && (
+    (write.status === "pending" && attempt?.phase === "unconfirmed") ||
+    externalToolReceipt(write).execution === "Tool execution unconfirmed"
+  );
+}
 
 /**
  * Read-only / talk-to-agent detail drawer for Home Activity.
@@ -25,27 +35,50 @@ export type RailFeedTarget =
  */
 export default function RailFeedDrawer({
   target,
+  attempt,
   readOnly,
   onAskFeedItem,
   onAskNeed,
   onOpenIssue,
   onClose,
+  onCheckDecision,
+  onReviewDecision,
 }: {
   target: RailFeedTarget | null;
+  attempt?: Attempt;
   readOnly: boolean;
   onAskFeedItem?: (item: AgentFeedItem) => void;
   onAskNeed?: (need: HomeNeed) => void;
   onOpenIssue?: (id: string) => void;
+  onCheckDecision: (id: string) => Promise<unknown>;
+  onReviewDecision: (id: string) => void;
   onClose: (restoreFocus?: boolean) => void;
 }) {
   const t = useTranslate();
   const actor = useAssistantActor();
   const assistantName = displayName(actor.read, actor.scope, t);
-  const [showRaw, setShowRaw] = useState(false);
+  const [rawState, setRawState] = useState<{ target: RailFeedTarget | string | null; open: boolean }>({ target: null, open: false });
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const receiptPanel = useRef<HTMLDivElement>(null);
+  const rawEvidenceRef = useCallback((evidence: HTMLDivElement | null) => {
+    if (!evidence) return;
+    const doc = evidence.ownerDocument;
+    return () => {
+      if (!evidence.contains(doc.activeElement)) return;
+      const panel = receiptPanel.current;
+      doc.defaultView?.requestAnimationFrame(() => {
+        if (!evidence.isConnected && doc.activeElement === doc.body && panel?.isConnected && !panel.closest("[data-closing]"))
+          panel.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+  const rawTarget = target?.kind === "staged_receipt" ? target.write.id : target?.kind === "missing_receipt" ? null : target;
+  const showRaw = rawState.target === rawTarget && rawState.open;
 
+  useLayoutEffect(() => {
+    setRawState({ target: rawTarget ?? null, open: false });
+  }, [rawTarget]);
   useEffect(() => {
-    setShowRaw(false);
     setCopyState("idle");
   }, [target]);
 
@@ -254,11 +287,19 @@ export default function RailFeedDrawer({
     );
   }
 
-  if (target.kind === "decided_write") {
-    const write = target.write;
-    const outcome = outcomeOf(write);
-    const when = ageText(write.decidedAt ?? write.createdAt, t);
-    const statusLabel = decidedWriteStatusLabel(write, outcome, t);
+  if (target.kind === "staged_receipt" || target.kind === "missing_receipt") {
+    const write = target.kind === "staged_receipt" ? target.write : null;
+    const id = target.kind === "staged_receipt" ? target.write.id : target.id;
+    const outcome = write ? outcomeOf(write) : "unconfirmed";
+    const when = write ? ageText(write.decidedAt ?? write.createdAt, t) : "";
+    const external = write !== null && isExternalToolDecision(write);
+    const unresolved = write !== null && external && write.status === "pending" && (isUncertain(write) || attempt?.phase === "unconfirmed");
+    const statusLabel = !write ? "" : external && write.status === "pending"
+      ? t(unresolved ? "Decision not confirmed" : "Waiting for review")
+      : decidedWriteStatusLabel(write, outcome, t);
+    const receipt = write && external ? externalToolReceipt(write) : null;
+    const checkable = !write || canCheckActivityReceipt(write, attempt);
+    const destination = write ? externalToolDestination(write) : null;
 
     return (
       <DrawerShell
@@ -268,17 +309,30 @@ export default function RailFeedDrawer({
         scrim="board"
         modal
         trapFocus
-        title={<bdi>{isolate(titleOf(write, t))}</bdi>}
-        subtitle={`${statusLabel} · ${when}`}
-        pills={<span className="s-status-pill" data-tone={outcome === "failed" || outcome === "unconfirmed" ? "warn" : "ok"}>{statusLabel}</span>}
+        title={write ? <bdi>{isolate(titleOf(write, t))}</bdi> : t("Receipt unavailable")}
+        subtitle={write ? `${statusLabel} · ${when}` : undefined}
+        pills={write ? <span className="s-status-pill" data-tone={checkable || outcome === "failed" || outcome === "unconfirmed" ? "warn" : "ok"}>{statusLabel}</span> : undefined}
         note={t("Read-only activity")}
         primary={<Button size="sm" variant="ghost" onClick={() => onClose()}>{t("Close")}</Button>}
         tabs={[{
           id: "detail",
           label: t("Details"),
           panel: (
-            <div className="dx-panel">
-              {write.batch && (
+            <div className="dx-panel" ref={receiptPanel} tabIndex={-1}>
+              {!write && <p role="status">{t("The latest list does not include this request. Its outcome is still unknown.")}</p>}
+              {receipt && (
+                <dl className="dx-kv-card">
+                  {destination && <div className="dx-kv-line"><dt>{t("Destination")}</dt><dd><bdi>{isolate(destination)}</bdi></dd></div>}
+                  {unresolved && !receipt.decision && <div className="dx-kv-line"><dt>{t("Decision")}</dt><dd>{t("Decision not confirmed")}</dd></div>}
+                  {receipt.decision && <div className="dx-kv-line"><dt>{t("Decision")}</dt><dd>{t(receipt.decision)}</dd></div>}
+                  {receipt.execution && <div className="dx-kv-line"><dt>{t("Tool result")}</dt><dd>{t(receipt.execution)}</dd></div>}
+                </dl>
+              )}
+              {checkable && <CheckActionStatus onCheck={() => onCheckDecision(id)} returnFocusTo={receiptPanel} />}
+              {write && write.status === "pending" && !unresolved && !isUncertain(write) && (
+                <Button size="sm" onClick={() => onReviewDecision(write.id)}>{t("Review")}</Button>
+              )}
+              {write?.batch && (
                 <dl className="dx-kv-card">
                   <div className="dx-kv-line">
                     <dt>{t("Completed")}</dt>
@@ -298,12 +352,12 @@ export default function RailFeedDrawer({
                   )}
                 </dl>
               )}
-              {(outcome === "failed" || (outcome === "unconfirmed" && write.connected !== null && isUncertain(write))) && (
+              {write && (outcome === "failed" || (checkable && isUncertain(write))) && (
                 <p className="text-label text-ink-300">{reasonText(failureReason(write), t)}</p>
               )}
-              {outcome === "failed" && (
-                <div className="dx-why">
-                  <button type="button" className="lnk dx-rawbtn" aria-expanded={showRaw} onClick={() => setShowRaw((r) => !r)}>
+              {write && (outcome === "failed" || external) && (
+                <div className="dx-why" ref={rawEvidenceRef}>
+                  <button type="button" className="lnk dx-rawbtn" aria-expanded={showRaw} onClick={() => setRawState({ target: rawTarget ?? null, open: !showRaw })}>
                     {showRaw ? t("Hide raw") : t("Show raw")}
                   </button>
                   {showRaw && (

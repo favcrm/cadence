@@ -5,12 +5,13 @@ import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
 import { api } from "../../lib/api";
 import { customMcpErrorText } from "../settings/customMcpView";
-import { ageText, approvable, askedBy, failureReason, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
+import { ageText, approvable, askedBy, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
 import type { DecisionNotice, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
 import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
 import ActionBatchDrawer from "./ActionBatchDrawer";
 import ShareRequestDrawer from "./ShareRequestDrawer";
+import CheckActionStatus from "./CheckActionStatus";
 import { withPrivateOperation } from "../../lib/privateSession";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { openIncomingDelivery } from "../canvas/canvasStore";
@@ -18,6 +19,9 @@ import { parseIncomingDeliveryRead } from "../canvas/incomingDelivery";
 import "./decisions.css";
 
 type Say = (english: string) => string;
+
+const toolReceipt = (write: StagedWrite | null | undefined) =>
+  write && isExternalToolDecision(write) ? externalToolReceipt(write) : null;
 
 /** The record link is the API's word; only a same-origin path or an https link is followed. */
 function safeLink(href: string | null): string | null {
@@ -114,6 +118,7 @@ function ApprovalsTab({
   notice,
   state,
   pending,
+  notStarted,
   off,
   denyOpen,
   onToggleDenyOpen,
@@ -126,6 +131,7 @@ function ApprovalsTab({
   notice: DecisionNotice | null;
   state: ReactNode;
   pending: boolean;
+  notStarted: boolean;
   off: boolean;
   denyOpen: boolean;
   onToggleDenyOpen: () => void;
@@ -186,7 +192,7 @@ function ApprovalsTab({
           {t(write.whatsapp.warning)}
         </p>
       )}
-      {(write.connected !== null || write.customMcp != null) && write.status === "pending" && write.result === null && (
+      {notStarted && (write.connected !== null || write.customMcp != null) && write.status === "pending" && write.result === null && (
         <p className="rv-note m-0">
           {write.customMcp != null
             ? t("Approving runs this pinned Custom MCP tool once on {host} (snapshot v{rev}). Nothing has run yet.")
@@ -195,12 +201,12 @@ function ApprovalsTab({
             : t(write.connected!.effect === "send" ? "Approving sends this once. Nothing has been sent yet." : "Approving drafts this once. Nothing has been drafted yet.")}
         </p>
       )}
-      {(write.connected !== null || write.customMcp != null || write.whatsapp != null) && write.status === "pending" && write.result?.ok === false && (
+      {(write.connected !== null || write.customMcp != null || write.whatsapp != null) && write.status === "pending" && write.result?.ok === false && !hasPendingExternalUncertainty(write) && (
         <p className="issue-peek-note warn m-0" role="status">
           {t("The last approval attempt did not finish: {reason}. It is still waiting; check before approving again.").replace("{reason}", reasonText(failureReason(write), t))}
         </p>
       )}
-      {write.cli && write.status === "pending" && write.changesComplete && write.result === null && (
+      {notStarted && write.cli && write.status === "pending" && write.changesComplete && write.result === null && (
         <p className="rv-note m-0">{t("Approving runs this once as the workspace owner. Nothing has run yet.")}</p>
       )}
       {write.cli && !write.changesComplete && (
@@ -596,6 +602,7 @@ export default function StagedWriteDetail({
   const block = useWriteBlock(readOnly);
   const id = queue[at] ?? "";
   const write = decisions.rows.find((r) => r.id === id) ?? null;
+  const notice = decisions.notice?.actionId && decisions.notice.actionId !== id ? null : decisions.notice;
   const attempt = decisions.attempts.get(id);
   const busy = [...decisions.attempts.values()].find((a) => a.phase === "busy");
   const pending = write?.status === "pending";
@@ -605,10 +612,19 @@ export default function StagedWriteDetail({
   const mine = useRef<string | null>(null);
   // This drawer may reopen while its own request from a previous mount settles.
   const resumed = useRef<string | null>(attempt?.phase === "busy" ? id : null);
-  const uncertain = attempt?.phase === "unconfirmed";
+  const receipt = toolReceipt(write);
+  const providerUncertain = receipt?.execution === "Tool execution unconfirmed";
+  const uncertain = providerUncertain || attempt?.phase === "unconfirmed";
+  const legacyExternal = write !== null && pending && isExternalToolDecision(write) && (!decisions.externalApprovalReceipts || write.externalApprovalReceipts !== true);
   // Unsure of our own decision wins over "decided elsewhere": Check again reports the real outcome.
   const elsewhere = !lost && !uncertain && !pending && !activeBatch && mine.current !== id && resumed.current !== id;
   const idRef = useRef(id);
+  const scope = useRef(0);
+  if (idRef.current !== id) {
+    scope.current++;
+    mine.current = null;
+    resumed.current = null;
+  }
   idRef.current = id;
   const atRef = useRef(at);
   atRef.current = at;
@@ -617,6 +633,7 @@ export default function StagedWriteDetail({
   const [denyReason, setDenyReason] = useState("");
   const [alwaysBusy, setAlwaysBusy] = useState(false);
   const [alwaysNote, setAlwaysNote] = useState<string | null>(null);
+  const [decisionUnavailable, setDecisionUnavailable] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -633,6 +650,7 @@ export default function StagedWriteDetail({
     setDenyReason("");
     setAlwaysBusy(false);
     setAlwaysNote(null);
+    setDecisionUnavailable(false);
     if (first.current) {
       first.current = false;
       return;
@@ -642,6 +660,8 @@ export default function StagedWriteDetail({
 
   /** The next item that is still waiting, else close. Nothing is decided by moving on. */
   const advance = () => {
+    scope.current++;
+    mine.current = null;
     const s = store.currentDecisions();
     for (let j = atRef.current + 1; j < queue.length; j++) {
       if (s.pending.some((p) => p.id === queue[j])) {
@@ -652,19 +672,26 @@ export default function StagedWriteDetail({
     onClose();
   };
 
-  const run = async (work: () => Promise<string>) => {
+  const run = async (work: () => Promise<string>, mode?: "decision" | "check") => {
     const activeId = idRef.current;
+    const activeScope = scope.current;
     mine.current = activeId;
     const result = await work();
-    if (!alive.current) return;
+    if (!alive.current || idRef.current !== activeId || scope.current !== activeScope) return;
     if (result === "decided") {
       const latest = store.currentDecisions().rows.find((r) => r.id === activeId);
-      if (latest?.kind === "action_batch" && (latest.batch?.status === "running" || latest.batch?.status === "partial_failed")) {
+      if (
+        (latest?.kind === "action_batch" && (latest.batch?.status === "running" || latest.batch?.status === "partial_failed")) ||
+        (mode === "check" && toolReceipt(latest)?.execution === "Tool execution unconfirmed")
+      ) {
         mine.current = null;
         return;
       }
       advance();
-    } else mine.current = null;
+    } else {
+      mine.current = null;
+      if (mode === "decision" && result === "unavailable") setDecisionUnavailable(true);
+    }
   };
   // A new item is not armed at once: a second click of a double-click that
   // decided the previous item must not land on this one.
@@ -682,39 +709,55 @@ export default function StagedWriteDetail({
     if (clicks > 1 || Date.now() < armedAt.current) return;
     // The click is for the row that was on screen when the handler was made.
     if (forId !== idRef.current) return;
-    if (block !== null || !pending || busy !== undefined || alwaysBusy || lost || uncertain) return;
+    if (block !== null || !pending || busy !== undefined || alwaysBusy || lost || uncertain || legacyExternal) return;
     if (verb === "approve" && write !== null && !approvable(write)) return;
     const reason = verb === "deny" && denyOpen ? denyReason : undefined;
-    void run(() => store.decide(forId, verb, reason));
+    setDecisionUnavailable(false);
+    void run(() => store.decide(forId, verb, reason), "decision");
   };
   const actAlways = async (target: StagedWrite, clicks: number) => {
     if (clicks > 1 || Date.now() < armedAt.current) return;
     if (target.id !== idRef.current || !target.customMcp) return;
-    if (block !== null || !pending || busy !== undefined || alwaysBusy || lost || uncertain || !approvable(target)) return;
+    if (block !== null || !pending || busy !== undefined || alwaysBusy || lost || uncertain || legacyExternal || !approvable(target)) return;
     setAlwaysBusy(true);
     setAlwaysNote(null);
+    setDecisionUnavailable(false);
     mine.current = target.id;
+    const activeScope = scope.current;
     const result = await store.decide(target.id, "approve");
     if (!alive.current) return;
     if (result !== "decided") {
+      if (idRef.current !== target.id || scope.current !== activeScope) return;
+      mine.current = null;
+      setAlwaysBusy(false);
+      if (result === "unavailable") setDecisionUnavailable(true);
+      return;
+    }
+    if (store.currentDecisions().rows.find((row) => row.id === target.id)?.status !== "approved") {
+      if (idRef.current !== target.id || scope.current !== activeScope) return;
       mine.current = null;
       setAlwaysBusy(false);
       return;
     }
     try {
       await api.customMcpUpdateTools(target.customMcp.connectionId, [{ tool_name: target.customMcp.tool, mode: "read" }]);
-      if (!alive.current) return;
+      if (!alive.current || idRef.current !== target.id || scope.current !== activeScope) return;
       setAlwaysBusy(false);
       advance();
     } catch (e: unknown) {
-      if (!alive.current) return;
+      if (!alive.current || idRef.current !== target.id || scope.current !== activeScope) return;
       setAlwaysBusy(false);
       setAlwaysNote(t(customMcpErrorText(e)));
     }
   };
-  const check = () => {
+  const check = async () => {
     if (busy !== undefined || alwaysBusy) return;
-    void run(() => store.checkDecision(idRef.current));
+    const control = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    await run(() => store.checkDecision(idRef.current), "check");
+    if (control) document.defaultView?.requestAnimationFrame(() => {
+      if (!control.isConnected && document.activeElement === document.body)
+        document.querySelector<HTMLElement>('.crm-drawer[data-drawer="staged"] .crm-drawer-title')?.focus({ preventScroll: true });
+    });
   };
   const skip = () => {
     if (busy !== undefined || alwaysBusy) return;
@@ -725,6 +768,7 @@ export default function StagedWriteDetail({
   const n = queue.length;
   const label = t("Decision");
   if (write === null) {
+    const toldElsewhere = attempt?.phase === "elsewhere";
     // Gone from the list: nothing to approve here.
     return (
       <DrawerShell
@@ -734,11 +778,12 @@ export default function StagedWriteDetail({
         scrim="board"
         size="md"
         label={label}
-        title={t("This request is no longer waiting")}
+        title={lost || toldElsewhere ? label : t("Receipt unavailable")}
         foot={
           <div className="crm-drawer-actions">
-            <button type="button" className="btn btn-sm btn-primary" onClick={lost ? onClose : uncertain ? check : advance}>
-              {lost ? t("Close") : uncertain ? t("Check again") : t("Continue")}
+            {!lost && !toldElsewhere && <CheckActionStatus key={id} onCheck={check} />}
+            <button type="button" className={`btn btn-sm${lost || toldElsewhere ? " btn-primary" : ""}`} onClick={lost ? onClose : advance}>
+              {lost ? t("Close") : t("Continue")}
             </button>
           </div>
         }
@@ -747,9 +792,9 @@ export default function StagedWriteDetail({
         <p className="issue-peek-note warn m-0" role="alert">
           {lost
             ? t("Only the workspace owner can decide this request.")
-            : uncertain
-              ? t("We could not confirm the result. It may already have gone through, so do not approve again; check first.")
-              : t("Already decided elsewhere. See Feed.")}
+            : toldElsewhere
+              ? t("Already decided elsewhere. See Feed.")
+              : t("The latest list does not include this request. Its outcome is still unknown.")}
         </p>
       </DrawerShell>
     );
@@ -763,7 +808,7 @@ export default function StagedWriteDetail({
         write={write}
         conversation={store.conversation}
         attempt={attempt}
-        notice={decisions.notice}
+        notice={notice}
         busy={busy !== undefined}
         lost={lost}
         uncertain={uncertain}
@@ -859,6 +904,11 @@ export default function StagedWriteDetail({
     <p className="issue-peek-note warn m-0" role="alert">
       {alwaysNote}
     </p>
+  ) : providerUncertain ? (
+    <p className="issue-peek-note warn m-0" role="status">
+      {receipt?.decision && <>{t(receipt.decision)} · </>}
+      {t("Tool execution unconfirmed")} · {t("The provider may have acted.")}
+    </p>
   ) : elsewhere || attempt?.phase === "elsewhere" ? (
     <p className="issue-peek-note warn m-0" role="alert">
       {t("This was already decided elsewhere. The list has been refreshed.")}
@@ -866,6 +916,12 @@ export default function StagedWriteDetail({
   ) : uncertain ? (
     <p className="issue-peek-note warn m-0" role="alert">
       {t("We could not confirm the result. It may already have gone through, so do not approve again; check first.")}
+      {legacyExternal && <> {t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</>}
+    </p>
+  ) : legacyExternal ? (
+    <p className="issue-peek-note warn m-0" role="status">
+      {t("External decisions require a newer board API.")}
+      {" "}{t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}
     </p>
   ) : block !== null ? (
     <p className="issue-peek-note warn m-0" role="status">
@@ -879,7 +935,7 @@ export default function StagedWriteDetail({
   const link = safeLink(write.recordLink);
   const where = [write.app, write.target?.label].filter((p): p is string => !!p).join(" · ");
   const domain = stagedDomain(write);
-  const off = block !== null || busy !== undefined || alwaysBusy || lost || uncertain || !pending;
+  const off = block !== null || busy !== undefined || alwaysBusy || lost || uncertain || legacyExternal || !pending;
   const homeTool = home && (write.kind === "connected_effect" || write.kind === "custom_mcp_effect");
   const previewTitle = write.customMcp?.preview?.title ?? write.connected?.preview?.title;
   const spin = (verb: Verb) => busy?.phase === "busy" && busy.verb === verb && attempt?.phase === "busy";
@@ -924,9 +980,10 @@ export default function StagedWriteDetail({
             <ApprovalsTab
               key={write.id}
               write={write}
-              notice={decisions.notice}
+              notice={notice}
               state={state}
               pending={pending}
+              notStarted={busy === undefined && !alwaysBusy && !uncertain && !legacyExternal}
               off={off}
               denyOpen={denyOpen}
               onToggleDenyOpen={toggleDenyOpen}
@@ -955,16 +1012,19 @@ export default function StagedWriteDetail({
       ]}
       foot={
         <>
+          {decisionUnavailable && pending && !uncertain && !legacyExternal && !lost && block === null && (
+            <p className="issue-peek-note warn m-0" role="alert">
+              {t("Decision not sent. Try again after the request refreshes.")}
+            </p>
+          )}
           <div className="crm-drawer-actions">
-            {alwaysNote !== null || elsewhere || attempt?.phase === "elsewhere" ? (
+            {!providerUncertain && (alwaysNote !== null || elsewhere || attempt?.phase === "elsewhere") ? (
               <button type="button" className="btn btn-sm btn-primary" onClick={advance}>
                 {t("Continue")}
               </button>
             ) : uncertain ? (
-              <button type="button" className="btn btn-sm btn-primary" aria-disabled={busy !== undefined || undefined} onClick={check}>
-                {t("Check again")}
-              </button>
-            ) : (
+              <CheckActionStatus key={id} onCheck={check} />
+            ) : legacyExternal ? null : (
               <>
                 <button
                   type="button"

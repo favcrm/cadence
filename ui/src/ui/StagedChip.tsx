@@ -4,7 +4,7 @@ import { matchStaged, stagedChipView } from "../features/decisions/stagedRef";
 import type { DecisionsStore } from "../features/decisions/useDecisions";
 
 /** The decisions a chat surface already reads for its own review card. */
-export type StagedSource = Pick<DecisionsStore, "subscribe" | "currentDecisions" | "requestReview">;
+export type StagedSource = Pick<DecisionsStore, "subscribe" | "currentDecisions" | "requestReview" | "checkDecision">;
 
 /**
  * CAD-2364: set by a surface that shows staged-write review cards (Home with
@@ -33,11 +33,11 @@ export default function StagedChip({ source, token, fallback }: { source: Staged
       className="stagedchip"
       data-staged-chip
       data-outcome={view.outcome}
-      aria-disabled={view.pending ? undefined : true}
+      aria-disabled={view.reviewable ? undefined : true}
       aria-label={`${view.title} · ${meta} · ${status}`}
-      title={t(view.pending ? "Open its review card" : "Decided on the board")}
+      title={t(view.reviewable ? "Open its review card" : "Decided on the board")}
       onClick={(event) => {
-        if (view.pending) source.requestReview(write.id, event.currentTarget);
+        if (view.reviewable) source.requestReview(write.id, event.currentTarget);
       }}
     >
       <span className="stagedchip-title"><bdi>{view.title}</bdi></span>

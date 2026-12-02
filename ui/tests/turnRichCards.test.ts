@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseStagedRow, type StagedWrite } from "../src/features/decisions/stagedWrite";
 import type { DecisionsState } from "../src/features/decisions/useDecisions";
-import { SkillDraftReviewContext, TurnSkillDraftCards, TurnSources, TurnStagedCards, type SkillDraftLiveState, type SkillDraftReviewSource } from "../src/features/home/TurnRichCards";
+import { HomeToolReceipt, HomeTurnStagedCards, SkillDraftReviewContext, TurnSkillDraftCards, TurnSources, TurnStagedCards, type SkillDraftLiveState, type SkillDraftReviewSource } from "../src/features/home/TurnRichCards";
 import type { ThreadEntry } from "../src/features/home/thread";
 import type { WorkspaceSkillSummary } from "../src/lib/types";
 import { turnSources } from "../src/features/home/turnCards";
@@ -105,7 +105,7 @@ const row = (status: string, result: Record<string, unknown> | undefined = undef
 
 function sourceWith(rows: StagedWrite[]): StagedSource {
   const state = { phase: "ready", rows, pending: rows.filter((r) => r.status === "pending"), decided: [], attempts: new Map(), notice: null } as unknown as DecisionsState;
-  return { subscribe: () => () => {}, currentDecisions: () => state, requestReview: () => {} };
+  return { subscribe: () => () => {}, currentDecisions: () => state, requestReview: () => {}, checkDecision: async () => "unconfirmed" };
 }
 const renderCards = (rows: StagedWrite[]): string =>
   renderToStaticMarkup(
@@ -200,6 +200,69 @@ check(
   check(sentHtml.includes(">Sent<") && !sentHtml.includes("data-outside-domain"), `an applied send reads Sent: ${sentHtml}`);
   check(!sentHtml.includes("data-staged-body-toggle") && !sentHtml.includes("data-clamped"), "a short body has no toggle and no clamp");
   check(html.includes('class="turncard-message-box"'), "the padding sits on the box, not the clamped text");
+}
+
+// Unconfirmed execution receipts retain the exact staged arguments and destination, not a preview.
+{
+  const args = '{"body":"<script>alert(1)</script>","nested":{"value":"full input"}}';
+  const custom = parseStagedRow({
+    id: ID, tool: "custom_mcp_effect", status: "approved", createdAt: 1, decidedAt: 2,
+    result: { ok: false, code: "uncertain" },
+    input: { connection_id: "connection", connection_name: "Example", endpoint_host: "tools.example.test", tool: "send", snapshot_revision: 1, args },
+  })!;
+  const connected = parseStagedRow({
+    id: ID, tool: "connected_effect", status: "denied", createdAt: 1, decidedAt: 2,
+    result: { ok: false, retry: true },
+    input: { slug: "send", toolkit: "mail", effect: "send", connection_id: "connection", account: "ops@example.test", args },
+  })!;
+  for (const [write, destination] of [[custom, "tools.example.test"], [connected, "ops@example.test"]] as const) {
+    const html = renderToStaticMarkup(createElement(HomeToolReceipt, { write }));
+    const summary = html.split("</summary>")[0];
+    check(html.includes("<details") && html.includes("Tool execution unconfirmed"), "the receipt discloses the independent execution warning");
+    check(html.includes("<dt>Destination</dt>") && html.includes(destination), "the receipt identifies the staged destination");
+    check(html.includes("<dt>Arguments</dt>") && html.includes("&lt;script&gt;alert(1)&lt;/script&gt;") && html.includes("full input"), "the receipt exposes all staged arguments as escaped text");
+    check(!summary.includes("full input") && !summary.includes("&lt;script&gt;"), "the collapsed summary does not expose the input");
+    check(!html.includes("<script>") && !html.includes("data-staged-review"), "the receipt does not execute markup or offer another decision");
+  }
+}
+
+// Decision and provider outcome remain distinct in the Home receipt.
+{
+  const input = { slug: "gmail_send", toolkit: "gmail", effect: "send", connection_id: "c", account: "a@b.test", args: JSON.stringify({ subject: "Exact sent input" }) };
+  const approved = parseStagedRow({ id: ID, tool: "connected_effect", status: "approved", createdAt: 1, input })!;
+  const unconfirmed = renderToStaticMarkup(createElement(HomeToolReceipt, { write: approved, source: sourceWith([approved]) }));
+  check(unconfirmed.includes("Approval recorded") && unconfirmed.includes("Tool execution unconfirmed"), "approval without provider success remains unconfirmed");
+  check(unconfirmed.includes("Check again") && !unconfirmed.includes(">Sent<"), "unconfirmed receipt offers a read without claiming a send");
+  const sent = { ...approved, result: { ok: true } };
+  const sentHtml = renderToStaticMarkup(createElement(HomeToolReceipt, { write: sent, source: sourceWith([sent]) }));
+  check(sentHtml.includes("Approval recorded") && sentHtml.includes(">Sent<") && !sentHtml.includes("Check again"), "explicit provider success records the send separately");
+  check(sentHtml.includes("Exact sent input") && sentHtml.includes("a@b.test"), "the terminal receipt retains the reviewed input and destination");
+}
+
+// Durable uncertainty survives a reload and keeps the exact destination reviewable.
+{
+  const renderHome = (write: StagedWrite, source = sourceWith([write])) => renderToStaticMarkup(
+    createElement(HomeTurnStagedCards, { toolEntries: [], density: "full", source, tools: [write], streaming: false }),
+  );
+  const connected = parseStagedRow({
+    id: ID, tool: "connected_effect", status: "pending", createdAt: 1,
+    result: { ok: false, code: "uncertain", retry: true },
+    input: { slug: "gmail_send", toolkit: "gmail", effect: "send", connection_id: "c", account: "owner@example.test", args: "{\"body\":\"example\"}" },
+  })!;
+  const html = renderHome(connected);
+  check(html.includes("owner@example.test") && html.includes("Tool execution unconfirmed"), "pending connected request shows account and provider uncertainty");
+  check(html.includes("Review request") && html.includes("Check again") && html.includes("The provider may have acted."), "uncertain request stays inspectable and offers a read");
+  check(!html.includes("Needs approval") && !html.includes("This tool is paused"), "uncertainty is not presented as a fresh approval");
+  const custom = parseStagedRow({
+    id: ID, tool: "custom_mcp_effect", status: "pending", createdAt: 1,
+    input: { connection_id: "c", connection_name: "Example", endpoint_host: "tools.example.test:8443", tool: "send", snapshot_revision: 1, args: "{}" },
+  })!;
+  check(renderHome(custom).includes("tools.example.test:8443"), "fresh custom MCP request shows the exact host");
+  const source = sourceWith([connected]);
+  const state = source.currentDecisions();
+  const localSource = { ...source, currentDecisions: () => ({ ...state, attempts: new Map([[ID, { phase: "unconfirmed" as const, verb: "approve" as const }]]) }) };
+  const both = renderHome(connected, localSource);
+  check(both.includes("Decision not confirmed") && both.includes("Tool execution unconfirmed"), "local decision and provider uncertainty remain separate");
 }
 
 // CAD-2463 QA: an attachment chip's tooltip is the full id, named or not.

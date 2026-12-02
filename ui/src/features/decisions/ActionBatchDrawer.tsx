@@ -52,7 +52,6 @@ function itemStatusLabel(status: ActionBatchItemStatus, t: Say): string {
 function batchStatusMeta(
   status: ActionBatchStatus,
   completedCount: number,
-  failedCount: number,
   totalCount: number,
   t: Say,
 ): { label: string; tone: "ok" | "warn" | "fail" | "info" | "muted" } {
@@ -66,8 +65,10 @@ function batchStatusMeta(
       };
     case "partial_failed":
       return {
-        label: t("Partial failure · {failed} failed").replace("{failed}", String(failedCount)),
-        tone: "fail",
+        label: completedCount === 0 ? t("Paused") : t("Partially applied · {done}/{total}")
+          .replace("{done}", String(completedCount))
+          .replace("{total}", String(totalCount)),
+        tone: "warn",
       };
     case "completed":
       return {
@@ -218,7 +219,6 @@ export default function ActionBatchDrawer({
   const statusMeta = batchStatusMeta(
     batch.status,
     batch.completedCount,
-    batch.failedCount,
     batch.totalCount,
     t,
   );

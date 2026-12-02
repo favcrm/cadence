@@ -74,6 +74,8 @@ export interface StagedWrite {
     | "access_request"
     | "action_batch";
   status: StagedStatus;
+  /** True only for actions staged with the external decision fence. */
+  externalApprovalReceipts?: boolean;
   createdAt: number;
   decidedAt: number | null;
   title: string;
@@ -721,6 +723,7 @@ export function parseStagedRow(row: unknown): StagedWrite | null {
     id,
     status: status as StagedStatus,
     createdAt: row.createdAt,
+    externalApprovalReceipts: row.externalApprovalReceipts === true,
     decidedAt: typeof row.decidedAt === "number" && Number.isFinite(row.decidedAt) ? row.decidedAt : null,
     // The share-request fixture names it `decisionReason`; the other tools `decision_reason`.
     decisionReason: str(row.decision_reason) ?? str(row.decisionReason),
@@ -748,11 +751,24 @@ export function parseStagedList(body: unknown): StagedWrite[] | null {
   return body.actions.map(parseStagedRow).filter((r): r is StagedWrite => r !== null);
 }
 
+export function isExternalToolDecision(write: Pick<StagedWrite, "kind">): boolean {
+  return write.kind === "connected_effect" || write.kind === "custom_mcp_effect";
+}
+
+/** The origin shown before a tool decision, not the tool's argument summary. */
+export function externalToolDestination(write: StagedWrite): string | null {
+  return write.customMcp?.endpointHost ?? write.connected?.account ?? null;
+}
+
 /** The provider may have acted: not a failure, not a success, and not "nothing ran", whatever the row's status. */
 export const isUncertain = (write: StagedWrite): boolean =>
-  (write.connected !== null || write.whatsapp != null) &&
+  (isExternalToolDecision(write) || write.whatsapp != null) &&
   write.result?.ok === false &&
   (write.result.code === "uncertain" || write.result.retry === true);
+
+export function hasPendingExternalUncertainty(write: StagedWrite): boolean {
+  return write.status === "pending" && isExternalToolDecision(write) && isUncertain(write);
+}
 
 export function outcomeOf(write: StagedWrite): StagedOutcome {
   if (write.kind === "action_batch") {
@@ -766,9 +782,31 @@ export function outcomeOf(write: StagedWrite): StagedOutcome {
   if (isUncertain(write)) return "unconfirmed";
   if (write.status === "denied") return "denied";
   if (write.result?.ok === false) return "failed";
+  if (write.kind === "custom_mcp_effect" && write.externalApprovalReceipts !== true) return "unconfirmed";
   // Success is only ever what the row says: ok === true (or the ticket a create made).
   if (write.result?.ok === true || (write.kind === "create_issue" && write.result?.ticket)) return "applied";
   return "unconfirmed";
+}
+
+type ToolReceipt = {
+  decision: "Approval recorded" | "Denial recorded" | null;
+  execution: "Applied" | "Sent" | "Drafted" | "Did not apply" | "Tool execution unconfirmed" | null;
+};
+
+/** Labels for the decision and the separate provider result of an external tool. */
+export function externalToolReceipt(write: StagedWrite): ToolReceipt {
+  if (write.status !== "approved") {
+    return {
+      decision: write.status === "denied" ? "Denial recorded" : null,
+      execution: isUncertain(write) ? "Tool execution unconfirmed" : null,
+    };
+  }
+
+  const outcome = outcomeOf(write);
+  const execution = outcome === "applied"
+    ? write.connected === null ? "Applied" : write.connected.effect === "send" ? "Sent" : "Drafted"
+    : outcome === "failed" ? "Did not apply" : "Tool execution unconfirmed";
+  return { decision: "Approval recorded", execution };
 }
 
 /** Plain reasons for the closed set of apply codes; anything else says so. */
@@ -800,7 +838,6 @@ const CONNECTED_REASONS: Readonly<Record<string, string>> = {
   insufficient_funds: "there are not enough funds to run it",
   invalid_provider_response: "the provider's reply could not be understood",
   upstream_error: "the provider reported an error",
-  uncertain: "the provider may have acted, so do not assume it did not",
 };
 
 const CUSTOM_MCP_REASONS: Readonly<Record<string, string>> = {
@@ -824,6 +861,7 @@ export function failureReason(write: StagedWrite): string {
   if (write.kind === "action_batch" && write.batch) {
     return write.batch.lastError ?? `${write.batch.failedCount || "some"} batch items failed`;
   }
+  if (isExternalToolDecision(write) && isUncertain(write)) return "the provider may have acted, so do not assume it did not";
   const code = write.result?.code;
   if (write.cli) return `refused (${code ?? "unknown"})`;
   if (write.customMcp != null) return (code && CUSTOM_MCP_REASONS[code]) || `refused (${code ?? "unknown"})`;

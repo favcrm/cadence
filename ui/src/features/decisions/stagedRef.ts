@@ -4,7 +4,7 @@
  * searched, so an id the board does not show this viewer matches nothing and
  * stays a plain token. No React, so the UI tests load it directly.
  */
-import { isolate, outcomeOf, stagedDomain, stagedDomainLabel, type StagedOutcome, type StagedWrite } from "./stagedWrite";
+import { externalToolReceipt, isExternalToolDecision, isolate, outcomeOf, stagedDomain, stagedDomainLabel, type StagedOutcome, type StagedWrite } from "./stagedWrite";
 
 /** A prefix shorter than this never stands for an id. */
 export const MIN_PREFIX = 8;
@@ -53,19 +53,21 @@ export interface StagedChipView {
   /** English catalogue key. */
   status: string;
   outcome: StagedOutcome;
-  /** Only a waiting write has a review card to open. */
-  pending: boolean;
+  /** Waiting writes and active batches have a review card to open. */
+  reviewable: boolean;
 }
 
 /** What a chip shows for one write, read from the row as it is now. */
 export function stagedChipView(write: StagedWrite): StagedChipView {
   const outcome = outcomeOf(write);
+  const partial = write.batch?.status === "partial_failed" ? write.batch : null;
+  const toolStatus = isExternalToolDecision(write) ? externalToolReceipt(write).execution : null;
   return {
     title: isolate(write.title),
     app: write.app === null ? null : isolate(write.app),
     kind: stagedDomainLabel(stagedDomain(write)),
-    status: STATUS[outcome],
+    status: partial ? (partial.completedCount > 0 ? "Partially applied" : "Paused") : toolStatus ?? STATUS[outcome],
     outcome,
-    pending: outcome === "pending",
+    reviewable: outcome === "pending" || partial !== null,
   };
 }
