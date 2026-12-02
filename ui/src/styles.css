@@ -3499,6 +3499,42 @@ button.refchip:hover {
 .fin-table tbody tr + tr td { border-top: 1px solid var(--board-surface-hairline); }
 .fin-table tbody tr:hover td { background: var(--board-surface-recessed); }
 
+/* Project Profit & Loss Statement & Cash Flow strip. */
+.fin-statement-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem 1rem; }
+.fin-statement-summary-grid { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: .75rem; }
+@media (width >= 768px) { .fin-statement-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.fin-cash-grid { display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: .75rem; }
+@media (width >= 640px) { .fin-cash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (width >= 1024px) { .fin-cash-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.fin-statement-tile { border: 0; border-radius: .5rem; background: var(--board-surface-recessed); padding: 12px 14px; min-width: 0; }
+.fin-toggle-pill { display: inline-flex; align-items: center; gap: .35rem; border: 0; border-radius: 999px; padding: .35rem .7rem; background: var(--board-surface-recessed); color: var(--color-ink-300); font-size: var(--text-micro); font-weight: 500; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.fin-toggle-pill:hover { background: var(--board-surface-recessed-hover); color: var(--color-ink-100); }
+.fin-toggle-pill.is-on { background: color-mix(in srgb, var(--color-warn) 16%, var(--board-surface-recessed)); color: var(--color-warn); }
+.fin-preset-chip { border: 0; border-radius: 999px; padding: .2rem .55rem; background: var(--board-surface-card); color: var(--color-ink-300); font-size: var(--text-micro); cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.fin-preset-chip:hover { background: var(--board-surface-card-hover); color: var(--color-ink-100); }
+.fin-inline-action { border: 0; background: transparent; padding: 0 .25rem; color: var(--color-ink-400); font-size: var(--text-micro); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.fin-inline-action:hover { color: var(--color-accent); }
+.fin-statement-table tbody tr.fin-statement-sec-row:hover td { background: transparent; }
+.fin-statement-sec-row td { padding-top: 1.05rem; padding-bottom: .35rem; border-top: 0 !important; }
+.fin-statement-sec-label { font-size: var(--text-micro); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--color-ink-400); }
+.fin-statement-subtotal td { background: var(--board-surface-recessed); border-top: 1px solid var(--board-surface-hairline); }
+.fin-statement-total td { background: var(--board-surface-recessed-hover); border-top: 2px solid var(--board-surface-hairline); padding-top: .75rem; padding-bottom: .75rem; }
+
+@media print {
+  header, nav, .fin-no-print, .fin-tabs, .fin-kpi-grid { display: none !important; }
+  .fin-statement-root { color: #111827; background: #fff; }
+  .fin-statement-root .text-ink-100,
+  .fin-statement-root .text-ink-200 { color: #111827 !important; }
+  .fin-statement-root .text-ink-300,
+  .fin-statement-root .text-ink-400,
+  .fin-statement-root .text-ink-500 { color: #4b5563 !important; }
+  .fin-statement-root .fin-card,
+  .fin-statement-root .fin-statement-tile { background: #fff !important; border: 1px solid #e5e7eb; padding: 12px 14px; }
+  .fin-statement-root .fin-chip { background: #f3f4f6 !important; color: #111827 !important; border: 1px solid #d1d5db; }
+  .fin-statement-root .fin-statement-subtotal td { background: #f9fafb !important; }
+  .fin-statement-root .fin-statement-total td { background: #f3f4f6 !important; border-top: 2px solid #9ca3af !important; }
+}
+
 /* Delivery checkpoints: the goal and calendar lead; work is expandable. */
 .roadmap-notice { padding: .85rem 1.1rem; margin-bottom: 1.25rem; border-left: 3px solid var(--color-ink-600); border-radius: .45rem; background: var(--board-surface-card); color: var(--color-ink-400); font-size: .8125rem; line-height: 1.6; }
 .project-card-padding { padding: 18px 20px; }

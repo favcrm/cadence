@@ -321,8 +321,11 @@ export interface ProjectBudgetLine {
   vendor_name: string;
   currency: string;
   budget_minor: number;
+  approved_variation_cost_minor?: number;
+  revised_budget_minor?: number;
   committed_minor: number;
   actual_minor: number;
+  forecast_cost_minor?: number;
 }
 
 export interface ProjectVariation {
@@ -398,6 +401,10 @@ export interface ProjectFinancialsSummary {
     committed_minor: number;
     actual_minor: number;
     billed_minor: number;
+    collected_minor?: number;
+    paid_minor?: number;
+    forecast_cost_minor?: number;
+    forecast_profit_minor?: number;
     forecast_margin_pct: number;
     pending_variations: number;
     pending_bills: number;

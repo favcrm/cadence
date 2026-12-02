@@ -3,8 +3,10 @@ import { api } from "../../lib/api";
 import { useLocale } from "../../lib/locale";
 import type { ProjectFinancialsSummary, ProjectInvoiceBill } from "../../lib/types";
 import Button from "../../ui/Button";
+import ProfitStatement from "./ProfitStatement";
+import { buildProfitStatement, fmtDelta, fmtMoney } from "./profitStatementModel";
 
-type SubTab = "budget" | "quotations" | "invoices" | "vendors";
+type SubTab = "statement" | "budget" | "quotations" | "invoices" | "vendors";
 
 type SummaryWithCompat = ProjectFinancialsSummary & {
   bills?: ProjectInvoiceBill[];
@@ -38,28 +40,16 @@ function statusPresentation(status: string): { label: string; tone: string } {
   return { label: status.replaceAll("_", " "), tone: "" };
 }
 
-function fmtMoney(minor: number | undefined | null, currency: string): string {
-  if (typeof minor !== "number" || !Number.isFinite(minor)) return "—";
-  const major = minor / 100;
-  return `${currency}${major.toLocaleString("en-US", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
-function fmtDelta(minor: number | undefined | null, currency: string): string {
-  if (typeof minor !== "number" || !Number.isFinite(minor)) return "—";
-  if (minor > 0) return `+${fmtMoney(minor, currency)}`;
-  if (minor < 0) return `-${fmtMoney(Math.abs(minor), currency)}`;
-  return fmtMoney(0, currency);
-}
-
 export default function ProjectFinancials({
   project,
+  projectTitle,
+  clientName,
   readOnly,
   onToast,
 }: {
   project: string;
+  projectTitle?: string;
+  clientName?: string;
   readOnly: boolean;
   onToast: (text: string) => void;
 }) {
@@ -67,7 +57,7 @@ export default function ProjectFinancials({
   const [data, setData] = useState<ProjectFinancialsSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<SubTab>("budget");
+  const [tab, setTab] = useState<SubTab>("statement");
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Quick-add form toggles
@@ -264,11 +254,13 @@ export default function ProjectFinancials({
   const invoicesBills = compat?.invoices_bills ?? compat?.bills ?? [];
   const vendors = data?.vendors ?? [];
 
-  const contractMinor = kpis?.contract_minor ?? kpis?.contract_value_minor;
-  const actualMinor = kpis?.actual_minor ?? kpis?.actual_spend_minor;
-  const marginText =
-    typeof kpis?.forecast_margin_pct === "number" && Number.isFinite(kpis.forecast_margin_pct)
-      ? `${kpis.forecast_margin_pct.toFixed(1)}%`
+  const statement = data ? buildProfitStatement(data, { includePendingVariations: false }) : null;
+  const contractMinor = statement?.projectedRevenueMinor ?? kpis?.contract_minor ?? kpis?.contract_value_minor;
+  const actualMinor = statement?.totalActualMinor ?? kpis?.actual_minor ?? kpis?.actual_spend_minor;
+  const marginText = statement
+    ? `${statement.estimatedMarginPct.toFixed(1)}% ${t("margin")}`
+    : typeof kpis?.forecast_margin_pct === "number" && Number.isFinite(kpis.forecast_margin_pct)
+      ? `${kpis.forecast_margin_pct.toFixed(1)}% ${t("margin")}`
       : "—";
 
   return (
@@ -283,15 +275,20 @@ export default function ProjectFinancials({
         <div className="fin-kpi-grid">
           {[
             { label: t("Contract Value"), value: fmtMoney(contractMinor, cur) },
-            { label: t("Budget"), value: fmtMoney(kpis.budget_minor, cur) },
-            { label: t("Committed"), value: fmtMoney(kpis.committed_minor, cur) },
+            { label: t("Budget"), value: fmtMoney(statement?.totalRevisedBudgetMinor ?? kpis.budget_minor, cur) },
+            { label: t("Committed"), value: fmtMoney(statement?.totalCommittedMinor ?? kpis.committed_minor, cur) },
             { label: t("Actual Spend"), value: fmtMoney(actualMinor, cur) },
-            { label: t("Billed"), value: fmtMoney(kpis.billed_minor, cur) },
-            { label: t("Forecast Margin"), value: marginText },
+            { label: t("Billed"), value: fmtMoney(statement?.billedMinor ?? kpis.billed_minor, cur) },
+            {
+              label: t("Forecast Profit"),
+              value: statement ? fmtMoney(statement.estimatedProfitMinor, cur) : marginText,
+              sub: statement ? marginText : undefined,
+            },
           ].map((k) => (
             <div key={k.label} className="fin-kpi-card">
               <div className="text-micro text-ink-500">{k.label}</div>
               <div className="mt-1 text-cardtitle font-semibold text-ink-100 num">{k.value}</div>
+              {"sub" in k && k.sub && <div className="mt-0.5 text-micro text-ink-400 num">{k.sub}</div>}
             </div>
           ))}
         </div>
@@ -300,6 +297,7 @@ export default function ProjectFinancials({
       <div className="fin-tabs" role="tablist" aria-label={t("Financials")}>
         {(
           [
+            ["statement", t("Profit Statement"), budgetLines.length],
             ["budget", t("Budget & Margin"), budgetLines.length + variations.length],
             ["quotations", t("Quotations"), quotations.length],
             ["invoices", t("Invoices & Bills"), invoicesBills.length],
@@ -319,6 +317,19 @@ export default function ProjectFinancials({
           </button>
         ))}
       </div>
+
+      {tab === "statement" && data && (
+        <ProfitStatement
+          project={project}
+          projectTitle={projectTitle}
+          clientName={clientName}
+          data={data}
+          readOnly={readOnly}
+          onChanged={reload}
+          onToast={onToast}
+          onError={setError}
+        />
+      )}
 
       {tab === "budget" && data && (
         <div className="space-y-4">
