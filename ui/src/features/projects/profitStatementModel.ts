@@ -68,7 +68,6 @@ export interface ProfitStatementData {
   totalRevisedBudgetMinor: number;
   totalCommittedMinor: number;
   totalActualMinor: number;
-  totalEtcMinor: number;
   totalForecastCostMinor: number;
   totalVarianceMinor: number;
   originalProfitMinor: number;
@@ -79,10 +78,7 @@ export interface ProfitStatementData {
   marginDriftPts: number;
   actualToDateProfitMinor: number;
   billedMinor: number;
-  draftedInvoiceMinor: number;
-  issuedInvoiceMinor: number;
   collectedMinor: number;
-  receivableMinor: number;
   unbilledMinor: number;
   billsApprovedMinor: number;
   paidOutMinor: number;
@@ -212,8 +208,6 @@ export function buildProfitStatement(
   }
 
   let billedFromRows = 0;
-  let draftedInvoiceMinor = 0;
-  let issuedInvoiceMinor = 0;
   let collectedFromRows = 0;
   let billsApprovedMinor = 0;
   let paidFromRows = 0;
@@ -224,11 +218,7 @@ export function buildProfitStatement(
       if (b.status !== "scheduled" && b.status !== "ready_to_draft") {
         billedFromRows += amt;
       }
-      if (b.status === "drafted" || b.status === "draft_in_accounting") {
-        draftedInvoiceMinor += amt;
-      } else if (b.status === "issued") {
-        issuedInvoiceMinor += amt;
-      } else if (b.status === "paid") {
+      if (b.status === "paid") {
         collectedFromRows += amt;
       }
       continue;
@@ -349,7 +339,6 @@ export function buildProfitStatement(
     costLines.length > 0
       ? costLines.reduce((acc, c) => acc + c.forecastCostMinor, 0)
       : Math.max(totalRevisedBudgetMinor, totalCommittedMinor, totalActualMinor);
-  const totalEtcMinor = Math.max(0, totalForecastCostMinor - totalActualMinor);
   const totalVarianceMinor = totalRevisedBudgetMinor - totalForecastCostMinor;
 
   const originalProfitMinor = baseContractMinor - totalOriginalBudgetMinor;
@@ -365,7 +354,6 @@ export function buildProfitStatement(
   const paidOutMinor = typeof kpis.paid_minor === "number" ? kpis.paid_minor : paidFromRows;
   const actualToDateProfitMinor = billedMinor - totalActualMinor;
 
-  const receivableMinor = Math.max(0, billedMinor - collectedMinor);
   const unbilledMinor = Math.max(0, projectedRevenueMinor - billedMinor);
   const effectiveBillsApproved = Math.max(billsApprovedMinor, totalActualMinor);
   const payableMinor = Math.max(0, effectiveBillsApproved - paidOutMinor);
@@ -395,7 +383,6 @@ export function buildProfitStatement(
     totalRevisedBudgetMinor,
     totalCommittedMinor,
     totalActualMinor,
-    totalEtcMinor,
     totalForecastCostMinor,
     totalVarianceMinor,
     originalProfitMinor,
@@ -406,10 +393,7 @@ export function buildProfitStatement(
     marginDriftPts,
     actualToDateProfitMinor,
     billedMinor,
-    draftedInvoiceMinor,
-    issuedInvoiceMinor,
     collectedMinor,
-    receivableMinor,
     unbilledMinor,
     billsApprovedMinor: effectiveBillsApproved,
     paidOutMinor,
