@@ -24,12 +24,10 @@ interface ProviderCopy {
   loadingLabel: string;
   pinButton: string;
   selectPrompt: string;
-  changedHint: string;
-  unchangedHint: string;
   footerLock: string;
   loadError: string;
   saveError: string;
-  successPrefix: string;
+  successTemplate: string;
 }
 
 const PROVIDER_COPY: Record<AssetPinningProvider, ProviderCopy> = {
@@ -48,14 +46,11 @@ const PROVIDER_COPY: Record<AssetPinningProvider, ProviderCopy> = {
     loadingLabel: "Loading ad accounts",
     pinButton: "Pin ad account",
     selectPrompt: "Select an ad account above to pin.",
-    changedHint:
-      "Pin applies to Meta Ads tools and spend effects for this connection; it does not change Meta Ads.",
-    unchangedHint: "This ad account is already pinned.",
     footerLock:
       "Only active selectable ad accounts can be pinned. Refreshing reads the provider and makes no change.",
     loadError: "The Meta ad account list is unavailable.",
     saveError: "The Meta ad account could not be pinned.",
-    successPrefix: "Pinned. Meta Ads tools for this connection now use",
+    successTemplate: "Pinned. Meta Ads tools for this connection now use {asset}.",
   },
   googleads: {
     heading: "Google Ads customer",
@@ -72,14 +67,11 @@ const PROVIDER_COPY: Record<AssetPinningProvider, ProviderCopy> = {
     loadingLabel: "Loading customers",
     pinButton: "Pin customer",
     selectPrompt: "Select a customer ID above to pin.",
-    changedHint:
-      "Pin applies to Google Ads tools and spend effects for this connection; it does not change Google Ads.",
-    unchangedHint: "This customer ID is already pinned.",
     footerLock:
       "Only accessible selectable customer IDs can be pinned. Refreshing reads the provider and makes no change.",
     loadError: "The Google Ads customer list is unavailable.",
     saveError: "The Google Ads customer could not be pinned.",
-    successPrefix: "Pinned. Google Ads tools for this connection now use",
+    successTemplate: "Pinned. Google Ads tools for this connection now use {asset}.",
   },
 };
 
@@ -155,7 +147,7 @@ export function ConnectionAssetPicker({
           ? reply.assets.find((entry) => sameAssetValue(provider, entry.value, reply.selected))
           : undefined;
         setPinnedLabel(match?.label ?? null);
-        onSelectedChange?.(match?.label ?? reply.selected ?? null);
+        onSelectedChange?.(match?.label || reply.selected || null);
       })
       .catch((e: unknown) => {
         if (!alive) return;
@@ -198,7 +190,12 @@ export function ConnectionAssetPicker({
         setPinnedLabel(reply.asset.label);
         setDraft(reply.asset.value);
         onSelectedChange?.(reply.asset.label || reply.asset.value);
-        setNote(`${copy.successPrefix} ${formatPinnedAsset(reply.asset.label, reply.asset.value)}.`);
+        setNote(
+          t(copy.successTemplate).replace(
+            "{asset}",
+            () => formatPinnedAsset(reply.asset.label, reply.asset.value),
+          ),
+        );
       })
       .catch((e: unknown) => {
         setError(e instanceof ApiError && e.message ? e.message : copy.saveError);
@@ -260,7 +257,7 @@ export function ConnectionAssetPicker({
         {loading && (
           <div className="grid gap-1.5" aria-label={t(copy.loadingLabel)} aria-busy="true">
             {[0, 1, 2].map((index) => (
-              <div key={index} className="h-11 rounded-md bg-ink-800/50 animate-pulse" />
+              <div key={index} className="conn-skeleton animate-pulse" />
             ))}
           </div>
         )}
@@ -426,7 +423,7 @@ export function ConnectionAssetPicker({
         {note && (
           <p className="flex items-start gap-1.5 text-label text-accent break-words" role="status">
             <IconCheck className="mt-0.5 shrink-0" />
-            <span>{t(note)}</span>
+            <span>{note}</span>
           </p>
         )}
 

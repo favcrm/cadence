@@ -5690,6 +5690,22 @@ const CAD2964_ZHTW: Record<string, string> = {
   "Removes grants and default property.": "同時移除授權與預設資源。",
   "Removes grants and pinned account.": "同時移除授權與釘選帳戶。",
   "Removes workspace grants.": "移除工作區存取授權。",
+  "Ad tools and spend mutations target one pinned Meta ad account for this connection.": "廣告工具與花費修改操作會套用至此連線單一釘選的 Meta 廣告帳戶。",
+  "Ad tools and spend mutations target one pinned Google Ads customer ID for this connection.": "廣告工具與花費修改操作會套用至此連線單一釘選的 Google Ads 客戶 ID。",
+  "Pinned. Meta Ads tools for this connection now use {asset}.": "已釘選。此連線的 Meta 廣告工具現已改用 {asset}。",
+  "Pinned. Google Ads tools for this connection now use {asset}.": "已釘選。此連線的 Google Ads 工具現已改用 {asset}。",
+  "Disconnecting disables this provider account and revokes its connection grants. The default Search Console property is removed. This cannot be undone — connecting the account again creates a new connection.": "中斷連線會停用此供應商帳戶並撤銷其連線授權，同時移除預設的 Search Console 資源。此操作無法復原；重新連結將建立新的連線。",
+  "Disconnecting disables this provider account and revokes its connection grants. Any pinned ad account is removed. This cannot be undone — connecting the account again creates a new connection.": "中斷連線會停用此供應商帳戶並撤銷其連線授權，同時移除已釘選的廣告帳戶。此操作無法復原；重新連結將建立新的連線。",
+  "Disconnecting disables this provider account and revokes its connection grants. This cannot be undone — connecting the account again creates a new connection.": "中斷連線會停用此供應商帳戶並撤銷其連線授權。此操作無法復原；重新連結將建立新的連線。",
+  "I understand disconnecting {connectionLabel} disables the provider account and removes its default property.": "我了解中斷 {connectionLabel} 連線會停用此供應商帳戶並移除其預設資源。",
+  "I understand disconnecting {connectionLabel} disables the provider account and removes its pinned account.": "我了解中斷 {connectionLabel} 連線會停用此供應商帳戶並移除其釘選帳戶。",
+  "I understand disconnecting {connectionLabel} disables the provider account and revokes its connection grants.": "我了解中斷 {connectionLabel} 連線會停用此供應商帳戶並撤銷其連線授權。",
+  "Verify sign-in…": "驗證登入…",
+  "Opening…": "正在開啟…",
+  "Opens the trusted entry page; one explicit sign-in check, no email": "開啟受信任的登入驗證頁面；只進行一次明確的登入驗證，不會寄送郵件",
+  "Replace via secure entry…": "透過安全頁面取代憑證…",
+  "Legacy direct-input path — explicitly unprotected same-account transport": "舊式直接輸入路徑 — 明確未受保護的同帳戶傳輸",
+  "Listing and local configuration reads never contact this account's network. Verification, when offered, is a separate explicit human action on the trusted entry page with a one-use nonce; its result is evidence only — it grants no execution permission and proves no message delivery or sender entitlement.": "清單與本機設定讀取不會連線至此帳戶的外部網路。若提供驗證，則須由使用者在受信任驗證頁面以單次 nonce 明確執行；驗證結果僅作佐證，不賦予執行權限，也不證明實際寄達或寄件資格。",
 };
 for (const [key, value] of Object.entries(CAD2964_ZHTW)) {
   if (!(key in zhTW)) zhTW[key] = value;

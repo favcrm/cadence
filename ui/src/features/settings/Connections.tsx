@@ -1416,7 +1416,7 @@ function SearchConsoleProperty({
         setNote(
           t("Default updated. Search Console reports without site_url now use {siteUrl}.").replace(
             "{siteUrl}",
-            reply.site.site_url,
+            () => reply.site.site_url,
           ),
         );
         onChanged?.();
@@ -1507,7 +1507,7 @@ function SearchConsoleProperty({
         {loading && (
           <div className="grid gap-1.5" aria-label={t("Loading properties")} aria-busy="true">
             {[0, 1, 2].map((index) => (
-              <div key={index} className="h-11 rounded-md bg-ink-800/50 animate-pulse" />
+              <div key={index} className="conn-skeleton animate-pulse" />
             ))}
           </div>
         )}
@@ -1985,7 +1985,7 @@ function ConnectionDetailBody({
   return (
     <div className="conn-detail-stack">
       {!inDrawer && (
-        <dl className="conn-tech-dl mt-0">
+        <dl className="conn-tech-dl conn-tech-dl-inline">
           <dt>{t("Account")}</dt>
           <dd>{hosted ? hostedAccountLine(row, hosted) : `${row.provider} · ${row.account}`}</dd>
           {hosted && (
@@ -2075,7 +2075,7 @@ function ConnectionDetailBody({
         </p>
       )}
 
-      {managed && rotating && (hostedBoard || !entryRequired) && (
+      {canWrite && managed && rotating && (hostedBoard || !entryRequired) && (
         <div className="conn-group">
           <RotateForm row={row} hostedBoard={hostedBoard} onDone={onChanged} onClose={() => setRotating(false)} />
         </div>
@@ -2183,7 +2183,7 @@ function ConnectionDetailActions({
     rotateViaEntry,
   } = actions;
 
-  if (managed && revoking) {
+  if (canWrite && managed && revoking) {
     return (
       <RevokeConfirm
         row={row}
@@ -2394,7 +2394,7 @@ function ConnectionDetailDrawer({
       className="conn-drawer"
       label={title}
       kicker={kicker}
-      avatar={<span aria-hidden="true">{monogram}</span>}
+      avatar={monogram}
       title={title}
       subtitle={subtitle}
       pills={
@@ -2409,7 +2409,10 @@ function ConnectionDetailDrawer({
             </span>
           )}
           {activeTarget && targetPrefix && (
-            <span className="chip conn-chip-accent num">
+            <span
+              className="chip conn-chip-accent num truncate max-w-[16rem]"
+              title={`${targetPrefix}: ${activeTarget}`}
+            >
               {targetPrefix}: {activeTarget}
             </span>
           )}

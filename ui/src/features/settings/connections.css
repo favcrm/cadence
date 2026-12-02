@@ -541,23 +541,33 @@
   --conn-section-shadow: 0 1px 2px rgb(0 0 0 / 0.045);
 }
 
-.conn-drawer,
-.conn-drawer .s-drawer-top,
-.conn-drawer .s-drawer-foot {
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .conn-drawer,
+  :root:not([data-theme="dark"]) .conn-detail-surface {
+    --conn-drawer-canvas: var(--color-ink-800);
+    --conn-section-surface: var(--color-ink-850);
+    --conn-section-inset: var(--color-ink-800);
+    --conn-section-shadow: 0 1px 2px rgb(0 0 0 / 0.045);
+  }
+}
+
+.s-drawer.conn-drawer[data-scrim="board"],
+.s-drawer.conn-drawer[data-scrim="board"] .s-drawer-top,
+.s-drawer.conn-drawer[data-scrim="board"] .s-drawer-foot {
   background: var(--conn-drawer-canvas);
   border-top: 0;
   border-bottom: 0;
 }
 
-.conn-drawer .s-drawer-top {
+.s-drawer.conn-drawer[data-scrim="board"] .s-drawer-top {
   padding: 1.15rem 1.3rem 0.65rem;
 }
 
-.conn-drawer .s-drawer-body {
+.s-drawer.conn-drawer[data-scrim="board"] .s-drawer-body {
   padding: 0.7rem 1.3rem 1.4rem;
 }
 
-.conn-drawer .s-drawer-foot {
+.s-drawer.conn-drawer[data-scrim="board"] .s-drawer-foot {
   padding: 0.75rem 1.3rem 1.1rem;
 }
 
@@ -573,6 +583,14 @@
   background: color-mix(in srgb, var(--color-accent) 8%, var(--color-ink-850));
   color: var(--color-ink-100);
   box-shadow: var(--conn-section-shadow);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .conn-drawer .s-drawer-avatar {
+    background: color-mix(in srgb, var(--color-accent) 8%, var(--color-ink-850));
+    color: var(--color-ink-100);
+    box-shadow: var(--conn-section-shadow);
+  }
 }
 
 .conn-chip-ok {
@@ -603,6 +621,18 @@
 :root[data-theme="light"] .conn-chip-accent {
   background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   color: var(--color-ink-100);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .conn-chip-muted {
+    background: color-mix(in srgb, var(--color-ink-700) 75%, transparent);
+    color: var(--color-ink-200);
+  }
+
+  :root:not([data-theme="dark"]) .conn-chip-accent {
+    background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+    color: var(--color-ink-100);
+  }
 }
 
 .conn-chip-dot {
@@ -890,6 +920,10 @@
   min-width: 0;
 }
 
+.conn-tech-dl-inline {
+  margin-top: 0;
+}
+
 .conn-tech-dl dt {
   color: var(--color-ink-500);
 }
@@ -910,15 +944,23 @@
   min-width: 0;
 }
 
-.conn-foot-danger {
+.conn-drawer .btn.btn-ghost.conn-foot-danger,
+.conn-detail-surface .btn.btn-ghost.conn-foot-danger {
   background: transparent;
   border-color: transparent;
   color: var(--color-fail);
 }
 
-.conn-foot-danger:hover:not(:disabled) {
+.conn-drawer .btn.btn-ghost.conn-foot-danger:hover:not(:disabled):not([aria-disabled="true"]),
+.conn-detail-surface .btn.btn-ghost.conn-foot-danger:hover:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--color-fail) 12%, transparent);
   color: var(--color-fail);
+}
+
+.conn-skeleton {
+  height: 2.75rem;
+  border-radius: 0.45rem;
+  background: var(--conn-section-inset);
 }
 
 .conn-revoke-panel {
@@ -946,16 +988,21 @@
 }
 
 @media (max-width: 640px) {
-  .conn-drawer .s-drawer-top {
+  .s-drawer.conn-drawer[data-scrim="board"] .s-drawer-top {
     padding: 1rem 1rem 0.55rem;
   }
 
-  .conn-drawer .s-drawer-body {
+  .s-drawer.conn-drawer[data-scrim="board"] .s-drawer-body {
     padding: 0.65rem 1rem 1.25rem;
   }
 
-  .conn-drawer .s-drawer-foot {
+  .s-drawer.conn-drawer[data-scrim="board"] .s-drawer-foot {
     padding: 0.7rem 1rem 0.95rem;
+  }
+
+  .conn-asset-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .conn-tech-dl {
