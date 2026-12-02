@@ -1,6 +1,9 @@
+import type * as DeliverableCardModule from "../src/features/issues/DeliverableCard";
 import type * as EvidenceModule from "../src/features/issues/Evidence";
 import type * as SessionKeyModule from "../src/lib/sessionKey";
 import type * as PrivateSessionModule from "../src/lib/privateSession";
+import type * as LocaleModule from "../src/lib/locale";
+import type { IssueDetail } from "../src/lib/types";
 export {};
 
 declare function require(name: string): any;
@@ -83,6 +86,8 @@ async function run() {
     deliverableDisplayName,
     rasterMimeFromBytes,
   } = require("../src/features/issues/Evidence") as typeof EvidenceModule;
+  const { default: DeliverableCard } = require("../src/features/issues/DeliverableCard") as typeof DeliverableCardModule;
+  const { LocaleProvider } = require("../src/lib/locale") as typeof LocaleModule;
   const { setSessionKey } = require("../src/lib/sessionKey") as typeof SessionKeyModule;
   const {
     allowPrivateReads,
@@ -143,6 +148,9 @@ async function run() {
   URL.createObjectURL = () => `blob:http://localhost/cad2277-${++counter}`;
   URL.revokeObjectURL = () => {};
 
+  const quote = "item,amount\nDesign,1200\n";
+  const quoteSha = "be962ea0634532428211d8344f60bb132f588ae4db2de1e9fbfe03e38834c458";
+  const quotePath = "/api/issues/CAD-2277/artifacts/hosted%3Aquote.csv";
   const payloads: Record<string, string | Uint8Array<ArrayBuffer>> = {
     "/api/issues/CAD-2277/artifacts/hosted%3Ascreenshot--art-7460ce3f47a4471391033ccad49faacd-v1.png":
       pngBytes,
@@ -155,6 +163,8 @@ async function run() {
     "/api/issues/CAD-2277/artifacts/bundle.zip": "PK\u0003\u0004",
     "/api/issues/CAD-2277/artifacts/metrics.csv": "name,value\r\nalpha,\"one,two\"\r\n",
     "/api/issues/CAD-2277/artifacts/legacy.csv": new Uint8Array([0x78, 0x0a, 0xe9, 0x0a]),
+    [quotePath]: "item,amount\nDesign,2500\n",
+    [`${quotePath}?sha256=${quoteSha}`]: quote,
   };
 
   globalThis.fetch = async (input) => {
@@ -175,6 +185,44 @@ async function run() {
   setSessionKey("cad2277-session");
 
   try {
+    const issue: IssueDetail = {
+      id: "CAD-2277", project: "fitout", title: "Review supplier quote", status: "review",
+      status_source: "file", priority: "P2", created: "2026-11-15", rev: "fixture",
+      blocked: false, container: false, ready: false, checks: { done: 0, total: 0 },
+      work: { type: "task", type_source: "implicit", weight: 1 },
+      blocked_by: [], paths: [], refs: [], relates: [], tags: [],
+      links: { children: [], blocked_by: [], blocks: [], relates: [], duplicates: [] },
+      frontmatter: {}, body: "", path: "", comments: [], notes_chain: [], artifacts: [], activity: [],
+    };
+    const submission = {
+      version: 1, status: "submitted", submitted_by: "Estimator",
+      summary: "Supplier proposal", artifact: "hosted:quote.csv",
+    };
+    const renderReview = (artifactPin?: NonNullable<IssueDetail["deliverable"]>["artifact_pin"]) =>
+      React.act(async () => {
+        root.render(React.createElement(LocaleProvider, null, React.createElement(DeliverableCard, {
+          issue: { ...issue, deliverable: { ...submission, artifact_pin: artifactPin } },
+          hosted: true, readOnly: false, onUpdated: () => {},
+        })));
+      });
+    const action = (label: string) =>
+      Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === label);
+
+    await renderReview();
+    assert(action("Approve v1")?.disabled !== false, "An owner cannot approve an unpinned named submission");
+    await click(action("Request changes") ?? null);
+    assert(host.querySelector('input[placeholder="What should be revised?"]'),
+      "An owner can ask for the file to be resubmitted");
+    await click(action("Cancel") ?? null);
+
+    await renderReview({ sha256: quoteSha, size: quote.length });
+    assert(action("Approve v1")?.disabled === false, "The pinned version can be approved");
+    await click(host.querySelector('button[aria-label="Preview quote.csv"]'));
+    await flush();
+    assert(document.querySelector('[data-artifact-view="csv"]')?.textContent?.includes("1200"),
+      "The approval preview opens the submitted quote, not a newer file with the same name");
+    await closeDrawer();
+
     await React.act(async () => {
       root.render(
         React.createElement(Evidence, {
