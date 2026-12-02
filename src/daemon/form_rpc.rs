@@ -27,7 +27,7 @@ impl Shared {
         }
         let (_alias, message) =
             self.master_live_turn("master ask-form", "asks with forms", peer_pid)?;
-        let form = cadence_core::agent_form::check(required_field(params, "form")?)?;
+        let form = cadence_core::agent_surface::check(required_field(params, "form")?)?;
         let master = self.store.agent(crate::master::ALIAS)?;
         let thread = self
             .store

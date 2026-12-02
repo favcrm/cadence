@@ -1,0 +1,108 @@
+{
+  "input": {
+    "v": 1,
+    "op": "agent.surface.compile",
+    "input": {
+      "spec": {
+        "kind": "compare",
+        "id": "cutoff",
+        "title": "Shipping Cutoff",
+        "options": [
+          {
+            "id": "a",
+            "title": "Dec 18",
+            "badge": "Recommended",
+            "badgeTone": "ok",
+            "recommended": true,
+            "details": [
+              {
+                "label": "SLA",
+                "value": "97.8%"
+              }
+            ]
+          },
+          {
+            "id": "b",
+            "title": "Dec 21",
+            "details": [
+              {
+                "label": "SLA",
+                "value": "91.2%"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "op": "agent.surface.compile",
+    "value": {
+      "valid": true,
+      "form": {
+        "version": "1.0",
+        "createSurface": {
+          "surfaceId": "cutoff",
+          "catalogId": "https://cadencecloud.app/catalogs/chat/v2.json",
+          "dataModel": {
+            "options": [
+              {
+                "id": "a",
+                "title": "Dec 18",
+                "badge": "Recommended",
+                "badgeTone": "ok",
+                "recommended": true,
+                "details": [
+                  {
+                    "label": "SLA",
+                    "value": "97.8%"
+                  }
+                ]
+              },
+              {
+                "id": "b",
+                "title": "Dec 21",
+                "details": [
+                  {
+                    "label": "SLA",
+                    "value": "91.2%"
+                  }
+                ]
+              }
+            ]
+          },
+          "components": [
+            {
+              "id": "root",
+              "component": "Card",
+              "child": "body"
+            },
+            {
+              "id": "body",
+              "component": "Column",
+              "children": [
+                "title",
+                "compare"
+              ]
+            },
+            {
+              "id": "title",
+              "component": "Text",
+              "text": "Shipping Cutoff"
+            },
+            {
+              "id": "compare",
+              "component": "OptionCompare",
+              "options": {
+                "@path": "/options"
+              }
+            }
+          ]
+        }
+      },
+      "fallback": "Shipping Cutoff\n- Dec 18 (Recommended): SLA: 97.8%\n- Dec 21: SLA: 91.2%",
+      "digest": "38f0002186a07543a707aca9629d8e395387f64ccbd797d49df1238b7f05ca26"
+    }
+  }
+}

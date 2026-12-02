@@ -1,0 +1,73 @@
+{
+  "input": {
+    "v": 1,
+    "op": "agent.surface.check",
+    "input": {
+      "form": {
+        "version": "1.0",
+        "createSurface": {
+          "surfaceId": "bad",
+          "catalogId": "https://cadencecloud.app/catalogs/chat/v2.json",
+          "dataModel": {
+            "secret": "x",
+            "items": [
+              {
+                "label": "A",
+                "amount": 1
+              },
+              {
+                "label": "B",
+                "amount": 2
+              }
+            ]
+          },
+          "components": [
+            {
+              "id": "root",
+              "component": "Column",
+              "children": [
+                "bk",
+                "btn"
+              ]
+            },
+            {
+              "id": "bk",
+              "component": "Breakdown",
+              "items": {
+                "@path": "/items"
+              }
+            },
+            {
+              "id": "btn",
+              "component": "Button",
+              "child": "lbl",
+              "action": {
+                "event": {
+                  "name": "answer",
+                  "context": {
+                    "s": {
+                      "@path": "/secret"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "id": "lbl",
+              "component": "Text",
+              "text": "Send"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "op": "agent.surface.check",
+    "value": {
+      "valid": false,
+      "message": "form /createSurface/components: Button 'btn' context 's' must bind a rendered Breakdown input, not hidden data"
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import type { SseEvent } from "../../lib/sse";
 import { answeredData, parse, walk } from "./formModel";
+import { surfaceAnswerKnown } from "./surfaceModel";
 import { unwrapHarnessText } from "./turnText";
 
 /**
@@ -352,6 +353,7 @@ function formAnswerShown(entry: ThreadEntry, surfaces: Map<string, ThreadEntry>)
   for (const ref of refs) {
     if (!ref || typeof ref !== "object" || (ref as { kind?: unknown }).kind !== "surface") continue;
     const form = surfaces.get(String((ref as { id?: unknown }).id));
+    if (form && surfaceAnswerKnown(form, entry.text)) return true;
     const surface = form ? parse(form) : null;
     if (surface && answeredData(walk(surface.comps), surface.data, entry.text).known) return true;
   }

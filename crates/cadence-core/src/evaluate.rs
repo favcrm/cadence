@@ -162,6 +162,14 @@ pub enum Operation {
     /// (CAD-2345). The same answer shape as `agent.form.check`, plus `form`.
     #[serde(rename = "agent.form.compile")]
     AgentFormCompile(FormCompileInput),
+    /// Check one agent surface (`BASIC_CATALOG` or `CHAT_V2_CATALOG`) against
+    /// the surface gate the native daemon enforces (CAD-2970).
+    #[serde(rename = "agent.surface.check")]
+    AgentSurfaceCheck(FormCheckInput),
+    /// Compile a flat surface spec (`form`, `metrics`, `breakdown`, `table`,
+    /// `compare`) into an A2UI envelope and check it (CAD-2970).
+    #[serde(rename = "agent.surface.compile")]
+    AgentSurfaceCompile(FormCompileInput),
 }
 
 /// Input of `agent.form.compile`.
@@ -236,6 +244,42 @@ pub struct FormCheckValue {
 
 fn form_check(input: &FormCheckInput) -> FormCheckValue {
     match crate::agent_form::check(&input.form) {
+        Ok(form) => FormCheckValue {
+            valid: true,
+            fallback: Some(form.fallback),
+            digest: Some(form.digest),
+            message: None,
+        },
+        Err(error) => FormCheckValue {
+            valid: false,
+            fallback: None,
+            digest: None,
+            message: Some(error.to_string()),
+        },
+    }
+}
+
+fn surface_compile(input: &FormCompileInput) -> FormCompileValue {
+    match crate::agent_surface::compile(&input.spec) {
+        Ok(form) => FormCompileValue {
+            valid: true,
+            form: Some(form.envelope),
+            fallback: Some(form.fallback),
+            digest: Some(form.digest),
+            message: None,
+        },
+        Err(error) => FormCompileValue {
+            valid: false,
+            form: None,
+            fallback: None,
+            digest: None,
+            message: Some(error.to_string()),
+        },
+    }
+}
+
+fn surface_check(input: &FormCheckInput) -> FormCheckValue {
+    match crate::agent_surface::check(&input.form) {
         Ok(form) => FormCheckValue {
             valid: true,
             fallback: Some(form.fallback),
@@ -819,6 +863,10 @@ pub enum OpValue {
     FormCheck(FormCheckValue),
     #[serde(rename = "agent.form.compile")]
     FormCompile(FormCompileValue),
+    #[serde(rename = "agent.surface.check")]
+    SurfaceCheck(FormCheckValue),
+    #[serde(rename = "agent.surface.compile")]
+    SurfaceCompile(FormCompileValue),
 }
 
 /// Success response.
@@ -1138,6 +1186,10 @@ fn dispatch(input: &[u8]) -> Result<OpValue, Refusal> {
         Operation::WorksExportCheck(input) => Ok(OpValue::Export(export_check(&input))),
         Operation::AgentFormCheck(input) => Ok(OpValue::FormCheck(form_check(&input))),
         Operation::AgentFormCompile(input) => Ok(OpValue::FormCompile(form_compile(&input))),
+        Operation::AgentSurfaceCheck(input) => Ok(OpValue::SurfaceCheck(surface_check(&input))),
+        Operation::AgentSurfaceCompile(input) => {
+            Ok(OpValue::SurfaceCompile(surface_compile(&input)))
+        }
     }
 }
 

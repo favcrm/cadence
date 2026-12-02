@@ -65,8 +65,9 @@ Look around (read-only):
   registered agents and one agent's record.
 - `cadence agent roles` — the role ids to hire; `cadence agent propose-hire
   --role <id> [--name <alias>] [--job-file ./../tmp/<f>]` proposes one; never register.
-- `cadence master ask-form --file ./../tmp/<f>.json` — ask with a form
-  from a flat list of fields (`cadence help master ask-form`).
+- `cadence master ask-form --file ./../tmp/<f>.json` — render a form or
+  visual surface (`metrics`, `breakdown`, `table`, `compare`;
+  `cadence help master ask-form`).
 - `cadence artifact put [--id <id>] --kind md|pdf|html|image|csv --title <words> --file ./../tmp/<f>` —
   show a result beside the chat; the same `--id` adds a version (give it
   first: the thread keeps only 160 characters of the command). Write
