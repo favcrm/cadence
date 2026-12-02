@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslate } from "../../lib/locale";
 import type { AgentFeedItem, DocumentFollowUp } from "../../lib/types";
 import Button from "../../ui/Button";
@@ -19,6 +19,7 @@ export type RailFeedTarget =
   | { kind: "feed_item"; item: AgentFeedItem }
   | { kind: "document"; doc: DocumentFollowUp & { outcome: "approved" | "delivered" } }
   | { kind: "staged_receipt"; write: StagedWrite }
+  | { kind: "missing_receipt"; id: string }
   | { kind: "info_need"; need: HomeNeed };
 
 /**
@@ -52,10 +53,10 @@ export default function RailFeedDrawer({
   const [rawState, setRawState] = useState<{ target: RailFeedTarget | string | null; open: boolean }>({ target: null, open: false });
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const receiptPanel = useRef<HTMLDivElement>(null);
-  const rawTarget = target?.kind === "staged_receipt" ? target.write.id : target;
+  const rawTarget = target?.kind === "staged_receipt" ? target.write.id : target?.kind === "missing_receipt" ? null : target;
   const showRaw = rawState.target === rawTarget && rawState.open;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setRawState({ target: rawTarget ?? null, open: false });
   }, [rawTarget]);
   useEffect(() => {
@@ -267,18 +268,19 @@ export default function RailFeedDrawer({
     );
   }
 
-  if (target.kind === "staged_receipt") {
-    const write = target.write;
-    const outcome = outcomeOf(write);
-    const when = ageText(write.decidedAt ?? write.createdAt, t);
-    const external = isExternalToolDecision(write);
-    const unresolved = external && write.status === "pending" && (isUncertain(write) || attempt?.phase === "unconfirmed");
-    const statusLabel = external && write.status === "pending"
+  if (target.kind === "staged_receipt" || target.kind === "missing_receipt") {
+    const write = target.kind === "staged_receipt" ? target.write : null;
+    const id = target.kind === "staged_receipt" ? target.write.id : target.id;
+    const outcome = write ? outcomeOf(write) : "unconfirmed";
+    const when = write ? ageText(write.decidedAt ?? write.createdAt, t) : "";
+    const external = write !== null && isExternalToolDecision(write);
+    const unresolved = write !== null && external && write.status === "pending" && (isUncertain(write) || attempt?.phase === "unconfirmed");
+    const statusLabel = !write ? "" : external && write.status === "pending"
       ? t(unresolved ? "Decision not confirmed" : "Waiting for review")
       : decidedWriteStatusLabel(write, outcome, t);
-    const receipt = external ? externalToolReceipt(write) : null;
-    const checkable = receipt !== null && (unresolved || receipt.execution === "Tool execution unconfirmed");
-    const destination = externalToolDestination(write);
+    const receipt = write && external ? externalToolReceipt(write) : null;
+    const checkable = !write || (receipt !== null && (unresolved || (write.status === "approved" && receipt.execution === "Tool execution unconfirmed")));
+    const destination = write ? externalToolDestination(write) : null;
 
     return (
       <DrawerShell
@@ -288,9 +290,9 @@ export default function RailFeedDrawer({
         scrim="board"
         modal
         trapFocus
-        title={<bdi>{isolate(titleOf(write, t))}</bdi>}
-        subtitle={`${statusLabel} · ${when}`}
-        pills={<span className="s-status-pill" data-tone={checkable || outcome === "failed" || outcome === "unconfirmed" ? "warn" : "ok"}>{statusLabel}</span>}
+        title={write ? <bdi>{isolate(titleOf(write, t))}</bdi> : t("Receipt unavailable")}
+        subtitle={write ? `${statusLabel} · ${when}` : undefined}
+        pills={write ? <span className="s-status-pill" data-tone={checkable || outcome === "failed" || outcome === "unconfirmed" ? "warn" : "ok"}>{statusLabel}</span> : undefined}
         note={t("Read-only activity")}
         primary={<Button size="sm" variant="ghost" onClick={() => onClose()}>{t("Close")}</Button>}
         tabs={[{
@@ -298,6 +300,7 @@ export default function RailFeedDrawer({
           label: t("Details"),
           panel: (
             <div className="dx-panel" ref={receiptPanel} tabIndex={-1}>
+              {!write && <p role="status">{t("The latest list does not include this request. Its outcome is still unknown.")}</p>}
               {receipt && (
                 <dl className="dx-kv-card">
                   {destination && <div className="dx-kv-line"><dt>{t("Destination")}</dt><dd><bdi>{isolate(destination)}</bdi></dd></div>}
@@ -306,11 +309,11 @@ export default function RailFeedDrawer({
                   {receipt.execution && <div className="dx-kv-line"><dt>{t("Tool result")}</dt><dd>{t(receipt.execution)}</dd></div>}
                 </dl>
               )}
-              {checkable && <CheckActionStatus onCheck={() => onCheckDecision(write.id)} returnFocusTo={receiptPanel} />}
-              {write.status === "pending" && !unresolved && !isUncertain(write) && (
+              {checkable && <CheckActionStatus onCheck={() => onCheckDecision(id)} returnFocusTo={receiptPanel} />}
+              {write && write.status === "pending" && !unresolved && !isUncertain(write) && (
                 <Button size="sm" onClick={() => onReviewDecision(write.id)}>{t("Review")}</Button>
               )}
-              {write.batch && (
+              {write?.batch && (
                 <dl className="dx-kv-card">
                   <div className="dx-kv-line">
                     <dt>{t("Completed")}</dt>
@@ -330,10 +333,10 @@ export default function RailFeedDrawer({
                   )}
                 </dl>
               )}
-              {(outcome === "failed" || (checkable && isUncertain(write))) && (
+              {write && (outcome === "failed" || (checkable && isUncertain(write))) && (
                 <p className="text-label text-ink-300">{reasonText(failureReason(write), t)}</p>
               )}
-              {(outcome === "failed" || external) && (
+              {write && (outcome === "failed" || external) && (
                 <div className="dx-why">
                   <button type="button" className="lnk dx-rawbtn" aria-expanded={showRaw} onClick={() => setRawState({ target: rawTarget ?? null, open: !showRaw })}>
                     {showRaw ? t("Hide raw") : t("Show raw")}

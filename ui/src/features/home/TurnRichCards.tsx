@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useTranslate } from "../../lib/locale";
 import type { WorkspaceSkillSummary } from "../../lib/types";
 import Link from "../../ui/Link";
@@ -161,11 +161,16 @@ function toolReviewLabel(write: StagedWrite) {
   };
 }
 
-export function HomeToolReceipt({ write, source: providedSource }: { write: StagedWrite; source?: StagedSource }) {
+export function HomeToolReceipt({ write, source: providedSource, focusTarget }: {
+  write: StagedWrite;
+  source?: StagedSource;
+  focusTarget?: RefObject<HTMLElement | null>;
+}) {
   const t = useTranslate();
   const contextSource = useContext(StagedSourceContext);
   const source = providedSource ?? contextSource;
-  const summary = useRef<HTMLElement>(null);
+  const ownSummary = useRef<HTMLElement>(null);
+  const summary = focusTarget ?? ownSummary;
   const { title, connection, tool } = toolReviewLabel(write);
   const destination = externalToolDestination(write);
   const { decision, execution } = externalToolReceipt(write);
@@ -206,7 +211,11 @@ export function homeToolWrites(entries: readonly ThreadEntry[], rows: readonly S
   return stagedInTurn(entries, rows).filter(isExternalToolDecision);
 }
 
-function HomeToolRequest({ write, source }: { write: StagedWrite; source: StagedSource }) {
+function HomeToolRequest({ write, source, focusTarget }: {
+  write: StagedWrite;
+  source: StagedSource;
+  focusTarget: RefObject<HTMLElement | null>;
+}) {
   const t = useTranslate();
   const { title, connection } = toolReviewLabel(write);
   const unconfirmed = source.currentDecisions().attempts.get(write.id)?.phase === "unconfirmed";
@@ -224,7 +233,10 @@ function HomeToolRequest({ write, source }: { write: StagedWrite; source: Staged
       label={`${t("Tool approval")}: ${title}`}
       kindLabel={t("External tool")}
       status={{ text: t(unconfirmed ? "Decision not confirmed" : uncertain ? "Tool execution unconfirmed" : "Needs approval"), tone: "warn" }}
-      footer={<><button type="button" className="btn btn-sm" data-staged-review aria-haspopup="dialog" onClick={(e) => source.requestReview(write.id, e.currentTarget)}>{t("Review request")}</button>{(unconfirmed || uncertain) && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} />}</>}
+      footer={<>
+        <button ref={(button) => { focusTarget.current = button; }} type="button" className="btn btn-sm" data-staged-review aria-haspopup="dialog" onClick={(e) => source.requestReview(write.id, e.currentTarget)}>{t("Review request")}</button>
+        {(unconfirmed || uncertain) && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} returnFocusTo={focusTarget} />}
+      </>}
     >
       <p className="turncard-title"><bdi>{title}</bdi></p>
       {connection && <p className="turncard-from"><bdi>{connection}</bdi></p>}
@@ -236,15 +248,21 @@ function HomeToolRequest({ write, source }: { write: StagedWrite; source: Staged
   );
 }
 
+function HomeToolCard({ write, source }: { write: StagedWrite; source: StagedSource }) {
+  // The same action can replace its request with a receipt during a check.
+  const focusTarget = useRef<HTMLElement>(null);
+  return write.status === "pending"
+    ? <HomeToolRequest write={write} source={source} focusTarget={focusTarget} />
+    : <HomeToolReceipt write={write} source={source} focusTarget={focusTarget} />;
+}
+
 function HomeToolCards({ writes, source }: {
   writes: readonly StagedWrite[]; source: StagedSource;
 }) {
   if (writes.length === 0) return null;
   return (
     <div className="turn-artifacts turn-staged" data-kind="staged-actions">
-      {writes.map((write) => write.status === "pending"
-        ? <HomeToolRequest key={write.id} write={write} source={source} />
-        : <HomeToolReceipt key={write.id} write={write} source={source} />)}
+      {writes.map((write) => <HomeToolCard key={write.id} write={write} source={source} />)}
     </div>
   );
 }

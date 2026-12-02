@@ -56,6 +56,16 @@ const RAIL_WIDTH = 1100;
 type ActivityFilter = FeedCategory | "tickets" | "workspace";
 type DeliveryCard = ManagedDeliveryActivity["cards"][number];
 const NO_DELIVERY_CARDS: readonly DeliveryCard[] = [];
+type FeedOpenTarget = Exclude<RailFeedTarget, { kind: "missing_receipt" }>;
+type FeedSelection = Exclude<FeedOpenTarget, { kind: "staged_receipt" }>
+  | { kind: "staged_receipt"; id: string; checkable: boolean };
+
+function receiptCheckable(write: StagedWrite, unconfirmed: boolean): boolean {
+  return isExternalToolDecision(write) && (
+    (write.status === "pending" && (isUncertain(write) || unconfirmed)) ||
+    (write.status === "approved" && externalToolReceipt(write).execution === "Tool execution unconfirmed")
+  );
+}
 
 interface ActivityEntry {
   at: number;
@@ -128,7 +138,7 @@ export default function NeedsRail({
   const [expanded, setExpanded] = useState(false);
   const [feedFilter, setFeedFilter] = useState<ActivityFilter>("all");
   const [todoTarget, setTodoTarget] = useState<RailTodoTarget | null>(null);
-  const [feedTarget, setFeedTarget] = useState<RailFeedTarget | null>(null);
+  const [feedTarget, setFeedTarget] = useState<FeedSelection | null>(null);
   const [deliveryTarget, setDeliveryTarget] = useState<(ManagedDeliveryTarget & { head: string }) | null>(null);
 
   const block = useWriteBlock(readOnly);
@@ -268,12 +278,14 @@ export default function NeedsRail({
     if (restoreFocus !== false) restoreRailFocus(detailOpener.current);
   };
 
-  const openFeedDetail = (next: RailFeedTarget, opener: HTMLElement | null) => {
+  const openFeedDetail = (next: FeedOpenTarget, opener: HTMLElement | null) => {
     detailOpener.current = opener;
     if (next.kind === "staged_receipt" && outcomeOf(next.write) === "failed") {
       homeDecisions.markFailedSeen();
     }
-    setFeedTarget(next);
+    setFeedTarget(next.kind === "staged_receipt"
+      ? { kind: "staged_receipt", id: next.write.id, checkable: receiptCheckable(next.write, staged.attempts.get(next.write.id)?.phase === "unconfirmed") }
+      : next);
   };
 
   const closeFeedDetail = (restoreFocus = true) => {
@@ -282,11 +294,22 @@ export default function NeedsRail({
   };
 
   const currentFeedWrite = feedTarget?.kind === "staged_receipt" && decisionsOn
-    ? staged.rows.find((row) => row.id === feedTarget.write.id)
+    ? staged.rows.find((row) => row.id === feedTarget.id)
     : undefined;
+  const previousPrivateHome = useRef(privateHome);
   useLayoutEffect(() => {
-    if (feedTarget?.kind === "staged_receipt" && currentFeedWrite === undefined) closeFeedDetail();
-  }, [feedTarget, currentFeedWrite]);
+    const privateReset = !previousPrivateHome.current && privateHome;
+    previousPrivateHome.current = privateHome;
+    if (feedTarget?.kind !== "staged_receipt") return;
+    if (!decisionsOn || staged.phase === "unavailable" || privateReset) {
+      closeFeedDetail(false);
+    } else if (currentFeedWrite) {
+      const checkable = receiptCheckable(currentFeedWrite, staged.attempts.get(currentFeedWrite.id)?.phase === "unconfirmed");
+      if (feedTarget.checkable !== checkable) setFeedTarget({ ...feedTarget, checkable });
+    } else if (staged.phase !== "ready" || !feedTarget.checkable) {
+      closeFeedDetail();
+    }
+  }, [feedTarget, currentFeedWrite, decisionsOn, staged.phase, staged.attempts, privateHome]);
 
   const cards = useMemo(() => todo.filter((n) => !marksFor(local, n).hidden), [todo, local]);
   const isDone = (n: HomeNeed) => marksFor(local, n).doneText !== undefined;
@@ -1087,7 +1110,8 @@ export default function NeedsRail({
       />
       <RailFeedDrawer
         target={feedTarget?.kind === "staged_receipt"
-          ? currentFeedWrite ? { kind: "staged_receipt", write: currentFeedWrite } : null
+          ? currentFeedWrite ? { kind: "staged_receipt", write: currentFeedWrite }
+            : decisionsOn && staged.phase === "ready" && feedTarget.checkable ? { kind: "missing_receipt", id: feedTarget.id } : null
           : feedTarget}
         attempt={currentFeedWrite ? staged.attempts.get(currentFeedWrite.id) : undefined}
         readOnly={readOnly}

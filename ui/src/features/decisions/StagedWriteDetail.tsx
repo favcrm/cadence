@@ -629,6 +629,7 @@ export default function StagedWriteDetail({
   const [denyReason, setDenyReason] = useState("");
   const [alwaysBusy, setAlwaysBusy] = useState(false);
   const [alwaysNote, setAlwaysNote] = useState<string | null>(null);
+  const [decisionUnavailable, setDecisionUnavailable] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -645,6 +646,7 @@ export default function StagedWriteDetail({
     setDenyReason("");
     setAlwaysBusy(false);
     setAlwaysNote(null);
+    setDecisionUnavailable(false);
     if (first.current) {
       first.current = false;
       return;
@@ -666,7 +668,7 @@ export default function StagedWriteDetail({
     onClose();
   };
 
-  const run = async (work: () => Promise<string>) => {
+  const run = async (work: () => Promise<string>, reportUnavailable = false) => {
     const activeId = idRef.current;
     const activeScope = scope.current;
     mine.current = activeId;
@@ -679,7 +681,10 @@ export default function StagedWriteDetail({
         return;
       }
       advance();
-    } else mine.current = null;
+    } else {
+      mine.current = null;
+      if (reportUnavailable && result === "unavailable") setDecisionUnavailable(true);
+    }
   };
   // A new item is not armed at once: a second click of a double-click that
   // decided the previous item must not land on this one.
@@ -700,7 +705,8 @@ export default function StagedWriteDetail({
     if (block !== null || !pending || busy !== undefined || alwaysBusy || lost || uncertain || legacyExternal) return;
     if (verb === "approve" && write !== null && !approvable(write)) return;
     const reason = verb === "deny" && denyOpen ? denyReason : undefined;
-    void run(() => store.decide(forId, verb, reason));
+    setDecisionUnavailable(false);
+    void run(() => store.decide(forId, verb, reason), true);
   };
   const actAlways = async (target: StagedWrite, clicks: number) => {
     if (clicks > 1 || Date.now() < armedAt.current) return;
@@ -708,6 +714,7 @@ export default function StagedWriteDetail({
     if (block !== null || !pending || busy !== undefined || alwaysBusy || lost || uncertain || legacyExternal || !approvable(target)) return;
     setAlwaysBusy(true);
     setAlwaysNote(null);
+    setDecisionUnavailable(false);
     mine.current = target.id;
     const activeScope = scope.current;
     const result = await store.decide(target.id, "approve");
@@ -716,6 +723,7 @@ export default function StagedWriteDetail({
       if (idRef.current !== target.id || scope.current !== activeScope) return;
       mine.current = null;
       setAlwaysBusy(false);
+      if (result === "unavailable") setDecisionUnavailable(true);
       return;
     }
     if (store.currentDecisions().rows.find((row) => row.id === target.id)?.status !== "approved") {
@@ -996,6 +1004,11 @@ export default function StagedWriteDetail({
       ]}
       foot={
         <>
+          {decisionUnavailable && (
+            <p className="issue-peek-note warn m-0" role="alert">
+              {t("Decision not sent. Try again after the request refreshes.")}
+            </p>
+          )}
           <div className="crm-drawer-actions">
             {!providerUncertain && (alwaysNote !== null || elsewhere || attempt?.phase === "elsewhere") ? (
               <button type="button" className="btn btn-sm btn-primary" onClick={advance}>

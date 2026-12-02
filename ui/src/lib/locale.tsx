@@ -5725,3 +5725,7 @@ const CAD2964_ZHTW: Record<string, string> = {
 for (const [key, value] of Object.entries(CAD2964_ZHTW)) {
   if (!(key in zhTW)) zhTW[key] = value;
 }
+
+Object.assign(zhTW, {
+  "Decision not sent. Try again after the request refreshes.": "決定未送出。請待請求重新整理後再試一次。",
+});

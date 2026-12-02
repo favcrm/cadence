@@ -220,6 +220,24 @@ rows = [appRow("a6")];
 ({ host, root } = await mount(true, "en", "c6"));
 await settle(() => assert(button(host, "Review") && !button(host, "Approve") && !button(host, "Always allow"), "app_call keeps Review"));
 await React.act(async () => { root.unmount(); });
+
+// An ambient read can invalidate the admission snapshot before the list is redrawn.
+calls.length = 0; rows = [mcpRow("refresh-blocked")];
+const refreshStore = createDecisionsStore("refresh-blocked");
+({ host, root } = await mount(true, "en", "refresh-blocked", refreshStore));
+await settle(() => assert(button(host, "Approve"), "the external proposal is ready"));
+holdRead = true;
+const refreshing = refreshStore.reloadDecisions();
+await settle(() => assert(releaseRead, "the ambient read is pending"));
+await click(button(host, "Approve"));
+assert(text(host.querySelector('[role="alert"]')).includes("Decision not sent.") && calls.length === 0, "the blocked compact click visibly reports no submission");
+await React.act(async () => { releaseRead?.(); await refreshing; });
+releaseRead = undefined;
+assert(calls.length === 0, "finishing the read never replays the click");
+await click(button(host, "Approve"));
+await settle(() => assert(text(host).includes("Applied") && !text(host).includes("Decision not sent."), "a new explicit decision replaces the refusal with the receipt"));
+assert(calls.join("|") === "approve:refresh-blocked", "the explicit decision sends exactly once");
+await React.act(async () => { root.unmount(); });
 // A fresh tab cannot know whether a legacy server already admitted this request.
 for (const capability of [undefined, false, "true", 1]) {
   calls.length = 0; rows = [mcpRow("fresh-legacy")]; receiptsCapability = capability;
