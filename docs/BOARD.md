@@ -1971,6 +1971,11 @@ preview URLs are revoked on pause, session reset or unmount, and untrusted
 document frames remain sandboxed. Template downloads recreate fresh URLs
 from retained results on same-session recovery.
 
+Hosted tabs normally share a WebSocket for live updates. If it is still
+connecting after 10 seconds, the board closes the attempt and uses the
+existing authenticated HTTP stream, as it does for a refused upgrade.
+An open socket is not subject to the connection deadline.
+
 **Remote sign-in without SSH (CAD-777, daemon-owned since CAD-841).**
 Device login is configured on the *daemon*, never by the board:
 `cadence ui device-login set --issuer <origin> --org <ws-id>

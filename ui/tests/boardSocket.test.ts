@@ -52,6 +52,7 @@ class FakeWebSocket {
 
   openFromServer(): void {
     this.readyState = 1;
+    for (const listener of this.listeners.get("open") ?? []) listener({});
     this.serverSend({ v: 1, type: "welcome", build: "test-build" });
   }
 
@@ -299,6 +300,51 @@ async function main(): Promise<void> {
       cooldownSub.close();
       chanFallbackSub.close();
       boardSub.close();
+    }
+
+    // 4. A stalled upgrade closes the socket and delivers updates over HTTP.
+    {
+      resetPrivateSession();
+      allowPrivateReads();
+      const realSetTimeout = globalThis.setTimeout;
+      const realClearTimeout = globalThis.clearTimeout;
+      const due = new Map<number, () => void>();
+      let nextTimer = 1_000_000;
+      globalThis.setTimeout = (handler, delay, ...args) => {
+        if (typeof handler !== "function" || delay === undefined || delay > 15_000) {
+          return realSetTimeout(handler, delay, ...args);
+        }
+        const id = nextTimer++;
+        due.set(id, () => handler(...args));
+        return id;
+      };
+      globalThis.clearTimeout = (id) => {
+        if (id === undefined || !due.delete(id)) realClearTimeout(id);
+      };
+      try {
+        const fallbacks: FakeFallbackSource[] = [];
+        const updates: string[] = [];
+        const stream = openBoardSocketStream("/api/stream", (url) => {
+          const fallback = new FakeFallbackSource(url);
+          fallbacks.push(fallback);
+          return fallback;
+        });
+        stream.addEventListener("issues", (event) => updates.push(event.data));
+        const ws = FakeWebSocket.instances.at(-1)!;
+        equal(ws.readyState, 0, "stalled upgrade is connecting");
+        equal(fallbacks.length, 0, "HTTP does not race the initial upgrade");
+        for (const expire of [...due.values()]) expire();
+        equal(ws.readyState, 3, "stalled upgrade is closed");
+        equal(fallbacks.map((fallback) => fallback.url), ["/api/stream"], "HTTP receives the subscription");
+        fallbacks[0]!.emitOpen();
+        fallbacks[0]!.emit("issues", '{"resources":["issues"]}');
+        equal(stream.readyState, 1, "HTTP fallback opens the existing stream");
+        equal(updates, ['{"resources":["issues"]}'], "live updates reach the existing listener");
+        stream.close();
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+        globalThis.clearTimeout = realClearTimeout;
+      }
     }
 
     console.log("boardSocket checks passed");
