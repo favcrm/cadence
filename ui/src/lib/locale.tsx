@@ -5607,6 +5607,15 @@ const CAD2955_ZHTW: Record<string, string> = {
   "{title} {version} installed": "已安裝 {title} {version}",
   "{title} {version} reinstalled": "已重新安裝 {title} {version}",
   "{title} updated to {version}": "已將 {title} 更新至 {version}",
+  "This installation was removed and cannot be opened or changed here.": "此安裝已移除，無法在此開啟或變更。",
+  "Previously installed as a private app ({version}). Restore it from Add private app on Apps, or switch to the public store release below.": "先前以私人應用程式（{version}）安裝。你可在「應用程式」頁面的「新增私人應用程式」還原它，或改為安裝下方公開商店版本。",
+  "Install store release {version}": "安裝商店版本 {version}",
+  "Switch {title} to store release {version}?": "要將「{title}」切換為商店版本 {version} 嗎？",
+  "Replace the removed private app ({from}) with verified store release {version}. Retained workspace data stays intact; private update policies are cleared and connection grants must be approved again.": "將已移除的私人應用程式（{from}）替換為已驗證的商店版本 {version}。已保留的工作區資料不受影響；私人更新規則會被清除，連線授權需重新核准。",
+  "Switch to {version}": "切換至 {version}",
+  "Switching…": "正在切換…",
+  "{title} switched to {version}": "已將「{title}」切換至 {version}",
+  "Switched to store release {version}. Retained workspace data stays intact; connection grants must be approved again.": "已切換至商店版本 {version}。已保留的工作區資料不受影響，連線授權需重新核准。",
 };
 for (const [key, value] of Object.entries(CAD2955_ZHTW)) {
   if (!(key in zhTW)) zhTW[key] = value;

@@ -94,6 +94,7 @@ globalThis.fetch = async (input: any, init?: any) => {
     if (path === "/api/app-installations/upload") {
       if (uploadSucceeds) {
         socialState = "active";
+        socialSourceKind = null;
         return json({
           committed: true,
           install_id: "inst-b",
@@ -360,14 +361,44 @@ async function main() {
 
     socialState = "removed";
     socialSourceKind = "private";
+    uploadSucceeds = true;
+    writes.length = 0;
+    await React.act(() => root.render(React.createElement("div")));
+    await React.act(() => root.render(React.createElement(CatalogDetail, { id: publishedApp.id, viewer: { readOnly: false, operator: false } })));
+    await flush();
+    const memberPrivPanel = host.querySelector("aside[aria-label='Your workspace']");
+    assert(memberPrivPanel && memberPrivPanel.textContent?.includes("Removed") &&
+      !Array.from(memberPrivPanel.querySelectorAll("button")).some((button) => /install|update|restore|switch/i.test(button.textContent ?? "")),
+      "members stay blocked from switching a removed private row");
+
     await React.act(() => root.render(React.createElement("div")));
     await React.act(() => root.render(React.createElement(CatalogDetail, { id: publishedApp.id, viewer: operator })));
     await flush();
     const privPanel = host.querySelector("aside[aria-label='Your workspace']");
+    const switchOpener = privPanel
+      ? Array.from(privPanel.querySelectorAll("button")).find((button) => button.textContent?.includes("Install store release 0.9.7"))
+      : undefined;
     assert(privPanel && privPanel.textContent?.includes("Removed") &&
-      !Array.from(privPanel.querySelectorAll("button")).some((button) => /install|update|restore/i.test(button.textContent ?? "")),
-      "removed private rows stay non-reinstallable from public catalog detail");
+      privPanel.textContent?.includes("Add private app") &&
+      switchOpener,
+      "operator sees clear restore-or-switch guidance and store install trigger on removed private row");
+    await React.act(() => switchOpener.click());
+    await flush();
+    dialog = host.querySelector("dialog[open]");
+    assert(dialog && dialog.textContent?.includes("Switch Social Content to store release 0.9.7?"),
+      "removed private switch opens unified dialog with explicit switch title");
+    const confirmSwitch = Array.from(dialog.querySelectorAll("button")).find((button) => button.textContent?.includes("Switch to 0.9.7"));
+    assert(confirmSwitch, "switch confirm action renders after preflight check");
+    await React.act(() => confirmSwitch.click());
+    await flush();
+    const uploadWrite = writes.find((w) => w.path === "/api/app-installations/upload");
+    assert(uploadWrite && (uploadWrite.body as { replace_removed_private?: unknown }).replace_removed_private === true,
+      "confirming removed private switch sends explicit replace_removed_private: true");
+    dialog = host.querySelector("dialog[open]");
+    assert(dialog && dialog.textContent?.includes("switched to 0.9.7") && dialog.querySelector('a[href="/apps/social-content"]'),
+      "completed private-to-store switch shows Ready handoff inside unified dialog");
     socialSourceKind = null;
+    uploadSucceeds = false;
   });
   await check("hosted launcher hides Recently removed and moves restorable private apps to PrivateAppDialog", async () => {
     socialState = "removed";

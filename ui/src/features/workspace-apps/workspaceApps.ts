@@ -917,8 +917,8 @@ export interface InstallCheck {
  * (CAD-1942) a catalogue locator alone — the board fetches and verifies
  * that release itself — plus the selected release's expected digest. */
 export type FilesUploadBody = { expected_digest?: string } & (
-  | { files: Record<string, string>; catalogue?: never }
-  | { catalogue: CatalogueLocator; files?: never }
+  | { files: Record<string, string>; catalogue?: never; replace_removed_private?: never }
+  | { catalogue: CatalogueLocator; files?: never; replace_removed_private?: boolean }
 );
 
 /** An upgrade body is a `files` map, a legacy `source`, or (CAD-1942) a
