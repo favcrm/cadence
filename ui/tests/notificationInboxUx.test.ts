@@ -171,7 +171,12 @@ async function main(): Promise<void> {
       closeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     assert(!popover().open && document.activeElement === bell(), "Escape dismisses Notifications and restores bell focus after leaving the model picker");
-    assert(model.getAttribute("aria-expanded") === "false", "moving focus away dismissed the model picker");
+    assert(model.getAttribute("aria-expanded") === "true", "Escape from Notifications does not dismiss the unrelated composer picker");
+    await React.act(async () => {
+      model.focus();
+      model.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    assert(model.getAttribute("aria-expanded") === "false", "Escape still dismisses the picker when focus returns to its trigger");
 
     // Outside pointerdown closes the popover.
     await React.act(async () => { bell().click(); });

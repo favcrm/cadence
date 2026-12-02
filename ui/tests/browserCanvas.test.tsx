@@ -2252,7 +2252,7 @@ for (const next of ["ended", "none"] as const) {
     await click(trigger);
     const popupFocus = el(document, popupFocusSelector);
     assert(popupFocus !== null, `${triggerSelector} opens its picker`);
-    await React.act(async () => { popupFocus.focus(); });
+    assert(document.activeElement === popupFocus, "opening the picker focuses its first keyboard control");
     await esc(popupFocus);
     assert(trigger.getAttribute("aria-expanded") === "false" && document.activeElement === trigger, "Escape closes only the picker and returns focus to its trigger");
     assert(toggleBtn()!.getAttribute("aria-pressed") === "true" && !panel(m)!.hasAttribute("hidden"), "Escape with a picker open leaves Browser Canvas open");

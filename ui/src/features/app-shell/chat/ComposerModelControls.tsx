@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError } from "../../../lib/api";
 import { useTranslate } from "../../../lib/locale";
@@ -159,10 +159,13 @@ export default function ComposerModelControls({
     [open],
   );
 
-  const pickerRef = useRef<HTMLDivElement | null>(null);
+  const effortMenuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (open === "model") searchInputRef.current?.focus();
-    else if (open === "effort") effortTriggerRef.current?.focus();
+    else if (open === "effort") {
+      const firstOption = effortMenuRef.current?.querySelector<HTMLButtonElement>("button[role='menuitemradio']:not([disabled])");
+      (firstOption ?? effortTriggerRef.current)?.focus();
+    }
   }, [open]);
 
   // React events bubble from either portal to the shared controls wrapper.
@@ -170,12 +173,6 @@ export default function ComposerModelControls({
     if (!open || event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
     closeMenu(true);
-  };
-  const onControlsBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (!open) return;
-    const next = event.relatedTarget;
-    if (next instanceof Node && (event.currentTarget.contains(next) || pickerRef.current?.contains(next))) return;
-    closeMenu(false);
   };
 
   useEffect(() => {
@@ -260,7 +257,7 @@ export default function ComposerModelControls({
   };
 
   return (
-    <div className={`composer-model-controls${compact ? " compact" : ""}`} onKeyDown={onControlsKeyDown} onBlur={onControlsBlur}>
+    <div className={`composer-model-controls${compact ? " compact" : ""}`} onKeyDown={onControlsKeyDown}>
       <div className="composer-pill-wrap">
         <button
           ref={modelTriggerRef}
@@ -292,7 +289,6 @@ export default function ComposerModelControls({
                 onClick={() => closeMenu(false)}
               />
               <div
-                ref={pickerRef}
                 className="composer-pop composer-pop-model"
                 role="menu"
                 aria-label={t("pick a model")}
@@ -406,7 +402,7 @@ export default function ComposerModelControls({
                   onClick={() => closeMenu(false)}
                 />
                 <div
-                  ref={pickerRef}
+                  ref={effortMenuRef}
                   className="composer-pop composer-pop-effort"
                   role="menu"
                   aria-label={t("pick a thinking level")}
