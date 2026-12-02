@@ -1581,6 +1581,7 @@ export default function AppShell({
                   onScreenDrawer={canDriveScreen ? onScreenDrawer : undefined} presentation={canDriveScreen && screenDrawer !== null ? "drawer" : "outlet"}
                   drawerTarget={independentOpen ? drawerTarget : null}
                   admitted={receiptReady && contextAdoptionReady && (viewer.operator === true && !viewer.readOnly || viewer.screenReader === true)}
+                  allowCrmLinkage={installation.name === "waba" && canDriveScreen}
                   onRefreshScope={autoRefreshScope}
                   suppressLoadingOverlay={true}
                   onStateChange={setScreenState}

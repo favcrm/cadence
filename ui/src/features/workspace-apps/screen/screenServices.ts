@@ -474,19 +474,22 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
         const raw = operation === "catalog.call" || operation === "catalog.status"
           ? await post(operation === "catalog.status" ? "status" : "call", catalogArgs(args), true)
           : await post("call", { operation, args });
-        const hostCommand = object(raw) && object(raw.host_command) ? raw.host_command : null;
-        if (hostCommand?.operation === "crm.customer.open") {
-          if (!openingCrm || !openLocation || openRevision !== crmRevision ||
+        if (crmLinkage && object(raw) && Object.hasOwn(raw, "host_command")) {
+          const hostCommand = raw.host_command;
+          if (!object(hostCommand) || hostCommand.operation !== "crm.customer.open" ||
+              !openingCrm || !openLocation || openRevision !== crmRevision ||
               crmNavigation?.location() !== openLocation || !current()) return staleCrmOpen();
           const target = object(hostCommand.args) ? hostCommand.args : null;
           if (!crm || typeof crm.conversation_id !== "string" || !crm.conversation_id ||
-              !object(raw) || raw.state !== "opening" || !exact(raw, ["state", "host_command"]) ||
+              raw.state !== "opening" || !exact(raw, ["state", "host_command"]) ||
               !exact(hostCommand, ["operation", "args", "conversation_id"]) ||
               hostCommand.conversation_id !== crm.conversation_id ||
-              !target || !exact(target, ["customer_id"]) || typeof target.customer_id !== "string" ||
-              !/^[a-z0-9_-]{1,64}$/.test(target.customer_id)) return staleCrmOpen();
+              !target || !exact(target, ["install_id", "customer_id"]) ||
+              typeof target.install_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(target.install_id) ||
+              typeof target.customer_id !== "string" || !/^[a-z0-9_-]{1,64}$/.test(target.customer_id)) return staleCrmOpen();
           const token = crypto.randomUUID();
-          crmOpen = { receipt: token, href: `/apps/crm?record=${target.customer_id}`, location: openLocation, expires: Date.now() + 10_000 };
+          const href = `/apps/crm?install=${target.install_id}&record=${target.customer_id}`;
+          crmOpen = { receipt: token, href, location: openLocation, expires: Date.now() + 10_000 };
           return { ok: true, data: { state: "opening", navigation_receipt: token } };
         }
         const stalePreview = !!previewId && ((operation === "screen.preview.show" && (latestShow?.id !== previewId || latestShow.revision !== revision)) || (operation === "screen.preview.clear" && latestShow?.id === previewId && latestShow.revision > revision));

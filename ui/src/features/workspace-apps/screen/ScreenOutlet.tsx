@@ -132,7 +132,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export default function ScreenOutlet({ projection, fallback, renderFailure, onRefreshScope, loadAsset, actions, onMounted, onToolInvoked, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, presentation, readOnly = false, route, surfaceRole = "primary", drawerSurface, drawerSize, drawerTarget, parentActionToken, drawerContext, restoreDrawer, onRestoreDrawerConsumed, socialSources, socialVisit, suppressLoadingOverlay = false, onStateChange }: {
+export default function ScreenOutlet({ projection, fallback, renderFailure, onRefreshScope, loadAsset, actions, onMounted, onToolInvoked, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, presentation, readOnly = false, allowCrmLinkage = false, route, surfaceRole = "primary", drawerSurface, drawerSize, drawerTarget, parentActionToken, drawerContext, restoreDrawer, onRestoreDrawerConsumed, socialSources, socialVisit, suppressLoadingOverlay = false, onStateChange }: {
   projection: ScreenPush; fallback: ReactNode;
   /** Render the specific pane for a mount failure; absent keeps `fallback`. */
   renderFailure?: ScreenFailurePane;
@@ -161,6 +161,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   /** CAD-2471 — the canvas's app view: the frame may only read (see
    *  screenReadOnly.ts) and runs none of the screen's tools. */
   readOnly?: boolean;
+  /** The full-page shell authorizes CRM linkage for its current owner only. */
+  allowCrmLinkage?: boolean;
   /** CAD-2471 — where this frame opens, held by its owner. Absent, the route
    *  comes from the board URL (the full-page app); present, the board URL is
    *  never consulted. */
@@ -336,7 +338,9 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     if (drawerTarget) { hadDrawerTarget.current = true; return; }
     if (hadDrawerTarget.current) { hadDrawerTarget.current = false; setOverlay(null); setOverlayContext(null); setOverlaySize(undefined); }
   }, [drawerTarget]);
-  const scope = JSON.stringify([projection.install_id, projection.digest, projection.tag, projection.context_id]);
+  const scope = JSON.stringify([projection.install_id, projection.digest, projection.tag, projection.context_id, allowCrmLinkage]);
+  const latestScope = useRef(scope);
+  latestScope.current = scope;
   // A connect that left the board returns with the surface it was started from. The hint is
   // taken only once a primary frame is READY and can actually open the drawer: a first mount
   // that fails keeps it for the retry, and the ready mount opens it exactly once. Nothing is
@@ -398,7 +402,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     let actionToken: string | null = null;
     let inlineAudio: ScreenAudioSessionController | null = null;
     let services: ReturnType<typeof recordServices> | null = null;
-    const isCurrent = () => !retired && !controller.signal.aborted && !session.signal.aborted && privateReadsAllowed() && generation === privateSessionGeneration() && JSON.stringify([latest.current.install_id, latest.current.digest, latest.current.tag, latest.current.context_id]) === scope;
+    const isCurrent = () => !retired && !controller.signal.aborted && !session.signal.aborted && privateReadsAllowed() && generation === privateSessionGeneration() && latestScope.current === scope;
     let releaseLeaveGuard: (() => void) | null = null;
     let frameUnsaved = false;
     let composerUnsaved = false;
@@ -645,7 +649,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         }
         if (!isCurrent() || !container.current) return;
         mounted.current = receipt;
-        const crmLinkage = primary && !readOnly && current.installation.name === "waba" &&
+        const crmLinkage = allowCrmLinkage && primary && !readOnly && current.installation.name === "waba" &&
           receipt.host_contract === "screen-records.v1" && receipt.operations?.includes("records.show") &&
           receipt.operations.includes("records.update");
         navigationCallbacks.current.onMounted?.({ hostContract: receipt.host_contract ?? null });

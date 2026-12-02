@@ -20,25 +20,28 @@ type Fixture = {
   commands: unknown[];
   visited: string[];
   move: (href: string | null) => void;
+  refused: () => number;
   retire: () => void;
 };
 const receipt: MountReceipt = {
   mount: `/api/app-screen/${"b".repeat(64)}`,
   bridge_nonce: "c".repeat(64), generation: 1, tag: "waba", action_token: "a".repeat(64),
-  tools: [], host_contract: "screen-records.v1", operations: ["records.show"], navigation: null,
+  tools: [], host_contract: "screen-records.v1", operations: ["records.show", "records.update"], navigation: null,
   install_id: "inst-1", context_id: "ctx-1", digest: `sha256:${"d".repeat(64)}`,
   display_scope_key: "e".repeat(64), display_session_key: "f".repeat(64), remote_images: [],
 };
-const openArgs = { waba_crm: { action: "open", conversation_id: "cw_one" } };
+const revision = "11111111-1111-4111-8111-111111111111";
+const openArgs = { waba_crm: { action: "open", conversation_id: "cw_one", expected_revision: revision } };
 const hostReply = {
   state: "opening",
-  host_command: { operation: "crm.customer.open", conversation_id: "cw_one", args: { customer_id: "cus_one" } },
+  host_command: { operation: "crm.customer.open", conversation_id: "cw_one", args: { customer_id: "cus_one", install_id: "crm_inst_1" } },
 };
 
-function fixture(): Fixture {
+function fixture(withNavigation = true): Fixture {
   const requests: Request[] = [];
   const commands: unknown[] = [];
   let current = true;
+  let refused = 0;
   let location: string | null = "/apps/waba";
   const visited: string[] = [];
   globalThis.fetch = ((url: string, init?: RequestInit) => {
@@ -51,15 +54,15 @@ function fixture(): Fixture {
   }) as typeof fetch;
   const host = {
     current: () => current,
-    refused: () => {},
+    refused: () => { refused++; },
     command: (command: unknown) => { commands.push(command); },
-    crmNavigation: {
+    ...(withNavigation ? { crmNavigation: {
       location: () => location,
       open: (href: string) => { visited.push(href); location = href; return true; },
-    },
+    } } : {}),
   };
   const services = recordServices(receipt, "waba-navigation-test", host);
-  return { services, requests, commands, visited, move: (href: string | null) => { location = href; }, retire: () => { current = false; } };
+  return { services, requests, commands, visited, refused: () => refused, move: (href: string | null) => { location = href; }, retire: () => { current = false; } };
 }
 
 async function issue(fx: Fixture, response: unknown = hostReply): Promise<unknown> {
@@ -68,6 +71,7 @@ async function issue(fx: Fixture, response: unknown = hostReply): Promise<unknow
   assert.ok(wire, "open reaches the service");
   assert.equal(wire.operation, "records.show", "open uses the existing read operation");
   assert.equal(field(field(wire.args, "waba_crm"), "conversation_id"), "cw_one", "open identifies the selected conversation");
+  assert.equal(field(field(wire.args, "waba_crm"), "expected_revision"), revision, "open pins the linked revision");
   wire.reply(response);
   return await request;
 }
@@ -98,11 +102,23 @@ async function run(): Promise<void> {
     assert.equal(result.ok, true, "current receipt is accepted");
     assert.equal(field(result.ok ? result.data : null, "state"), "opened", "consume acknowledges navigation");
     assert.equal(fx.visited.length, 1, "consume navigates once");
-    assert.equal(fx.visited[0], "/apps/crm?record=cus_one", "navigation opens the linked customer in CRM");
+    assert.equal(fx.visited[0], "/apps/crm?install=crm_inst_1&record=cus_one", "navigation opens the linked customer in the trusted CRM installation");
     assert.equal(fx.requests.length, 1, "consumption never makes a network request");
     assert.equal((await consume(fx, token)).ok, false, "receipt cannot be reused");
     assert.equal(fx.visited.length, 1, "reuse does not navigate");
     assert.equal(fx.requests.length, 1, "reuse stays local");
+
+    const member = fixture(false);
+    const denied = await member.services.call("records.show", openArgs);
+    assert.equal(denied.ok, false, "a host without CRM navigation refuses the opener");
+    assert.equal(member.requests.length, 0, "member opener is refused before HTTP");
+    assert.equal(member.refused(), 0, "member Inbox is not retired or revoked");
+    assert.equal(member.commands.length, 0, "member opener dispatches no host command");
+    const ordinaryRead = member.services.call("records.show", { record_id: "inbox_record" });
+    assert.equal(member.requests.length, 1, "the admitted member can still make an ordinary read");
+    member.requests[0].reply({ record: { id: "inbox_record" } });
+    assert.equal((await ordinaryRead).ok, true, "ordinary Inbox read remains available");
+    assert.equal(member.refused(), 0, "ordinary Inbox remains mounted");
 
     const wrong = fixture();
     const wrongToken = receiptFrom(await issue(wrong));
@@ -143,10 +159,11 @@ async function run(): Promise<void> {
     assert.equal(leftWhilePending.visited.length, 0, "leaving while the response is pending cannot navigate");
 
     const malformed = [
-      { state: "opening", host_command: { operation: "crm.customer.open", conversation_id: "cw_other", args: { customer_id: "cus_one" } } },
-      { state: "opening", host_command: { operation: "crm.customer.open", conversation_id: "cw_one", args: { customer_id: "../settings" } } },
-      { state: "opening", host_command: { operation: "crm.customer.open", conversation_id: "cw_one", args: { customer_id: "cus_one", href: "/apps/settings" } } },
-      { state: "opening", host_command: { operation: "crm.customer.open", args: { customer_id: "cus_one" } } },
+      { state: "opening", host_command: { operation: "crm.customer.open", conversation_id: "cw_other", args: { customer_id: "cus_one", install_id: "crm_inst_1" } } },
+      { state: "opening", host_command: { operation: "crm.customer.open", conversation_id: "cw_one", args: { customer_id: "../settings", install_id: "crm_inst_1" } } },
+      { state: "opening", host_command: { operation: "crm.customer.open", conversation_id: "cw_one", args: { customer_id: "cus_one", install_id: "crm_inst_1", href: "/apps/settings" } } },
+      { state: "opening", host_command: { operation: "crm.customer.open", args: { customer_id: "cus_one", install_id: "crm_inst_1" } } },
+      { state: "opening", host_command: { operation: "connections.connect", args: { url: "https://example.invalid/" } } },
     ];
     for (const response of malformed) {
       const invalid = fixture();
