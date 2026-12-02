@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError } from "../../../lib/api";
 import { useTranslate } from "../../../lib/locale";
@@ -168,12 +168,17 @@ export default function ComposerModelControls({
     }
   }, [open]);
 
-  // React events bubble from either portal to the shared controls wrapper.
-  const onControlsKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onPickerEscape = useCallback((event: Pick<KeyboardEvent, "key" | "defaultPrevented" | "preventDefault">) => {
     if (!open || event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
     closeMenu(true);
-  };
+  }, [open, closeMenu]);
+  useEffect(() => {
+    if (!open) return;
+    // If focus left the picker, document-level overlays get first refusal.
+    window.addEventListener("keydown", onPickerEscape);
+    return () => window.removeEventListener("keydown", onPickerEscape);
+  }, [open, onPickerEscape]);
 
   useEffect(() => {
     if (!pending) return;
@@ -257,7 +262,7 @@ export default function ComposerModelControls({
   };
 
   return (
-    <div className={`composer-model-controls${compact ? " compact" : ""}`} onKeyDown={onControlsKeyDown}>
+    <div className={`composer-model-controls${compact ? " compact" : ""}`} data-composer-picker-open={open ?? undefined} onKeyDown={onPickerEscape}>
       <div className="composer-pill-wrap">
         <button
           ref={modelTriggerRef}

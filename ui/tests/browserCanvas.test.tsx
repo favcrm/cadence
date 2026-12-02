@@ -2260,6 +2260,12 @@ for (const next of ["ended", "none"] as const) {
   await click(toggleBtn()!);
   assert(panel(m) === null, "activating Browser after dismissing a picker closes the drawer rather than reopening it");
   await click(toggleBtn()!);
+  const model = el(toggleHost, "[data-composer-model]")!;
+  await click(model);
+  await React.act(async () => { toggleBtn()!.focus(); });
+  await esc(toggleBtn()!);
+  assert(model.getAttribute("aria-expanded") === "false" && document.activeElement === model, "Escape dismisses the picker even after focus leaves it");
+  assert(toggleBtn()!.getAttribute("aria-pressed") === "true" && panel(m) !== null, "Escape outside the picker still leaves Canvas open");
   await esc(toggleBtn()!);
   assert(panel(m) === null, "Escape without an open picker still closes Browser Canvas");
   await React.act(async () => { toggleRoot.unmount(); });
