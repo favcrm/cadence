@@ -1004,7 +1004,7 @@ export default function StagedWriteDetail({
       ]}
       foot={
         <>
-          {decisionUnavailable && (
+          {decisionUnavailable && pending && !uncertain && !legacyExternal && !lost && block === null && (
             <p className="issue-peek-note warn m-0" role="alert">
               {t("Decision not sent. Try again after the request refreshes.")}
             </p>

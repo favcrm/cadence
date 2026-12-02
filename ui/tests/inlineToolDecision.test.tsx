@@ -238,6 +238,22 @@ await click(button(host, "Approve"));
 await settle(() => assert(text(host).includes("Applied") && !text(host).includes("Decision not sent."), "a new explicit decision replaces the refusal with the receipt"));
 assert(calls.join("|") === "approve:refresh-blocked", "the explicit decision sends exactly once");
 await React.act(async () => { root.unmount(); });
+
+calls.length = 0; rows = [mcpRow("resolved-by-refresh")];
+const resolvedStore = createDecisionsStore("resolved-by-refresh");
+({ host, root } = await mount(true, "en", "resolved-by-refresh", resolvedStore));
+await settle(() => assert(button(host, "Approve"), "the next external proposal is ready"));
+rows = [{ ...rows[0], status: "approved", result: { ok: true } }];
+holdRead = true;
+const resolving = resolvedStore.reloadDecisions();
+await settle(() => assert(releaseRead, "the receipt read is pending"));
+await click(button(host, "Approve"));
+assert(text(host).includes("Decision not sent."), "the rejected click says nothing was sent");
+await React.act(async () => { releaseRead?.(); await resolving; });
+releaseRead = undefined;
+assert(text(host).includes("Applied") && !text(host).includes("Decision not sent.") && calls.length === 0, "a receipt from the refresh replaces retry advice without submitting");
+await React.act(async () => { root.unmount(); });
+
 // A fresh tab cannot know whether a legacy server already admitted this request.
 for (const capability of [undefined, false, "true", 1]) {
   calls.length = 0; rows = [mcpRow("fresh-legacy")]; receiptsCapability = capability;

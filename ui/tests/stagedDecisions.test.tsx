@@ -1444,6 +1444,14 @@ listStatus = 200;
     await click(sameCheck);
     await settle(() => assert(text(receipt).includes("ops@example.com") && labelled(receipt, "Show raw"), "the same receipt recovers from a fresh row with raw closed"));
     await click(labelled(receipt, "Show raw"));
+    receipt.querySelector("pre")!.focus();
+    actions = [];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    await settle(() => assert(document.activeElement === receipt.querySelector(".dx-panel"), "when an ambient omission removes focused raw evidence, focus stays in Activity"));
+    actions = unresolvedRows;
+    await click(labelled(receipt, "Check again"));
+    await settle(() => assert(labelled(receipt, "Show raw"), "the restored receipt does not restore prior disclosure"));
+    await click(labelled(receipt, "Show raw"));
     const restoredRaw = receipt.querySelector("pre");
     actions = [effect("u1", { status: "approved", decidedAt: Date.now(), result: { ok: true } })];
     const statusCheck = labelled(receipt, "Check again")!;
@@ -1526,12 +1534,24 @@ listStatus = 200;
     await React.act(async () => { gate.resolve(); await pending; });
     assert(document.activeElement === control && labelled(drawer, "Allow once") === control, "focus remains on the same control after the GET");
     assert(sent() === 0, "the refreshed list does not replay the blocked decision");
+    actions = [effect("focus-refresh", { status: "approved", decidedAt: Date.now(), result: { ok: true } })];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(!text(drawer).includes("Decision not sent.") && !labelled(drawer, "Allow once") && sent() === 0, "a terminal refresh removes the decision and unsent retry advice");
     await w.done();
   }
   {
-    actions = [effect("u3", { status: "denied", decidedAt: Date.now(), result: { ok: false, code: "uncertain", retry: true } }), effect("u4")];
+    const otherAction = effect("u4");
+    actions = [effect("u3", { status: "denied", decidedAt: Date.now(), result: { ok: false, code: "uncertain", retry: true } }), otherAction];
     const w = await render();
     await settle(() => assert(w.cards().length === 1, "the denied row is not waiting"));
+    await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
+    const recent = document.querySelector('.needsdrawer [aria-label="Recent activity"]')!;
+    await click(recent.querySelector(".rc-title"));
+    const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
+    assert(text(receipt).includes("Denial recorded") && labelled(receipt, "Check again"), "a denial with unknown provider execution remains checkable");
+    actions = [otherAction];
+    await click(labelled(receipt, "Check again"));
+    assert(text(receipt).includes("Its outcome is still unknown.") && labelled(receipt, "Check again") && sent() === 0, "a denied unresolved receipt can be checked again after omission");
     await w.done();
   }
   // The real approve: the reply is fine, the row stays pending carrying the uncertain result.

@@ -13,7 +13,7 @@ import { READ_ONLY_COPY } from "./AnswerForm";
 import TodoCard from "./TodoCard";
 import { RailCard } from "./RailCard";
 import RailTodoDrawer, { type RailTodoTarget } from "./RailTodoDrawer";
-import RailFeedDrawer, { type RailFeedTarget } from "./RailFeedDrawer";
+import RailFeedDrawer, { canCheckActivityReceipt, type RailFeedTarget } from "./RailFeedDrawer";
 import { feedBucketForState, feedCategoriesForItem, feedToneForState, isLiveFeedState } from "./feedRailModel";
 import {
   decidedWriteStatusLabel,
@@ -59,13 +59,6 @@ const NO_DELIVERY_CARDS: readonly DeliveryCard[] = [];
 type FeedOpenTarget = Exclude<RailFeedTarget, { kind: "missing_receipt" }>;
 type FeedSelection = Exclude<FeedOpenTarget, { kind: "staged_receipt" }>
   | { kind: "staged_receipt"; id: string; checkable: boolean };
-
-function receiptCheckable(write: StagedWrite, unconfirmed: boolean): boolean {
-  return isExternalToolDecision(write) && (
-    (write.status === "pending" && (isUncertain(write) || unconfirmed)) ||
-    (write.status === "approved" && externalToolReceipt(write).execution === "Tool execution unconfirmed")
-  );
-}
 
 interface ActivityEntry {
   at: number;
@@ -284,7 +277,7 @@ export default function NeedsRail({
       homeDecisions.markFailedSeen();
     }
     setFeedTarget(next.kind === "staged_receipt"
-      ? { kind: "staged_receipt", id: next.write.id, checkable: receiptCheckable(next.write, staged.attempts.get(next.write.id)?.phase === "unconfirmed") }
+      ? { kind: "staged_receipt", id: next.write.id, checkable: canCheckActivityReceipt(next.write, staged.attempts.get(next.write.id)) }
       : next);
   };
 
@@ -304,7 +297,7 @@ export default function NeedsRail({
     if (!decisionsOn || staged.phase === "unavailable" || privateReset) {
       closeFeedDetail(false);
     } else if (currentFeedWrite) {
-      const checkable = receiptCheckable(currentFeedWrite, staged.attempts.get(currentFeedWrite.id)?.phase === "unconfirmed");
+      const checkable = canCheckActivityReceipt(currentFeedWrite, staged.attempts.get(currentFeedWrite.id));
       if (feedTarget.checkable !== checkable) setFeedTarget({ ...feedTarget, checkable });
     } else if (staged.phase !== "ready" || !feedTarget.checkable) {
       closeFeedDetail();

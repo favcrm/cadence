@@ -17,6 +17,7 @@ export interface InlineEntry {
   alwaysAllowed?: boolean;
   /** One line shown under the result or the buttons: a refusal or a failure. */
   note?: string;
+  decisionUnavailable?: boolean;
 }
 
 function names(write: StagedWrite): { tool: string; connection: string } {
@@ -53,7 +54,7 @@ export default function InlineToolDecision({
   externalApprovalReceipts: boolean;
   t: (key: string) => string;
 }) {
-  const { write, busy, alwaysAllowed, note } = entry;
+  const { write, busy, alwaysAllowed, note, decisionUnavailable } = entry;
   // Same guard as the drawer: a new card ignores Approve and Always allow until armed, and a double-click.
   const armedAt = useRef(Date.now() + ARM_MS);
   const [armed, setArmed] = useState(false);
@@ -71,6 +72,9 @@ export default function InlineToolDecision({
   const uncertain = receipt.execution === "Tool execution unconfirmed";
   const decided = missing || unconfirmed || receipt.decision !== null || uncertain;
   const legacy = write.status === "pending" && (!externalApprovalReceipts || write.externalApprovalReceipts !== true);
+  const blockedNotice = !decided && !legacy && decisionUnavailable
+    ? t("Decision not sent. Try again after the request refreshes.")
+    : null;
   const heading = t("Run {tool} on {connection}?")
     .replace("{tool}", () => `⁨${isolate(tool)}⁩`)
     .replace("{connection}", () => `⁨${isolate(connection)}⁩`);
@@ -119,7 +123,7 @@ export default function InlineToolDecision({
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDecide("reject")}>{t("Reject")}</Button>
         </div>
       )}
-      {!decided && note && <p className="m-0 text-label text-fail" role="alert">{note}</p>}
+      {!decided && (note || blockedNotice) && <p className="m-0 text-label text-fail" role="alert">{note ?? blockedNotice}</p>}
     </article>
   );
 }

@@ -60,9 +60,8 @@ export default function ConversationDecisions({
     if (result !== "decided") {
       const note = result === "access" ? t("Only the workspace owner can decide this request.")
         : result === "elsewhere" ? t("Already decided elsewhere. See Feed.")
-        : result === "unavailable" ? t("Decision not sent. Try again after the request refreshes.")
         : undefined;
-      patchInline(write.id, { busy: false, note });
+      patchInline(write.id, { busy: false, note, decisionUnavailable: result === "unavailable" });
       return;
     }
     const current = store.currentDecisions().rows.find((row) => row.id === write.id);

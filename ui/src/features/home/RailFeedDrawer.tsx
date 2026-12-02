@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslate } from "../../lib/locale";
 import type { AgentFeedItem, DocumentFollowUp } from "../../lib/types";
 import Button from "../../ui/Button";
@@ -21,6 +21,13 @@ export type RailFeedTarget =
   | { kind: "staged_receipt"; write: StagedWrite }
   | { kind: "missing_receipt"; id: string }
   | { kind: "info_need"; need: HomeNeed };
+
+export function canCheckActivityReceipt(write: StagedWrite, attempt?: Attempt): boolean {
+  return isExternalToolDecision(write) && (
+    (write.status === "pending" && attempt?.phase === "unconfirmed") ||
+    externalToolReceipt(write).execution === "Tool execution unconfirmed"
+  );
+}
 
 /**
  * Read-only / talk-to-agent detail drawer for Home Activity.
@@ -53,6 +60,18 @@ export default function RailFeedDrawer({
   const [rawState, setRawState] = useState<{ target: RailFeedTarget | string | null; open: boolean }>({ target: null, open: false });
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const receiptPanel = useRef<HTMLDivElement>(null);
+  const rawEvidenceRef = useCallback((evidence: HTMLDivElement | null) => {
+    if (!evidence) return;
+    const doc = evidence.ownerDocument;
+    return () => {
+      if (!evidence.contains(doc.activeElement)) return;
+      const panel = receiptPanel.current;
+      doc.defaultView?.requestAnimationFrame(() => {
+        if (!evidence.isConnected && doc.activeElement === doc.body && panel?.isConnected)
+          panel.focus({ preventScroll: true });
+      });
+    };
+  }, []);
   const rawTarget = target?.kind === "staged_receipt" ? target.write.id : target?.kind === "missing_receipt" ? null : target;
   const showRaw = rawState.target === rawTarget && rawState.open;
 
@@ -279,7 +298,7 @@ export default function RailFeedDrawer({
       ? t(unresolved ? "Decision not confirmed" : "Waiting for review")
       : decidedWriteStatusLabel(write, outcome, t);
     const receipt = write && external ? externalToolReceipt(write) : null;
-    const checkable = !write || (receipt !== null && (unresolved || (write.status === "approved" && receipt.execution === "Tool execution unconfirmed")));
+    const checkable = !write || canCheckActivityReceipt(write, attempt);
     const destination = write ? externalToolDestination(write) : null;
 
     return (
@@ -337,7 +356,7 @@ export default function RailFeedDrawer({
                 <p className="text-label text-ink-300">{reasonText(failureReason(write), t)}</p>
               )}
               {write && (outcome === "failed" || external) && (
-                <div className="dx-why">
+                <div className="dx-why" ref={rawEvidenceRef}>
                   <button type="button" className="lnk dx-rawbtn" aria-expanded={showRaw} onClick={() => setRawState({ target: rawTarget ?? null, open: !showRaw })}>
                     {showRaw ? t("Hide raw") : t("Show raw")}
                   </button>
