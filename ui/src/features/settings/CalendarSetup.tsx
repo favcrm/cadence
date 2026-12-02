@@ -187,6 +187,7 @@ function CalendarLane({ mode, lane, available, refresh }: {
     try {
       const { asset } = await api.calendarPin(lane.id, draft);
       if (asset.kind !== "google_calendar" || asset.value !== draft) throw new Error("Unconfirmed calendar pin");
+      returnFocus.current = null;
       setPicker(null);
       refresh();
     } catch {
@@ -203,6 +204,7 @@ function CalendarLane({ mode, lane, available, refresh }: {
     try {
       const response = await api.calendarDisconnect(lane.id);
       if (response.revoked !== true || response.connection_id !== lane.id) throw new Error("Unconfirmed disconnect");
+      returnFocus.current = null;
       setConfirmDisconnect(false);
       refresh();
     } catch {
