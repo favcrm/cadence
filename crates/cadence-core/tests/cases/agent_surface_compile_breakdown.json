@@ -1,0 +1,102 @@
+{
+  "input": {
+    "v": 1,
+    "op": "agent.surface.compile",
+    "input": {
+      "spec": {
+        "kind": "breakdown",
+        "id": "budget",
+        "title": "December Budget",
+        "currency": "HKD",
+        "items": [
+          {
+            "label": "Search",
+            "amount": 72000
+          },
+          {
+            "label": "Social",
+            "amount": 50400
+          }
+        ]
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "op": "agent.surface.compile",
+    "value": {
+      "valid": true,
+      "form": {
+        "version": "1.0",
+        "createSurface": {
+          "surfaceId": "budget",
+          "catalogId": "https://cadencecloud.app/catalogs/chat/v2.json",
+          "dataModel": {
+            "items": [
+              {
+                "label": "Search",
+                "amount": 72000
+              },
+              {
+                "label": "Social",
+                "amount": 50400
+              }
+            ]
+          },
+          "components": [
+            {
+              "id": "root",
+              "component": "Card",
+              "child": "body"
+            },
+            {
+              "id": "body",
+              "component": "Column",
+              "children": [
+                "title",
+                "breakdown",
+                "submit"
+              ]
+            },
+            {
+              "id": "title",
+              "component": "Text",
+              "text": "December Budget"
+            },
+            {
+              "id": "breakdown",
+              "component": "Breakdown",
+              "items": {
+                "@path": "/items"
+              },
+              "currency": "HKD"
+            },
+            {
+              "id": "submit",
+              "component": "Button",
+              "variant": "primary",
+              "child": "submit_label",
+              "action": {
+                "event": {
+                  "name": "answer",
+                  "context": {
+                    "items": {
+                      "@path": "/items"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "id": "submit_label",
+              "component": "Text",
+              "text": "Send allocation"
+            }
+          ]
+        }
+      },
+      "fallback": "December Budget\n- Search: HKD 72000\n- Social: HKD 50400",
+      "digest": "92a8aeb16b6ae2db9f2fa0f53ece391cf5f7f2d6ca8447e19d1bf9051d023c4e"
+    }
+  }
+}

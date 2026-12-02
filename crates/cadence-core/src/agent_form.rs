@@ -33,24 +33,24 @@ use crate::error::{Error, Result};
 pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 /// The largest envelope the CLI and the RPC accept.
 pub const MAX_BYTES: usize = 32 * 1024;
-const MAX_COMPONENTS: usize = 40;
-const MAX_DEPTH: usize = 4;
-const MAX_OPTIONS: usize = 12;
+pub(crate) const MAX_COMPONENTS: usize = 40;
+pub(crate) const MAX_DEPTH: usize = 4;
+pub(crate) const MAX_OPTIONS: usize = 12;
 const MAX_CHECKS: usize = 8;
-const MAX_CONTEXT: usize = 16;
-const MAX_TEXT: usize = 2000;
-const MAX_LABEL: usize = 200;
-const MAX_ID: usize = 64;
-const MAX_POINTER: usize = 128;
-const MAX_DATA_BYTES: usize = 8 * 1024;
-const MAX_FALLBACK: usize = 4000;
+pub(crate) const MAX_CONTEXT: usize = 16;
+pub(crate) const MAX_TEXT: usize = 2000;
+pub(crate) const MAX_LABEL: usize = 200;
+pub(crate) const MAX_ID: usize = 64;
+pub(crate) const MAX_POINTER: usize = 128;
+pub(crate) const MAX_DATA_BYTES: usize = 8 * 1024;
+pub(crate) const MAX_FALLBACK: usize = 4000;
 const CHECK_FUNCTIONS: &[&str] = &["required", "length", "numeric", "email"];
 /// Keys that carry proof elsewhere on the board (the app-chat directive
 /// guard, `carriesSecret`). A form's data and answer never hold them, so
 /// an answer the operator sends can never pass one along.
-const RESERVED: &[&str] = &["confirm_token", "request_id"];
-const ALIGN: &[&str] = &["start", "center", "end", "stretch"];
-const JUSTIFY: &[&str] = &[
+pub(crate) const RESERVED: &[&str] = &["confirm_token", "request_id"];
+pub(crate) const ALIGN: &[&str] = &["start", "center", "end", "stretch"];
+pub(crate) const JUSTIFY: &[&str] = &[
     "start",
     "center",
     "end",
@@ -162,7 +162,7 @@ pub struct Form {
     pub digest: String,
 }
 
-fn bad(path: &str, why: impl std::fmt::Display) -> Error {
+pub(crate) fn bad(path: &str, why: impl std::fmt::Display) -> Error {
     Error::rejected(format!("form {path}: {why}"))
 }
 
@@ -267,12 +267,12 @@ const EMAIL_SUFFIX: usize = " must be an email address".len();
 const MAX_SUBMIT: usize = 60;
 const DEFAULT_SUBMIT: &str = "Send answer";
 
-fn refuse(path: &str, why: impl std::fmt::Display) -> Error {
+pub(crate) fn refuse(path: &str, why: impl std::fmt::Display) -> Error {
     Error::rejected(format!("spec {path}: {why}"))
 }
 
 /// A spec string: the same rule as a form string, worded for the spec.
-fn spec_text(v: &Value, path: &str, max: usize, newline_ok: bool) -> Result<()> {
+pub(crate) fn spec_text(v: &Value, path: &str, max: usize, newline_ok: bool) -> Result<()> {
     one_line(v, max, newline_ok).map_err(|why| refuse(path, why))
 }
 
@@ -579,7 +579,7 @@ fn compile_options(v: &Value, at: &str) -> Result<Value> {
     Ok(Value::Array(out))
 }
 
-fn kind(c: &Map<String, Value>) -> &str {
+pub(crate) fn kind(c: &Map<String, Value>) -> &str {
     c.get("component")
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -900,7 +900,7 @@ fn check_rule(r: &Value, p: &str) -> Result<()> {
 }
 
 /// Refuse a reserved key at any depth (bounded, like `carriesSecret`).
-fn unreserved(v: &Value, path: &str, depth: usize) -> Result<()> {
+pub(crate) fn unreserved(v: &Value, path: &str, depth: usize) -> Result<()> {
     if depth > 16 {
         return Err(bad(path, "is nested too deeply"));
     }
@@ -919,23 +919,27 @@ fn unreserved(v: &Value, path: &str, depth: usize) -> Result<()> {
     }
 }
 
-fn object<'a>(v: &'a Value, path: &str) -> Result<&'a Map<String, Value>> {
+pub(crate) fn object<'a>(v: &'a Value, path: &str) -> Result<&'a Map<String, Value>> {
     v.as_object().ok_or_else(|| bad(path, "must be an object"))
 }
 
-fn required<'a>(obj: &'a Map<String, Value>, path: &str, key: &str) -> Result<&'a Value> {
+pub(crate) fn required<'a>(
+    obj: &'a Map<String, Value>,
+    path: &str,
+    key: &str,
+) -> Result<&'a Value> {
     obj.get(key)
         .ok_or_else(|| bad(&format!("{path}/{key}"), "is required"))
 }
 
-fn fields(obj: &Map<String, Value>, path: &str, allowed: &[&str]) -> Result<()> {
+pub(crate) fn fields(obj: &Map<String, Value>, path: &str, allowed: &[&str]) -> Result<()> {
     match obj.keys().find(|k| !allowed.contains(&k.as_str())) {
         Some(k) => Err(bad(&format!("{path}/{k}"), "is not accepted")),
         None => Ok(()),
     }
 }
 
-fn ident(v: &Value, path: &str) -> Result<()> {
+pub(crate) fn ident(v: &Value, path: &str) -> Result<()> {
     if ident_ok(v) {
         Ok(())
     } else {
@@ -943,7 +947,7 @@ fn ident(v: &Value, path: &str) -> Result<()> {
     }
 }
 
-fn ident_ok(v: &Value) -> bool {
+pub(crate) fn ident_ok(v: &Value) -> bool {
     let s = v.as_str().unwrap_or_default();
     let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
     !s.is_empty() && s.len() <= MAX_ID && s.chars().all(ok)
@@ -951,13 +955,13 @@ fn ident_ok(v: &Value) -> bool {
 
 /// A one-line string of at most `max` characters: no control, bidi or
 /// newline characters, so a label or value cannot fake a separate line.
-fn text(v: &Value, path: &str, max: usize) -> Result<()> {
+pub(crate) fn text(v: &Value, path: &str, max: usize) -> Result<()> {
     string(v, path, max, false)
 }
 
 /// Body text (a Text, or a long text field's value): the same, but it may
 /// break lines.
-fn body(v: &Value, path: &str, max: usize) -> Result<()> {
+pub(crate) fn body(v: &Value, path: &str, max: usize) -> Result<()> {
     string(v, path, max, true)
 }
 
@@ -966,7 +970,7 @@ fn string(v: &Value, path: &str, max: usize, newline_ok: bool) -> Result<()> {
 }
 
 /// The string rule, as the reason it fails (so a spec can word its own path).
-fn one_line(v: &Value, max: usize, newline_ok: bool) -> std::result::Result<(), String> {
+pub(crate) fn one_line(v: &Value, max: usize, newline_ok: bool) -> std::result::Result<(), String> {
     let s = v.as_str().ok_or("must be a string")?;
     if s.chars().count() > max {
         return Err(format!("is longer than {max} characters"));
@@ -1140,7 +1144,7 @@ fn answers_what_it_shows(by_id: &[(&str, &Map<String, Value>)]) -> Result<()> {
     Ok(())
 }
 
-fn boolean(v: &Value, path: &str) -> Result<()> {
+pub(crate) fn boolean(v: &Value, path: &str) -> Result<()> {
     if v.is_boolean() {
         Ok(())
     } else {
@@ -1149,7 +1153,7 @@ fn boolean(v: &Value, path: &str) -> Result<()> {
 }
 
 /// `{"@path": "/a/b"}` - a JSON Pointer into the form's own data.
-fn binding(v: &Value, path: &str) -> Result<()> {
+pub(crate) fn binding(v: &Value, path: &str) -> Result<()> {
     let obj = object(v, path)?;
     fields(obj, path, &["@path"])?;
     let p = obj.get("@path").and_then(Value::as_str).unwrap_or_default();

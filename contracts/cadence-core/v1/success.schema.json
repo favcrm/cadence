@@ -205,6 +205,38 @@
         "op",
         "value"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "agent.surface.check"
+        },
+        "value": {
+          "$ref": "#/$defs/FormCheckValue"
+        }
+      },
+      "required": [
+        "op",
+        "value"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "agent.surface.compile"
+        },
+        "value": {
+          "$ref": "#/$defs/FormCompileValue"
+        }
+      },
+      "required": [
+        "op",
+        "value"
+      ]
     }
   ],
   "required": [

@@ -4,6 +4,7 @@
  * UI tests load it directly; `AgentForm.tsx` renders it.
  */
 import type { ThreadEntry } from "./thread";
+import { validateDateTime } from "../../ui/dateCalendarModel";
 
 export type Comp = Record<string, unknown> & { id: string; component: string };
 export type Data = Record<string, unknown>;
@@ -65,7 +66,19 @@ export const resolve = (v: unknown, data: Data): unknown => {
 export const asText = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 export const asList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : typeof v === "string" && v ? [v] : []);
 
-/** The pilot checks: required, length, numeric, email. A failed rule yields its message. */
+/** Matches agent_form::html_number so non-HTML5 text inputs enforce the same number grammar. */
+export function isValidHtmlNumber(raw: string): boolean {
+  const s = raw.trim();
+  if (!/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)) return false;
+  return Number.isFinite(Number(s));
+}
+
+export function hasEmailCheck(c: Comp): boolean {
+  const rules = Array.isArray(c["@checks"]) ? (c["@checks"] as Record<string, unknown>[]) : [];
+  return rules.some((r) => (r?.condition as Record<string, unknown> | undefined)?.["@call"] === "email");
+}
+
+/** The pilot checks plus custom non-HTML5 type/bounds checks for numbers and dates. */
 export function failedCheck(c: Comp, data: Data): string | null {
   const rules = Array.isArray(c["@checks"]) ? (c["@checks"] as Record<string, unknown>[]) : [];
   for (const rule of rules) {
@@ -90,17 +103,34 @@ export function failedCheck(c: Comp, data: Data): string | null {
           break;
         }
         case "numeric": {
-          const n = Number(value);
-          ok = asText(value) !== "" && Number.isFinite(n) && (min === null || n >= min) && (max === null || n <= max);
+          const raw = asText(value);
+          const n = Number(raw);
+          ok = isValidHtmlNumber(raw) && (min === null || n >= min) && (max === null || n <= max);
           break;
         }
         case "email":
           // A blank optional field passes; only `required` refuses a blank (CAD-2346).
-          ok = asText(value) === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(asText(value));
+          ok = asText(value) === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(asText(value).trim());
           break;
       }
     }
     if (!ok) return typeof rule.message === "string" && rule.message ? rule.message : CHECK;
+  }
+  if (c.component === "TextField" && c.variant === "number") {
+    const raw = asText(resolve(c.value, data)).trim();
+    if (raw !== "" && !isValidHtmlNumber(raw)) return "Enter a valid number.";
+  }
+  if (c.component === "DateTimeInput") {
+    const raw = asText(resolve(c.value, data));
+    const minVal = typeof c.min === "string" ? c.min : asText(resolve(c.min, data)) || undefined;
+    const maxVal = typeof c.max === "string" ? c.max : asText(resolve(c.max, data)) || undefined;
+    const dateErr = validateDateTime(raw, {
+      enableDate: c.enableDate === true,
+      enableTime: c.enableTime === true,
+      min: minVal,
+      max: maxVal,
+    });
+    if (dateErr) return dateErr;
   }
   return null;
 }

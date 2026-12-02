@@ -215,6 +215,40 @@
         "op",
         "input"
       ]
+    },
+    {
+      "description": "Check one agent surface (`BASIC_CATALOG` or `CHAT_V2_CATALOG`) against\nthe surface gate the native daemon enforces (CAD-2970).",
+      "type": "object",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/FormCheckInput"
+        },
+        "op": {
+          "type": "string",
+          "const": "agent.surface.check"
+        }
+      },
+      "required": [
+        "op",
+        "input"
+      ]
+    },
+    {
+      "description": "Compile a flat surface spec (`form`, `metrics`, `breakdown`, `table`,\n`compare`) into an A2UI envelope and check it (CAD-2970).",
+      "type": "object",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/FormCompileInput"
+        },
+        "op": {
+          "type": "string",
+          "const": "agent.surface.compile"
+        }
+      },
+      "required": [
+        "op",
+        "input"
+      ]
     }
   ],
   "required": [

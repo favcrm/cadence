@@ -1,0 +1,41 @@
+{
+  "input": {
+    "v": 1,
+    "op": "agent.surface.check",
+    "input": {
+      "form": {
+        "version": "1.0",
+        "createSurface": {
+          "surfaceId": "bad2",
+          "catalogId": "https://cadencecloud.app/catalogs/chat/v2.json",
+          "dataModel": {
+            "confirm_token": "leak",
+            "kpis": [
+              {
+                "label": "A",
+                "value": "1"
+              }
+            ]
+          },
+          "components": [
+            {
+              "id": "root",
+              "component": "MetricStrip",
+              "items": {
+                "@path": "/kpis"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "op": "agent.surface.check",
+    "value": {
+      "valid": false,
+      "message": "form /createSurface/dataModel/confirm_token: is a reserved proof key a form never carries"
+    }
+  }
+}

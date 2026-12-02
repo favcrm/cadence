@@ -17,7 +17,7 @@ import { hostedOrigin } from "../auth/hosted";
 import AttachmentMedia, { openAttachmentInTab } from "./AttachmentMedia";
 import PdfPageAction, { PdfPageTarget } from "./PdfPageAction";
 import { ThreadPermission } from "./PermissionCard";
-import AgentForm from "./AgentForm";
+import AgentSurface from "./AgentSurface";
 import AppInstallCard from "./AppInstallCard";
 import { ConnectCard } from "./ConnectCard";
 import { ContextReceiptCard } from "./ContextReceiptCard";
@@ -576,7 +576,7 @@ export function ThreadItemView({
     case "ticket":
       return <TicketProposalCard entry={item.entry} onOpenIssue={onOpenIssue} readOnly={readOnly} />;
     case "form":
-      return <AgentForm entry={item.entry} status={item.status} density={density} />;
+      return <AgentSurface entry={item.entry} status={item.status} density={density} onOpenIssue={onOpenIssue} />;
     case "connect":
       return <ConnectCard entry={item.entry} density={density} />;
     case "record":
@@ -1517,7 +1517,7 @@ export function ThreadTurn({
             const fadeProps = fadeIndex < 0 ? {} : { className: "turn-card-in", style: { "--i": fadeIndex } as CSSProperties };
             return item.type === "form" ? (
               <div key={item.key} data-item-key={item.key}>
-                <AgentForm entry={item.entry} status={item.status} density={density} />
+                <AgentSurface entry={item.entry} status={item.status} density={density} onOpenIssue={onOpenIssue} />
               </div>
             ) : item.type === "connect" ? (
               <div key={item.key} data-item-key={item.key} {...fadeProps}><ConnectCard entry={item.entry} density={density} /></div>

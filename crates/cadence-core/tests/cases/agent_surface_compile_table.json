@@ -1,0 +1,102 @@
+{
+  "input": {
+    "v": 1,
+    "op": "agent.surface.compile",
+    "input": {
+      "spec": {
+        "kind": "table",
+        "id": "blockers",
+        "title": "Launch Blockers",
+        "filterColumn": "status",
+        "disclosureKey": "note",
+        "columns": [
+          {
+            "key": "issue",
+            "label": "Issue",
+            "kind": "issue"
+          },
+          {
+            "key": "status",
+            "label": "Status",
+            "kind": "status"
+          }
+        ],
+        "rows": [
+          {
+            "issue": "CAD-418",
+            "status": "Blocked",
+            "status_tone": "fail",
+            "note": "Waiting"
+          }
+        ]
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "op": "agent.surface.compile",
+    "value": {
+      "valid": true,
+      "form": {
+        "version": "1.0",
+        "createSurface": {
+          "surfaceId": "blockers",
+          "catalogId": "https://cadencecloud.app/catalogs/chat/v2.json",
+          "dataModel": {
+            "rows": [
+              {
+                "issue": "CAD-418",
+                "status": "Blocked",
+                "status_tone": "fail",
+                "note": "Waiting"
+              }
+            ]
+          },
+          "components": [
+            {
+              "id": "root",
+              "component": "Card",
+              "child": "body"
+            },
+            {
+              "id": "body",
+              "component": "Column",
+              "children": [
+                "title",
+                "table"
+              ]
+            },
+            {
+              "id": "title",
+              "component": "Text",
+              "text": "Launch Blockers"
+            },
+            {
+              "id": "table",
+              "component": "DataTable",
+              "columns": [
+                {
+                  "key": "issue",
+                  "label": "Issue",
+                  "kind": "issue"
+                },
+                {
+                  "key": "status",
+                  "label": "Status",
+                  "kind": "status"
+                }
+              ],
+              "rows": {
+                "@path": "/rows"
+              },
+              "filterColumn": "status",
+              "disclosureKey": "note"
+            }
+          ]
+        }
+      },
+      "fallback": "Launch Blockers\n- Issue: CAD-418 · Status: Blocked",
+      "digest": "e3e675584a80fa3ef191a3d16040daf32bdf3404cd138b44d01850a6c43a6943"
+    }
+  }
+}

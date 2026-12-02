@@ -1,0 +1,98 @@
+{
+  "input": {
+    "v": 1,
+    "op": "agent.surface.compile",
+    "input": {
+      "spec": {
+        "kind": "metrics",
+        "id": "q4-ops",
+        "title": "Q4 Operations",
+        "window": "30d",
+        "kpis": [
+          {
+            "label": "Revenue",
+            "value": "HK$1.42M",
+            "delta": "+14%",
+            "tone": "ok"
+          }
+        ],
+        "series": [
+          {
+            "label": "W1",
+            "value": 280,
+            "secondary": 96
+          }
+        ]
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "op": "agent.surface.compile",
+    "value": {
+      "valid": true,
+      "form": {
+        "version": "1.0",
+        "createSurface": {
+          "surfaceId": "q4-ops",
+          "catalogId": "https://cadencecloud.app/catalogs/chat/v2.json",
+          "dataModel": {
+            "kpis": [
+              {
+                "label": "Revenue",
+                "value": "HK$1.42M",
+                "delta": "+14%",
+                "tone": "ok"
+              }
+            ],
+            "series": [
+              {
+                "label": "W1",
+                "value": 280,
+                "secondary": 96
+              }
+            ]
+          },
+          "components": [
+            {
+              "id": "root",
+              "component": "Card",
+              "child": "body"
+            },
+            {
+              "id": "body",
+              "component": "Column",
+              "children": [
+                "title",
+                "strip",
+                "chart"
+              ]
+            },
+            {
+              "id": "title",
+              "component": "Text",
+              "text": "Q4 Operations"
+            },
+            {
+              "id": "strip",
+              "component": "MetricStrip",
+              "items": {
+                "@path": "/kpis"
+              },
+              "window": "30d"
+            },
+            {
+              "id": "chart",
+              "component": "MiniChart",
+              "data": {
+                "@path": "/series"
+              }
+            }
+          ]
+        }
+      },
+      "fallback": "Q4 Operations\n- Revenue: HK$1.42M (+14%)",
+      "digest": "ec937ecbf406e23e3651dcdfdbd03dd6346439eddd75b3454db838a018f7800d"
+    }
+  }
+}

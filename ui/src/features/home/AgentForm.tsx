@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslate } from "../../lib/locale";
 import { useWriteBlock } from "../auth/WriteGate";
 import { resources } from "../../lib/resources";
 import { carriesSecret } from "../app-shell/chat/directive";
+import { DateCalendarInput } from "../../ui/DateCalendarInput";
+import { localTimeZoneShort, type DateCalendarMode } from "../../ui/dateCalendarModel";
+import { TurnCard, type CardDensity, type CardTone } from "../../ui/TurnCard";
 import { sendToMaster } from "./send";
 import { newMessageId, type FormStatus, type ThreadEntry } from "./thread";
 import {
@@ -16,6 +19,7 @@ import {
   binding,
   displayed,
   failedCheck,
+  hasEmailCheck,
   parse,
   resolve,
   setAt,
@@ -23,14 +27,12 @@ import {
   type Comp,
   type Data,
 } from "./formModel";
-import { TurnCard, type CardDensity, type CardTone } from "../../ui/TurnCard";
 
 /**
- * CAD-2285: the master's A2UI form, drawn from the pilot catalog only.
- * The daemon has already checked the envelope; this renders what it knows
- * and shows the entry's own fallback text for anything else. The answer is
- * the operator's chat message citing the form (`refs` kind `surface`); the
- * form grants nothing beyond that message.
+ * CAD-2285 / CAD-2970: the master's A2UI form, drawn from the pilot catalog only.
+ * Uses `<form noValidate>` with custom `failedCheck` validation and custom
+ * `DateCalendarInput` (never native HTML5 validation bubbles or OS date pickers).
+ * The answer is the operator's chat message citing the form (`refs` kind `surface`).
  */
 
 const DRAFT = (seq: number) => `cadence.form.${seq}`;
@@ -74,7 +76,6 @@ export default function AgentForm({
   const open = status.state === "open" || status.state === "failed";
   const [local, setLocal] = useState<Data>(() => (surface ? { ...surface.data, ...(open ? readDraft(entry.seq) ?? {} : {}) } : {}));
   const answer = status.state === "sent" ? status.answer : null;
-  // A sent form shows its answer, also after a reload or an answer from another device.
   const answered = useMemo(
     () => (surface && answer !== null ? answeredData(walk(surface.comps), surface.data, answer) : null),
     [surface, answer],
@@ -83,10 +84,10 @@ export default function AgentForm({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const message = useRef(newMessageId());
   const sent = useRef(false);
-  // A sent or closed form keeps no draft on this device.
+  const tzShort = useMemo(() => localTimeZoneShort(), []);
+
   useEffect(() => {
     if (status.state === "sent" || status.state === "closed") writeDraft(entry.seq, null);
-    // Open again (a failed answer was discarded): Send works again.
     if (status.state === "open") sent.current = false;
   }, [status.state, entry.seq]);
   const root = useRef<HTMLElement>(null);
@@ -100,15 +101,14 @@ export default function AgentForm({
   }
   const order = walk(surface.comps);
   const inputs = order.filter((c) => INPUTS.has(c.component));
-  // Summarize only saved choices. A blank optional picker is not an answer.
-  const receiptFields = answered?.known && inputs.every((c) => c.component === "ChoicePicker")
-    ? inputs.filter((c) => {
-      const choices = displayed(c, answered.data);
-      return Array.isArray(choices) && choices.length > 0;
-    })
-    : [];
-  const title = order.find((c) => c.component === "Text" && typeof c.text === "string" &&
-    !order.some((button) => button.component === "Button" && button.child === c.id));
+  const buttons = order.filter((c) => c.component === "Button");
+  const titleComp = order.find(
+    (c) =>
+      c.component === "Text" &&
+      typeof c.text === "string" &&
+      !buttons.some((button) => button.child === c.id),
+  );
+  const titleText = titleComp ? asText(resolve(titleComp.text, data)) : "";
   const disabled = status.state !== "open" || block !== null;
 
   const update = (path: string | null, value: unknown) => {
@@ -132,7 +132,6 @@ export default function AgentForm({
   };
 
   const submit = (button: Comp) => {
-    // One send per form: a double click must not post a second, different action.
     if (sent.current) return;
     const bad: Record<string, string> = {};
     for (const c of order) {
@@ -142,49 +141,65 @@ export default function AgentForm({
     if (Object.keys(bad).length > 0) {
       setErrors(bad);
       const first = order.find((c) => bad[c.id]);
-      if (first) root.current?.querySelector<HTMLElement>(`[data-form-field="${CSS.escape(first.id)}"] :is(input,textarea,button)`)?.focus();
+      if (first) {
+        root.current
+          ?.querySelector<HTMLElement>(`[data-form-field="${CSS.escape(first.id)}"] :is(input,textarea,button)`)
+          ?.focus();
+      }
       return;
     }
     const event = ((button.action as Record<string, unknown> | undefined)?.event ?? {}) as { name?: unknown; context?: unknown };
     const context: Data = {};
-    // Each context binding names an input's value (the daemon checks it);
-    // send what that input shows, never the raw data behind it.
     if (event.context && typeof event.context === "object") {
       for (const [k, v] of Object.entries(event.context as Data)) {
         const input = inputs.find((c) => binding(c.value) !== null && binding(c.value) === binding(v));
         context[k] = input ? displayed(input, data) : null;
       }
     }
-    // One line per field, whatever the values hold.
     const lines = inputs.map((c) => `${label(c) || c.id}: ${shown(c)}`.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " "));
     const action = {
       version: "1.0",
       action: { name: event.name, surfaceId: surface.id, sourceComponentId: button.id, timestamp: new Date().toISOString(), context },
     };
     const json = JSON.stringify(action);
-    // The daemon already refuses reserved keys; never send one regardless.
     if (carriesSecret(json)) {
       setErrors({ [button.id]: "This answer carries a reserved key and was not sent." });
       return;
     }
-    // Host wording, not the agent's title: the lines echo the form's own labels.
     const text = [`Form answer (${surface.id}):`, ...lines].join("\n") + ACTION_MARK + json;
     writeDraft(entry.seq, null);
     sent.current = true;
-    // The Home conversation the composer sends to, so the answer lands beside the form.
     const conversation = resources.masterThread.get().data?.conversation;
     void sendToMaster(text, message.current, [{ kind: "surface", id: String(entry.seq) }], undefined, conversation);
   };
 
-  const field = (c: Comp, body: ReactNode, legend = true): ReactNode => {
+  const onFormSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!disabled && buttons[0]) submit(buttons[0]);
+  };
+
+  const field = (c: Comp, body: ReactNode, legend = true, hint?: string): ReactNode => {
     const err = errors[c.id];
     const id = `form-${entry.seq}-${c.id}`;
     return (
-      <fieldset key={c.id} className="agentform-field" data-form-field={c.id} data-invalid={err ? "" : undefined} aria-describedby={err ? `${id}-err` : undefined}>
-        {legend && label(c) && <legend>{label(c)}</legend>}
+      <fieldset
+        key={c.id}
+        className="agentform-field"
+        data-form-field={c.id}
+        data-invalid={err ? "true" : undefined}
+        aria-describedby={err ? `${id}-err` : undefined}
+      >
+        {legend && (label(c) || hint) && (
+          <legend>
+            <span className="agentform-legend-row">
+              <span>{label(c)}</span>
+              {hint && <span className="agentform-hint">{hint}</span>}
+            </span>
+          </legend>
+        )}
         {body}
         {err && (
-          <p className="text-micro text-fail" id={`${id}-err`} role="alert">
+          <p className="field-err text-micro text-fail" id={`${id}-err`} role="alert">
             {err === CHECK ? t(err) : err}
           </p>
         )}
@@ -192,9 +207,9 @@ export default function AgentForm({
     );
   };
 
-  // The daemon checked the tree; the depth guard keeps a bad payload finite.
   const render = (c: Comp | undefined, depth = 1): ReactNode => {
     if (!c || depth > MAX_DEPTH) return null;
+    if (c === titleComp) return null;
     const kids = (list: unknown) =>
       (Array.isArray(list) ? list : []).map((k) => render(typeof k === "string" ? surface.comps.get(k) : undefined, depth + 1));
     switch (c.component) {
@@ -208,37 +223,22 @@ export default function AgentForm({
         return <hr key={c.id} className="agentform-hr" />;
       case "Text": {
         const s = asText(resolve(c.text, data));
-        if (c === title) return <h3 key={c.id}>{s}</h3>;
+        if (!s) return null;
         return <p key={c.id} className={c.variant === "caption" ? "agentform-lead" : "agentform-text"}>{s}</p>;
       }
-      case "Button": {
-        const words = asText(resolve(surface.comps.get(asText(c.child))?.text, data)) || t("Send answer");
-        const cls = c.variant === "primary" ? "btn btn-sm btn-primary" : c.variant === "borderless" ? "lnk text-label" : "btn btn-sm";
-        if (!open) return null;
-        return (
-          <div key={c.id} className="agentform-foot">
-            {status.state === "failed" ? (
-              <>
-                {/* One Retry: the answer's own row below resends the same message. */}
-                <span className="text-micro text-fail" role="alert">{status.pending.error ?? t("Not sent")}</span>
-                <span className="text-micro text-ink-500">{t("Use Retry on your message below.")}</span>
-              </>
-            ) : (
-              <>
-                <button type="button" className={cls} onClick={() => submit(c)} disabled={disabled}>{words}</button>
-                <span className="text-micro text-ink-500">{block ?? t("Goes to the assistant as your message.")}</span>
-                {errors[c.id] && <span className="text-micro text-fail" role="alert">{t(errors[c.id])}</span>}
-              </>
-            )}
-          </div>
-        );
-      }
+      case "Button":
+        return null;
       case "CheckBox":
         return field(
           c,
-          <label className="agentform-check">
-            <input type="checkbox" checked={resolve(c.value, data) === true} disabled={disabled} onChange={(e) => update(binding(c.value), e.target.checked)} />
-            {label(c)}
+          <label className="agentform-checkrow">
+            <input
+              type="checkbox"
+              checked={resolve(c.value, data) === true}
+              disabled={disabled}
+              onChange={(e) => update(binding(c.value), e.target.checked)}
+            />
+            <span>{label(c)}</span>
           </label>,
           false,
         );
@@ -251,7 +251,6 @@ export default function AgentForm({
           const value = asText(o.value);
           return { value, text: asText(resolve(o.label, data)) || value };
         });
-        // Chips suit short labels; longer choices need room to wrap on a phone.
         if (choices.some(({ text }) => text.length > 24)) {
           return field(
             c,
@@ -302,26 +301,68 @@ export default function AgentForm({
               );
             })}
           </div>,
+          true,
+          one ? undefined : t("multi-select"),
         );
       }
       case "TextField": {
         const v = asText(resolve(c.value, data));
         const set = (s: string) => update(binding(c.value), s);
         const ph = asText(resolve(c.placeholder, data)) || undefined;
+        const isNumber = c.variant === "number";
+        const isEmail = hasEmailCheck(c);
+        const hint = c.variant === "longText" ? undefined : isNumber ? t("number") : isEmail ? t("email") : undefined;
         return field(
           c,
           c.variant === "longText" ? (
-            <textarea className="field agentform-input" rows={3} value={v} placeholder={ph} disabled={disabled} aria-label={label(c) || undefined} onChange={(e) => set(e.target.value)} />
+            <textarea
+              className="field agentform-input"
+              rows={3}
+              value={v}
+              placeholder={ph}
+              disabled={disabled}
+              aria-label={label(c) || undefined}
+              aria-invalid={errors[c.id] ? true : undefined}
+              onChange={(e) => set(e.target.value)}
+            />
           ) : (
-            <input className="field agentform-input" type={c.variant === "number" ? "number" : "text"} value={v} placeholder={ph} disabled={disabled} aria-label={label(c) || undefined} onChange={(e) => set(e.target.value)} />
+            <input
+              className={isNumber ? "field num agentform-input" : "field agentform-input"}
+              type="text"
+              inputMode={isNumber ? "decimal" : isEmail ? "email" : "text"}
+              value={v}
+              placeholder={ph}
+              disabled={disabled}
+              aria-label={label(c) || undefined}
+              aria-invalid={errors[c.id] ? true : undefined}
+              onChange={(e) => set(e.target.value)}
+            />
           ),
+          true,
+          hint,
         );
       }
       case "DateTimeInput": {
-        const kind = c.enableDate === true && c.enableTime === true ? "datetime-local" : c.enableTime === true ? "time" : "date";
+        const mode: DateCalendarMode =
+          c.enableDate === true && c.enableTime === true ? "datetime" : c.enableTime === true ? "time" : "date";
+        const minVal = typeof c.min === "string" ? c.min : asText(resolve(c.min, data)) || undefined;
+        const maxVal = typeof c.max === "string" ? c.max : asText(resolve(c.max, data)) || undefined;
         return field(
           c,
-          <input className="field num agentform-input" type={kind} value={asText(resolve(c.value, data))} disabled={disabled} aria-label={label(c) || undefined} onChange={(e) => update(binding(c.value), e.target.value)} />,
+          <DateCalendarInput
+            id={`form-${entry.seq}-${c.id}`}
+            mode={mode}
+            value={asText(resolve(c.value, data))}
+            min={minVal}
+            max={maxVal}
+            disabled={disabled}
+            aria-label={label(c) || undefined}
+            aria-invalid={errors[c.id] ? true : undefined}
+            aria-describedby={errors[c.id] ? `form-${entry.seq}-${c.id}-err` : undefined}
+            onChange={(nextVal) => update(binding(c.value), nextVal)}
+          />,
+          true,
+          tzShort || undefined,
         );
       }
       default:
@@ -342,8 +383,19 @@ export default function AgentForm({
             : { tone: "accent", text: t("Waiting for you") };
 
   const formLabel = t("Form from the assistant");
-  // CAD-2440: the card system's region shape. Header, fields, notes and
-  // every hook are the form's own; only the frame is shared.
+  const primaryButton = buttons[0];
+  const primaryWords = primaryButton
+    ? asText(resolve(surface.comps.get(asText(primaryButton.child))?.text, data)) || t("Send answer")
+    : t("Send answer");
+  const primaryCls = primaryButton?.variant === "borderless"
+    ? "lnk text-label"
+    : primaryButton?.variant === "default"
+      ? "btn btn-sm"
+      : "btn btn-sm btn-primary";
+
+  const showReceipt = status.state === "sent" && answered?.known === true && inputs.length > 0;
+  const buttonErr = primaryButton ? errors[primaryButton.id] : undefined;
+
   return (
     <TurnCard
       ref={root}
@@ -353,7 +405,7 @@ export default function AgentForm({
       bodyClassName="agentform-body"
       data-kind="form"
       data-form-state={status.state}
-      label={title ? `${formLabel}: ${asText(title.text)}` : formLabel}
+      label={titleText ? `${formLabel}: ${titleText}` : formLabel}
       icon={
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
           <rect x="2.75" y="2" width="10.5" height="12" rx="2" />
@@ -361,21 +413,46 @@ export default function AgentForm({
         </svg>
       }
       kindLabel={t("Form")}
+      subject={titleText || undefined}
       status={{ text: chip.text, tone: chip.tone, attrs: { "data-form-status": status.state } }}
+      footer={
+        open && primaryButton ? (
+          status.state === "failed" ? (
+            <div className="agentform-foot">
+              <span className="text-micro text-fail" role="alert">{status.pending.error ?? t("Not sent")}</span>
+              <span className="text-micro text-ink-500">{t("Use Retry on your message below.")}</span>
+            </div>
+          ) : (
+            <div className="agentform-foot">
+              <span className="text-micro text-ink-500">{block ?? t("Goes to the assistant as your message.")}</span>
+              {buttonErr && <span className="text-micro text-fail" role="alert">{t(buttonErr)}</span>}
+              <button
+                type="button"
+                className={primaryCls}
+                onClick={() => submit(primaryButton)}
+                disabled={disabled}
+              >
+                {primaryWords}
+              </button>
+            </div>
+          )
+        ) : undefined
+      }
     >
-      {receiptFields.length > 0 ? (
-        <>
-          {render(title)}
-          <dl className="turncard-fields agentform-receipt">
-            {receiptFields.map((c) => (
-              <div key={c.id} className="turncard-field">
+      <form noValidate onSubmit={onFormSubmit}>
+        {showReceipt ? (
+          <dl className="form-receipt-grid agentform-receipt">
+            {inputs.map((c) => (
+              <div key={c.id} className="form-receipt-row">
                 <dt><bdi>{label(c) || t("Answer")}</bdi></dt>
                 <dd><bdi>{shown(c)}</bdi></dd>
               </div>
             ))}
           </dl>
-        </>
-      ) : render(surface.comps.get("root"))}
+        ) : (
+          render(surface.comps.get("root"))
+        )}
+      </form>
       {status.state === "closed" && <p className="text-micro text-ink-500">{t("A newer message closed this form.")}</p>}
       {answered && !answered.known && <p className="text-micro text-ink-500">{t("Sent. Your answer is the message below.")}</p>}
     </TurnCard>

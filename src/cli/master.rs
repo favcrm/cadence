@@ -300,9 +300,9 @@ pub(super) fn run_master(state_dir: &Path, action: MasterAction) -> Result<i32> 
                 ))
             })?;
             // An envelope (`createSurface`) goes as written; anything else is a
-            // FormSpec, so a mistyped key is refused as a spec error.
+            // flat spec (FormSpec or cadence/chat-v2 spec).
             let form = if form.get("createSurface").is_none() {
-                cadence_core::agent_form::compile(&form)
+                cadence_core::agent_surface::compile(&form)
                     .map_err(|e| {
                         cadence_agent::error::Error::usage(format!("{e}; nothing was sent"))
                     })?
