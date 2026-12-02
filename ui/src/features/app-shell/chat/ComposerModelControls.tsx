@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError } from "../../../lib/api";
 import { useTranslate } from "../../../lib/locale";
@@ -159,21 +159,24 @@ export default function ComposerModelControls({
     [open],
   );
 
+  const pickerRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
+    if (open === "model") searchInputRef.current?.focus();
+    else if (open === "effort") effortTriggerRef.current?.focus();
+  }, [open]);
+
+  // React events bubble from either portal to the shared controls wrapper.
+  const onControlsKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!open || event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    closeMenu(true);
+  };
+  const onControlsBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (!open) return;
-    if (open === "model") {
-      setTimeout(() => searchInputRef.current?.focus(), 0);
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
-        e.preventDefault();
-        closeMenu(true);
-      }
-    };
-    // Handle Escape before it bubbles to Canvas's window-level shortcut.
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, closeMenu]);
+    const next = event.relatedTarget;
+    if (next instanceof Node && (event.currentTarget.contains(next) || pickerRef.current?.contains(next))) return;
+    closeMenu(false);
+  };
 
   useEffect(() => {
     if (!pending) return;
@@ -257,7 +260,7 @@ export default function ComposerModelControls({
   };
 
   return (
-    <div className={`composer-model-controls${compact ? " compact" : ""}`}>
+    <div className={`composer-model-controls${compact ? " compact" : ""}`} onKeyDown={onControlsKeyDown} onBlur={onControlsBlur}>
       <div className="composer-pill-wrap">
         <button
           ref={modelTriggerRef}
@@ -289,6 +292,7 @@ export default function ComposerModelControls({
                 onClick={() => closeMenu(false)}
               />
               <div
+                ref={pickerRef}
                 className="composer-pop composer-pop-model"
                 role="menu"
                 aria-label={t("pick a model")}
@@ -402,6 +406,7 @@ export default function ComposerModelControls({
                   onClick={() => closeMenu(false)}
                 />
                 <div
+                  ref={pickerRef}
                   className="composer-pop composer-pop-effort"
                   role="menu"
                   aria-label={t("pick a thinking level")}
