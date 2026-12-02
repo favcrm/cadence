@@ -52,6 +52,7 @@ const React = require("react") as typeof import("react");
 const { createRoot } = require("react-dom/client") as typeof import("react-dom/client");
 const CanvasDrawer = require("../src/features/canvas/CanvasDrawer").default;
 const HomeComposer = require("../src/features/home/Composer").default as typeof import("../src/features/home/Composer").default;
+const ComposerModelControls = require("../src/features/app-shell/chat/ComposerModelControls").default as typeof import("../src/features/app-shell/chat/ComposerModelControls").default;
 const { BrowserCard, BrowserHeaderToggle } = require("../src/features/canvas/BrowserPanel") as typeof import("../src/features/canvas/BrowserPanel");
 const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
 const canvasStore = require("../src/features/canvas/canvasStore") as typeof import("../src/features/canvas/canvasStore");
@@ -115,6 +116,13 @@ const board = {
 globalThis.fetch = (async (input: unknown, init?: { method?: string; signal?: AbortSignal }) => {
   const url = new URL(String(input), "http://localhost");
   const method = init?.method ?? "GET";
+  if (url.pathname === "/api/master/models" && method === "GET") {
+    return Response.json({
+      current: { model: "fixture/reasoning", effort: "low" },
+      models: [{ id: "fixture/reasoning", label: "Fixture Reasoning", efforts: ["low", "high"] }],
+      efforts: ["low", "high"],
+    });
+  }
   if (url.pathname === "/api/browser" && method === "GET") {
     board.gets++;
     equal(url.searchParams.get("conversation"), board.conversation, "the read names the conversation in view");
@@ -2210,7 +2218,21 @@ for (const next of ["ended", "none"] as const) {
   document.body.append(toggleHost);
   const toggleRoot = createRoot(toggleHost);
   await React.act(async () => {
-    toggleRoot.render(React.createElement(LocaleProvider, null, React.createElement(BrowserHeaderToggle)));
+    toggleRoot.render(React.createElement(LocaleProvider, null,
+      React.createElement(BrowserHeaderToggle),
+      React.createElement(ComposerModelControls, {
+        master: {
+          alias: "master",
+          provider: "cadence",
+          endpoint_kind: "durable_object",
+          live: true,
+          model: "fixture/reasoning",
+          effort: "low",
+          identity: { name: "Assistant", tone: null, look: "robot", revision: "1" },
+        },
+        readOnly: false,
+      }),
+    ));
   });
   const toggleBtn = () => toggleHost.querySelector<HTMLButtonElement>("[data-browser-toggle]");
   assert(toggleBtn() !== null && toggleBtn()!.getAttribute("aria-pressed") === "false", "BrowserHeaderToggle renders unpressed when Browser drawer is closed");
@@ -2219,6 +2241,27 @@ for (const next of ["ended", "none"] as const) {
   assert(toggleBtn()!.getAttribute("aria-pressed") === "true" && !panel(m)!.hasAttribute("hidden"), "BrowserHeaderToggle opens Browser panel and marks pressed");
   await click(toggleBtn()!);
   assert(toggleBtn()!.getAttribute("aria-pressed") === "false" && (panel(m) === null || panel(m)!.hasAttribute("hidden")), "second click closes Browser drawer");
+
+  await click(toggleBtn()!);
+  for (const [triggerSelector, popupFocusSelector] of [
+    ["[data-composer-model]", "[data-composer-model-search]"],
+    ["[data-composer-effort]", ".composer-pop-effort [role='menuitemradio']"],
+  ]) {
+    const trigger = el(toggleHost, triggerSelector);
+    assert(trigger !== null, `${triggerSelector} is available with Browser open`);
+    await click(trigger);
+    const popupFocus = el(document, popupFocusSelector);
+    assert(popupFocus !== null, `${triggerSelector} opens its picker`);
+    await React.act(async () => { popupFocus.focus(); });
+    await esc(popupFocus);
+    assert(trigger.getAttribute("aria-expanded") === "false" && document.activeElement === trigger, "Escape closes only the picker and returns focus to its trigger");
+    assert(toggleBtn()!.getAttribute("aria-pressed") === "true" && !panel(m)!.hasAttribute("hidden"), "Escape with a picker open leaves Browser Canvas open");
+  }
+  await click(toggleBtn()!);
+  assert(panel(m) === null, "activating Browser after dismissing a picker closes the drawer rather than reopening it");
+  await click(toggleBtn()!);
+  await esc(toggleBtn()!);
+  assert(panel(m) === null, "Escape without an open picker still closes Browser Canvas");
   await React.act(async () => { toggleRoot.unmount(); });
   toggleHost.remove();
   await m.unmount();

@@ -165,13 +165,14 @@ export default function ComposerModelControls({
       setTimeout(() => searchInputRef.current?.focus(), 0);
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
         closeMenu(true);
       }
     };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
+    // Handle Escape before it bubbles to Canvas's window-level shortcut.
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [open, closeMenu]);
 
   useEffect(() => {
