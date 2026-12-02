@@ -17,6 +17,7 @@ const WS_CLOSED = 3;
 const ES_OPEN = 1;
 const ES_CLOSED = 2;
 
+const CONNECT_TIMEOUT_MS = 10_000;
 const PING_INTERVAL_MS = 25_000;
 const COMMAND_TIMEOUT_MS = 15_000;
 const UNSUPPORTED_COOLDOWN_MS = 15_000;
@@ -167,6 +168,7 @@ class SharedBoardSocket {
   readonly generation: number;
   welcomed = false;
   closed = false;
+  private readonly connectTimer: TimerHandle;
   private pingTimer: TimerHandle | null = null;
   private idleTimer: TimerHandle | null = null;
   private readonly subscriptions = new Map<string, ActiveSubscription>();
@@ -176,6 +178,11 @@ class SharedBoardSocket {
     this.generation = privateSessionGeneration();
     const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
     this.ws = new window.WebSocket(`${scheme}//${window.location.host}/api/ws`);
+    this.connectTimer = setTimeout(() => {
+      if (this.ws.readyState === WS_CONNECTING) this.teardown("socket_error");
+    }, CONNECT_TIMEOUT_MS);
+    unrefTimer(this.connectTimer);
+    this.ws.addEventListener("open", () => clearTimeout(this.connectTimer), { once: true });
     this.ws.addEventListener("message", (event) => this.handleMessage(event.data));
     this.ws.addEventListener("error", () => {
       if (!this.welcomed && this.ws.readyState === WS_CLOSED) this.teardown("socket_error");
@@ -415,6 +422,7 @@ class SharedBoardSocket {
     if (this.closed) return;
     this.closed = true;
     if (activeSocket === this) activeSocket = null;
+    clearTimeout(this.connectTimer);
     this.stopPing();
     this.clearIdleTimer();
 
