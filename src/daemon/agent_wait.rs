@@ -6,10 +6,10 @@
 //! primitive `agent_ask` and `agent_events --wait` use). No thread is
 //! spawned and no subscription outlives the RPC — all waiter state
 //! (baseline cursor, deadline) lives on the dispatch call stack, so
-//! returning from dispatch frees the waiter. Each quantum also checks
-//! peer liveness, so a client that disconnects mid-wait frees its
-//! connection thread within one quantum instead of holding it to the
-//! bound.
+//! returning from dispatch frees the waiter. The wait checks whether the
+//! calling process exited, not whether its socket closed. If the process
+//! stays alive after closing its socket, the wait can continue until a
+//! condition is met or the deadline expires.
 //!
 //! Read-only with `agent_show` visibility: the answer leaves through the
 //! central CAD-375 withhold, and the `approval_pending` cause is skipped
