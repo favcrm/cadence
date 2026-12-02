@@ -7,6 +7,7 @@ export function ProjectPinMenu({ projectKey, name }: { projectKey: string; name:
   const { pinned } = useSidebarPrefs();
   return <RowMenu label={`${t("Actions for")} ${name}`} items={[{
     key: "pin",
+    // RowMenu translates item labels in the active UI locale.
     label: pinned.includes(projectKey) ? "Unpin from sidebar" : "Pin to sidebar",
     onSelect: () => updateSidebarPrefs((prefs) => ({
       ...prefs,

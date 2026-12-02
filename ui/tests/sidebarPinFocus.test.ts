@@ -22,7 +22,7 @@ loader.prototype.require = function (this: unknown, id: string) {
 };
 const React = require("react") as typeof import("react");
 const { createRoot } = require("react-dom/client") as typeof import("react-dom/client");
-const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
+const { LocaleProvider, useLocale } = require("../src/lib/locale") as typeof import("../src/lib/locale");
 const { ProjectList } = require("../src/ui/NavList") as typeof import("../src/ui/NavList");
 const { ProjectPinMenu } = require("../src/features/projects/ProjectPin") as typeof ProjectPinModule;
 const { noteProjectVisit } = require("../src/features/app-shell/sidebarPrefs") as typeof SidebarPrefsModule;
@@ -30,6 +30,10 @@ const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof 
 const { hostNavigation } = require("../src/ui/hostNavigation") as typeof import("../src/ui/hostNavigation");
 
 const projects = ["alpha", "beta", "gamma"].map((key) => ({ key }));
+function SwitchLanguage() {
+  const { setPreference } = useLocale();
+  return React.createElement("button", { onClick: () => void setPreference("user", "zh-TW") }, "Switch language");
+}
 
 win.localStorage.clear();
 const host = document.createElement("div");
@@ -39,6 +43,7 @@ await React.act(async () => {
   noteProjectVisit("gamma");
   root.render(React.createElement(LocaleProvider, null, React.createElement(NavigationProvider, { adapter: hostNavigation, children:
     React.createElement(React.Fragment, null,
+      React.createElement(SwitchLanguage),
       React.createElement(ProjectPinMenu, { projectKey: "gamma", name: "Gamma" }),
       React.createElement(ProjectList, { project: "beta", projectHref: (key) => `/p/${key}`, projects })) })));
 });
@@ -57,6 +62,11 @@ await choose("Pin to sidebar");
 assert(shortcutNames().join(",") === "gamma (Pinned),beta", "pin moves the visited project ahead of the active recent project, without a duplicate");
 await choose("Unpin from sidebar");
 assert(shortcutNames().join(",") === "beta,gamma", "unpin moves the project back to recent visits");
+
+const language = Array.from(host.querySelectorAll("button")).find((item) => item.textContent === "Switch language")!;
+await React.act(async () => { language.click(); });
+await choose("釘選至側邊欄");
+await choose("取消側邊欄釘選");
 
 await React.act(async () => { root.unmount(); });
 console.log("sidebar pin focus checks passed");

@@ -326,17 +326,29 @@ export default function ProjectsOverview({
           : focus
             ? `${t(focus.status === "review" ? "In review" : focus.blocked ? "Blocked work" : "Next up")} · ${focus.title}`
             : t("No open work. This project is ready for its next goal.");
-        return <article key={item.key} className="project-summary-card project-card-clickable">
+        return <div key={item.key} className="project-card-slot">
+        <article
+          role="link"
+          tabIndex={0}
+          aria-label={displayName}
+          className="project-summary-card project-card-clickable"
+          onClick={() => goProject(item.key)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              goProject(item.key);
+            }
+          }}
+        >
           <div className="project-card-eyebrow">
-            <Link href={path(item.key)} className="project-card-title-row project-card-link">
+            <div className="project-card-title-row">
               <span className="project-name">{displayName}</span>
               <span className="project-card-arrow" aria-hidden="true">↗</span>
-            </Link>
-            {!item.archived && <ProjectPinMenu projectKey={item.key} name={displayName} />}
-          </div>
-          <div className="project-card-badges">
-            {presetLabel && <span className="project-preset-chip">{t(presetLabel)}</span>}
-            <span className="num text-micro text-ink-500 shrink-0">{item.prefix}</span>
+            </div>
+            <div className="project-card-badges">
+              {presetLabel && <span className="project-preset-chip">{t(presetLabel)}</span>}
+              <span className="num text-micro text-ink-500 shrink-0">{item.prefix}</span>
+            </div>
           </div>
           {goal && <p className="project-card-goal">{goal}</p>}
           <div className="project-card-attention">
@@ -359,7 +371,9 @@ export default function ProjectsOverview({
               {issues.data ? `${formatNumber(work.epics.length)} ${t("initiatives")}` : item.prefix}
             </span>
           </div>
-        </article>;
+        </article>
+        {!item.archived && <div className="project-card-menu"><ProjectPinMenu projectKey={item.key} name={displayName} /></div>}
+        </div>;
       })}</div>
       {projects.length === 0 && <p className="project-summary-card text-ink-400">{t("No projects are available yet.")}</p>}
     </section> : <div className="project-detail-grid">
