@@ -1748,15 +1748,23 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             onOpenIssue={openIssue}
           />
         )}
-        {route.screen === "projects" && route.slug && route.section === "financials" && (
-          <div className="px-4 lg:px-8 py-6 max-w-6xl">
-            <ProjectFinancials
-              project={route.slug}
-              readOnly={readOnly || projectReadOnly}
-              onToast={(msg) => say("ok", msg)}
-            />
-          </div>
-        )}
+        {route.screen === "projects" && route.slug && route.section === "financials" && (() => {
+          const viewedProject =
+            projects.find((item) => item.key === route.slug) ??
+            archivedProjectsState.projects?.find((item) => item.key === route.slug) ??
+            null;
+          return (
+            <div className="px-4 lg:px-8 py-6 max-w-6xl">
+              <ProjectFinancials
+                project={route.slug}
+                projectTitle={viewedProject?.name || route.slug}
+                clientName={viewedProject?.client || undefined}
+                readOnly={readOnly || projectReadOnly}
+                onToast={(msg) => say("ok", msg)}
+              />
+            </div>
+          );
+        })()}
         {route.screen === "projects" && route.slug && route.section === "settings" && (
           <ProjectSettings
             project={route.slug}

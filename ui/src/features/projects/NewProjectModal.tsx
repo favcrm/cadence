@@ -355,7 +355,7 @@ export default function NewProjectModal({
               })}
             </div>
             {preset && (
-              <div className="mt-2 rounded-md border border-edge bg-surface-1 px-3 py-2 text-micro text-ink-400">
+              <div className="fin-callout mt-2 text-micro text-ink-400">
                 <div>
                   <span className="font-medium text-ink-200">{t("Stages:")}</span>{" "}
                   {Object.values(presetPresentation(preset).columns).join(" → ")}

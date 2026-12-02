@@ -1,25 +1,47 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../../lib/api";
 import { useLocale } from "../../lib/locale";
 import type { ProjectFinancialsSummary } from "../../lib/types";
 import Button from "../../ui/Button";
+import ProfitStatement from "./ProfitStatement";
+import { buildProfitStatement, fmtDelta, fmtMoney } from "./profitStatementModel";
 
-type SubTab = "budget" | "quotations" | "invoices" | "vendors";
+type SubTab = "statement" | "budget" | "quotations" | "invoices" | "vendors";
 
-function fmtMoney(minor: number, currency: string): string {
-  const major = minor / 100;
-  return `${currency}${major.toLocaleString("en-US", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
+const STATUS_META: Record<string, { label: string; tone: string }> = {
+  pending: { label: "Pending", tone: "is-warn" },
+  pending_review: { label: "Pending review", tone: "is-warn" },
+  approved: { label: "Approved", tone: "is-ok" },
+  approved_posted: { label: "Approved", tone: "is-ok" },
+  accepted: { label: "Accepted", tone: "is-ok" },
+  awarded: { label: "Awarded", tone: "is-ok" },
+  paid: { label: "Paid", tone: "is-ok" },
+  rejected: { label: "Rejected", tone: "is-fail" },
+  declined: { label: "Rejected", tone: "is-fail" },
+  sent: { label: "Sent", tone: "is-info" },
+  drafted: { label: "Drafted", tone: "is-info" },
+  issued: { label: "Issued", tone: "is-info" },
+  ready_to_draft: { label: "Ready to draft", tone: "is-warn" },
+  scheduled: { label: "Scheduled", tone: "" },
+  draft: { label: "Draft", tone: "" },
+};
+
+function statusPresentation(status: string): { label: string; tone: string } {
+  const hit = STATUS_META[status];
+  if (hit) return hit;
+  return { label: status.replaceAll("_", " "), tone: "" };
 }
 
 export default function ProjectFinancials({
   project,
+  projectTitle,
+  clientName,
   readOnly,
   onToast,
 }: {
   project: string;
+  projectTitle?: string;
+  clientName?: string;
   readOnly: boolean;
   onToast: (text: string) => void;
 }) {
@@ -27,7 +49,8 @@ export default function ProjectFinancials({
   const [data, setData] = useState<ProjectFinancialsSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<SubTab>("budget");
+  const [tab, setTab] = useState<SubTab>("statement");
+  const [includePending, setIncludePending] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Quick-add form toggles
@@ -211,62 +234,106 @@ export default function ProjectFinancials({
     });
   };
 
+  const budgetLines = useMemo(() => data?.budget_lines ?? [], [data]);
+  const statement = useMemo(
+    () => (data ? buildProfitStatement(data, { includePendingVariations: includePending }) : null),
+    [data, includePending],
+  );
+  const existingCodes = useMemo(() => budgetLines.map((b) => b.code), [budgetLines]);
+
   if (loading && !data) {
     return <div className="p-6 text-label text-ink-400">{t("Loading project financials…")}</div>;
   }
 
   const cur = data?.currency || "HK$";
   const kpis = data?.kpis;
+  const variations = data?.variations ?? [];
+  const quotations = data?.quotations ?? [];
+  const invoicesBills = data?.invoices_bills ?? [];
+  const vendors = data?.vendors ?? [];
+
+  const contractMinor = statement?.projectedRevenueMinor ?? kpis?.contract_minor;
+  const actualMinor = statement?.totalActualMinor ?? kpis?.actual_minor;
+  const marginText = statement
+    ? `${statement.estimatedMarginPct.toFixed(1)}% ${t("margin")}`
+    : typeof kpis?.forecast_margin_pct === "number" && Number.isFinite(kpis.forecast_margin_pct)
+      ? `${kpis.forecast_margin_pct.toFixed(1)}% ${t("margin")}`
+      : "—";
 
   return (
     <div className="space-y-4">
       {error && (
-        <div className="rounded-md border border-fail/40 bg-fail/10 px-3 py-2 text-label text-fail" role="alert">
+        <div className="fin-error" role="alert">
           {error}
         </div>
       )}
 
       {kpis && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="fin-kpi-grid">
           {[
-            { label: t("Contract Value"), value: fmtMoney(kpis.contract_minor, cur) },
-            { label: t("Budget"), value: fmtMoney(kpis.budget_minor, cur) },
-            { label: t("Committed"), value: fmtMoney(kpis.committed_minor, cur) },
-            { label: t("Actual Spend"), value: fmtMoney(kpis.actual_minor, cur) },
-            { label: t("Billed"), value: fmtMoney(kpis.billed_minor, cur) },
-            { label: t("Forecast Margin"), value: `${kpis.forecast_margin_pct.toFixed(1)}%` },
+            { label: t("Contract Value"), value: fmtMoney(contractMinor, cur) },
+            { label: t("Budget"), value: fmtMoney(statement?.totalRevisedBudgetMinor ?? kpis.budget_minor, cur) },
+            { label: t("Committed"), value: fmtMoney(statement?.totalCommittedMinor ?? kpis.committed_minor, cur) },
+            { label: t("Actual Spend"), value: fmtMoney(actualMinor, cur) },
+            { label: t("Billed"), value: fmtMoney(statement?.billedMinor ?? kpis.billed_minor, cur) },
+            {
+              label: t("Forecast Profit"),
+              value: statement ? fmtMoney(statement.estimatedProfitMinor, cur) : marginText,
+              sub: statement ? marginText : undefined,
+            },
           ].map((k) => (
-            <div key={k.label} className="card p-3">
+            <div key={k.label} className="fin-kpi-card">
               <div className="text-micro text-ink-500">{k.label}</div>
               <div className="mt-1 text-cardtitle font-semibold text-ink-100 num">{k.value}</div>
+              {"sub" in k && k.sub && <div className="mt-0.5 text-micro text-ink-400 num">{k.sub}</div>}
             </div>
           ))}
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-edge pb-2">
+      <div className="fin-tabs" role="tablist" aria-label={t("Financials")}>
         {(
           [
-            ["budget", t("Budget & Margin")],
-            ["quotations", t("Quotations")],
-            ["invoices", t("Invoices & Bills")],
-            ["vendors", t("Vendors")],
+            ["statement", t("Profit Statement"), budgetLines.length],
+            ["budget", t("Budget & Margin"), budgetLines.length + variations.length],
+            ["quotations", t("Quotations"), quotations.length],
+            ["invoices", t("Invoices & Bills"), invoicesBills.length],
+            ["vendors", t("Vendors"), vendors.length],
           ] as const
-        ).map(([id, label]) => (
+        ).map(([id, label, count]) => (
           <button
             key={id}
             type="button"
-            className={`btn btn-sm ${tab === id ? "btn-primary" : "btn-ghost"}`}
+            role="tab"
+            aria-selected={tab === id}
+            className={`fin-tab ${tab === id ? "is-active" : ""}`}
             onClick={() => setTab(id)}
           >
-            {label}
+            <span>{label}</span>
+            {count > 0 && <span className="fin-tab-count">{count}</span>}
           </button>
         ))}
       </div>
 
+      {tab === "statement" && statement && (
+        <ProfitStatement
+          project={project}
+          projectTitle={projectTitle}
+          clientName={clientName}
+          statement={statement}
+          existingCodes={existingCodes}
+          includePending={includePending}
+          onTogglePending={() => setIncludePending((v) => !v)}
+          readOnly={readOnly}
+          onChanged={reload}
+          onToast={onToast}
+          onError={setError}
+        />
+      )}
+
       {tab === "budget" && data && (
         <div className="space-y-4">
-          <div className="card p-4">
+          <div className="fin-card">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-cardtitle font-semibold text-ink-100">{t("Cost-Code Budget")}</h3>
               {!readOnly && (
@@ -276,7 +343,7 @@ export default function ProjectFinancials({
               )}
             </div>
             {addingBudget && (
-              <form noValidate onSubmit={submitBudget} className="mb-4 grid gap-2 sm:grid-cols-5 items-end rounded-md border border-edge p-3">
+              <form noValidate onSubmit={submitBudget} className="fin-form mb-4 grid gap-2 sm:grid-cols-5 items-end">
                 <input className="field" placeholder={t("Code (CC-01)")} value={bCode} onChange={(e) => setBCode(e.target.value)} required />
                 <input className="field" placeholder={t("Category")} value={bCat} onChange={(e) => setBCat(e.target.value)} required />
                 <input className="field" type="number" step="0.01" placeholder={t("Budget amount")} value={bAmt} onChange={(e) => setBAmt(e.target.value)} required />
@@ -284,30 +351,30 @@ export default function ProjectFinancials({
                 <Button type="submit" size="sm" variant="primary" loading={busyId === "add-budget"}>{t("Save")}</Button>
               </form>
             )}
-            {data.budget_lines.length === 0 ? (
+            {budgetLines.length === 0 ? (
               <p className="text-label text-ink-500">{t("No budget lines yet.")}</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-label">
-                  <thead className="text-micro text-ink-500 border-b border-edge">
+                <table className="fin-table">
+                  <thead>
                     <tr>
-                      <th className="py-1.5 pr-3">{t("Code")}</th>
-                      <th className="py-1.5 pr-3">{t("Category")}</th>
-                      <th className="py-1.5 pr-3">{t("Vendor")}</th>
-                      <th className="py-1.5 pr-3 text-right">{t("Budget")}</th>
-                      <th className="py-1.5 pr-3 text-right">{t("Committed")}</th>
-                      <th className="py-1.5 text-right">{t("Actual")}</th>
+                      <th>{t("Code")}</th>
+                      <th>{t("Category")}</th>
+                      <th>{t("Vendor")}</th>
+                      <th className="text-right">{t("Budget")}</th>
+                      <th className="text-right">{t("Committed")}</th>
+                      <th className="text-right">{t("Actual")}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-edge/60">
-                    {data.budget_lines.map((row) => (
-                      <tr key={row.id}>
-                        <td className="py-2 pr-3 num font-medium text-ink-200">{row.code}</td>
-                        <td className="py-2 pr-3 text-ink-100">{row.category}</td>
-                        <td className="py-2 pr-3 text-ink-400">{row.vendor_name || "—"}</td>
-                        <td className="py-2 pr-3 text-right num">{fmtMoney(row.budget_minor, row.currency || cur)}</td>
-                        <td className="py-2 pr-3 text-right num">{fmtMoney(row.committed_minor, row.currency || cur)}</td>
-                        <td className="py-2 text-right num">{fmtMoney(row.actual_minor, row.currency || cur)}</td>
+                  <tbody>
+                    {budgetLines.map((row) => (
+                      <tr key={row.id || row.code}>
+                        <td className="num font-medium text-ink-200">{row.code}</td>
+                        <td className="text-ink-100">{row.category}</td>
+                        <td className="text-ink-400">{row.vendor_name || "—"}</td>
+                        <td className="text-right num">{fmtMoney(row.budget_minor, row.currency || cur)}</td>
+                        <td className="text-right num">{fmtMoney(row.committed_minor, row.currency || cur)}</td>
+                        <td className="text-right num">{fmtMoney(row.actual_minor, row.currency || cur)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -316,7 +383,7 @@ export default function ProjectFinancials({
             )}
           </div>
 
-          <div className="card p-4">
+          <div className="fin-card">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-cardtitle font-semibold text-ink-100">{t("Variation Orders (Change Orders)")}</h3>
               {!readOnly && (
@@ -326,7 +393,7 @@ export default function ProjectFinancials({
               )}
             </div>
             {addingVar && (
-              <form noValidate onSubmit={submitVariation} className="mb-4 grid gap-2 sm:grid-cols-5 items-end rounded-md border border-edge p-3">
+              <form noValidate onSubmit={submitVariation} className="fin-form mb-4 grid gap-2 sm:grid-cols-5 items-end">
                 <input className="field" placeholder={t("Variation title")} value={vTitle} onChange={(e) => setVTitle(e.target.value)} required />
                 <input className="field" placeholder={t("Cost code")} value={vCode} onChange={(e) => setVCode(e.target.value)} required />
                 <input className="field" type="number" step="0.01" placeholder={t("Revenue delta")} value={vRev} onChange={(e) => setVRev(e.target.value)} />
@@ -334,31 +401,38 @@ export default function ProjectFinancials({
                 <Button type="submit" size="sm" variant="primary" loading={busyId === "add-var"}>{t("Propose")}</Button>
               </form>
             )}
-            {data.variations.length === 0 ? (
+            {variations.length === 0 ? (
               <p className="text-label text-ink-500">{t("No variations recorded.")}</p>
             ) : (
               <div className="space-y-2">
-                {data.variations.map((v) => (
-                  <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-edge px-3 py-2 text-label">
-                    <div>
-                      <span className="font-medium text-ink-100">{v.title}</span>{" "}
-                      <span className="text-micro text-ink-500 num">({v.cost_code})</span>
-                      <div className="text-micro text-ink-400">
-                        {t("Rev")} {fmtMoney(v.revenue_delta_minor, cur)} · {t("Cost")} {fmtMoney(v.cost_delta_minor, cur)} · {v.status}
+                {variations.map((v) => {
+                  const st = statusPresentation(v.status);
+                  return (
+                    <div key={v.id} className="fin-row">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-ink-100">{v.title}</span>
+                          <span className="fin-chip num">{v.cost_code}</span>
+                          <span className={`fin-chip ${st.tone}`}>{t(st.label)}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-micro text-ink-400 num">
+                          <span>{t("Rev")} {fmtDelta(v.revenue_delta_minor, cur)}</span>
+                          <span>{t("Cost")} {fmtDelta(v.cost_delta_minor, cur)}</span>
+                        </div>
                       </div>
+                      {!readOnly && v.status === "pending" && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          loading={busyId === v.id}
+                          onClick={() => void runAction(v.id, () => api.approveVariation(project, v.id), t("Variation approved"))}
+                        >
+                          {t("Approve variation")}
+                        </Button>
+                      )}
                     </div>
-                    {!readOnly && v.status === "pending" && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        loading={busyId === v.id}
-                        onClick={() => void runAction(v.id, () => api.approveVariation(project, v.id), t("Variation approved"))}
-                      >
-                        {t("Approve variation")}
-                      </Button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -366,7 +440,7 @@ export default function ProjectFinancials({
       )}
 
       {tab === "quotations" && data && (
-        <div className="card p-4 space-y-3">
+        <div className="fin-card space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-cardtitle font-semibold text-ink-100">{t("Client & Vendor Quotations")}</h3>
             {!readOnly && (
@@ -376,7 +450,7 @@ export default function ProjectFinancials({
             )}
           </div>
           {addingQuote && (
-            <form noValidate onSubmit={submitQuote} className="grid gap-2 sm:grid-cols-6 items-end rounded-md border border-edge p-3">
+            <form noValidate onSubmit={submitQuote} className="fin-form grid gap-2 sm:grid-cols-6 items-end">
               <select className="field" value={qDir} onChange={(e) => setQDir(e.target.value as "client_quote" | "vendor_quote")}>
                 <option value="vendor_quote">{t("Vendor quote")}</option>
                 <option value="client_quote">{t("Client quote")}</option>
@@ -388,50 +462,58 @@ export default function ProjectFinancials({
               <Button type="submit" size="sm" variant="primary" loading={busyId === "add-quote"}>{t("Draft")}</Button>
             </form>
           )}
-          {data.quotations.length === 0 ? (
+          {quotations.length === 0 ? (
             <p className="text-label text-ink-500">{t("No quotations yet.")}</p>
           ) : (
             <div className="space-y-2">
-              {data.quotations.map((q) => (
-                <div key={q.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-edge px-3 py-2 text-label">
-                  <div>
-                    <span className="font-medium text-ink-100">{q.title}</span>{" "}
-                    <span className="text-micro text-ink-500">({q.direction === "client_quote" ? t("Client") : t("Vendor")})</span>
-                    <div className="text-micro text-ink-400">
-                      {q.vendor_name ? `${q.vendor_name} · ` : ""}{fmtMoney(q.amount_minor, cur)} · {q.status}
+              {quotations.map((q) => {
+                const st = statusPresentation(q.status);
+                return (
+                  <div key={q.id} className="fin-row">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-ink-100">{q.title}</span>
+                        <span className="fin-chip">{q.direction === "client_quote" ? t("Client") : t("Vendor")}</span>
+                        <span className={`fin-chip ${st.tone}`}>{t(st.label)}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-micro text-ink-400">
+                        {q.vendor_name && <span>{q.vendor_name}</span>}
+                        {q.vendor_name && <span>·</span>}
+                        <span className="num text-ink-200">{fmtMoney(q.amount_minor, cur)}</span>
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      {!readOnly && q.direction === "vendor_quote" && q.status !== "awarded" && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          loading={busyId === q.id}
+                          onClick={() => void runAction(q.id, () => api.awardVendorQuote(project, q.id), t("Vendor quote awarded"))}
+                        >
+                          {t("Award")}
+                        </Button>
+                      )}
+                      {!readOnly && q.direction === "client_quote" && q.status !== "accepted" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          loading={busyId === q.id}
+                          onClick={() => void runAction(q.id, () => api.advanceClientQuote(project, q.id), t("Quotation advanced"))}
+                        >
+                          {q.status === "draft" ? t("Mark sent") : t("Mark accepted")}
+                        </Button>
+                      )}
                     </div>
                   </div>
-                  <div className="flex gap-2">
-                    {!readOnly && q.direction === "vendor_quote" && q.status !== "awarded" && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        loading={busyId === q.id}
-                        onClick={() => void runAction(q.id, () => api.awardVendorQuote(project, q.id), t("Vendor quote awarded"))}
-                      >
-                        {t("Award")}
-                      </Button>
-                    )}
-                    {!readOnly && q.direction === "client_quote" && q.status !== "accepted" && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        loading={busyId === q.id}
-                        onClick={() => void runAction(q.id, () => api.advanceClientQuote(project, q.id), t("Quotation advanced"))}
-                      >
-                        {q.status === "draft" ? t("Mark sent") : t("Mark accepted")}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       )}
 
       {tab === "invoices" && data && (
-        <div className="card p-4 space-y-3">
+        <div className="fin-card space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-cardtitle font-semibold text-ink-100">{t("Invoices & Vendor Bills (3-Way Match)")}</h3>
             {!readOnly && (
@@ -441,7 +523,7 @@ export default function ProjectFinancials({
             )}
           </div>
           {addingBill && (
-            <form noValidate onSubmit={submitBill} className="grid gap-2 sm:grid-cols-6 items-end rounded-md border border-edge p-3">
+            <form noValidate onSubmit={submitBill} className="fin-form grid gap-2 sm:grid-cols-6 items-end">
               <select className="field" value={iDir} onChange={(e) => setIDir(e.target.value as "vendor_bill" | "client_invoice")}>
                 <option value="vendor_bill">{t("Vendor bill")}</option>
                 <option value="client_invoice">{t("Client invoice")}</option>
@@ -462,53 +544,68 @@ export default function ProjectFinancials({
               <Button type="submit" size="sm" variant="primary" loading={busyId === "add-bill"}>{t("Save")}</Button>
             </form>
           )}
-          {data.invoices_bills.length === 0 ? (
+          {invoicesBills.length === 0 ? (
             <p className="text-label text-ink-500">{t("No invoices or bills yet.")}</p>
           ) : (
             <div className="space-y-2">
-              {data.invoices_bills.map((b) => (
-                <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-edge px-3 py-2 text-label">
-                  <div>
-                    <span className="font-medium text-ink-100">{b.title}</span>{" "}
-                    <span className="text-micro text-ink-500">({b.direction === "client_invoice" ? t("Client invoice") : t("Vendor bill")})</span>
-                    <div className="text-micro text-ink-400">
-                      {b.vendor_name ? `${b.vendor_name} · ` : ""}{fmtMoney(b.amount_minor, cur)} · {b.status}
-                      {b.direction === "vendor_bill" && (
-                        <> · {b.po_match ? "PO ✓" : "PO ✗"} · {b.verified_match ? t("Verified ✓") : t("Unverified")}</>
+              {invoicesBills.map((b) => {
+                const st = statusPresentation(b.status);
+                return (
+                  <div key={b.id} className="fin-row">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-ink-100">{b.title}</span>
+                        <span className="fin-chip">{b.direction === "client_invoice" ? t("Client invoice") : t("Vendor bill")}</span>
+                        <span className={`fin-chip ${st.tone}`}>{t(st.label)}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-micro text-ink-400">
+                        {b.vendor_name && <span>{b.vendor_name}</span>}
+                        {b.vendor_name && <span>·</span>}
+                        <span className="num text-ink-200">{fmtMoney(b.amount_minor, cur)}</span>
+                        {b.direction === "vendor_bill" && (
+                          <>
+                            <span>·</span>
+                            <span className={b.po_match ? "text-ok" : "text-warn"}>{b.po_match ? "PO ✓" : "PO ✗"}</span>
+                            <span>·</span>
+                            <span className={b.verified_match ? "text-ok" : "text-ink-400"}>
+                              {b.verified_match ? t("Verified ✓") : t("Unverified")}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      {!readOnly && b.direction === "vendor_bill" && b.status !== "approved_posted" && b.status !== "paid" && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          loading={busyId === b.id}
+                          onClick={() => void runAction(b.id, () => api.approveVendorBill(project, b.id), t("Vendor bill approved"))}
+                        >
+                          {t("Approve bill")}
+                        </Button>
+                      )}
+                      {!readOnly && b.direction === "client_invoice" && (b.status === "scheduled" || b.status === "ready_to_draft") && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          loading={busyId === b.id}
+                          onClick={() => void runAction(b.id, () => api.draftClientInvoice(project, b.id), t("Draft staged in Accounting"))}
+                        >
+                          {t("Draft in Accounting")}
+                        </Button>
                       )}
                     </div>
                   </div>
-                  <div className="flex gap-2">
-                    {!readOnly && b.direction === "vendor_bill" && b.status !== "approved_posted" && b.status !== "paid" && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        loading={busyId === b.id}
-                        onClick={() => void runAction(b.id, () => api.approveVendorBill(project, b.id), t("Vendor bill approved"))}
-                      >
-                        {t("Approve bill")}
-                      </Button>
-                    )}
-                    {!readOnly && b.direction === "client_invoice" && (b.status === "scheduled" || b.status === "ready_to_draft") && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        loading={busyId === b.id}
-                        onClick={() => void runAction(b.id, () => api.draftClientInvoice(project, b.id), t("Draft staged in Accounting"))}
-                      >
-                        {t("Draft in Accounting")}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       )}
 
       {tab === "vendors" && data && (
-        <div className="card p-4 space-y-3">
+        <div className="fin-card space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-cardtitle font-semibold text-ink-100">{t("Assigned Vendors & Subcontractors")}</h3>
             {!readOnly && (
@@ -518,7 +615,7 @@ export default function ProjectFinancials({
             )}
           </div>
           {addingVendor && (
-            <form noValidate onSubmit={submitVendor} className="grid gap-2 sm:grid-cols-5 items-end rounded-md border border-edge p-3">
+            <form noValidate onSubmit={submitVendor} className="fin-form grid gap-2 sm:grid-cols-5 items-end">
               <input className="field" placeholder={t("Vendor name")} value={venName} onChange={(e) => setVenName(e.target.value)} required />
               <input className="field" placeholder={t("Trade / role")} value={venTrade} onChange={(e) => setVenTrade(e.target.value)} />
               <input className="field" placeholder={t("Contact")} value={venContact} onChange={(e) => setVenContact(e.target.value)} />
@@ -526,25 +623,30 @@ export default function ProjectFinancials({
               <Button type="submit" size="sm" variant="primary" loading={busyId === "add-vendor"}>{t("Assign")}</Button>
             </form>
           )}
-          {data.vendors.length === 0 ? (
+          {vendors.length === 0 ? (
             <p className="text-label text-ink-500">{t("No vendors assigned yet.")}</p>
           ) : (
             <div className="space-y-2">
-              {data.vendors.map((v) => (
-                <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-edge px-3 py-2 text-label">
-                  <div>
-                    <span className="font-medium text-ink-100">{v.name}</span>
-                    {v.trade && <span className="ml-2 text-micro text-ink-500">{v.trade}</span>}
-                    <div className="text-micro text-ink-400">
-                      {v.contact_name ? `${v.contact_name} · ` : ""}{v.payment_terms}
+              {vendors.map((v) => {
+                const contact = v.contact_name || "";
+                return (
+                  <div key={v.id || v.name} className="fin-row">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-ink-100">{v.name}</span>
+                        {v.trade && <span className="fin-chip">{v.trade}</span>}
+                      </div>
+                      <div className="text-micro text-ink-400">
+                        {contact ? `${contact} · ` : ""}{v.payment_terms}
+                      </div>
+                    </div>
+                    <div className="text-right text-micro num text-ink-300">
+                      <div>{t("Committed:")} {fmtMoney(v.committed_minor, cur)}</div>
+                      <div>{t("Paid:")} {fmtMoney(v.paid_minor, cur)}</div>
                     </div>
                   </div>
-                  <div className="text-right text-micro num text-ink-300">
-                    <div>{t("Committed:")} {fmtMoney(v.committed_minor, cur)}</div>
-                    <div>{t("Paid:")} {fmtMoney(v.paid_minor, cur)}</div>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

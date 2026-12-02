@@ -142,7 +142,7 @@ export default function DeliverableCard({
   };
 
   return (
-    <section className="card p-4 border-accent/30 space-y-3" aria-label={t("Deliverable")}>
+    <section className="fin-card space-y-3" aria-label={t("Deliverable")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="slabel text-accent">{t("Deliverable")}</span>
@@ -173,7 +173,7 @@ export default function DeliverableCard({
       )}
 
       {deliverable?.decision_note && (
-        <div className="rounded-md border border-edge bg-surface-1 px-3 py-2 text-label text-ink-300">
+        <div className="fin-callout text-label text-ink-300">
           <span className="font-medium text-ink-200">{t("Review note:")}</span> {deliverable.decision_note}
         </div>
       )}
@@ -216,7 +216,7 @@ export default function DeliverableCard({
       )}
 
       {shareUrl && (
-        <div className="rounded-md border border-accent/30 bg-surface-1 px-3 py-2 text-micro space-y-1">
+        <div className="fin-callout-accent text-micro space-y-1">
           <div className="font-medium text-ink-200">{t("One-time external sign-off link:")}</div>
           <code className="block break-all text-ink-300">{shareUrl.url}</code>
           <div className="flex gap-2 pt-1">
