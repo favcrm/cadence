@@ -97,21 +97,23 @@ export default function TicketProposalCard({
         text: runLabel ? t(runLabel) : t("Assigned"),
         tone: proposal.run ? (RUN_TONE[proposal.run.state] ?? "muted") : "info",
       }
-    : error?.unconfirmed
-      ? { text: t("Unconfirmed"), tone: "warn" }
-      : created
-        ? created.state === "assigned"
-          ? { text: t("Assigned"), tone: "info" }
-          : created.state === "unconfirmed"
-            ? { text: t("Unconfirmed"), tone: "warn" }
-            : created.state === "refused"
-              ? { text: t("Failed"), tone: "fail" }
-              : { text: t("Already created"), tone: "muted" }
-        : error
-          ? { text: t("Failed"), tone: "fail" }
-          : readOnly
-            ? { text: t("Read-only"), tone: "muted" }
-            : { text: t("Draft"), tone: "warn" };
+    : busy
+      ? { text: t("Starting…"), tone: "info" }
+      : error?.unconfirmed
+        ? { text: t("Unconfirmed"), tone: "warn" }
+        : created
+          ? created.state === "assigned"
+            ? { text: t("Assigned"), tone: "info" }
+            : created.state === "unconfirmed"
+              ? { text: t("Unconfirmed"), tone: "warn" }
+              : created.state === "refused"
+                ? { text: t("Failed"), tone: "fail" }
+                : { text: t("Already created"), tone: "muted" }
+          : error
+            ? { text: t("Failed"), tone: "fail" }
+            : readOnly
+              ? { text: t("Read-only"), tone: "muted" }
+              : { text: t("Draft"), tone: "warn" };
 
   const capabilities = proposalCapabilities(proposal.tools);
 
