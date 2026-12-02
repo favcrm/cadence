@@ -75,7 +75,7 @@ export default function Sidebar({ screen, navHref, project, projectHref, project
             cadence<span className="text-ink-400 font-normal"> board</span>
           </span>
         </div>
-        <NavList screen={screen} navHref={navHref} appMenu={appMenu} homeCount={homeCount} noWiki={noWiki} hiddenScreens={hiddenScreens} rail={collapsed} />
+        <NavList screen={screen} projectOpen={project !== null} navHref={navHref} appMenu={appMenu} homeCount={homeCount} noWiki={noWiki} hiddenScreens={hiddenScreens} rail={collapsed} />
         <div className="sidebar-projects" aria-hidden={collapsed || undefined} inert={collapsed || undefined}>
           <div className="sidebar-projects-in">
             <ProjectList project={project} projectHref={projectHref} projects={projects} projectsError={projectsError} />

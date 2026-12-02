@@ -49,8 +49,8 @@ const appMenu = {
     { installId: "install-soc", title: "Social Content", href: "/soc", current: false, sections: null },
   ],
 };
-const nav = (screen: string, menu: typeof appMenu | null, label?: string) =>
-  renderToStaticMarkup(React.createElement(LocaleProvider, null, React.createElement(NavList, { screen, navHref, appMenu: menu, label } as any)));
+const nav = (screen: React.ComponentProps<typeof NavListView>["screen"], menu: typeof appMenu | null, label?: string, projectOpen = false) =>
+  renderToStaticMarkup(React.createElement(LocaleProvider, null, React.createElement(NavList, { screen, navHref, appMenu: menu, label, projectOpen })));
 
 // Same items, whichever landmark hosts the list (desktop "Primary", phone "Workspace").
 equal(hrefs(nav("home", null)), hrefs(nav("home", null, "Workspace")), "desktop and phone render the same rows");
@@ -58,6 +58,7 @@ equal(hrefs(nav("home", null)).length, NAV.length, "one row per NAV item");
 assert(nav("home", null, "Workspace").includes('aria-label="Workspace"'), "phone landmark is named Workspace");
 assert(!nav("home", null).includes("navlink-sub"), "no sub rows without an app menu");
 assert(!nav("home", null).includes("data-parent-current"), "no parent marker without an app menu");
+assert(!nav("projects", null, undefined, true).includes('aria-current="page"'), "the directory is distinct from the open project");
 
 const prefsMod = require("../src/features/app-shell/sidebarPrefs") as typeof import("../src/features/app-shell/sidebarPrefs");
 const { readSidebarPrefs, updateSidebarPrefs, noteAppScreen, DEFAULT_SIDEBAR_PREFS, SIDEBAR_PREFS_KEY } = prefsMod;

@@ -1255,7 +1255,13 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   // CAD-1692: the sidebar unfolds Apps on entering an app, judged from the route.
   useEffect(() => { noteAppScreen(onAppScreen, activeId); }, [onAppScreen, activeId]);
   /** The href of a route, carrying the scope and drawer like `goTo`. */
-  const hrefFor = (r: Route) => locationHref(goTo(loc, r), navigationSearch(route, r, search, activeSectionQueries), route);
+  const hrefFor = (r: Route) => {
+    // The directory is an explicit destination, not the carried project scope.
+    const next = r.screen === "projects" && r.slug === null && r.section === "overview"
+      ? { ...loc, route: r, project: "all" }
+      : goTo(loc, r);
+    return locationHref(next, navigationSearch(route, r, search, activeSectionQueries), route);
+  };
   // The sidebar and the phone menu open a project page. The chip row
   // and the memory picker filter the screen, and only a screen that has one.
   const projectHref = (key: string) => {
@@ -1488,6 +1494,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
               noWiki={!wikiAvailable(meta)}
               hiddenScreens={hiddenScreens}
               screen={screen === "workspaceApp" || screen === "workspaceAppKey" ? "apps" : screen}
+              projectOpen={navProject !== null}
               navHref={hrefFor}
               appMenu={appMenu}
               homeCount={homeCount}

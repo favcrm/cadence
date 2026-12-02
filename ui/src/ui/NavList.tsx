@@ -65,6 +65,8 @@ function Disclosure({ open, controls, label, hidden = false, onToggle }: { open:
 
 interface NavListProps {
   screen: Screen;
+  /** A project shortcut, not the directory, is the current page. */
+  projectOpen?: boolean;
   /** The href of a main-nav route (scope and drawer carried along). */
   navHref: (route: Route) => string;
   /** Host-owned installed-apps menu (CAD-784, CAD-1116), or null before it is known. */
@@ -85,7 +87,7 @@ interface NavListProps {
 
 /** The one nav row list: the desktop sidebar and the phone menu both
  *  render it, so there is a single row style. */
-export function NavList({ screen, navHref, appMenu = null, label = "Primary", onNavigate, homeCount = 0, noWiki = false, hiddenScreens, rail = false }: NavListProps) {
+export function NavList({ screen, projectOpen = false, navHref, appMenu = null, label = "Primary", onNavigate, homeCount = 0, noWiki = false, hiddenScreens, rail = false }: NavListProps) {
   const { t } = useLocale();
   const items = navItems(noWiki, hiddenScreens);
   const prefs = useSidebarPrefs();
@@ -103,7 +105,7 @@ export function NavList({ screen, navHref, appMenu = null, label = "Primary", on
   return (
     <nav className="grid gap-[2px]" aria-label={t(label)}>
       {items.map((item) => {
-        const here = navMatches(screen, item.screen);
+        const here = navMatches(screen, item.screen) && !(item.screen === "projects" && projectOpen && !rail);
         const railLabel = item.screen === "home"
           ? [t(item.label), homeCount > 0 ? `${homeCount} ${t("waiting for you")}` : "", assistantUnread.has("home") ? t("New assistant reply") : ""].filter(Boolean).join(" · ")
           : item.screen === "threads"
