@@ -16,7 +16,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { AttachmentNamesContext, HomeToolReceipt, isExternalToolDecision } from "../../home/TurnRichCards";
+import { AttachmentNamesContext, HomeToolFocusScope, HomeToolReceipt, isExternalToolDecision } from "../../home/TurnRichCards";
 import { activityAfterStagedTool, attachmentNames, stagedInTurn } from "../../home/turnCards";
 import { api, ApiError } from "../../../lib/api";
 import { privateSessionGeneration, usingPrivateOperation, withPrivateOperation, type PrivateOperation } from "../../../lib/privateSession";
@@ -293,6 +293,7 @@ function HomeList({
   activity,
 }: HomeListProps) {
   const { t } = useLocale();
+  const transcript = useRef<HTMLOListElement>(null);
   const decisionSource = useContext(StagedSourceContext);
   const toolSource = homeToolApprovals ? decisionSource : null;
   const toolRows = useSyncExternalStore(
@@ -461,7 +462,8 @@ function HomeList({
     );
   };
   return (
-    <ol className="space-y-6 min-w-0" role="log" aria-live="polite" aria-relevant="additions" aria-label={t("messages")} data-rendered={items.length}>
+    <HomeToolFocusScope.Provider value={homeToolApprovals ? transcript : null}>
+    <ol ref={transcript} className="space-y-6 min-w-0" role="log" aria-live="polite" aria-relevant="additions" aria-label={t("messages")} data-rendered={items.length}>
       {(() => {
         const rows: ReactNode[] = [];
         let prevDay: string | null = null;
@@ -555,6 +557,7 @@ function HomeList({
         return rows;
       })()}
     </ol>
+    </HomeToolFocusScope.Provider>
   );
 }
 

@@ -4,7 +4,7 @@ import { useTranslate } from "../../lib/locale";
 /** Refresh the existing receipt; this control never submits a decision. */
 export default function CheckActionStatus({ onCheck, returnFocusTo }: {
   onCheck: () => Promise<unknown>;
-  returnFocusTo?: RefObject<HTMLElement | null>;
+  returnFocusTo?: RefObject<HTMLElement | null> | (() => HTMLElement | null);
 }) {
   const t = useTranslate();
   const [checking, setChecking] = useState(false);
@@ -18,10 +18,9 @@ export default function CheckActionStatus({ onCheck, returnFocusTo }: {
       if (doc.activeElement !== control) return;
       // A newer read can remove the control before its own check returns.
       doc.defaultView?.requestAnimationFrame(() => {
-        const target = returnFocusTo.current;
-        if (!control.isConnected && doc.activeElement === doc.body && target?.isConnected) {
-          target.focus({ preventScroll: true });
-        }
+        if (control.isConnected || doc.activeElement !== doc.body) return;
+        const target = typeof returnFocusTo === "function" ? returnFocusTo() : returnFocusTo.current;
+        if (target?.isConnected && !target.closest("[data-closing]")) target.focus({ preventScroll: true });
       });
     };
   }, [returnFocusTo]);

@@ -1541,7 +1541,8 @@ listStatus = 200;
   }
   {
     const otherAction = effect("u4");
-    actions = [effect("u3", { status: "denied", decidedAt: Date.now(), result: { ok: false, code: "uncertain", retry: true } }), otherAction];
+    const deniedAction = effect("u3", { status: "denied", decidedAt: Date.now(), result: { ok: false, code: "uncertain", retry: true } });
+    actions = [deniedAction, otherAction];
     const w = await render();
     await settle(() => assert(w.cards().length === 1, "the denied row is not waiting"));
     await click(w.host.querySelector<HTMLButtonElement>(".needbtn"));
@@ -1552,6 +1553,17 @@ listStatus = 200;
     actions = [otherAction];
     await click(labelled(receipt, "Check again"));
     assert(text(receipt).includes("Its outcome is still unknown.") && labelled(receipt, "Check again") && sent() === 0, "a denied unresolved receipt can be checked again after omission");
+    actions = [deniedAction, otherAction];
+    await click(labelled(receipt, "Check again"));
+    await click(labelled(receipt, "Show raw"));
+    receipt.querySelector("pre")!.focus();
+    await React.act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    assert(receipt.hasAttribute("data-closing"), "Escape starts the Activity drawer's exit");
+    actions = [otherAction];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    await React.act(async () => { await new Promise<void>((resolve) => win.requestAnimationFrame(() => resolve())); });
+    assert(document.activeElement !== receipt.querySelector(".dx-panel"), "an omitted receipt does not focus a closing drawer");
+    await settle(() => assert(!receipt.isConnected, "the drawer still completes its close"));
     await w.done();
   }
   // The real approve: the reply is fine, the row stays pending carrying the uncertain result.

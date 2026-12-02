@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useTranslate } from "../../lib/locale";
 import type { WorkspaceSkillSummary } from "../../lib/types";
 import Link from "../../ui/Link";
@@ -161,6 +161,20 @@ function toolReviewLabel(write: StagedWrite) {
   };
 }
 
+export const HomeToolFocusScope = createContext<RefObject<HTMLOListElement | null> | null>(null);
+
+function useHomeToolFocus(id: string, local: RefObject<HTMLElement | null>) {
+  const scope = useContext(HomeToolFocusScope);
+  return useCallback(() => {
+    if (local.current?.isConnected) return local.current;
+    // A decision marker can move this receipt to another row in the same log.
+    for (const target of scope?.current?.querySelectorAll<HTMLElement>("[data-home-tool-receipt]") ?? []) {
+      if (target.getAttribute("data-home-tool-receipt") === id) return target;
+    }
+    return null;
+  }, [id, local, scope]);
+}
+
 export function HomeToolReceipt({ write, source: providedSource, focusTarget }: {
   write: StagedWrite;
   source?: StagedSource;
@@ -171,6 +185,7 @@ export function HomeToolReceipt({ write, source: providedSource, focusTarget }: 
   const source = providedSource ?? contextSource;
   const ownSummary = useRef<HTMLElement>(null);
   const summary = focusTarget ?? ownSummary;
+  const returnFocusTo = useHomeToolFocus(write.id, summary);
   const { title, connection, tool } = toolReviewLabel(write);
   const destination = externalToolDestination(write);
   const { decision, execution } = externalToolReceipt(write);
@@ -180,7 +195,7 @@ export function HomeToolReceipt({ write, source: providedSource, focusTarget }: 
   return (
     <div className="min-w-0 text-right" data-chat-message="user" data-tool-decision-receipt>
       <details className="form-receipt tool-decision-receipt">
-        <summary ref={summary}>
+        <summary ref={summary} data-home-tool-receipt={write.id}>
           <span className={approved ? "text-ok" : "text-ink-400"} aria-hidden>{approved ? "✓" : "↳"}</span>
           {decision && <strong>{t(decision)}</strong>}
           {at !== null && Number.isFinite(at.getTime()) && (
@@ -201,7 +216,7 @@ export function HomeToolReceipt({ write, source: providedSource, focusTarget }: 
             <div className="turncard-field"><dt>{t("Tool result")}</dt><dd>{reasonText(failureReason(write), t)}</dd></div>
           )}
         </dl>
-        {uncertain && source && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} returnFocusTo={summary} />}
+        {uncertain && source && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} returnFocusTo={returnFocusTo} />}
       </details>
     </div>
   );
@@ -217,6 +232,7 @@ function HomeToolRequest({ write, source, focusTarget }: {
   focusTarget: RefObject<HTMLElement | null>;
 }) {
   const t = useTranslate();
+  const returnFocusTo = useHomeToolFocus(write.id, focusTarget);
   const { title, connection } = toolReviewLabel(write);
   const unconfirmed = source.currentDecisions().attempts.get(write.id)?.phase === "unconfirmed";
   const destination = externalToolDestination(write);
@@ -235,7 +251,7 @@ function HomeToolRequest({ write, source, focusTarget }: {
       status={{ text: t(unconfirmed ? "Decision not confirmed" : uncertain ? "Tool execution unconfirmed" : "Needs approval"), tone: "warn" }}
       footer={<>
         <button ref={(button) => { focusTarget.current = button; }} type="button" className="btn btn-sm" data-staged-review aria-haspopup="dialog" onClick={(e) => source.requestReview(write.id, e.currentTarget)}>{t("Review request")}</button>
-        {(unconfirmed || uncertain) && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} returnFocusTo={focusTarget} />}
+        {(unconfirmed || uncertain) && <CheckActionStatus onCheck={() => source.checkDecision(write.id)} returnFocusTo={returnFocusTo} />}
       </>}
     >
       <p className="turncard-title"><bdi>{title}</bdi></p>

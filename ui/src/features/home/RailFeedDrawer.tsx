@@ -67,7 +67,7 @@ export default function RailFeedDrawer({
       if (!evidence.contains(doc.activeElement)) return;
       const panel = receiptPanel.current;
       doc.defaultView?.requestAnimationFrame(() => {
-        if (!evidence.isConnected && doc.activeElement === doc.body && panel?.isConnected)
+        if (!evidence.isConnected && doc.activeElement === doc.body && panel?.isConnected && !panel.closest("[data-closing]"))
           panel.focus({ preventScroll: true });
       });
     };
