@@ -604,8 +604,9 @@ const DAY_NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /// routine names another (then that zone is named, never silently shifted).
 /// Examples: "Weekdays at 09:00 (Asia/Hong_Kong)", "Every 15 min",
 /// "When <event>".
+/// The app reply applies its UTF-16 presentation bound after formatting.
 pub fn schedule_text(routine: &Routine, company: Tz) -> String {
-    let text = if routine.trigger_kind == "event" {
+    if routine.trigger_kind == "event" {
         match routine.event_source.as_deref().filter(|s| !s.is_empty()) {
             Some(event) => format!("When {event}"),
             None => "When an event arrives".to_string(),
@@ -625,8 +626,7 @@ pub fn schedule_text(routine: &Routine, company: Tz) -> String {
         format!("{} ({})", cron_text(expr), zone.name())
     } else {
         "No schedule".to_string()
-    };
-    text.chars().take(300).collect()
+    }
 }
 
 fn cron_text(expr: &str) -> String {

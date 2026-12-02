@@ -21,9 +21,22 @@ use serde_json::{json, Map, Value};
 const ROWS_MAX: usize = 500;
 const NAME_MAX: usize = 200;
 const AGENT_MAX: usize = 120;
+const SCHEDULE_MAX: usize = 300;
 
-fn clip(text: &str, max: usize) -> String {
-    text.chars().take(max).collect()
+/// The longest borrowed prefix that fits the Calendar app's JS string cap.
+pub(super) fn utf16_prefix(text: &str, mut remaining: usize) -> &str {
+    // UTF-8 needs at least as many bytes as UTF-16 needs code units.
+    if text.len() <= remaining {
+        return text;
+    }
+    for (offset, ch) in text.char_indices() {
+        let width = ch.len_utf16();
+        if width > remaining {
+            return &text[..offset];
+        }
+        remaining -= width;
+    }
+    text
 }
 
 /// `on`, `paused`, `waiting` or `repoint`, from the stored `on`, `paused`,
@@ -41,12 +54,14 @@ fn status_word(stored: &str) -> &'static str {
 fn row(routine: &Routine, company: Tz) -> Value {
     let mut row = Map::new();
     row.insert("id".into(), json!(routine.id));
-    row.insert("name".into(), json!(clip(&routine.name, NAME_MAX)));
-    row.insert("agent".into(), json!(clip(&routine.agent_alias, AGENT_MAX)));
+    row.insert("name".into(), json!(utf16_prefix(&routine.name, NAME_MAX)));
     row.insert(
-        "schedule_text".into(),
-        json!(schedule_text(routine, company)),
+        "agent".into(),
+        json!(utf16_prefix(&routine.agent_alias, AGENT_MAX)),
     );
+    let mut schedule = schedule_text(routine, company);
+    schedule.truncate(utf16_prefix(&schedule, SCHEDULE_MAX).len());
+    row.insert("schedule_text".into(), Value::String(schedule));
     if let Some(at) = routine
         .next_due_at
         .and_then(|secs| Utc.timestamp_opt(secs, 0).single())
@@ -232,6 +247,31 @@ mod tests {
         cron.cron = Some("30 8 * * 1".into());
         cron.timezone = None;
         assert_eq!(schedule_text(&cron, HK), "Mon at 08:30 (Asia/Hong_Kong)");
+    }
+
+    #[test]
+    fn display_text_uses_complete_utf16_prefixes() {
+        let name_prefix = format!("n{}z", "😀".repeat(99));
+        let agent_prefix = format!("a{}z", "🚀".repeat(59));
+        let mut event = routine(
+            "r-unicode",
+            &format!("{name_prefix}extra"),
+            &format!("{agent_prefix}extra"),
+        );
+        event.trigger_kind = "event".into();
+        event.event_source = Some(format!("{}extra", "📅".repeat(148)));
+
+        let out = reply(vec![event], HK);
+        let rows = out["routines"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["name"], name_prefix);
+        assert_eq!(rows[0]["agent"], agent_prefix);
+        // "When " plus 147 astral scalars is 299 UTF-16 units; the next
+        // scalar needs two units and cannot occupy the remaining one.
+        assert_eq!(
+            rows[0]["schedule_text"],
+            format!("When {}", "📅".repeat(147))
+        );
     }
 
     #[test]
