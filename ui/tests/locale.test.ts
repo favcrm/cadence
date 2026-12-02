@@ -144,6 +144,7 @@ const canvasBrowserTranslations: Record<string, string> = {
   "updating": "更新中",
   "updated to": "已更新至",
   "Removing installed apps from a hosted workspace is not available yet. You can revoke tool access above.": "目前尚未支援從代管工作區移除已安裝的應用程式。你可以在上方撤銷工具存取權限。",
+  "Works": "文書工作",
 };
 
 for (const [source, expected] of Object.entries(canvasBrowserTranslations)) {

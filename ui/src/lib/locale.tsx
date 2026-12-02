@@ -335,7 +335,7 @@ Object.assign(zhTW, {
   "HR": "人資",
   "Meeting Minutes": "會議紀錄",
   "Social Content": "社群內容",
-  "Works": "作品",
+  "Works": "文書工作",
   // App section, record, subject, and card copy
   "Sales": "銷售",
   "Purchases": "採購",
