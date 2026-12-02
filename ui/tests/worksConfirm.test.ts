@@ -29,9 +29,18 @@ const receipt: MountReceipt = {
   display_session_key: "1".repeat(64), remote_images: [],
 };
 
-const cardFor = (operation: string) => ({
+const cardFor = (operation: string, kind: string | null = "doc") => ({
   confirmation_token: confirmToken,
-  card: { operation, facts: { id: "doc-1", revision: 3, title: "Plan", kind: "doc", digest: `sha256:${"2".repeat(64)}` } },
+  card: {
+    operation,
+    facts: {
+      id: "doc-1",
+      revision: 3,
+      title: "Plan",
+      ...(kind !== null ? { kind } : {}),
+      digest: `sha256:${"2".repeat(64)}`,
+    },
+  },
 });
 
 function install(replies: { path: string; body: unknown }[], seen: Seen[]): void {
@@ -46,9 +55,13 @@ function install(replies: { path: string; body: unknown }[], seen: Seen[]): void
   };
 }
 
-async function prepare(operation: "works.review" | "works.export"): Promise<{ plan: Extract<SlotPlan, { records: true }>; seen: Seen[] }> {
+async function prepare(
+  operation: "works.review" | "works.export",
+  kind: string | null = "doc",
+  confirmBody: unknown = { id: "doc-1", revision: 3 },
+): Promise<{ plan: Extract<SlotPlan, { records: true }>; seen: Seen[] }> {
   const seen: Seen[] = [];
-  install([{ path: "slot-prepare", body: cardFor(operation) }, { path: "slot-confirm", body: { id: "doc-1", revision: 3 } }], seen);
+  install([{ path: "slot-prepare", body: cardFor(operation, kind) }, { path: "slot-confirm", body: confirmBody }], seen);
   const services = recordServices(receipt, "own-domain", { current: () => true, refused: () => {}, command: () => {} });
   const plan = await services.planner(operation, { id: "doc-1", revision: 3 });
   if (!("run" in plan) || plan.records !== true) throw new Error("expected a records confirmation plan");
@@ -68,14 +81,35 @@ async function main(): Promise<void> {
     assert.deepEqual(seen[1].body.confirmation, { confirmed: true, choice: "approve" }, "confirm carries only the bounded choice");
   }
 
-  // 2. export: format choice is bounded to the host vocabulary and sent as `choice`.
+  // 2. export: kind-aware format choices (`doc`, `sheet`, `deck`) and native fallback when kind is absent.
   {
-    const { plan, seen } = await prepare("works.export");
-    assert.equal(plan.recordCard?.input?.field, "choice", "export card input field");
-    assert.deepEqual(plan.recordCard?.input?.choices?.map(c => c.value), ["html", "markdown"], "export choices");
-    const result = await plan.run("html");
-    assert.equal(result.ok, true, "export confirm succeeds");
-    assert.deepEqual(seen[1].body.confirmation, { confirmed: true, choice: "html" }, "export confirm carries only the chosen format");
+    const docPrep = await prepare("works.export", "doc", {
+      id: "doc-1",
+      revision: 3,
+      format: "docx",
+      digest: `sha256:${"3".repeat(64)}`,
+      wiki_path: "global/works/exports/doc-1/r3.docx",
+      download_url: "/api/artifacts/art_123/1",
+      filename: "plan.docx",
+    });
+    assert.equal(docPrep.plan.recordCard?.input?.field, "choice", "export card input field");
+    assert.equal(docPrep.plan.recordCard?.input?.value, "docx", "doc export defaults to docx");
+    assert.deepEqual(docPrep.plan.recordCard?.input?.choices?.map(c => c.value), ["docx", "pdf", "md", "html"], "doc export choices");
+    const docResult = await docPrep.plan.run("docx");
+    assert.equal(docResult.ok, true, "doc export confirm succeeds");
+    assert.deepEqual(docPrep.seen[1].body.confirmation, { confirmed: true, choice: "docx" }, "export confirm carries only the chosen format");
+
+    const sheetPrep = await prepare("works.export", "sheet");
+    assert.equal(sheetPrep.plan.recordCard?.input?.value, "xlsx", "sheet export defaults to xlsx");
+    assert.deepEqual(sheetPrep.plan.recordCard?.input?.choices?.map(c => c.value), ["xlsx", "csv", "pdf", "html"], "sheet export choices");
+
+    const deckPrep = await prepare("works.export", "deck");
+    assert.equal(deckPrep.plan.recordCard?.input?.value, "pptx", "deck export defaults to pptx");
+    assert.deepEqual(deckPrep.plan.recordCard?.input?.choices?.map(c => c.value), ["pptx", "pdf", "html"], "deck export choices");
+
+    const fallbackPrep = await prepare("works.export", null);
+    assert.equal(fallbackPrep.plan.recordCard?.input?.value, undefined, "unknown kind leaves default unset");
+    assert.deepEqual(fallbackPrep.plan.recordCard?.input?.choices?.map(c => c.value), ["html", "markdown"], "fallback export choices");
   }
 
   // 3. A bare tap with no host choice is refused and sends nothing.

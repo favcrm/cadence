@@ -390,6 +390,7 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
               confirmation.csv_confirm_token = held.token;
             }
             const result = await post("slot-confirm", { confirmation_token: raw.confirmation_token, confirmation }, operation === "catalog.confirm");
+            if (operation === "works.export" && object(result)) downloadWorksExportArtifact(result);
             if (operation === "records.csv.confirm") {
               if (!object(result) || typeof result.confirm_token !== "string" || !/^confirm-[a-f0-9]{32}$/.test(result.confirm_token)) throw new ApiError("Missing private CSV receipt", 502);
               for (const [key, held] of csv) if (Date.now() >= held.expires) csv.delete(key);
@@ -738,6 +739,89 @@ function plainCard(operation: "sends.approve" | "content.approve" | "smtp.test-s
   return { operation, title: `Send to ${people}?`, note: "This can't be undone.", retry: PLAIN_RETRY, confirm: `Send to ${people}`, facts: facts_, details };
 }
 
+function worksExportInput(kind: unknown): NonNullable<RecordCard["input"]> {
+  if (kind === "doc") {
+    return {
+      field: "choice",
+      label: "Export format for this approved revision",
+      value: "docx",
+      choices: [
+        { value: "docx", label: "Word (.docx)" },
+        { value: "pdf", label: "PDF (.pdf)" },
+        { value: "md", label: "Markdown (.md)" },
+        { value: "html", label: "HTML (.html)" },
+      ],
+    };
+  }
+  if (kind === "sheet") {
+    return {
+      field: "choice",
+      label: "Export format for this approved revision",
+      value: "xlsx",
+      choices: [
+        { value: "xlsx", label: "Excel (.xlsx)" },
+        { value: "csv", label: "CSV (.csv)" },
+        { value: "pdf", label: "PDF (.pdf)" },
+        { value: "html", label: "HTML (.html)" },
+      ],
+    };
+  }
+  if (kind === "deck") {
+    return {
+      field: "choice",
+      label: "Export format for this approved revision",
+      value: "pptx",
+      choices: [
+        { value: "pptx", label: "PowerPoint (.pptx)" },
+        { value: "pdf", label: "PDF (.pdf)" },
+        { value: "html", label: "HTML (.html)" },
+      ],
+    };
+  }
+  return {
+    field: "choice",
+    label: "Export format for this approved revision",
+    choices: [{ value: "html", label: "HTML" }, { value: "markdown", label: "Markdown" }],
+  };
+}
+
+function downloadWorksExportArtifact(result: ActionArgs): void {
+  if (
+    typeof result.download_url !== "string" ||
+    !/^\/api\/artifacts\/[A-Za-z0-9._-]+\/[1-9]\d*$/.test(result.download_url)
+  ) {
+    return;
+  }
+  if (typeof document === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+    return;
+  }
+  const rawName =
+    typeof result.filename === "string" && result.filename.trim()
+      ? result.filename.trim()
+      : `${String(result.id ?? "export")}-r${String(result.revision ?? 1)}.${String(result.format ?? "bin")}`;
+  const safeFilename = rawName.replaceAll("/", "-").replaceAll("\\", "-").replace(/[\u0000-\u001f\u007f]/g, "");
+  void fetch(result.download_url, { credentials: "same-origin", cache: "no-store" })
+    .then(async (response) => {
+      if (!response.ok) return;
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = safeFilename || "export";
+        document.body.appendChild(anchor);
+        try {
+          anchor.click();
+        } finally {
+          anchor.remove();
+        }
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      }
+    })
+    .catch(() => {});
+}
+
 function recordCard(operation: RecordSlotVerb, facts: ActionArgs, live?: ActionArgs): RecordCard {
   const rows: RecordCard["facts"] = [];
   if (operation === "catalog.confirm") {
@@ -870,7 +954,7 @@ function recordCard(operation: RecordSlotVerb, facts: ActionArgs, live?: ActionA
   show("Scope", facts.scope); show("Unsubscribe origin", facts.unsubscribe_origin ?? (operation === "origin.manage" ? "Not configured" : undefined));
   const card: RecordCard = { operation, facts: rows };
   if (operation === "works.review") card.input = { field: "choice", label: "Your decision on this exact revision", choices: [{ value: "approve", label: "Approve this revision" }, { value: "changes", label: "Request changes" }] };
-  if (operation === "works.export") card.input = { field: "choice", label: "Export format for this approved revision", choices: [{ value: "html", label: "HTML" }, { value: "markdown", label: "Markdown" }] };
+  if (operation === "works.export") card.input = worksExportInput(facts.kind);
   if (operation === "sends.resolve") card.input = { field: "resolution", label: "Resolve uncertain outcome — this does not resend", choices: [{ value: "accepted", label: "Accepted by the server" }, { value: "failed", label: "Failed" }] };
   if (operation === "origin.manage") card.input = { field: "unsubscribe_origin", label: "Daemon-global unsubscribe origin (blank clears it)", value: typeof facts.unsubscribe_origin === "string" ? facts.unsubscribe_origin : "" };
   if (operation === "chat.campaign.brief") { show("Effect", facts.effect); card.input = { field: "brief", label: "Send this brief to the assistant", value: typeof facts.brief === "string" ? facts.brief : "" }; }
