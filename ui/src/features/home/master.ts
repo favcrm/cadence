@@ -42,7 +42,7 @@ export function composerBlock(block: string | null, status: MasterStatus, hosted
   if (block) return `${block} Messages cannot be sent until then.`;
   switch (status.kind) {
     case "unknown":
-      return "Checking whether the master is running…";
+      return "Preparing assistant…";
     case "unavailable":
       // Let the daemon decide whether the submitted message can be accepted.
       return null;

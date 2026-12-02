@@ -123,6 +123,11 @@ export interface ComposerProps {
   ariaLabel?: string;
   placeholder?: string;
   blockedPlaceholder?: string;
+  /** True while startup state is still preparing (distinct from blocked/read-only). */
+  preparing?: boolean;
+  preparingPlaceholder?: string;
+  /** Distinguishes genuine read-only sessions from unavailable/offline ones. */
+  blockKind?: "readonly" | "unavailable";
   className?: string;
   /** Extra form attributes — Home's `data-composer` hook is one. */
   formProps?: Record<string, string | undefined>;
@@ -462,6 +467,9 @@ export default function Composer({
   ariaLabel,
   placeholder,
   blockedPlaceholder = "Read-only · Sending is unavailable",
+  preparing = false,
+  preparingPlaceholder = "Preparing assistant…",
+  blockKind = "readonly",
   className,
   formProps,
   attach = false,
@@ -482,6 +490,7 @@ export default function Composer({
 }: ComposerProps) {
   const { t } = useLocale();
   const compact = density === "compact";
+  const disabled = !!block || preparing;
   const translateAttachText = t;
   const key = storeKey ?? "composer";
   // The draft cell is the ONE owner of text, refs, edit version and the
@@ -553,7 +562,7 @@ export default function Composer({
   useEffect(() => {
     if (seed && seed.n > 0 && consumeSeed(key, seed)) {
       setComposerContent(key, seed.text, seed.refs ?? []);
-      if (!block) box.current?.focus();
+      if (!disabled) box.current?.focus();
     }
   }, [seed]);
   // The box can mount while its pane is hidden. Size it once visible and
@@ -571,7 +580,7 @@ export default function Composer({
   }, []);
   useEffect(() => {
     resizeBox();
-  }, [draft, block, blockedPlaceholder, placeholder, compact, t, hasArtifactRef, resizeBox]);
+  }, [draft, disabled, preparingPlaceholder, blockedPlaceholder, placeholder, compact, t, hasArtifactRef, resizeBox]);
   useEffect(() => {
     const el = box.current;
     // No observer where the API is missing; the initial measure above stays.
@@ -591,7 +600,7 @@ export default function Composer({
   // as ordinary chat.
   const skillsEnabled = !compact && commands?.includes(WORKSPACE_SKILLS_COMMAND);
   const browse = skillsEnabled ? /^\/skills(?:\n([\s\S]*))?$/i.exec(draft.trim()) : null;
-  const skillPickerOpen = !block && browse !== null && draft === skillsFor;
+  const skillPickerOpen = !disabled && browse !== null && draft === skillsFor;
   const menu = !compact && (onCommand !== undefined || skillsEnabled);
   const slash = menu ? parseSlash(draft) : null;
   const verbDraft = menu && draft.startsWith("/") && !draft.includes(" ") ? draft.slice(1) : null;
@@ -607,7 +616,7 @@ export default function Composer({
 
   const activeMention =
     !compact &&
-    !block &&
+    !disabled &&
     !skillPickerOpen &&
     matches.length === 0 &&
     mentionCandidates &&
@@ -660,7 +669,7 @@ export default function Composer({
   };
   const prepare = () => {
     const instructions = draft.trim();
-    if (!prepareEdit || !libraryPin || !prepareEdit.sourceMediaTypes.includes(libraryPin.media_type) || block || !instructions) {
+    if (!prepareEdit || !libraryPin || !prepareEdit.sourceMediaTypes.includes(libraryPin.media_type) || disabled || !instructions) {
       onNotice?.("Preparing an edit is unavailable. Check the image and try again.");
       return;
     }
@@ -687,9 +696,9 @@ export default function Composer({
   const submit = () => {
     const body = draft.trim();
     const hasReadyFiles = attachItems.some((item) => item.status === "ready" && item.id !== undefined);
-    // `block` is also "not an operator" in an app pane — the box and
+    // `disabled` covers read-only, unavailable, and preparing states — the box and
     // Send are disabled and no submission leaves the composer.
-    if ((!body && !(allowEmptyWithAttachments && hasReadyFiles)) || block) return;
+    if ((!body && !(allowEmptyWithAttachments && hasReadyFiles)) || disabled) return;
     if (browse) {
       setSkillsFor(draft);
       setMenuOffFor(draft);
@@ -867,7 +876,7 @@ export default function Composer({
         return;
       }
     }
-    if (e.key === "ArrowUp" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && draft === "" && !matches.length && !block) {
+    if (e.key === "ArrowUp" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && draft === "" && !matches.length && !disabled) {
       if (onArrowUpEmpty?.()) {
         e.preventDefault();
         return;
@@ -911,7 +920,7 @@ export default function Composer({
       }),
     [draft, mentionCandidates, commands, allowNote, showSilentToggle],
   );
-  const hasHighlights = !block && highlightSpans.some((s) => s.kind !== "text");
+  const hasHighlights = !disabled && highlightSpans.some((s) => s.kind !== "text");
 
   const syncHighlightScroll = useCallback(() => {
     if (!highlightMirror.current || !box.current) return;
@@ -933,7 +942,7 @@ export default function Composer({
             <span className="min-w-0 truncate">{libraryPin.title}</span>
           </>
         ) : <span role="status">{t("Attaching image reference…")}</span>}
-        <button type="button" className="lnk" disabled={!!block} onClick={() => removeLibraryImagePin(key, libraryImage)}>
+        <button type="button" className="lnk" disabled={disabled} onClick={() => removeLibraryImagePin(key, libraryImage)}>
           {t("Remove")}
         </button>
       </div>
@@ -973,7 +982,7 @@ export default function Composer({
         onScroll={syncHighlightScroll}
         onKeyDown={onKey}
         onPaste={(e) => {
-          if (block || !attachEnabled || !e.clipboardData) return;
+          if (disabled || !attachEnabled || !e.clipboardData) return;
           const files =
             e.clipboardData.files.length > 0
               ? Array.from(e.clipboardData.files)
@@ -986,8 +995,8 @@ export default function Composer({
           addSelected(normalizePastedFiles(files));
         }}
         rows={1}
-        disabled={!!block}
-        placeholder={t(block ? blockedPlaceholder : hasArtifactRef ? "Say what to change…" : (placeholder ?? ""))}
+        disabled={disabled}
+        placeholder={t(preparing ? preparingPlaceholder : block ? blockedPlaceholder : hasArtifactRef ? "Say what to change…" : (placeholder ?? ""))}
         aria-label={t(ariaLabel ?? "Message to Assistant")}
         aria-expanded={matches.length > 0 || mentionMatches.length > 0 || undefined}
         className={textareaClass}
@@ -1010,9 +1019,7 @@ export default function Composer({
       }}
     />
   ) : null;
-  // CAD-2425: the control is named beside its icon (the approved
-  // chat-polish footer row); CSS shows the name from 640px.
-  const attachControl = (labelled: boolean) => attach ? (
+  const attachControl = () => attach ? (
     <button
       type="button"
       className="app-chat-attach"
@@ -1020,13 +1027,12 @@ export default function Composer({
       title={attachEnabled
         ? t("Attach files (text or PDF 10 MiB, video 20 MiB)")
         : typeof attach === "object" ? attach.reason : t("Attach is unavailable")}
-      disabled={!!block || !attachEnabled}
+      disabled={disabled || !attachEnabled}
       onClick={() => fileInput.current?.click()}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M21 12.5l-8.5 8.5a5.5 5.5 0 01-7.8-7.8l9-9a3.67 3.67 0 015.2 5.2l-8.5 8.5a1.83 1.83 0 01-2.6-2.6l7.8-7.8" />
       </svg>
-      {labelled && <span className="app-chat-attach-label" aria-hidden="true">{t("Attach file")}</span>}
     </button>
   ) : null;
   const sendHeld = unresolvedHint(attachHold(key), translateAttachText);
@@ -1037,7 +1043,7 @@ export default function Composer({
   const reserved = cell.reserved;
   const imagePending = libraryImage?.state === "pending";
   const hasReadyAttachments = attachItems.some((item) => item.status === "ready" && item.id !== undefined);
-  const sendBlocked = !!block || (!draft.trim() && !(allowEmptyWithAttachments && hasReadyAttachments)) || (!browse && (sendHeld !== null || reserved || originalUnresolved || imagePending));
+  const sendBlocked = disabled || (!draft.trim() && !(allowEmptyWithAttachments && hasReadyAttachments)) || (!browse && (sendHeld !== null || reserved || originalUnresolved || imagePending));
   const sendTitle = browse ? "Run command" : imagePending ? "Attaching image reference…" : sendHeld ?? (reserved ? "Sending…" : originalUnresolved ? "Retry or discard the previous message first" : null);
 
   // Drop handling is scoped to the composer surface itself — the same
@@ -1046,7 +1052,7 @@ export default function Composer({
   const dropProps = attachEnabled
     ? {
         onDragOver: (e: React.DragEvent) => {
-          if (block) return;
+          if (disabled) return;
           if (e.dataTransfer.types.includes("Files")) {
             e.preventDefault();
             setDropping(true);
@@ -1058,7 +1064,7 @@ export default function Composer({
         },
         onDrop: (e: React.DragEvent) => {
           setDropping(false);
-          if (block) return;
+          if (disabled) return;
           if (e.dataTransfer.files.length > 0) {
             e.preventDefault();
             addSelected(Array.from(e.dataTransfer.files));
@@ -1108,12 +1114,12 @@ export default function Composer({
           {boxEl}
           <div className="app-chat-composer-tools">
             {attachInput}
-            {attachControl(true)}
+            {attachControl()}
             {modelControls}
-            {actions && actions.length > 0 && <ComposerActions actions={actions} disabled={!!block} />}
+            {actions && actions.length > 0 && <ComposerActions actions={actions} disabled={disabled} />}
             {prepareEdit && libraryPin && (
               prepareEdit.sourceMediaTypes.includes(libraryPin.media_type)
-                ? <button type="button" className="lnk text-label min-h-8 px-2" disabled={!!block || reserved || !draft.trim()} onClick={prepare}>{t("Prepare edit")}</button>
+                ? <button type="button" className="lnk text-label min-h-8 px-2" disabled={disabled || reserved || !draft.trim()} onClick={prepare}>{t("Prepare edit")}</button>
                 : <span className="text-micro text-ink-400 px-2" role="status" data-prepare-unsupported={libraryPin.media_type}>
                     {t("Image edit unavailable for {type} images.").replace("{type}", libraryPin.media_type.replace(/^image\//, "").toUpperCase())}
                   </span>
@@ -1128,7 +1134,8 @@ export default function Composer({
   return (
     <form noValidate
       className={className}
-      data-blocked={block ? "" : undefined}
+      data-preparing={preparing ? "" : undefined}
+      data-blocked={!preparing && block ? "" : undefined}
       data-dropping={dropping || undefined}
       {...formProps}
       {...dropProps}
@@ -1137,7 +1144,9 @@ export default function Composer({
         submit();
       }}
     >
-      {block && <div className="text-label text-ink-300 mb-2 font-medium">{t("Read-only conversation")}</div>}
+      {!preparing && block && blockKind === "readonly" && (
+        <div className="text-label text-ink-300 mb-2 font-medium">{t("Read-only conversation")}</div>
+      )}
       {skillPickerOpen && (
         <WorkspaceSkillPicker
           onSelect={(name) => {
@@ -1194,14 +1203,14 @@ export default function Composer({
       {/* CAD-2792: clean footer row — attach, model & effort pills, optional /note toggle (Channels only), then send. */}
       <div className="composer-foot" data-composer-foot="">
         {attachInput}
-        {attachControl(true)}
+        {attachControl()}
         {modelControls}
         {showSilentToggle && onSilentChange && (
           <button
             type="button"
             className="composer-silent-toggle"
             aria-pressed={silent}
-            disabled={!!block}
+            disabled={disabled}
             title={t("Silent note — post without notifying members or waking agents")}
             onClick={() => onSilentChange(!silent)}
           >
@@ -1209,8 +1218,8 @@ export default function Composer({
           </button>
         )}
         {/* A held send's reason is on the failed file's own row; this
-            line is only for a blocked (read-only) composer. */}
-        {block ? (
+            line is only for a blocked (read-only or unavailable) composer. */}
+        {!preparing && block ? (
           <p className="text-micro text-ink-500 min-w-0 flex-1 break-words" data-composer-block="">
             {t(block)}
           </p>

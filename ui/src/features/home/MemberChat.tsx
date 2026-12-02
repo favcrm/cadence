@@ -321,6 +321,7 @@ export default function MemberChat({
   const available = surface?.ok === true;
   const composerKey = `member-assist:${scope}`;
   const {
+    state: memberModelState,
     offered: memberCommands,
     canStop: memberCanStop,
     refresh: refreshMemberModelState,
@@ -787,6 +788,7 @@ export default function MemberChat({
             <AssistantComposer
               density="full"
               storeKey={composerKey}
+              preparing={surface === null && !readOnly}
               block={readOnly ? t("The board is read-only.") : null}
               commands={memberCommands}
               onCommand={(name, arg) => {
@@ -873,7 +875,10 @@ export default function MemberChat({
                   : t("Your assistant conversation must be ready before attaching files."),
                 destination: attachDestination,
               }}
-              modelPicker={memberModelPicker}
+              modelPicker={{
+                ...memberModelPicker,
+                loading: surface === null || (available && conversationId !== null && memberModelState.data === null && memberModelState.status !== "failed"),
+              }}
               className="card p-2.5 relative"
               placeholder={messagePlaceholder(identity, "personal", t)}
               ariaLabel={messageLabel(identity, "personal", t)}

@@ -173,6 +173,7 @@ async function main(): Promise<void> {
     "the compact trigger still names the full selected model and route",
   );
   assert(!effortBtn.textContent?.includes("Effort:"), `effort pill omits Effort: prefix (got ${effortBtn.textContent})`);
+  assert(effortBtn.textContent?.trim() === "", `effort trigger is icon-only without visible label (got ${effortBtn.textContent})`);
   assert(effortBtn.getAttribute("aria-label")?.includes("Low"), "the effort icon still names the selected level");
   assert(
     effortBtn.querySelector(".effort-meter")?.getAttribute("data-bars") === "1",
@@ -357,8 +358,60 @@ async function main(): Promise<void> {
   await flush();
   assert(
     host.querySelector("[data-composer-model]") === null &&
-      host.querySelector("[data-composer-effort]") === null,
-    "renders nothing when canPickModel is false",
+      host.querySelector("[data-composer-effort]") === null &&
+      host.querySelector("[data-composer-model-loading]") === null,
+    "renders nothing when canPickModel is false and loading is false",
+  );
+
+  // 6. Loading skeletons render when canPickModel is false and loading is true.
+  await React.act(async () => {
+    root.render(
+      React.createElement(
+        LocaleProvider,
+        null,
+        React.createElement(ComposerModelControls, {
+          master: null,
+          readOnly: false,
+          canPickModel: false,
+          canPickEffort: false,
+          loading: true,
+        }),
+      ),
+    );
+  });
+  await flush();
+  assert(
+    host.querySelector("[data-composer-model-loading]") !== null &&
+      host.querySelector(".composer-pill-skeleton-model") !== null &&
+      host.querySelector(".composer-pill-skeleton-effort") !== null,
+    "renders fixed-size skeleton pills while capabilities are loading",
+  );
+
+  // 7. Colon-prefixed provider names are stripped from compact model pill label.
+  await React.act(async () => {
+    root.render(
+      React.createElement(
+        LocaleProvider,
+        null,
+        React.createElement(ComposerModelControls, {
+          master: {
+            ...masterBase,
+            model: "thinkingmachines/inkling-2-mini",
+            model_label: "Thinking Machines: Inkling 2 Mini",
+            effort: "low",
+            commands: ["new", "stop", "model", "effort"],
+          },
+          readOnly: false,
+          canPickModel: true,
+          canPickEffort: true,
+        }),
+      ),
+    );
+  });
+  await flush();
+  assert(
+    host.querySelector("[data-composer-model] .composer-pill-label")?.textContent === "Inkling 2 Mini",
+    "strips colon-separated provider prefix from model label",
   );
 
   await React.act(async () => {

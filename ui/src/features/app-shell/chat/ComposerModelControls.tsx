@@ -28,10 +28,19 @@ function compactModelLabel(label: string, id: string): string {
   const slash = id.indexOf("/");
   if (slash === -1) return label;
   if (label === id) return id.slice(id.lastIndexOf("/") + 1) || label;
-  const provider = id.slice(0, slash);
-  return label.slice(0, slash + 1).toLowerCase() === `${provider.toLowerCase()} `
-    ? label.slice(slash + 1)
-    : label;
+  const provider = id.slice(0, slash).toLowerCase();
+  if (label.slice(0, slash + 1).toLowerCase() === `${provider} `) {
+    return label.slice(slash + 1);
+  }
+  const colon = label.indexOf(":");
+  if (colon > 0) {
+    const prefix = label.slice(0, colon).replace(/[\s_-]+/g, "").toLowerCase();
+    if (prefix === provider.replace(/[\s_-]+/g, "")) {
+      const rest = label.slice(colon + 1).trim();
+      if (rest) return rest;
+    }
+  }
+  return label;
 }
 
 /**
@@ -46,6 +55,7 @@ export default function ComposerModelControls({
   canPickModel = true,
   canPickEffort = true,
   compact = false,
+  loading: controlsLoading = false,
   onRefreshState,
 }: {
   master: MasterState | null | undefined;
@@ -55,6 +65,7 @@ export default function ComposerModelControls({
   canPickModel?: boolean;
   canPickEffort?: boolean;
   compact?: boolean;
+  loading?: boolean;
   onRefreshState?: () => void;
 }) {
   const t = useTranslate();
@@ -232,11 +243,26 @@ export default function ComposerModelControls({
   const effortLabel = effort === null ? null : t(effortShortLabel(effort));
   const showEffortControls = canPickEffort && availableEfforts.length > 0 && effortLabel !== null;
 
-  useEffect(() => {
-    if (open && (!canPickModel || (open === "effort" && !showEffortControls))) closeMenu(false);
-  }, [canPickModel, closeMenu, open, showEffortControls]);
+  const effortHydrating =
+    canPickModel && canPickEffort && !showEffortControls && catalogue === null && view === null && modelId !== null;
 
-  if (!canPickModel) return null;
+  useEffect(() => {
+    if (open && (!canPickModel || controlsLoading || (open === "effort" && !showEffortControls))) closeMenu(false);
+  }, [canPickModel, closeMenu, controlsLoading, open, showEffortControls]);
+
+  if (!canPickModel) {
+    if (!controlsLoading) return null;
+    return (
+      <div
+        className={`composer-model-controls${compact ? " compact" : ""}`}
+        data-composer-model-loading=""
+        aria-hidden="true"
+      >
+        <span className="composer-pill-skeleton composer-pill-skeleton-model" />
+        <span className="composer-pill-skeleton composer-pill-skeleton-effort" />
+      </div>
+    );
+  }
 
   const toggle = (which: "model" | "effort") => {
     if (open === which) {
@@ -278,7 +304,7 @@ export default function ComposerModelControls({
           aria-label={`${fullModelName} — ${t("Configured model — pick a model")}`}
           aria-haspopup="menu"
           aria-expanded={open === "model"}
-          disabled={readOnly}
+          disabled={readOnly || controlsLoading}
           onClick={() => toggle("model")}
         >
           <span className="composer-pill-label truncate">
@@ -383,23 +409,26 @@ export default function ComposerModelControls({
           )}
       </div>
 
-      {showEffortControls && (
+      {showEffortControls ? (
         <div className="composer-pill-wrap">
           <button
             ref={effortTriggerRef}
             type="button"
             className="composer-pill composer-pill-effort"
             data-composer-effort=""
-            title={`${t("Thinking effort — pick a level")}: ${effortLabel}`}
-            aria-label={`${t("Thinking effort — pick a level")}: ${effortLabel}`}
+            data-pending={pendingEffort !== null ? "" : undefined}
+            title={`${t("Thinking effort — pick a level")}: ${effortLabel}${pendingEffort !== null ? "…" : ""}`}
+            aria-label={`${t("Thinking effort — pick a level")}: ${effortLabel}${pendingEffort !== null ? "…" : ""}`}
             aria-haspopup="menu"
             aria-expanded={open === "effort"}
-            disabled={readOnly}
+            disabled={readOnly || controlsLoading}
             onClick={() => toggle("effort")}
           >
-            <EffortMeter bars={effortMeterBars(effort)} />
-            <span className="composer-pill-label">{effortLabel}{pendingEffort !== null && "…"}</span>
-            <span className="composer-pill-caret" aria-hidden="true">▾</span>
+            {pendingEffort !== null ? (
+              <span className="composer-pill-spin" aria-hidden="true" />
+            ) : (
+              <EffortMeter bars={effortMeterBars(effort)} />
+            )}
           </button>
 
           {open === "effort" &&
@@ -461,7 +490,9 @@ export default function ComposerModelControls({
               document.body,
             )}
         </div>
-      )}
+      ) : effortHydrating ? (
+        <span className="composer-pill-skeleton composer-pill-skeleton-effort" aria-hidden="true" />
+      ) : null}
 
       {error && (
         <span className="text-micro text-fail break-words" role="alert">

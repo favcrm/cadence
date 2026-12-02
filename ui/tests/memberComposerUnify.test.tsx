@@ -403,10 +403,12 @@ async function main(): Promise<void> {
   });
   await flush();
   await flush();
+  const liveEffortBtn = host.querySelector("[data-composer-effort]") as HTMLButtonElement | null;
   assert(
     host.querySelector("[data-composer-model]") !== null &&
-      host.querySelector("[data-composer-effort]") !== null &&
-      host.querySelector("[data-composer-effort]")?.textContent?.includes("Med"),
+      liveEffortBtn !== null &&
+      liveEffortBtn.getAttribute("aria-label")?.includes("Med") &&
+      liveEffortBtn.querySelector(".effort-meter")?.getAttribute("data-bars") === "2",
     "bare DO SSE master frame keeps model & effort pills mounted with preserved Med effort",
   );
 
