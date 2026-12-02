@@ -159,8 +159,9 @@ function useLoadedArtifact(id: string, name: string, image: boolean, sha256?: st
     const stop = onPrivateReadsPaused(dispose);
     setLoaded(null);
     setFailed(false);
+    const artifactPath = api.artifactUrl(id, name);
     privateFetch(
-      api.artifactUrl(id, name, sha256),
+      sha256 ? `${artifactPath}?sha256=${encodeURIComponent(sha256)}` : artifactPath,
       {
         credentials: "same-origin",
         headers: sessionHeaders(),
