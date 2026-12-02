@@ -111,10 +111,12 @@ export function ConnectionAssetPicker({
   row,
   provider,
   canWrite,
+  onSelectedChange,
 }: {
   row: Connection;
   provider: AssetPinningProvider;
   canWrite: boolean;
+  onSelectedChange?: (pinnedDisplay: string | null) => void;
 }) {
   const t = useTranslate();
   const headingId = useId();
@@ -153,6 +155,7 @@ export function ConnectionAssetPicker({
           ? reply.assets.find((entry) => sameAssetValue(provider, entry.value, reply.selected))
           : undefined;
         setPinnedLabel(match?.label ?? null);
+        onSelectedChange?.(match?.label ?? reply.selected ?? null);
       })
       .catch((e: unknown) => {
         if (!alive) return;
@@ -194,6 +197,7 @@ export function ConnectionAssetPicker({
         setSelected(reply.asset.value);
         setPinnedLabel(reply.asset.label);
         setDraft(reply.asset.value);
+        onSelectedChange?.(reply.asset.label || reply.asset.value);
         setNote(`${copy.successPrefix} ${formatPinnedAsset(reply.asset.label, reply.asset.value)}.`);
       })
       .catch((e: unknown) => {
@@ -202,222 +206,235 @@ export function ConnectionAssetPicker({
       .finally(() => setSaving(false));
   };
 
+  const draftAsset = draft
+    ? assets?.find((entry) => sameAssetValue(provider, entry.value, draft))
+    : undefined;
+
   return (
-    <div className="mt-4 border-t border-ink-700 pt-4" aria-labelledby={headingId}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="slabel">{t("Execution target")}</div>
-          <h3 id={headingId} className="text-cardtitle font-medium text-ink-100 mt-1">
-            {t(copy.heading)}
-          </h3>
-          <p className="text-label text-ink-400 mt-1 max-w-[36rem] break-words">{t(copy.subtitle)}</p>
+    <section className="conn-section" aria-labelledby={headingId}>
+      <div className="slabel">{t("Execution target")}</div>
+      <div className="conn-group">
+        <div className="conn-target-head">
+          <div className="min-w-0 flex-1">
+            <h3 id={headingId} className="text-cardtitle font-medium text-ink-100">
+              {t(copy.heading)}
+            </h3>
+            <p className="text-label text-ink-400 mt-0.5 max-w-[36rem] break-words">{t(copy.subtitle)}</p>
+          </div>
+          <div className="conn-target-actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setReload((value) => value + 1)}
+              loading={loading}
+              disabled={saving}
+              icon={<IconRefresh />}
+            >
+              {t("Refresh")}
+            </Button>
+          </div>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setReload((value) => value + 1)}
-          loading={loading}
-          disabled={saving}
-          icon={<IconRefresh />}
-        >
-          {t("Refresh")}
-        </Button>
-      </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-ink-700 bg-ink-850 px-2.5 py-2 min-w-0">
-        <span className={`chip ${selected ? "bg-accent/10 text-accent" : "bg-ink-800 text-ink-400"}`}>
-          {selected ? <IconCheck size={11} /> : <IconPin size={11} />}
-          {selected ? t("Pinned") : t("Not pinned")}
-        </span>
-        {selected ? (
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-            {pinnedLabel && pinnedLabel !== selected && (
-              <span className="text-label text-ink-100 font-medium break-words">{pinnedLabel}</span>
+        <div className="conn-inline-status">
+          <span className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className={`chip ${selected ? "conn-chip-accent" : "conn-chip-muted"}`}>
+              {selected ? <IconCheck size={11} /> : <IconPin size={11} />}
+              {selected ? t("Pinned") : t("Not pinned")}
+            </span>
+            {selected ? (
+              <span className="flex flex-wrap items-center gap-1.5 min-w-0 text-ink-200">
+                {pinnedLabel && pinnedLabel !== selected && (
+                  <span className="font-medium break-words">{pinnedLabel}</span>
+                )}
+                <code className="num break-all min-w-0">{selected}</code>
+              </span>
+            ) : (
+              <span className="text-ink-400">{t(copy.unpinnedLabel)}</span>
             )}
-            <code className="num text-label text-ink-200 break-all min-w-0">{selected}</code>
           </span>
-        ) : (
-          <span className="text-label text-ink-400">{t(copy.unpinnedLabel)}</span>
+          <span className="break-words">
+            {selected ? t(copy.pinnedFooter) : t(copy.unpinnedFooter)}
+          </span>
+        </div>
+
+        {loading && (
+          <div className="grid gap-1.5" aria-label={t(copy.loadingLabel)} aria-busy="true">
+            {[0, 1, 2].map((index) => (
+              <div key={index} className="h-11 rounded-md bg-ink-800/50 animate-pulse" />
+            ))}
+          </div>
         )}
-        <span className="ml-auto text-micro text-ink-500 break-words">
-          {selected ? t(copy.pinnedFooter) : t(copy.unpinnedFooter)}
-        </span>
-      </div>
 
-      {loading && (
-        <div className="mt-3 grid gap-1.5" aria-label={t(copy.loadingLabel)} aria-busy="true">
-          {[0, 1, 2].map((index) => (
-            <div key={index} className="h-12 rounded border border-ink-700 bg-ink-850 animate-pulse" />
-          ))}
-        </div>
-      )}
+        {!loading && error && (
+          <div className="conn-alert" role="alert">
+            <p className="text-label text-ink-200 break-words">{t(error)}</p>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-2"
+              onClick={() => setReload((value) => value + 1)}
+              icon={<IconRefresh />}
+            >
+              {t("Try again")}
+            </Button>
+          </div>
+        )}
 
-      {!loading && error && (
-        <div className="mt-3 rounded border border-fail/30 bg-fail/5 px-3 py-2.5" role="alert">
-          <p className="text-label text-ink-200 break-words">{t(error)}</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="mt-2"
-            onClick={() => setReload((value) => value + 1)}
-            icon={<IconRefresh />}
+        {!loading && !error && assets !== null && assets.length === 0 && (
+          <div className="conn-empty-card">
+            <p className="text-label text-ink-200 font-medium">{t(copy.emptyHeading)}</p>
+            <p className="text-label text-ink-400 mt-1 break-words">{t(copy.emptyDetail)}</p>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-2"
+              onClick={() => setReload((value) => value + 1)}
+              icon={<IconRefresh />}
+            >
+              {t("Refresh")}
+            </Button>
+          </div>
+        )}
+
+        {!loading && !error && showFilter && (
+          <div className="conn-filter-row">
+            <label htmlFor={filterId} className="sr-only">
+              {t("Filter accounts by name or ID")}
+            </label>
+            <input
+              id={filterId}
+              type="search"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder={t("Filter accounts by name or ID…")}
+              className="conn-filter-input"
+            />
+            <span className="text-micro text-ink-500 shrink-0">
+              {t("Showing {shown} of {total}")
+                .replace("{shown}", () => String(visibleAssets.length))
+                .replace("{total}", () => String(assets.length))}
+            </span>
+          </div>
+        )}
+
+        {!loading && !error && assets !== null && assets.length > 0 && visibleAssets.length === 0 && (
+          <p className="text-label text-ink-400 break-words">
+            {t("No matching accounts for this filter.")}
+          </p>
+        )}
+
+        {!loading && !error && visibleAssets.length > 0 && (
+          <div
+            className="conn-asset-list"
+            role="radiogroup"
+            aria-labelledby={headingId}
+            aria-label={t(copy.radioLabel)}
           >
-            {t("Try again")}
-          </Button>
-        </div>
-      )}
-
-      {!loading && !error && assets !== null && assets.length === 0 && (
-        <div className="mt-3 rounded border border-dashed border-ink-700 px-3 py-3">
-          <p className="text-label text-ink-200 font-medium">{t(copy.emptyHeading)}</p>
-          <p className="text-label text-ink-400 mt-1 break-words">{t(copy.emptyDetail)}</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="mt-2"
-            onClick={() => setReload((value) => value + 1)}
-            icon={<IconRefresh />}
-          >
-            {t("Refresh")}
-          </Button>
-        </div>
-      )}
-
-      {!loading && !error && showFilter && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 min-w-0">
-          <label htmlFor={filterId} className="sr-only">
-            {t("Filter accounts by name or ID")}
-          </label>
-          <input
-            id={filterId}
-            type="search"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={t("Filter accounts by name or ID…")}
-            className="min-w-0 flex-1 rounded border border-ink-700 bg-ink-900 px-2.5 py-1.5 text-label text-ink-100 placeholder:text-ink-500 focus:border-accent focus:outline-none"
-          />
-          <span className="text-micro text-ink-500 shrink-0">
-            {t("Showing {shown} of {total}")
-              .replace("{shown}", () => String(visibleAssets.length))
-              .replace("{total}", () => String(assets.length))}
-          </span>
-        </div>
-      )}
-
-      {!loading && !error && assets !== null && assets.length > 0 && visibleAssets.length === 0 && (
-        <p className="mt-3 text-label text-ink-400 break-words">
-          {t("No matching accounts for this filter.")}
-        </p>
-      )}
-
-      {!loading && !error && visibleAssets.length > 0 && (
-        <div
-          className={`mt-3 grid gap-1.5 ${showFilter ? "max-h-80 overflow-y-auto pr-0.5" : ""}`}
-          role="radiogroup"
-          aria-labelledby={headingId}
-          aria-label={t(copy.radioLabel)}
-        >
-          {visibleAssets.map((asset, index) => {
-            const usable = asset.selectable;
-            const checked = sameAssetValue(provider, draft, asset.value);
-            const inputId = `${headingId}-asset-${index}`;
-            const metaParts = [
-              asset.currency,
-              asset.timezone,
-              usable ? t("Selectable") : t("Unavailable to pin"),
-            ].filter(Boolean);
-            return (
-              <label
-                key={asset.value}
-                htmlFor={inputId}
-                className={`flex items-start gap-2 rounded border px-2.5 py-2 min-w-0 ${
-                  checked ? "border-accent/50 bg-accent/10" : "border-ink-700 bg-ink-850"
-                } ${usable && canWrite && !saving ? "cursor-pointer" : "opacity-70"}`}
-              >
-                <input
-                  id={inputId}
-                  type="radio"
-                  name={`${headingId}-asset`}
-                  value={asset.value}
-                  checked={checked}
-                  disabled={!usable || !canWrite || saving}
-                  onChange={() => {
-                    setDraft(asset.value);
-                    setNote(null);
-                  }}
-                  className="mt-1 accent-[var(--color-accent)]"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="text-label text-ink-100 block break-words font-medium">
-                    {asset.label}
-                  </span>
-                  {asset.label !== asset.value && (
-                    <code className="num text-micro text-ink-300 block break-all">
-                      {asset.value}
-                    </code>
-                  )}
-                  <span className="text-micro text-ink-500 block break-words">
-                    {metaParts.join(" · ")}
-                  </span>
-                </span>
-                <span
-                  className={`chip shrink-0 ${
-                    usable ? "bg-accent/10 text-accent" : "bg-ink-800 text-ink-500"
-                  }`}
+            {visibleAssets.map((asset, index) => {
+              const usable = asset.selectable;
+              const checked = sameAssetValue(provider, draft, asset.value);
+              const isPinned = sameAssetValue(provider, selected, asset.value);
+              const inputId = `${headingId}-asset-${index}`;
+              const metaParts = [
+                asset.label !== asset.value ? asset.value : null,
+                asset.currency,
+                asset.timezone,
+                usable ? null : t("Unavailable to pin"),
+              ].filter(Boolean);
+              return (
+                <label
+                  key={asset.value}
+                  htmlFor={inputId}
+                  className="conn-asset-row"
+                  data-selected={checked ? "true" : "false"}
+                  data-disabled={!usable || !canWrite || saving ? "true" : "false"}
                 >
-                  {t(formatPermission(asset.permission))}
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      )}
+                  <input
+                    id={inputId}
+                    type="radio"
+                    name={`${headingId}-asset`}
+                    value={asset.value}
+                    checked={checked}
+                    disabled={!usable || !canWrite || saving}
+                    onChange={() => {
+                      setDraft(asset.value);
+                      setNote(null);
+                    }}
+                  />
+                  <span className="conn-asset-main">
+                    <span className="conn-asset-title">{asset.label}</span>
+                    {metaParts.length > 0 && (
+                      <span className="conn-asset-meta">{metaParts.join(" · ")}</span>
+                    )}
+                  </span>
+                  {isPinned && (
+                    <span className="chip conn-chip-accent shrink-0">{t("Pinned")}</span>
+                  )}
+                  {!usable && (
+                    <span className="chip conn-chip-muted shrink-0">
+                      {t(formatPermission(asset.permission))}
+                    </span>
+                  )}
+                </label>
+              );
+            })}
+          </div>
+        )}
 
-      {!loading && !error && restrictedOnly && (
-        <p className="mt-2 flex items-start gap-1.5 text-label text-warn break-words" role="status">
+        {!loading && !error && restrictedOnly && (
+          <p className="flex items-start gap-1.5 text-label text-warn break-words" role="status">
+            <IconLock className="mt-0.5 shrink-0" />
+            <span>{t(copy.restrictedNote)}</span>
+          </p>
+        )}
+
+        {!loading && !error && canWrite && changed && (
+          <div className="conn-save-bar">
+            <span className="conn-save-copy">
+              <strong>{t("Unsaved selection")}:</strong>{" "}
+              <code className="num">{draftAsset ? formatPinnedAsset(draftAsset.label, draftAsset.value) : draft}</code>
+            </span>
+            <div className="conn-save-btns">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setDraft(selected);
+                  setNote(null);
+                }}
+                disabled={saving}
+              >
+                {t("Cancel")}
+              </Button>
+              <Button variant="primary" size="sm" onClick={save} loading={saving}>
+                {t(copy.pinButton)}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {!loading && !error && canWrite && !changed && selectableAssets.length > 0 && selected === null && (
+          <p className="text-micro text-ink-500 break-words">{t(copy.selectPrompt)}</p>
+        )}
+
+        {!loading && !error && !canWrite && selectableAssets.length > 0 && (
+          <p className="text-micro text-ink-500">
+            {t("Only the workspace owner can pin an account.")}
+          </p>
+        )}
+
+        {note && (
+          <p className="flex items-start gap-1.5 text-label text-accent break-words" role="status">
+            <IconCheck className="mt-0.5 shrink-0" />
+            <span>{t(note)}</span>
+          </p>
+        )}
+
+        <p className="flex items-start gap-1.5 text-micro text-ink-500 break-words">
           <IconLock className="mt-0.5 shrink-0" />
-          <span>{t(copy.restrictedNote)}</span>
+          <span>{t(copy.footerLock)}</span>
         </p>
-      )}
-
-      {!loading && !error && canWrite && selectableAssets.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={save}
-            loading={saving}
-            disabled={!changed}
-          >
-            {changed || draft === null ? t(copy.pinButton) : t("Pinned")}
-          </Button>
-          <span className="text-micro text-ink-500 break-words">
-            {changed
-              ? t(copy.changedHint)
-              : draft === null
-                ? t(copy.selectPrompt)
-                : t(copy.unchangedHint)}
-          </span>
-        </div>
-      )}
-
-      {!loading && !error && !canWrite && selectableAssets.length > 0 && (
-        <p className="mt-2 text-micro text-ink-500">
-          {t("Only the workspace owner can pin an account.")}
-        </p>
-      )}
-
-      {note && (
-        <p className="mt-2 flex items-start gap-1.5 text-label text-accent break-words" role="status">
-          <IconCheck className="mt-0.5 shrink-0" />
-          <span>{t(note)}</span>
-        </p>
-      )}
-
-      <p className="mt-3 flex items-start gap-1.5 text-micro text-ink-500 break-words">
-        <IconLock className="mt-0.5 shrink-0" />
-        <span>{t(copy.footerLock)}</span>
-      </p>
-    </div>
+      </div>
+    </section>
   );
 }

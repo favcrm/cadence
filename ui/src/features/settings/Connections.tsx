@@ -60,7 +60,8 @@ import { errorCopy, openTrustedEntry } from "../connections/credentialRequestVie
 import { useProtectedEntry } from "../connections/useProtectedEntry";
 import { RecentCredentialRequestList } from "../connections/CredentialRequestCard";
 import SmtpAccountForm from "./SmtpAccountForm";
-import SettingsDrawer from "./SettingsDrawer";
+import Switch from "../../ui/Switch";
+import DrawerShell from "../app-shell/shared/DrawerShell";
 import TempChannelsTab from "./TempChannelsTab";
 import {
   connectionsTabParam,
@@ -84,6 +85,7 @@ import { connectionLabel } from "../../lib/connections";
 import { hostedConnectError, hostedConnectUrl, UI_HOSTED_REFUSED } from "./hostedConnect";
 import { useTranslate } from "../../lib/locale";
 import { ConnectionAssetPicker, isAssetPinningProvider } from "./ConnectionAssetPicker";
+import "./connections.css";
 
 /**
  * CAD-1013 safe enrollment errors. A provider/daemon refusal can carry
@@ -734,38 +736,29 @@ function ConnectionsIndex({
           {open && (
             // Keyed to the account: rows stay reachable by keyboard behind the drawer, and a
             // typed credential or armed Disconnect must never carry over to another account.
-            <SettingsDrawer
+            <ConnectionDetailDrawer
               key={open.id}
-              title={
-                isSmtpSender(open) && open.smtp?.sender
-                  ? open.smtp.sender
-                  : (hostedAccount(open)?.label ?? open.account)
+              row={open}
+              provider={providers.find((item) => item.provider === open.provider) ?? null}
+              capabilities={connectionCapabilities(providers, open.provider)}
+              canWrite={canWrite}
+              hostedBoard={hostedBoard}
+              providerMetaPending={
+                !providers.some((item) => item.provider === open.provider) &&
+                providersState?.status !== "ok" &&
+                !catalogUnavailable
               }
               onClose={() => setOpenId(null)}
-            >
-              <ConnectionDetail
-                row={open}
-                provider={providers.find((item) => item.provider === open.provider) ?? null}
-                capabilities={connectionCapabilities(providers, open.provider)}
-                canWrite={canWrite}
-                standalone
-                hostedBoard={hostedBoard}
-                providerMetaPending={
-                  !providers.some((item) => item.provider === open.provider) &&
-                  providersState?.status !== "ok" &&
-                  !catalogUnavailable
-                }
-                onChanged={() => {
-                  if (listRes) void listRes.invalidate();
-                  cache.invalidate("smtp-connections");
-                }}
-                onRevoked={() => {
-                  setOpenId(null);
-                  if (listRes) void listRes.invalidate();
-                  cache.invalidate("smtp-connections");
-                }}
-              />
-            </SettingsDrawer>
+              onChanged={() => {
+                if (listRes) void listRes.invalidate();
+                cache.invalidate("smtp-connections");
+              }}
+              onRevoked={() => {
+                setOpenId(null);
+                if (listRes) void listRes.invalidate();
+                cache.invalidate("smtp-connections");
+              }}
+            />
           )}
           {hostedBoard && mcpConnectOpen && !viewer.readOnly && (
             <CustomMcpConnectDrawer
@@ -1347,10 +1340,12 @@ function SearchConsoleProperty({
   row,
   canWrite,
   onChanged,
+  onSelectedChange,
 }: {
   row: Connection;
   canWrite: boolean;
   onChanged?: () => void;
+  onSelectedChange?: (siteUrl: string | null) => void;
 }) {
   const t = useTranslate();
   const headingId = useId();
@@ -1383,6 +1378,7 @@ function SearchConsoleProperty({
         setSites(reply.sites);
         setSelected(reply.selected);
         setDraft(reply.selected);
+        onSelectedChange?.(reply.selected ?? null);
       })
       .catch((e: unknown) => {
         if (!alive) return;
@@ -1416,6 +1412,7 @@ function SearchConsoleProperty({
       .then((reply) => {
         setSelected(reply.site.site_url);
         setDraft(reply.site.site_url);
+        onSelectedChange?.(reply.site.site_url);
         setNote(
           t("Default updated. Search Console reports without site_url now use {siteUrl}.").replace(
             "{siteUrl}",
@@ -1442,6 +1439,7 @@ function SearchConsoleProperty({
       .then(() => {
         setSelected(null);
         setDraft(null);
+        onSelectedChange?.(null);
         setNote(t("Default cleared. Search Console reports now require site_url until a default is set."));
         onChanged?.();
       })
@@ -1454,282 +1452,287 @@ function SearchConsoleProperty({
   };
 
   return (
-    <div className="mt-4 border-t border-ink-700 pt-4" aria-labelledby={headingId}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="slabel">{t("Default property")}</div>
-          <h3 id={headingId} className="text-cardtitle font-medium text-ink-100 mt-1">
-            {t("Search Console property")}
-          </h3>
-          <p className="text-label text-ink-400 mt-1 max-w-[36rem] break-words">
-            {t(
-              "Used automatically when a report omits site_url. Other accessible properties on this account can still be queried by name.",
+    <section className="conn-section" aria-labelledby={headingId}>
+      <div className="slabel">{t("Default property")}</div>
+      <div className="conn-group">
+        <div className="conn-target-head">
+          <div className="min-w-0 flex-1">
+            <h3 id={headingId} className="text-cardtitle font-medium text-ink-100">
+              {t("Search Console property")}
+            </h3>
+            <p className="text-label text-ink-400 mt-0.5 max-w-[36rem] break-words">
+              {t(
+                "Used automatically when a report omits site_url. Other accessible properties on this account can still be queried by name.",
+              )}
+            </p>
+          </div>
+          <div className="conn-target-actions">
+            {!loading && !error && canWrite && selected !== null && (
+              <Button variant="ghost" size="sm" onClick={clearDefault} disabled={saving}>
+                {t("Clear default")}
+              </Button>
             )}
-          </p>
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setReload((value) => value + 1)}
-          loading={loading}
-          disabled={saving}
-          icon={<IconRefresh />}
-        >
-          {t("Refresh")}
-        </Button>
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-ink-700 bg-ink-850 px-2.5 py-2 min-w-0">
-        <span className={`chip ${selected ? "bg-accent/10 text-accent" : "bg-ink-800 text-ink-400"}`}>
-          {selected ? <IconCheck size={11} /> : <IconPin size={11} />}
-          {selected ? t("Default") : t("No default")}
-        </span>
-        {selected ? (
-          <code className="num text-label text-ink-200 break-all min-w-0">{selected}</code>
-        ) : (
-          <span className="text-label text-ink-400">{t("No default property")}</span>
-        )}
-        <span className="ml-auto text-micro text-ink-500">
-          {selected
-            ? t("Used when site_url is omitted")
-            : t("Optional — reports can name any accessible property")}
-        </span>
-      </div>
-
-      {loading && (
-        <div className="mt-3 grid gap-1.5" aria-label={t("Loading properties")} aria-busy="true">
-          {[0, 1, 2].map((index) => (
-            <div key={index} className="h-12 rounded border border-ink-700 bg-ink-850 animate-pulse" />
-          ))}
-        </div>
-      )}
-
-      {!loading && error && (
-        <div className="mt-3 rounded border border-fail/30 bg-fail/5 px-3 py-2.5" role="alert">
-          <p className="text-label text-ink-200 break-words">{t(error)}</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="mt-2"
-            onClick={() => setReload((value) => value + 1)}
-            icon={<IconRefresh />}
-          >
-            {t("Try again")}
-          </Button>
-        </div>
-      )}
-
-      {!loading && !error && sites !== null && sites.length === 0 && (
-        <div className="mt-3 rounded border border-dashed border-ink-700 px-3 py-3">
-          <p className="text-label text-ink-200 font-medium">{t("No properties found")}</p>
-          <p className="text-label text-ink-400 mt-1 break-words">
-            {t(
-              "This account has no Search Console property it can read. Add the account to a property in Google Search Console, then refresh.",
-            )}
-          </p>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="mt-2"
-            onClick={() => setReload((value) => value + 1)}
-            icon={<IconRefresh />}
-          >
-            {t("Refresh")}
-          </Button>
-        </div>
-      )}
-
-      {!loading && !error && sites !== null && sites.length > 4 && (
-        <div className="mt-3">
-          <label htmlFor={filterId} className="sr-only">
-            {t("Filter properties")}
-          </label>
-          <input
-            id={filterId}
-            type="search"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            placeholder={t("Filter properties…")}
-            className="w-full rounded border border-ink-700 bg-ink-900 px-2.5 py-1.5 text-label text-ink-100 placeholder:text-ink-500 focus:border-accent focus:outline-none"
-          />
-        </div>
-      )}
-
-      {!loading && !error && sites !== null && sites.length > 0 && visibleSites.length === 0 && (
-        <p className="mt-3 text-label text-ink-400">{t("No matching properties.")}</p>
-      )}
-
-      {!loading && !error && sites !== null && visibleSites.length > 0 && (
-        <div
-          className="mt-3 grid gap-1.5 max-h-80 overflow-y-auto"
-          role="radiogroup"
-          aria-labelledby={headingId}
-          aria-label={t("Search Console properties")}
-        >
-          {visibleSites.map((site, index) => {
-            const usable = SITE_SELECTABLE[site.permission_level] === true;
-            const checked = draft === site.site_url;
-            const inputId = `${headingId}-site-${index}`;
-            return (
-              <label
-                key={site.site_url}
-                htmlFor={inputId}
-                className={`flex items-start gap-2 rounded border px-2.5 py-2 min-w-0 ${
-                  checked
-                    ? "border-accent/50 bg-accent/10"
-                    : "border-ink-700 bg-ink-850"
-                } ${usable && canWrite && !saving ? "cursor-pointer" : "opacity-70"}`}
-              >
-                <input
-                  id={inputId}
-                  type="radio"
-                  name={`${headingId}-property`}
-                  value={site.site_url}
-                  checked={checked}
-                  disabled={!usable || !canWrite || saving}
-                  onChange={() => {
-                    setDraft(site.site_url);
-                    setActionError(null);
-                    setNote(null);
-                  }}
-                  className="mt-1 accent-[var(--color-accent)]"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="num text-label text-ink-100 block break-words">
-                    {site.site_url}
-                  </span>
-                  <span className="text-micro text-ink-500 block">
-                    {t(siteKind(site.site_url))}
-                    {" · "}
-                    {usable
-                      ? t("Selectable as default")
-                      : t("Verified access required")}
-                  </span>
-                </span>
-                <span
-                  className={`chip shrink-0 ${
-                    usable ? "bg-accent/10 text-accent" : "bg-ink-800 text-ink-500"
-                  }`}
-                >
-                  {t(sitePermissionLabel(site.permission_level))}
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      )}
-
-      {!loading && !error && normalizedFilter && sites !== null && (
-        <p className="mt-1.5 text-micro text-ink-500">
-          {t("Showing {shown} of {total}")
-            .replace("{shown}", String(visibleSites.length))
-            .replace("{total}", String(sites.length))}
-        </p>
-      )}
-
-      {!loading && !error && restrictedOnly && (
-        <p className="mt-2 flex items-start gap-1.5 text-label text-warn break-words" role="status">
-          <IconLock className="mt-0.5 shrink-0" />
-          <span>
-            {t(
-              "No property can be set as default. Every property on this account is unverified; verify ownership or access in Google Search Console, then refresh.",
-            )}
-          </span>
-        </p>
-      )}
-
-      {!loading && !error && canWrite && (selectableSites.length > 0 || selected !== null) && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {selectableSites.length > 0 && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={save}
-              loading={saving}
-              disabled={!changed}
-            >
-              {changed ? t("Set default") : selected !== null ? t("Default") : t("Select a property")}
-            </Button>
-          )}
-          {selected !== null && (
             <Button
               variant="ghost"
               size="sm"
-              onClick={clearDefault}
+              onClick={() => setReload((value) => value + 1)}
+              loading={loading}
               disabled={saving}
+              icon={<IconRefresh />}
             >
-              {t("Clear default")}
+              {t("Refresh")}
             </Button>
-          )}
-          <span className="text-micro text-ink-500 break-words">
-            {changed
-              ? t("Applies as default when reports omit site_url; does not change Google Search Console.")
-              : selected !== null
-                ? t("This property is the default.")
-                : t("Select a property above to set a default.")}
+          </div>
+        </div>
+
+        <div className="conn-inline-status">
+          <span className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className={`chip ${selected ? "conn-chip-accent" : "conn-chip-muted"}`}>
+              {selected ? <IconCheck size={11} /> : <IconPin size={11} />}
+              {selected ? t("Default") : t("No default")}
+            </span>
+            {selected ? (
+              <code className="num text-ink-200 break-all min-w-0">{selected}</code>
+            ) : (
+              <span className="text-ink-400">{t("No default property")}</span>
+            )}
+          </span>
+          <span className="break-words">
+            {selected
+              ? t("Used when site_url is omitted")
+              : t("Optional — reports can name any accessible property")}
           </span>
         </div>
-      )}
 
-      {!loading && !error && !canWrite && selectableSites.length > 0 && (
-        <p className="mt-2 text-micro text-ink-500">
-          {t("Only the workspace owner can change the default property.")}
+        {loading && (
+          <div className="grid gap-1.5" aria-label={t("Loading properties")} aria-busy="true">
+            {[0, 1, 2].map((index) => (
+              <div key={index} className="h-11 rounded-md bg-ink-800/50 animate-pulse" />
+            ))}
+          </div>
+        )}
+
+        {!loading && error && (
+          <div className="conn-alert" role="alert">
+            <p className="text-label text-ink-200 break-words">{t(error)}</p>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-2"
+              onClick={() => setReload((value) => value + 1)}
+              icon={<IconRefresh />}
+            >
+              {t("Try again")}
+            </Button>
+          </div>
+        )}
+
+        {!loading && !error && sites !== null && sites.length === 0 && (
+          <div className="conn-empty-card">
+            <p className="text-label text-ink-200 font-medium">{t("No properties found")}</p>
+            <p className="text-label text-ink-400 mt-1 break-words">
+              {t(
+                "This account has no Search Console property it can read. Add the account to a property in Google Search Console, then refresh.",
+              )}
+            </p>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-2"
+              onClick={() => setReload((value) => value + 1)}
+              icon={<IconRefresh />}
+            >
+              {t("Refresh")}
+            </Button>
+          </div>
+        )}
+
+        {!loading && !error && sites !== null && sites.length > 4 && (
+          <div className="conn-filter-row">
+            <label htmlFor={filterId} className="sr-only">
+              {t("Filter properties")}
+            </label>
+            <input
+              id={filterId}
+              type="search"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder={t("Filter properties…")}
+              className="conn-filter-input"
+            />
+            {normalizedFilter && (
+              <span className="text-micro text-ink-500 shrink-0">
+                {t("Showing {shown} of {total}")
+                  .replace("{shown}", String(visibleSites.length))
+                  .replace("{total}", String(sites.length))}
+              </span>
+            )}
+          </div>
+        )}
+
+        {!loading && !error && sites !== null && sites.length > 0 && visibleSites.length === 0 && (
+          <p className="text-label text-ink-400">{t("No matching properties.")}</p>
+        )}
+
+        {!loading && !error && sites !== null && visibleSites.length > 0 && (
+          <div
+            className="conn-asset-list"
+            role="radiogroup"
+            aria-labelledby={headingId}
+            aria-label={t("Search Console properties")}
+          >
+            {visibleSites.map((site, index) => {
+              const usable = SITE_SELECTABLE[site.permission_level] === true;
+              const checked = draft === site.site_url;
+              const isDefault = selected === site.site_url;
+              const isRestricted = site.permission_level === "siteRestrictedUser";
+              const inputId = `${headingId}-site-${index}`;
+              return (
+                <label
+                  key={site.site_url}
+                  htmlFor={inputId}
+                  className="conn-asset-row"
+                  data-selected={checked ? "true" : "false"}
+                  data-disabled={!usable || !canWrite || saving ? "true" : "false"}
+                >
+                  <input
+                    id={inputId}
+                    type="radio"
+                    name={`${headingId}-property`}
+                    value={site.site_url}
+                    checked={checked}
+                    disabled={!usable || !canWrite || saving}
+                    onChange={() => {
+                      setDraft(site.site_url);
+                      setActionError(null);
+                      setNote(null);
+                    }}
+                  />
+                  <span className="conn-asset-main">
+                    <span className="conn-asset-name" title={site.site_url}>
+                      {site.site_url}
+                    </span>
+                    <span className="conn-asset-meta">
+                      {t(siteKind(site.site_url))}
+                      {!usable ? ` · ${t("Verified access required")}` : ""}
+                    </span>
+                  </span>
+                  {isDefault && (
+                    <span className="chip conn-chip-accent shrink-0">{t("Default")}</span>
+                  )}
+                  {isRestricted && (
+                    <span className="chip conn-chip-muted shrink-0">
+                      {t(sitePermissionLabel(site.permission_level))}
+                    </span>
+                  )}
+                  {!usable && (
+                    <span className="chip conn-chip-warn shrink-0" title={t("Verified access required")}>
+                      <IconLock size={11} />
+                      {t(sitePermissionLabel(site.permission_level))}
+                    </span>
+                  )}
+                </label>
+              );
+            })}
+          </div>
+        )}
+
+        {!loading && !error && restrictedOnly && (
+          <p className="flex items-start gap-1.5 text-label text-warn break-words" role="status">
+            <IconLock className="mt-0.5 shrink-0" />
+            <span>
+              {t(
+                "No property can be set as default. Every property on this account is unverified; verify ownership or access in Google Search Console, then refresh.",
+              )}
+            </span>
+          </p>
+        )}
+
+        {!loading && !error && canWrite && changed && (
+          <div className="conn-save-bar">
+            <span className="conn-save-copy">
+              <strong>{t("Unsaved default")}:</strong>{" "}
+              <code className="num">{draft}</code>
+            </span>
+            <div className="conn-save-btns">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setDraft(selected);
+                  setActionError(null);
+                  setNote(null);
+                }}
+                disabled={saving}
+              >
+                {t("Cancel")}
+              </Button>
+              <Button variant="primary" size="sm" onClick={save} loading={saving}>
+                {t("Set default")}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {!loading && !error && canWrite && !changed && selectableSites.length > 0 && selected === null && (
+          <p className="text-micro text-ink-500 break-words">
+            {t("Select a property above to set a default.")}
+          </p>
+        )}
+
+        {!loading && !error && !canWrite && selectableSites.length > 0 && (
+          <p className="text-micro text-ink-500">
+            {t("Only the workspace owner can change the default property.")}
+          </p>
+        )}
+
+        {actionError && (
+          <p className="conn-alert text-label text-ink-200 break-words" role="alert">
+            {t(actionError)}
+          </p>
+        )}
+
+        {note && (
+          <p className="flex items-start gap-1.5 text-label text-accent break-words" role="status">
+            <IconCheck className="mt-0.5 shrink-0" />
+            <span>{note}</span>
+          </p>
+        )}
+
+        <p className="flex items-start gap-1.5 text-micro text-ink-500 break-words">
+          <IconLock className="mt-0.5 shrink-0" />
+          <span>
+            {t(
+              "Verified properties (Owner, Full access, Restricted) can be set as default. Refreshing reads the provider; it sends no report and makes no change.",
+            )}
+          </span>
         </p>
-      )}
-
-      {actionError && (
-        <p className="mt-2 rounded border border-fail/30 bg-fail/5 px-2.5 py-2 text-label text-ink-200 break-words" role="alert">
-          {t(actionError)}
-        </p>
-      )}
-
-      {note && (
-        <p className="mt-2 flex items-start gap-1.5 text-label text-accent break-words" role="status">
-          <IconCheck className="mt-0.5 shrink-0" />
-          <span>{note}</span>
-        </p>
-      )}
-
-      <p className="mt-3 flex items-start gap-1.5 text-micro text-ink-500 break-words">
-        <IconLock className="mt-0.5 shrink-0" />
-        <span>
-          {t(
-            "Verified properties (Owner, Full access, Restricted) can be set as default. Refreshing reads the provider; it sends no report and makes no change.",
-          )}
-        </span>
-      </p>
-    </div>
+      </div>
+    </section>
   );
 }
 
-/** One connection's detail: metadata, local check, rotate and revoke. */
-export function ConnectionDetail({
+function connectionDisconnectHint(provider: string): string {
+  if (provider === "google_search_console") return "Removes grants and default property.";
+  if (isAssetPinningProvider(provider)) return "Removes grants and pinned account.";
+  return "Removes workspace grants.";
+}
+
+function useConnectionDetailActions({
   row,
   provider,
   capabilities,
   canWrite,
-  standalone = false,
-  providerMetaPending = false,
-  hostedBoard = false,
+  providerMetaPending,
   onChanged,
-  onRevoked,
 }: {
   row: Connection;
   provider?: ConnectionProvider | null;
   capabilities: string | null;
   canWrite: boolean;
-  /** Only what this board serves: its own email accounts can be updated or removed. */
-  hostedBoard?: boolean;
-  /** Standalone page: the card owns the heading; skip the inner title. */
-  standalone?: boolean;
-  /** Provider metadata is still loading or failed — its absence is not
-   *  evidence the provider is gone, so verification/support copy reads
-   *  unknown rather than unsupported. */
-  providerMetaPending?: boolean;
+  providerMetaPending: boolean;
   onChanged: () => void;
-  onRevoked: () => void;
 }) {
-  const t = useTranslate();
   // CAD-1085: a protected profile collects secrets only on the pinned
   // trusted origin. The legacy direct-input controls are absent there.
   const protectedEntry = useProtectedEntry();
@@ -1922,177 +1925,298 @@ export function ConnectionDetail({
       .finally(() => setTesting(false));
   };
 
+  return {
+    rotating,
+    setRotating,
+    revoking,
+    setRevoking,
+    checking,
+    testing,
+    note,
+    verifyNote,
+    managed,
+    hosted,
+    shownCapabilities,
+    verify,
+    testable,
+    entryRequired,
+    check,
+    verifyViaEntry,
+    rotateViaEntry,
+  };
+}
+
+function ConnectionDetailBody({
+  row,
+  canWrite,
+  hostedBoard,
+  providerMetaPending,
+  inDrawer,
+  actions,
+  onChanged,
+  onVisibilityChange,
+  onTargetChange,
+}: {
+  row: Connection;
+  canWrite: boolean;
+  hostedBoard: boolean;
+  providerMetaPending: boolean;
+  inDrawer: boolean;
+  actions: ReturnType<typeof useConnectionDetailActions>;
+  onChanged: () => void;
+  onVisibilityChange?: (vis: "personal" | "shared") => void;
+  onTargetChange?: (val: string | null) => void;
+}) {
+  const t = useTranslate();
+  const {
+    rotating,
+    setRotating,
+    note,
+    verifyNote,
+    managed,
+    hosted,
+    shownCapabilities,
+    verify,
+    entryRequired,
+  } = actions;
+  const smtpLine = smtpSummary(row);
+  const smtpErr = smtpErrorMessage(row);
+
   return (
-    <section className="card px-4 py-3.5 min-w-0" aria-label={t("{connectionLabel} detail").replace("{connectionLabel}", () => String(connectionLabel(row) ?? ""))}>
-      {standalone ? (
-        <h1 id="connection-detail-title" className="text-section font-medium text-ink-100 break-words">
-          {connectionLabel(row)}
-        </h1>
-      ) : (
-        <h2 className="text-cardtitle font-medium text-ink-100 break-words">
-          {connectionLabel(row)}
-        </h2>
-      )}
-      <dl className="mt-2 space-y-1 text-label min-w-0">
-        <div className="flex flex-wrap gap-x-2">
-          <dt className="text-ink-500">{t("Account")}</dt>
-          <dd className="text-ink-200 break-words">
-            {hosted ? hostedAccountLine(row, hosted) : `${row.provider} · ${row.account}`}
-          </dd>
-        </div>
-        {hosted && (
-          <>
-            <div className="flex flex-wrap gap-x-2 min-w-0">
-              <dt className="text-ink-500">{t("Access")}</dt>
-              <dd className="text-ink-200 break-words">
-                <span className="chip bg-ink-800 text-ink-300" data-hosted-visibility={hosted.visibility}>
+    <div className="conn-detail-stack">
+      {!inDrawer && (
+        <dl className="conn-tech-dl mt-0">
+          <dt>{t("Account")}</dt>
+          <dd>{hosted ? hostedAccountLine(row, hosted) : `${row.provider} · ${row.account}`}</dd>
+          {hosted && (
+            <>
+              <dt>{t("Access")}</dt>
+              <dd>
+                <span className="chip conn-chip-muted" data-hosted-visibility={hosted.visibility}>
                   {t(visibilityBadge(hosted))}
                 </span>
                 {hosted.connectedByYou && <> {t("Connected by you")}</>}
               </dd>
-            </div>
-            {hosted.connectedAt !== null && (
-              <div className="flex flex-wrap gap-x-2 min-w-0">
-                <dt className="text-ink-500">{t("Connected")}</dt>
-                <dd className="text-ink-200">{hostedTime(hosted.connectedAt)}</dd>
-              </div>
-            )}
-            <div className="flex flex-wrap gap-x-2 min-w-0">
-              <dt className="text-ink-500">{t("Last used")}</dt>
-              <dd className="text-ink-200">
-                {hosted.lastUsedAt !== null ? hostedTime(hosted.lastUsedAt) : t("not used yet")}
-              </dd>
-            </div>
-          </>
-        )}
-        <div className="flex flex-wrap gap-x-2 min-w-0">
-          <dt className="text-ink-500">{t("Readiness")}</dt>
-          <dd className="text-ink-200 break-words">{readinessText(row)}</dd>
-        </div>
-        {smtpSummary(row) && (
-          <div className="flex flex-wrap gap-x-2 min-w-0">
-            <dt className="text-ink-500">{t("Sender")}</dt>
-            <dd className="text-ink-200 break-words">{smtpSummary(row)}</dd>
-          </div>
-        )}
-        {smtpErrorMessage(row) && (
-          <div className="flex flex-wrap gap-x-2 min-w-0">
-            <dt className="text-ink-500">{t("Sender")}</dt>
-            <dd className="text-fail break-words" role="alert" data-smtp-error={row.smtp_error ?? "unavailable"}>
-              {smtpErrorMessage(row)}
-            </dd>
-          </div>
-        )}
-        {shownCapabilities && (
-          <div className="flex flex-wrap gap-x-2 min-w-0">
-            <dt className="text-ink-500">{t("Capabilities")}</dt>
-            <dd className="text-ink-200 break-words">{shownCapabilities}</dd>
-          </div>
-        )}
-      </dl>
-
-      <details className="mt-2 text-label min-w-0">
-        <summary className="cursor-pointer select-none text-ink-400">{t("Technical details")}</summary>
-        <dl className="mt-2 space-y-1 min-w-0">
-          <div className="flex flex-wrap gap-x-2 min-w-0">
-            <dt className="text-ink-500">{t("Connection ID")}</dt>
-            <dd className="num text-ink-200 break-all">{row.id}</dd>
-          </div>
-          <div className="flex flex-wrap gap-x-2">
-            <dt className="text-ink-500">{t("Credential")}</dt>
-            <dd className="text-ink-200">
-              {row.kind === "builtin" ? t("none — built-in") : `revision ${row.revision ?? "?"}`}
-            </dd>
-          </div>
-          {row.scopes.length > 0 && (
-            <div className="flex flex-wrap gap-x-2 min-w-0">
-              <dt className="text-ink-500">{t("Scopes")}</dt>
-              <dd className="num text-ink-200 break-words">{row.scopes.join(", ")}</dd>
-            </div>
+              {hosted.connectedAt !== null && (
+                <>
+                  <dt>{t("Connected")}</dt>
+                  <dd>{hostedTime(hosted.connectedAt)}</dd>
+                </>
+              )}
+              <dt>{t("Last used")}</dt>
+              <dd>{hosted.lastUsedAt !== null ? hostedTime(hosted.lastUsedAt) : t("not used yet")}</dd>
+            </>
           )}
-          {row.registration_digest && (
-            <div className="flex flex-wrap gap-x-2 min-w-0">
-              <dt className="text-ink-500">{t("Registration")}</dt>
-              <dd className="num text-ink-200 break-all">{row.registration_digest}</dd>
-            </div>
-          )}
-          {!hosted && row.status.reviewed_pin && (
-            <div className="flex flex-wrap gap-x-2 min-w-0">
-              <dt className="text-ink-500">{t("Reviewed pin")}</dt>
-              <dd className="num text-ink-200 break-all">{row.status.reviewed_pin}</dd>
-            </div>
-          )}
-          {!hosted && row.status.reported_pin && (
-            <div className="flex flex-wrap gap-x-2 min-w-0">
-              <dt className="text-ink-500">{t("Reported pin")}</dt>
-              <dd className="num text-ink-200 break-all">{row.status.reported_pin}</dd>
-            </div>
-          )}
-          {!hosted && (
+          <dt>{t("Readiness")}</dt>
+          <dd>{readinessText(row)}</dd>
+          {shownCapabilities && (
             <>
-              <div className="flex flex-wrap gap-x-2 min-w-0">
-                <dt className="text-ink-500">{t("Deployment")}</dt>
-                <dd className="text-ink-200 break-words">{pinWord(row.status)}</dd>
-              </div>
-              <div className="flex flex-wrap gap-x-2 min-w-0">
-                <dt className="text-ink-500">{t("Remote verification")}</dt>
-                <dd className="text-ink-200 break-words">
-                  {providerMetaPending ? t("unknown — the service's metadata is still loading") : verify.supported ? t("available") : `unsupported — ${verify.reason}`}
-                </dd>
-              </div>
-              <p className="text-micro text-ink-500 pt-1 break-words">{t("Listing and local configuration reads never contact this account's network. Verification, when offered, is a separate explicit human action on the trusted entry page with a one-use nonce; its result is evidence only — it grants no execution permission and proves no message delivery or sender entitlement.")}</p>
+              <dt>{t("Capabilities")}</dt>
+              <dd>{shownCapabilities}</dd>
             </>
           )}
         </dl>
-      </details>
+      )}
 
-      {hosted && <HostedAccountPanel row={row} hosted={hosted} canWrite={canWrite} onChanged={onChanged} />}
+      {(smtpLine || smtpErr) && (
+        <section className="conn-section">
+          <span className="slabel">{t("Sender")}</span>
+          <div className={smtpErr ? "conn-alert" : "conn-group"}>
+            {smtpLine && <p className="text-label text-ink-200 break-words m-0">{smtpLine}</p>}
+            {smtpErr && (
+              <p className="text-label text-fail break-words m-0" role="alert" data-smtp-error={row.smtp_error ?? "unavailable"}>
+                {smtpErr}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+
+      {hosted && (
+        <HostedAccountPanel
+          row={row}
+          hosted={hosted}
+          canWrite={canWrite}
+          onChanged={onChanged}
+          onVisibilityChange={onVisibilityChange}
+        />
+      )}
 
       {hostedBoard && row.provider === "google_search_console" && (
-        <SearchConsoleProperty row={row} canWrite={canWrite} onChanged={onChanged} />
+        <SearchConsoleProperty
+          row={row}
+          canWrite={canWrite}
+          onChanged={onChanged}
+          onSelectedChange={onTargetChange}
+        />
       )}
 
       {hostedBoard && isAssetPinningProvider(row.provider) && (
-        <ConnectionAssetPicker row={row} provider={row.provider} canWrite={canWrite} />
+        <ConnectionAssetPicker
+          row={row}
+          provider={row.provider}
+          canWrite={canWrite}
+          onSelectedChange={onTargetChange}
+        />
       )}
 
       {note && (
-        <p className={`text-label mt-2 break-words ${note.ok ? "text-ink-300" : note.warn ? "text-warn" : "text-fail"}`} role={note.ok ? "status" : "alert"}>
+        <p className={`text-label break-words ${note.ok ? "text-ink-300" : note.warn ? "text-warn" : "text-fail"}`} role={note.ok ? "status" : "alert"}>
           {t(note.text)}{note.suffix ? " " + t(note.suffix) : ""}
         </p>
       )}
       {verifyNote && (
         <p
-          className={`text-label mt-2 break-words ${verifyNote.ok ? "text-ink-300" : "text-fail"}`}
+          className={`text-label break-words ${verifyNote.ok ? "text-ink-300" : "text-fail"}`}
           role={verifyNote.ok ? "status" : "alert"}
           data-verify-status={verifyNote.ok ? "success" : verifyNote.stale ? "stale" : "failed"}
         >
           {t(verifyNote.text)}
         </p>
       )}
+
+      {managed && rotating && (hostedBoard || !entryRequired) && (
+        <div className="conn-group">
+          <RotateForm row={row} hostedBoard={hostedBoard} onDone={onChanged} onClose={() => setRotating(false)} />
+        </div>
+      )}
+
+      {showsPolicyPanel(row, hostedBoard) && (
+        <ConnectionPolicyPanel row={row} canWrite={canWrite} onChanged={onChanged} />
+      )}
+
+      <section className="conn-section">
+        <details className="conn-tech-details">
+          <summary>{t("Technical details")}</summary>
+          <dl className="conn-tech-dl">
+            <dt>{t("Provider")}</dt>
+            <dd className="num">{row.provider}</dd>
+            <dt>{t("Connection ID")}</dt>
+            <dd className="num break-all">{row.id}</dd>
+            <dt>{t("Readiness")}</dt>
+            <dd>{readinessText(row)}</dd>
+            {shownCapabilities && (
+              <>
+                <dt>{t("Capabilities")}</dt>
+                <dd className="num">{shownCapabilities}</dd>
+              </>
+            )}
+            <dt>{t("Credential")}</dt>
+            <dd>{row.kind === "builtin" ? t("none — built-in") : `revision ${row.revision ?? "?"}`}</dd>
+            {row.scopes.length > 0 && (
+              <>
+                <dt>{t("Scopes")}</dt>
+                <dd className="num">{row.scopes.join(", ")}</dd>
+              </>
+            )}
+            {row.registration_digest && (
+              <>
+                <dt>{t("Registration")}</dt>
+                <dd className="num break-all">{row.registration_digest}</dd>
+              </>
+            )}
+            {!hosted && row.status.reviewed_pin && (
+              <>
+                <dt>{t("Reviewed pin")}</dt>
+                <dd className="num break-all">{row.status.reviewed_pin}</dd>
+              </>
+            )}
+            {!hosted && row.status.reported_pin && (
+              <>
+                <dt>{t("Reported pin")}</dt>
+                <dd className="num break-all">{row.status.reported_pin}</dd>
+              </>
+            )}
+            {!hosted && (
+              <>
+                <dt>{t("Deployment")}</dt>
+                <dd>{pinWord(row.status)}</dd>
+                <dt>{t("Remote verification")}</dt>
+                <dd>
+                  {providerMetaPending
+                    ? t("unknown — the service's metadata is still loading")
+                    : verify.supported
+                      ? t("available")
+                      : `unsupported — ${verify.reason}`}
+                </dd>
+              </>
+            )}
+          </dl>
+          {!hosted && (
+            <p className="text-micro text-ink-500 mt-2 px-1 break-words">
+              {t("Listing and local configuration reads never contact this account's network. Verification, when offered, is a separate explicit human action on the trusted entry page with a one-use nonce; its result is evidence only — it grants no execution permission and proves no message delivery or sender entitlement.")}
+            </p>
+          )}
+        </details>
+      </section>
+    </div>
+  );
+}
+
+function ConnectionDetailActions({
+  row,
+  canWrite,
+  hostedBoard,
+  inDrawer,
+  actions,
+  onRevoked,
+}: {
+  row: Connection;
+  canWrite: boolean;
+  hostedBoard: boolean;
+  inDrawer: boolean;
+  actions: ReturnType<typeof useConnectionDetailActions>;
+  onRevoked: () => void;
+}) {
+  const t = useTranslate();
+  const {
+    setRotating,
+    revoking,
+    setRevoking,
+    checking,
+    testing,
+    managed,
+    testable,
+    entryRequired,
+    check,
+    verifyViaEntry,
+    rotateViaEntry,
+  } = actions;
+
+  if (managed && revoking) {
+    return (
+      <RevokeConfirm
+        row={row}
+        onDone={onRevoked}
+        onClose={() => setRevoking(false)}
+        hostedPlatform={hostedBoard && !isSmtpSender(row)}
+        inDrawer={inDrawer}
+      />
+    );
+  }
+
+  return (
+    <div className="conn-foot-row">
       {canWrite && hostedBoard && !isSmtpSender(row) && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <>
           <Button
-            variant="danger"
+            variant="ghost"
             size="sm"
+            className="conn-foot-danger"
             onClick={() => {
               setRotating(false);
-              setRevoking((v) => !v);
+              setRevoking(true);
             }}
           >
             {t("Disconnect…")}
           </Button>
-          <span className="text-micro text-ink-500">
-            {row.provider === "google_search_console"
-              ? t("Disconnecting also removes this account's grants and default property.")
-              : isAssetPinningProvider(row.provider)
-                ? t("Disconnecting also removes this account's grants and pinned account.")
-                : t("Disconnecting also removes this account's grants.")}
+          <span className="text-micro text-ink-500 break-words">
+            {t(connectionDisconnectHint(row.provider))}
           </span>
-        </div>
+        </>
       )}
       {canWrite && hostedBoard && isSmtpSender(row) && (
-        <div className="flex flex-wrap items-center gap-2 mt-3">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="secondary"
             size="sm"
@@ -2100,19 +2224,24 @@ export function ConnectionDetail({
               setRevoking(false);
               setRotating((v) => !v);
             }}
-          >{t("Update credentials…")}</Button>
+          >
+            {t("Update credentials…")}
+          </Button>
           <Button
-            variant="danger"
+            variant="ghost"
             size="sm"
+            className="conn-foot-danger"
             onClick={() => {
               setRotating(false);
-              setRevoking((v) => !v);
+              setRevoking(true);
             }}
-          >{t("Disconnect…")}</Button>
+          >
+            {t("Disconnect…")}
+          </Button>
         </div>
       )}
       {canWrite && !hostedBoard && (
-        <div className="flex flex-wrap items-center gap-2 mt-3">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" size="sm" onClick={check} loading={checking}>
             {checking ? t("Checking…") : t("Check configuration")}
           </Button>
@@ -2136,7 +2265,9 @@ export function ConnectionDetail({
                 onClick={rotateViaEntry}
                 loading={testing}
                 disabled={testing || checking}
-              >{t("Replace via secure entry…")}</Button>
+              >
+                {t("Replace via secure entry…")}
+              </Button>
               {!entryRequired && (
                 <Button
                   variant="secondary"
@@ -2146,40 +2277,241 @@ export function ConnectionDetail({
                     setRevoking(false);
                     setRotating((v) => !v);
                   }}
-                >{t("Update credentials…")}</Button>
+                >
+                  {t("Update credentials…")}
+                </Button>
               )}
               <Button
-                variant="danger"
+                variant="ghost"
                 size="sm"
+                className="conn-foot-danger"
                 onClick={() => {
                   setRotating(false);
-                  setRevoking((v) => !v);
+                  setRevoking(true);
                 }}
-              >{t("Disconnect…")}</Button>
+              >
+                {t("Disconnect…")}
+              </Button>
             </>
           )}
         </div>
       )}
       {!canWrite && managed && (
-        <p className="text-micro text-ink-500 mt-2">{t("Updating credentials and disconnecting are the operator's on an editable board.")}</p>
-      )}
-      {managed && rotating && (hostedBoard || !entryRequired) && (
-        <RotateForm row={row} hostedBoard={hostedBoard} onDone={onChanged} onClose={() => setRotating(false)} />
-      )}
-      {managed && revoking && (
-        <RevokeConfirm
-          row={row}
-          onDone={onRevoked}
-          onClose={() => setRevoking(false)}
-          hostedPlatform={hostedBoard && !isSmtpSender(row)}
-        />
+        <p className="text-micro text-ink-500 m-0">
+          {t("Updating credentials and disconnecting are the operator's on an editable board.")}
+        </p>
       )}
       {!managed && (
-        <p className="text-micro text-ink-500 mt-2 break-words">{t("Built-in connections are always present — they carry no credential and cannot be edited or disconnected through credential management.")}</p>
+        <p className="text-micro text-ink-500 m-0 break-words">
+          {t("Built-in connections are always present — they carry no credential and cannot be edited or disconnected through credential management.")}
+        </p>
       )}
-      {showsPolicyPanel(row, hostedBoard) && (
-        <ConnectionPolicyPanel row={row} canWrite={canWrite} onChanged={onChanged} />
+    </div>
+  );
+}
+
+function ConnectionDetailDrawer({
+  row,
+  provider,
+  capabilities,
+  canWrite,
+  providerMetaPending = false,
+  hostedBoard = false,
+  onClose,
+  onChanged,
+  onRevoked,
+}: {
+  row: Connection;
+  provider?: ConnectionProvider | null;
+  capabilities: string | null;
+  canWrite: boolean;
+  providerMetaPending?: boolean;
+  hostedBoard?: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+  onRevoked: () => void;
+}) {
+  const t = useTranslate();
+  const actions = useConnectionDetailActions({
+    row,
+    provider,
+    capabilities,
+    canWrite,
+    providerMetaPending,
+    onChanged,
+  });
+  const { hosted, managed } = actions;
+  const [liveVisibility, setLiveVisibility] = useState<"personal" | "shared" | null>(null);
+  const [liveTarget, setLiveTarget] = useState<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    setLiveVisibility(null);
+  }, [row.id, hosted?.visibility]);
+
+  useEffect(() => {
+    setLiveTarget(undefined);
+  }, [row.id, hosted?.defaultTarget]);
+
+  const title =
+    isSmtpSender(row) && row.smtp?.sender
+      ? row.smtp.sender
+      : (hosted?.label ?? connectionLabel(row));
+  const kicker = isSmtpSender(row)
+    ? t("Sending account")
+    : !managed
+      ? t("Built-in connection")
+      : t("Connected service");
+  const monogram = (title.trim().charAt(0) || row.provider.charAt(0) || "?").toUpperCase();
+
+  const subtitle = hosted
+    ? [
+        hosted.connectedAt !== null ? t("Connected {date}").replace("{date}", hostedTime(hosted.connectedAt)) : null,
+        hosted.connectedByYou ? t("Connected by you") : null,
+        hosted.lastUsedAt !== null ? t("Last used {time}").replace("{time}", hostedTime(hosted.lastUsedAt)) : t("not used yet"),
+        row.account.trim() !== "" && row.account !== hosted.label ? row.account : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : `${row.provider} · ${row.account}`;
+
+  const needsAttention = connectionNeedsAttention(row);
+  const effectiveVisibility = liveVisibility ?? hosted?.visibility ?? null;
+  const activeTarget = liveTarget !== undefined ? liveTarget : (hosted?.defaultTarget ?? null);
+  const targetPrefix =
+    row.provider === "google_search_console"
+      ? t("Default")
+      : isAssetPinningProvider(row.provider)
+        ? t("Pinned")
+        : null;
+
+  return (
+    <DrawerShell
+      kind="connection-detail"
+      scrim="board"
+      modal
+      trapFocus
+      size="md"
+      className="conn-drawer"
+      label={title}
+      kicker={kicker}
+      avatar={<span aria-hidden="true">{monogram}</span>}
+      title={title}
+      subtitle={subtitle}
+      pills={
+        <>
+          <span className={`chip ${needsAttention ? "conn-chip-warn" : "conn-chip-ok"}`}>
+            <span className="conn-chip-dot" aria-hidden="true" />
+            {needsAttention ? t("Needs attention") : t("Connected")}
+          </span>
+          {effectiveVisibility && (
+            <span className="chip conn-chip-muted" data-hosted-visibility={effectiveVisibility}>
+              {t(effectiveVisibility === "shared" ? "Shared" : "Personal")}
+            </span>
+          )}
+          {activeTarget && targetPrefix && (
+            <span className="chip conn-chip-accent num">
+              {targetPrefix}: {activeTarget}
+            </span>
+          )}
+        </>
+      }
+      foot={
+        <ConnectionDetailActions
+          row={row}
+          canWrite={canWrite}
+          hostedBoard={hostedBoard}
+          inDrawer
+          actions={actions}
+          onRevoked={onRevoked}
+        />
+      }
+      onClose={onClose}
+    >
+      <ConnectionDetailBody
+        row={row}
+        canWrite={canWrite}
+        hostedBoard={hostedBoard}
+        providerMetaPending={providerMetaPending}
+        inDrawer
+        actions={actions}
+        onChanged={onChanged}
+        onVisibilityChange={setLiveVisibility}
+        onTargetChange={setLiveTarget}
+      />
+    </DrawerShell>
+  );
+}
+
+/** One connection's detail: metadata, local check, rotate and revoke. */
+export function ConnectionDetail({
+  row,
+  provider,
+  capabilities,
+  canWrite,
+  standalone = false,
+  providerMetaPending = false,
+  hostedBoard = false,
+  onChanged,
+  onRevoked,
+}: {
+  row: Connection;
+  provider?: ConnectionProvider | null;
+  capabilities: string | null;
+  canWrite: boolean;
+  /** Only what this board serves: its own email accounts can be updated or removed. */
+  hostedBoard?: boolean;
+  /** Standalone page: the card owns the heading; skip the inner title. */
+  standalone?: boolean;
+  /** Provider metadata is still loading or failed — its absence is not
+   *  evidence the provider is gone, so verification/support copy reads
+   *  unknown rather than unsupported. */
+  providerMetaPending?: boolean;
+  onChanged: () => void;
+  onRevoked: () => void;
+}) {
+  const t = useTranslate();
+  const actions = useConnectionDetailActions({
+    row,
+    provider,
+    capabilities,
+    canWrite,
+    providerMetaPending,
+    onChanged,
+  });
+
+  return (
+    <section
+      className="card conn-detail-surface px-4 py-3.5 min-w-0"
+      aria-label={t("{connectionLabel} detail").replace("{connectionLabel}", () => String(connectionLabel(row) ?? ""))}
+    >
+      {standalone ? (
+        <h1 id="connection-detail-title" className="text-section font-medium text-ink-100 break-words mb-3">
+          {connectionLabel(row)}
+        </h1>
+      ) : (
+        <h2 className="text-cardtitle font-medium text-ink-100 break-words mb-3">
+          {connectionLabel(row)}
+        </h2>
       )}
+      <ConnectionDetailBody
+        row={row}
+        canWrite={canWrite}
+        hostedBoard={hostedBoard}
+        providerMetaPending={providerMetaPending}
+        inDrawer={false}
+        actions={actions}
+        onChanged={onChanged}
+      />
+      <div className="mt-4">
+        <ConnectionDetailActions
+          row={row}
+          canWrite={canWrite}
+          hostedBoard={hostedBoard}
+          inDrawer={false}
+          actions={actions}
+          onRevoked={onRevoked}
+        />
+      </div>
     </section>
   );
 }
@@ -2277,13 +2609,16 @@ function HostedAccountPanel({
   hosted,
   canWrite,
   onChanged,
+  onVisibilityChange,
 }: {
   row: Connection;
   hosted: HostedAccount;
   canWrite: boolean;
   onChanged: () => void;
+  onVisibilityChange?: (vis: "personal" | "shared") => void;
 }) {
   const t = useTranslate();
+  const switchId = useId();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The list answer is the truth; this only bridges the moment between a saved change and it.
@@ -2306,6 +2641,7 @@ function HostedAccountPanel({
           return;
         }
         setSaved(next);
+        onVisibilityChange?.(next);
         onChanged();
       })
       .catch((e: unknown) =>
@@ -2320,51 +2656,54 @@ function HostedAccountPanel({
       .finally(() => setSaving(false));
   };
   return (
-    <div className="conn-policy" data-hosted-account>
-      <div className="conn-policy-group">
+    <>
+      <section className="conn-section" data-hosted-account>
         <span className="slabel">{t("What Nova can do")}</span>
         {hosted.tools.length === 0 ? (
-          <p className="text-micro text-ink-500 break-words">{t("No tools are available for this account right now.")}</p>
+          <div className="conn-group">
+            <p className="text-micro text-ink-500 break-words m-0">{t("No tools are available for this account right now.")}</p>
+          </div>
         ) : (
-          <ul className="space-y-1" aria-label={t("What Nova can do")}>
-            {hosted.tools.map((tool) => (
-              <li key={tool.slug} className="flex flex-wrap items-center gap-x-2 text-label text-ink-200 min-w-0" data-tool-effect={tool.effect}>
-                <span className="break-words min-w-0">{tool.label}</span>
-                {toolAsksFirst(tool) && (
-                  <span className="chip bg-warn/10 text-warn">{t("asks you first")}</span>
-                )}
-              </li>
-            ))}
-          </ul>
+          <div className="conn-group conn-group-list">
+            <ul className="conn-cap-list" aria-label={t("What Nova can do")}>
+              {hosted.tools.map((tool) => (
+                <li key={tool.slug} className="conn-cap-row" data-tool-effect={tool.effect}>
+                  <span className="conn-cap-name">{tool.label}</span>
+                  <span className={`chip shrink-0 ${toolAsksFirst(tool) ? "conn-chip-warn" : "conn-chip-muted"}`}>
+                    {toolAsksFirst(tool) ? t("asks you first") : t("Read")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
-      </div>
+      </section>
       {hosted.canChangeVisibility && canWrite && (
-        <div className="conn-policy-group">
+        <section className="conn-section">
           <span className="slabel">{t("Who can use this account")}</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={shared}
-            disabled={saving}
-            className="conn-policy-toggle"
-            onClick={toggle}
-          >
-            <span className="conn-policy-box" aria-hidden>
-              {shared ? "✓" : ""}
-            </span>
-            <span className="min-w-0 break-words">
-              <b>{t("Shared with company")}</b>
-              <small className="block text-micro text-ink-400">
-                {t("Everyone in the company can use this account. Turning it off keeps the account connected, for you only.")}
-              </small>
-            </span>
-          </button>
-          {error && (
-            <p className="text-label text-fail break-words" role="alert">{t(error)}</p>
-          )}
-        </div>
+          <div className="conn-group conn-group-row">
+            <label htmlFor={switchId} className="conn-share-row">
+              <span className="conn-share-copy">
+                <strong>{t("Shared with company")}</strong>
+                <small>
+                  {t("Everyone in the company can use this account. Turning it off keeps the account connected, for you only.")}
+                </small>
+              </span>
+              <Switch
+                id={switchId}
+                checked={shared}
+                pending={saving}
+                label={t("Shared with company")}
+                onToggle={toggle}
+              />
+            </label>
+            {error && (
+              <p className="text-label text-fail break-words m-0" role="alert">{t(error)}</p>
+            )}
+          </div>
+        </section>
       )}
-    </div>
+    </>
   );
 }
 
@@ -2900,6 +3239,7 @@ export function RevokeConfirm({
   onClose,
   hostedPlatform = false,
   hostedSmtp = false,
+  inDrawer = false,
 }: {
   row: Connection;
   onDone: () => void;
@@ -2909,6 +3249,7 @@ export function RevokeConfirm({
   hostedPlatform?: boolean;
   /** The hosted SMTP store refuses disconnect while there is a live app binding. */
   hostedSmtp?: boolean;
+  inDrawer?: boolean;
 }) {
   const t = useTranslate();
   const [armed, setArmed] = useState(false);
@@ -2954,7 +3295,10 @@ export function RevokeConfirm({
   };
 
   return (
-    <div className="mt-3 space-y-2 border-t border-ink-700 pt-3" aria-label={t("disconnect {connectionLabel}").replace("{connectionLabel}", () => String(connectionLabel(row) ?? ""))}>
+    <div
+      className={inDrawer ? "conn-revoke-panel" : "mt-3 space-y-2 border-t border-ink-700 pt-3"}
+      aria-label={t("disconnect {connectionLabel}").replace("{connectionLabel}", () => String(connectionLabel(row) ?? ""))}
+    >
       <p className="text-label text-ink-200 break-words">
         {hostedPlatform
           ? row.provider === "google_search_console"
