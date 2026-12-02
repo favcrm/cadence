@@ -9,6 +9,7 @@ type Scope = "user" | "organization";
 type Preferences = { organization_locale: Locale | null; user_locale: Locale | null };
 
 const zhTW: Record<string, string> = {
+  "The exact file version wasn’t recorded. Request changes and ask for a new submission before approving.": "這次提交未記錄檔案的確切版本。請要求修改並重新提交，然後再核准。",
   "Remove {title}?": "移除 {title}？",
   "Installation: {id}": "安裝項目：{id}",
   "Removing this private app ends access. Its data is retained and it can be restored for 30 days.": "移除此私人應用程式會終止存取。其資料會保留，並可在 30 天內還原。",

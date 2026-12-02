@@ -107,6 +107,7 @@ export function rasterMimeFromBytes(bytes: Uint8Array): string | null {
 interface LoadedArtifact {
   id: string;
   name: string;
+  sha256?: string;
   key: string | null;
   generation: number;
   attempt: number;
@@ -115,7 +116,7 @@ interface LoadedArtifact {
   blob: Blob;
 }
 
-function useLoadedArtifact(id: string, name: string, image: boolean) {
+function useLoadedArtifact(id: string, name: string, image: boolean, sha256?: string) {
   const key = sessionKey();
   const generation = privateSessionGeneration();
   const [attempt, setAttempt] = useState(0);
@@ -158,8 +159,9 @@ function useLoadedArtifact(id: string, name: string, image: boolean) {
     const stop = onPrivateReadsPaused(dispose);
     setLoaded(null);
     setFailed(false);
+    const artifactPath = api.artifactUrl(id, name);
     privateFetch(
-      api.artifactUrl(id, name),
+      sha256 ? `${artifactPath}?sha256=${encodeURIComponent(sha256)}` : artifactPath,
       {
         credentials: "same-origin",
         headers: sessionHeaders(),
@@ -196,7 +198,7 @@ function useLoadedArtifact(id: string, name: string, image: boolean) {
         );
         const ready = (preview: string | null) => {
           if (current() && url) {
-            setLoaded({ id, name, key, generation, attempt, url, preview, blob: typedBlob });
+            setLoaded({ id, name, sha256, key, generation, attempt, url, preview, blob: typedBlob });
           }
         };
         if (image && raster) {
@@ -221,12 +223,13 @@ function useLoadedArtifact(id: string, name: string, image: boolean) {
       session.dispose();
       dispose();
     };
-  }, [id, name, image, key, generation, attempt]);
+  }, [id, name, image, sha256, key, generation, attempt]);
 
   const ready =
     loaded &&
     loaded.id === id &&
     loaded.name === name &&
+    loaded.sha256 === sha256 &&
     loaded.key === key &&
     loaded.generation === generation &&
     loaded.attempt === attempt &&
@@ -292,13 +295,13 @@ function EvidenceDrawer({ filename, subtitle, previewKind, children, footerActio
   );
 }
 
-function ImageArtifact({ id, name, size, open, onOpen, onClose }: {
-  id: string; name: string; size: number; open: boolean;
+function ImageArtifact({ id, name, size, open, onOpen, onClose, sha256 }: {
+  id: string; name: string; size: number; open: boolean; sha256?: string;
   onOpen: (button: HTMLElement) => void; onClose: () => void;
 }) {
   const t = useTranslate();
   const displayName = deliverableDisplayName(name);
-  const { ready, failed, setFailed, retry } = useLoadedArtifact(id, name, true);
+  const { ready, failed, setFailed, retry } = useLoadedArtifact(id, name, true, sha256);
   if (ready && !failed) {
     return (
       <>
@@ -307,6 +310,7 @@ function ImageArtifact({ id, name, size, open, onOpen, onClose }: {
             aria-haspopup="dialog" aria-expanded={open} onClick={(event) => onOpen(event.currentTarget)}>
             <img src={ready.preview} alt={displayName} className="w-full h-28 object-cover bg-ink-900"
               onError={() => setFailed(true)} />
+            {sha256 && <span className="lnk text-micro">{t("Preview")} {displayName}</span>}
           </button>
         ) : (
           <a className="block min-w-0 truncate" href={ready.url} download={displayName} title={name}>
@@ -344,12 +348,12 @@ function ImageArtifact({ id, name, size, open, onOpen, onClose }: {
   );
 }
 
-function FileArtifactRow({ id, name, size, open, onOpen, onClose }: {
-  id: string; name: string; size: number; open: boolean;
+function FileArtifactRow({ id, name, size, open, onOpen, onClose, sha256 }: {
+  id: string; name: string; size: number; open: boolean; sha256?: string;
   onOpen: (button: HTMLElement) => void; onClose: () => void;
 }) {
   const t = useTranslate();
-  const { ready, failed, retry } = useLoadedArtifact(id, name, false);
+  const { ready, failed, retry } = useLoadedArtifact(id, name, false, sha256);
   const previewKind = deliverablePreviewKind(name);
   const displayName = deliverableDisplayName(name);
   const [htmlView, setHtmlView] = useState<HtmlView>("rendered");
@@ -518,6 +522,41 @@ function FileArtifactRow({ id, name, size, open, onOpen, onClose }: {
   );
 }
 
+function useEvidencePreview(scope: string) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const openPreview = (key: string, button: HTMLElement) => {
+    button.focus({ preventScroll: true });
+    opener.current = button;
+    setSelected(key);
+  };
+  const closePreview = () => {
+    setSelected(null);
+    opener.current?.focus({ preventScroll: true });
+    opener.current = null;
+  };
+  useEffect(() => onPrivateReadsPaused(() => setSelected(null)), []);
+  useEffect(() => { setSelected(null); }, [scope]);
+  return { selected, openPreview, closePreview };
+}
+
+/** Render the submitted bytes with the same viewer and private-read lifecycle as Evidence. */
+export function PinnedEvidence({ id, name, size, sha256 }: {
+  id: string; name: string; size: number; sha256: string;
+}) {
+  const { selected, openPreview, closePreview } = useEvidencePreview(`${id}:${name}:${sha256}`);
+  const open = selected === name;
+  const onOpen = (button: HTMLElement) => openPreview(name, button);
+  if (/\.(png|jpe?g|gif|webp)$/i.test(name)) {
+    return <ImageArtifact id={id} name={name} size={size} sha256={sha256}
+      open={open} onOpen={onOpen} onClose={closePreview} />;
+  }
+  return <ul className="list-none m-0 p-0 min-w-0">
+    <FileArtifactRow id={id} name={name} size={size} sha256={sha256}
+      open={open} onOpen={onOpen} onClose={closePreview} />
+  </ul>;
+}
+
 export function Evidence({
   id,
   images,
@@ -537,20 +576,7 @@ export function Evidence({
   onError?: Props["onError"];
 }) {
   const t = useTranslate();
-  const [selected, setSelected] = useState<string | null>(null);
-  const opener = useRef<HTMLElement | null>(null);
-  const openPreview = (key: string, button: HTMLElement) => {
-    button.focus({ preventScroll: true });
-    opener.current = button;
-    setSelected(key);
-  };
-  const closePreview = () => {
-    setSelected(null);
-    opener.current?.focus({ preventScroll: true });
-    opener.current = null;
-  };
-  useEffect(() => onPrivateReadsPaused(() => setSelected(null)), []);
-  useEffect(() => { setSelected(null); }, [id]);
+  const { selected, openPreview, closePreview } = useEvidencePreview(id);
   const empty = images.length === 0 && files.length === 0 ? (
     <div className="card min-w-0 px-4 py-8 text-center">
       <div className="text-cardtitle font-semibold text-ink-100">
