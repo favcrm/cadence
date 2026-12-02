@@ -2217,7 +2217,7 @@ for (const next of ["ended", "none"] as const) {
   const toggleHost = document.createElement("div");
   document.body.append(toggleHost);
   const toggleRoot = createRoot(toggleHost);
-  await React.act(async () => {
+  const renderToggle = (canPickEffort = true) => React.act(async () => {
     toggleRoot.render(React.createElement(LocaleProvider, null,
       React.createElement(BrowserHeaderToggle),
       React.createElement(ComposerModelControls, {
@@ -2231,9 +2231,11 @@ for (const next of ["ended", "none"] as const) {
           identity: { name: "Assistant", tone: null, look: "robot", revision: "1" },
         },
         readOnly: false,
+        canPickEffort,
       }),
     ));
   });
+  await renderToggle();
   const toggleBtn = () => toggleHost.querySelector<HTMLButtonElement>("[data-browser-toggle]");
   assert(toggleBtn() !== null && toggleBtn()!.getAttribute("aria-pressed") === "false", "BrowserHeaderToggle renders unpressed when Browser drawer is closed");
   assert(toggleBtn()!.querySelector("svg") && toggleBtn()!.querySelector(".bz-dot") && !toggleBtn()!.textContent?.trim() && toggleBtn()!.getAttribute("aria-label")?.includes("No session"), "header toggle shows only icon and dot, with accessible action and state");
@@ -2268,6 +2270,15 @@ for (const next of ["ended", "none"] as const) {
   assert(toggleBtn()!.getAttribute("aria-pressed") === "true" && panel(m) !== null, "Escape outside the picker still leaves Canvas open");
   await esc(toggleBtn()!);
   assert(panel(m) === null, "Escape without an open picker still closes Browser Canvas");
+  await click(toggleBtn()!);
+  await click(el(toggleHost, "[data-composer-effort]")!);
+  assert(el(document, ".composer-pop-effort") !== null, "effort picker is open before it becomes unavailable");
+  await renderToggle(false);
+  assert(el(document, ".composer-pop-effort") === null, "an unavailable picker is removed");
+  await esc(toggleBtn()!);
+  assert(panel(m) === null, "a removed picker does not intercept Canvas Escape");
+  await renderToggle();
+  assert(el(document, ".composer-pop-effort") === null, "restoring effort availability does not reopen a dismissed picker");
   await React.act(async () => { toggleRoot.unmount(); });
   toggleHost.remove();
   await m.unmount();

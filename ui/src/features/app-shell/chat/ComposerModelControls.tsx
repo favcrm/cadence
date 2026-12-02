@@ -159,20 +159,20 @@ export default function ComposerModelControls({
     [open],
   );
 
-  const effortMenuRef = useRef<HTMLDivElement | null>(null);
+  const pickerRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (open === "model") searchInputRef.current?.focus();
     else if (open === "effort") {
-      const firstOption = effortMenuRef.current?.querySelector<HTMLButtonElement>("button[role='menuitemradio']:not([disabled])");
+      const firstOption = pickerRef.current?.querySelector<HTMLButtonElement>("button[role='menuitemradio']:not([disabled])");
       (firstOption ?? effortTriggerRef.current)?.focus();
     }
   }, [open]);
 
   const onPickerEscape = useCallback((event: Pick<KeyboardEvent, "key" | "defaultPrevented" | "preventDefault">) => {
-    if (!open || event.key !== "Escape" || event.defaultPrevented) return;
+    if (!pickerRef.current || event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
     closeMenu(true);
-  }, [open, closeMenu]);
+  }, [closeMenu]);
   useEffect(() => {
     if (!open) return;
     // If focus left the picker, document-level overlays get first refusal.
@@ -210,8 +210,6 @@ export default function ComposerModelControls({
   const clampedHighlight =
     filteredModels.length === 0 ? 0 : Math.min(highlight, filteredModels.length - 1);
 
-  if (!canPickModel) return null;
-
   const pendingModel = pending?.kind === "model" ? pending.id : null;
   const displayModelId = pendingModel ?? modelId ?? activeSource?.model ?? activeEntry?.id ?? "";
   const displayModelLabel = pendingModel
@@ -232,6 +230,13 @@ export default function ComposerModelControls({
   const pendingEffort = pending?.kind === "effort" ? pending.id : null;
   const effort = pendingEffort ?? activeEffort;
   const effortLabel = effort === null ? null : t(effortShortLabel(effort));
+  const showEffortControls = canPickEffort && availableEfforts.length > 0 && effortLabel !== null;
+
+  useEffect(() => {
+    if (open && (!canPickModel || (open === "effort" && !showEffortControls))) closeMenu(false);
+  }, [canPickModel, closeMenu, open, showEffortControls]);
+
+  if (!canPickModel) return null;
 
   const toggle = (which: "model" | "effort") => {
     if (open === which) {
@@ -262,7 +267,7 @@ export default function ComposerModelControls({
   };
 
   return (
-    <div className={`composer-model-controls${compact ? " compact" : ""}`} data-composer-picker-open={open ?? undefined} onKeyDown={onPickerEscape}>
+    <div className={`composer-model-controls${compact ? " compact" : ""}`} onKeyDown={onPickerEscape}>
       <div className="composer-pill-wrap">
         <button
           ref={modelTriggerRef}
@@ -294,6 +299,8 @@ export default function ComposerModelControls({
                 onClick={() => closeMenu(false)}
               />
               <div
+                ref={pickerRef}
+                data-composer-picker-open=""
                 className="composer-pop composer-pop-model"
                 role="menu"
                 aria-label={t("pick a model")}
@@ -376,7 +383,7 @@ export default function ComposerModelControls({
           )}
       </div>
 
-      {canPickEffort && availableEfforts.length > 0 && effortLabel !== null && (
+      {showEffortControls && (
         <div className="composer-pill-wrap">
           <button
             ref={effortTriggerRef}
@@ -407,7 +414,8 @@ export default function ComposerModelControls({
                   onClick={() => closeMenu(false)}
                 />
                 <div
-                  ref={effortMenuRef}
+                  ref={pickerRef}
+                  data-composer-picker-open=""
                   className="composer-pop composer-pop-effort"
                   role="menu"
                   aria-label={t("pick a thinking level")}
