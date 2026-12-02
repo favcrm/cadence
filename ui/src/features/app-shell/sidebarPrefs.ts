@@ -1,8 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { onPrivateSessionReset } from "../../lib/privateSession";
 
-/** Per-browser sidebar layout (CAD-1692): what is folded and which
- *  projects are pinned. The desktop sidebar and the phone menu share it. */
+/** Per-browser navigation preferences, shared by the sidebar and phone menu. */
 export interface SidebarPrefs {
   /** Desktop icon rail preference; mobile drawer visibility is separate. */
   collapsed: boolean;
@@ -10,12 +9,10 @@ export interface SidebarPrefs {
   appsOpen: boolean;
   /** Installations whose section list is unfolded (allowlist; collapsed by default). */
   openApps: string[];
-  /** The Projects section is unfolded. */
-  projectsOpen: boolean;
   /** Project keys pinned to the top, in pin order. */
   pinned: string[];
-  /** With pins, also list the unpinned projects. */
-  showAll: boolean;
+  /** Opened project keys, most recent first. */
+  recent: string[];
 }
 
 export const SIDEBAR_PREFS_KEY = "cadence.sidebar";
@@ -24,9 +21,8 @@ export const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = Object.freeze({
   collapsed: false,
   appsOpen: false,
   openApps: [],
-  projectsOpen: true,
   pinned: [],
-  showAll: false,
+  recent: [],
 }) as SidebarPrefs;
 
 const flag = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
@@ -48,9 +44,8 @@ export function readSidebarPrefs(storage: Pick<Storage, "getItem"> | null = safe
       collapsed: flag(v.collapsed, d.collapsed),
       appsOpen: hasAllowlist ? flag(v.appsOpen, d.appsOpen) : d.appsOpen,
       openApps: hasAllowlist ? ids(v.openApps) : d.openApps,
-      projectsOpen: flag(v.projectsOpen, d.projectsOpen),
       pinned: ids(v.pinned),
-      showAll: flag(v.showAll, d.showAll),
+      recent: ids(v.recent),
     };
   } catch {
     return DEFAULT_SIDEBAR_PREFS;
@@ -84,6 +79,12 @@ export function updateSidebarPrefs(change: (prefs: SidebarPrefs) => SidebarPrefs
   current = next;
   writeSidebarPrefs(next);
   for (const listener of [...listeners]) listener();
+}
+
+export function noteProjectVisit(key: string): void {
+  updateSidebarPrefs((prefs) => prefs.recent[0] === key
+    ? prefs
+    : { ...prefs, recent: [key, ...prefs.recent.filter((previous) => previous !== key)] });
 }
 
 /** The board renders only in the browser, so the server snapshot is the

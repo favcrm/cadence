@@ -88,18 +88,10 @@ assert(/aria-current="page"[^>]*>(?:(?!<\/a>).)*Social Content/.test(social), "t
 assert(!nav("home", appMenu).includes("data-parent-current") && !nav("home", appMenu).includes('aria-current="true"'), "parent marker only when Apps is current");
 set({});
 
-// Projects: empty list shows a plain line instead of the All projects row.
-const state = (data: unknown[] | null, status = "ready") => ({ data, status, error: null }) as any;
-const projectList = (projects: unknown[], extra: object = {}) =>
-  renderToStaticMarkup(React.createElement(LocaleProvider, null, React.createElement(ProjectList, { project: null, projectHref: (k: string) => `/p/${k}`, projects, issues: state([]), ...extra } as any)));
-const empty = projectList([]);
-assert(empty.includes("No projects yet"), "empty list says so");
-assert(!empty.includes("All projects") && hrefs(empty).length === 0, "empty list has no All projects row or link");
-const error = projectList([], { projectsError: "boom" });
-assert(error.includes("All projects") && error.includes("could not load projects"), "a load error keeps the row and the alert");
-const several = projectList([{ key: "alpha", prefix: "ALP" }, { key: "beta", prefix: "BET" }]);
-assert(several.includes("All projects") && !several.includes("No projects yet"), "projects keep the All projects row");
-equal(hrefs(several), ["/p/all", "/p/alpha", "/p/beta"], "one row per project");
+type ShortcutsProps = React.ComponentProps<typeof ProjectListView>;
+const projectList = (projects: ShortcutsProps["projects"], extra: Partial<ShortcutsProps> = {}) =>
+  renderToStaticMarkup(React.createElement(LocaleProvider, null, React.createElement(ProjectList, { project: null, projectHref: (k: string) => `/p/${k}`, projects, ...extra })));
+assert(projectList([], { projectsError: "boom" }).includes("could not load projects"), "a load error stays visible");
 
 // CAD-1692 / CAD-2514: per-browser fold and pin state. The store is shared by the
 // desktop sidebar and the phone menu; static markup reads its snapshot.
@@ -107,14 +99,13 @@ const mem = (raw: string | null) => ({ getItem: (k: string) => (k === SIDEBAR_PR
 equal(readSidebarPrefs(null), DEFAULT_SIDEBAR_PREFS, "no storage means the defaults");
 equal(readSidebarPrefs({ getItem: () => { throw new Error("blocked"); } }), DEFAULT_SIDEBAR_PREFS, "throwing storage means the defaults");
 equal(readSidebarPrefs(mem("{not json")), DEFAULT_SIDEBAR_PREFS, "malformed storage means the defaults");
-equal(readSidebarPrefs(mem('{"appsOpen":"no","pinned":["a",3,"a",""],"openApps":["x","x",""]}')),
-  { ...DEFAULT_SIDEBAR_PREFS, pinned: ["a"], openApps: ["x"] }, "wrong-typed fields fall back; ids keep only unique non-empty strings");
+equal(readSidebarPrefs(mem('{"appsOpen":"no","pinned":["a",3,"a",""],"openApps":["x","x",""],"recent":["b",null,"b","c"]}')),
+  { ...DEFAULT_SIDEBAR_PREFS, pinned: ["a"], openApps: ["x"], recent: ["b", "c"] }, "wrong-typed fields fall back; ids keep only unique non-empty strings");
 equal(readSidebarPrefs(mem('{"collapsed":true,"appsOpen":true,"closedApps":[],"projectsOpen":false,"pinned":["a"],"showAll":true}')),
-  { collapsed: true, appsOpen: false, openApps: [], projectsOpen: false, pinned: ["a"], showAll: true },
-  "legacy storage (without openApps) migrates Apps folds to calm default while keeping rail and project prefs");
+  { ...DEFAULT_SIDEBAR_PREFS, collapsed: true, pinned: ["a"] },
+  "legacy storage preserves pins without treating show-all as a pin expansion");
 
 const pick = (html: string, re: RegExp) => (re.exec(html) ?? [""])[0];
-const nameTexts = (html: string) => Array.from(html.matchAll(/<span class="truncate">([^<]*)<\/span>/g)).map((m) => m[1]);
 
 // Apps fold: defaults calm (collapsed); the Apps link still navigates; a separate button folds the tree.
 set({});
@@ -170,50 +161,27 @@ assert(!expanded(), "an unresolved app screen decides nothing yet");
 noteAppScreen(true, "install-crm");
 assert(expanded() && crmOpen(), "entry from Home counts once the app resolves, even if the list was still loading");
 
-// Projects: pins lead, the rest wait behind Show N more, the current project stays.
-const five = ["alpha", "beta", "gamma", "delta", "eps"].map((key) => ({ key, prefix: key.slice(0, 3).toUpperCase() }));
-set({});
-equal(hrefs(projectList(five)), ["/p/all", ...five.map((p) => `/p/${p.key}`)], "no pins: today's list, same order");
-assert(!projectList(five).includes("projmore") && !projectList(five).includes("projsep"), "no pins: no divider or toggle");
-set({ pinned: ["gamma", "alpha"] });
-const pinnedList = projectList(five);
-equal(nameTexts(pinnedList), ["All projects", "gamma", "alpha"], "pins lead, in pin order, rest hidden");
-assert(pinnedList.includes("Show 3 more"), "the toggle counts the hidden projects");
-assert(/data-pinned=""[^>]*>(?:(?!<\/div>).)*aria-pressed="true"[^>]*aria-label="Unpin gamma"/.test(pinnedList), "a pinned row offers Unpin");
-const onDelta = projectList(five, { project: "delta" });
-equal(nameTexts(onDelta), ["All projects", "gamma", "alpha", "delta"], "the project on screen stays visible");
-assert(onDelta.includes("projsep") && onDelta.includes("Show 2 more"), "divider before it; the toggle counts the rest");
-assert(/class="proj on"[^>]*aria-current="page"[^>]*>(?:(?!<\/a>).)*delta/.test(onDelta), "and it is highlighted");
-set({ pinned: ["gamma", "alpha"], showAll: true });
-equal(nameTexts(projectList(five)), ["All projects", "gamma", "alpha", "beta", "delta", "eps"], "show all: pins, then the rest in order");
-assert(projectList(five).includes("Show pinned only"), "show all offers the way back");
-set({ pinned: ["gone", "beta"] });
-equal(nameTexts(projectList(five)), ["All projects", "beta"], "a pin for a removed project renders nothing");
-set({ pinned: ["alpha", "beta", "gamma", "delta", "eps"] });
-assert(!projectList(five).includes("projmore"), "every project pinned: no empty toggle");
+const projects = ["alpha", "beta", "gamma", "delta", "eps", "zeta", "eta"].map((key) => ({ key }));
+assert(!projectList(projects).includes("Project shortcuts"), "unvisited, unpinned projects do not fill the sidebar");
+const { noteProjectVisit } = prefsMod;
+set({ pinned: ["gamma", "alpha", "gone"] });
+for (const key of ["delta", "eps", "beta", "gamma", "zeta", "beta", "gone", "unavailable"]) noteProjectVisit(key);
+equal(hrefs(projectList([...projects, { key: "gone", archived: true }])), ["/p/gamma", "/p/alpha", "/p/beta", "/p/zeta", "/p/eps"],
+  "stable pins and the newest three unpinned visits exclude duplicates and archived projects");
+const activeProject = projectList(projects, { project: "eta" });
+equal(hrefs(activeProject), ["/p/gamma", "/p/alpha", "/p/eta", "/p/beta", "/p/zeta"], "a direct project visit is visible immediately");
+assert(activeProject.includes('aria-current="page" title="eta"'), "the current project is identifiable");
+set({ pinned: projects.map((item) => item.key) });
+equal(hrefs(projectList(projects)), ["/p/alpha", "/p/beta", "/p/gamma", "/p/delta", "/p/eps"], "five pins are shown before overflow expands");
+assert(projectList(projects).includes("Show 2 more pins"), "the overflow counts only hidden pins");
+equal(hrefs(projectList(projects, { project: "eta" })), ["/p/alpha", "/p/beta", "/p/gamma", "/p/delta", "/p/eps", "/p/eta"],
+  "the active pin remains visible even outside the first five");
 
-// The Projects heading folds the section and shows the count while folded.
-const { ProjectsSection: ProjectsSectionView } = require("../src/ui/NavList") as typeof import("../src/ui/NavList");
-// Fixture projects carry only the fields the sidebar reads.
-const sectionProps = { project: null, projectHref: (k: string) => `/p/${k}`, projects: five, issues: state([]) } as unknown as React.ComponentProps<typeof ProjectsSectionView>;
-const section = (extra: Record<string, unknown> = {}) =>
-  renderToStaticMarkup(React.createElement(LocaleProvider, null, React.createElement(NavigationProvider, { adapter: hostNavigation, children:
-    React.createElement(ProjectsSectionView, { ...sectionProps, ...extra }) })));
-set({});
-assert(/<button[^>]*class="projhead-toggle slabel"[^>]*aria-expanded="true"/.test(section()) && section().includes("~/pm"), "open section: expanded heading, ~/pm hint");
-assert(/aria-expanded="true"/.test(section({ hosted: true })) && !section({ hosted: true }).includes("~/pm") && />5<\/span>/.test(section({ hosted: true })), "hosted workspace hides ~/pm hint and shows project count");
-assert(several.includes('title="alpha"') && several.includes('title="beta"'), "project rows expose full name via title tooltip");
-set({ projectsOpen: false });
-const closed = section();
-assert(/aria-expanded="false"/.test(closed) && />5<\/span>/.test(closed), "folded section: collapsed heading shows the project count");
-assert(/<div [^>]*class="navfold"[^>]*aria-hidden="true"/.test(closed), "folded section hides its list");
-set({});
-
-// A confirmed identity change drops the previous session's layout and pins.
-set({ pinned: ["alpha"], appsOpen: true, openApps: ["install-crm"] });
+// A confirmed identity change drops both pins and visits from the old session.
+set({ pinned: ["alpha"], recent: ["beta"], appsOpen: true, openApps: ["install-crm"] });
 resetSession();
 allowReads();
-equal(nameTexts(projectList(five)), ["All projects", ...five.map((p) => p.key)], "a session reset unpins everything");
+assert(!projectList(projects).includes("Project shortcuts"), "a session reset clears shortcuts");
 assert(/aria-label="Expand apps"/.test(nav("apps", appMenu)), "a session reset restores calm collapsed Apps");
 
 // One row style: the phone menu no longer carries its own grid.

@@ -14,6 +14,7 @@ import { projectSummary } from "./overview";
 import NewProjectModal from "./NewProjectModal";
 import { canManageProjectPolicy, isProjectViewer, type PolicyView } from "./policyContract";
 import { projectDisplayName, projectPresetLabel } from "./projectCreate";
+import { ProjectPinMenu } from "./ProjectPin";
 import { summarizeWorkflow } from "./reviewWorkflowModel";
 import ProjectMilestoneSummary from "./ProjectMilestoneSummary";
 import { useLocale } from "../../lib/locale";
@@ -199,6 +200,7 @@ export default function ProjectsOverview({
           </button>
         )}
         <Link className="project-action" href={path(project, "issues")}>{t(all ? "All work" : "Browse work")} <span aria-hidden>↗</span></Link>
+        {!all && selected && !selected.archived && <ProjectPinMenu projectKey={selected.key} name={projectDisplayName(selected)} />}
       </div>
     </header>
     {all && !archivedTab && canCreateProject && (
@@ -324,29 +326,17 @@ export default function ProjectsOverview({
           : focus
             ? `${t(focus.status === "review" ? "In review" : focus.blocked ? "Blocked work" : "Next up")} · ${focus.title}`
             : t("No open work. This project is ready for its next goal.");
-        return <article
-          key={item.key}
-          role="link"
-          tabIndex={0}
-          aria-label={displayName}
-          className="project-summary-card project-card-clickable"
-          onClick={() => goProject(item.key)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              goProject(item.key);
-            }
-          }}
-        >
+        return <article key={item.key} className="project-summary-card project-card-clickable">
           <div className="project-card-eyebrow">
-            <div className="project-card-title-row">
+            <Link href={path(item.key)} className="project-card-title-row project-card-link">
               <span className="project-name">{displayName}</span>
               <span className="project-card-arrow" aria-hidden="true">↗</span>
-            </div>
-            <div className="project-card-badges">
-              {presetLabel && <span className="project-preset-chip">{t(presetLabel)}</span>}
-              <span className="num text-micro text-ink-500 shrink-0">{item.prefix}</span>
-            </div>
+            </Link>
+            {!item.archived && <ProjectPinMenu projectKey={item.key} name={displayName} />}
+          </div>
+          <div className="project-card-badges">
+            {presetLabel && <span className="project-preset-chip">{t(presetLabel)}</span>}
+            <span className="num text-micro text-ink-500 shrink-0">{item.prefix}</span>
           </div>
           {goal && <p className="project-card-goal">{goal}</p>}
           <div className="project-card-attention">
