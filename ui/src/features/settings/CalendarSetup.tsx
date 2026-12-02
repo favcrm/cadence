@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import type { CalendarBoardSetup, ConnectionAssetsPayload } from "../../lib/types";
@@ -8,6 +8,37 @@ import { hostedConnectError, hostedConnectUrl, UI_HOSTED_REFUSED } from "./hoste
 type Mode = "personal" | "shared";
 type Load = "loading" | "unsupported" | "error" | CalendarBoardSetup;
 
+function isLane(value: unknown): value is CalendarBoardSetup[Mode] {
+  return value === null || (
+    typeof value === "object" &&
+    "id" in value && typeof value.id === "string" && /^con_[A-Za-z0-9_-]{1,76}$/.test(value.id) &&
+    "status" in value && typeof value.status === "string" &&
+    ["active", "pending", "expired", "error"].includes(value.status) &&
+    "selected_calendar" in value && (value.selected_calendar === null || typeof value.selected_calendar === "string")
+  );
+}
+
+function isCalendarSetup(value: unknown): value is CalendarBoardSetup {
+  return value !== null && typeof value === "object" &&
+    "availability" in value && typeof value.availability === "string" &&
+    ["available", "disabled", "unavailable"].includes(value.availability) &&
+    "can_share" in value && typeof value.can_share === "boolean" &&
+    "personal" in value && isLane(value.personal) &&
+    "shared" in value && isLane(value.shared) && (value.can_share || value.shared === null);
+}
+
+function isCalendarPicker(value: unknown): value is ConnectionAssetsPayload {
+  return value !== null && typeof value === "object" &&
+    "kind" in value && value.kind === "google_calendar" &&
+    "selected" in value && (value.selected === null || typeof value.selected === "string") &&
+    "assets" in value && Array.isArray(value.assets) && value.assets.every((item: unknown) =>
+      item !== null && typeof item === "object" &&
+      "value" in item && typeof item.value === "string" &&
+      "label" in item && typeof item.label === "string" &&
+      "selectable" in item && typeof item.selectable === "boolean"
+    );
+}
+
 export function useCalendarSetup(enabled: boolean) {
   const [state, setState] = useState<Load>("loading");
   const [revision, setRevision] = useState(0);
@@ -16,7 +47,7 @@ export function useCalendarSetup(enabled: boolean) {
     const abort = new AbortController();
     setState("loading");
     api.calendarSetup(abort.signal).then((setup) => {
-      if (!abort.signal.aborted) setState(setup);
+      if (!abort.signal.aborted) setState(isCalendarSetup(setup) ? setup : "error");
     }).catch((error: unknown) => {
       if (abort.signal.aborted) return;
       setState(error instanceof ApiError && [401, 403, 404].includes(error.status) ? "unsupported" : "error");
@@ -26,15 +57,35 @@ export function useCalendarSetup(enabled: boolean) {
   return { state, refresh: () => setRevision((n) => n + 1) };
 }
 
-export default function CalendarSetup({ state, refresh }: { state: Load; refresh: () => void }) {
+export default function CalendarSetup({ state, refresh, outcome, onDismiss }: {
+  state: Load;
+  refresh: () => void;
+  outcome?: "connected" | "failed" | null;
+  onDismiss?: () => void;
+}) {
   const t = useTranslate();
   const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const refreshAfterChange = () => {
+    heading.current?.focus();
+    refresh();
+  };
   if (state === "unsupported") return null;
   return (
     <section className="min-w-0 space-y-2 mb-4" aria-labelledby={headingId}>
-      <h2 id={headingId} className="slabel">Google Calendar</h2>
+      <h2 ref={heading} id={headingId} tabIndex={-1} className="slabel">Google Calendar</h2>
+      {outcome && (
+        <div className="flex flex-wrap items-center gap-2" role={outcome === "failed" ? "alert" : "status"}>
+          <p className={`text-label min-w-0 flex-1 ${outcome === "failed" ? "text-fail" : "text-ink-300"}`}>
+            {outcome === "failed"
+              ? t("Google Calendar sign-in did not complete. Try again from the same access mode below.")
+              : t("Choose a calendar in the access mode you connected to finish setup.")}
+          </p>
+          <Button size="sm" variant="ghost" onClick={onDismiss}>{t("Dismiss")}</Button>
+        </div>
+      )}
       {state === "loading" ? <p role="status" className="text-label text-ink-400">{t("Loading Google Calendar…")}</p> :
-        state === "error" || !["available", "disabled", "unavailable"].includes(state.availability) ? (
+        state === "error" ? (
           <div className="flex flex-wrap items-center gap-2">
             <p role="alert" className="text-label text-ink-400">{t("Google Calendar setup could not be loaded.")}</p>
             <Button size="sm" onClick={refresh}>{t("Retry")}</Button>
@@ -47,8 +98,8 @@ export default function CalendarSetup({ state, refresh }: { state: Load; refresh
               </p>
             )}
             <div className="settings-rows">
-              <CalendarLane key={state.personal?.id ?? "personal"} mode="personal" lane={state.personal} available={state.availability === "available"} refresh={refresh} />
-              {state.can_share === true && <CalendarLane key={state.shared?.id ?? "shared"} mode="shared" lane={state.shared} available={state.availability === "available"} refresh={refresh} />}
+              <CalendarLane key={state.personal?.id ?? "personal"} mode="personal" lane={state.personal} available={state.availability === "available"} refresh={refreshAfterChange} />
+              {state.can_share === true && <CalendarLane key={state.shared?.id ?? "shared"} mode="shared" lane={state.shared} available={state.availability === "available"} refresh={refreshAfterChange} />}
             </div>
           </>
         )}
@@ -65,19 +116,37 @@ function CalendarLane({ mode, lane, available, refresh }: {
   const t = useTranslate();
   const titleId = useId();
   const selectId = useId();
+  const pickerCancelId = useId();
+  const warningId = useId();
+  const disconnectCancelId = useId();
+  const returnFocus = useRef<string | null>(null);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState<ConnectionAssetsPayload | null>(null);
+  const [showReconnect, setShowReconnect] = useState(false);
   const [draft, setDraft] = useState("");
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const personal = mode === "personal";
   const active = lane?.status === "active";
+  const hasChoices = picker?.assets.some((asset) => asset.selectable) === true;
+  useLayoutEffect(() => {
+    const focusId = confirmDisconnect ? disconnectCancelId :
+      picker !== null ? (hasChoices ? selectId : pickerCancelId) : returnFocus.current;
+    if (focusId !== null) document.getElementById(focusId)?.focus();
+    if (!confirmDisconnect && picker === null) returnFocus.current = null;
+  }, [confirmDisconnect, disconnectCancelId, hasChoices, picker, pickerCancelId, selectId]);
 
   const connect = async () => {
     setBusy(true);
     setError(null);
     try {
       const raw = hostedConnectUrl(await api.calendarConnect(mode, lane?.id));
+      if (!mounted.current) return;
       const url = raw === null ? null : new URL(raw);
       if (url === null || url.username || url.password || url.pathname !== "/v2/connectors/google-calendar/consent") {
         setError(UI_HOSTED_REFUSED);
@@ -91,16 +160,20 @@ function CalendarLane({ mode, lane, available, refresh }: {
     }
   };
 
-  const choose = async () => {
+  const choose = async (openerId: string) => {
     if (lane === null) return;
     setBusy(true);
     setError(null);
     try {
       const assets = await api.calendarAssets(lane.id);
-      if (assets.kind !== "google_calendar") throw new Error("Unexpected provider asset kind");
+      if (!isCalendarPicker(assets)) throw new Error("Invalid Calendar assets");
+      if (!mounted.current) return;
+      returnFocus.current = openerId;
+      setShowReconnect(false);
       setPicker(assets);
       setDraft(assets.selected ?? "");
     } catch {
+      setShowReconnect(true);
       setError("Google Calendar could not list your calendars.");
     } finally {
       setBusy(false);
@@ -129,7 +202,7 @@ function CalendarLane({ mode, lane, available, refresh }: {
     setError(null);
     try {
       const response = await api.calendarDisconnect(lane.id);
-      if (!response.revoked || response.connection_id !== lane.id) throw new Error("Unconfirmed disconnect");
+      if (response.revoked !== true || response.connection_id !== lane.id) throw new Error("Unconfirmed disconnect");
       setConfirmDisconnect(false);
       refresh();
     } catch {
@@ -150,17 +223,26 @@ function CalendarLane({ mode, lane, available, refresh }: {
         {!confirmDisconnect && picker === null && (
           <div className="flex flex-wrap gap-1.5">
             {available && (active ? (
-              <Button size="sm" loading={busy} onClick={() => void choose()}>{t("Choose calendar")}</Button>
+              <Button id={`${titleId}-choose`} size="sm" loading={busy} onClick={(event) => void choose(event.currentTarget.id)}>{t("Choose calendar")}</Button>
             ) : (
               <Button size="sm" loading={busy} onClick={() => void connect()}>{lane === null ? t("Connect Google Calendar") : t("Reconnect Google Calendar")}</Button>
             ))}
-            {lane !== null && <Button size="sm" disabled={busy} onClick={() => { setError(null); setConfirmDisconnect(true); }}>{t("Disconnect account")}</Button>}
+            {available && active && showReconnect && (
+              <Button size="sm" disabled={busy} onClick={() => void connect()}>{t("Reconnect Google Calendar")}</Button>
+            )}
+            {lane !== null && (
+              <Button id={`${titleId}-disconnect`} size="sm" disabled={busy} onClick={(event) => {
+                returnFocus.current = event.currentTarget.id;
+                setError(null);
+                setConfirmDisconnect(true);
+              }}>{t("Disconnect account")}</Button>
+            )}
           </div>
         )}
       </div>
       {picker !== null && (
-        <form className="space-y-2" aria-labelledby={titleId} onSubmit={(event) => { event.preventDefault(); if (!busy) void pin(); }}>
-          {picker.assets.some((asset) => asset.selectable) ? (
+        <form noValidate className="space-y-2" aria-labelledby={titleId} onSubmit={(event) => { event.preventDefault(); if (!busy) void pin(); }}>
+          {hasChoices ? (
             <div className="grid gap-1 max-w-sm">
               <label htmlFor={selectId} className="text-label text-ink-200">{t("Calendar to pin")}</label>
               <select id={selectId} name="calendar" className="input w-full min-w-0" value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)}>
@@ -171,16 +253,16 @@ function CalendarLane({ mode, lane, available, refresh }: {
           ) : <p className="text-label text-ink-400">{t("No calendars are available to pin for this connection.")}</p>}
           <div className="flex flex-wrap gap-1.5">
             <Button size="sm" type="submit" variant="primary" loading={busy} disabled={draft === picker.selected || !picker.assets.some((asset) => asset.value === draft && asset.selectable)}>{t("Pin calendar")}</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setPicker(null); setError(null); }}>{t("Cancel")}</Button>
+            <Button id={pickerCancelId} size="sm" variant="ghost" disabled={busy} onClick={() => { setPicker(null); setError(null); }}>{t("Cancel")}</Button>
           </div>
         </form>
       )}
       {confirmDisconnect && (
-        <div className="space-y-2">
-          <p className="text-label text-ink-400">{t("Disconnecting stops future reads. It does not delete earlier results.")}</p>
+        <div className="space-y-2" role="group" aria-labelledby={titleId} aria-describedby={warningId}>
+          <p id={warningId} className="text-label text-ink-400">{t("Disconnecting stops future reads. It does not delete earlier results.")}</p>
           <div className="flex flex-wrap gap-1.5">
             <Button size="sm" variant="danger" loading={busy} onClick={() => void disconnect()}>{t("Disconnect account")}</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setConfirmDisconnect(false); setError(null); }}>{t("Cancel")}</Button>
+            <Button id={disconnectCancelId} size="sm" variant="ghost" disabled={busy} onClick={() => { setConfirmDisconnect(false); setError(null); }}>{t("Cancel")}</Button>
           </div>
         </div>
       )}

@@ -374,6 +374,8 @@ function ConnectionsIndex({
   const [returned, setReturned] = useState(() =>
     typeof window === "undefined" ? null : hostedReturn(window.location.search),
   );
+  const calendarOutcome = hostedBoard && returned?.toolkit === "googlecalendar" ? returned.outcome : null;
+  const calendarHandled = calendarOutcome !== null && calendarSetup.state !== "unsupported";
 
   // On hosted boards the index renders directly from `/api/connections?view=summary`;
   // `/api/connection-providers` is loaded only on `+ Add`, native boards, or non-hosted details.
@@ -452,6 +454,15 @@ function ConnectionsIndex({
     if (detailRes) void detailRes.invalidate();
     cache.invalidate("smtp-connections");
   };
+  const calendarProps = {
+    state: calendarSetup.state,
+    outcome: calendarOutcome,
+    onDismiss: () => setReturned(null),
+    refresh: () => {
+      if (viewer.operator) invalidateConnections();
+      calendarSetup.refresh();
+    },
+  };
 
   const refresh = () => {
     if (listRes) void listRes.refresh();
@@ -491,7 +502,7 @@ function ConnectionsIndex({
   }, [mcpLoaded, mcpRows, mcpReturned, mcpFocus]);
 
   const newRow =
-    returned?.outcome === "connected" && returned.toolkit !== "custom_mcp" && viewer.operator
+    returned?.outcome === "connected" && returned.toolkit !== "custom_mcp" && !calendarHandled && viewer.operator
       ? returnedRow(visibleRows, returned.toolkit)
       : null;
 
@@ -609,7 +620,7 @@ function ConnectionsIndex({
               <p className="text-label text-ink-400 break-words">
                 {t("Workspace-wide integrations are managed by the owner. Your personal Custom MCP servers appear below.")}
               </p>
-              <CalendarSetup {...calendarSetup} />
+              <CalendarSetup {...calendarProps} />
               {mcpRows.length > 0 ? (
                 <CustomMcpServerList
                   rows={mcpRows}
@@ -679,7 +690,7 @@ function ConnectionsIndex({
           role={hostedBoard ? "tabpanel" : undefined}
           aria-labelledby={hostedBoard ? "conn-tab-services" : undefined}
         >
-          {hostedBoard && !viewer.readOnly && <CalendarSetup {...calendarSetup} />}
+          {hostedBoard && !viewer.readOnly && <CalendarSetup {...calendarProps} />}
           {mcpReturned !== null && (
             <CustomMcpReturnBanner
               returned={mcpReturned}
@@ -691,7 +702,7 @@ function ConnectionsIndex({
               onDismiss={() => setMcpReturned(null)}
             />
           )}
-          {returned !== null && returned.toolkit !== "custom_mcp" && (
+          {returned !== null && returned.toolkit !== "custom_mcp" && !calendarHandled && (
             <HostedReturnBanner
               returned={returned}
               row={newRow}
@@ -789,10 +800,14 @@ function ConnectionsIndex({
                 !catalogUnavailable
               }
               onClose={() => setOpenId(null)}
-              onChanged={invalidateConnections}
+              onChanged={() => {
+                invalidateConnections();
+                if (drawerRow.provider === "googlecalendar") calendarSetup.refresh();
+              }}
               onRevoked={() => {
                 setOpenId(null);
                 invalidateConnections();
+                if (drawerRow.provider === "googlecalendar") calendarSetup.refresh();
               }}
             />
           )}
