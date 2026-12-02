@@ -1177,8 +1177,8 @@ export const api = {
     });
   },
 
-  artifactUrl: (id: string, name: string) =>
-    `/api/issues/${id}/artifacts/${encodeURIComponent(name)}`,
+  artifactUrl: (id: string, name: string, sha256?: string) =>
+    `/api/issues/${id}/artifacts/${encodeURIComponent(name)}${sha256 ? `?sha256=${encodeURIComponent(sha256)}` : ""}`,
 
   /** `GET /api/threads/<alias>` — one page after `after`. */
   thread: (

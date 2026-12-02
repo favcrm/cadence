@@ -3,6 +3,7 @@ import { api, type WriteResp } from "../../lib/api";
 import { useLocale } from "../../lib/locale";
 import type { IssueDetail } from "../../lib/types";
 import Button from "../../ui/Button";
+import { PinnedEvidence } from "./Evidence";
 import { formatTicketOwner } from "./ownerFormat";
 
 export interface ParsedLegacyAgentResult {
@@ -53,10 +54,12 @@ export default function DeliverableCard({
   readOnly,
   onUpdated,
   onToast,
+  hosted,
 }: {
   issue: IssueDetail;
   readOnly: boolean;
   onUpdated: (resp: WriteResp) => void;
+  hosted?: boolean;
   onToast?: (msg: string) => void;
 }) {
   const { t } = useLocale();
@@ -67,6 +70,7 @@ export default function DeliverableCard({
   const [shareUrl, setShareUrl] = useState<{ id: string; url: string } | null>(null);
 
   const deliverable = issue.deliverable;
+  const unpinned = Boolean(hosted && deliverable?.artifact && !deliverable.artifact_pin);
   const legacyComment = !deliverable
     ? (issue.comments ?? [])
         .slice()
@@ -166,10 +170,18 @@ export default function DeliverableCard({
         {deliverable ? deliverable.summary : legacyComment?.summary}
       </p>
 
-      {(deliverable?.artifact || legacyComment?.artifact) && (
+      {hosted && deliverable?.artifact && deliverable.artifact_pin ? (
+        <PinnedEvidence id={issue.id} name={deliverable.artifact}
+          size={deliverable.artifact_pin.size} sha256={deliverable.artifact_pin.sha256} />
+      ) : (deliverable?.artifact || legacyComment?.artifact) ? (
         <div className="text-micro text-ink-300">
           {t("Attachment:")} <span className="num font-medium">{deliverable?.artifact ?? legacyComment?.artifact}</span>
         </div>
+      ) : null}
+      {unpinned && deliverable?.status !== "approved" && (
+        <p className="text-label text-warn">
+          {t("The exact file version wasn’t recorded. Request changes and ask for a new submission before approving.")}
+        </p>
       )}
 
       {deliverable?.decision_note && (
@@ -186,7 +198,7 @@ export default function DeliverableCard({
 
       {deliverable && !readOnly && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          {deliverable.status !== "approved" && (
+          {deliverable.status !== "approved" && !unpinned && (
             <Button size="sm" variant="primary" loading={busy} onClick={() => void decide("approved")}>
               {t("Approve")} v{deliverable.version}
             </Button>

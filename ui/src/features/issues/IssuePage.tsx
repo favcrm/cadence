@@ -477,6 +477,7 @@ function PageBody({
               <DeliverableCard
                 issue={detail}
                 readOnly={readOnly}
+                hosted={hosted === true}
                 onUpdated={(resp) => onWrite(resp, `${detail.id} deliverable`)}
               />
               <WorkResult

@@ -205,7 +205,7 @@ export interface IssueHistoryEntry {
 
 /** `GET /api/issues/<id>`: the issue-detail contract. Unlike a board card it
  *  has no `counts`; its comments are the recorded `comments` rows. */
-export interface IssueDetail extends Omit<IssueCard, "counts"> {
+export interface IssueDetail extends Omit<IssueCard, "counts" | "deliverable"> {
   frontmatter: Record<string, unknown>;
   body: string;
   path: string;
@@ -221,6 +221,12 @@ export interface IssueDetail extends Omit<IssueCard, "counts"> {
   comments: { name: string; author: string; at: string; kind?: string; body: string }[];
   notes_chain: { name: string; kind: string; at: string; title: string }[];
   artifacts: { name: string; size: number }[];
+  /** Native sign-off record with the optional hosted evidence binding. */
+  deliverable?: (Omit<Api.DeliverableRecord, "submitted_at" | "decided_at"> & {
+    submitted_at?: string | number | null;
+    decided_at?: string | number | null;
+    artifact_pin?: { sha256: string; size: number; file?: { id: string; version: number } } | null;
+  }) | null;
   activity: ActivityItem[];
   commits?: IssueCommit[];
   commits_skipped?: { repo: string; reason: string }[];
