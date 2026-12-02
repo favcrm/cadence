@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "../../ui/Link";
 import Button from "../../ui/Button";
-import { useTranslate } from "../../lib/locale";
+import { useLocale, useTranslate } from "../../lib/locale";
 import { ApiError } from "../../lib/api";
+import { localizedAppTitle } from "../workspace-apps/appLocale";
 import {
   onPrivateReadsPaused,
   onPrivateSessionReset,
@@ -60,6 +61,7 @@ export type Receipt = {
   install: InstallRef | null;
   expectedDigest: string | null;
   expectedGeneration: string | null;
+  replaceRemovedPrivate?: boolean;
   proposal: InstallCheck | UpgradeProposal;
   compatible: boolean;
   secrets: { severity?: string }[];
@@ -260,6 +262,7 @@ export function applyCheckedRelease(
         {
           expected_digest: release.digest,
           catalogue: locator,
+          ...(receipt.replaceRemovedPrivate ? { replace_removed_private: true } : {}),
         },
         operation.signal,
       );
@@ -289,6 +292,7 @@ export function applyCheckedRelease(
       typeof record.approved === "boolean" &&
       typeof record.executable === "boolean" &&
       record.state !== "removed" &&
+      record.source_kind !== "private" &&
       record.install_id === row.install_id &&
       record.name === app.app &&
       record.version === release.version &&
@@ -414,10 +418,16 @@ export default function ReleasePanel({
   onSelectVersion: (version: string) => void;
 }) {
   const t = useTranslate();
+  const { locale } = useLocale();
+  const displayTitle = localizedAppTitle(
+    { title: app.title, i18n: app.i18n, listing: app.listing },
+    locale,
+    t,
+  );
   const serial = useRef(0);
   const reconciliationSerial = useRef(0);
   const mounted = useRef(true);
-  type ReviewAction = "install" | "reinstall" | "update";
+  type ReviewAction = "install" | "reinstall" | "replace_private" | "update";
   const [checking, setChecking] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -515,6 +525,7 @@ export default function ReleasePanel({
   const relation = ():
     | "removed"
     | "reinstall"
+    | "replace_private"
     | "missing"
     | "unavailable"
     | "downgrade"
@@ -524,10 +535,9 @@ export default function ReleasePanel({
     | "unordered"
     | "install" => {
     if (removed) {
-      if (install?.source_kind === "private") return "removed";
       if (!release) return "missing";
       if (!release.installable) return "unavailable";
-      return "reinstall";
+      return install?.source_kind === "private" ? "replace_private" : "reinstall";
     }
     if (!release) return "missing";
     if (!release.installable) return "unavailable";
@@ -581,7 +591,10 @@ export default function ReleasePanel({
     !!release &&
     release.installable &&
     !!release.digest &&
-    (mode === "install" || mode === "reinstall" || mode === "update") &&
+    (mode === "install" ||
+      mode === "reinstall" ||
+      mode === "replace_private" ||
+      mode === "update") &&
     (mode !== "update" || !!(install?.digest && install?.catalog_generation));
 
   const offered =
@@ -603,9 +616,11 @@ export default function ReleasePanel({
           ? t(
               reviewAction === "update" || (lock.installId && mode === "update")
                 ? "Updating…"
-                : reviewAction === "reinstall" || mode === "reinstall"
-                  ? "Reinstalling…"
-                  : "Installing…",
+                : reviewAction === "replace_private" || mode === "replace_private"
+                  ? "Switching…"
+                  : reviewAction === "reinstall" || mode === "reinstall"
+                    ? "Reinstalling…"
+                    : "Installing…",
             )
           : t("Check the installation"),
       };
@@ -646,7 +661,10 @@ export default function ReleasePanel({
     reviewOpen &&
     (appliedSuccess !== null ||
       (!!release &&
-        (mode === "install" || mode === "reinstall" || mode === "update")));
+        (mode === "install" ||
+          mode === "reinstall" ||
+          mode === "replace_private" ||
+          mode === "update")));
   const cancelInstallReview = () => {
     if (applying) return;
     installDialog.current?.close();
@@ -695,8 +713,15 @@ export default function ReleasePanel({
     };
     const checkedInstall = install;
     const targetAction: ReviewAction =
-      mode === "update" ? "update" : mode === "reinstall" ? "reinstall" : "install";
+      mode === "update"
+        ? "update"
+        : mode === "replace_private"
+          ? "replace_private"
+          : mode === "reinstall"
+            ? "reinstall"
+            : "install";
     const kind: Receipt["kind"] = mode === "update" ? "update" : "install";
+    const replaceRemovedPrivate = targetAction === "replace_private";
     justAppliedId.current = null;
     setAppliedSuccess(null);
     setChecking(true);
@@ -755,6 +780,7 @@ export default function ReleasePanel({
           expectedDigest: kind === "update" ? (checkedInstall?.digest ?? null) : null,
           expectedGeneration:
             kind === "update" ? (checkedInstall?.catalog_generation ?? null) : null,
+          ...(replaceRemovedPrivate ? { replaceRemovedPrivate: true } : {}),
           proposal,
           compatible,
           secrets,
@@ -859,7 +885,13 @@ export default function ReleasePanel({
       setNote({ tone: "alert", text });
     };
     const appliedAction: ReviewAction =
-      receipt.kind === "update" ? "update" : receipt.install ? "reinstall" : "install";
+      receipt.kind === "update"
+        ? "update"
+        : receipt.replaceRemovedPrivate
+          ? "replace_private"
+          : receipt.install
+            ? "reinstall"
+            : "install";
     void (async () => {
       const row = await applyCheckedRelease(app, release, receipt);
       settleOutcome(app.id, pending, false);
@@ -883,11 +915,13 @@ export default function ReleasePanel({
           selectionVersion: release.version,
         },
         text: t(
-          appliedAction === "reinstall"
-            ? "Reinstalled package {version}. Connections and execution keep their own approval checks."
-            : receipt.kind === "install"
-              ? "Installed package {version}. Connections and execution keep their own approval checks."
-              : "Updated package to {version}. Connections and execution keep their own approval checks.",
+          appliedAction === "replace_private"
+            ? "Switched to store release {version}. Retained workspace data stays intact; connection grants must be approved again."
+            : appliedAction === "reinstall"
+              ? "Reinstalled package {version}. Connections and execution keep their own approval checks."
+              : receipt.kind === "install"
+                ? "Installed package {version}. Connections and execution keep their own approval checks."
+                : "Updated package to {version}. Connections and execution keep their own approval checks.",
         ).replace("{version}", row.version),
       });
       onApplied(row);
@@ -1064,14 +1098,19 @@ export default function ReleasePanel({
       </dl>
       {removed && (
         <p className="pub-note" role="status">
-          {mode === "reinstall"
+          {mode === "replace_private"
             ? operator
-              ? t("Previously removed ({version}). Reinstalling keeps retained workspace data; connection grants must be set up again.").replace(
-                  "{version}",
-                  install?.version ?? "—",
-                )
+              ? t(
+                  "Previously installed as a private app ({version}). Restore it from Add private app on Apps, or switch to the public store release below.",
+                ).replace("{version}", install?.version ?? "—")
               : t("This installation was removed. Ask a workspace owner to reinstall it.")
-            : t("This installation was removed and cannot be opened or changed here.")}
+            : mode === "reinstall"
+              ? operator
+                ? t(
+                    "Previously removed ({version}). Reinstalling keeps retained workspace data; connection grants must be set up again.",
+                  ).replace("{version}", install?.version ?? "—")
+                : t("This installation was removed. Ask a workspace owner to reinstall it.")
+              : t("This installation was removed and cannot be opened or changed here.")}
         </p>
       )}
 
@@ -1145,7 +1184,7 @@ export default function ReleasePanel({
           {t(
             "{title} {installed} is already installed. An older release cannot replace it. There is no rollback, and this workspace does not update automatically.",
           )
-            .replace("{title}", app.title)
+            .replace("{title}", displayTitle)
             .replace("{installed}", install.version)}
         </p>
       )}
@@ -1224,11 +1263,13 @@ export default function ReleasePanel({
                   {t(
                     appliedSuccess.action === "update"
                       ? "{title} updated to {version}"
-                      : appliedSuccess.action === "reinstall"
-                        ? "{title} {version} reinstalled"
-                        : "{title} {version} installed",
+                      : appliedSuccess.action === "replace_private"
+                        ? "{title} switched to {version}"
+                        : appliedSuccess.action === "reinstall"
+                          ? "{title} {version} reinstalled"
+                          : "{title} {version} installed",
                   )
-                    .replace("{title}", () => app.title)
+                    .replace("{title}", () => displayTitle)
                     .replace("{version}", () => appliedSuccess.version)}
                 </h2>
               </div>
@@ -1245,7 +1286,7 @@ export default function ReleasePanel({
                 </Link>
                 {openHref && (
                   <Link className="btn btn-primary" href={openHref}>
-                    {t("Open {title}").replace("{title}", () => app.title)}
+                    {t("Open {title}").replace("{title}", () => displayTitle)}
                   </Link>
                 )}
               </div>
@@ -1258,11 +1299,13 @@ export default function ReleasePanel({
                     {t(
                       reviewAction === "update"
                         ? "Update {title} to {version}?"
-                        : reviewAction === "reinstall"
-                          ? "Reinstall {title} {version}?"
-                          : "Install {title} {version}?",
+                        : reviewAction === "replace_private"
+                          ? "Switch {title} to store release {version}?"
+                          : reviewAction === "reinstall"
+                            ? "Reinstall {title} {version}?"
+                            : "Install {title} {version}?",
                     )
-                      .replace("{title}", () => app.title)
+                      .replace("{title}", () => displayTitle)
                       .replace("{version}", () => release.version)}
                   </h2>
                   <p className="pub-dialog-summary">
@@ -1272,13 +1315,19 @@ export default function ReleasePanel({
                         )
                           .replace("{from}", () => install?.version ?? "—")
                           .replace("{version}", () => release.version)
-                      : reviewAction === "reinstall"
+                      : reviewAction === "replace_private"
                         ? t(
-                            "Reinstall package {version}. Retained workspace data stays intact, and connection grants must be approved again.",
-                          ).replace("{version}", () => release.version)
-                        : t(
-                            "Install exactly package {version}. Connections and execution need their own approval checks. Later releases will not install automatically.",
-                          ).replace("{version}", () => release.version)}
+                            "Replace the removed private app ({from}) with verified store release {version}. Retained workspace data stays intact; private update policies are cleared and connection grants must be approved again.",
+                          )
+                            .replace("{from}", () => install?.version ?? "—")
+                            .replace("{version}", () => release.version)
+                        : reviewAction === "reinstall"
+                          ? t(
+                              "Reinstall package {version}. Retained workspace data stays intact, and connection grants must be approved again.",
+                            ).replace("{version}", () => release.version)
+                          : t(
+                              "Install exactly package {version}. Connections and execution need their own approval checks. Later releases will not install automatically.",
+                            ).replace("{version}", () => release.version)}
                   </p>
                 </div>
                 {checking && <p role="status">{t("Checking…")}</p>}
@@ -1386,16 +1435,20 @@ export default function ReleasePanel({
                         ? t(
                             reviewAction === "update"
                               ? "Updating…"
-                              : reviewAction === "reinstall"
-                                ? "Reinstalling…"
-                                : "Installing…",
+                              : reviewAction === "replace_private"
+                                ? "Switching…"
+                                : reviewAction === "reinstall"
+                                  ? "Reinstalling…"
+                                  : "Installing…",
                           )
                         : t(
                             reviewAction === "update"
                               ? "Update to {version}"
-                              : reviewAction === "reinstall"
-                                ? "Reinstall {version}"
-                                : "Install {version}",
+                              : reviewAction === "replace_private"
+                                ? "Switch to {version}"
+                                : reviewAction === "reinstall"
+                                  ? "Reinstall {version}"
+                                  : "Install {version}",
                           ).replace("{version}", () => release.version)}
                     </Button>
                   )}
@@ -1411,7 +1464,10 @@ export default function ReleasePanel({
           {operator &&
             !isLocked &&
             release &&
-            (mode === "install" || mode === "reinstall" || mode === "update") && (
+            (mode === "install" ||
+              mode === "reinstall" ||
+              mode === "replace_private" ||
+              mode === "update") && (
               <Button
                 variant="primary"
                 disabled={!showReviewDialog && !checkable}
@@ -1424,9 +1480,14 @@ export default function ReleasePanel({
                   ? t("Checking…")
                   : mode === "install"
                     ? t("Review & install")
-                    : mode === "reinstall"
-                      ? t("Reinstall {version}").replace("{version}", () => release.version)
-                      : t("Review update")}
+                    : mode === "replace_private"
+                      ? t("Install store release {version}").replace(
+                          "{version}",
+                          () => release.version,
+                        )
+                      : mode === "reinstall"
+                        ? t("Reinstall {version}").replace("{version}", () => release.version)
+                        : t("Review update")}
               </Button>
             )}
           {isLocked && operator && (
