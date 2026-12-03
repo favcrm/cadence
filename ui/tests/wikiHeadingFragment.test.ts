@@ -126,7 +126,24 @@ async function main() {
     equal(disclosure.open, false, "mobile outline closes after a heading is selected");
     equal(document.activeElement?.id, "user-content-復原步驟", "focus leaves the closed disclosure for the heading");
     equal(location.search, "?file=artifact-1&version=7", "heading navigation preserves the managed file version");
-    equal(host.querySelector('.wk-outline a[aria-current="location"]')?.getAttribute("href"), recovery.getAttribute("href"), "both outlines share the selected fragment");
+    equal(
+      [...host.querySelectorAll('nav a[aria-current="location"]')].map((link) => link.getAttribute("href")),
+      [recovery.getAttribute("href"), recovery.getAttribute("href")],
+      "both outlines share the selected fragment",
+    );
+
+    const footnotePage = "/wiki/global/book/footnote-collision.md";
+    win.history.replaceState({}, "", `${footnotePage}#user-content-fn-note`);
+    await React.act(async () => root.render(reader({
+      text: "## user-content-fn-note\n\nA footnote.[^note]\n\n## footnote-label\n\nMore text.\n\n[^note]: Details.\n",
+      path: "global/book/footnote-collision.md",
+      header,
+    })));
+    equal(host.querySelector('nav a[aria-current="location"]')?.textContent, undefined, "a generated footnote does not select a conflicting body heading");
+    equal(scrolled.at(-1), "user-content-fn-note", "the exact footnote target is scrolled into view");
+    await React.act(async () => navigate(`${footnotePage}#footnote-label`));
+    equal(host.querySelector('nav a[aria-current="location"]')?.textContent, undefined, "the generated footnote label does not select a conflicting body heading");
+    equal(scrolled.at(-1), "footnote-label", "the exact generated label is scrolled into view");
   } finally {
     await React.act(async () => root.unmount());
     loader.prototype.require = originalRequire;

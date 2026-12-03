@@ -97,24 +97,35 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
     setState({ source: result, info: { title, headings, legacyFootnoteId } });
   }, [result]);
   useLayoutEffect(() => {
+    const footnotes = article.current?.querySelector("[data-footnotes]");
     const syncFragment = () => {
       const hash = location.hash;
       if (!hash && !location.href.endsWith("#")) {
         setActiveHeading(info.headings[0]?.id);
         return;
       }
-      let target: string;
+      let fragment: string;
       try {
-        target = headingSlug(decodeURIComponent(hash.slice(1)));
+        fragment = decodeURIComponent(hash.slice(1));
       } catch {
         setActiveHeading(undefined);
         return;
       }
+      // An exact generated footnote ID can also look like an authored heading slug.
+      if (fragment && footnotes && document.getElementById(fragment)) {
+        for (const footnote of footnotes.querySelectorAll("[id]")) {
+          if (footnote.id !== fragment) continue;
+          setActiveHeading(undefined);
+          footnote.scrollIntoView();
+          return;
+        }
+      }
+      const target = headingSlug(fragment);
       const id = target ? HEADING_ID_PREFIX + target : undefined;
       setActiveHeading(id);
       if (!id) return;
       const element = id === info.legacyFootnoteId
-        ? article.current?.querySelector("[data-footnotes]")
+        ? footnotes
         : document.getElementById(id);
       if (element && root.current?.contains(element)) element.scrollIntoView();
     };
