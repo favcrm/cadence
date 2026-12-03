@@ -414,6 +414,17 @@ transition the bridge to `"error"`. Host `403` refusals for declared
 `keepAliveOnForbidden` calls reject the returned promise (`ScreenRefusalError`
 with `.status === 403`) while keeping the bridge mounted and interactive.
 
+## Optional Read Deadlines
+
+`bridge.call(scope, verb, args, { timeoutMs, keepAliveOnTimeout: true })`
+can bound an optional non-write call without retiring the bridge when its local
+deadline expires. `timeoutMs` must be positive; both options are refused for
+declared `writeVerbs`, whose uncertain outcomes must retain the default
+retirement behavior. A deadline does not cancel the host operation: late replies
+are validated and ignored. Host timeout refusals, malformed replies, and access
+revocations retain their normal retirement behavior. Use this only for
+non-mutating calls, and handle the rejected timeout promise.
+
 ## Tests
 
 ```sh

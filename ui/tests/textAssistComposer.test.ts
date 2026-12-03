@@ -17,7 +17,6 @@ const assert = require<{
   equal(actual: unknown, expected: unknown, message?: string): void;
   deepEqual(actual: unknown, expected: unknown, message?: string): void;
 }>("node:assert/strict");
-const { setTimeout: delay } = require<{ setTimeout: (ms: number) => Promise<void> }>("node:timers/promises");
 const React = require<typeof ReactModule>("react");
 const { createRoot } = require<typeof ReactDOM>("react-dom/client");
 const { LocaleProvider } = require<typeof Locale>("../src/lib/locale");
@@ -26,6 +25,19 @@ const AssistantComposer = require<typeof AssistantComposerModule>("../src/featur
 
 async function main() {
   const sent: unknown[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const timers = new Map<number, () => void>();
+  let nextTimer = 0;
+  globalThis.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay !== 250 || typeof callback !== "function") return realSetTimeout(callback, delay, ...args);
+    const id = ++nextTimer;
+    timers.set(id, () => callback(...args));
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+    if (!timers.delete(id as unknown as number)) realClearTimeout(id);
+  }) as typeof clearTimeout;
   const pending: Array<{ input: { request_id: string; draft: string }; signal: AbortSignal; reply(text: string): void }> = [];
   globalThis.fetch = async (path, init) => {
     assert.equal(path, "/api/text-assist");
@@ -42,7 +54,11 @@ async function main() {
   const host = document.createElement("main");
   document.body.append(host);
   const root = createRoot(host);
-  const settle = () => React.act(async () => { await delay(275); });
+  const settle = () => React.act(async () => {
+    const pendingTimers = [...timers.values()];
+    timers.clear();
+    for (const fire of pendingTimers) fire();
+  });
   const type = async (input: HTMLTextAreaElement, value: string) => {
     await React.act(async () => {
       const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!;
@@ -104,6 +120,8 @@ async function main() {
   assert.equal(paint(), null, "another editor never paints the retired suggestion");
   assert.equal(host.querySelector("textarea")!.value, "");
   await React.act(async () => { setTextAssistPreference(false); root.unmount(); });
+  globalThis.setTimeout = realSetTimeout;
+  globalThis.clearTimeout = realClearTimeout;
 }
 
 void main().catch(error => { console.error(error); process.exitCode = 1; });

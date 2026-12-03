@@ -143,7 +143,7 @@ export interface ScreenDrawerOpenOptions {
 export interface ScreenReceiver {
   boot: ScreenBoot | null;
   accepted(): boolean;
-  call<T = unknown>(verb: string, args?: unknown): Promise<T>;
+  call<T = unknown>(verb: string, args?: unknown, timeoutMs?: number): Promise<T>;
   slot(verb: string, args?: unknown, anchor?: SlotAnchor): Promise<SlotState>;
   tool<T = unknown>(alias: string, input?: unknown, requestId?: string, generationScope?: GenerationScope): Promise<T>;
   audioCapture(options?: ScreenAudioCaptureOptions): Promise<ScreenAudioCapture>;
@@ -255,6 +255,8 @@ export interface ScreenBridgeRuntimeOverrides {
 export interface ScreenBridgeCallOptions {
   quiet?: boolean;
   keepAliveOnForbidden?: boolean;
+  timeoutMs?: number;
+  keepAliveOnTimeout?: boolean;
 }
 
 export interface ScreenBridgeOptions<
@@ -329,7 +331,7 @@ export interface ScreenBridge<
     verb: string,
     args?: Record<string, unknown>,
     anchor?: SlotAnchor,
-    options?: ScreenBridgeCallOptions,
+    options?: Omit<ScreenBridgeCallOptions, "timeoutMs" | "keepAliveOnTimeout">,
   ): Promise<T>;
   catalog<T = unknown>(
     scope: ScreenScope,

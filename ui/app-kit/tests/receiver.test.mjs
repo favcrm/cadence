@@ -1138,6 +1138,37 @@ test("createScreenBridge enforces arg allowlists, per-verb byte limits, concurre
   assert.equal(bridge.getState().status, "error");
 });
 
+test("optional read deadlines preserve records after timeout and never weaken writes", async () => {
+  const bridge = createScreenBridge({
+    tag: "notes", records: true, timeoutMs: 1000,
+    calls: { "assist.read": [], "records.list": [], "records.create": [] },
+    writeVerbs: ["records.create"],
+  });
+  const { host, inbox } = startBridge(bridge);
+  host.postMessage(fullPush({ actions: ["assist.read", "records.list", "records.create"] }));
+  await waitFor(() => bridge.getState().status === "ready", "bridge ready");
+  const { scope } = bridge.getSnapshot();
+  await assert.rejects(bridge.call(scope, "records.create", {}, { timeoutMs: 20, keepAliveOnTimeout: true }), (err) => err.status === 400);
+  await assert.rejects(bridge.call(scope, "assist.read", {}, { timeoutMs: 0 }), (err) => err.status === 400);
+
+  const optional = bridge.call(scope, "assist.read", {}, { timeoutMs: 30, keepAliveOnTimeout: true });
+  const timedOut = assert.rejects(optional, (err) => err.status === 504);
+  const optionalReq = await waitFor(() => inbox.find((m) => m.verb === "assist.read"), "optional read");
+  await timedOut;
+  host.postMessage({ v: 2, op: "reply", id: optionalReq.id, ok: true, data: { ignored: true } });
+  const records = bridge.call(scope, "records.list", {});
+  const recordsReq = await waitFor(() => inbox.find((m) => m.verb === "records.list"), "records read");
+  host.postMessage({ v: 2, op: "reply", id: recordsReq.id, ok: true, data: { records: ["synthetic"] } });
+  assert.deepEqual(await records, { records: ["synthetic"] });
+  assert.equal(bridge.getState().status, "ready");
+
+  const write = bridge.call(scope, "records.create", {});
+  const writeReq = await waitFor(() => inbox.find((m) => m.verb === "records.create"), "write");
+  host.postMessage({ v: 2, op: "reply", id: writeReq.id, ok: false, refusal: { code: "timeout", text: "Unknown outcome" } });
+  await assert.rejects(write, (err) => err.status === 504);
+  assert.equal(bridge.getState().status, "error");
+});
+
 test("createScreenBridge supports actions/media tool, asset, and state channels", async () => {
   const bridge = createScreenBridge({ tag: "studio", actions: true, media: true, locale: true, calls: { "social.drafts.list": [] } });
   const { host, inbox } = startBridge(bridge);

@@ -14,25 +14,30 @@ interface Options {
   draft: string;
   enabled: boolean;
   maxLength?: number;
-  getSource?(signal: AbortSignal): Promise<string | null>;
+  invalidationKey?: unknown;
+  getContext?(signal: AbortSignal): Promise<{
+    action_token: string;
+    context: { kind: "whatsapp_thread"; provider: "linked" | "official"; conversation_id: string; message_revision: string };
+    current(signal: AbortSignal): Promise<boolean>;
+  } | null>;
 }
 
 const atEnd = (editor: HTMLTextAreaElement, draft: string) =>
   editor.value === draft && editor.selectionStart === draft.length && editor.selectionEnd === draft.length;
 
-export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLength, getSource }: Options) {
+export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLength, getContext, invalidationKey }: Options) {
   const { locale } = useLocale();
   const canRequest = useCallback(() => textAssistAvailable(purpose), [purpose]);
   const available = useSyncExternalStore(subscribeTextAssist, canRequest, off);
   const [focused, setFocused] = useState(false);
   const [composing, setComposing] = useState(false);
   const [editedDraft, setEditedDraft] = useState<{ draft: string; scope: string } | null>(null);
-  const [candidate, setCandidate] = useState<{ draft: string; scope: string; text: string; signal: AbortSignal } | null>(null);
+  const [candidate, setCandidate] = useState<{ draft: string; scope: string; text: string; signal: AbortSignal; invalidationKey: unknown; current?: (signal: AbortSignal) => Promise<boolean> } | null>(null);
   const controller = useRef<AbortController | null>(null);
-  const sourceRef = useRef(getSource);
-  sourceRef.current = getSource;
+  const contextRef = useRef(getContext);
+  contextRef.current = getContext;
   const active = enabled && available && focused && !composing;
-  const suffix = active && candidate?.scope === scope && candidate.draft === draft && !candidate.signal.aborted ? candidate.text : "";
+  const suffix = active && candidate?.scope === scope && candidate.draft === draft && candidate.invalidationKey === invalidationKey && !candidate.signal.aborted ? candidate.text : "";
 
   function invalidate(): void {
     controller.current?.abort();
@@ -64,12 +69,13 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
     const timer = setTimeout(() => {
       void (async () => {
         if (!stillCurrent()) return;
-        const source = purpose === "chat" ? undefined : await sourceRef.current?.(signal);
-        if (!stillCurrent() || (purpose !== "chat" && !source?.trim())) return;
+        const prepared = purpose === "chat" ? null : await contextRef.current?.(signal);
+        if (!stillCurrent() || (purpose !== "chat" && !prepared)) return;
         const result = await requestTextAssist({ purpose, request_id: crypto.randomUUID(), draft,
-          ...(source ? { source } : {}), locale: locale === "zh-TW" ? "zh-HK" : "en" }, signal);
-        if (!stillCurrent() || !result || (maxLength !== undefined && draft.length + result.completion.length > maxLength)) return;
-        setCandidate({ scope, draft, text: result.completion, signal });
+          ...(prepared ? { action_token: prepared.action_token, context: prepared.context } : {}), locale: locale === "zh-TW" ? "zh-HK" : "en" }, signal);
+        if (!stillCurrent() || !result || (maxLength !== undefined && draft.length + result.completion.length > maxLength) ||
+            (prepared && !await prepared.current(signal)) || !stillCurrent()) return;
+        setCandidate({ scope, draft, text: result.completion, signal, invalidationKey, current: prepared?.current });
       })().catch(() => {});
     }, PAUSE_MS);
     return () => {
@@ -77,7 +83,7 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
       request.abort();
       if (controller.current === request) controller.current = null;
     };
-  }, [active, draft, editedDraft, editor, locale, maxLength, purpose, scope]);
+  }, [active, draft, editedDraft, editor, locale, maxLength, purpose, scope, invalidationKey]);
 
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>, onAccept: (next: string) => void): boolean => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
@@ -93,9 +99,21 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
     }
     if (event.key !== "Tab" || !suffix || !atEnd(event.currentTarget, draft)) return false;
     event.preventDefault();
-    invalidate();
-    setEditedDraft(null);
-    onAccept(draft + suffix);
+    const accepted = candidate!;
+    const input = event.currentTarget;
+    if (accepted.current) {
+      setCandidate(null);
+      void accepted.current(accepted.signal).then(current => {
+        if (!current || accepted.signal.aborted || input.ownerDocument.activeElement !== input || !atEnd(input, draft)) return;
+        invalidate();
+        setEditedDraft(null);
+        onAccept(draft + accepted.text);
+      }).catch(() => {});
+    } else {
+      invalidate();
+      setEditedDraft(null);
+      onAccept(draft + suffix);
+    }
     return true;
   };
 

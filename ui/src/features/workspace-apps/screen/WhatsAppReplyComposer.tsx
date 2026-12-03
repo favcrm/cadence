@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "../../../lib/locale";
 import { onPrivateSessionReset } from "../../../lib/privateSession";
 import { useTextAssist } from "../../../lib/useTextAssist";
+import { useWhatsAppUnread } from "../../app-shell/whatsappUnread";
 import Button from "../../../ui/Button";
 import { formatMediaBytes, object, type LinkedStagedAttachment, type recordServices } from "./screenServices";
 import {
@@ -54,6 +55,7 @@ function classifyLocalAttachment(file: File): "image" | "other" | null {
 
 export interface WhatsAppReplySelection {
   conversationId: string;
+  actionToken?: string;
   provider?: WhatsAppComposeProvider;
   receiptScope: string;
   services: ReturnType<typeof recordServices>;
@@ -377,6 +379,7 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
   const assistEnabled = !hidden && !textareaReadOnly && !staging && !attachment && selection.current() &&
     (!isOfficial || !Number.isFinite(freeformExpiry) || freeformExpiry > Date.now());
   const assistState = useRef({ selection, recipient, enabled: assistEnabled });
+  const unreadSnapshot = useWhatsAppUnread().get(selection.draftScope ?? "");
   assistState.current = { selection, recipient, enabled: assistEnabled };
   const assist = useTextAssist({
     editor: input,
@@ -384,36 +387,34 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
     scope: `${selection.receiptScope}\u0000${provider}\u0000${selection.conversationId}`,
     draft: text,
     enabled: assistEnabled,
+    invalidationKey: unreadSnapshot,
     maxLength: 4096,
-    getSource: async signal => {
+    getContext: async signal => {
       const expected = recipient;
       const current = () => !signal.aborted && selection.current() &&
         assistState.current.selection === selection && assistState.current.enabled &&
         !!expected && sameRecipient(assistState.current.recipient ?? null, expected);
-      if (!expected || !current()) return null;
-      const verified = async () => {
-        const live = await recipientFor(selection, isOfficial ? selection.conversationId : expected.workRef, signal);
-        return current() && !live.windowClosed && sameRecipient(live.recipient, expected);
+      if (!expected || !selection.actionToken || !current()) return null;
+      const readRevision = async (readSignal: AbortSignal): Promise<string | null> => {
+        const live = await recipientFor(selection, isOfficial ? selection.conversationId : expected.workRef, readSignal);
+        if (readSignal.aborted || !current() || live.windowClosed || !sameRecipient(live.recipient, expected)) return null;
+        const result = await selection.services.call("whatsapp.messages", {
+          provider, conversation_id: selection.conversationId, limit: 10,
+        }, { signal: readSignal });
+        if (readSignal.aborted || !current() || !result.ok || !object(result.data) ||
+            result.data.contract !== "agenticos.whatsapp-door.v1" || !Array.isArray(result.data.messages) ||
+            result.data.messages.length > 10 || result.data.messages.length === 0) return null;
+        const bytes = new TextEncoder().encode(JSON.stringify(result.data.messages));
+        const hash = await crypto.subtle.digest("SHA-256", bytes);
+        return current() && !readSignal.aborted ? Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("") : null;
       };
-      if (!await verified()) return null;
-      const result = await selection.services.call("whatsapp.messages", {
-        provider, conversation_id: selection.conversationId, limit: 10,
-      }, { signal });
-      if (!current() || !result.ok || !object(result.data) ||
-          result.data.contract !== "agenticos.whatsapp-door.v1" || !Array.isArray(result.data.messages) ||
-          result.data.messages.length > 10) return null;
-      const lines: string[] = [];
-      for (const message of result.data.messages) {
-        if (!object(message) || message.type !== "text" || message.media != null ||
-            (message.direction !== "inbound" && message.direction !== "outbound") ||
-            typeof message.body !== "string") continue;
-        const body = message.body.replace(/\r\n?/g, "\n").replace(/\t/g, " ")
-          .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "").slice(0, 300);
-        if (!body.trim()) continue;
-        lines.push(`${message.direction === "inbound" ? "Incoming" : "Outgoing"}: ${body}`);
-      }
-      if (!lines.length || !await verified()) return null;
-      return lines.join("\n");
+      const revision = await readRevision(signal);
+      if (!revision || !current()) return null;
+      return {
+        action_token: selection.actionToken,
+        context: { kind: "whatsapp_thread" as const, provider, conversation_id: selection.conversationId, message_revision: revision },
+        current: async (readSignal: AbortSignal) => await readRevision(readSignal) === revision,
+      };
     },
   });
   useLayoutEffect(() => {

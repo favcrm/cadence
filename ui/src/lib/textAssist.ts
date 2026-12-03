@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { onPrivateSessionReset, privateFetch, withPrivateOperation } from "./privateSession";
 import { sessionHeaders } from "./sessionKey";
+import type { TextAssistContext } from "../features/workspace-apps/screen/screenProtocol";
 
 const PATH = "/api/text-assist";
 const PURPOSES = ["chat", "whatsapp_reply", "summary", "content_draft"] as const;
@@ -11,12 +12,14 @@ type Input = {
   purpose: TextAssistPurpose;
   request_id: string;
   draft: string;
-  source?: string;
+  context?: TextAssistContext | { kind: "whatsapp_thread"; provider: "linked" | "official"; conversation_id: string; message_revision: string };
+  action_token?: string;
   locale: "en" | "zh-HK";
 };
 
 let optedIn = false;
 let purposes: ReadonlySet<TextAssistPurpose> = new Set();
+let contextVersion = 0;
 let session = new AbortController();
 const listeners = new Set<() => void>();
 
@@ -30,7 +33,7 @@ export function subscribeTextAssist(listener: () => void): () => void {
 }
 
 export function textAssistAvailable(purpose: TextAssistPurpose): boolean {
-  return optedIn && purposes.has(purpose);
+  return optedIn && purposes.has(purpose) && (purpose === "chat" || contextVersion === 2);
 }
 
 const preference = () => optedIn;
@@ -45,6 +48,7 @@ export function setTextAssistPreference(value: boolean): void {
   session.abort();
   session = new AbortController();
   purposes = new Set();
+  contextVersion = 0;
   notify();
   if (!value) return;
   const { signal } = session;
@@ -57,6 +61,7 @@ export function setTextAssistPreference(value: boolean): void {
     operation.assertCurrent();
     if (typeof value !== "object" || value === null || !("purposes" in value) || !Array.isArray(value.purposes)) return;
     if (value.purposes.some(purpose => !PURPOSES.includes(purpose))) return;
+    contextVersion = "context_version" in value && value.context_version === 2 ? 2 : 0;
     purposes = new Set(value.purposes as TextAssistPurpose[]);
     notify();
   }, signal).catch(() => {}); // An unavailable or older board leaves the editor unchanged.

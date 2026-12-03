@@ -808,15 +808,18 @@ check(pdfUnoptedPort.closed && previewed.length === 1,
 
 // Host-local assistance stays on the mounted, focused, opted-in app.
 {
-  const verb = "screen.text-assist";
+  const verb = "screen.text-assist.v2";
   const id = "9b7a75a1-0a5a-4fee-9dc7-88c6b7a882dd";
   const envelope = (args: Record<string, unknown>) => ({ v: 2, op: "call", id: "assist", verb, args });
-  const args = { op: "request", request_id: id, draft: "Draft", source: "Source" };
+  const args = { op: "request", request_id: id, draft: "Draft", context: { kind: "social_manual_brief", brief: "Source" } };
   check(!parseChild(envelope(args)), "assist is not a generic call");
   check(parseChild(envelope(args), undefined, false, true), "eligible host parses assist");
   for (const invalid of [
     { ...args, purpose: "chat" }, { ...args, request_id: "bad" },
-    { ...args, source: "" }, { ...args, source: "x".repeat(12001) },
+    { ...args, context: { kind: "social_manual_brief", brief: " " } }, { ...args, context: { kind: "social_manual_brief", brief: "x".repeat(1001) } },
+    { ...args, context: { kind: "social_draft", draft_id: "bad", revision: 1 } },
+    { ...args, context: { kind: "minutes_record", record_id: "record", revision: 0 } },
+    { ...args, context: { kind: "minutes_record", record_id: "record", revision: 1, source: "extra" } },
     { ...args, draft: "x".repeat(2001) }, { op: "cancel", request_id: id, source: "extra" },
   ]) check(!parseChild(envelope(invalid), undefined, false, true), "invalid assist arguments are refused");
   let enabled = true, current = true;
@@ -824,6 +827,7 @@ check(pdfUnoptedPort.closed && previewed.length === 1,
   const resolutions: ((value: { request_id: string; completion: string } | null) => void)[] = [];
   const host = { ...toolHost, textAssist: {
     current: () => current,
+    currentContext: () => true,
     available: () => enabled,
     request: (_purpose: string, _input: unknown, signal: AbortSignal) => {
       signals.push(signal);
@@ -853,8 +857,32 @@ check(pdfUnoptedPort.closed && previewed.length === 1,
   channel.surface("primary", true);
   check(signals[1]?.aborted, "surface change aborts dispatch");
   channel.surface("primary", false);
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  let deadline: (() => void) | undefined;
+  globalThis.setTimeout = ((callback: TimerHandler, delay?: number, ...rest: unknown[]) => {
+    if (delay !== 8000 || typeof callback !== "function") return originalSetTimeout(callback, delay, ...rest);
+    deadline = () => callback(...rest);
+    return 123 as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((timer: ReturnType<typeof setTimeout>) => {
+    if (timer !== 123) originalClearTimeout(timer);
+  }) as typeof clearTimeout;
+  port.receive({ ...envelope(args), id: "deadline" });
+  check(!!deadline, "assist has a bounded host deadline");
+  deadline!();
+  check(signals[2]?.aborted, "deadline aborts an unresponsive provider");
+  check((port.sent.at(-1) as { id: string; data: unknown }).id === "deadline" &&
+    (port.sent.at(-1) as { data: unknown }).data === null, "deadline resolves the frame with no suggestion");
+  globalThis.setTimeout = originalSetTimeout;
+  globalThis.clearTimeout = originalClearTimeout;
   port.receive(envelope(args));
-  channel.close();
-  check(signals[2]?.aborted, "retirement aborts dispatch");
-  for (const resolve of resolutions) resolve({ request_id: id, completion: " suffix" });
+  for (const resolve of resolutions.slice(0, 3)) resolve({ request_id: id, completion: " suffix" });
+  void Promise.resolve().then(() => {}).then(() => {
+    check(port.sent.filter(message => (message as { id?: string }).id === "deadline").length === 1,
+      "late provider replies never produce a second frame reply");
+    channel.close();
+    check(signals[3]?.aborted, "retirement aborts dispatch");
+    resolutions[3]?.({ request_id: id, completion: " suffix" });
+  });
 }

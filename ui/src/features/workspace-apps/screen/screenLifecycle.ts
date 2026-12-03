@@ -7,6 +7,7 @@ import { ASSET_BYTES_MAX, ASSET_DATA_URL, MEDIA_ARTIFACT_MAX_BYTES, ORIGINAL_DOW
   type ScreenDrawerVerb, type ScreenDrawerSize, type ScreenPresentation, type ScreenPresentationMode, type ScreenSurface, type ScreenSurfaceRole, type Shape, type SlotRequest, type ToolRequest } from "./screenProtocol";
 import { SCREEN_WHATSAPP_COMPOSE_V1, SCREEN_WHATSAPP_MEDIA_V1, SCREEN_WHATSAPP_PDF_PREVIEW_V1, SCREEN_WHATSAPP_REPLY_AVAILABILITY_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V2, SCREEN_WHATSAPP_UX_V1, WHATSAPP_REPLY_INSET_MAX, type WhatsAppComposeProvider, type WhatsAppDraftsMessage, type WhatsAppMediaReply, type WhatsAppMediaRequest, type WhatsAppOpenThreadMessage, type WhatsAppOutboundEchoMessage, type WhatsAppReplyAvailability, type WhatsAppReplyBounds } from "./screenProtocol";
 import type { WhatsAppMediaDownloadResult } from "./screenServices";
+import type { TextAssistContext } from "./screenProtocol";
 import { SlotController, type Planner, type SlotView } from "./screenSlot";
 import { isPlainJsonObject, parseLocaleEntries } from "../appLocale";
 
@@ -90,7 +91,8 @@ export interface ScreenActions {
   textAssist?: {
     current(): boolean;
     available(purpose: "summary" | "content_draft"): boolean;
-    request(purpose: "summary" | "content_draft", input: { request_id: string; draft: string; source: string }, signal: AbortSignal): Promise<{ request_id: string; completion: string } | null>;
+    currentContext(purpose: "summary" | "content_draft", context: TextAssistContext): boolean;
+    request(purpose: "summary" | "content_draft", input: { request_id: string; draft: string; context: TextAssistContext }, signal: AbortSignal): Promise<{ request_id: string; completion: string } | null>;
   };
 }
 /** Most calls one frame may have outstanding; one more closes it. */
@@ -459,10 +461,12 @@ export class ScreenChannel extends FrameChannel {
    *  `screen-canvas.v1`. */
   canvasReadOnly = false;
   private surfaceState: { role: ScreenSurfaceRole; modal: boolean } | null = null;
-  private assistPending: { id: string; controller: AbortController } | null = null;
+  private assistPending: { id: string; controller: AbortController; finish(result: { request_id: string; completion: string } | null): void } | null = null;
   cancelTextAssist(): void {
-    this.assistPending?.controller.abort();
-    this.assistPending = null;
+    const pending = this.assistPending;
+    if (!pending) return;
+    pending.controller.abort();
+    pending.finish(null);
   }
   private assistPurpose(): "summary" | "content_draft" | null {
     if (this.projection.installation.name === "meeting-minutes") return "summary";
@@ -496,18 +500,29 @@ export class ScreenChannel extends FrameChannel {
       return;
     }
     this.cancelTextAssist();
-    if (!this.assistCurrent() || !assist.available(purpose)) { reply(null); return; }
+    const context = request.args.context as TextAssistContext;
+    if (!this.assistCurrent() || !assist.available(purpose) || !assist.currentContext(purpose, context)) { reply(null); return; }
     const id = request.args.request_id as string;
     const controller = new AbortController();
-    const pending = { id, controller };
+    let settled = false;
+    const finish = (result: { request_id: string; completion: string } | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const current = this.assistPending === pending && !controller.signal.aborted && this.assistCurrent() &&
+        assist.available(purpose) && assist.currentContext(purpose, context);
+      if (this.assistPending === pending) this.assistPending = null;
+      reply(current && result?.request_id === id ? result : null);
+    };
+    const pending = { id, controller, finish };
+    const timer = setTimeout(() => { controller.abort(); finish(null); }, 8000);
     this.assistPending = pending;
-    void assist.request(purpose, { request_id: id, draft: request.args.draft as string, source: request.args.source as string }, controller.signal)
-      .catch(() => null)
-      .then(result => {
-        const current = this.assistPending === pending && !controller.signal.aborted && this.assistCurrent() && assist.available(purpose);
-        if (this.assistPending === pending) this.assistPending = null;
-        reply(current && result?.request_id === id ? result : null);
-      });
+    try {
+      void assist.request(purpose, { request_id: id, draft: request.args.draft as string, context }, controller.signal)
+        .catch(() => null).then(finish);
+    } catch {
+      finish(null);
+    }
   }
   private surfaceSent: string | null = null;
   /** CAD-1615 — tell the child which surface its frame is in (legacy). The

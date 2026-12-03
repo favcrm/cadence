@@ -211,6 +211,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   presentationLocale.current = locale;
   const assistSurface = useRef({ readOnly, surfaceRole, presentation });
   assistSurface.current = { readOnly, surfaceRole, presentation };
+  const assistDrawerContext = useRef(drawerContext);
+  assistDrawerContext.current = drawerContext;
   const href = useHref();
   const navigationCallbacks = useRef({ onMounted, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, href, route });
   navigationCallbacks.current = { onMounted, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, href, route };
@@ -731,6 +733,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
             revision,
             selection: {
               conversationId: selected.conversationId,
+              actionToken: receipt.action_token!,
               provider: selected.provider,
               receiptScope: `${generation}:${scope}`,
               services: composeServices,
@@ -976,8 +979,17 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
             ...(actionToken && !readOnly ? { textAssist: {
               current: assistCurrent,
               available: textAssistAvailable,
-              request: (purpose: "summary" | "content_draft", input: { request_id: string; draft: string; source: string }, signal: AbortSignal) =>
-                requestTextAssist({ ...input, purpose, locale: presentationLocale.current === "zh-TW" ? "zh-HK" : "en" }, signal),
+              currentContext: (purpose, context) => {
+                if (purpose === "summary" ? context.kind !== "minutes_record" : context.kind === "minutes_record") return false;
+                const selected = frameRoute(receipt.navigation, receipt.tag, navigationCallbacks.current).record_id;
+                const drawer = assistDrawerContext.current;
+                const drawerId = object(drawer) && typeof drawer.record_id === "string" ? drawer.record_id :
+                  object(drawer) && typeof drawer.draft_id === "string" ? drawer.draft_id : null;
+                const id = context.kind === "minutes_record" ? context.record_id : context.kind === "social_draft" ? context.draft_id : null;
+                return (!selected || selected === id) && (!drawerId || drawerId === id);
+              },
+              request: (purpose, input, signal) =>
+                requestTextAssist({ ...input, purpose, action_token: actionToken, locale: presentationLocale.current === "zh-TW" ? "zh-HK" : "en" }, signal),
             } } : {}),
             ...(actionToken && !readOnly ? { invoke: async (alias: string, input: Record<string, unknown>, requestId: string, scope?:import("./screenProtocol").GenerationScope) => {
               const result = await invokeTool(actionToken!, alias, input, requestId, scope);

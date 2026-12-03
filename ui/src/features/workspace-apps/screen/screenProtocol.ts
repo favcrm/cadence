@@ -203,7 +203,11 @@ export const SLOT_VERBS = ["run.start", "publish.draft.confirm", "publish.draft.
  *  (screen-media.v1 + media.read + live token); never a generic action verb. */
 export const ORIGINAL_DOWNLOAD_VERB = "media.original.download" as const;
 /** Host-local editor assistance; never a records right or generic action. */
-export const SCREEN_TEXT_ASSIST = "screen.text-assist" as const;
+export const SCREEN_TEXT_ASSIST = "screen.text-assist.v2" as const;
+export type TextAssistContext =
+  | { kind: "minutes_record"; record_id: string; revision: number }
+  | { kind: "social_draft"; draft_id: string; revision: number }
+  | { kind: "social_manual_brief"; brief: string };
 /** CAD-1365 — the media contract's verbs parse on the closed call
  *  envelope but are NEVER in the generic advertised set: they are
  *  appended per-mount, only to a media-opted-in child whose minted
@@ -1177,6 +1181,18 @@ export function parseChild(data: unknown, records?: readonly string[], drawer: b
       typeof d.ref === "string" && ASSET_REF.test(d.ref)) {
     return { v: 2, op: "asset", ref: d.ref };
   }
+  function validTextAssistContext(value: unknown): value is TextAssistContext {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+    const context = value as Record<string, unknown>;
+    const keys = Object.keys(context).sort().join();
+    if (context.kind === "social_manual_brief")
+      return keys === "brief,kind" && typeof context.brief === "string" && !!context.brief.trim() && context.brief.length <= 1000;
+    if (!Number.isSafeInteger(context.revision) || (context.revision as number) < 1) return false;
+    if (context.kind === "minutes_record")
+      return keys === "kind,record_id,revision" && typeof context.record_id === "string" && !!context.record_id.trim() && context.record_id.length <= 128;
+    return context.kind === "social_draft" && keys === "draft_id,kind,revision" &&
+      typeof context.draft_id === "string" && /^sdr-[a-f0-9]{32}$/.test(context.draft_id);
+  }
   if (d.v === 2 && d.op === "call" && Object.keys(d).sort().join() === "args,id,op,v,verb") {
     // CAD-1777: the two host-local presentation verbs parse for a records
     // frame only when the host presentation capability is live. The minted
@@ -1198,9 +1214,8 @@ export function parseChild(data: unknown, records?: readonly string[], drawer: b
       const uuid = typeof args.request_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(args.request_id);
       const valid = args.op === "available" && keys === "op" ||
         args.op === "cancel" && keys === "op,request_id" && uuid ||
-        args.op === "request" && keys === "draft,op,request_id,source" && uuid &&
-          typeof args.draft === "string" && args.draft.length <= 2000 &&
-          typeof args.source === "string" && args.source.trim().length > 0 && args.source.length <= 12000;
+        args.op === "request" && keys === "context,draft,op,request_id" && uuid &&
+          typeof args.draft === "string" && args.draft.length <= 2000 && validTextAssistContext(args.context);
       return valid ? { v: 2, op: "call", id: d.id, verb: SCREEN_TEXT_ASSIST, args } : null;
     }
     // A host-local presentation verb's exact argument shape is enforced by

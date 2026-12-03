@@ -122,11 +122,37 @@ async function main() {
     `screenServices preserves 409 window_closed: ${JSON.stringify(windowRefusal)}`,
   );
 
-  const flush = () => React.act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const flush = () => React.act(async () => {});
+  const { createHash } = require("node:crypto");
+  Object.defineProperty(crypto.subtle, "digest", {
+    configurable: true,
+    value: async (_algorithm: string, bytes: Uint8Array) => {
+      const digest: Uint8Array = createHash("sha256").update(bytes).digest();
+      return digest.buffer.slice(digest.byteOffset, digest.byteOffset + digest.byteLength);
+    },
+  });
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const assistTimers = new Map<number, () => void>();
+  let nextTimer = 0;
+  globalThis.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay !== 250 || typeof callback !== "function") return realSetTimeout(callback, delay, ...args);
+    const id = ++nextTimer;
+    assistTimers.set(id, () => callback(...args));
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+    if (!assistTimers.delete(id as unknown as number)) realClearTimeout(id);
+  }) as typeof clearTimeout;
+  const advanceAssist = () => React.act(async () => {
+    const timers = [...assistTimers.values()];
+    assistTimers.clear();
+    for (const fire of timers) fire();
+  });
   const assistPosts: Record<string, unknown>[] = [];
   globalThis.fetch = async (url, init) => {
     assert(url === "/api/text-assist", `unexpected request: ${url}`);
-    if (init?.method !== "POST") return Response.json({ purposes: ["whatsapp_reply"] });
+    if (init?.method !== "POST") return Response.json({ purposes: ["whatsapp_reply"], context_version: 2 });
     const body = JSON.parse(String(init.body));
     assistPosts.push(body);
     return Response.json({ request_id: body.request_id, completion: " We’re checking the sample." });
@@ -141,6 +167,7 @@ async function main() {
     const calls: { op: string; args: Record<string, unknown> }[] = [];
     const availabilities: string[] = [];
     const announced: boolean[] = [];
+    let messageBody = "Is the sample ready?";
     const mockServices = {
       call: async (op: string, args: Record<string, unknown>) => {
         calls.push({ op, args });
@@ -166,7 +193,7 @@ async function main() {
           return {
             ok: true as const,
             data: { contract: "agenticos.whatsapp-door.v1", messages: [
-              { type: "text", direction: "inbound", body: "Is the sample ready?", author: "Synthetic Recipient" },
+              { type: "text", direction: "inbound", body: messageBody, author: "Synthetic Recipient" },
               { type: "image", direction: "inbound", body: "Do not use this media caption", media: { file: "image.jpg" } },
             ] },
           };
@@ -209,6 +236,7 @@ async function main() {
 
     const selection: WhatsAppReplySelection = {
       conversationId: "conv_official_open",
+      actionToken: token,
       provider: "official",
       receiptScope: "scope_1",
       services: mockServices,
@@ -235,16 +263,32 @@ async function main() {
     const textarea = host.querySelector<HTMLTextAreaElement>("textarea.app-chat-box")!;
     assert(!textarea.readOnly, "textarea enabled when official window is open");
     await React.act(async () => textarea.focus());
-    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 270)); });
+    await advanceAssist();
     await flush();
     assert(host.querySelector(".text-assist-ghost")?.textContent === " We’re checking the sample.", "verified composer shows a ghost reply");
     assert(textarea.value === "", "the ghost is not written before Tab");
-    assert(assistPosts[0]?.source === "Incoming: Is the sample ready?", "only text from the current thread reaches the model");
+    assert(!("source" in assistPosts[0]!) && assistPosts[0]?.action_token === token, "only the host token and thread revision reach the board");
+    const context = assistPosts[0]?.context as Record<string, unknown>;
+    assert(context?.kind === "whatsapp_thread" && context.provider === "official" &&
+      context.conversation_id === selection.conversationId && /^[0-9a-f]{64}$/.test(String(context.message_revision)), "request binds the authorized thread and revision");
     assert(calls.some((c) => c.op === "whatsapp.messages" && c.args.provider === "official" &&
       c.args.conversation_id === selection.conversationId && c.args.limit === 10), "history is scoped to the verified recipient");
     await React.act(async () => { textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
     assert(String(textarea.value) === " We’re checking the sample.", "Tab copies the editable reply");
     assert(!calls.some((c) => c.op === "whatsapp.reply.prepare"), "Tab never authorizes a send");
+    await React.act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(textarea, "Review");
+      textarea.setSelectionRange(6, 6);
+      textarea.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText" }));
+    });
+    await advanceAssist();
+    await flush();
+    assert(!!host.querySelector(".text-assist-ghost"), "a new edit produces a suggestion");
+    messageBody = "The sample was changed";
+    await React.act(async () => { textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
+    await flush();
+    assert(textarea.value === "Review", "Tab refuses a suggestion when the authorized history changed");
     await React.act(async () => {
       const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set;
       setter?.call(textarea, "Official reply hello");
@@ -321,11 +365,14 @@ async function main() {
     assert(host.querySelector<HTMLButtonElement>("button.wa-reply-send")?.disabled === true, "send disabled in closed window");
     assert(host.textContent?.includes("24-hour free-form reply window is closed"), "closed window explains template requirement");
     await React.act(async () => host.querySelector<HTMLTextAreaElement>("textarea.app-chat-box")?.focus());
-    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 270)); });
-    assert(assistPosts.length === 1, "template-only conversations never request another suggestion");
+    await advanceAssist();
+    assert(assistPosts.length === 2, "template-only conversations never request another suggestion");
   }
 
+  Reflect.deleteProperty(crypto.subtle, "digest");
   await React.act(async () => { setTextAssistPreference(false); root.unmount(); });
+  globalThis.setTimeout = realSetTimeout;
+  globalThis.clearTimeout = realClearTimeout;
   host.remove();
   console.log("whatsapp official composer checks passed");
 }
