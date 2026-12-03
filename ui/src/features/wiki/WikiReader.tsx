@@ -7,9 +7,16 @@ import Md from "../../ui/Md";
 import { splitFrontmatter } from "./citations";
 import { HEADING_ID_PREFIX, headingSlug, issueHeadingId } from "./headingSlug";
 
-type Heading = { id: string; text: string; level: number };
-type ReaderInfo = { title?: { text: string; id: string | undefined }; headings: Heading[]; legacyFootnoteId?: string };
+type Heading = { id: string; fragment: string; text: string; level: number };
+type ReaderInfo = {
+  title?: { text: string; id: string | undefined };
+  headings: Heading[];
+  footnotes?: { section: Element; targets: Map<string, Element> };
+  legacyFootnoteId?: string;
+};
 const EMPTY_INFO: ReaderInfo = { headings: [] };
+// A colon cannot occur in a canonical heading slug. Only ambiguous links use this alias.
+const HEADING_FRAGMENT_ALIAS = "heading:";
 type ReaderNode = {
   type: string;
   depth?: number;
@@ -44,7 +51,7 @@ function Outline({ headings, activeHeading }: { headings: Heading[]; activeHeadi
   const t = useTranslate();
   return <nav aria-label={t("On this page")}><ul>{headings.map((heading) => (
     <li key={heading.id} style={{ paddingInlineStart: `${Math.max(0, heading.level - 2) * 12}px` }}>
-      <Link href={`${location.pathname}${location.search}#${encodeURIComponent(heading.id.slice(HEADING_ID_PREFIX.length))}`} aria-current={heading.id === activeHeading ? "location" : undefined} onClick={(event) => {
+      <Link href={`${location.pathname}${location.search}#${encodeURIComponent(heading.fragment)}`} aria-current={heading.id === activeHeading ? "location" : undefined} onClick={(event) => {
         if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
           document.getElementById(heading.id)?.focus({ preventScroll: true });
           const disclosure = event.currentTarget.closest<HTMLDetailsElement>("details.wk-outline-mobile");
@@ -75,6 +82,13 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
     const issued = new Set<string>();
     const title = result.title === undefined ? undefined : { text: result.title, id: issueHeadingId(result.title, issued) };
     const headings: Heading[] = [];
+    const section = article.current?.querySelector("[data-footnotes]");
+    const footnotes = section ? { section, targets: new Map<string, Element>() } : undefined;
+    if (footnotes) {
+      for (const target of footnotes.section.querySelectorAll("#footnote-label, li[id]")) {
+        footnotes.targets.set(target.id, target);
+      }
+    }
     let legacyFootnoteId: string | undefined;
     // Use rendered text, including Md's policy-controlled fallback text, as existing fragments do.
     article.current?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6").forEach((heading) => {
@@ -88,16 +102,18 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
       if (id) {
         heading.id = id;
         heading.tabIndex = -1;
-        headings.push({ id, text, level: Number(heading.tagName[1]) });
+        const slug = id.slice(HEADING_ID_PREFIX.length);
+        const fragment = footnotes?.targets.has(slug) ? HEADING_FRAGMENT_ALIAS + slug : slug;
+        headings.push({ id, fragment, text, level: Number(heading.tagName[1]) });
       } else {
         heading.removeAttribute("id");
         heading.removeAttribute("tabindex");
       }
     });
-    setState({ source: result, info: { title, headings, legacyFootnoteId } });
+    setState({ source: result, info: { title, headings, footnotes, legacyFootnoteId } });
   }, [result]);
   useLayoutEffect(() => {
-    const footnotes = article.current?.querySelector("[data-footnotes]");
+    if (info === EMPTY_INFO) return;
     const syncFragment = () => {
       const hash = location.hash;
       if (!hash && !location.href.endsWith("#")) {
@@ -111,21 +127,21 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
         setActiveHeading(undefined);
         return;
       }
-      // An exact generated footnote ID can also look like an authored heading slug.
-      if (fragment && footnotes && document.getElementById(fragment)) {
-        for (const footnote of footnotes.querySelectorAll("[id]")) {
-          if (footnote.id !== fragment) continue;
-          setActiveHeading(undefined);
-          footnote.scrollIntoView();
-          return;
-        }
+      const footnote = info.footnotes?.targets.get(fragment);
+      if (footnote) {
+        setActiveHeading(undefined);
+        footnote.scrollIntoView();
+        return;
       }
-      const target = headingSlug(fragment);
-      const id = target ? HEADING_ID_PREFIX + target : undefined;
+      const aliased = fragment.startsWith(HEADING_FRAGMENT_ALIAS)
+        ? info.headings.find((heading) => heading.fragment === fragment)
+        : undefined;
+      const slug = aliased ? "" : headingSlug(fragment);
+      const id = aliased?.id ?? (slug ? HEADING_ID_PREFIX + slug : undefined);
       setActiveHeading(id);
       if (!id) return;
       const element = id === info.legacyFootnoteId
-        ? footnotes
+        ? info.footnotes?.section
         : document.getElementById(id);
       if (element && root.current?.contains(element)) element.scrollIntoView();
     };

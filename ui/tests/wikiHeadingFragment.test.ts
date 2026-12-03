@@ -144,6 +144,28 @@ async function main() {
     await React.act(async () => navigate(`${footnotePage}#footnote-label`));
     equal(host.querySelector('nav a[aria-current="location"]')?.textContent, undefined, "the generated footnote label does not select a conflicting body heading");
     equal(scrolled.at(-1), "footnote-label", "the exact generated label is scrolled into view");
+
+    const collisionLinks = host.querySelectorAll<HTMLAnchorElement>(".wk-outline a");
+    for (const [index, headingId, footnoteId] of [
+      [0, "user-content-user-content-fn-note", "user-content-fn-note"],
+      [1, "user-content-footnote-label", "footnote-label"],
+    ] as const) {
+      const link = collisionLinks[index];
+      const href = link.getAttribute("href")!;
+      await React.act(() => link.click());
+      equal(document.activeElement?.id, headingId, "a colliding outline link focuses the authored heading");
+      equal(scrolled.at(-1), headingId, "a colliding outline link scrolls to the authored heading");
+      equal(
+        [...host.querySelectorAll('nav a[aria-current="location"]')].map((anchor) => anchor.getAttribute("href")),
+        [href, href],
+        "both outlines select the authored heading",
+      );
+      await React.act(async () => navigate(`${footnotePage}#${footnoteId}`));
+      equal(host.querySelector('nav a[aria-current="location"]'), null, "the original generated footnote URL is still distinct");
+      equal(scrolled.at(-1), footnoteId, "the original footnote URL still scrolls to the exact target");
+      await React.act(async () => navigate(href));
+      equal(scrolled.at(-1), headingId, "opening the copied outline URL still scrolls to the heading");
+    }
   } finally {
     await React.act(async () => root.unmount());
     loader.prototype.require = originalRequire;
