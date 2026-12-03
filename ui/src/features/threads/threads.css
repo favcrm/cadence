@@ -84,6 +84,23 @@
   padding: 0.75rem;
   overflow-y: auto;
 }
+.threads-list-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem 0.25rem;
+}
+.threads-list-top[data-first-run] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.threads-list-top .threads-search,
+.threads-list-top .threads-starter {
+  grid-column: 1 / -1;
+}
+.threads-list-add {
+  grid-area: 1 / 2;
+  margin-inline-end: 0.25rem;
+}
 .threads-list-head {
   display: flex;
   align-items: center;
@@ -237,7 +254,7 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 0.625rem;
-  padding: 1rem 0.25rem 0.5rem;
+  padding: 1rem 0.25rem 0.375rem;
   border-block-start: 1px solid color-mix(in srgb, var(--color-ink-700) 75%, transparent);
 }
 .threads-starter-glyph rect {
@@ -261,13 +278,15 @@
   font-size: var(--text-secondary);
   text-wrap: balance;
 }
-.threads-starter .btn {
-  margin-block-start: 0.875rem;
-  max-inline-size: 100%;
+.threads-list-top[data-first-run] .threads-list-add {
+  grid-area: auto;
+  justify-self: start;
+  margin-inline-start: 2.875rem;
+  max-inline-size: calc(100% - 3.125rem);
   min-block-size: 2.25rem;
 }
 @media (max-width: 767px) {
-  .threads-starter .btn {
+  .threads-list-top[data-first-run] .threads-list-add {
     min-block-size: 2.75rem;
   }
 }

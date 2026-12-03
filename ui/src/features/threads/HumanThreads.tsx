@@ -158,6 +158,7 @@ export function useHumanAgents(enabled: boolean): { agents: HumanAgent[] | null;
 export function useHumanRooms(enabled: boolean) {
   const [rooms, setRooms] = useState<HumanRoomSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const latest = useRef(0);
   const load = useCallback(async () => {
     const n = ++latest.current;
@@ -169,8 +170,14 @@ export function useHumanRooms(enabled: boolean) {
       }
     } catch (e) {
       if (n === latest.current) setError(messageOf(e));
+    } finally {
+      if (n === latest.current) setRefreshing(false);
     }
   }, []);
+  const reload = useCallback(() => {
+    setRefreshing(true);
+    return load();
+  }, [load]);
   useEffect(() => {
     if (!enabled) return;
     void load();
@@ -199,7 +206,7 @@ export function useHumanRooms(enabled: boolean) {
       unsubscribe();
     };
   }, [enabled, load]);
-  return { rooms, error, reload: load };
+  return { rooms, error, refreshing, reload };
 }
 
 export interface BoardAgentHint {
