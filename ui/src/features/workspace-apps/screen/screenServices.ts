@@ -203,6 +203,17 @@ function classifyConnectionRefusal(error: unknown, operation?: RecordCallVerb | 
 }
 function refusal(error: unknown, operation?: RecordCallVerb | RecordSlotVerb): ActionRefusal {
   const status = error instanceof ApiError ? error.status : 0;
+  if (operation === "ads.investigation.start") {
+    if (status === 0 || status >= 500) return { code: "unavailable", text: "The investigation outcome is unknown." };
+    if (status === 409 && error instanceof ApiError) {
+      switch (error.code) {
+        case "invalid_record": return { code: error.code, text: "The saved Meta campaign or account is unavailable." };
+        case "report_unavailable": return { code: error.code, text: "A qualified Meta report for this campaign is unavailable." };
+        case "specialist_unavailable": return { code: error.code, text: "Exactly one eligible Ads Studio specialist is required." };
+        case "owner_required": return { code: error.code, text: "Only a workspace owner can start this investigation." };
+      }
+    }
+  }
   // The hosted create either rejects validation before writing or rolls it back.
   // Unknown outcomes must stay ambiguous so the screen cannot submit a duplicate.
   if (operation === "records.create" && status === 400 && error instanceof ApiError && error.code === "validation_failed") {

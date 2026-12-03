@@ -109,6 +109,14 @@ async function main(): Promise<void> {
       JSON.stringify(requests[3].body.confirmation) === JSON.stringify({ confirmed: true }),
       "host confirmation consumes the prepared token");
   }
+  for (const code of ["invalid_record", "report_unavailable", "specialist_unavailable", "owner_required"]) {
+    globalThis.fetch = async () => new Response(JSON.stringify({ code }), { status: 409, headers: { "Content-Type": "application/json" } });
+    const blocked = await adsServices.planner(operation, args);
+    check("code" in blocked && blocked.code === code && !("run" in blocked), `preserve the missing prerequisite: ${code}`);
+  }
+  globalThis.fetch = async () => new Response(null, { status: 500 });
+  const unknown = await adsServices.planner(operation, args);
+  check("code" in unknown && unknown.code === "unavailable", "transport failures must not become a retryable refusal");
   check(typeof other !== "string" && !other.title && !other.details && labels(other.facts) === "Revision|Title|Revision|Decision", "other operations are untouched");
 }
 
