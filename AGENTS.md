@@ -177,10 +177,13 @@ Review changes to this policy under the rules already on protected `main`.
 **The hosted route** is this repository's supported delivery route.
 
 1. **Author.** Work in the lane, run the checks, open the PR as a draft and
-   iterate there. A non-draft same-repository PR on `main` starts two review
-   workflows on opening, on leaving draft and on each push
-   (`.github/workflows/review-dispatch.yml`): `review-standards.yml` and
-   `review-spec.yml`. Each push to a ready PR buys two reviews.
+   iterate there. Making a PR ready or pushing a new head does not start reviews
+   automatically. On an assigned-review project, the owner
+   [attests the producer and requests reviews](docs/guides/hosted-workspace.md#attesting-who-produced-a-pr-head)
+   for the ready PR's exact head; don't dispatch standalone jobs for its assigned
+   slots. Only when the gate does not require assigned reviews, dispatch
+   `review-standards.yml` and `review-spec.yml` from protected `main`, as needed
+   for the current PR number and full head. Don't start duplicate reviews.
 2. **Workflow reviews.** The gate counts a workflow row only for a principal in
    `docs/roles/review-workflow-principals.toml` at main's live tip, filling the
    one kind it may fill, on a PR whose base is `main`. A row may say
