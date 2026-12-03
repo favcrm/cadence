@@ -1421,18 +1421,22 @@ recorded a definite dispatch refusal, cancellation is not needed.
 cadence --org acme issue cancel-review --as-human TOOL-42 --project tools \
   --repo acme/tools --pr 27 --head "$head" \
   --assignment-id "$assignment_id" --generation "$generation"
+```
+
+Retry only after the cancellation receipt shows `revoked` or the read confirms
+a definite dispatch refusal. Do not revoke a passing verdict to retry it. A
+recorded REVISE is not a runner failure; address the finding on a new PR head.
+
+```sh
 cadence --org acme issue retry-review --as-human TOOL-42 --project tools \
   --repo acme/tools --pr 27 --head "$head" \
   --assignment-id "$assignment_id" --generation "$generation"
 ```
 
-Submit a retry only after the cancellation receipt shows `revoked` or the
-read confirms a definite dispatch refusal. The host still checks permission,
-the current attempt, and review policy. A recorded REVISE is not a runner
-failure; address the finding on a new PR head. Look for a newer generation of
-the same slot with a GitHub `run_id`. After an unknown result, inspect the
-assignment before repeating either command; an indeterminate dispatch is not
-proof of a launch.
+The host still checks permission, the current attempt, and review policy. Look
+for a newer generation of the same slot with a GitHub `run_id`. After an
+unknown result, inspect the assignment before repeating either command; an
+indeterminate dispatch is not proof of a launch.
 
 ### Workspace skills from the CLI (CAD-2396)
 

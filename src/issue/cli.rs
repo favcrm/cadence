@@ -703,7 +703,7 @@ pub enum IssueAction {
     },
     /// Inspect hosted review assignments on an exact PR head without dispatching.
     ReviewAssignments(ReviewAssignmentTarget),
-    /// Revoke one hosted assignment generation; does not stop its GitHub job.
+    /// Revoke an exact hosted assignment and its evidence; does not stop its GitHub job.
     CancelReview(ReviewAssignmentAttempt),
     /// Retry one refused or cancelled hosted review attempt on an exact PR head.
     RetryReview(ReviewAssignmentAttempt),

@@ -9832,6 +9832,7 @@ mod agent_credential_refusals {
         let text = error.to_string();
         assert!(text.contains("review_cancel_required"));
         assert!(text.contains("cadence issue cancel-review"));
+        assert!(text.contains("If it failed without filing a verdict"));
         assert!(text.contains("Nothing was retried"));
     }
 
