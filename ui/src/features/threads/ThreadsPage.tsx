@@ -264,11 +264,13 @@ export default function ThreadsPage({
   const listLegacyRef = useRef(false);
   const listScope = `${operator}|${workConversationsEnabled}|${url.project ?? ""}|${url.agent ?? ""}|${url.includeSystem}`;
   const listScopeNow = useRef(listScope);
-  const loadList = useCallback(async (): Promise<ConversationRow[] | null> => {
+  const loadList = useCallback(async (foreground = false): Promise<ConversationRow[] | null> => {
     if (!operator || !workConversationsEnabled || listLegacyRef.current) {
       setList({ rows: [], scope: listScope, error: null, legacy: listLegacyRef.current });
       return [];
     }
+    // Keep visible rows, but don't offer first-run from a result being refreshed.
+    if (foreground) setList((s) => s.scope === null ? s : { ...s, scope: null });
     const n = ++listRequest.current;
     // Publish only the newest request; a rows result is still returned to a
     // caller in the same scope (the send that opened a draft needs it).
@@ -560,7 +562,7 @@ export default function ThreadsPage({
                 size="sm"
                 className="threads-list-icon-btn"
                 onClick={() => {
-                  if (operator && workConversationsEnabled) void loadList();
+                  if (operator && workConversationsEnabled) void loadList(true);
                   if (human.me) void humanRooms.reload();
                 }}
                 aria-label={t("Refresh conversations")}
@@ -818,7 +820,7 @@ export default function ThreadsPage({
           {createMode === "project" && <NewGroup writeBlock={writeBlock}
             onCancel={() => setCreateOpen(false)} onBusy={setCreateBusy} onCreated={(id) => {
               setCreateOpen(false);
-              void loadList();
+              void loadList(true);
               setUrl({ conversation: id });
             }} />}
           {createMode === "agent" && <NewThread agents={agentNames} current={draft}
