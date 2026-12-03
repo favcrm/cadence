@@ -9,6 +9,13 @@ type Scope = "user" | "organization";
 type Preferences = { organization_locale: Locale | null; user_locale: Locale | null };
 
 const zhTW: Record<string, string> = {
+  "Start this investigation?": "開始此調查？",
+  "Start investigation": "開始調查",
+  "Reads the reviewed Meta scope and starts an existing read-only specialist investigation; no ad change.": "讀取已審查的 Meta 範圍並啟動現有專家的唯讀調查；不會變更廣告。",
+  "Start date": "開始日期",
+  "End date": "結束日期",
+  "Specialist": "專家",
+  "Mode": "模式",
   "Remove {title}?": "移除 {title}？",
   "Installation: {id}": "安裝項目：{id}",
   "Removing this private app ends access. Its data is retained and it can be restored for 30 days.": "移除此私人應用程式會終止存取。其資料會保留，並可在 30 天內還原。",

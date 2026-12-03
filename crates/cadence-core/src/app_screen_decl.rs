@@ -417,6 +417,9 @@ pub enum ScreenOperation {
     // verified connected ad account; native execution stays unavailable.
     #[serde(rename = "connections.ads.campaigns")]
     ConnectionsAdsCampaigns,
+    // Hosted read-only investigation handoff; native execution remains unavailable.
+    #[serde(rename = "ads.investigation.start")]
+    AdsInvestigationStart,
 }
 
 impl ScreenOperation {
@@ -433,6 +436,7 @@ impl ScreenOperation {
             Self::RecordsCsvImport
                 | Self::RecordsCsvConfirm
                 | Self::CatalogConfirm
+                | Self::AdsInvestigationStart
                 | Self::ContentApprove
                 | Self::SendsApprove
                 | Self::SendsResolve

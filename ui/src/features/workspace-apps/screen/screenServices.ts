@@ -203,6 +203,17 @@ function classifyConnectionRefusal(error: unknown, operation?: RecordCallVerb | 
 }
 function refusal(error: unknown, operation?: RecordCallVerb | RecordSlotVerb): ActionRefusal {
   const status = error instanceof ApiError ? error.status : 0;
+  if (operation === "ads.investigation.start") {
+    if (status === 0 || status >= 500) return { code: "unavailable", text: "The investigation outcome is unknown." };
+    if (status === 409 && error instanceof ApiError) {
+      switch (error.code) {
+        case "invalid_record": return { code: error.code, text: "The saved Meta campaign or account is unavailable." };
+        case "report_unavailable": return { code: error.code, text: "A qualified Meta report for this campaign is unavailable." };
+        case "specialist_unavailable": return { code: error.code, text: "Exactly one eligible Ads Studio specialist is required." };
+        case "owner_required": return { code: error.code, text: "Only a workspace owner can start this investigation." };
+      }
+    }
+  }
   // The hosted create either rejects validation before writing or rolls it back.
   // Unknown outcomes must stay ambiguous so the screen cannot submit a duplicate.
   if (operation === "records.create" && status === 400 && error instanceof ApiError && error.code === "validation_failed") {
@@ -459,6 +470,7 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
     },
     async planner(operation: RecordSlotVerb, args: ActionArgs): Promise<SlotPlan | ActionRefusal> {
       if (!permitted(operation) || !(RECORD_SLOT_VERBS as readonly string[]).includes(operation)) return { code: "forbidden", text: "This operation is unavailable." };
+      if (operation === "ads.investigation.start" && (!exact(args, ["campaign_id"]) || typeof args.campaign_id !== "string" || !args.campaign_id.trim())) return { code: "validation_failed", text: "Invalid campaign reference." };
       try {
         const raw = operation === "catalog.confirm"
           ? await post("slot-prepare", catalogArgs(args), true)
@@ -920,6 +932,22 @@ function downloadWorksExportArtifact(result: ActionArgs): void {
 
 function recordCard(operation: RecordSlotVerb, facts: ActionArgs, live?: ActionArgs): RecordCard {
   const rows: RecordCard["facts"] = [];
+  if (operation === "ads.investigation.start") {
+    if (!exact(facts, ["account", "campaign", "since", "until", "specialist", "mode"]) ||
+        !["account", "campaign", "specialist"].every(key => typeof facts[key] === "string" && (facts[key] as string).trim().length > 0) ||
+        typeof facts.since !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(facts.since) ||
+        typeof facts.until !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(facts.until) ||
+        facts.mode !== "read_only") throw new ApiError("Invalid investigation confirmation", 502);
+    return {
+      operation, title: "Start this investigation?", confirm: "Start investigation",
+      note: "Reads the reviewed Meta scope and starts an existing read-only specialist investigation; no ad change.",
+      facts: [
+        { label: "Account", value: facts.account as string }, { label: "Campaign", value: facts.campaign as string },
+        { label: "Start date", value: facts.since }, { label: "End date", value: facts.until },
+        { label: "Specialist", value: facts.specialist as string }, { label: "Mode", value: facts.mode },
+      ],
+    };
+  }
   if (operation === "catalog.confirm") {
     const price = object(facts.price) ? facts.price : null;
     if (!exact(facts, ["tool", "slug", "effect", "price", "input", "account"]) ||

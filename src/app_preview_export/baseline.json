@@ -1,6 +1,6 @@
 {
   "contract": "app-screen-projection-fixtures/11",
-  "artifact_sha256": "7d05ec0bab08f80cb2c931ef7e7674b8c4975e3827b3b971a1ebb365ffa86182",
+  "artifact_sha256": "f19ec4cb2adb5205efc78cf6c2d42da5b548a9b317138cae264e95d8736f5471",
   "golden_sha256": "56a7c86a030fcdf0113e1a211ccf2602e4e6e76b3b38a23d1154ea69c7bffc90",
   "scenarios": [
     "empty",
@@ -21,7 +21,7 @@
     },
     {
       "path": "ui/src/features/workspace-apps/screen/screenProtocol.ts",
-      "sha256": "a50785ba228ad1d4018b11ac23ed0446373359d8c14314e25a2054c06a7bb86f"
+      "sha256": "a6e32c52565e882166907e81ff717a93fc09b5ed3987c76e085dfdacff243545"
     },
     {
       "path": "ui/src/lib/api.ts",
