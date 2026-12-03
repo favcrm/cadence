@@ -49,7 +49,7 @@ await React.act(async () => {
 });
 
 const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Gamma"]')!;
-const shortcutNames = () => Array.from(host.querySelectorAll("a"), (a) => a.textContent);
+const shortcutNames = () => Array.from(host.querySelectorAll("a"), (a) => a.getAttribute("aria-label") ?? a.textContent);
 const choose = async (label: string) => {
   trigger.focus();
   await React.act(async () => { trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
