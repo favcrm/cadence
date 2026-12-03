@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, ApiError } from "../../lib/api";
+import { api } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import { resources } from "../../lib/resources";
 import Button from "../../ui/Button";
@@ -9,6 +9,7 @@ import {
   createAndAssign,
   parseTicketProposal,
   proposalCapabilities,
+  ProposalOutcomeUnconfirmed,
   type CreateAndAssignOutcome,
 } from "./ticketProposal";
 
@@ -50,7 +51,7 @@ export default function TicketProposalCard({
   const t = useTranslate();
   const proposal = parseTicketProposal(entry.payload);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; unconfirmed: boolean } | null>(null);
   const [created, setCreated] = useState<CreateAndAssignOutcome | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -63,16 +64,22 @@ export default function TicketProposalCard({
   }
 
   const runLabel = proposal.run ? RUN_LABEL[proposal.run.state] : undefined;
+  const canResume = created !== null && "retry" in created && created.retry === true;
+  const resume = canResume || error?.unconfirmed === true;
+  const receiptState = busy || error?.unconfirmed ? null : created?.state;
   const run = () => {
     setBusy(true);
     setError(null);
-    createAndAssign({ ...api, issue: (id: string) => api.issue(id) }, proposal)
+    createAndAssign(api, proposal, resume)
       .then((outcome) => {
         setCreated(outcome);
         void resources.issues.invalidate();
         void resources.issue(outcome.ticket).invalidate();
       })
-      .catch((e: ApiError) => setError(e.message ?? String(e)))
+      .catch((e: unknown) => setError({
+        message: e instanceof Error ? t(e.message) : String(e),
+        unconfirmed: e instanceof ProposalOutcomeUnconfirmed,
+      }))
       .finally(() => setBusy(false));
   };
 
@@ -90,17 +97,23 @@ export default function TicketProposalCard({
         text: runLabel ? t(runLabel) : t("Assigned"),
         tone: proposal.run ? (RUN_TONE[proposal.run.state] ?? "muted") : "info",
       }
-    : created
-      ? created.state === "assigned"
-        ? { text: t("Assigned"), tone: "info" }
-        : created.state === "unconfirmed"
-          ? { text: t("Unconfirmed"), tone: "warn" }
-          : { text: t("Already created"), tone: "muted" }
-      : error
-        ? { text: t("Failed"), tone: "fail" }
-        : readOnly
-          ? { text: t("Read-only"), tone: "muted" }
-          : { text: t("Draft"), tone: "warn" };
+    : busy
+      ? { text: t("Starting…"), tone: "info" }
+      : error?.unconfirmed
+        ? { text: t("Unconfirmed"), tone: "warn" }
+        : created
+          ? created.state === "assigned"
+            ? { text: t("Assigned"), tone: "info" }
+            : created.state === "unconfirmed"
+              ? { text: t("Unconfirmed"), tone: "warn" }
+              : created.state === "refused"
+                ? { text: t("Failed"), tone: "fail" }
+                : { text: t("Already created"), tone: "muted" }
+          : error
+            ? { text: t("Failed"), tone: "fail" }
+            : readOnly
+              ? { text: t("Read-only"), tone: "muted" }
+              : { text: t("Draft"), tone: "warn" };
 
   const capabilities = proposalCapabilities(proposal.tools);
 
@@ -124,26 +137,34 @@ export default function TicketProposalCard({
   ) : created ? (
     <>
       <span
-        className={`turncard-ticket-note ${created.state === "unconfirmed" ? "text-warn" : "text-ok"}`}
+        className={`turncard-ticket-note ${receiptState === "refused" ? "text-fail" : receiptState === "unconfirmed" || receiptState === null ? "text-warn" : "text-ok"}`}
         role="status"
       >
-        {created.state === "assigned" &&
-          t("Created {id} and assigned it.").replace("{id}", () => created.ticket)}
-        {created.state === "replayed" &&
+        {receiptState === null && t("Created {id}.").replace("{id}", () => created.ticket)}
+        {receiptState === "assigned" &&
+          t("Assigned {id}.").replace("{id}", () => created.ticket)}
+        {receiptState === "replayed" &&
           t("The card already created {id}; nothing was reassigned.").replace(
             "{id}",
             () => created.ticket,
           )}
-        {created.state === "owned" &&
+        {receiptState === "owned" &&
           t("{id} already has an owner; nothing was reassigned.").replace(
             "{id}",
             () => created.ticket,
           )}
-        {created.state === "unconfirmed" &&
+        {receiptState === "refused" &&
+          t("Ticket {id} exists, but the board refused assignment.").replace("{id}", () => created.ticket)}
+        {receiptState === "unconfirmed" &&
           t("Ticket {id} was created. Whether the agent was assigned is not confirmed: {error}")
             .replace("{id}", () => created.ticket)
-            .replace("{error}", () => created.error ?? t("no answer from the board"))}
+            .replace("{error}", () => ("error" in created ? created.error : undefined) ?? t("no answer from the board"))}
       </span>
+      {canResume && !readOnly && (
+        <Button variant="primary" size="sm" loading={busy} disabled={busy} onClick={run}>
+          {t("Retry assignment")}
+        </Button>
+      )}
       {onOpenIssue && (
         <Button variant="ghost" size="sm" onClick={() => onOpenIssue(created.ticket)}>
           {t("Open ticket")}
@@ -169,7 +190,7 @@ export default function TicketProposalCard({
             : t("Creates the ticket and starts the agent once")
         }
       >
-        {t("Create and assign")}
+        {t(resume ? "Retry assignment" : "Create and assign")}
       </Button>
     </>
   );
@@ -227,6 +248,20 @@ export default function TicketProposalCard({
             <span className="turncard-perm-note">{t("uses your permissions")}</span>
           </dd>
         </div>
+        {proposal.artifacts.length > 0 && (
+          <div className="turncard-field">
+            <dt>{t("Input artifacts")}</dt>
+            <dd className="break-words">
+              <ul>
+                {proposal.artifacts.map(({ artifact_id, version }) => (
+                  <li key={artifact_id}>
+                    <bdi>{artifact_id}</bdi> · {t("Version {n}").replace("{n}", String(version))}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        )}
         {!proposal.ticket && !created && (
           <div className="turncard-field">
             <dt>{t("Capabilities")}</dt>
@@ -276,8 +311,10 @@ export default function TicketProposalCard({
         )}
       </dl>
       {error && (
-        <p className="text-micro text-fail" role="alert">
-          {error}
+        <p className={`text-micro ${error.unconfirmed ? "text-warn" : "text-fail"}`} role="alert">
+          {error.unconfirmed && error.message !== t("The board did not confirm the proposal outcome.") &&
+            `${t("The board did not confirm the proposal outcome.")} `}
+          {error.message}
         </p>
       )}
     </TurnCard>
