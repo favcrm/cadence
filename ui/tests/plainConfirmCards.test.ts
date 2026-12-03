@@ -62,6 +62,53 @@ async function main(): Promise<void> {
   check(typeof test !== "string" && test.input?.field === "to_email" && test.facts.length === 0 && labels(test.details) === "Version|Name|Campaign|SMTP connection|Binding revision|Binding state|Binding digest", "test-send card omits what the host did not send");
   // Any other operation keeps its card.
   const other = await card("works.review", { title: "Plan", revision: 3 }, { id: "doc-1", revision: 3 });
+  // The host, not the app, must establish that an investigation is read-only.
+  const operation = "ads.investigation.start";
+  const args = { campaign_id: "camp-synthetic" };
+  const facts = {
+    account: "Synthetic Meta account", campaign: "Synthetic launch campaign",
+    since: "2026-11-25", until: "2026-12-01", specialist: "ads-specialist", mode: "read_only",
+  };
+  const result = {
+    message: "msg-ads-synthetic", alias: "ads-specialist", state: "queued",
+    mode: "read_only", report_receipt: "usage-ads-synthetic",
+  };
+  const requests: { url: string; body: Record<string, unknown> }[] = [];
+  let preparedFacts: Record<string, unknown> = facts;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    requests.push({ url, body: JSON.parse(String(init?.body)) });
+    const response = url.endsWith("/slot-prepare")
+      ? { confirmation_token: "b".repeat(64), card: { operation, facts: preparedFacts } }
+      : result;
+    return new Response(JSON.stringify(response), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const adsServices = recordServices({ ...receipt, operations: [operation] }, "own-domain", { current: () => true, refused: () => {}, command: () => {} });
+  const direct = await adsServices.call(operation as never, args);
+  check(!direct.ok && requests.length === 0, "investigation cannot run as a plain call");
+  for (const mode of [undefined, "write"]) {
+    preparedFacts = { ...facts, campaign: args.campaign_id, mode };
+    const bad = await adsServices.planner(operation, args);
+    check(!("run" in bad) && !("recordCard" in bad), "missing or non-read-only mode cannot yield a confirmable card");
+  }
+  check(requests.length === 2 && requests.every(r => r.url.endsWith("/slot-prepare")), "invalid cards never reach confirmation");
+  preparedFacts = facts;
+  const plan = await adsServices.planner(operation, args);
+  check("run" in plan && !!plan.recordCard, "read-only investigation produces a host card");
+  if ("run" in plan && plan.recordCard) {
+    const displayed = Object.fromEntries(plan.recordCard.facts.map(row => [row.label, row.value]));
+    check(displayed.Account === facts.account && displayed.Campaign === facts.campaign &&
+      displayed["Start date"] === facts.since && displayed["End date"] === facts.until &&
+      displayed.Specialist === facts.specialist && displayed.Mode === "read_only",
+      "host card exposes the reviewed scope and read-only specialist");
+    check(requests.length === 3 && requests.every(r => r.url.endsWith("/slot-prepare")), "no confirmation is sent before the host confirms");
+    const confirmed = await plan.run();
+    check(confirmed.ok && JSON.stringify(confirmed.data) === JSON.stringify(result), "confirmation returns the actual specialist receipt");
+    check(requests.length === 4 && requests[3].url.endsWith("/slot-confirm") &&
+      requests[3].body.confirmation_token === "b".repeat(64) &&
+      JSON.stringify(requests[3].body.confirmation) === JSON.stringify({ confirmed: true }),
+      "host confirmation consumes the prepared token");
+  }
   check(typeof other !== "string" && !other.title && !other.details && labels(other.facts) === "Revision|Title|Revision|Decision", "other operations are untouched");
 }
 

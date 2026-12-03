@@ -459,6 +459,7 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
     },
     async planner(operation: RecordSlotVerb, args: ActionArgs): Promise<SlotPlan | ActionRefusal> {
       if (!permitted(operation) || !(RECORD_SLOT_VERBS as readonly string[]).includes(operation)) return { code: "forbidden", text: "This operation is unavailable." };
+      if (operation === "ads.investigation.start" && (!exact(args, ["campaign_id"]) || typeof args.campaign_id !== "string" || !args.campaign_id.trim())) return { code: "validation_failed", text: "Invalid campaign reference." };
       try {
         const raw = operation === "catalog.confirm"
           ? await post("slot-prepare", catalogArgs(args), true)
@@ -920,6 +921,22 @@ function downloadWorksExportArtifact(result: ActionArgs): void {
 
 function recordCard(operation: RecordSlotVerb, facts: ActionArgs, live?: ActionArgs): RecordCard {
   const rows: RecordCard["facts"] = [];
+  if (operation === "ads.investigation.start") {
+    if (!exact(facts, ["account", "campaign", "since", "until", "specialist", "mode"]) ||
+        !["account", "campaign", "specialist"].every(key => typeof facts[key] === "string" && (facts[key] as string).trim().length > 0) ||
+        typeof facts.since !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(facts.since) ||
+        typeof facts.until !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(facts.until) ||
+        facts.mode !== "read_only") throw new ApiError("Invalid investigation confirmation", 502);
+    return {
+      operation, title: "Start this investigation?", confirm: "Start investigation",
+      note: "Reads the reviewed Meta scope and starts an existing read-only specialist investigation; no ad change.",
+      facts: [
+        { label: "Account", value: facts.account as string }, { label: "Campaign", value: facts.campaign as string },
+        { label: "Start date", value: facts.since }, { label: "End date", value: facts.until },
+        { label: "Specialist", value: facts.specialist as string }, { label: "Mode", value: facts.mode },
+      ],
+    };
+  }
   if (operation === "catalog.confirm") {
     const price = object(facts.price) ? facts.price : null;
     if (!exact(facts, ["tool", "slug", "effect", "price", "input", "account"]) ||
