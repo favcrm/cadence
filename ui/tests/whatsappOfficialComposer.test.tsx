@@ -288,7 +288,7 @@ async function main() {
     messageBody = "The sample was changed";
     await React.act(async () => { textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
     await flush();
-    assert(textarea.value === "Review", "Tab refuses a suggestion when the authorized history changed");
+    assert(String(textarea.value) === "Review", "Tab refuses a suggestion when the authorized history changed");
     await React.act(async () => {
       const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set;
       setter?.call(textarea, "Official reply hello");

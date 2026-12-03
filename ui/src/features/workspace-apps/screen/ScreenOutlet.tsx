@@ -989,7 +989,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
                 return (!selected || selected === id) && (!drawerId || drawerId === id);
               },
               request: (purpose, input, signal) =>
-                requestTextAssist({ ...input, purpose, action_token: actionToken, locale: presentationLocale.current === "zh-TW" ? "zh-HK" : "en" }, signal),
+                requestTextAssist({ ...input, purpose, action_token: actionToken!, locale: presentationLocale.current === "zh-TW" ? "zh-HK" : "en" }, signal),
             } } : {}),
             ...(actionToken && !readOnly ? { invoke: async (alias: string, input: Record<string, unknown>, requestId: string, scope?:import("./screenProtocol").GenerationScope) => {
               const result = await invokeTool(actionToken!, alias, input, requestId, scope);
