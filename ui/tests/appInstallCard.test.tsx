@@ -174,7 +174,7 @@ async function main() {
     const url = String(input);
     if (url === requestWire.memberPath) {
       requestMethods.push(method);
-      if (!requestReceipt) return Response.json({}, { status: 404 });
+      if (!requestReceipt) return Response.json({ code: "not_implemented" }, { status: 501 });
       if (method === "POST") {
         assert(init?.body === "{}", "member submits no actor, version, or installation data");
         requestReceipt = requestWire.pending;
@@ -384,6 +384,7 @@ async function main() {
     const viewLink = container.querySelector('a[data-app-install-view="ads-studio"]');
     assert(viewLink?.getAttribute("href") === "/apps/catalog/ads-studio", `${gate.name}: links to catalog view`);
     assert((viewLink?.textContent ?? "").includes("View in Apps"), `${gate.name}: renders View in Apps`);
+    assert(!container.querySelector("button"), `${gate.name}: a read-only or older board offers only the catalog link`);
     assert(
       text.includes("Only a workspace owner can install apps. Ask an owner to review it in Apps."),
       `${gate.name}: shows owner-only reminder`,

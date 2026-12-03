@@ -100,7 +100,13 @@ export default function Explorer({ viewer }: { viewer: Viewer }) {
 
       {isOp && requestCount > 0 && (
         <div className="alert info mb-4" role="status">
-          {t(requestCount === 1 ? "{count} teammate asked for an app — see the request count on its card." : "{count} teammates asked for an app — see the request count on its card.").replace("{count}", String(requestCount))}
+          {requestCount === 1 ? t("1 app request") : t("{count} app requests").replace("{count}", String(requestCount))}
+        </div>
+      )}
+      {isOp && requestsLoad.error !== null && (
+        <div className="alert warn mb-4 text-label" role="status">
+          {t("Request status unavailable")}{" "}
+          <Button className="btn-sm" disabled={requestsLoad.loading} onClick={requestsLoad.retry}>{t("Try again")}</Button>
         </div>
       )}
 

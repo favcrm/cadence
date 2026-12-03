@@ -29,7 +29,7 @@ const appRequest: (appId: string) => Resource<AppRequestStatus> = cache.family<s
         // An access refusal retires the receipt. A missing route or a
         // withdrawn listing can't invalidate a previously accepted request.
         if (error.status === 401 || error.status === 403) return "unavailable";
-        if ((error.status === 404 || error.status === 405) && current !== "pending" && current !== "unconfirmed") return "unavailable";
+        if ([404, 405, 501].includes(error.status) && current !== "pending" && current !== "unconfirmed") return "unavailable";
       }
       throw error;
     }
