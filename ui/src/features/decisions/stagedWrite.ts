@@ -63,10 +63,12 @@ export interface StagedWhatsApp {
   attachment: { summary: string; sha256: string | null } | null;
 }
 
-export type ReminderInput = { text: string; timezone: string } & (
-  | { at: string }
-  | { weekday: number; hour: number; minute: number }
-);
+export type ReminderInput =
+  | ({ text: string; timezone: string } & (
+      | { at: string }
+      | { weekday: number; hour: number; minute: number }
+    ))
+  | { text: string; when: { kind: "ticket_status"; issueId: string; toStatus: string }; already_at_target: boolean };
 
 export interface StagedWrite {
   id: string;
@@ -734,9 +736,16 @@ function parseReminder(base: Pick<StagedWrite, "id" | "status" | "createdAt" | "
     return Number.isInteger(n) && n >= 0 && n <= max ? n : null;
   };
   const day = integer(weekday, 6), h = integer(hour, 23), m = integer(minute, 59);
-  const reminder: ReminderInput | undefined = text && timezone
-    ? at ? { text, timezone, at } : day !== null && h !== null && m !== null ? { text, timezone, weekday: day, hour: h, minute: m } : undefined
-    : undefined;
+  const when = Object.prototype.hasOwnProperty.call(input, "when") ? input.when : value("when");
+  const hasWhen = Object.prototype.hasOwnProperty.call(input, "when") || Object.prototype.hasOwnProperty.call(input, "already_at_target") || changes.some((c) => c.field === "when");
+  const event = isRecord(when) && when.kind === "ticket_status" && str(when.issueId)
+    && typeof when.toStatus === "string" && ["backlog", "ready", "doing", "review", "done", "dropped"].includes(when.toStatus)
+    && typeof input.already_at_target === "boolean";
+  const reminder: ReminderInput | undefined = hasWhen
+    ? text && event && isRecord(when) ? { text, when: { kind: "ticket_status", issueId: when.issueId as string, toStatus: when.toStatus as string }, already_at_target: input.already_at_target as boolean } : undefined
+    : text && timezone
+      ? at ? { text, timezone, at } : day !== null && h !== null && m !== null ? { text, timezone, weekday: day, hour: h, minute: m } : undefined
+      : undefined;
   return {
     ...base, kind: "reminder_propose", title: visible(str(row.title) ?? "Private reminder"),
     app: null, target: null, changes, unchangedCount: 0, changesComplete: !!reminder,

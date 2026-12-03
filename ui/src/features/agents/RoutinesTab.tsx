@@ -26,7 +26,18 @@ const PRESET_CRON: Record<Exclude<FrequencyPreset, "hourly" | "custom">, string>
   weekly: "0 9 * * 1",
 };
 
+const isEventReminder = (r: Routine) => r.target_kind === "reminder" && r.trigger_kind === "event";
+
 function statusMeta(r: Routine): { label: string; tone: "ok" | "warn" | "ink" } {
+  if (isEventReminder(r)) {
+    switch (r.event_state) {
+      case "waiting": return { label: "Waiting for event", tone: "ok" };
+      case "delivering": return { label: "Delivering", tone: "warn" };
+      case "completed": return { label: "Completed", tone: "ink" };
+      case "stopped": return { label: "Stopped", tone: "ink" };
+      default: return { label: "Unknown", tone: "warn" };
+    }
+  }
   if (r.target_kind === "reminder" && r.once_at && r.next_due_at === null && r.last_run_state !== null) {
     if (r.last_run_state === "completed") return { label: "Completed", tone: "ink" };
     if (r.last_run_state === "expired") return { label: "Expired", tone: "ink" };
@@ -64,6 +75,11 @@ function presetSummary(r: Routine, text: string, tz: string, viewer: string): st
 
 /** The schedule in the viewer's zone, labelled; a stored zone is never rewritten. */
 function scheduleSummary(r: Routine, t: (s: string) => string, viewer: string): string {
+  if (isEventReminder(r)) {
+    return r.when?.kind === "ticket_status"
+      ? `${t("Once")} · ${t("Ticket")}: ${r.when.issueId} · ${t("Status")}: ${r.when.toStatus}`
+      : t("Event details unavailable");
+  }
   if (r.target_kind === "reminder") {
     const due = r.once_at ?? r.next_due_at;
     const zone = r.timezone ?? "UTC";
@@ -481,7 +497,9 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
       load();
       c.toast("ok", t(r.target_kind === "reminder" ? "Reminder cancelled." : "Routine removed."));
     } catch (e: unknown) {
-      setActionErr(e instanceof ApiError ? e.message : t("Could not remove routine."));
+      setActionErr(e instanceof ApiError && e.status === 409 && e.code === "delivery_in_progress"
+        ? t("Delivery is in progress. This reminder can no longer be cancelled.")
+        : e instanceof ApiError ? e.message : t("Could not remove routine."));
     } finally {
       setBusy(false);
     }
@@ -502,7 +520,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           <small>
             {scheduleSummary(r, t, viewerZone)} · {targetSummary(r, t)}
           </small>
-          {r.target_kind === "reminder" && r.last_run_state !== null && (
+          {r.target_kind === "reminder" && (isEventReminder(r) || r.last_run_state !== null) && (
             <small>{t("Last outcome")}: {t(reminderOutcome(r.last_run_state))}</small>
           )}
           <span className="rtn-row-path">{targetPathLabel(r)}</span>
@@ -516,7 +534,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   };
 
   const drawerMenu: DrawerMenuItem[] =
-    activeRoutine && canMutate && !(activeRoutine.target_kind === "reminder" && activeRoutine.once_at && activeRoutine.next_due_at == null)
+    activeRoutine && canMutate && !(activeRoutine.target_kind === "reminder" && ((isEventReminder(activeRoutine) && activeRoutine.event_state !== "waiting" && activeRoutine.event_state !== "delivering") || (activeRoutine.once_at && activeRoutine.next_due_at == null)))
       ? [
           {
             key: "delete",
@@ -1044,7 +1062,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           }}
           menu={drawerMenu}
           secondary={
-            canMutate && activeRoutine.status === "on" && (activeRoutine.target_kind !== "reminder" || !activeRoutine.once_at) ? (
+            canMutate && activeRoutine.status === "on" && (activeRoutine.target_kind !== "reminder" || (!activeRoutine.once_at && !isEventReminder(activeRoutine))) ? (
               <Button
                 size="sm"
                 variant="secondary"
@@ -1057,7 +1075,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           }
           primary={
             canMutate ? (
-              activeRoutine.target_kind === "reminder" && activeRoutine.once_at ? undefined : activeRoutine.status === "waiting_approval" ? (
+              activeRoutine.target_kind === "reminder" && (activeRoutine.once_at || isEventReminder(activeRoutine)) ? undefined : activeRoutine.status === "waiting_approval" ? (
                 <Button
                   size="sm"
                   variant="primary"

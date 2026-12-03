@@ -673,12 +673,12 @@ async function main(): Promise<void> {
     { id: "csrid_reminder_4", role: "agent", kind: "tool_result", text: JSON.stringify({ staged: true, action_id: otherId }) },
     { id: "csrid_reminder_5", role: "agent", kind: "turn_result", text: "Review the reminder below." },
   ];
-  async function mountReminderChat() {
+  async function mountReminderChat(scope = "sess_reminders:user_member") {
     const reminderRoot = createRoot(host);
     await React.act(async () => {
       reminderRoot.render(
         React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
-          scope: "sess_reminders:user_member", viewerSub: "user_member", readOnly: false,
+          scope, viewerSub: "user_member", readOnly: false,
           onOpenIssue: () => undefined, decisions: false,
         })),
       );
@@ -742,6 +742,39 @@ async function main(): Promise<void> {
   assert(reopenedZone?.value === "Asia/Singapore" && reopenedZone.disabled, "unconfirmed approval retains the submitted time zone");
   assert(requests.filter((r) => r.method === "POST" && r.url.includes(`/api/assist/actions/${fixture.proposal.id}/approve`)).length === approvalsBeforeRemount, "remount does not submit a second transaction");
   await React.act(async () => { remounted.unmount(); });
+  const eventFixture = JSON.parse(readFileSync("tests/fixtures/chat-cards/reminder-ticket-status.json", "utf8"));
+  loseReminderResponse = false;
+  decisionRows = [eventFixture.proposal];
+  conversationId = "tc_member_event_reminders";
+  historyEntries = [
+    { id: "csrid_event_1", role: "operator", kind: "message", text: "Remind me when CAD-3005 is done." },
+    { id: "csrid_event_2", role: "agent", kind: "tool_call", text: 'use_tool {"id":"cadence:reminder_propose"}' },
+    { id: "csrid_event_3", role: "agent", kind: "tool_result", text: JSON.stringify(eventFixture.tool_result) },
+    { id: "csrid_event_4", role: "agent", kind: "turn_result", text: "Review the reminder below." },
+  ];
+  const eventRoot = await mountReminderChat("sess_event_reminders:user_member");
+  await React.act(async () => {
+    host.querySelector<HTMLElement>(`[data-staged-id="${eventFixture.proposal.id}"] [data-staged-review]`)?.click();
+  });
+  const eventDrawer = win.document.querySelector('[data-drawer="staged"]') as HTMLElement;
+  assert(eventDrawer?.textContent?.includes("CAD-3005") && eventDrawer.textContent.includes("done"), "event review shows the exact ticket and status");
+  assert(eventDrawer.textContent?.includes("Already at this status") && eventDrawer.textContent.includes("Once") && eventDrawer.textContent.includes("private chat"), "event review shows the next transition, once and private delivery");
+  assert(!eventDrawer.querySelector("#reminder-zone, #reminder-at, #reminder-day, #reminder-time"), "event review has no time controls");
+  const eventText = eventDrawer.querySelector<HTMLTextAreaElement>("#reminder-text");
+  assert(eventText !== null, "event text is editable");
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(eventText, "Revised event reminder");
+    eventText.dispatchEvent(new win.Event("input", { bubbles: true }));
+    eventText.dispatchEvent(new win.Event("change", { bubbles: true }));
+  });
+  const eventApprove = Array.from(eventDrawer.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Approve");
+  assert(eventApprove !== undefined, "event reminder can be approved");
+  now += 1000;
+  await React.act(async () => { eventApprove.click(); });
+  await flush();
+  const eventRequest = requests.find((r) => r.method === "POST" && r.url.includes(`/api/assist/actions/${eventFixture.proposal.id}/approve`));
+  assert(JSON.stringify(eventRequest?.body) === JSON.stringify({ reminder: { text: "Revised event reminder" } }), "event approval submits only edited text");
+  await React.act(async () => { eventRoot.unmount(); });
   Date.now = originalNow;
   resetPrivateSession();
   console.log("memberComposerUnify checks passed");

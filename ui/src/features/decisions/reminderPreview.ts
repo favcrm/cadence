@@ -6,6 +6,7 @@ const WEEK = 7 * DAY;
 
 /** Preview the edited wall-clock schedule; the host validates it again at approval. */
 export function reminderNextOccurrence(draft: ReminderInput, now: number): number | null {
+  if ("when" in draft) return null;
   const { timezone } = draft;
   if (!timezone || timezone.length > 100 || /^[+-]/.test(timezone)) return null;
   if ("at" in draft) {

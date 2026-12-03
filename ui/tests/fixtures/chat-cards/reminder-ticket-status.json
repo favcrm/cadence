@@ -1,0 +1,38 @@
+{
+  "proposal": {
+    "id": "5ce2e1fc448a0dfca8b91c4bfaa6340b",
+    "tool": "reminder_propose",
+    "input": {
+      "text": "Private: follow up on CAD-3005",
+      "when": { "kind": "ticket_status", "issueId": "CAD-3005", "toStatus": "done" },
+      "already_at_target": true,
+      "subjectId": "user_1",
+      "conversationId": "conversation_1",
+      "next_due_at": null
+    },
+    "createdAt": 1893456000000,
+    "status": "pending",
+    "title": "Schedule reminder",
+    "subject": "This private chat",
+    "proposer": { "scope": "personal", "label": "Your assistant" }
+  },
+  "tool_result": {
+    "status": "staged",
+    "action_id": "5ce2e1fc448a0dfca8b91c4bfaa6340b",
+    "schedule_kind": "event",
+    "when": { "kind": "ticket_status", "issueId": "CAD-3005", "toStatus": "done" },
+    "next_due_at": null
+  },
+  "confirmation": {
+    "ok": true,
+    "result": {
+      "ok": true,
+      "reminder": {
+        "id": "rtn_5ce2e1fc448a0dfca8b91c4bfaa6340b",
+        "when": { "kind": "ticket_status", "issueId": "CAD-3005", "toStatus": "done" },
+        "event_state": "waiting",
+        "next_due_at": null
+      }
+    }
+  }
+}

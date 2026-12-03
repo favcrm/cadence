@@ -22,7 +22,9 @@ async function answer<T>(resp: Response): Promise<T> {
       body !== null && typeof body === "object" && !Array.isArray(body)
         ? (body as Record<string, unknown>)
         : undefined;
-    throw new ApiError(errorMessage(body, `${resp.status} ${resp.statusText}`), resp.status, record);
+    const error = record?.error;
+    const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : record?.code;
+    throw new ApiError(errorMessage(body, `${resp.status} ${resp.statusText}`), resp.status, { ...record, code: typeof code === "string" ? code : undefined });
   }
   return body as T;
 }
