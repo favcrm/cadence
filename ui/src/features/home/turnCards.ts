@@ -225,7 +225,7 @@ function resultObjects(entry: ThreadEntry): Record<string, unknown>[] {
  */
 export function stagedActionId(entry: ThreadEntry): string | null {
   for (const result of resultObjects(entry)) {
-    if (result.staged === true) {
+    if (result.staged === true || result.status === "staged") {
       const id = str(result.actionId) ?? str(result.action_id);
       if (id) return norm(id);
     }

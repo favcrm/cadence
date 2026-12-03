@@ -622,6 +622,13 @@ export function ThreadItemView({
     }
     case "system": {
       const e = item.entry;
+      if (e.kind === "reminder") {
+        return (
+          <Bubble who={t("Reminder")} at={time(e.created)}>
+            <div className={`chat-bubble ${bodyText} text-ink-200 whitespace-pre-wrap break-words`} data-kind="reminder">{e.text}</div>
+          </Bubble>
+        );
+      }
       if (e.payload?.source === "permission") {
         return <ThreadPermission text={e.text} readOnly={readOnly} />;
       }

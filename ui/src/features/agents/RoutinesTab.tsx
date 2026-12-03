@@ -27,6 +27,10 @@ const PRESET_CRON: Record<Exclude<FrequencyPreset, "hourly" | "custom">, string>
 };
 
 function statusMeta(r: Routine): { label: string; tone: "ok" | "warn" | "ink" } {
+  if (r.target_kind === "reminder" && r.once_at && r.next_due_at === null && r.last_run_state !== null) {
+    if (r.last_run_state === "completed") return { label: "Completed", tone: "ink" };
+    if (r.last_run_state === "expired") return { label: "Expired", tone: "ink" };
+  }
   switch (r.status) {
     case "on":
       return { label: "On", tone: "ok" };
@@ -50,6 +54,11 @@ function presetSummary(r: Routine, text: string, tz: string, viewer: string): st
 
 /** The schedule in the viewer's zone, labelled; a stored zone is never rewritten. */
 function scheduleSummary(r: Routine, t: (s: string) => string, viewer: string): string {
+  if (r.target_kind === "reminder") {
+    const due = r.once_at ?? r.next_due_at;
+    const zone = r.timezone ?? "UTC";
+    return due ? `${r.once_at ? t("Once") : t("Next occurrence")} · ${fmtInZone(due, zone) ?? fmtTime(due)} (${zone})` : `${t("No upcoming occurrence")} (${zone})`;
+  }
   if (r.trigger_kind === "event") {
     return `${t("On event:")} ${r.event_source ?? t("event")}`;
   }
@@ -63,6 +72,7 @@ function scheduleSummary(r: Routine, t: (s: string) => string, viewer: string): 
 }
 
 function targetSummary(r: Routine, t: (s: string) => string): string {
+  if (r.target_kind === "reminder") return t("Private reminder");
   if (r.target_kind === "script_then_markdown") {
     return `${t("Custom script")} → ${t("Playbook (.md)")}`;
   }
@@ -73,6 +83,7 @@ function targetSummary(r: Routine, t: (s: string) => string): string {
 }
 
 function targetPathLabel(r: Routine): string {
+  if (r.target_kind === "reminder") return r.reminder_text ?? "";
   if (r.target_kind === "script_then_markdown") {
     return `${r.script_path ?? ""} → ${r.markdown_path ?? ""}`;
   }
@@ -454,7 +465,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
       setOpenId(null);
       setDetail(null);
       load();
-      c.toast("ok", t("Routine removed."));
+      c.toast("ok", t(r.target_kind === "reminder" ? "Reminder cancelled." : "Routine removed."));
     } catch (e: unknown) {
       setActionErr(e instanceof ApiError ? e.message : t("Could not remove routine."));
     } finally {
@@ -488,11 +499,11 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   };
 
   const drawerMenu: DrawerMenuItem[] =
-    activeRoutine && canMutate
+    activeRoutine && canMutate && !(activeRoutine.target_kind === "reminder" && activeRoutine.once_at && activeRoutine.next_due_at == null)
       ? [
           {
             key: "delete",
-            label: t("Delete routine"),
+            label: t(activeRoutine.target_kind === "reminder" ? "Cancel reminder" : "Delete routine"),
             destructive: true,
             disabled: busy,
             onSelect: () => {
@@ -1016,7 +1027,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           }}
           menu={drawerMenu}
           secondary={
-            canMutate && activeRoutine.status === "on" ? (
+            canMutate && activeRoutine.status === "on" && (activeRoutine.target_kind !== "reminder" || !activeRoutine.once_at) ? (
               <Button
                 size="sm"
                 variant="secondary"
@@ -1029,7 +1040,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           }
           primary={
             canMutate ? (
-              activeRoutine.status === "waiting_approval" ? (
+              activeRoutine.target_kind === "reminder" && activeRoutine.once_at ? undefined : activeRoutine.status === "waiting_approval" ? (
                 <Button
                   size="sm"
                   variant="primary"
@@ -1047,7 +1058,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                 >
                   {t("Resume")}
                 </Button>
-              ) : activeRoutine.status === "on" ? (
+              ) : activeRoutine.status === "on" && activeRoutine.target_kind !== "reminder" ? (
                 <Button
                   size="sm"
                   variant="primary"
@@ -1072,7 +1083,8 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                   )}
 
                   <div className="rtn-card-box">
-                    <span className="slabel">{t("What runs")}</span>
+                    <span className="slabel">{t(activeRoutine.target_kind === "reminder" ? "Reminder" : "What runs")}</span>
+                    {activeRoutine.target_kind === "reminder" && <p className="text-label whitespace-pre-wrap break-words">{activeRoutine.reminder_text}</p>}
                     {activeRoutine.markdown_path && (
                       <dl className="space-y-1">
                         <div className="rtn-kv">
@@ -1122,7 +1134,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                         <dt>{t("Trigger")}</dt>
                         <dd>{scheduleSummary(activeRoutine, t, viewerZone)}</dd>
                       </div>
-                      {activeRoutine.next_due_at && (
+                      {activeRoutine.target_kind !== "reminder" && activeRoutine.next_due_at && (
                         <div className="rtn-kv">
                           <dt>{t("Next slot")}</dt>
                           <dd className="num">{fmtInZone(activeRoutine.next_due_at, viewerZone) ?? fmtTime(activeRoutine.next_due_at)}</dd>
@@ -1135,7 +1147,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                         </div>
                       )}
                     </dl>
-                    {canMutate && (
+                    {canMutate && activeRoutine.target_kind !== "reminder" && (
                       <div className="rtn-field mt-2">
                         {c.operator && (
                           <>
@@ -1193,7 +1205,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                     )}
                   </div>
 
-                  {activeRoutine.checklist.length > 0 && (
+                  {activeRoutine.target_kind !== "reminder" && activeRoutine.checklist.length > 0 && (
                     <div className="rtn-card-box">
                       <span className="slabel">{t("Checklist")}</span>
                       <ul className="space-y-1.5 text-label">

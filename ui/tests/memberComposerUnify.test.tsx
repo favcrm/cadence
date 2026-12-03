@@ -88,6 +88,7 @@ async function main(): Promise<void> {
   let sendStatus = 200;
   let conversationId = "tc_member_home_1";
   let historyEntries: Array<Record<string, unknown>> = [];
+  let decisionRows: unknown[] = [];
   let holdMasterState: (() => void) | null = null;
   let masterStateGate: Promise<void> | null = null;
   const streamControllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
@@ -121,6 +122,9 @@ async function main(): Promise<void> {
       const method = init?.method ?? "GET";
       const parsedBody = init?.body ? (JSON.parse(init.body) as unknown) : undefined;
       requests.push({ method, url: `${url.pathname}${url.search}`, body: parsedBody });
+      if (url.pathname === "/api/assist/actions") {
+        return Response.json({ actions: decisionRows });
+      }
 
       if (url.pathname === "/api/member-assistant/state") {
         return new Response(
@@ -643,6 +647,46 @@ async function main(): Promise<void> {
     rootLegacy.unmount();
     rootUnified.unmount();
   });
+
+  // A member has no workspace approval rail. A private reminder still
+  // opens from its originating turn, without exposing another action there.
+  const { readFileSync } = require<{ readFileSync(path: string, encoding: "utf8"): string }>("node:fs");
+  const fixture = JSON.parse(readFileSync("tests/fixtures/chat-cards/reminder.json", "utf8"));
+  const otherId = "b".repeat(32);
+  decisionRows = [
+    fixture.proposal,
+    {
+      id: otherId, tool: "app_call", status: "pending", createdAt: fixture.proposal.createdAt,
+      input: { app: "crm", subject: "Unrelated workspace action", operation: "records.create", args: "{}" },
+    },
+  ];
+  conversationId = "tc_member_reminders";
+  historyEntries = [
+    { id: "csrid_reminder_1", role: "operator", kind: "message", text: "Remind me tomorrow at nine." },
+    { id: "csrid_reminder_2", role: "agent", kind: "tool_call", text: 'use_tool {"id":"cadence:reminder_propose"}' },
+    { id: "csrid_reminder_3", role: "agent", kind: "tool_result", text: JSON.stringify(fixture.tool_result) },
+    { id: "csrid_reminder_4", role: "agent", kind: "tool_result", text: JSON.stringify({ staged: true, action_id: otherId }) },
+    { id: "csrid_reminder_5", role: "agent", kind: "turn_result", text: "Review the reminder below." },
+  ];
+  const memberRoot = createRoot(host);
+  await React.act(async () => {
+    memberRoot.render(
+      React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
+        scope: "sess_reminders:user_member", viewerSub: "user_member", readOnly: false,
+        onOpenIssue: () => undefined, decisions: false,
+      })),
+    );
+  });
+  await flush();
+  await flush();
+  const proposal = host.querySelector<HTMLElement>(`[data-staged-id="${fixture.proposal.id}"] [data-staged-review]`);
+  assert(proposal !== null, "member's private thread shows its reminder proposal");
+  assert(host.querySelector(`[data-staged-id="${otherId}"]`) === null, "member reminder view does not surface unrelated decisions");
+  assert(requests.some((r) => r.url === `/api/assist/actions?conversation=${conversationId}`), "action read stays bound to member conversation");
+  await React.act(async () => { proposal?.click(); });
+  const zone = win.document.querySelector("#reminder-zone") as HTMLInputElement | null;
+  assert(zone?.value === "Asia/Hong_Kong", "member opens the existing reminder approval drawer");
+  await React.act(async () => { memberRoot.unmount(); });
   resetPrivateSession();
   console.log("memberComposerUnify checks passed");
 }

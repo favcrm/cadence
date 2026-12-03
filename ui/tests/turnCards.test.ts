@@ -164,6 +164,18 @@ const appRow = (id: string, status = "pending") =>
   check(stagedInTurn([inboxPage], rows).length === 0, "inbox listings with items never stage cards");
 }
 
+// CAD-2986: the hosted action row and tool result are copied from the API fixture.
+{
+  const fixture = JSON.parse(require("fs").readFileSync(require("path").join(require("process").cwd(), "tests", "fixtures", "chat-cards", "reminder.json"), "utf8"));
+  const proposal = parseStagedRow(fixture.proposal);
+  check(proposal?.kind === "reminder_propose", "the action row parses as a private reminder");
+  check(proposal?.reminder?.text === "Private: call my doctor", "the exact text is editable");
+  check(proposal?.reminder?.timezone === "Asia/Hong_Kong", "the confirmed zone is preserved");
+  check(proposal?.reminderNextDueAt === 1896138000, "the staged next occurrence is displayed");
+  const turn = stagedInTurn([result(JSON.stringify(fixture.tool_result))], proposal ? [proposal] : []);
+  check(turn[0]?.id === fixture.proposal.id, "the proposal is attached to the staging turn");
+}
+
 // A connected effect: the AOS-647 contract fixture, copied from
 // agenticos-v2 packages/contracts/fixtures/chat-cards (staging 9f7f3fdd).
 {

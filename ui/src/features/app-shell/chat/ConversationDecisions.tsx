@@ -15,6 +15,7 @@ export default function ConversationDecisions({
   onReview,
   store: shared,
   canAlwaysAllow = false,
+  showActivity = true,
 }: {
   conversation: string;
   revision: number | string;
@@ -24,6 +25,8 @@ export default function ConversationDecisions({
   store?: DecisionsStore;
   /** Signed-in members see Always allow on custom MCP cards; `agenticos-v2` authoritatively enforces `403 owner_required` on shared servers and non-MCP actions. */
   canAlwaysAllow?: boolean;
+  /** A surface with inline chips can mount just the review drawer. */
+  showActivity?: boolean;
 }) {
   const t = useTranslate();
   const [store] = useState(() => shared ?? conversationDecisions(conversation));
@@ -145,7 +148,7 @@ export default function ConversationDecisions({
   return (
     <>
       {decisions.notice && review === null && <p className="m-0 text-label text-ink-300" role="status">{noticeText(decisions.notice, t)}</p>}
-      {(decisions.phase === "error" || decisions.phase === "unavailable" || active.length > 0) && (
+      {showActivity && (decisions.phase === "error" || decisions.phase === "unavailable" || active.length > 0) && (
         <section ref={activity} className="app-assistant-activity" aria-label={t("Decisions")} tabIndex={-1}>
           {decisions.phase === "error" && (
             <p className="text-label text-fail" role="alert">
@@ -181,7 +184,7 @@ export default function ConversationDecisions({
           })}
         </section>
       )}
-      {history.length > 0 && (
+      {showActivity && history.length > 0 && (
         <details className="app-decision-history">
           <summary ref={historySummary} className="text-label text-ink-300">{t("Updates")} ({history.length})</summary>
           <ul>

@@ -1,0 +1,34 @@
+{
+  "proposal": {
+    "id": "fce2e1fc448a0dfca8b91c4bfaa6340b",
+    "tool": "reminder_propose",
+    "input": {
+      "text": "Private: call my doctor",
+      "timezone": "Asia/Hong_Kong",
+      "at": "2030-02-01T09:00+08:00",
+      "next_due_at": 1896138000
+    },
+    "createdAt": 1893456000000,
+    "status": "pending",
+    "title": "Schedule reminder",
+    "subject": "This private chat",
+    "proposer": { "scope": "personal", "label": "Your assistant" }
+  },
+  "tool_result": {
+    "status": "staged",
+    "action_id": "fce2e1fc448a0dfca8b91c4bfaa6340b",
+    "next_due_at": 1896138000,
+    "timezone": "Asia/Hong_Kong"
+  },
+  "confirmation": {
+    "ok": true,
+    "result": {
+      "ok": true,
+      "reminder": {
+        "id": "rtn_fce2e1fc448a0dfca8b91c4bfaa6340b",
+        "next_due_at": 1896138000,
+        "timezone": "Asia/Hong_Kong"
+      }
+    }
+  }
+}

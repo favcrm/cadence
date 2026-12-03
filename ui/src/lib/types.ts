@@ -2543,7 +2543,9 @@ export interface Routine {
   interval_mins: number | null;
   timezone: string | null;
   event_source: string | null;
-  target_kind: "markdown" | "script" | "script_then_markdown";
+  target_kind: "markdown" | "script" | "script_then_markdown" | "reminder";
+  once_at?: number | null;
+  reminder_text?: string;
   markdown_path: string | null;
   approved_rev: string | null;
   current_rev: string | null;

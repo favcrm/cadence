@@ -5,6 +5,7 @@ import { decideAccessRequest, type AccessOutcome, type AccessRequestDuration, ty
 import { decideShareRequest, type ShareOutcome } from "../home/shareRequest";
 import { isBatchActive } from "./actionBatch";
 import { failureReason, hasPendingExternalUncertainty, isExternalToolDecision, outcomeOf, parseStagedList, type StagedOutcome, type StagedWrite } from "./stagedWrite";
+import type { ReminderInput } from "./stagedWrite";
 
 /**
  * CAD-2186: the owner's staged decisions as one shared store. The To do rail
@@ -33,7 +34,7 @@ export type Attempt =
   | { phase: "refused"; message: string };
 
 export type Verb = "approve" | "deny";
-export type DecideResult = "decided" | "elsewhere" | "access" | "unconfirmed" | "unavailable";
+export type DecideResult = "decided" | "elsewhere" | "access" | "refused" | "unconfirmed" | "unavailable";
 
 export interface DecisionNotice {
   outcome: StagedOutcome | "elsewhere" | "still-waiting";
@@ -87,7 +88,12 @@ const isActionableWrite = (row: StagedWrite): boolean =>
   row.kind === "action_batch" && row.batch ? isBatchActive(row.batch) : row.status === "pending";
 
 /** Each store owns one conversation; omission selects the owner's Home. */
-export function createDecisionsStore(conversation: string | null, retain: (unresolved: boolean) => void = () => {}, endpoint?: { endpointId: string; deliveryId: string; actionId: string }) {
+export function createDecisionsStore(
+  conversation: string | null,
+  retain: (unresolved: boolean) => void = () => {},
+  endpoint?: { endpointId: string; deliveryId: string; actionId: string },
+  onlyKind?: StagedWrite["kind"],
+) {
   const selector = endpoint
     ? `?${new URLSearchParams({ endpoint_id: endpoint.endpointId, delivery_id: endpoint.deliveryId, action_id: endpoint.actionId })}`
     : conversation === null ? "" : `?conversation=${encodeURIComponent(conversation)}`;
@@ -180,8 +186,9 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
         patch({ phase: "unavailable", rows: [] });
         return null;
       }
-      const rows = ok ? parseStagedList(body) : null;
-      if (rows === null) throw new Error("unreadable");
+      const parsed = ok ? parseStagedList(body) : null;
+      if (parsed === null) throw new Error("unreadable");
+      const rows = onlyKind === undefined ? parsed : parsed.filter((row) => row.kind === onlyKind);
       failures = 0;
       listSource = {
         rows,
@@ -284,7 +291,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
   }
 
   /** Approve or deny one decision. Never retries; never submits twice. */
-  async function decide(id: string, verb: Verb, reason?: string): Promise<DecideResult> {
+  async function decide(id: string, verb: Verb, reason?: string, reminder?: ReminderInput): Promise<DecideResult> {
     const epoch = lifetime;
     const current = state.rows.find((r) => r.id === id);
     // One decision at a time: a second click while one is in flight is dropped.
@@ -294,7 +301,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     if (state.attempts.get(id)?.phase === "unconfirmed") return "unconfirmed";
     setAttempt(id, { phase: "busy", verb });
     const note = verb === "deny" && typeof reason === "string" ? reason.trim().slice(0, 500) : "";
-    const payload = note ? JSON.stringify({ reason: note }) : "{}";
+    const payload = JSON.stringify(note ? { reason: note } : verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder } : {});
     let status = 0;
     try {
       status = await withPrivateOperation(async (operation) => {
@@ -321,6 +328,10 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     if (status === 403 || status === 401) {
       setAttempt(id, { phase: "access" });
       return "access";
+    }
+    if (status === 400 && current.kind === "reminder_propose") {
+      setAttempt(id, { phase: "refused", message: "Choose a future time with an explicit offset that matches the time zone." });
+      return "refused";
     }
     if (status === 409 || status === 404) {
       await reloadDecisions();
