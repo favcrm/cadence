@@ -7,7 +7,7 @@ import { splitFrontmatter } from "./citations";
 import { HEADING_ID_PREFIX, headingSlug, issueHeadingId } from "./headingSlug";
 
 type Heading = { id: string; text: string; level: number };
-type ReaderInfo = { title?: { text: string; id: string | undefined }; headings: Heading[] };
+type ReaderInfo = { title?: { text: string; id: string | undefined }; headings: Heading[]; legacyFootnoteId?: string };
 type ReaderNode = {
   type: string;
   depth?: number;
@@ -70,9 +70,14 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
     const issued = new Set<string>();
     const title = result.title === undefined ? undefined : { text: result.title, id: issueHeadingId(result.title, issued) };
     const headings: Heading[] = [];
+    let legacyFootnoteId: string | undefined;
     // Use rendered text, including Md's policy-controlled fallback text, as existing fragments do.
     article.current?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6").forEach((heading) => {
-      if (heading.id === "footnote-label") return;
+      if (heading.id === "footnote-label") {
+        // Preserve the old fragment without changing GFM's reference IDs or exposing the heading in the outline.
+        legacyFootnoteId = issueHeadingId(heading.textContent ?? "", issued);
+        return;
+      }
       const text = heading.textContent ?? "";
       const id = issueHeadingId(text, issued);
       if (id) {
@@ -84,14 +89,17 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
         heading.removeAttribute("tabindex");
       }
     });
-    setState({ source: result, info: { title, headings } });
+    setState({ source: result, info: { title, headings, legacyFootnoteId } });
   }, [result]);
   useLayoutEffect(() => {
     const scroll = () => {
       let target: string;
       try { target = headingSlug(decodeURIComponent(location.hash.slice(1))); } catch { return; }
       if (!target) return;
-      const element = document.getElementById(HEADING_ID_PREFIX + target);
+      const id = HEADING_ID_PREFIX + target;
+      const element = id === info.legacyFootnoteId
+        ? article.current?.querySelector("[data-footnotes]")
+        : document.getElementById(id);
       if (element && root.current?.contains(element)) element.scrollIntoView();
     };
     scroll();

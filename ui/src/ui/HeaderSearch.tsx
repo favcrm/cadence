@@ -72,6 +72,10 @@ export interface HeaderSearchHandle {
   openWiki(trigger: HTMLElement): void;
 }
 
+export function searchShortcutHint(): string {
+  return /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+}
+
 /**
  * Workspace-wide search over loaded issue cards and the existing Wiki search.
  * Each group keeps its own loading, error and empty state.
@@ -93,7 +97,7 @@ export default function HeaderSearch({
   const t = useTranslate();
   const inWikiMode = wikiDiscovery && !noWiki;
   const label = t(inWikiMode ? "Search wiki" : noWiki ? "Search issues" : "Search workspace");
-  const shortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+  const shortcut = searchShortcutHint();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<{ href: string; explicit: boolean } | null>(null);
@@ -358,7 +362,12 @@ export default function HeaderSearch({
                 <section aria-labelledby="header-search-wiki-h">
                   <h3 id="header-search-wiki-h" className="slabel">{t(trimmed ? "Search results" : "Recently updated")}</h3>
                   {discovery.state.status === "loading" ? <p role="status" className="text-label text-ink-400">{t(trimmed ? "Searching knowledge…" : "Loading recent pages…")}</p>
-                    : discovery.state.status === "error" ? <p role="alert" className="text-label text-fail">{t("Wiki search failed.")} <button type="button" className="lnk" onClick={discovery.retry}>{t("Retry")}</button></p>
+                    : discovery.state.status === "error" ? <p role="alert" className="text-label text-fail">
+                      {t("Wiki search failed.")} <button type="button" className="lnk" onClick={() => {
+                        inputRef.current?.focus();
+                        discovery.retry();
+                      }}>{t("Retry")}</button>
+                    </p>
                     : discoveryRows.length === 0 ? <p className="text-label text-ink-400">{t(trimmed ? "No wiki results." : "No recently updated pages.")}</p>
                     : <ResultList rows={discoveryRows} offset={0} active={active} onHover={hoverRow} onFocus={setActive} onPick={choose} />}
                 </section>

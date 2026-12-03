@@ -1066,6 +1066,7 @@
 
 @media (max-width: 1023px) {
   .wk-bar .btn,
+  .wk-document-actions .btn,
   .wk-dialog .btn,
   .wk-newrow .btn,
   .wk-drop .btn { min-height: 44px; height: auto; }

@@ -150,6 +150,7 @@ const zhTW: Record<string, string> = {
   "No workspace files.": "沒有工作區檔案。", "Wiki search failed.": "知識庫搜尋失敗。", "No wiki results.": "找不到符合的知識庫項目。",
   "Full-text search": "全文搜尋", "Loading recent pages…": "正在載入最近更新的頁面…", "Search results": "搜尋結果", "On this page": "本頁目錄",
   "Workspace files": "工作區檔案", "Loading files…": "正在載入檔案…",
+  "Restricted files": "受限檔案", "More": "更多",
   "Home": "首頁", "Overview": "總覽", "Projects": "專案", "Apps": "應用程式", "Agents": "代理程式", "Wiki": "知識庫", "Outbox": "寄件匣", "Settings": "設定", "Sign in": "登入", "Account": "帳戶", "Account menu": "帳戶選單", "Sign out": "登出", "Theme": "佈景主題", "System": "系統", "Light": "淺色", "Dark": "深色",
   "Language": "語言", "Follow organization": "依組織設定", "English": "English", "Traditional Chinese": "繁體中文", "Organization default": "組織預設語言", "Save": "儲存", "Saving…": "儲存中…", "Language preference saved.": "語言偏好已儲存。", "Could not save language preference.": "無法儲存語言偏好。",
   "Preferences": "偏好設定",

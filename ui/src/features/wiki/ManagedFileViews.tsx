@@ -65,7 +65,7 @@ export function ManagedFileResults({ rows, linked = false, protectedFiles = fals
 
 type FileAction = "approve" | "archive" | "restore";
 
-function FileContent({ row, readOnly, choose, navHref }: { row: WikiManagedFile; readOnly: boolean; choose: (action: FileAction) => void; navHref: (route: Route) => string }) {
+function FileContent({ row, readOnly, choose }: { row: WikiManagedFile; readOnly: boolean; choose: (action: FileAction) => void }) {
   const t = useTranslate();
   const { id, version, title } = row.file;
   const kind = (ARTIFACT_KINDS as readonly string[]).includes(row.file.kind) ? row.file.kind as ArtifactKind : null;
@@ -77,7 +77,7 @@ function FileContent({ row, readOnly, choose, navHref }: { row: WikiManagedFile;
   const canRestore = !readOnly && row.actions.restore;
   const download = data && kind ? <Button variant={canApprove ? "secondary" : "primary"} onClick={() => saveBytes(data.bytes, data.mime, downloadName(title, kind, data.mime))}>{t("Download")}</Button> : null;
   const header = (_title?: string, titleId?: string) => <WikiDocumentHeader
-    breadcrumb={<Link className="text-accent hover:underline" href={navHref({ screen: "wiki", mode: "browse", path: null, query: null })}>← {t("Files")}</Link>}
+    breadcrumb={null}
     title={title}
     titleId={titleId}
     metadata={<p className="wk-meta">{t("Version")} {version}{row.document ? ` · ${t(row.document.stage.replaceAll("_", " "))} · ${row.document.type}` : ""}</p>}
@@ -137,14 +137,14 @@ export function ManagedFilePane({ id, version, readOnly, navHref, onChange }: { 
   const label = t(action === "archive" ? "Archive" : action === "restore" ? "Restore" : "Approve");
   return (
     <section className="grid min-w-0 gap-4 p-4">
-      {!row && <Link className="text-accent hover:underline" href={navHref({ screen: "wiki", mode: "browse", path: null, query: null })}>← {t("Files")}</Link>}
+      <Link className="text-accent hover:underline" href={navHref({ screen: "wiki", mode: "browse", path: null, query: null })}>← {t("Files")}</Link>
       {error && (
         <p role="alert" className="text-fail">
           {error} <button className="lnk" type="button" onClick={() => setAttempt((n) => n + 1)}>{t("Retry")}</button>
         </p>
       )}
       {!row && !error && <p role="status">{t("Loading file…")}</p>}
-      {row && <FileContent row={row} readOnly={readOnly} navHref={navHref} choose={(next) => { setActionError(null); setAction(next); }} />}
+      {row && <FileContent row={row} readOnly={readOnly} choose={(next) => { setActionError(null); setAction(next); }} />}
       {action && row && <ConfirmDialog
         title={t(action === "approve" ? "Approve document?" : action === "archive" ? "Archive document?" : "Restore document?")}
         body={<p>{action === "approve"

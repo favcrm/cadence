@@ -1,9 +1,9 @@
-import { useTranslate } from "../../lib/locale";
+import { useLocale, useTranslate } from "../../lib/locale";
 import type { Route } from "../../lib/router";
+import { searchShortcutHint } from "../../ui/HeaderSearch";
 import Link from "../../ui/Link";
 import { IconSearch } from "../../ui/icons";
 import { useWikiDiscovery, discoveryRoute } from "./discovery";
-import { relTime } from "./history";
 import { managedRoute, useManagedFiles } from "./ManagedFileViews";
 import { parentPath } from "./paths";
 import { KindIcon } from "./shared";
@@ -16,6 +16,7 @@ export default function WikiHome({ navHref, managedFiles, trashHref, onWikiSearc
   onWikiSearch?: (trigger: HTMLElement) => void;
 }) {
   const t = useTranslate();
+  const { formatRelativeTime } = useLocale();
   const { state, retry } = useWikiDiscovery("", true);
   const files = useManagedFiles({ path: "" }, !!managedFiles);
   const root = { screen: "wiki", mode: "browse", path: null, query: null } as const;
@@ -38,7 +39,7 @@ export default function WikiHome({ navHref, managedFiles, trashHref, onWikiSearc
         </details>}
       </header>
       <button className="wk-home-search" type="button" onClick={(event) => onWikiSearch?.(event.currentTarget)}>
-        <IconSearch size={18} /><span>{t("Search wiki")}</span><kbd aria-hidden="true">Ctrl K</kbd>
+        <IconSearch size={18} /><span>{t("Search wiki")}</span><kbd aria-hidden="true">{searchShortcutHint()}</kbd>
       </button>
       <section className="wk-home-section" aria-labelledby="wk-home-recent">
         <h2 id="wk-home-recent">{t("Recently updated")}</h2>
@@ -46,7 +47,7 @@ export default function WikiHome({ navHref, managedFiles, trashHref, onWikiSearc
           : state.status === "error" ? <p role="alert">{t("Could not load recent pages.")} <button type="button" className="lnk" onClick={retry}>{t("Retry")}</button></p>
           : state.rows.length === 0 ? <p>{t("No recently updated pages.")}</p>
           : <ul className="wk-home-records">{state.rows.map((row) => row.kind === "page" && <li key={row.path}>
-            <Link href={navHref(discoveryRoute(row))}><KindIcon kind="page" /><span className="wk-home-record-title">{row.title}</span><span className="wk-home-record-path">{parentPath(row.path) || "/"}</span><time dateTime={row.updated_at} title={row.updated_at}>{relTime(row.updated_at)}</time></Link>
+            <Link href={navHref(discoveryRoute(row))}><KindIcon kind="page" /><span className="wk-home-record-title">{row.title}</span><span className="wk-home-record-path">{parentPath(row.path) || "/"}</span><time dateTime={row.updated_at} title={row.updated_at}>{formatRelativeTime(row.updated_at)}</time></Link>
           </li>)}</ul>}
       </section>
       {managedFiles && <section className="wk-home-section" aria-labelledby="wk-home-files">
