@@ -3,7 +3,6 @@ import { api, ApiError } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import type { CalendarBoardSetup, ConnectionAssetsPayload } from "../../lib/types";
 import Button from "../../ui/Button";
-import type { HostedReturn } from "./connectionsView";
 import { hostedConnectError, hostedConnectUrl, UI_HOSTED_REFUSED } from "./hostedConnect";
 
 type Mode = "personal" | "shared";
@@ -62,12 +61,12 @@ export function useCalendarSetup(enabled: boolean) {
   return { state, refresh };
 }
 
-export default function CalendarSetup({ state, refresh, onChanged, outcome, onDismiss }: {
+export default function CalendarSetup({ state, refresh, onChanged, signInIncomplete, onDismiss }: {
   state: Load;
   refresh: () => void;
   onChanged: (connectionId: string) => void;
-  outcome?: HostedReturn["outcome"] | null;
-  onDismiss?: () => void;
+  signInIncomplete: boolean;
+  onDismiss: () => void;
 }) {
   const t = useTranslate();
   const headingId = useId();
@@ -81,19 +80,13 @@ export default function CalendarSetup({ state, refresh, onChanged, outcome, onDi
     onChanged(connectionId);
   };
   if (state === "unsupported") return null;
-  const needsCalendar = typeof state === "object" && state.availability === "available" && (
-    (state.personal?.status === "active" && state.personal.selected_calendar === null) ||
-    (state.can_share && state.shared?.status === "active" && state.shared.selected_calendar === null)
-  );
   return (
     <section className="min-w-0 space-y-2 mb-4" aria-labelledby={headingId}>
       <h2 ref={heading} id={headingId} tabIndex={-1} className="slabel">Google Calendar</h2>
-      {outcome && (outcome !== "connected" || needsCalendar) && (
-        <div className="flex flex-wrap items-center gap-2" role={outcome === "connected" ? "status" : "alert"}>
-          <p className={`text-label min-w-0 flex-1 ${outcome === "connected" ? "text-ink-300" : "text-fail"}`}>
-            {outcome !== "connected"
-              ? t("Google Calendar sign-in did not complete. Try again from the same access mode below.")
-              : t("Choose a calendar in the access mode you connected to finish setup.")}
+      {signInIncomplete && (
+        <div className="flex flex-wrap items-center gap-2" role="alert">
+          <p className="text-label min-w-0 flex-1 text-fail">
+            {t("Google Calendar sign-in did not complete. Try again from the same access mode below.")}
           </p>
           <Button size="sm" variant="ghost" onClick={onDismiss}>{t("Dismiss")}</Button>
         </div>
@@ -240,7 +233,13 @@ function CalendarLane({ mode, lane, available, refresh, onChanged }: {
         <div className="min-w-0 space-y-1">
           <h3 id={titleId} className="text-label font-medium text-ink-100">{personal ? t("User only") : t("Workspace shared")}</h3>
           <p className="text-label text-ink-400 break-words">{personal ? t("Only you can use the calendar you select.") : t("Authorised members and agents can use the calendar you select.")}</p>
-          {lane !== null && <p className="text-label text-ink-300 break-words">{active ? lane.selected_calendar ?? t("No calendar pinned") : t("Reconnect needed")}</p>}
+          {lane !== null && (
+            <p className="text-label text-ink-300 break-words">
+              {active
+                ? lane.selected_calendar ?? t(available ? "Choose a calendar to finish setup." : "No calendar pinned")
+                : t("Reconnect needed")}
+            </p>
+          )}
         </div>
         {!confirmDisconnect && picker === null && (
           <div className="flex flex-wrap gap-1.5">

@@ -462,7 +462,7 @@ function ConnectionsIndex({
   };
   const calendarProps = {
     state: calendarSetup.state,
-    outcome: calendarOutcome,
+    signInIncomplete: calendarOutcome === "failed" || calendarOutcome === "cancelled",
     onDismiss: () => setReturned(null),
     refresh: calendarSetup.refresh,
     onChanged: (connectionId: string) => {

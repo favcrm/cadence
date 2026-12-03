@@ -2684,7 +2684,7 @@ Object.assign(zhTW, {
   "Could not confirm that the calendar was pinned. Reload before retrying.": "無法確認日曆已指定。請重新載入再試。",
   "Could not confirm that Google Calendar was disconnected. Reload before retrying.": "無法確認 Google 日曆已中斷連線。請重新載入再試。",
   "Google Calendar sign-in did not complete. Try again from the same access mode below.": "Google 日曆登入未完成。請在下方使用相同的存取模式重試。",
-  "Choose a calendar in the access mode you connected to finish setup.": "請在你連接的存取模式下選擇日曆，以完成設定。",
+  "Choose a calendar to finish setup.": "請選擇日曆以完成設定。",
   "The deployment did not return a secure sign-in link — nothing was changed.": "系統未傳回安全的登入連結，未有任何變更。",
   "Hosted connections are not available for this service here — nothing was changed.": "此服務在這裏不支援託管連線，未有任何變更。",
   "Could not start the hosted sign-in. Reload the board and try again — nothing was changed.": "無法開始託管登入。請重新載入工作區再試，未有任何變更。",
