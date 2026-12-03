@@ -22,6 +22,9 @@
 .canvas-drawer[data-surface="app"][data-mode="cover"] { animation-name: canvas-app-in; }
 .canvas-drawer[data-mode="sheet"] { width: 100%; left: 0; border-left: 0; animation-name: sheet-in; }
 .canvas-drawer[data-wiki-receipt-canvas] {
+  /* Override the native dialog's centered, content-sized box. */
+  inset: 0 0 0 auto;
+  height: auto;
   width: min(32rem, 100%);
   max-height: none;
   margin: 0;
