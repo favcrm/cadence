@@ -143,8 +143,7 @@ const zhTW: Record<string, string> = {
   "Your assistant is on Home": "你的助理在首頁", "Conversations with agents here are for the workspace operator.": "此處與代理程式的對話僅供工作區操作員使用。", "Open Home": "開啟首頁", "Conversations with agents are for the operator": "與代理程式的對話僅供操作員使用", "You can still see what this agent is working on.": "你仍可查看此代理程式正在處理的工作。", "Chat with a profile isn’t available on hosted boards yet. It works on issues started under its profile.": "託管看板尚未支援與此設定檔對話。它會處理以此設定檔啟動的議題。",
   "Conversation with {alias}": "與 {alias} 的對話", "Back to Agents": "返回代理程式", "{alias} details": "{alias} 詳細資料", "Close details": "關閉詳細資料", "No messages with {alias} yet.": "尚未與 {alias} 對話。", "Recruit an agent": "招募代理程式", "No agents match “{query}”.": "沒有符合「{query}」的代理程式。", "Clear search": "清除搜尋", "Not running": "未執行", "Stopped and mailboxes": "已停止與收件匣", "No current agents. Search to find stopped agents and mailboxes.": "目前沒有代理程式。搜尋即可找到已停止的代理程式與收件匣。", "Some details aren’t available on this board.": "此看板無法提供部分詳情。", "{alias} can’t reply here yet": "{alias} 暫時無法在此回覆", "It has no runtime connected to this board. Connect one to talk to it here.": "此看板尚未連接它的執行環境。連接後即可在此對話。", "This is a mailbox, not an agent": "這是收件匣，不是代理程式", "Mail waits here until an agent reads it.": "郵件會在此等候代理程式讀取。", "No agent named {alias}": "沒有名為 {alias} 的代理程式", "It may have been removed. Pick another agent from the list.": "它可能已被移除。請從清單選擇其他代理程式。", "Manage profile": "管理個人資料",
   "Collapse sidebar": "收合側邊欄", "Expand sidebar": "展開側邊欄", "Close navigation": "關閉導覽",
-  "Type an issue ID, title word, owner or tag. Issue search covers card fields only, not descriptions or comments.": "輸入議題編號、標題字詞、負責人或標籤。議題搜尋僅涵蓋卡片欄位，不包括描述或留言。",
-  "Search issues…": "搜尋議題…", "Search issues by ID, title, owner or tag…": "依編號、標題、負責人或標籤搜尋議題…",
+  "Search issues…": "搜尋議題…",
   "The wiki isn’t available on this board.": "此看板尚未提供知識庫。", "This board carries the tracker, apps and the assistant.": "此看板僅提供議題、應用程式與助理。", "Back to Home": "返回首頁",
   "Home": "首頁", "Overview": "總覽", "Projects": "專案", "Apps": "應用程式", "Agents": "代理程式", "Wiki": "知識庫", "Outbox": "寄件匣", "Settings": "設定", "Sign in": "登入", "Account": "帳戶", "Account menu": "帳戶選單", "Sign out": "登出", "Theme": "佈景主題", "System": "系統", "Light": "淺色", "Dark": "深色",
   "Language": "語言", "Follow organization": "依組織設定", "English": "English", "Traditional Chinese": "繁體中文", "Organization default": "組織預設語言", "Save": "儲存", "Saving…": "儲存中…", "Language preference saved.": "語言偏好已儲存。", "Could not save language preference.": "無法儲存語言偏好。",
@@ -1645,19 +1644,20 @@ Object.assign(zhTW, {
 });
 
 Object.assign(zhTW, {
-  "Search issues and knowledge…": "搜尋議題與知識庫…", "Search issues and knowledge": "搜尋議題與知識庫",
-  "Search issues by ID, title, owner or tag, or knowledge…": "依編號、標題、負責人或標籤搜尋議題，或搜尋知識庫…", "Search scope": "搜尋範圍",
+  "Search issues and knowledge": "搜尋議題與知識庫",
+  "Search workspace": "搜尋工作區", "Search workspace…": "搜尋工作區…",
+  "Close search": "關閉搜尋", "Workspace-wide": "整個工作區", "Navigate": "移動選取",
+  "Find an issue": "尋找議題", "Find an issue or Wiki page": "尋找議題或知識庫頁面",
+  "Search issues by ID, title, owner, or tag. Descriptions and comments are not searched.": "依編號、標題、負責人或標籤搜尋議題。不搜尋描述或留言。",
   "Knowledge": "知識庫", "Loading issues…": "正在載入議題…", "Searching knowledge…": "正在搜尋知識庫…",
   "Issues could not load: {error}": "無法載入議題：{error}", "Issues could not load.": "無法載入議題。",
   "Issue list could not refresh: {error}. Matches below come from the last loaded list.": "無法重新整理議題清單：{error}。下方符合項目來自上次載入的清單。",
-  "No issues match “{q}” in {p}.": "在 {p} 中沒有符合「{q}」的議題。", "No issues match “{q}”.": "沒有符合「{q}」的議題。",
+  "No issues match “{q}”.": "沒有符合「{q}」的議題。",
   "For example, CAD-123 or CAD123.": "例如 CAD-123 或 CAD123。",
-  "Try All projects.": "請試選「所有專案」。",
   "More than one issue matches this ID. Select a result or type the ID with its hyphen.": "此編號符合多個議題。請選取一個結果，或輸入含連字號的完整編號。",
   "No knowledge matches “{q}”.": "沒有符合「{q}」的知識庫內容。",
   "Knowledge search failed: {message}. Issue matches above are unaffected.": "知識庫搜尋失敗：{message}。上方的議題符合項目不受影響。",
   "Showing the first {n} of each group. Refine your search to narrow results.": "每組僅顯示前 {n} 筆。請縮小搜尋範圍以精簡結果。",
-  "Type an issue ID, title word, owner or tag. Knowledge comes from the Wiki. Issue search covers card fields only, not descriptions or comments.": "輸入議題編號、標題字詞、負責人或標籤。知識庫內容來自 Wiki。議題搜尋只涵蓋卡片欄位，不含描述或留言。",
   "container": "容器", "bug": "錯誤", "spike": "研究", "pages": "頁面", "images": "圖片", "video": "影片", "pdf": "PDF",
 });
 

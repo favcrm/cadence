@@ -1466,7 +1466,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             )}
           </nav>
 
-          <HeaderSearch noWiki={!wikiAvailable(meta)} issues={issuesState} route={route} navHref={hrefFor} />
+          <HeaderSearch noWiki={!wikiAvailable(meta)} issues={issuesState} navHref={hrefFor} />
 
           {humanThreadsAvailable(meta) && (
             <NotificationInbox
