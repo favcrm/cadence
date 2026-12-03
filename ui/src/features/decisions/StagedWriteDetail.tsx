@@ -5,7 +5,7 @@ import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
 import { McpActivityAudit, McpActivityFields } from "./McpActivityDetail";
 import { mcpActivityTitle } from "./mcpActivity";
-import { ageText, approvable, askedBy, auditTime, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
+import { ageText, approvable, askedBy, auditTime, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isLegacyExternalRequest, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
 import type { DecisionNotice, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
 import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
@@ -129,6 +129,7 @@ function ApprovalsTab({
   denyReason,
   onDenyReasonChange,
   homeTool,
+  legacyReview,
   t,
 }: {
   write: StagedWrite;
@@ -142,6 +143,7 @@ function ApprovalsTab({
   denyReason: string;
   onDenyReasonChange: (next: string) => void;
   homeTool: boolean;
+  legacyReview: boolean;
   t: Say;
 }) {
   // An incomplete summary opens the raw call: that is the source of truth.
@@ -159,8 +161,9 @@ function ApprovalsTab({
   const [defaults, setDefaults] = useState(false);
   const mcp = homeTool ? write.customMcp : null;
   const activity = mcp?.activity;
-  // Only read-only operations can replace the argument list with a compact summary.
-  const showArguments = !mcp || activity?.impact !== "Read only";
+  const effectHeading = t(legacyReview ? "What was requested" : "What will happen");
+  // Only a populated read-only summary can replace the argument list.
+  const showArguments = activity?.impact !== "Read only" || activity.fields.length === 0;
   return (
     <div className="wi-panel dx-panel">
       {notice && (
@@ -171,17 +174,17 @@ function ApprovalsTab({
       {state}
       {mcp && (
         <>
-          <section className="dx-kv-card dx-tool-effect" aria-label={t("What will happen")}>
-            <h4 className="rv-h">{t("What will happen")}</h4>
-            <p>{t(activity?.effect ?? "Runs the requested tool once. Review the exact request before allowing it.")}</p>
+          <section className="dx-kv-card dx-tool-effect" aria-label={effectHeading}>
+            <h4 className="rv-h">{effectHeading}</h4>
+            <p>{t(activity?.effect ?? (legacyReview ? "The assistant requested this tool." : "Runs the requested tool once. Review the exact request before allowing it."))}</p>
             {notStarted && pending && write.result === null && <p className="rv-note m-0">{t("Nothing has run yet.")}</p>}
           </section>
           <McpActivityFields activity={activity} t={t} />
         </>
       )}
       {homeTool && !mcp && (
-        <section aria-label={t("Request details")}>
-          <h4 className="rv-h">{t("Request details")}</h4>
+        <section aria-label={legacyReview ? effectHeading : t("Request details")}>
+          <h4 className="rv-h">{legacyReview ? effectHeading : t("Request details")}</h4>
           <div className="dx-kv-card">
             <dl className="dx-kv-list">
               <div className="dx-kv-line">
@@ -192,12 +195,21 @@ function ApprovalsTab({
                 <dt>{t("Tool")}</dt>
                 <dd><B>{write.customMcp?.tool ?? write.connected?.slug ?? write.title}</B></dd>
               </div>
-              <div className="dx-kv-line">
-                <dt>{t("Allow once")}</dt>
-                <dd>{t("This request only")}</dd>
-              </div>
+              {!legacyReview && (
+                <div className="dx-kv-line">
+                  <dt>{t("Allow once")}</dt>
+                  <dd>{t("This request only")}</dd>
+                </div>
+              )}
             </dl>
           </div>
+        </section>
+      )}
+      {legacyReview && (
+        <section className="dx-kv-card dx-tool-effect" aria-label={t("Evidence")}>
+          <h4 className="rv-h">{t("Evidence")}</h4>
+          <p>{t("There is no confirmed execution outcome for this request.")}</p>
+          <p className="rv-note m-0">{t("This older request cannot be approved here. Check its original outcome before asking again.")}</p>
         </section>
       )}
       {write.whatsapp?.providerLabel && (
@@ -219,7 +231,7 @@ function ApprovalsTab({
             : t(write.connected!.effect === "send" ? "Approving sends this once. Nothing has been sent yet." : "Approving drafts this once. Nothing has been drafted yet.")}
         </p>
       )}
-      {(write.connected !== null || write.customMcp != null || write.whatsapp != null) && write.status === "pending" && write.result?.ok === false && !hasPendingExternalUncertainty(write) && (
+      {!legacyReview && (write.connected !== null || write.customMcp != null || write.whatsapp != null) && write.status === "pending" && write.result?.ok === false && !hasPendingExternalUncertainty(write) && (
         <p className="issue-peek-note warn m-0" role="status">
           {t("The last approval attempt did not finish: {reason}. It is still waiting; check before approving again.").replace("{reason}", reasonText(failureReason(write), t))}
         </p>
@@ -639,7 +651,8 @@ export default function StagedWriteDetail({
   const receipt = toolReceipt(write);
   const providerUncertain = receipt?.execution === "Tool execution unconfirmed";
   const uncertain = providerUncertain || attempt?.phase === "unconfirmed";
-  const legacyExternal = write !== null && pending && isExternalToolDecision(write) && (!decisions.externalApprovalReceipts || write.externalApprovalReceipts !== true);
+  const legacyExternal = write !== null && isLegacyExternalRequest(write, decisions.externalApprovalReceipts);
+  const legacyReview = home === true && legacyExternal && !uncertain && !lost;
   // Unsure of our own decision wins over "decided elsewhere": Check again reports the real outcome.
   const elsewhere = !lost && !uncertain && !pending && !activeBatch && mine.current !== id && resumed.current !== id;
   const idRef = useRef(id);
@@ -931,12 +944,12 @@ export default function StagedWriteDetail({
       {t("We could not confirm the result. It may already have gone through, so do not approve again; check first.")}
       {legacyExternal && <> {t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</>}
     </p>
-  ) : legacyExternal ? (
+  ) : legacyExternal && !legacyReview ? (
     <p className="issue-peek-note warn m-0" role="status">
       {t("External decisions require a newer board API.")}
       {" "}{t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}
     </p>
-  ) : block !== null ? (
+  ) : block !== null && !legacyReview ? (
     <p className="issue-peek-note warn m-0" role="status">
       {t(READ_ONLY_COPY)}
     </p>
@@ -968,6 +981,7 @@ export default function StagedWriteDetail({
       denyReason={denyReason}
       onDenyReasonChange={setDenyReason}
       homeTool={homeTool}
+      legacyReview={legacyReview}
       t={t}
     />
   );
@@ -1001,9 +1015,10 @@ export default function StagedWriteDetail({
           </div>
         </>
       }
-      pills={homeMcp ? (
+      pills={homeMcp || legacyReview ? (
         <>
           {pending && !uncertain && !legacyExternal && !lost && <span className="s-status-pill" data-tone="warn">{t("Awaiting approval")}</span>}
+          {legacyReview && <span className="s-status-pill" data-tone="warn">{t("Outcome unconfirmed")}</span>}
           {activity?.impact && <span className="dx-domain-chip">{t(activity.impact)}</span>}
         </>
       ) : <span className="dx-domain-chip" data-domain={domain}>{t(stagedDomainLabel(domain))}</span>}
@@ -1093,7 +1108,7 @@ export default function StagedWriteDetail({
             </p>
           )}
           <div className="crm-drawer-actions">
-            {!providerUncertain && (elsewhere || attempt?.phase === "elsewhere") ? (
+            {legacyReview ? null : !providerUncertain && (elsewhere || attempt?.phase === "elsewhere") ? (
               <button type="button" className="btn btn-sm btn-primary" onClick={advance}>
                 {t("Continue")}
               </button>
@@ -1137,13 +1152,15 @@ export default function StagedWriteDetail({
                 </button>
               </>
             )}
-            <button type="button" className="btn btn-sm btn-ghost" aria-disabled={busy !== undefined || undefined} onClick={skip}>
-              {t(homeMcp ? "Decide later" : "Not now")}
+            <button type="button" className="btn btn-sm btn-ghost" aria-disabled={busy !== undefined || undefined} onClick={legacyReview ? onClose : skip}>
+              {t(legacyReview ? "Close" : homeMcp ? "Decide later" : "Not now")}
             </button>
           </div>
-          <span className="crm-drawer-note" aria-live="polite">
-            {t("{n} of {m}").replace("{n}", String(at + 1)).replace("{m}", String(n))}
-          </span>
+          {!legacyReview && (
+            <span className="crm-drawer-note" aria-live="polite">
+              {t("{n} of {m}").replace("{n}", String(at + 1)).replace("{m}", String(n))}
+            </span>
+          )}
         </>
       }
       onClose={onClose}

@@ -1473,13 +1473,27 @@ listStatus = 200;
     await settle(() => assert(recent.querySelector(".rc-title"), "uncertain action appears in Activity"));
     await click(recent.querySelector(".rc-title"));
     const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
-    actions = [effect("restore")];
+    const start = Date.now() - AGO;
+    actions = [
+      effect("restore", { createdAt: start }),
+      effect("legacy-between", { createdAt: start + 1, externalApprovalReceipts: undefined }),
+      effect("next", { createdAt: start + 2 }, { account: "next@example.com" }),
+    ];
     await click(labelled(receipt, "Check again"));
     await settle(() => assert(labelled(receipt, "Review") && text(receipt).includes("Waiting for review"), "restored pending action offers review"));
     assert(!labelled(receipt, "Check again") && !text(receipt).includes("Decision not confirmed") && !text(receipt).includes("Tool execution unconfirmed"), "untouched restored row is not labelled unconfirmed or checkable");
     await click(labelled(receipt, "Review"));
     await settle(() => assert(drawerEl() && labelled(drawerEl()!, "Allow once"), "review opens the current pending details"));
     assert(sent() === 0, "checking and reviewing never decide the action");
+    onDecide = (id) => {
+      actions = actions.map((row: any) => row.id === id
+        ? { ...row, status: "approved", decidedAt: Date.now(), result: { ok: true } }
+        : row);
+    };
+    await click(labelled(drawerEl()!, "Allow once"));
+    await settle(() => assert(text(drawerEl()).includes("next@example.com") && labelled(drawerEl()!, "Allow once"), "review advances past the legacy row to the next supported approval"));
+    assert(sent() === 1, "advancing does not decide either remaining row");
+    onDecide = null;
     await w.done();
   }
   // A genuinely lost local POST leaves no durable marker until an authoritative check.
@@ -1634,26 +1648,47 @@ listStatus = 200;
     const row = mcpEffect(id);
     return { ...row, input: { ...row.input, endpoint_host: endpointHost, tool: "execute_tool", args: JSON.stringify({ tool_id: operation, input }) } };
   };
+  const merchantLookup = (id: string, args: Record<string, unknown>) => {
+    const row = mcpEffect(id);
+    return { ...row, input: { ...row.input, connection_name: "FavCRM Merchant", endpoint_host: "api.favcrm.io", tool: "find_tools", args: JSON.stringify(args) } };
+  };
   receiptsCapability = undefined;
-  actions = [mcpEffect("legacy-mcp")];
+  actions = [{ ...merchantLookup("legacy-mcp", { query: "stock" }), result: { ok: false, code: "toolkit_disabled" } }];
   {
     const w = await render();
-    await settle(() => assert(w.cards().length === 1, "legacy proposal is visible"));
-    await click(w.cards()[0].querySelector(".todo-hit"));
-    await settle(() => assert(drawerEl() && text(drawerEl()).includes("External decisions require a newer board API."), "legacy drawer explains the upgrade"));
+    const attention = w.host.querySelector('[aria-label="Needs attention"]');
+    assert(attention && !w.host.querySelector('[aria-label="Pending approval"]'), "a row with receipt support is not actionable when the board API lacks support");
+    await click(attention.querySelector(".rc-title"));
+    assert(text(drawerEl()).includes("There is no confirmed execution outcome"), "legacy drawer explains the missing outcome");
+    assert(text(drawerEl()?.querySelector('[aria-label="Arguments"]') ?? null).includes("stock"), "the lookup description does not hide supplied arguments");
+    assert(!text(drawerEl()).includes("approving again"), "legacy evidence does not suggest retrying an unavailable approval");
     assert(!labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Always allow") && !labelled(drawerEl()!, "Don’t allow"), "legacy drawer has no external decision controls");
     assert(!text(drawerEl()).includes("Nothing has run yet") && !labelled(drawerEl()!, "Check again"), "untouched legacy proposal does not claim an outcome");
     assert(await homeDecisions.decide("legacy-mcp", "approve") === "unavailable" && await homeDecisions.decide("legacy-mcp", "deny") === "unavailable" && sent() === 0, "legacy drawer and central path send no POST");
     await w.done();
   }
   receiptsCapability = true;
-  actions = [{ ...mcpEffect("old-mcp"), externalApprovalReceipts: undefined }];
+  actions = [
+    { ...merchantLookup("old-mcp", {}), externalApprovalReceipts: undefined },
+    merchantLookup("modern-mcp", { query: "orders" }),
+  ];
   {
     const w = await render();
-    await settle(() => assert(w.cards().length === 1, "pre-upgrade row is visible"));
-    await click(w.cards()[0].querySelector(".todo-hit"));
-    await settle(() => assert(text(drawerEl()).includes("check its original outcome"), "pre-upgrade drawer explains safe redrafting"));
-    assert(!labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Always allow") && !labelled(drawerEl()!, "Don’t allow"), "upgraded API does not make old rows actionable");
+    const attention = w.host.querySelector('[aria-label="Needs attention"]');
+    const approvals = w.host.querySelector('[aria-label="Pending approval"]');
+    assert(attention && text(attention).includes("Look up available merchant tools") && text(attention).includes("Outcome unconfirmed"), "the pre-upgrade merchant lookup is visible as unconfirmed attention");
+    assert(approvals && text(approvals.querySelector(".todo-count")) === "1" && !text(approvals).includes("Outcome unconfirmed"), "only the supported request counts as pending approval");
+    await click(attention.querySelector(".rc-title"));
+    const legacy = drawerEl()!;
+    assert(text(legacy.querySelector('[aria-label="What was requested"]')).includes("without running any of them") && text(legacy).includes("No arguments."), "the drawer explains the read-only lookup, not its outcome");
+    assert(text(legacy.querySelector('[aria-label="Evidence"]')).includes("Check its original outcome") && !text(legacy).includes("Nothing has run yet"), "missing evidence is not proof of non-execution");
+    const audit = legacy.querySelector("details")!;
+    assert(!audit.open && text(audit).includes("find_tools") && text(audit).includes("api.favcrm.io"), "the closed audit preserves the exact tool and host");
+    assert(!labelled(legacy, "Allow once") && !labelled(legacy, "Always allow") && !labelled(legacy, "Don’t allow") && !labelled(legacy, "Decide later"), "upgraded API does not make old rows actionable");
+    await click(labelled(legacy, "Close"));
+    await click(approvals.querySelector(".todo-hit"));
+    assert(labelled(drawerEl()!, "Allow once") && labelled(drawerEl()!, "Don’t allow") && sent() === 0, "the modern request still supports approval and denial; opening details posts nothing");
+    assert(text(drawerEl()!.querySelector('[aria-label="Arguments"]')).includes("orders"), "the supported lookup preserves the supplied arguments before approval");
     await w.done();
   }
   const searches = [
