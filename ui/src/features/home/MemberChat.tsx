@@ -20,7 +20,8 @@ import ConversationIdCopy from "./ConversationIdCopy";
 import { tailTop } from "./dock";
 import { fmtCommandResult, helpSummary, SLASH_COMMANDS } from "./master";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
-import { homeDecisions } from "../decisions/useDecisions";
+import { conversationDecisions, homeDecisions } from "../decisions/useDecisions";
+import ConversationDecisions from "../app-shell/chat/ConversationDecisions";
 import { StagedSourceContext } from "../../ui/StagedChip";
 import { AttachmentNamesContext } from "./TurnRichCards";
 import { PdfPageTarget } from "./PdfPageAction";
@@ -319,6 +320,14 @@ export default function MemberChat({
   // wired to the canvas and the Browser tab explicitly.
   const conversationId = surface?.conversation ?? null;
   const available = surface?.ok === true;
+  // Member Home has no workspace approval rail. Its private reminders still
+  // use the chat's decision drawer, scoped to the server-proven conversation.
+  const reminders = useMemo(
+    () => !decisions && !readOnly && available && conversationId
+      ? conversationDecisions(conversationId, "reminder_propose")
+      : null,
+    [available, conversationId, decisions, readOnly],
+  );
   const composerKey = `member-assist:${scope}`;
   const {
     state: memberModelState,
@@ -662,7 +671,7 @@ export default function MemberChat({
   return (
     <AssistantActorProvider actor={actor}>
     <PdfPageTarget.Provider value={attachDestination ? { key: composerKey, destination: attachDestination } : null}>
-    <StagedSourceContext.Provider value={decisions ? homeDecisions : null}>
+    <StagedSourceContext.Provider value={decisions ? homeDecisions : reminders}>
     <AttachmentNamesContext.Provider value={memberAttachmentNames}>
     <main className={`home-workspace px-4 lg:px-8 pt-5 pb-3 w-full min-w-0 flex-1 min-h-0 grid gap-5 grid-rows-[minmax(0,1fr)] ${
       hasRail ? "rail:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]" : ""
@@ -912,6 +921,15 @@ export default function MemberChat({
         </aside>
       )}
     </main>
+    {reminders && conversationId && (
+      <ConversationDecisions
+        key={conversationId}
+        conversation={conversationId}
+        revision={`${feedRevision}:${lastSeq(thread.data) ?? 0}`}
+        store={reminders}
+        showActivity={false}
+      />
+    )}
     </AttachmentNamesContext.Provider>
     </StagedSourceContext.Provider>
     </PdfPageTarget.Provider>

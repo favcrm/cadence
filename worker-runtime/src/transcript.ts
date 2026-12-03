@@ -3,6 +3,7 @@ import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import {
   BOARD_MESSAGE_KIND,
+  BOARD_REMINDER_KIND,
   type ThreadEntry,
   type ThreadProjection,
 } from "./contract.ts";
@@ -184,6 +185,25 @@ function projectEntrySlice(
       }
     }
     const data = record.data;
+    if (record.kind === BOARD_REMINDER_KIND) {
+      if (
+        data !== null &&
+        typeof data === "object" &&
+        !Array.isArray(data) &&
+        typeof data.messageId === "string" &&
+        typeof data.text === "string"
+      ) {
+        entries.push({
+          seq: seqOffset + entries.length + 1,
+          role: "system",
+          kind: "reminder",
+          text: data.text,
+          message: data.messageId,
+          ...createdAt(data.timestamp),
+        });
+      }
+      continue;
+    }
     const messageId =
       record.kind === BOARD_MESSAGE_KIND &&
       data !== null &&

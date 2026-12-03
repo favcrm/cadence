@@ -5,6 +5,7 @@ import { decideAccessRequest, type AccessOutcome, type AccessRequestDuration, ty
 import { decideShareRequest, type ShareOutcome } from "../home/shareRequest";
 import { isBatchActive } from "./actionBatch";
 import { failureReason, hasPendingExternalUncertainty, isExternalToolDecision, outcomeOf, parseStagedList, type StagedOutcome, type StagedWrite } from "./stagedWrite";
+import type { ReminderInput } from "./stagedWrite";
 
 /**
  * CAD-2186: the owner's staged decisions as one shared store. The To do rail
@@ -20,9 +21,9 @@ export type DecisionsPhase = "idle" | "loading" | "ready" | "error" | "unavailab
 
 /** What happened to one decision the owner just tried. */
 export type Attempt =
-  | { phase: "busy"; verb: Verb }
+  | { phase: "busy"; verb: Verb; reminder?: ReminderInput }
   /** The reply never arrived or was not understood: it may have gone through. */
-  | { phase: "unconfirmed"; verb: Verb }
+  | { phase: "unconfirmed"; verb: Verb; reminder?: ReminderInput }
   /** The server refused the owner (403). */
   | { phase: "access" }
   /** It was decided, or is gone, by someone else. `winner` / `accessWinner`: a 409 naming who decided. */
@@ -33,7 +34,7 @@ export type Attempt =
   | { phase: "refused"; message: string };
 
 export type Verb = "approve" | "deny";
-export type DecideResult = "decided" | "elsewhere" | "access" | "unconfirmed" | "unavailable";
+export type DecideResult = "decided" | "elsewhere" | "access" | "refused" | "unconfirmed" | "unavailable";
 
 export interface DecisionNotice {
   outcome: StagedOutcome | "elsewhere" | "still-waiting";
@@ -87,7 +88,12 @@ const isActionableWrite = (row: StagedWrite): boolean =>
   row.kind === "action_batch" && row.batch ? isBatchActive(row.batch) : row.status === "pending";
 
 /** Each store owns one conversation; omission selects the owner's Home. */
-export function createDecisionsStore(conversation: string | null, retain: (unresolved: boolean) => void = () => {}, endpoint?: { endpointId: string; deliveryId: string; actionId: string }) {
+export function createDecisionsStore(
+  conversation: string | null,
+  retain: (unresolved: boolean) => void = () => {},
+  endpoint?: { endpointId: string; deliveryId: string; actionId: string },
+  onlyKind?: StagedWrite["kind"],
+) {
   const selector = endpoint
     ? `?${new URLSearchParams({ endpoint_id: endpoint.endpointId, delivery_id: endpoint.deliveryId, action_id: endpoint.actionId })}`
     : conversation === null ? "" : `?conversation=${encodeURIComponent(conversation)}`;
@@ -127,6 +133,10 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
 
   function setAttempt(id: string, attempt: Attempt | null) {
     const attempts = new Map(state.attempts);
+    const previous = attempts.get(id);
+    if (attempt?.phase === "unconfirmed" && (previous?.phase === "busy" || previous?.phase === "unconfirmed") && previous.reminder) {
+      attempt = { ...attempt, reminder: previous.reminder };
+    }
     if (attempt === null) attempts.delete(id);
     else attempts.set(id, attempt);
     patch({ attempts });
@@ -180,8 +190,9 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
         patch({ phase: "unavailable", rows: [] });
         return null;
       }
-      const rows = ok ? parseStagedList(body) : null;
-      if (rows === null) throw new Error("unreadable");
+      const parsed = ok ? parseStagedList(body) : null;
+      if (parsed === null) throw new Error("unreadable");
+      const rows = onlyKind === undefined ? parsed : parsed.filter((row) => row.kind === onlyKind);
       failures = 0;
       listSource = {
         rows,
@@ -284,7 +295,7 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
   }
 
   /** Approve or deny one decision. Never retries; never submits twice. */
-  async function decide(id: string, verb: Verb, reason?: string): Promise<DecideResult> {
+  async function decide(id: string, verb: Verb, reason?: string, reminder?: ReminderInput): Promise<DecideResult> {
     const epoch = lifetime;
     const current = state.rows.find((r) => r.id === id);
     // One decision at a time: a second click while one is in flight is dropped.
@@ -292,10 +303,11 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     if (isExternalToolDecision(current) && (current.externalApprovalReceipts !== true || listSource?.rows !== state.rows || listSource.generation !== generation || !listSource.receipts)) return "unavailable";
     if (deciding() || hasPendingExternalUncertainty(current)) return "unconfirmed";
     if (state.attempts.get(id)?.phase === "unconfirmed") return "unconfirmed";
-    setAttempt(id, { phase: "busy", verb });
+    setAttempt(id, { phase: "busy", verb, ...(verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder: { ...reminder } } : {}) });
     const note = verb === "deny" && typeof reason === "string" ? reason.trim().slice(0, 500) : "";
-    const payload = note ? JSON.stringify({ reason: note }) : "{}";
+    const payload = JSON.stringify(note ? { reason: note } : verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder } : {});
     let status = 0;
+    let reminderRefusal: unknown;
     try {
       status = await withPrivateOperation(async (operation) => {
         const response = await operation.fetch(`/api/assist/actions/${encodeURIComponent(id)}/${verb}${selector}`, {
@@ -304,6 +316,10 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
           headers: { accept: "application/json", "content-type": "application/json" },
           body: payload,
         });
+        if (current.kind === "reminder_propose" && verb === "approve" && response.status === 409) {
+          const body = await response.json().catch(() => null);
+          reminderRefusal = body?.error?.code;
+        }
         return response.status;
       });
     } catch {
@@ -321,6 +337,18 @@ export function createDecisionsStore(conversation: string | null, retain: (unres
     if (status === 403 || status === 401) {
       setAttempt(id, { phase: "access" });
       return "access";
+    }
+    if (status === 400 && current.kind === "reminder_propose") {
+      setAttempt(id, { phase: "refused", message: "Choose a future time with an explicit offset that matches the time zone." });
+      return "refused";
+    }
+    if (status === 409 && (
+      reminderRefusal === "owner_required" || reminderRefusal === "approval_authority_changed" ||
+      reminderRefusal === "destination_missing" || reminderRefusal === "not_found" ||
+      reminderRefusal === "reminder_not_scheduled"
+    )) {
+      setAttempt(id, { phase: "refused", message: "The reminder was not scheduled. Check your access to this private chat and try again." });
+      return "refused";
     }
     if (status === 409 || status === 404) {
       await reloadDecisions();
@@ -582,14 +610,15 @@ export const homeDecisions = createDecisionsStore(null);
 // Retain only conversations with an unresolved decision, never their old rows.
 const unresolvedConversations = new Map<string, DecisionsStore>();
 
-export function conversationDecisions(conversation: string): DecisionsStore {
-  const existing = unresolvedConversations.get(conversation);
+export function conversationDecisions(conversation: string, onlyKind?: StagedWrite["kind"]): DecisionsStore {
+  const key = JSON.stringify([conversation, onlyKind]);
+  const existing = unresolvedConversations.get(key);
   if (existing) return existing;
   let store: DecisionsStore;
   store = createDecisionsStore(conversation, (unresolved) => {
-    if (unresolved) unresolvedConversations.set(conversation, store);
-    else if (unresolvedConversations.get(conversation) === store) unresolvedConversations.delete(conversation);
-  });
+    if (unresolved) unresolvedConversations.set(key, store);
+    else if (unresolvedConversations.get(key) === store) unresolvedConversations.delete(key);
+  }, undefined, onlyKind);
   return store;
 }
 

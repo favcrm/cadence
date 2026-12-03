@@ -63,6 +63,11 @@ export interface StagedWhatsApp {
   attachment: { summary: string; sha256: string | null } | null;
 }
 
+export type ReminderInput = { text: string; timezone: string } & (
+  | { at: string }
+  | { weekday: number; hour: number; minute: number }
+);
+
 export interface StagedWrite {
   id: string;
   kind:
@@ -73,7 +78,8 @@ export interface StagedWrite {
     | "custom_mcp_effect"
     | "share_request"
     | "access_request"
-    | "action_batch";
+    | "action_batch"
+    | "reminder_propose";
   status: StagedStatus;
   /** True only for actions staged with the external decision fence. */
   externalApprovalReceipts?: boolean;
@@ -104,6 +110,7 @@ export interface StagedWrite {
   cli?: { verb: string; summary: string | null; requestedBy: string | null };
   /** `app_call` for `waba` / `whatsapp.*` operations. */
   whatsapp?: StagedWhatsApp | null;
+  reminder?: ReminderInput;
   /** AOS-711 `share_request`: a member's ask for an owner-only report. Decided through the share-request routes, never approve/deny. */
   share?: ShareInput;
   /** AOS-816 `access_request`: a member's ask for project membership or a wiki path grant. */
@@ -711,8 +718,36 @@ function parseActionBatch(
   };
 }
 
+function parseReminder(base: Pick<StagedWrite, "id" | "status" | "createdAt" | "decidedAt" | "decisionReason" | "proposer">, row: Record<string, unknown>, result: StagedResult | null): StagedWrite {
+  const input = isRecord(row.input) ? row.input : {};
+  const changes = Array.isArray(row.changes) ? row.changes.map(parseChange).filter((c): c is StagedChange => c !== null) : [];
+  const value = (key: string): unknown => input[key] ?? changes.find((c) => c.field === key)?.after;
+  const text = str(value("text"));
+  const timezone = str(value("timezone"));
+  const at = str(value("at"));
+  const weekday = value("weekday");
+  const hour = value("hour");
+  const minute = value("minute");
+  const integer = (v: unknown, max: number): number | null => {
+    if (typeof v !== "number" && (typeof v !== "string" || !/^\d+$/.test(v))) return null;
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 0 && n <= max ? n : null;
+  };
+  const day = integer(weekday, 6), h = integer(hour, 23), m = integer(minute, 59);
+  const reminder: ReminderInput | undefined = text && timezone
+    ? at ? { text, timezone, at } : day !== null && h !== null && m !== null ? { text, timezone, weekday: day, hour: h, minute: m } : undefined
+    : undefined;
+  return {
+    ...base, kind: "reminder_propose", title: visible(str(row.title) ?? "Private reminder"),
+    app: null, target: null, changes, unchangedCount: 0, changesComplete: !!reminder,
+    reason: null, consent: null, effects: [], raw: visible(rawText(row.input)),
+    origin: parseOrigin(row.origin), result, recordLink: null, connected: null, reminder,
+  };
+}
+
 /** Approve is offered only for a row whose whole request can be read. Deny is always safe. */
-export const approvable = (write: StagedWrite): boolean => write.kind !== "cadence_cli" || write.changesComplete;
+export const approvable = (write: StagedWrite): boolean =>
+  (write.kind !== "cadence_cli" && write.kind !== "reminder_propose") || write.changesComplete;
 
 /** One list row → a decision, or null when it is not one we can show. */
 export function parseStagedRow(row: unknown): StagedWrite | null {
@@ -746,6 +781,7 @@ export function parseStagedRow(row: unknown): StagedWrite | null {
   if (row.tool === "cadence_cli") return parseCadenceCli(base, row, result);
   if (row.tool === "share_request") return parseShareRequest(base, row, result);
   if (row.tool === "access_request") return parseAccessRequest(base, row, result);
+  if (row.tool === "reminder_propose") return parseReminder(base, row, result);
   if (row.tool === "action_batch") return parseActionBatch(base, row, result);
   return null;
 }
@@ -867,6 +903,16 @@ export function failureReason(write: StagedWrite): string {
   }
   if (isExternalToolDecision(write) && isUncertain(write)) return "the provider may have acted, so do not assume it did not";
   const code = write.result?.code;
+  if (write.kind === "reminder_propose") {
+    switch (code) {
+      case "owner_required":
+      case "approval_authority_changed": return "your access to this private chat changed";
+      case "destination_missing":
+      case "not_found": return "this private chat is no longer available";
+      case "validation_failed": return "the reminder time is no longer valid";
+      default: return "the reminder was not scheduled";
+    }
+  }
   if (write.cli) return `refused (${code ?? "unknown"})`;
   if (write.customMcp != null) return (code && CUSTOM_MCP_REASONS[code]) || `refused (${code ?? "unknown"})`;
   if (write.connected !== null) return (code && CONNECTED_REASONS[code]) || `refused (${code ?? "unknown"})`;
@@ -891,6 +937,7 @@ export function shareHeadline(share: Pick<ShareInput, "requester" | "viewLabel" 
 
 /** The row's own heading: a connected effect leads with its verb. */
 export function titleOf(write: StagedWrite, t: (english: string) => string): string {
+  if (write.kind === "reminder_propose") return t("Schedule reminder");
   if (write.share) return shareHeadline(write.share, t);
   if (write.access) {
     return t("{name} asks for {target}")

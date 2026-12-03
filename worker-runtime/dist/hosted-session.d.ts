@@ -63,6 +63,12 @@ export declare class HostedSession<Env extends object = Record<string, unknown>>
     /** Map the engine's committed records, including durable input metadata, for the board. */
     transcript(includeThinking: boolean): Promise<ThreadEntry[]>;
     /**
+     * Append an already-authorized reminder. The host must revalidate the
+     * destination before calling. A stable occurrence ID is the engine request
+     * key, so an interrupted handoff can be retried safely.
+     */
+    protected appendReminder(occurrenceId: string, text: string): Promise<void>;
+    /**
      * Inspect the current or a previously observed generation without opening
      * the engine, submitting work or reading the transcript.
      */

@@ -48,7 +48,7 @@ export interface ThreadEntry {
   role: string;
   kind: string;
   text: string;
-  /** The recorded message id of the operator input, never inferred from text. */
+  /** The recorded id of an operator input or host notice, never inferred from text. */
   message?: string;
   /** When the engine recorded this message (ISO 8601). Absent when it has no real time. */
   created?: string;
@@ -523,6 +523,9 @@ export function compactionFailureText(reason: string): string {
  * metadata kind an application records a chat message under.
  */
 export const BOARD_MESSAGE_KIND = "tenant.board.message";
+
+/** A host-authored reminder: visible in the board thread, not a model message. */
+export const BOARD_REMINDER_KIND = "tenant.board.reminder";
 
 /**
  * Version of the bundled operational skill catalog that applications stamp

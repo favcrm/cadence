@@ -88,6 +88,8 @@ async function main(): Promise<void> {
   let sendStatus = 200;
   let conversationId = "tc_member_home_1";
   let historyEntries: Array<Record<string, unknown>> = [];
+  let decisionRows: unknown[] = [];
+  let loseReminderResponse = false;
   let holdMasterState: (() => void) | null = null;
   let masterStateGate: Promise<void> | null = null;
   const streamControllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
@@ -121,6 +123,13 @@ async function main(): Promise<void> {
       const method = init?.method ?? "GET";
       const parsedBody = init?.body ? (JSON.parse(init.body) as unknown) : undefined;
       requests.push({ method, url: `${url.pathname}${url.search}`, body: parsedBody });
+      if (url.pathname === "/api/assist/actions") {
+        return Response.json({ actions: decisionRows });
+      }
+      if (url.pathname.startsWith("/api/assist/actions/") && url.pathname.endsWith("/approve")) {
+        if (loseReminderResponse) throw new TypeError("connection lost after approval");
+        return Response.json({ error: { code: "owner_required" } }, { status: 409 });
+      }
 
       if (url.pathname === "/api/member-assistant/state") {
         return new Response(
@@ -643,6 +652,97 @@ async function main(): Promise<void> {
     rootLegacy.unmount();
     rootUnified.unmount();
   });
+
+  // A member has no workspace approval rail. A private reminder still
+  // opens from its originating turn, without exposing another action there.
+  const { readFileSync } = require<{ readFileSync(path: string, encoding: "utf8"): string }>("node:fs");
+  const fixture = JSON.parse(readFileSync("tests/fixtures/chat-cards/reminder.json", "utf8"));
+  const otherId = "b".repeat(32);
+  decisionRows = [
+    fixture.proposal,
+    {
+      id: otherId, tool: "app_call", status: "pending", createdAt: fixture.proposal.createdAt,
+      input: { app: "crm", subject: "Unrelated workspace action", operation: "records.create", args: "{}" },
+    },
+  ];
+  conversationId = "tc_member_reminders";
+  historyEntries = [
+    { id: "csrid_reminder_1", role: "operator", kind: "message", text: "Remind me tomorrow at nine." },
+    { id: "csrid_reminder_2", role: "agent", kind: "tool_call", text: 'use_tool {"id":"cadence:reminder_propose"}' },
+    { id: "csrid_reminder_3", role: "agent", kind: "tool_result", text: JSON.stringify(fixture.tool_result) },
+    { id: "csrid_reminder_4", role: "agent", kind: "tool_result", text: JSON.stringify({ staged: true, action_id: otherId }) },
+    { id: "csrid_reminder_5", role: "agent", kind: "turn_result", text: "Review the reminder below." },
+  ];
+  async function mountReminderChat() {
+    const reminderRoot = createRoot(host);
+    await React.act(async () => {
+      reminderRoot.render(
+        React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
+          scope: "sess_reminders:user_member", viewerSub: "user_member", readOnly: false,
+          onOpenIssue: () => undefined, decisions: false,
+        })),
+      );
+    });
+    await flush();
+    await flush();
+    return reminderRoot;
+  }
+  const originalNow = Date.now;
+  let now = Date.parse("2026-12-03T12:00Z");
+  Date.now = () => now;
+  const memberRoot = await mountReminderChat();
+  const proposal = host.querySelector<HTMLElement>(`[data-staged-id="${fixture.proposal.id}"] [data-staged-review]`);
+  assert(proposal !== null, "member's private thread shows its reminder proposal");
+  assert(host.querySelector(`[data-staged-id="${otherId}"]`) === null, "member reminder view does not surface unrelated decisions");
+  assert(requests.some((r) => r.url === `/api/assist/actions?conversation=${conversationId}`), "action read stays bound to member conversation");
+  await React.act(async () => { proposal?.click(); });
+  const zone = win.document.querySelector("#reminder-zone") as HTMLInputElement | null;
+  assert(zone?.value === "Asia/Hong_Kong", "member opens the existing reminder approval drawer");
+  const at = win.document.querySelector("#reminder-at") as HTMLInputElement | null;
+  assert(at !== null, "member can edit the date and time");
+  const text = win.document.querySelector("#reminder-text") as HTMLTextAreaElement | null;
+  assert(text !== null, "member can edit the reminder text");
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set?.call(at, "2030-02-02T10:30+08:00");
+    at.dispatchEvent(new win.Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(text, "Remember the revised plan");
+    text.dispatchEvent(new win.Event("input", { bubbles: true }));
+    text.dispatchEvent(new win.Event("change", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set?.call(zone, "Asia/Singapore");
+    zone.dispatchEvent(new win.Event("input", { bubbles: true }));
+    zone.dispatchEvent(new win.Event("change", { bubbles: true }));
+    at.dispatchEvent(new win.Event("change", { bubbles: true }));
+  });
+  const drawer = win.document.querySelector('[data-drawer="staged"]') as HTMLElement;
+  assert(drawer.textContent?.includes("2 Feb 10:30"), "the next occurrence reflects the edited day and time");
+  const approve = Array.from(drawer.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Approve");
+  assert(approve !== undefined, "the edited reminder can be approved");
+  now += 1000;
+  await React.act(async () => { approve.click(); });
+  await flush();
+  assert(drawer.textContent?.includes("The reminder was not scheduled."), "an explicit access refusal does not claim another person decided");
+  loseReminderResponse = true;
+  await React.act(async () => { approve.click(); });
+  await flush();
+  assert(drawer.textContent?.includes("Check again"), "a lost response calls for a status check");
+  const approvalsBeforeRemount = requests.filter((r) => r.method === "POST" && r.url.includes(`/api/assist/actions/${fixture.proposal.id}/approve`)).length;
+  assert(approvalsBeforeRemount === 2, "only the refused and lost approvals were submitted");
+  await React.act(async () => { memberRoot.unmount(); });
+  const remounted = await mountReminderChat();
+  await React.act(async () => {
+    host.querySelector<HTMLElement>(`[data-staged-id="${fixture.proposal.id}"] [data-staged-review]`)?.click();
+  });
+  const reopened = win.document.querySelector('[data-drawer="staged"]') as HTMLElement;
+  assert(reopened?.textContent?.includes("Check again"), "remount keeps the unresolved approval, rather than offering to resubmit");
+  const reopenedAt = reopened.querySelector<HTMLInputElement>("#reminder-at");
+  const reopenedText = reopened.querySelector<HTMLTextAreaElement>("#reminder-text");
+  const reopenedZone = reopened.querySelector<HTMLInputElement>("#reminder-zone");
+  assert(reopenedAt?.value === "2030-02-02T10:30+08:00" && reopenedAt.disabled, "unconfirmed approval retains the submitted date");
+  assert(reopenedText?.value === "Remember the revised plan" && reopenedText.disabled, "unconfirmed approval retains the submitted text");
+  assert(reopenedZone?.value === "Asia/Singapore" && reopenedZone.disabled, "unconfirmed approval retains the submitted time zone");
+  assert(requests.filter((r) => r.method === "POST" && r.url.includes(`/api/assist/actions/${fixture.proposal.id}/approve`)).length === approvalsBeforeRemount, "remount does not submit a second transaction");
+  await React.act(async () => { remounted.unmount(); });
+  Date.now = originalNow;
   resetPrivateSession();
   console.log("memberComposerUnify checks passed");
 }

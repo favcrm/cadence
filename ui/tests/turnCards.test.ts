@@ -1,4 +1,5 @@
-import { parsePreview, parseStagedRow, type StagedWrite } from "../src/features/decisions/stagedWrite";
+import { failureReason, parsePreview, parseStagedRow, type StagedWrite } from "../src/features/decisions/stagedWrite";
+import { reminderNextOccurrence } from "../src/features/decisions/reminderPreview";
 import type { ThreadEntry } from "../src/features/home/thread";
 declare function require(name: string): any;
 import { SOURCES_SHOWN, STAGED_FIELDS_SHOWN, STAGED_VALUE_CHARS, attachmentNames, bodyNeedsClamp, outsideDomainRecipients, parseToolCall, shortId, skillDraftsInTurn, stagedAccount, stagedFields, stagedInTurn, stagedStatus, turnSources } from "../src/features/home/turnCards";
@@ -162,6 +163,31 @@ const appRow = (id: string, status = "pending") =>
     }),
   );
   check(stagedInTurn([inboxPage], rows).length === 0, "inbox listings with items never stage cards");
+}
+
+// CAD-2986: the hosted action row and tool result are copied from the API fixture.
+{
+  const fixture = JSON.parse(require("fs").readFileSync(require("path").join(require("process").cwd(), "tests", "fixtures", "chat-cards", "reminder.json"), "utf8"));
+  const proposal = parseStagedRow(fixture.proposal);
+  check(proposal?.kind === "reminder_propose", "the action row parses as a private reminder");
+  check(proposal?.reminder?.text === "Private: call my doctor", "the exact text is editable");
+  check(proposal?.reminder?.timezone === "Asia/Hong_Kong", "the confirmed zone is preserved");
+  const draft = proposal?.reminder;
+  check(draft !== undefined && "at" in draft && draft.at === "2030-02-01T09:00+08:00", "the draft preserves its exact local time and offset");
+  const turn = stagedInTurn([result(JSON.stringify(fixture.tool_result))], proposal ? [proposal] : []);
+  check(turn[0]?.id === fixture.proposal.id, "the proposal is attached to the staging turn");
+  const refused = parseStagedRow({ ...fixture.proposal, status: "approved", result: { ok: false, code: "owner_required" } });
+  check(refused !== null && failureReason(refused) === "your access to this private chat changed", "a terminal reminder refusal describes access, not workspace ownership");
+}
+
+{
+  const weekly = { text: "Reminder", timezone: "America/New_York", weekday: 0, hour: 2, minute: 30 };
+  check(reminderNextOccurrence(weekly, Date.parse("2026-03-08T05:00Z")) === Date.parse("2026-03-15T06:30Z") / 1000, "a weekly reminder skips a missing spring clock time");
+  check(reminderNextOccurrence({ ...weekly, hour: 1 }, Date.parse("2026-11-01T05:40Z")) === Date.parse("2026-11-01T06:30Z") / 1000, "after the first fold occurrence the second is next");
+  const once = { text: weekly.text, timezone: weekly.timezone, at: "2030-02-01T10:30-05:00" };
+  check(reminderNextOccurrence(once, Date.parse("2030-01-01T00:00Z")) === Date.parse("2030-02-01T15:30Z") / 1000, "an edited one-time schedule uses its explicit offset");
+  check(reminderNextOccurrence({ ...once, at: "2030-02-01T10:30" }, Date.parse("2030-01-01T00:00Z")) === null, "missing offset does not preview");
+  check(reminderNextOccurrence(once, Date.parse("2030-02-01T15:30Z")) === null, "an elapsed occurrence cannot be approved");
 }
 
 // A connected effect: the AOS-647 contract fixture, copied from
