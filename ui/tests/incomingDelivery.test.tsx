@@ -4,6 +4,8 @@ import { LocaleProvider } from "../src/lib/locale";
 import { IncomingDeliveryCard } from "../src/features/home/IncomingDeliveryCard";
 import { mergePage, threadItems, threadRuns } from "../src/features/home/thread";
 import { parseIncomingDeliveryRead } from "../src/features/canvas/incomingDelivery";
+import { parseAgentEmailPath } from "../src/features/wiki/AgentEmailPane";
+import { readLocation } from "../src/lib/router";
 
 declare function require(name: "fs"): { readFileSync(path: string, encoding: "utf8"): string };
 declare const process: { cwd(): string };
@@ -17,6 +19,18 @@ for (const name of ["email", "withheld", "webhook"]) {
   check(parseIncomingDeliveryRead(fixture, fixture.delivery.endpoint_id, fixture.delivery.id) !== null, `${name} canonical fixture is accepted`);
 }
 check(parseIncomingDeliveryRead(fixtures.unconfirmed, "ep_demo_hook", "wh_0000000000000202") === null, "unconfirmed error is not a delivery");
+// Same dated payload the AgenticOS HTTP test compares with actual custody output.
+const wikiFixture = JSON.parse(require("fs").readFileSync(`${process.cwd()}/tests/fixtures/agent-email-wiki.json`, "utf8"));
+const wikiDelivery = wikiFixture.list.deliveries[0];
+const fromWiki = parseIncomingDeliveryRead(
+  { v: wikiFixture.list.v, delivery: wikiDelivery, evidence: wikiFixture.evidence },
+  wikiDelivery.endpoint_id,
+  wikiDelivery.id,
+);
+check(fromWiki?.delivery.outcome === "unconfirmed" && fromWiki.evidence.text === null, "custody-only mail opens without raw evidence");
+const datedAgent = "ap_00000000-0000-4000-8000-000000000001";
+const { route } = readLocation(`/wiki/agents/${datedAgent}/emails/${wikiFixture.date}/`, "");
+check(route.screen === "wiki" && parseAgentEmailPath(route.path ?? "")?.date === wikiFixture.date, "dated email deep link reaches the virtual Wiki pane");
 const delivery = { id: "d1", endpoint_id: "e1", event_id: "ev1", kind: "webhook", endpoint_slug: "inbox", target_kind: "inbox", sender: "<script>sender</script>", subject: null, outcome: "unconfirmed", auth_withheld: false, created_at: 1, routine_id: null, run_id: null, run_status: null, secret: "must-not-appear" };
 const thread = mergePage(null, { entries: [{ seq: 1, role: "agent", kind: "incoming_delivery_ref", text: "", payload: { v: 1, delivery } }] });
 const item = threadItems(thread)[0];

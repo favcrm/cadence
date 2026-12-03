@@ -1,0 +1,30 @@
+{
+  "date": "2026-11-01",
+  "list": {
+    "v": 1,
+    "time_zone": "America/New_York",
+    "deliveries": [
+      {
+        "id": "aem_0000000000000001",
+        "endpoint_id": "ep_dated_mail",
+        "event_id": "msgid:<stored-only@partner.example>",
+        "kind": "email",
+        "endpoint_slug": "dated-mail",
+        "target_kind": null,
+        "sender": "sender@partner.example",
+        "subject": "stored-only",
+        "outcome": "unconfirmed",
+        "auth_withheld": false,
+        "created_at": 1793595599998,
+        "routine_id": null,
+        "run_id": null,
+        "run_status": null
+      }
+    ]
+  },
+  "evidence": {
+    "state": "unavailable",
+    "text": null,
+    "attachments": []
+  }
+}

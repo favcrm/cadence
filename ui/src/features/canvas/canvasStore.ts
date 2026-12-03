@@ -101,6 +101,7 @@ export interface CanvasTab {
   /** Set exactly for a live meeting transcript view (CAD-2924). */
   transcript?: TranscriptViewRef;
   incomingDelivery?: IncomingDelivery;
+  incomingDeliveryZone?: string;
   /** Set when opened from an issue reference row or tray reference. */
   sourceIssue?: SourceIssueLink;
   /** A retained chat attachment, not an artifact ID or URL. */
@@ -663,12 +664,13 @@ export function openRecordView(ref: RecordViewRef): void {
   artifactFocused("user");
 }
 
-export function openIncomingDelivery(ref: IncomingDelivery): void {
+export function openIncomingDelivery(ref: IncomingDelivery, timeZone?: string): string {
   const id = `incoming-delivery:${JSON.stringify([ref.endpoint_id, ref.id])}`;
-  const tab: CanvasTab = { id, kind: "incoming_delivery", title: ref.subject || (ref.kind === "email" ? "Incoming email" : "Incoming webhook"), incomingDelivery: ref, latest: 1, selected: 1, follow: false, versions: {}, turn: null };
+  const tab: CanvasTab = { id, kind: "incoming_delivery", title: ref.subject || (ref.kind === "email" ? "Incoming email" : "Incoming webhook"), incomingDelivery: ref, incomingDeliveryZone: timeZone, latest: 1, selected: 1, follow: false, versions: {}, turn: null };
   const tabs = state.tabs.some((t) => t.id === id) ? state.tabs.map((t) => t.id === id ? tab : t) : [...state.tabs, tab];
   set({ ...state, tabs, ...present(tabs, state.active, state.lastOpened, state.layout, id), lastOpened: id, open: true });
   artifactFocused("user");
+  return id;
 }
 
 /** Open a retained workbook only in the chat that owns the chip. */

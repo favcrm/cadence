@@ -34,8 +34,8 @@ function DeliveryProposalReview({ endpointId, deliveryId, id, open, onOpen, onCl
     readOnly={false} onAt={() => {}} onClose={onClose} />;
 }
 
-export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand, onExpand, onClose, onPaneClose }: {
-  view: IncomingDelivery; sheet: boolean; expanded: boolean; canExpand: boolean;
+export default function IncomingDeliveryBody({ view, timeZone, sheet, expanded, canExpand, onExpand, onClose, onPaneClose }: {
+  view: IncomingDelivery; timeZone?: string; sheet: boolean; expanded: boolean; canExpand: boolean;
   onExpand: () => void; onClose: () => void; onPaneClose?: () => void;
 }) {
   const t = useTranslate();
@@ -77,9 +77,12 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
 
   const d = state.status === "ready" ? state.value.delivery : null;
   const evidence = state.status === "ready" ? state.value.evidence : null;
+  const receivedAt = d ? new Date(d.received_at ?? d.created_at) : null;
   const rows: [string, string | null][] = d ? [
     [t("From"), d.sender], [t("Endpoint"), d.endpoint_slug], [t("Endpoint ID"), d.endpoint_id], [t("Delivery target"), d.target_kind && t(d.target_kind)],
-    [t("Received"), Number.isFinite(new Date(d.created_at).getTime()) ? new Date(d.created_at).toLocaleString() : null],
+    [t("Received"), receivedAt && Number.isFinite(receivedAt.getTime())
+      ? receivedAt.toLocaleString(undefined, timeZone ? { timeZone, timeZoneName: "short" } : undefined)
+      : null],
     [t("Delivery"), t(d.outcome === "unconfirmed" ? "Delivery unconfirmed" : d.outcome)],
     [t("Event ID"), d.event_id], [t("Delivery ID"), d.id], [t("Routine ID"), d.routine_id],
     [t("Run ID"), d.run_id], [t("Run status"), d.run_status && t(d.run_status)],

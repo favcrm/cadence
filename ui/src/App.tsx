@@ -2139,6 +2139,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               managedFiles={managedFiles}
               wikiDiscovery={wikiDiscovery}
               onWikiSearch={(trigger) => headerSearch.current?.openWiki(trigger)}
+              agentEmail={hosted && meta?.wiki_agent_email === true}
               onManagedChange={() => void resources.overview.refresh()}
               onToast={say}
             />

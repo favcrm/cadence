@@ -51,6 +51,7 @@ import TrashPane from "./TrashPane";
 import { ManagedFilePane, ManagedList } from "./ManagedFileViews";
 import WikiHome from "./WikiHome";
 import { WikiFileHeaderSkeleton, WikiFileLoadingStage } from "./WikiLoading";
+import AgentEmailPane, { parseAgentEmailPath } from "./AgentEmailPane";
 import "./wiki.css";
 
 /**
@@ -84,6 +85,7 @@ export interface WikiProps {
    *  never probes it and never guesses a host capability. */
   operator?: boolean | null;
   managedFiles?: boolean;
+  agentEmail?: boolean;
   onManagedChange?: () => void;
   wikiDiscovery?: boolean;
   onWikiSearch?: (trigger: HTMLElement) => void;
@@ -107,12 +109,16 @@ function unavailableRevision(error: unknown): boolean {
   );
 }
 
-export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, onToast, scope, hosted, viewerSub, operator, managedFiles, onManagedChange, wikiDiscovery, onWikiSearch }: WikiProps) {
+export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, onToast, scope, hosted, viewerSub, operator, managedFiles, agentEmail, onManagedChange, wikiDiscovery, onWikiSearch }: WikiProps) {
   const t = useTranslate();
   const root = scope?.root ?? "";
   const { people } = useWorkspacePeopleDirectory(hosted === true && operator === true, viewerSub);
   const current = route.path ?? root;
   const validPath = withinScope(current, root);
+  const emails = agentEmail && !scope && route.mode === "browse" && !route.at && !route.file && !route.archived
+    ? parseAgentEmailPath(current)
+    : null;
+  const mailAgentId = emails?.agentId;
   const trashMode = route.mode === "trash";
   // Trash is the workspace's, not a project context's, and only a proven
   // operator gets the entry. A proven non-operator gets no discovery at all.
@@ -181,14 +187,15 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
   // is loaded — a pasted deep link opens with its branch already open.
   useEffect(() => {
     if (!validPath) return;
-    const dirs = scopedAncestors(current === root ? root : parentPath(current), root);
+    const folder = mailAgentId ? `agents/${mailAgentId}` : current === root ? root : parentPath(current);
+    const dirs = scopedAncestors(folder, root);
     setExpanded((prev) => {
       const next = new Set(prev);
       for (const dir of dirs) next.add(dir);
       return next;
     });
     for (const dir of dirs) void loadDir(dir);
-  }, [current, root, validPath, route.mode, loadDir, tick]);
+  }, [current, root, validPath, route.mode, loadDir, tick, mailAgentId]);
 
   // The listings as a ref: the browse effect reads the known entry without
   // re-running every time a folder finishes loading (which would loop).
@@ -206,7 +213,7 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
   // The kind is known when the click came from a listing; a deep link asks
   // the listing route first and falls back to the file route.
   useEffect(() => {
-    if (route.mode !== "browse" || !validPath) return;
+    if (route.mode !== "browse" || !validPath || mailAgentId) return;
     const path = current;
     let cancelled = false;
     setOpenError(null);
@@ -301,7 +308,7 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
     return () => {
       cancelled = true;
     };
-  }, [route.mode, route.at, current, root, validPath, entryOf, tick, scope]);
+  }, [route.mode, route.at, current, root, validPath, entryOf, tick, scope, mailAgentId]);
 
   const toggle = (path: string) => {
     if (expanded.has(path)) {
@@ -360,6 +367,8 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
             />
           ) : route.mode === "search" ? (
             <SearchPane route={route} navHref={navHref} managedFiles={managedFiles} />
+          ) : emails ? (
+            <AgentEmailPane key={current} path={current} agentId={emails.agentId} date={emails.date} navHref={navHref} />
           ) : route.mode === "history" && route.path ? (
             <HistoryPane
               path={route.path}
@@ -412,6 +421,9 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
               section={route.section}
               page={route.page}
               managedFiles={managedFiles}
+              emailsHref={agentEmail && !scope && parseAgentEmailPath(`${current}/emails`)
+                ? hrefFor(`${current}/emails`)
+                : undefined}
               onToast={onToast}
               onRefresh={refresh}
               onRetryOpen={() => {
@@ -490,6 +502,7 @@ function BrowsePane({
   section,
   page: citedPage,
   managedFiles,
+  emailsHref,
   onToast,
   onRefresh,
   onRetryOpen,
@@ -515,6 +528,7 @@ function BrowsePane({
   section?: string;
   page?: number;
   managedFiles?: boolean;
+  emailsHref?: string;
   onToast: (kind: "ok" | "err" | "warn", text: string) => void;
   onRefresh: () => void;
   onRetryOpen: () => void;
@@ -703,6 +717,7 @@ function BrowsePane({
             >
               {t("Upload")}
             </Button>
+            {emailsHref && <Button href={emailsHref}>{t("Emails")}</Button>}
             <Button href={navHref({ screen: "wiki", mode: "search", path: null, query: null })}>{t("Search")}</Button>
             {trashHref && <Button href={trashHref} icon={<IconTrash />}>{t("Trash")}</Button>}
             {managedFiles && <Button href={navHref({ screen: "wiki", mode: "browse", path: null, query: null, archived: true })}>{t("Archived")}</Button>}
