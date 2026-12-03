@@ -32,7 +32,7 @@ jobs:
   # RUST* env vars, including RUSTC_WRAPPER if already set.
   cache-warm:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     continue-on-error: true
     environment: sccache-writer
@@ -107,7 +107,7 @@ jobs:
   test-seed-pilot:
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     concurrency: gate-test-ld2-seed-pilot
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - name: Require the requested main commit
