@@ -309,21 +309,6 @@
   font-weight: 500;
 }
 
-/* CAD-1915: the page and the editor read on one surface token: white in
-   light mode, one step raised above the page in dark mode, with the same
-   hairline. Code blocks keep their deeper fill, so they read as inset. */
-.wk-md {
-  max-width: calc(72ch + 64px);
-  padding: 24px 32px 28px;
-  background: var(--color-ink-850);
-  border: 1px solid var(--color-ink-700);
-  border-radius: 0.5rem;
-}
-
-@media (max-width: 640px) {
-  .wk-md { padding: 16px; }
-}
-
 .wk-front {
   display: flex;
   flex-wrap: wrap;
@@ -1584,8 +1569,8 @@
   .wk-trash-kv > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 
-/* Document reader: the outline yields to the article on narrow panes. */
-.wk-reader { min-width: 0; container-type: inline-size; }
+/* The Wiki reader's measure and rails depend on the space beside the file tree. */
+.wk-reader { min-width: 0; max-inline-size: 54rem; container: wiki-reader / inline-size; }
 .wk-document-header { display: grid; gap: 10px; margin-bottom: 20px; }
 .wk-document-title { margin: 0; color: var(--color-ink-100); font-size: var(--text-section); font-weight: 600; overflow-wrap: anywhere; }
 .wk-document-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
@@ -1596,18 +1581,54 @@
 .wk-document-more summary::-webkit-details-marker { display: none; }
 .wk-document-menu { position: absolute; z-index: 10; top: calc(100% + 4px); left: 0; display: grid; gap: 4px; min-width: 180px; padding: 6px; background: var(--color-ink-850); border: 1px solid var(--color-ink-700); border-radius: 0.5rem; }
 .wk-document-menu .btn { justify-content: flex-start; }
-.wk-reader-layout { display: grid; grid-template-columns: minmax(0, 1fr) 180px; align-items: start; gap: 24px; }
-.wk-reader-layout > article { width: 100%; min-width: 0; }
-.wk-outline { position: sticky; top: 16px; color: var(--color-ink-400); font-size: var(--text-label); }
-.wk-outline ul, .wk-outline-mobile ul { list-style: none; margin: 8px 0 0; padding: 0; }
-.wk-outline li, .wk-outline-mobile li { margin: 6px 0; overflow-wrap: anywhere; }
-.wk-outline a, .wk-outline-mobile a { color: var(--color-ink-300); }
-.wk-outline a:hover, .wk-outline-mobile a:hover { color: var(--color-accent); text-decoration: underline; }
-.wk-outline-mobile { display: none; margin: 0 0 16px; color: var(--color-ink-400); font-size: var(--text-label); }
-.wk-outline-mobile summary { cursor: pointer; }
+.wk-reader .wk-document-header { gap: 8px; margin-bottom: 0; padding-bottom: 16px; border-bottom: 1px solid var(--color-ink-700); }
+.wk-reader .wk-document-header .wk-crumbs > a:first-child { padding-inline-start: 0; }
+.wk-reader .wk-document-title { font-size: clamp(1.75rem, 1.48rem + .8vw, 2.125rem); line-height: 1.15; letter-spacing: -.032em; }
+.wk-reader .wk-document-actions .btn { min-height: 44px; }
+.wk-reader-layout { margin-top: 20px; }
+.wk-reader .wk-reader-prose {
+  min-width: 0;
+  max-inline-size: 67ch;
+  color: var(--color-ink-300);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+.wk-reader-prose > :is(p, ul, ol) { margin: 0 0 12px; }
+.wk-reader-prose h2 { margin: 26px 0 7px; font-size: 1.3125rem; line-height: 1.3; letter-spacing: -.022em; }
+.wk-reader-prose h3 { font-size: 1.125rem; }
+.wk-reader-prose li + li { margin-top: 4px; }
+.wk-reader-prose a { text-decoration: underline; text-underline-offset: 3px; }
+.wk-reader-prose .md-table-wrap { overflow-wrap: normal; }
+.wk-reader-prose pre { white-space: pre; overflow-wrap: normal; }
+.wk-reader-prose pre code { overflow-wrap: inherit; }
+.wk-outline { display: none; }
+.wk-outline-mobile { margin-top: 6px; border-bottom: 1px solid var(--color-ink-700); }
+.wk-outline-label, .wk-outline-mobile summary { color: var(--color-ink-400); font: 500 var(--text-label) var(--font-mono); }
+.wk-outline-label { margin-inline-start: 8px; }
+.wk-outline-mobile summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; list-style: none; cursor: pointer; }
+.wk-outline-mobile summary::-webkit-details-marker { display: none; }
+.wk-outline-mobile[open] summary > svg { rotate: 90deg; }
+:is(.wk-outline, .wk-outline-mobile) ul { list-style: none; margin: 6px 0; padding: 0; }
+:is(.wk-outline, .wk-outline-mobile) a { display: block; padding: 6px 8px; border-radius: 4px; color: var(--color-ink-400); font-size: var(--text-secondary); overflow-wrap: anywhere; }
+:is(.wk-outline, .wk-outline-mobile) a:hover { background: var(--color-ink-875); color: var(--color-ink-100); }
+:is(.wk-outline, .wk-outline-mobile) a[aria-current="location"] { background: var(--color-ink-800); box-shadow: inset 2px 0 var(--color-accent); color: var(--color-ink-100); font-weight: 600; }
+.wk-outline-mobile a { display: flex; align-items: center; min-height: 44px; }
 .wk-document-more summary:focus-visible, .wk-outline-mobile summary:focus-visible, .wk-reader-layout a:focus-visible, .wk-outline-mobile a:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-@container (max-width: 800px) {
-  .wk-reader-layout { grid-template-columns: minmax(0, 1fr); }
-  .wk-outline { display: none; }
-  .wk-outline-mobile { display: block; }
+@container wiki-reader (min-width: 760px) {
+  .wk-reader .wk-document-header:has(> .wk-document-actions) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title actions" "meta actions";
+    align-items: center;
+    column-gap: 20px;
+  }
+  .wk-reader .wk-document-header:has(> .wk-document-actions):has(> .wk-crumbs) { grid-template-areas: "crumbs crumbs" "title actions" "meta actions"; }
+  .wk-reader .wk-document-header:has(> .wk-document-actions) > .wk-crumbs { grid-area: crumbs; }
+  .wk-reader .wk-document-header:has(> .wk-document-actions) > .wk-document-title { grid-area: title; }
+  .wk-reader .wk-document-header:has(> .wk-document-actions) > .wk-document-meta { grid-area: meta; }
+  .wk-reader .wk-document-actions { grid-area: actions; justify-content: flex-end; }
+  .wk-reader .wk-document-actions .btn { min-height: 36px; }
+  .wk-reader .wk-document-menu { inset-inline-start: auto; inset-inline-end: 0; }
+  .wk-reader-layout:has(> .wk-outline) { display: grid; grid-template-columns: minmax(0, 1fr) 168px; column-gap: clamp(24px, 3cqi, 42px); align-items: start; }
+  .wk-outline { display: block; position: sticky; top: 16px; padding-inline-start: 12px; border-inline-start: 1px solid var(--color-ink-700); }
+  .wk-outline-mobile { display: none; }
 }

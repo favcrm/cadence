@@ -514,11 +514,23 @@ function buildComponents(
       );
     },
     pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-    a: ({ href, children }) => {
+    a: ({ href, children, node, id, "aria-label": label, "aria-describedby": description }) => {
       const issueId = href?.startsWith("issue:") ? href.slice(6) : null;
       const revisionHref = href?.startsWith("wiki-rev:") ? href.slice("wiki-rev:".length) : null;
       const tsMatch = onJumpTimestamp && href ? /^ts:(\d+)$/.exec(href) : null;
       const nested = <InLinkContext.Provider value={true}>{children}</InLinkContext.Provider>;
+      // The Wiki reader marks only GFM-generated links. A bare fragment stays on the exact current route.
+      if (href?.startsWith("#") && node?.properties.dataWikiFootnoteLink === true) {
+        return <Link
+          className="lnk"
+          href={location.pathname + location.search + href}
+          id={id}
+          aria-label={label}
+          aria-describedby={description}
+          data-footnote-ref={node.properties.dataFootnoteRef === true ? "" : undefined}
+          data-footnote-backref={node.properties.dataFootnoteBackref !== undefined ? "" : undefined}
+        >{nested}</Link>;
+      }
       if (tsMatch && onJumpTimestamp) {
         const ms = Number(tsMatch[1]);
         return (

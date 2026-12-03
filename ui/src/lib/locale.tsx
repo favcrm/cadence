@@ -153,6 +153,8 @@ const zhTW: Record<string, string> = {
   "Search issues…": "搜尋議題…",
   "The wiki isn’t available on this board.": "此看板尚未提供知識庫。", "This board carries the tracker, apps and the assistant.": "此看板僅提供議題、應用程式與助理。", "Back to Home": "返回首頁",
   "Search wiki": "搜尋知識庫", "Browse files": "瀏覽檔案", "Recently updated": "最近更新", "Library": "檔案庫",
+  "Project notes, team playbooks, and shared files.": "專案筆記、團隊手冊與共用檔案。",
+  "Find a page or file by title": "依標題尋找頁面或檔案",
   "No recently updated pages.": "沒有最近更新的頁面。", "Could not load recent pages.": "無法載入最近更新的頁面。",
   "No workspace files.": "沒有工作區檔案。", "Wiki search failed.": "知識庫搜尋失敗。", "No wiki results.": "找不到符合的知識庫項目。",
   "Full-text search": "全文搜尋", "Loading recent pages…": "正在載入最近更新的頁面…", "Search results": "搜尋結果", "On this page": "本頁目錄",
