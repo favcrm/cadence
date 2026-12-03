@@ -31520,6 +31520,7 @@ function compactionFailureText(reason) {
   return COMPACTION_FAILURE_BY_REASON[reason] ?? COMPACTION_FAILURE_TEXT;
 }
 var BOARD_MESSAGE_KIND = "tenant.board.message";
+var BOARD_REMINDER_KIND = "tenant.board.reminder";
 var OPERATIONAL_SKILL_VERSION = "tenant-operations-1";
 
 // src/image-limits.ts
@@ -51777,6 +51778,19 @@ function projectEntrySlice(records, includeThinking, budgetProof, settledBudgetP
       }
     }
     const data = record.data;
+    if (record.kind === BOARD_REMINDER_KIND) {
+      if (data !== null && typeof data === "object" && !Array.isArray(data) && typeof data.messageId === "string" && typeof data.text === "string") {
+        entries.push({
+          seq: seqOffset + entries.length + 1,
+          role: "system",
+          kind: "reminder",
+          text: data.text,
+          message: data.messageId,
+          ...createdAt(data.timestamp)
+        });
+      }
+      continue;
+    }
     const messageId = record.kind === BOARD_MESSAGE_KIND && data !== null && typeof data === "object" && !Array.isArray(data) && typeof data.messageId === "string" ? data.messageId : undefined;
     const app = data !== null && typeof data === "object" && !Array.isArray(data) ? parseEntryAppScope(record.kind, data) : null;
     const payload = app === null ? undefined : { app: appPayload(app) };
@@ -59075,6 +59089,17 @@ data: ${JSON.stringify(entry)}
     const projector = includeThinking ? projectors.thinking : projectors.summary;
     const entries = projector.project(records, (entry, message) => this.contextBudgetProofs.matches(entry, message), (entry, message) => this.contextBudgetProofs.settled(entry, message));
     return this.options.projectThread ? [...this.options.projectThread(entries)] : entries;
+  }
+  async appendReminder(occurrenceId, text) {
+    const conversation = await this.harness.conversation(this.harness.session().id);
+    await conversation.submit({
+      type: "write",
+      requestId: `reminder:${occurrenceId}`,
+      entry: {
+        kind: BOARD_REMINDER_KIND,
+        data: { messageId: occurrenceId, text, timestamp: Date.now() }
+      }
+    }, BACKGROUND_CONTEXT);
   }
   sessionSummary(sessionId) {
     return readSessionSummary(this.ctx.storage.sql, this.ctx.id.toString(), sessionId);

@@ -92,7 +92,7 @@ import { readSessionTranscript } from "./session-transcript.ts";
 import { readSessionTurnDiagnostics } from "./session-turn-diagnostics.ts";
 import { renderSummarySource } from "./summary-source.ts";
 import type { ToolAuthority } from "./tool-policy.ts";
-import { BOARD_MESSAGE_KIND } from "./contract.ts";
+import { BOARD_MESSAGE_KIND, BOARD_REMINDER_KIND } from "./contract.ts";
 import {
   IncrementalTranscript,
   readAllRecords,
@@ -747,6 +747,26 @@ export class HostedSession<
     return this.options.projectThread
       ? [...this.options.projectThread(entries)]
       : entries;
+  }
+
+  /**
+   * Append an already-authorized reminder. The host must revalidate the
+   * destination before calling. A stable occurrence ID is the engine request
+   * key, so an interrupted handoff can be retried safely.
+   */
+  protected async appendReminder(occurrenceId: string, text: string): Promise<void> {
+    const conversation = await this.harness.conversation(this.harness.session().id);
+    await conversation.submit(
+      {
+        type: "write",
+        requestId: `reminder:${occurrenceId}`,
+        entry: {
+          kind: BOARD_REMINDER_KIND,
+          data: { messageId: occurrenceId, text, timestamp: Date.now() },
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
   }
 
   /**

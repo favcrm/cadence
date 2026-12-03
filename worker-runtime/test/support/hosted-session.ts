@@ -104,6 +104,11 @@ export async function session(
   options: SessionOptions = {},
 ) {
   const { HostedSession } = await import("../../src/hosted-session.ts");
+  class TestSession extends HostedSession {
+    addReminder(occurrenceId: string, text: string) {
+      return this.appendReminder(occurrenceId, text);
+    }
+  }
   const database = new Database(":memory:");
   const sql = {
     exec(query: string, ...bindings: (string | number | null)[]) {
@@ -120,7 +125,7 @@ export async function session(
   const id = { name: "conversation", toString: () => "test-object-id" };
   const requests: RequestRecord[] = [];
   let toolExecutions = 0;
-  const hosted = new HostedSession(
+  const hosted = new TestSession(
     { id, storage: { sql, get: async () => undefined } } as never,
     {} as never,
     {

@@ -112,6 +112,28 @@ describe("hosted session summaries", () => {
   });
 });
 
+it("durably delivers each reminder once without starting a turn or changing model context", async () => {
+  const run = await session(() => answer("visible answer"));
+  const text = "Check the quarterly invoice.";
+  await Promise.all([
+    run.hosted.addReminder("run-1", text),
+    run.hosted.addReminder("run-1", text),
+  ]);
+  await run.hosted.addReminder("run-2", text);
+  expect(await run.hosted.transcript(false)).toMatchObject([
+    { seq: 1, role: "system", kind: "reminder", text, message: "run-1" },
+    { seq: 2, role: "system", kind: "reminder", text, message: "run-2" },
+  ]);
+  expect(run.requests).toEqual([]);
+
+  await (await run.submit("Hello")).wait(BACKGROUND_CONTEXT);
+  expect(run.requests).toHaveLength(1);
+  expect(JSON.stringify(run.requests[0]?.input.messages)).not.toContain(text);
+  await run.reset();
+  const reminders = (await run.hosted.transcript(false)).filter((entry) => entry.kind === "reminder");
+  expect(reminders.map((entry) => entry.message)).toEqual(["run-1", "run-2"]);
+});
+
 describe("exact session transcripts", () => {
   it("reads only the requested generation across consecutive resets and rejects foreign cursors", async () => {
     const run = await session(() => answer("visible answer"));
