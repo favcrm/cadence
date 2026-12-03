@@ -3782,11 +3782,14 @@ button.refchip:hover {
   .header-search-entry .header-search-icon, .header-search-action { min-width: 2.75rem; min-height: 2.75rem; }
 }
 @media (width < 640px) {
+  .app-header:not([data-home-header], [data-installed-app]) .header-search-entry .header-tooltip { inset-inline: 0 auto; }
   .header-search-wrap { --search-top: 3.5rem; }
   .header-search-controls { gap: .375rem; padding: .3125rem .375rem .3125rem .75rem; }
   .header-search-footer { padding-inline: .75rem; }
 }
-@media (pointer: coarse) { .header-search-keys { display: none; } }
+@media (width < 420px) {
+  .app-header[data-installed-app] .header-search-entry .header-tooltip { inset-inline: 0 auto; }
+}
 
 /* CAD-1881: on a narrow screen an answer reads as a page, not a quoted
    bubble — full-bleed 16px/1.62 at the Markdown measure, section headings
