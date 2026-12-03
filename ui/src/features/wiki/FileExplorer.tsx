@@ -9,8 +9,9 @@ import type { TreeRow } from "./tree";
  *  CAD-2018: a proven operator also gets the Trash row below the tree — the
  *  one discovery entry for the deleted-landing screen. A non-operator never
  *  receives it. */
-export default function FileExplorer({ label, rows, current, folder, emptyText, hrefFor, onToggle, trash }: {
+export default function FileExplorer({ label, mobileLabel = label, rows, current, folder, emptyText, hrefFor, onToggle, trash }: {
   label: string;
+  mobileLabel?: string;
   rows: TreeRow[];
   current: string;
   folder?: string;
@@ -27,7 +28,7 @@ export default function FileExplorer({ label, rows, current, folder, emptyText, 
     <aside className="wk-tree">
       <div className="slabel wk-treeroot">{label}</div>
       <button type="button" className="wk-tree-toggle" aria-expanded={shown} aria-controls={filesId} onClick={() => setShown((value) => !value)}>
-        <KindIcon kind="dir" /> {label} <IconCaret />
+        <KindIcon kind="dir" /> {mobileLabel} <IconCaret />
       </button>
       <nav id={filesId} aria-label={label} className={`wk-treefiles${shown ? "" : " collapsed"}`}>
         {rows.length === 0 && <div className="wk-treemeta text-label text-ink-500">{emptyText}</div>}

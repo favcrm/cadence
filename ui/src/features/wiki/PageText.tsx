@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { NAVIGATED } from "../../lib/useLocation";
 import Md from "../../ui/Md";
 import { splitFrontmatter } from "./citations";
+import { headingSlug as slug } from "./headingSlug";
 
 /** CAD-1915: the page body, with a leading frontmatter block shown as metadata; the editor preview uses it too. */
 export default function PageText({ path, text }: { path: string; text: string }) {
@@ -49,7 +50,6 @@ export default function PageText({ path, text }: { path: string; text: string })
 // foo-1 and the literal Foo-1 becomes foo-1-1 (github-slugger's rule). A heading whose slug
 // is empty (an emoji only) gets no id: there is nothing a link could name it by.
 const ID_PREFIX = "user-content-";
-const slug = (text: string) => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
 
 function assignHeadingIds(headings: Element[]): void {
   const issued = new Set<string>();

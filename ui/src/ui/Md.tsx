@@ -1,4 +1,4 @@
-import { createContext, isValidElement, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, isValidElement, useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { citationSpans, isWikiRevisionHref, wikiLinkHref, wikiRevisionHref } from "../features/wiki/citations";
@@ -630,6 +630,7 @@ export default function Md({
   knownIssue,
   focusableTables = false,
   mentionNames,
+  rehypePlugins,
 }: {
   text: string;
   onOpen?: (id: string) => void;
@@ -645,6 +646,8 @@ export default function Md({
   focusableTables?: boolean;
   /** Known multi-word participant display names so full-name `@mentions` highlight whole. */
   mentionNames?: readonly string[];
+  /** Optional Wiki reader presentation, applied after Markdown is rendered to HTML. */
+  rehypePlugins?: ComponentProps<typeof Markdown>["rehypePlugins"];
 }) {
   const multiWordKey = (mentionNames ?? [])
     .map((n) => n.trim())
@@ -668,6 +671,7 @@ export default function Md({
       // GFM (CAD-551): tables, task lists, strikethrough, autolinks —
       // the providers' answers lean on them.
       remarkPlugins={plugins}
+      rehypePlugins={rehypePlugins}
       // `issue:`, `wiki-rev:`, and optional `ts:` jump links are ours; everything else
       // takes react-markdown's safe transform (no `javascript:` and friends).
       urlTransform={(url) =>

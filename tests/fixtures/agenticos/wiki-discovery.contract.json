@@ -1,0 +1,73 @@
+{
+  "description": "Hosted Wiki discovery wire examples using synthetic records. The file points to an exact version.",
+  "version": "hosted-wiki-discovery.v1",
+  "capability": { "wiki": true, "wiki_discovery": true },
+  "legacy_capability": { "wiki": true },
+  "recent": {
+    "rows": [
+      {
+        "kind": "page",
+        "path": "global/unrelated.md",
+        "title": "unrelated",
+        "updated_at": "1970-01-01T00:00:04.000Z"
+      },
+      {
+        "kind": "page",
+        "path": "global/notes.pdf.extracted.md",
+        "title": "notes.pdf.extracted",
+        "updated_at": "1970-01-01T00:00:02.500Z"
+      },
+      {
+        "kind": "page",
+        "path": "global/summary-fieldwork.md",
+        "title": "summary fieldwork",
+        "updated_at": "1970-01-01T00:00:02.000Z"
+      },
+      {
+        "kind": "page",
+        "path": "global/fieldwork-notes.md",
+        "title": "fieldwork notes",
+        "updated_at": "1970-01-01T00:00:01.000Z"
+      },
+      {
+        "kind": "page",
+        "path": "global/fieldwork.md",
+        "title": "fieldwork",
+        "updated_at": "1970-01-01T00:00:00.000Z"
+      }
+    ]
+  },
+  "lookup": {
+    "rows": [
+      {
+        "kind": "page",
+        "path": "global/fieldwork.md",
+        "title": "fieldwork",
+        "updated_at": "1970-01-01T00:00:00.000Z"
+      },
+      {
+        "kind": "page",
+        "path": "global/fieldwork-notes.md",
+        "title": "fieldwork notes",
+        "updated_at": "1970-01-01T00:00:01.000Z"
+      },
+      {
+        "kind": "page",
+        "path": "global/summary-fieldwork.md",
+        "title": "summary fieldwork",
+        "updated_at": "1970-01-01T00:00:02.000Z"
+      }
+    ]
+  },
+  "file_lookup": {
+    "rows": [
+      {
+        "kind": "file",
+        "id": "art-0123456789abcdef0123456789abcdef",
+        "version": 3,
+        "title": "Rollout checklist",
+        "updated_at": "2026-12-03T00:00:00.000Z"
+      }
+    ]
+  }
+}

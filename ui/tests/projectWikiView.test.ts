@@ -97,7 +97,7 @@ async function run() {
   assert(requests.every((url) => !url.endsWith("path=") && !url.includes("path=projects&")), "tree never requests global parents");
   assert(Array.from(host.querySelectorAll("a")).some((link) => link.textContent === "Edit" && link.href.includes("/context?") && link.href.includes("mode=edit")), "Edit stays in the Context tab");
   assert(!host.textContent?.includes("Repository references") && !host.querySelector(".context-references"), "Context contains only the shared Wiki workspace");
-  assert(host.querySelectorAll(".wk-bar").length === 1 && host.querySelectorAll("h1").length === 1, "one toolbar and the document heading avoid duplicate page framing");
+  assert(host.querySelectorAll(".wk-document-header").length === 1 && host.querySelectorAll("h1").length === 1, "one document header and title avoid duplicate Context framing");
   const files = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Project files");
   assert(files?.getAttribute("aria-expanded") === "false", "shared explorer begins collapsed for mobile");
   await React.act(() => files.click());
@@ -247,9 +247,9 @@ async function run() {
     await flush();
   });
   await React.act(flush);
-  assert(host.querySelectorAll(".wk-bar").length === 1 && host.querySelectorAll("h1").length === 1, "global Wiki uses the same single-toolbar reader");
+  assert(host.querySelectorAll(".wk-document-header").length === 1 && host.querySelectorAll("h1").length === 1, "global Wiki uses the same single-header reader");
   assert(Array.from(host.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Files"), "global Wiki uses the same collapsible explorer");
-  assert(Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Edit")?.disabled, "shared reader respects read-only access in Wiki");
+  assert(!Array.from(host.querySelectorAll("button, a")).some((element) => element.textContent === "Edit"), "the live reader does not offer editing in read-only mode");
 
   // The pane now drives the durable transfer import; the queue contract
   // below is unchanged, so it is asserted at that seam.

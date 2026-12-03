@@ -1386,6 +1386,8 @@ export interface AgentDetail {
 export type Meta = Api.MetaResponse & {
   /** A hosted board sets this when its Worker serves /api/wiki. */
   wiki?: boolean;
+  /** Hosted recent pages and Wiki name lookup use /api/wiki/discovery. */
+  wiki_discovery?: true;
   wiki_managed_files?: true;
   /** Optional capability flags advertised by a hosted board's /api/meta. */
   my_work?: boolean;

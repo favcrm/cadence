@@ -47,6 +47,7 @@ import type { HumanPerson } from "../threads/humanThreadsClient";
 import WikiAccessPanel from "./WikiAccessPanel";
 import TrashPane from "./TrashPane";
 import { ManagedFilePane, ManagedList } from "./ManagedFileViews";
+import WikiHome from "./WikiHome";
 import "./wiki.css";
 
 /**
@@ -81,6 +82,8 @@ export interface WikiProps {
   operator?: boolean | null;
   managedFiles?: boolean;
   onManagedChange?: () => void;
+  wikiDiscovery?: boolean;
+  onWikiSearch?: (trigger: HTMLElement) => void;
 }
 
 type Open =
@@ -98,7 +101,7 @@ function unavailableRevision(error: unknown): boolean {
   );
 }
 
-export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, onToast, scope, hosted, viewerSub, operator, managedFiles, onManagedChange }: WikiProps) {
+export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, onToast, scope, hosted, viewerSub, operator, managedFiles, onManagedChange, wikiDiscovery, onWikiSearch }: WikiProps) {
   const t = useTranslate();
   const root = scope?.root ?? "";
   const { people } = useWorkspacePeopleDirectory(hosted === true && operator === true, viewerSub);
@@ -111,6 +114,8 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
     ? navHref({ screen: "wiki", mode: "trash", path: null, query: null })
     : null;
   const restricted = !!managedFiles && !!route.protectedFiles && !scope;
+  const home = !!wikiDiscovery && !scope && route.mode === "browse" && !route.path &&
+    route.file === undefined && !route.archived && !route.protectedFiles && route.at === undefined;
   const fileHref = (target: Route) => navHref(
     restricted && target.screen === "wiki"
       ? { ...target, protectedFiles: true, archived: route.archived }
@@ -314,13 +319,14 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
       <div className="wk-split">
         <FileExplorer
           label={scope ? t("Project files") : t("Files")}
+          mobileLabel={home ? t("Browse files") : undefined}
           rows={rows}
           current={current}
           folder={open?.kind === "file" ? parentPath(current) : undefined}
           emptyText={dirError[root] ? t("Files unavailable") : missingRoot || open?.kind === "dir" ? t("No pages yet") : t("Loading…")}
           hrefFor={hrefFor}
           onToggle={toggle}
-          trash={trashHref ? { href: trashHref, active: trashMode } : undefined}
+          trash={!home && trashHref ? { href: trashHref, active: trashMode } : undefined}
         />
 
         <div className="wk-pane" data-mode={route.mode}>
@@ -370,6 +376,8 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
               onUploaded={refresh}
               multipart={hosted === true}
             />
+          ) : home ? (
+            <WikiHome navHref={navHref} managedFiles={managedFiles} trashHref={trashHref} onWikiSearch={onWikiSearch} />
           ) : (
             <BrowsePane
               scope={scope}
