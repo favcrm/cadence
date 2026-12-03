@@ -1,4 +1,5 @@
 import { streamFixture } from "./streamFixture";
+import type { UpdateStatus } from "../src/lib/types";
 export {};
 /**
  * CAD-1033/CAD-1452: authenticated sidebar account controls and the
@@ -51,6 +52,12 @@ globalThis.fetch = (async (input: unknown) => {
   if (path === "/api/agents") return json({ daemon: "unreachable", agents: [], totals: null });
   if (path === "/api/health") return json({ ok: true, pm_present: false, projects: 0, issues: 0, daemon: "stub", embedded: true });
   if (path === "/api/update/banner") return json(null);
+  if (path === "/api/update") return json({
+    current: { sha: null, version: null },
+    check: null, checked_at: null, checking: false, update_available: false,
+    change_count: null, changes: null, migration: false, blockers: [],
+    running: false, lines: [], result: null, error: null, pending: null, waiting: [],
+  } satisfies UpdateStatus);
   if (path === "/api/setup") return json({ checks: [], offers: [] });
   if (path.startsWith("/api/threads/master")) return json({ thread: null, entries: [], more_before: false });
   return json({});
@@ -78,7 +85,7 @@ const rowTrigger = (host: Element) => host.querySelector("aside button[aria-hasp
   const { host, done } = await mountApp({ ...base, signed_in: true, session: validSession });
   const row = rowTrigger(host);
   assert(row, "the sidebar footer renders the row trigger");
-  assert(row.className.includes("account-row") && row.textContent?.includes("Fable Chen") && row.textContent.includes("member"), "row shows name and role");
+  assert(row.className.includes("account-row") && row.textContent?.includes("Fable Chen") && !row.textContent.includes("member"), "row shows name without the role");
   assert(!row.textContent?.includes("localhost"), "row no longer repeats the host");
   assert(!(host.querySelector("aside")?.textContent ?? "").toLowerCase().includes("session"), "no old SESSION block");
   assert(!row.closest(".overflow-y-auto"), "the footer is outside the scrolling nav, so its dialog is not clipped");
@@ -102,6 +109,7 @@ const rowTrigger = (host: Element) => host.querySelector("aside button[aria-hasp
   await React.act(async () => { row.click(); });
   const dialog = host.querySelector("aside [role=dialog]");
   assert(dialog && (dialog.className as string).includes("bottom-full"), "the row opens the dialog above itself");
+  assert(dialog.textContent?.includes("member"), "the role is shown in the open Account menu");
   const headerTrigger = host.querySelector("header [data-account-menu] button[aria-haspopup=dialog]");
   assert(headerTrigger, "the header still carries the avatar trigger");
   let el: Element | null = headerTrigger;
@@ -120,10 +128,10 @@ const rowTrigger = (host: Element) => host.querySelector("aside button[aria-hasp
   const mobileAccount = menu.querySelector<HTMLButtonElement>(".account-row");
   assert(mobileAccount, "the drawer exposes its account menu");
   await React.act(async () => { mobileAccount.click(); });
-  const settings = menu.querySelector<HTMLAnchorElement>('[data-account-menu] [role="dialog"] a');
-  assert(settings, "the drawer account menu links to settings");
-  await React.act(async () => { settings.click(); });
-  assert(!document.querySelector("#mobile-navigation") && location.pathname === "/settings/preferences", "account navigation closes the drawer and opens preferences");
+  const version = menu.querySelector<HTMLAnchorElement>('[data-account-menu] [role="dialog"] [data-version-line]');
+  assert(version, "the drawer account menu keeps its release link");
+  await React.act(async () => { version.click(); });
+  assert(!document.querySelector("#mobile-navigation") && location.pathname === "/settings/update", "the release link closes the drawer and opens the update page");
   assert(!host.querySelector<HTMLElement>("[data-app-shell]")?.inert, "the destination is interactive after navigation");
   done();
   history.replaceState(null, "", "/");

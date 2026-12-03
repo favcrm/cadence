@@ -918,21 +918,6 @@ export function safeStripeCheckoutUrl(value: string | null | undefined): string 
   }
 }
 
-/** Defense in depth: only navigate to hosted Cadence boards or the central platform web origin. */
-export function safeWorkspaceUrl(value: string | null | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password) return null;
-    const host = url.hostname.toLowerCase();
-    return host === "app-v2.agenticos.hk" || host === "app.agenticos.hk" || host.endsWith(".cadencecloud.app")
-      ? url.href
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Parse Stripe return parameters (`?subscription=success|cancel` or `?topup=success|cancel`). */
 export function readBillingReturnParams(
   search: string,
