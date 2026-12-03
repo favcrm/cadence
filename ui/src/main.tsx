@@ -16,6 +16,13 @@ import { initTheme } from "./lib/theme";
 import { captureLoginNonce } from "./features/auth/session";
 import { LocaleProvider } from "./lib/locale";
 
+declare const __CADENCE_BUILD__: string | undefined;
+
+// Keep the `<version>+<sha>` build stamp in the entry bundle (`assets/index.js`)
+// so board-assets publish/activate provenance checks find it after code-splitting.
+(globalThis as { __CADENCE_UI_BUILD__?: string }).__CADENCE_UI_BUILD__ =
+  typeof __CADENCE_BUILD__ === "string" ? __CADENCE_BUILD__ : "unknown";
+
 // The stored theme pick, before the first paint of the app.
 initTheme();
 
