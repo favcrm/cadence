@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../lib/api";
+import type { Resource } from "../../lib/cacheCore";
 import { useTranslate } from "../../lib/locale";
 import { privateSessionGeneration } from "../../lib/privateSession";
 import { cache, resources } from "../../lib/resources";
@@ -13,15 +14,19 @@ import AppInstallDrawer from "./AppInstallDrawer";
 import { parseAppInstallRef, plainText, type AppInstallCardModel } from "./chatCards";
 import type { ThreadEntry } from "./thread";
 
-const appRequest = cache.family<string, HostedAppRequestState | "unavailable">(
+type AppRequestStatus = HostedAppRequestState | "unavailable";
+const appRequest: (appId: string) => Resource<AppRequestStatus> = cache.family<string, AppRequestStatus>(
   "chat:app-install-request",
   async (appId) => {
     try {
       return await appExplorer.hostedRequestStatus(appId);
     } catch (error) {
-      // Missing on native/older boards; a refused read must also retire any
-      // old receipt. Transient failures instead retain the last good value.
-      if (error instanceof ApiError && [401, 403, 404, 405].includes(error.status)) return "unavailable";
+      if (error instanceof ApiError) {
+        // An access refusal retires the receipt. A missing route or a
+        // withdrawn listing can't invalidate a previously accepted request.
+        if (error.status === 401 || error.status === 403) return "unavailable";
+        if ((error.status === 404 || error.status === 405) && appRequest(appId).get().data !== "pending") return "unavailable";
+      }
       throw error;
     }
   },

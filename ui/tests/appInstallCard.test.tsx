@@ -152,7 +152,7 @@ async function main() {
   let installedAppsPayload: Array<Record<string, unknown>> = [...BASE_APPS_PAYLOAD];
   let appsFetchCount = 0;
   let requestReceipt: object | null = null;
-  let requestReadUnavailable = false;
+  let requestReadError = 0;
   let loseWriteReceipt = false;
   const requestMethods: string[] = [];
 
@@ -178,8 +178,8 @@ async function main() {
         assert(init?.body === "{}", "member submits no actor, version, or installation data");
         requestReceipt = requestWire.pending;
         if (loseWriteReceipt) return Response.json({}, { status: 503 });
-      } else if (requestReadUnavailable) {
-        return Response.json({}, { status: 503 });
+      } else if (requestReadError) {
+        return Response.json({}, { status: requestReadError });
       }
       return Response.json(requestReceipt);
     }
@@ -541,11 +541,13 @@ async function main() {
   card = await renderCard(makeEntry(), member);
   assert(requestMethods.slice(readsBefore).includes("GET"), "reopening Chat reads the saved request");
   assert(card.container.textContent?.includes("Waiting on owner"), "pending survives reopening the card");
-  requestReadUnavailable = true;
-  await press("Check request");
-  assert(card.container.textContent?.includes("Waiting on owner"), "failed lookup preserves the known receipt");
-  assert(card.container.textContent?.includes("Request status unavailable"), "failed lookup is shown separately");
-  requestReadUnavailable = false;
+  for (const status of [503, 404]) {
+    requestReadError = status;
+    await press("Check request");
+    assert(card.container.textContent?.includes("Waiting on owner"), `HTTP ${status} preserves the known receipt`);
+    assert(card.container.textContent?.includes("Request status unavailable"), `HTTP ${status} is shown separately`);
+  }
+  requestReadError = 0;
   requestReceipt = requestWire.installed;
   await press("Check request");
   assert(card.container.textContent?.includes("Installed"), "verified workspace install replaces the pending receipt");
