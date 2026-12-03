@@ -1400,13 +1400,22 @@ with verb `review_producer` and the same tuple to read it; MCP may not attest
 it. A changed head needs a new receipt. If an attestation response is lost,
 read the receipt before repeating the command.
 
-### Retrying an assigned GitHub review
+### Requesting or retrying an assigned GitHub review
 
-`issue request-review` requests the plan for an exact PR head. Repeating
-that command for an unchanged plan does not retry a failed attempt. Once
-the GitHub dispatch problem is fixed, use the `assignment_id` and
-`generation` of the refused attempt from the receipt:
+Making a PR ready does not request its assigned reviews. From an authorized
+owner session, request them for the ready PR's exact head after recording its
+producer:
 
+```sh
+cadence --org acme issue request-review STORE-1 --as-human \
+  --project storefront --repo acme/storefront --pr 27 --head "$head"
+```
+
+This requests reviews; it does not approve or enqueue the PR. Dispatching a
+review workflow directly does not create an assigned attempt. A changed head
+needs a new request. Repeating an unchanged request does not retry a failed
+attempt. Once its dispatch problem is fixed, use its `assignment_id` and
+`generation` from the receipt:
 ```sh
 cadence --org acme issue retry-review TOOL-42 --project tools \
   --repo acme/tools --pr 27 --head "$head" \
