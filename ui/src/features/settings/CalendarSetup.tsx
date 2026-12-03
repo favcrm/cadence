@@ -81,10 +81,14 @@ export default function CalendarSetup({ state, refresh, onChanged, outcome, onDi
     onChanged(connectionId);
   };
   if (state === "unsupported") return null;
+  const needsCalendar = typeof state === "object" && state.availability === "available" && (
+    (state.personal?.status === "active" && state.personal.selected_calendar === null) ||
+    (state.can_share && state.shared?.status === "active" && state.shared.selected_calendar === null)
+  );
   return (
     <section className="min-w-0 space-y-2 mb-4" aria-labelledby={headingId}>
       <h2 ref={heading} id={headingId} tabIndex={-1} className="slabel">Google Calendar</h2>
-      {outcome && (
+      {outcome && (outcome !== "connected" || needsCalendar) && (
         <div className="flex flex-wrap items-center gap-2" role={outcome === "connected" ? "status" : "alert"}>
           <p className={`text-label min-w-0 flex-1 ${outcome === "connected" ? "text-ink-300" : "text-fail"}`}>
             {outcome !== "connected"
