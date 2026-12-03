@@ -159,7 +159,7 @@ async function main() {
   const assistPosts: Record<string, unknown>[] = [];
   globalThis.fetch = async (url, init) => {
     assert(url === "/api/text-assist", `unexpected request: ${url}`);
-    if (init?.method !== "POST") return Response.json({ purposes: ["whatsapp_reply"], context_version: 2 });
+    if (init?.method !== "POST") return Response.json({ purposes: ["whatsapp_reply"], context_version: 3 });
     const body = JSON.parse(String(init.body));
     assistPosts.push(body);
     return Response.json({ request_id: body.request_id, completion: " We’re checking the sample." });

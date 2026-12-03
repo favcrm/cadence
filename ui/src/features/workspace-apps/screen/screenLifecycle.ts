@@ -1,4 +1,4 @@
-import { ASSET_BYTES_MAX, ASSET_DATA_URL, MEDIA_ARTIFACT_MAX_BYTES, ORIGINAL_DOWNLOAD_VERB, SCREEN_TEXT_ASSIST, parseActionRefusal, parseChild, parseInit, parseScreenAudioCapture, parseScreenAudioSessionSnapshot, pushedAssetRefs, shapeFor, shapeOf,
+import { ASSET_BYTES_MAX, ASSET_DATA_URL, MEDIA_ARTIFACT_MAX_BYTES, ORIGINAL_DOWNLOAD_VERB, SCREEN_TEXT_ASSIST, SCREEN_TEXT_ASSIST_ROUTE, parseActionRefusal, parseChild, parseInit, parseScreenAudioCapture, parseScreenAudioSessionSnapshot, pushedAssetRefs, shapeFor, shapeOf,
   wantsActions, wantsMedia, isMediaVerb, isScreenDrawerVerb, parseScreenDrawerCall, SCREEN_AUDIO_V1, SCREEN_AUDIO_V2, SCREEN_DRAWER_CHILD_VERBS, SCREEN_DRAWER_VERBS, SCREEN_MEDIA_V1, SCREEN_SURFACES_V1, SCREEN_CANVAS_V1, SCREEN_ROUTE_PARAMS_V1, TOOL_ALIAS, ASSET_REF, SCREEN_RECORDS_V1, SCREEN_LOCALE_V1, SCREEN_PRESENTATION_V1, SCREEN_V2, RECORD_OPERATIONS, RECORD_CALL_VERBS, RECORD_SLOT_VERBS, CALL_VERBS, SLOT_VERBS,
   type ScreenNavigation,
   type ScreenSection,
@@ -93,6 +93,7 @@ export interface ScreenActions {
     available(purpose: "summary" | "content_draft"): boolean;
     currentContext(purpose: "summary" | "content_draft", context: TextAssistContext): boolean;
     request(purpose: "summary" | "content_draft", input: { request_id: string; draft: string; context: TextAssistContext }, signal: AbortSignal): Promise<{ request_id: string; completion: string } | null>;
+    route?(recordId: string | null): boolean;
   };
 }
 /** Most calls one frame may have outstanding; one more closes it. */
@@ -432,6 +433,7 @@ export class ScreenChannel extends FrameChannel {
   private wantsCanvas = false;
   /** CAD-2555 — the frame opted into `params` on its route (`screen-route-params.v1`). */
   private wantsRouteParams = false;
+  private wantsTextAssistRoute = false;
   private wantsWhatsAppCompose = false;
   private wantsReplyAvailability = false;
   private wantsReplyLayout = false;
@@ -705,6 +707,14 @@ export class ScreenChannel extends FrameChannel {
     if (request.verb === SCREEN_TEXT_ASSIST) {
       if (!this.textAssistCapable()) { this.close(true); return; }
       this.assistCall(request);
+      return;
+    }
+    if (request.verb === SCREEN_TEXT_ASSIST_ROUTE) {
+      if (!this.socialRouteCapable()) { this.close(true); return; }
+      const ok = this.actions!.textAssist!.route!(request.args.record_id as string | null);
+      this.port?.postMessage(ok
+        ? { v: 2, op: "reply", id: request.id, ok: true, data: null }
+        : { v: 2, op: "reply", id: request.id, ok: false, refusal: { code: "unavailable", text: "That navigation is unavailable." } });
       return;
     }
     // CAD-1777 / CAD-1932 — a drawer request is host-local UI, never a
@@ -1033,6 +1043,8 @@ export class ScreenChannel extends FrameChannel {
     // CAD-2555 — the route (and so its params) exists only on a records screen.
     const wantsRouteParams = accepts.includes(SCREEN_ROUTE_PARAMS_V1);
     if (wantsRouteParams && !records) return false;
+    this.wantsTextAssistRoute = accepts.includes("screen-text-assist-route.v1");
+    if (this.wantsTextAssistRoute && (shape !== "v2" || records || this.projection.installation.name !== "social-content")) return false;
     if ((wantsAudio || wantsAudioV2) && (shape !== "v2" || !accepts.includes(SCREEN_V2))) return false;
     if (records !== (this.receipt.host_contract === SCREEN_RECORDS_V1) || records && (shape !== "v2" || !accepts.includes(SCREEN_V2) || wantsActions(ready.accepts) || !this.receipt.action_token || !this.actions)) return false;
     const wantsWhatsAppCompose = accepts.includes(SCREEN_WHATSAPP_COMPOSE_V1);
@@ -1129,6 +1141,10 @@ export class ScreenChannel extends FrameChannel {
   private hasBaseActions(): boolean {
     return this.records ? Boolean(this.receipt.operations?.length) : Boolean(this.projection.actions?.length);
   }
+  private socialRouteCapable(): boolean {
+    return this.wantsTextAssistRoute && this.textAssistCapable() && this.projection.installation.name === "social-content" &&
+      this.surfaceRole === "primary" && !this.records && !!this.actions?.textAssist?.route;
+  }
   /** Send the negotiated shape, or close when it cannot be sent within bounds. */
   protected send(): void {
     // DSN-1: `run_receipts` is a host-derived marker, never forwarded. Any
@@ -1141,6 +1157,7 @@ export class ScreenChannel extends FrameChannel {
     // the released `screen-actions.v1` SDK rejects the unknown root field.
     const hasBaseActions = this.hasBaseActions();
     const projection: ScreenPush = this.records ? { ...this.projection, actions: [...(this.receipt.operations ?? [])] } : { ...this.projection };
+    if (!this.records && this.projection.installation.name === "social-content" && !this.socialRouteCapable()) delete projection.route;
     // CAD-1777 — the host-local presentation verbs are advertised beside
     // the receipt's records operations, and only to a frame that has both
     // the negotiated capability and the live shell drawer. A primary gets
@@ -1173,6 +1190,10 @@ export class ScreenChannel extends FrameChannel {
     if (this.textAssistCapable() && (withVerbs.actions?.length ?? 0) < 256 && !withVerbs.actions?.includes(SCREEN_TEXT_ASSIST)) {
       withVerbs.actions = [...(withVerbs.actions ?? []), SCREEN_TEXT_ASSIST];
     }
+    if (this.socialRouteCapable() && (withVerbs.actions?.length ?? 0) < 256 && !withVerbs.actions?.includes(SCREEN_TEXT_ASSIST_ROUTE)) {
+      withVerbs.actions = [...(withVerbs.actions ?? []), SCREEN_TEXT_ASSIST_ROUTE];
+    }
+    if (!this.records && this.projection.installation.name === "social-content" && !withVerbs.actions?.includes(SCREEN_TEXT_ASSIST_ROUTE)) delete withVerbs.route;
     const push = shapeFor(withVerbs, this.shape);
     if (!push) { this.close(true); return; }
     this.refs = this.shape === "v2" ? pushedAssetRefs(push) : new Set();

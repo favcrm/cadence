@@ -204,21 +204,21 @@ export const SLOT_VERBS = ["run.start", "publish.draft.confirm", "publish.draft.
 export const ORIGINAL_DOWNLOAD_VERB = "media.original.download" as const;
 /** Host-local editor assistance; never a records right or generic action. */
 export const SCREEN_TEXT_ASSIST = "screen.text-assist.v2" as const;
+export const SCREEN_TEXT_ASSIST_ROUTE = "screen.text-assist.route" as const;
 export type TextAssistContext =
   | { kind: "minutes_record"; record_id: string; revision: number }
   | { kind: "social_draft"; draft_id: string; revision: number }
   | { kind: "social_manual_brief"; brief: string };
 
-/** Match a claimed assist context against host-known route and drawer IDs.
- * This is a fail-closed filter, not proof that either ID is an active record. */
+/** Match a claimed assist context against the committed host route.
+ * The tenant's selection receipt provides the authoritative revision proof. */
 export function textAssistMatchesSelection(
   purpose: "summary" | "content_draft", context: TextAssistContext,
-  selected: string | null | undefined, drawerId: string | null,
+  selected: string | null | undefined,
 ): boolean {
   if (purpose === "summary" ? context.kind !== "minutes_record" : context.kind === "minutes_record") return false;
   const id = context.kind === "minutes_record" ? context.record_id : context.kind === "social_draft" ? context.draft_id : null;
-  if (!id) return !selected && !drawerId;
-  return !!(selected || drawerId) && (!selected || selected === id) && (!drawerId || drawerId === id);
+  return id === null ? !selected : selected === id;
 }
 /** CAD-1365 — the media contract's verbs parse on the closed call
  *  envelope but are NEVER in the generic advertised set: they are
@@ -526,7 +526,7 @@ export const ACTION_ARGS_BYTES = 16 * 1024;
  *  frame's own viewport (host clamps it to the frame), or the host footer bar. */
 export type SlotAnchor = { x: number; y: number; w: number; h: number } | "footer";
 export type ActionArgs = Record<string, unknown>;
-export interface CallRequest { v: 2; op: "call"; id: string; verb: CallVerb | typeof SCREEN_TEXT_ASSIST; args: ActionArgs }
+export interface CallRequest { v: 2; op: "call"; id: string; verb: CallVerb | typeof SCREEN_TEXT_ASSIST | typeof SCREEN_TEXT_ASSIST_ROUTE; args: ActionArgs }
 export interface SlotRequest { v: 2; op: "slot"; id: string; verb: SlotVerb; args: ActionArgs; anchor: SlotAnchor }
 /** CAD-1177 — a standalone tool call. `alias` is the app-declared logical
  *  name its `app-screens/v2` `tools` map binds (never a provider/tool/
@@ -612,7 +612,7 @@ export const SCREEN_ROUTE_PARAMS_V1 = "screen-route-params.v1";
  *  nothing: dispatch still needs the minted receipt's declared
  *  `media.may` permission and its action token. */
 export const SCREEN_MEDIA_V1 = "screen-media.v1";
-export type Accept = typeof PUBLISH_INTENTS_V1 | typeof SCREEN_V2 | typeof SCREEN_ACTIONS_V1 | typeof SCREEN_MEDIA_V1 | typeof SCREEN_RECORDS_V1 | typeof SCREEN_LOCALE_V1 | typeof SCREEN_AUDIO_V1 | typeof SCREEN_AUDIO_V2 | typeof SCREEN_PRESENTATION_V1 | typeof SCREEN_SURFACES_V1 | typeof SCREEN_CANVAS_V1 | typeof SCREEN_ROUTE_PARAMS_V1 | typeof SCREEN_WHATSAPP_COMPOSE_V1 | typeof SCREEN_WHATSAPP_REPLY_AVAILABILITY_V1 | typeof SCREEN_WHATSAPP_REPLY_LAYOUT_V1 | typeof SCREEN_WHATSAPP_REPLY_LAYOUT_V2 | typeof SCREEN_WHATSAPP_MEDIA_V1 | typeof SCREEN_WHATSAPP_PDF_PREVIEW_V1 | typeof SCREEN_WHATSAPP_UX_V1;
+export type Accept = typeof PUBLISH_INTENTS_V1 | typeof SCREEN_V2 | typeof SCREEN_ACTIONS_V1 | typeof SCREEN_MEDIA_V1 | typeof SCREEN_RECORDS_V1 | typeof SCREEN_LOCALE_V1 | typeof SCREEN_AUDIO_V1 | typeof SCREEN_AUDIO_V2 | typeof SCREEN_PRESENTATION_V1 | typeof SCREEN_SURFACES_V1 | typeof SCREEN_CANVAS_V1 | typeof SCREEN_ROUTE_PARAMS_V1 | "screen-text-assist-route.v1" | typeof SCREEN_WHATSAPP_COMPOSE_V1 | typeof SCREEN_WHATSAPP_REPLY_AVAILABILITY_V1 | typeof SCREEN_WHATSAPP_REPLY_LAYOUT_V1 | typeof SCREEN_WHATSAPP_REPLY_LAYOUT_V2 | typeof SCREEN_WHATSAPP_MEDIA_V1 | typeof SCREEN_WHATSAPP_PDF_PREVIEW_V1 | typeof SCREEN_WHATSAPP_UX_V1;
 export const SCREEN_ACCEPTS_MAX = 16;
 /** The negotiated PUSH shape: the exact CAD-1006 v1, v1 plus
  *  publish-intents.v1, or the v2 projection. */
@@ -1025,7 +1025,7 @@ export function parseChild(data: unknown, records?: readonly string[], drawer: b
     new Set(d.accepts).size === d.accepts.length &&
     !(d.accepts.includes(SCREEN_AUDIO_V1) && d.accepts.includes(SCREEN_AUDIO_V2)) &&
     !(d.accepts.includes(SCREEN_WHATSAPP_REPLY_LAYOUT_V1) && d.accepts.includes(SCREEN_WHATSAPP_REPLY_LAYOUT_V2)) &&
-    d.accepts.every(a => a === PUBLISH_INTENTS_V1 || a === SCREEN_V2 || a === SCREEN_ACTIONS_V1 || a === SCREEN_MEDIA_V1 || a === SCREEN_RECORDS_V1 || a === SCREEN_LOCALE_V1 || a === SCREEN_AUDIO_V1 || a === SCREEN_AUDIO_V2 || a === SCREEN_PRESENTATION_V1 || a === SCREEN_SURFACES_V1 || a === SCREEN_CANVAS_V1 || a === SCREEN_ROUTE_PARAMS_V1 || a === SCREEN_WHATSAPP_COMPOSE_V1 || a === SCREEN_WHATSAPP_REPLY_AVAILABILITY_V1 || a === SCREEN_WHATSAPP_REPLY_LAYOUT_V1 || a === SCREEN_WHATSAPP_REPLY_LAYOUT_V2 || a === SCREEN_WHATSAPP_MEDIA_V1 || a === SCREEN_WHATSAPP_PDF_PREVIEW_V1 || a === SCREEN_WHATSAPP_UX_V1)
+    d.accepts.every(a => a === PUBLISH_INTENTS_V1 || a === SCREEN_V2 || a === SCREEN_ACTIONS_V1 || a === SCREEN_MEDIA_V1 || a === SCREEN_RECORDS_V1 || a === SCREEN_LOCALE_V1 || a === SCREEN_AUDIO_V1 || a === SCREEN_AUDIO_V2 || a === SCREEN_PRESENTATION_V1 || a === SCREEN_SURFACES_V1 || a === SCREEN_CANVAS_V1 || a === SCREEN_ROUTE_PARAMS_V1 || a === "screen-text-assist-route.v1" || a === SCREEN_WHATSAPP_COMPOSE_V1 || a === SCREEN_WHATSAPP_REPLY_AVAILABILITY_V1 || a === SCREEN_WHATSAPP_REPLY_LAYOUT_V1 || a === SCREEN_WHATSAPP_REPLY_LAYOUT_V2 || a === SCREEN_WHATSAPP_MEDIA_V1 || a === SCREEN_WHATSAPP_PDF_PREVIEW_V1 || a === SCREEN_WHATSAPP_UX_V1)
   ) {
     return { v: 1, op: "ready", accepts: [...d.accepts] as Accept[] };
   }
@@ -1218,9 +1218,14 @@ export function parseChild(data: unknown, records?: readonly string[], drawer: b
       isScreenDrawerVerb(d.verb) && drawerVerbs.includes(d.verb);
     const allowed = records ? RECORD_CALL_VERBS.filter(v => records.includes(v)) : CALL_VERBS;
     const assistVerb = textAssist && d.verb === SCREEN_TEXT_ASSIST;
-    const admitted = hostVerb || assistVerb || (allowed as readonly unknown[]).includes(d.verb);
-    const args = actionArgs(d.args, records && admitted && !hostVerb && !assistVerb ? recordArgsLimit(d.verb as string) : ACTION_ARGS_BYTES);
+    const assistRoute = textAssist && d.verb === SCREEN_TEXT_ASSIST_ROUTE;
+    const admitted = hostVerb || assistVerb || assistRoute || (allowed as readonly unknown[]).includes(d.verb);
+    const args = actionArgs(d.args, records && admitted && !hostVerb && !assistVerb && !assistRoute ? recordArgsLimit(d.verb as string) : ACTION_ARGS_BYTES);
     if (typeof d.id !== "string" || !ACTION_ID.test(d.id) || !admitted || !args) return null;
+    if (assistRoute) {
+      return Object.keys(args).join() === "record_id" && (args.record_id === null || typeof args.record_id === "string" && /^sdr-[a-f0-9]{32}$/.test(args.record_id))
+        ? { v: 2, op: "call", id: d.id, verb: SCREEN_TEXT_ASSIST_ROUTE, args } : null;
+    }
     if (assistVerb) {
       const keys = Object.keys(args).sort().join();
       const uuid = typeof args.request_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(args.request_id);

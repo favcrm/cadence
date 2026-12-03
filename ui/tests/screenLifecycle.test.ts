@@ -822,6 +822,15 @@ check(pdfUnoptedPort.closed && previewed.length === 1,
     { ...args, context: { kind: "minutes_record", record_id: "record", revision: 1, source: "extra" } },
     { ...args, draft: "x".repeat(2001) }, { op: "cancel", request_id: id, source: "extra" },
   ]) check(!parseChild(envelope(invalid), undefined, false, true), "invalid assist arguments are refused");
+  const routeVerb = "screen.text-assist.route";
+  const routeId = `sdr-${"a".repeat(32)}`;
+  const routeEnvelope = (record_id: unknown) => ({ v: 2, op: "call", id: "route", verb: routeVerb, args: { record_id } });
+  check(!parseChild(routeEnvelope(routeId)), "social route is not a generic action");
+  check(parseChild(routeEnvelope(routeId), undefined, false, true), "eligible host parses saved route");
+  check(parseChild(routeEnvelope(null), undefined, false, true), "eligible host parses a clear");
+  check(!parseChild(routeEnvelope("bad"), undefined, false, true), "malformed route is rejected");
+  let allowedRoute = false;
+  const nominated: (string | null)[] = [];
   let enabled = true, current = true;
   const signals: AbortSignal[] = [];
   const resolutions: ((value: { request_id: string; completion: string } | null) => void)[] = [];
@@ -829,6 +838,7 @@ check(pdfUnoptedPort.closed && previewed.length === 1,
     current: (requireFocus = true) => !requireFocus || current,
     currentContext: () => true,
     available: () => enabled,
+    route: (recordId: string | null) => { if (!allowedRoute && recordId !== null) return false; nominated.push(recordId); return true; },
     request: (_purpose: string, _input: unknown, signal: AbortSignal) => {
       signals.push(signal);
       return new Promise<{ request_id: string; completion: string } | null>(resolve => resolutions.push(resolve));
@@ -836,10 +846,24 @@ check(pdfUnoptedPort.closed && previewed.length === 1,
   } } as NonNullable<ConstructorParameters<typeof ScreenChannel>[7]>;
   const source = {} as Window, port = new Port();
   const socialPush = { ...actingPush, actions: ["social.drafts.update"], installation: { ...actingPush.installation, name: "social-content" } };
+  const legacySource = {} as Window, legacyPort = new Port();
+  const legacyChannel = new ScreenChannel(legacySource, toolReceipt, { ...socialPush, route: { section: "studio", view: "list", record_id: routeId, segment_id: null } }, () => {}, () => {}, () => {}, undefined, host);
+  legacyChannel.receive({ source: legacySource, origin: "null", data: init, ports: [legacyPort as unknown as MessagePort] });
+  legacyPort.receive({ v: 1, op: "ready", accepts: ["screen.v2", "screen-actions.v1"] });
+  const legacyPush = legacyPort.sent[0] as ScreenPush;
+  check(!legacyPush.actions?.includes(routeVerb) && !legacyPush.route, "legacy social gets neither route verb nor route field");
   const channel = new ScreenChannel(source, toolReceipt, socialPush, () => {}, () => {}, () => {}, undefined, host);
   channel.receive({ source, origin: "null", data: init, ports: [port as unknown as MessagePort] });
-  port.receive({ v: 1, op: "ready", accepts: ["screen.v2", "screen-actions.v1"] });
+  port.receive({ v: 1, op: "ready", accepts: ["screen.v2", "screen-actions.v1", "screen-text-assist-route.v1"] });
   check((port.sent[0] as ScreenPush).actions?.includes(verb), "eligible mount advertises assist without another ready capability");
+  check((port.sent[0] as ScreenPush).actions?.includes(routeVerb), "eligible primary advertises the host-local route");
+  port.receive(routeEnvelope(routeId));
+  check((port.sent.at(-1) as { ok: boolean }).ok === false && nominated.length === 0, "rejected navigation does not select a record");
+  allowedRoute = true;
+  port.receive(routeEnvelope(routeId));
+  check((port.sent.at(-1) as { ok: boolean }).ok === true && nominated[0] === routeId, "admitted navigation reaches only the host");
+  port.receive(routeEnvelope(null));
+  check(nominated[1] === null, "host can clear the route");
   const availability = () => {
     port.receive(envelope({ op: "available" }));
     const reply = port.sent.at(-1);

@@ -14,6 +14,7 @@ type Input = {
   draft: string;
   context?: TextAssistContext | { kind: "whatsapp_thread"; provider: "linked" | "official"; conversation_id: string; message_revision: string };
   action_token?: string;
+  selection_receipt?: string;
   locale: "en" | "zh-HK";
 };
 
@@ -33,7 +34,7 @@ export function subscribeTextAssist(listener: () => void): () => void {
 }
 
 export function textAssistAvailable(purpose: TextAssistPurpose): boolean {
-  return optedIn && purposes.has(purpose) && (purpose === "chat" || contextVersion === 2);
+  return optedIn && purposes.has(purpose) && (purpose === "chat" || contextVersion === 3);
 }
 
 const preference = () => optedIn;
@@ -61,7 +62,7 @@ export function setTextAssistPreference(value: boolean): void {
     operation.assertCurrent();
     if (typeof value !== "object" || value === null || !("purposes" in value) || !Array.isArray(value.purposes)) return;
     if (value.purposes.some(purpose => !PURPOSES.includes(purpose))) return;
-    contextVersion = "context_version" in value && value.context_version === 2 ? 2 : 0;
+    contextVersion = "context_version" in value && value.context_version === 3 ? 3 : 0;
     purposes = new Set(value.purposes as TextAssistPurpose[]);
     notify();
   }, signal).catch(() => {}); // An unavailable or older board leaves the editor unchanged.
