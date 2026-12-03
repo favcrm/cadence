@@ -102,7 +102,7 @@ const rowTrigger = (host: Element) => host.querySelector("aside button[aria-hasp
   await React.act(async () => { row.click(); });
   const dialog = host.querySelector("aside [role=dialog]");
   assert(dialog && (dialog.className as string).includes("bottom-full"), "the row opens the dialog above itself");
-  const headerTrigger = host.querySelector("header button[aria-haspopup=dialog]");
+  const headerTrigger = host.querySelector("header [data-account-menu] button[aria-haspopup=dialog]");
   assert(headerTrigger, "the header still carries the avatar trigger");
   let el: Element | null = headerTrigger;
   while (el && el.tagName !== "HEADER" && !(el.className as string).split(/\s+/).includes("lg:hidden")) el = el.parentElement;
@@ -116,7 +116,7 @@ const rowTrigger = (host: Element) => host.querySelector("aside button[aria-hasp
   await React.act(async () => {
     document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
   });
-  assert(!document.querySelector('[role="dialog"][aria-label="Search issues and knowledge"]'), "global search cannot open behind the modal drawer");
+  assert(!document.querySelector("#header-search-dialog"), "global search cannot open behind the modal drawer");
   const mobileAccount = menu.querySelector<HTMLButtonElement>(".account-row");
   assert(mobileAccount, "the drawer exposes its account menu");
   await React.act(async () => { mobileAccount.click(); });
@@ -133,7 +133,7 @@ const rowTrigger = (host: Element) => host.querySelector("aside button[aria-hasp
 {
   const sha = "c78b8a0535e0ddbc58b77d9df4a757261413c842";
   const { host, done } = await mountApp({ ...base, version: "1.2.3", build_commit: sha, signed_in: true, session: validSession });
-  for (const [where, selector] of [["sidebar row", "aside button[aria-haspopup=dialog]"], ["header avatar", "header button[aria-haspopup=dialog]"]]) {
+  for (const [where, selector] of [["sidebar row", "aside button[aria-haspopup=dialog]"], ["header avatar", "header [data-account-menu] button[aria-haspopup=dialog]"]]) {
     const trigger = host.querySelector(selector) as HTMLButtonElement | null;
     assert(trigger, `${where}: trigger renders`);
     await React.act(async () => { trigger.click(); });

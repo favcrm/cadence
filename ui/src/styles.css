@@ -3739,23 +3739,38 @@ button.refchip:hover {
   .checkpoint-links button { flex-wrap: wrap; gap: .35rem .6rem; }
 }
 
-/* Header search (CAD-1396): one dialog for issues and knowledge. */
-.header-search-trigger { align-items: center; gap: .4rem; height: 1.5rem; max-width: 18rem; flex: 0 1 14rem; min-width: 0; padding: 0 .5rem; border: 1px solid var(--color-ink-700); border-radius: .3rem; background: var(--color-ink-875); color: var(--color-ink-400); font-size: var(--text-micro); white-space: nowrap; overflow: hidden; }
-.header-search-trigger span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.header-search-trigger kbd { margin-left: auto; font-family: inherit; color: var(--color-ink-500); }
-.header-search-trigger:hover, .header-search-trigger:focus-visible { color: var(--color-ink-100); border-color: var(--color-ink-500); }
-.header-search-trigger:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.header-search-icon { flex-shrink: 0; }
-.header-search-wrap { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: center; align-items: flex-start; padding: 4.5rem 1rem 1rem; }
-.header-search-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .45); }
-.header-search-dialog { position: relative; width: min(32rem, 100%); max-height: calc(100dvh - 6rem); overflow: auto; display: grid; gap: .6rem; padding: .7rem; }
-.header-search-controls { display: grid; gap: .4rem; }
-.header-search-input { width: 100%; min-height: 2.25rem; }
-.header-search-scope { display: flex; flex-wrap: wrap; gap: .35rem; }
-.header-search-chip { display: inline-flex; align-items: center; height: 1.75rem; padding: 0 .65rem; border: 1px solid var(--color-ink-700); border-radius: 9999px; font-size: var(--text-micro); color: var(--color-ink-400); background: transparent; cursor: pointer; }
-.header-search-chip.on { border-color: var(--color-accent); color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 8%, transparent); }
-.header-search-chip:focus-visible, .header-search-link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.header-search-results { display: grid; gap: .9rem; }
+/* Header search (CAD-2989): one workspace-wide dialog for issues and knowledge. */
+.header-search-entry { flex-shrink: 0; }
+.header-search-entry[data-tooltip-hidden] .header-tooltip { visibility: hidden; opacity: 0; }
+.header-search-wrap { --search-top: clamp(4rem, 14dvh, 7.5rem); position: fixed; inset: 0; z-index: 80; display: flex; justify-content: center; align-items: flex-start; padding: var(--search-top) 1rem 1rem; }
+.header-search-scrim { position: absolute; inset: 0; background: var(--color-scrim); }
+.header-search-dialog { position: relative; width: min(35rem, 100%); max-height: calc(100dvh - var(--search-top) - 1rem); overflow: hidden; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); padding: 0; box-shadow: 0 1.125rem 3.125rem rgb(0 0 0 / .18); }
+.header-search-controls { display: flex; align-items: center; gap: .625rem; padding: .5rem .5rem .5rem 1rem; border-bottom: 1px solid var(--color-ink-700); }
+.header-search-query-icon { flex: none; color: var(--color-ink-500); }
+.header-search-input { flex: 1; min-width: 0; min-height: 2.375rem; padding: 0; border: 0; background: transparent; color: var(--color-ink-100); font-size: 1rem; }
+.header-search-input::placeholder { color: var(--color-ink-500); }
+.header-search-input:focus-visible { outline: 2px solid var(--color-accent); }
+@supports selector(:has(*)) {
+  .header-search-controls:has(.header-search-input:focus-visible) {
+    --search-focus: color-mix(in srgb, var(--color-accent) 72%, var(--board-surface-card));
+    border-bottom-color: var(--search-focus);
+    box-shadow: inset 0 -1px var(--search-focus);
+  }
+  .header-search-input:focus-visible { outline-color: transparent; }
+  @media (forced-colors: active) { .header-search-input:focus-visible { outline-color: CanvasText; } }
+}
+.header-search-action { flex: none; width: 2.25rem; height: 2.25rem; color: var(--color-ink-400); }
+.header-search-action:focus-visible { outline-offset: -2px; }
+.header-search-clear { width: auto; min-width: 2.25rem; padding-inline: .375rem; font-size: var(--text-label); }
+.header-search-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.header-search-guide { display: grid; gap: .25rem; padding: 1rem; font-size: var(--text-secondary); }
+.header-search-results { display: grid; align-content: start; gap: .75rem; padding: .5rem; }
+.header-search-results .slabel, .header-search-results > p, .header-search-results section > p { padding-inline: .5rem; }
+.header-search-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; min-height: 2.5rem; gap: .375rem .75rem; padding: .5rem 1rem; border-top: 1px solid var(--color-ink-700); color: var(--color-ink-400); font-size: var(--text-micro); }
+.header-search-keys { display: flex; flex-wrap: wrap; gap: .25rem .75rem; }
+.header-search-keys > span { white-space: nowrap; }
+.header-search-entry kbd, .header-search-keys kbd { padding: 0 .2rem; border: 1px solid var(--color-ink-700); border-radius: .2rem; font: inherit; white-space: nowrap; }
+.header-search-link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; border-radius: .3rem; }
 .header-search-list { display: grid; gap: .25rem; }
 .header-search-row { border-radius: .3rem; }
 .header-search-row.is-active { background: var(--color-ink-800); }
@@ -3763,7 +3778,15 @@ button.refchip:hover {
 .header-search-title { overflow-wrap: anywhere; font-weight: 500; }
 .header-search-meta, .header-search-snippet { overflow-wrap: anywhere; }
 .header-search-snippet { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-@media (width < 640px) { .header-search-wrap { padding-top: 3.5rem; } }
+@media (width < 640px), (pointer: coarse) {
+  .header-search-entry .header-search-icon, .header-search-action { min-width: 2.75rem; min-height: 2.75rem; }
+}
+@media (width < 640px) {
+  .header-search-wrap { --search-top: 3.5rem; }
+  .header-search-controls { gap: .375rem; padding: .3125rem .375rem .3125rem .75rem; }
+  .header-search-footer { padding-inline: .75rem; }
+}
+@media (pointer: coarse) { .header-search-keys { display: none; } }
 
 /* CAD-1881: on a narrow screen an answer reads as a page, not a quoted
    bubble — full-bleed 16px/1.62 at the Markdown measure, section headings
