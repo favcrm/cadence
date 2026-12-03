@@ -57,15 +57,24 @@ export function targetDir(path: string, kind: "dir" | "page" | "file"): string {
 
 const agentEmailFolder = /^agents\/(ap_[0-9a-f-]{36}|assistant_[0-9a-f]{32})\/emails(?:\/(\d{4}-\d{2}-\d{2}))?$/;
 
+export function agentEmailPath(agentId: string, date?: string): string {
+  return `agents/${agentId}/emails${date ? `/${date}` : ""}`;
+}
+
 export function parseAgentEmailPath(path: string): { agentId: string; date?: string } | null {
   const match = agentEmailFolder.exec(path);
   return match?.[1] ? { agentId: match[1], date: match[2] } : null;
 }
 
-/** This view owns its own receipt drawer, never the chat Canvas. */
+/** Resolve the route-owned receipt view (not a stored Wiki folder). */
 export function wikiAgentEmailRoute(route: Route) {
   return route.screen === "wiki" && route.mode === "browse" && route.at === undefined &&
     route.file === undefined && !route.archived && !route.protectedFiles
     ? parseAgentEmailPath(route.path ?? "")
     : null;
+}
+
+/** The chat drawer belongs to chat, not to the hosted Wiki or its breadcrumbs. */
+export function wikiHidesChatCanvas(route: Route, agentEmail: boolean): boolean {
+  return agentEmail && route.screen === "wiki";
 }

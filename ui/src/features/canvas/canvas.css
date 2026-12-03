@@ -21,11 +21,19 @@
 /* App canvases fade within the workspace, never sliding over right-docked chat. */
 .canvas-drawer[data-surface="app"][data-mode="cover"] { animation-name: canvas-app-in; }
 .canvas-drawer[data-mode="sheet"] { width: 100%; left: 0; border-left: 0; animation-name: sheet-in; }
-.canvas-drawer[data-wiki-receipt-canvas] { width: min(32rem, 100%); }
+.canvas-drawer[data-wiki-receipt-canvas] {
+  width: min(32rem, 100%);
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  color: inherit;
+}
+.canvas-drawer[data-wiki-receipt-canvas]:not([open]) { display: none; }
 .canvas-drawer[data-wiki-receipt-canvas] .cv-iconbtn { min-width: 2.25rem; min-height: 2.25rem; }
 @media (width < 640px) {
   .canvas-drawer[data-wiki-receipt-canvas] {
     width: 100%;
+    left: 0;
     border-left: 0;
     animation-name: sheet-in;
   }

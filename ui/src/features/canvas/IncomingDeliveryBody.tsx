@@ -34,8 +34,8 @@ function DeliveryProposalReview({ endpointId, deliveryId, id, open, onOpen, onCl
     readOnly={false} onAt={() => {}} onClose={onClose} />;
 }
 
-export default function IncomingDeliveryBody({ view, timeZone, sheet = false, expanded = false, canExpand = false, onExpand, onClose, onPaneClose }: {
-  view: IncomingDelivery; timeZone?: string; sheet?: boolean; expanded?: boolean; canExpand?: boolean;
+export default function IncomingDeliveryBody({ view, timeZone, receiptOnly = false, sheet = false, expanded = false, canExpand = false, onExpand, onClose, onPaneClose }: {
+  view: IncomingDelivery; timeZone?: string; receiptOnly?: boolean; sheet?: boolean; expanded?: boolean; canExpand?: boolean;
   onExpand?: () => void; onClose: () => void; onPaneClose?: () => void;
 }) {
   const t = useTranslate();
@@ -67,7 +67,7 @@ export default function IncomingDeliveryBody({ view, timeZone, sheet = false, ex
       .catch(() => { if (!controller.signal.aborted) setState({ status: "unavailable" }); });
     return () => { controller.abort(); unsubscribe(); };
   }, [view.endpoint_id, view.id, attempt]);
-  const pending = state.status === "ready" ? state.value.proposals : undefined;
+  const pending = !receiptOnly && state.status === "ready" ? state.value.proposals : undefined;
   const mayReview = pending !== undefined;
   const retained = mayReview ? deliveryDecisionAttemptIds(view.endpoint_id, view.id) : [];
   const selection = proposal?.endpointId === view.endpoint_id && proposal.deliveryId === view.id ? proposal : null;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslate } from "../../lib/locale";
 import { notifyPrivateSessionRequired, onPrivateReadsPaused, withPrivateOperation } from "../../lib/privateSession";
@@ -6,14 +6,12 @@ import type { Route } from "../../lib/router";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { navigate } from "../../lib/useLocation";
 import Button from "../../ui/Button";
+import { SHEET_BELOW } from "../canvas/canvasStore";
 import IncomingDeliveryBody from "../canvas/IncomingDeliveryBody";
 import { parseIncomingDelivery, type IncomingDelivery } from "../canvas/incomingDelivery";
 import { EmptyCard, Loading, Note, WikiToolbar } from "./shared";
+import { agentEmailPath } from "./paths";
 import "../canvas/canvas.css";
-
-function agentEmailPath(agentId: string, date?: string): string {
-  return `agents/${agentId}/emails${date ? `/${date}` : ""}`;
-}
 
 type EmailRows = { rows: IncomingDelivery[]; time: Intl.DateTimeFormat; zone: string; partial: boolean };
 type Read = { state: "loading" | "denied" | "error" } | { state: "ready"; value: EmailRows };
@@ -47,12 +45,36 @@ export default function AgentEmailPane({ path, agentId, date, navHref }: {
   // replace a retained chat Canvas tab.
   const [receipt, setReceipt] = useState<{ row: IncomingDelivery; zone: string } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const drawer = useRef<HTMLElement | null>(null);
-  useEffect(() => { if (receipt) drawer.current?.focus(); }, [receipt]);
-  const closeReceipt = () => {
+  const drawer = useRef<HTMLDialogElement | null>(null);
+  const receiptOpen = receipt !== null;
+  const closeReceipt = useCallback(() => {
+    drawer.current?.close();
     setReceipt(null);
     opener.current?.focus();
-  };
+  }, []);
+  useLayoutEffect(() => {
+    const element = drawer.current;
+    if (!receiptOpen || !element) return;
+    const narrow = window.matchMedia(`(width < ${SHEET_BELOW}px)`);
+    const show = () => {
+      if (element.open) element.close();
+      if (narrow.matches) element.showModal();
+      else element.show();
+      element.querySelector("button")?.focus();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (narrow.matches || event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      closeReceipt();
+    };
+    show();
+    narrow.addEventListener("change", show);
+    window.addEventListener("keydown", escape);
+    return () => {
+      narrow.removeEventListener("change", show);
+      window.removeEventListener("keydown", escape);
+    };
+  }, [receiptOpen, closeReceipt]);
   useEffect(() => {
     if (!date) return;
     const controller = new AbortController();
@@ -131,18 +153,16 @@ export default function AgentEmailPane({ path, agentId, date, navHref }: {
         </>}
     </section>
     {date && receipt && createPortal(
-      <aside ref={drawer} className="canvas-drawer" data-canvas-drawer data-wiki-receipt-canvas
-        data-mode="cover" aria-label={t("Canvas")} tabIndex={-1} onKeyDown={(event) => {
-          if (event.key === "Escape" && !event.defaultPrevented) {
-            event.preventDefault();
-            closeReceipt();
-          }
+      <dialog ref={drawer} className="canvas-drawer" data-canvas-drawer data-wiki-receipt-canvas
+        data-mode="cover" aria-label={t("Canvas")} onCancel={(event) => {
+          event.preventDefault();
+          closeReceipt();
         }}>
         <div className="cv-main">
           <IncomingDeliveryBody key={JSON.stringify([receipt.row.endpoint_id, receipt.row.id])}
-            view={receipt.row} timeZone={receipt.zone} onClose={closeReceipt} />
+            view={receipt.row} timeZone={receipt.zone} receiptOnly onClose={closeReceipt} />
         </div>
-      </aside>,
+      </dialog>,
       document.body,
     )}
   </>;

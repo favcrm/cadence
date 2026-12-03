@@ -87,6 +87,7 @@ export default function Agents({
   onRetryAccess,
   hostedBoard,
   viewerSub,
+  agentEmailHref,
 }: {
   /** `true` alone lets the viewer read and send agent conversations, as on
    *  Threads. `null` is an unanswered check, not a non-operator. */
@@ -94,6 +95,7 @@ export default function Agents({
   onRetryAccess: () => void;
   hostedBoard: boolean;
   viewerSub?: string | null;
+  agentEmailHref?: (id: string) => string | undefined;
   state: ResourceState<AgentsPayload>;
   issues: ResourceState<IssueCard[]>;
   open: string | null;
@@ -362,6 +364,7 @@ export default function Agents({
         roles={roles}
         profiles={profiles}
         selectedProfile={selectedProfile}
+        emailHref={selectedProfile?.id ? agentEmailHref?.(selectedProfile.id) : undefined}
         tab={tab}
         routineAgent={scopedRoster && open === MASTER && operator === true ? routineAgent : undefined}
         onTab={onTab}

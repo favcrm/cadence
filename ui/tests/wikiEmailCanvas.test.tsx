@@ -7,6 +7,7 @@ import type * as LocationModule from "../src/lib/useLocation";
 import type * as RouterModule from "../src/lib/router";
 import type * as PrivateSessionModule from "../src/lib/privateSession";
 import type * as CanvasStoreModule from "../src/features/canvas/canvasStore";
+import type * as WikiPathsModule from "../src/features/wiki/paths";
 import type { IncomingDelivery } from "../src/features/canvas/incomingDelivery";
 
 declare function require(name: string): unknown;
@@ -46,8 +47,9 @@ async function main() {
   const { useHref, navigate } = require("../src/lib/useLocation") as typeof LocationModule;
   const { readLocation } = require("../src/lib/router") as typeof RouterModule;
   const { pausePrivateReads, allowPrivateReads } = require("../src/lib/privateSession") as typeof PrivateSessionModule;
+  const { wikiHidesChatCanvas } = require("../src/features/wiki/paths") as typeof WikiPathsModule;
   const store = require("../src/features/canvas/canvasStore") as typeof CanvasStoreModule;
-  const canvasModule = require("../src/features/canvas/CanvasDrawer") as { default: ReactModule.ComponentType };
+  const canvasModule = require("../src/features/canvas/CanvasDrawer") as { default: ReactModule.ComponentType<{ hosted?: boolean; hidden?: boolean }> };
   const paneModule = require("../src/features/wiki/AgentEmailPane") as { default: ReactModule.ComponentType<{ path: string; agentId: string; date?: string; navHref: (route: RouterModule.Route) => string }> };
   const { readFileSync } = require("fs") as { readFileSync(path: string, encoding: string): string };
   const CanvasDrawer = canvasModule.default;
@@ -57,6 +59,7 @@ async function main() {
   assert(delivery?.subject && delivery.sender, "shared fixture has an email subject and sender");
   const agent = "ap_00000000-0000-4000-8000-000000000001";
   const folder = `/wiki/agents/${agent}/emails`;
+  const proposalId = "0123456789abcdef0123456789abcdef";
   const requests: string[] = [];
   const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
   globalThis.fetch = (async (input: unknown) => {
@@ -67,7 +70,7 @@ async function main() {
       return json(url.searchParams.get("date") === fixture.date ? fixture.list : { ...fixture.list, deliveries: [] });
     }
     if (url.pathname === `/api/incoming-deliveries/${delivery.endpoint_id}/${delivery.id}`)
-      return json({ v: fixture.list.v, delivery, evidence: fixture.evidence });
+      return json({ v: fixture.list.v, delivery, evidence: fixture.evidence, proposals: [{ id: proposalId }] });
     if (url.pathname.startsWith("/api/artifacts/")) return new Response("<p>Old artifact body</p>", { headers: { "Content-Type": "text/html" } });
     return new Response("{}", { status: 404 });
   }) as typeof fetch;
@@ -84,7 +87,7 @@ async function main() {
       React.createElement("main", { "data-canvas-main": "" }, match
         ? React.createElement(AgentEmailPane, { key: path, path, agentId: match[1], date: match[2], navHref })
         : React.createElement("p", null, "Home chat")),
-      React.createElement(CanvasDrawer));
+      React.createElement(CanvasDrawer, { hosted: true, hidden: wikiHidesChatCanvas(route, true) }));
   }
 
   const host = document.createElement("div");
@@ -110,6 +113,18 @@ async function main() {
   await React.act(async () => { root.render(React.createElement(LocaleProvider, null, React.createElement(Harness))); });
   await React.act(async () => { store.openArtifact(artifact); });
   await settle(() => drawer()?.textContent?.includes(artifact.title), "the Home artifact opens in Canvas");
+  const readsBeforeWiki = requests.filter((request) => request.startsWith("/api/artifacts/")).length;
+  await go(`${folder}/${fixture.date}/`);
+  await settle(() => button("Open in Canvas"), "dated Wiki renders with the Home artifact still open");
+  assert(!drawer(), "the open Home Canvas is hidden on dated Wiki");
+  await go(`${folder}/2026-11-02/`);
+  await settle(() => host.textContent?.includes("No visible emails on this date"), "another Wiki date loads");
+  assert(!drawer(), "the open Home Canvas remains hidden on another date");
+  await go("/wiki/projects/notes.md/");
+  assert(!drawer(), "the open Home Canvas is hidden on ordinary Wiki");
+  assert(requests.filter((request) => request.startsWith("/api/artifacts/")).length === readsBeforeWiki, "Wiki navigation does not fetch the recent Home artifact");
+  await go("/");
+  await settle(() => drawer()?.textContent?.includes(artifact.title), "the already-open Home artifact is restored on return");
   await click(drawer()?.querySelector('[aria-label="Close canvas"]') ?? null, "Home Canvas has a close control");
   assert(!drawer(), "closing Home Canvas hides the drawer but retains its tab");
 
@@ -121,6 +136,9 @@ async function main() {
   assert(document.querySelectorAll("[data-canvas-drawer]").length === 1, "only one receipt drawer opens");
   assert(drawer()?.textContent?.includes(delivery.subject) && drawer()?.textContent?.includes(delivery.sender), "receipt shows the selected email");
   assert(!drawer()?.textContent?.includes(artifact.title), "the retained Home artifact is not shown in the Wiki receipt");
+  assert(!drawer()?.textContent?.includes("Proposed actions") && !drawer()?.textContent?.includes("Review request"), "Wiki receipt does not offer proposal review");
+  assert(!drawer()?.textContent?.includes(proposalId), "Wiki receipt does not expose the pending proposal");
+  assert(!Array.from(drawer()?.querySelectorAll("button") ?? []).some((el) => /approve|reject|review|decision/i.test(el.textContent ?? "")), "Wiki receipt exposes no approval actions");
   assert(requests.filter((request) => request.startsWith("/api/artifacts/")).length === artifactReads, "opening the receipt does not fetch the retained artifact");
 
   const dateInput = host.querySelector('input[name="date"]') as HTMLInputElement | null;
@@ -143,6 +161,8 @@ async function main() {
   await React.act(async () => { store.openArtifact(artifact); });
   await settle(() => drawer()?.textContent?.includes(artifact.title), "the original Home artifact remains reopenable");
   assert(!drawer()?.textContent?.includes(delivery.sender), "the Wiki receipt was not retained in chat Canvas");
+  await React.act(async () => { store.openIncomingDelivery(delivery); });
+  await settle(() => drawer()?.textContent?.includes(`Review request · ${proposalId}`), "normal chat delivery offers review of the same pending proposal");
   await React.act(async () => { root.unmount(); });
   console.log("wiki email canvas regression passed");
 }

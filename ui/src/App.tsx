@@ -23,7 +23,7 @@ import { isProjectViewer, readPolicy } from "./features/projects/policyContract"
 import { issuePath, refreshIssueIds } from "./features/issues/model";
 import { openIssueView } from "./features/canvas/canvasStore";
 import { onBrowserAlert } from "./features/canvas/browserStore";
-import { wikiAgentEmailRoute } from "./features/wiki/paths";
+import { agentEmailPath, parseAgentEmailPath, wikiHidesChatCanvas } from "./features/wiki/paths";
 import { documentsNavHidden, documentsProbe } from "./features/documents/documentsProbe";
 import { documentsViewer } from "./features/documents/documentsAccess";
 import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
@@ -2092,6 +2092,10 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             operator={access.operator}
             onRetryAccess={retryAccess}
             hostedBoard={meta.hosted === true}
+            agentEmailHref={wikiAgentEmail ? (id) => {
+              const path = agentEmailPath(id);
+              return parseAgentEmailPath(path) ? hrefFor({ screen: "wiki", mode: "browse", path, query: null }) : undefined;
+            } : undefined}
             viewerSub={meta.signed_in && viewerSub && !viewerSub.startsWith("operator-token:") ? viewerSub : null}
             state={agentsState}
             issues={issuesState}
@@ -2341,7 +2345,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       <RouteErrorBoundary resetKey={href} onReload={reload}>
         <Suspense fallback={null}>
           <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady}
-            hidden={wikiAgentEmail && wikiAgentEmailRoute(route) !== null} />
+            hidden={wikiHidesChatCanvas(route, wikiAgentEmail)} />
         </Suspense>
       </RouteErrorBoundary>
     </div>
