@@ -1,14 +1,14 @@
-import { Fragment, useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { countLabel, issueCounts } from "../lib/counts";
-import type { ResourceState } from "../lib/cache";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import type { AppNav, AppNavEntry } from "../features/app-shell/appNav";
 import { updateSidebarPrefs, useSidebarPrefs } from "../features/app-shell/sidebarPrefs";
+import { ProjectPinMark } from "../features/projects/ProjectPin";
+import { projectDisplayName } from "../features/projects/projectCreate";
 import { prefetchAppScope, prefetchWorkspaceApp } from "../features/workspace-apps/workspaceApps";
 import { navMatches } from "../features/issues/model";
 import { navItems, type Route, type Screen } from "../lib/router";
-import type { IssueCard, Project } from "../lib/types";
+import type { Project } from "../lib/types";
 import Link from "./Link";
-import { IconAgents, IconApps, IconCaret, IconDocuments, IconHome, IconMyWork, IconOutbox, IconPin, IconProjects, IconSettings, IconWiki, IconThreads } from "./icons";
+import { IconAgents, IconApps, IconCaret, IconDocuments, IconHome, IconMyWork, IconOutbox, IconProjects, IconSettings, IconWiki, IconThreads } from "./icons";
 import { AppGlyph } from "../features/explorer/shared";
 import { useLocale } from "../lib/locale";
 import { useAssistantUnread } from "../features/app-shell/chat/assistantUnread";
@@ -65,6 +65,8 @@ function Disclosure({ open, controls, label, hidden = false, onToggle }: { open:
 
 interface NavListProps {
   screen: Screen;
+  /** A project shortcut, not the directory, is the current page. */
+  projectOpen?: boolean;
   /** The href of a main-nav route (scope and drawer carried along). */
   navHref: (route: Route) => string;
   /** Host-owned installed-apps menu (CAD-784, CAD-1116), or null before it is known. */
@@ -85,7 +87,7 @@ interface NavListProps {
 
 /** The one nav row list: the desktop sidebar and the phone menu both
  *  render it, so there is a single row style. */
-export function NavList({ screen, navHref, appMenu = null, label = "Primary", onNavigate, homeCount = 0, noWiki = false, hiddenScreens, rail = false }: NavListProps) {
+export function NavList({ screen, projectOpen = false, navHref, appMenu = null, label = "Primary", onNavigate, homeCount = 0, noWiki = false, hiddenScreens, rail = false }: NavListProps) {
   const { t } = useLocale();
   const items = navItems(noWiki, hiddenScreens);
   const prefs = useSidebarPrefs();
@@ -103,7 +105,7 @@ export function NavList({ screen, navHref, appMenu = null, label = "Primary", on
   return (
     <nav className="grid gap-[2px]" aria-label={t(label)}>
       {items.map((item) => {
-        const here = navMatches(screen, item.screen);
+        const here = navMatches(screen, item.screen) && !(item.screen === "projects" && projectOpen && !rail);
         const railLabel = item.screen === "home"
           ? [t(item.label), homeCount > 0 ? `${homeCount} ${t("waiting for you")}` : "", assistantUnread.has("home") ? t("New assistant reply") : ""].filter(Boolean).join(" · ")
           : item.screen === "threads"
@@ -287,144 +289,79 @@ function AppNotice({ notice, rail = false }: { notice: NonNullable<AppNav["notic
   );
 }
 
-/** The Projects section (CAD-1692): its heading folds the list, which
- *  keeps its place under the nav. The desktop sidebar and the phone menu
- *  both render it. */
-export function ProjectsSection(props: ProjectListProps) {
-  const { t } = useLocale();
-  const { projectsOpen } = useSidebarPrefs();
-  const listId = useId();
-  return (
-    <section aria-label={t("Projects")}>
-      <div className="projhead">
-        <button
-          type="button"
-          className="projhead-toggle slabel"
-          aria-expanded={projectsOpen}
-          aria-controls={listId}
-          onClick={() => updateSidebarPrefs((p) => ({ ...p, projectsOpen: !p.projectsOpen }))}
-        >
-          <IconCaret size={10} />
-          {t("Projects")}
-        </button>
-        <span className="num text-[10px] text-ink-500">{projectsOpen && !props.hosted ? "~/pm" : props.projects.length}</span>
-      </div>
-      <Fold id={listId} open={projectsOpen}>
-        <ProjectList {...props} />
-      </Fold>
-    </section>
-  );
-}
+type ShortcutProject = Pick<Project, "key" | "name" | "archived">;
 
 interface ProjectListProps {
-  /** The project page on screen, or null when this screen is not one. */
   project: string | null;
   projectHref: (key: string) => string;
-  projects: Project[];
-  /** Counts derive from the cards (counts.ts), not `/api/projects`. */
-  issues: ResourceState<IssueCard[]>;
+  projects: readonly ShortcutProject[];
   projectsError?: string | null;
-  /** Hosted workspaces hide the local `~/pm` filesystem path hint. */
-  hosted?: boolean;
   onNavigate?: () => void;
 }
 
-/** Project rows. With no projects (and no load error) the "All
- *  projects" row gives way to a plain line. Pinned projects (CAD-1692)
- *  lead; with any pin the rest wait behind "Show N more", except the
- *  project on screen. */
-export function ProjectList({ project, projectHref, projects, issues, projectsError, onNavigate }: ProjectListProps) {
-  const { t } = useLocale();
-  const prefs = useSidebarPrefs();
-  // "…" until the cards load; a stale list keeps its numbers.
-  const count = (key: string) => {
-    if (!issues.data) return { n: issues.status === "failed" ? "!" : "…", title: issues.error ?? t("loading issues") };
-    const c = issueCounts(issues.data, key);
-    return { n: String(c.open), title: countLabel(c) };
-  };
-  const all = count("all");
-  const byKey = new Map(projects.map((p) => [p.key, p]));
-  // A pin for a project that no longer exists renders nothing.
-  const pinned = prefs.pinned.flatMap((key) => byKey.get(key) ?? []);
-  const rest = projects.filter((p) => !prefs.pinned.includes(p.key));
-  const limited = pinned.length > 0 && !prefs.showAll;
-  const shown = limited ? rest.filter((p) => p.key === project) : rest;
-  // Keyboard focus follows a pin toggle: the row moves, it does not
-  // remount; if unpinning hides it, focus lands on the list's toggle.
-  const listRef = useRef<HTMLDivElement>(null);
-  const refocus = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const key = refocus.current;
-    if (key === null) return;
-    refocus.current = null;
-    const list = listRef.current;
-    const target = list?.querySelector<HTMLButtonElement>(`button.projpin[data-key="${CSS.escape(key)}"]`)
-      ?? list?.querySelector<HTMLButtonElement>("button.projmore");
-    target?.focus();
-  });
-  const row = (p: Project, isPinned: boolean) => {
-    const c = count(p.key);
+const PIN_PREVIEW = 5;
+const RECENT_PREVIEW = 3;
+
+/** One list: saved pins, then the most recently opened unpinned projects. */
+export function ProjectList({ project, projectHref, projects, projectsError, onNavigate }: ProjectListProps) {
+  const { t, formatNumber } = useLocale();
+  const { pinned: pinKeys, recent: recentKeys } = useSidebarPrefs();
+  const [pinsExpanded, setPinsExpanded] = useState(false);
+  const byKey = new Map<string, ShortcutProject>();
+  for (const item of projects) {
+    if (!item.archived) byKey.set(item.key, item);
+  }
+  const pins = pinKeys.flatMap((key) => byKey.get(key) ?? []);
+  const preview = pins.filter((item, index) => index < PIN_PREVIEW || item.key === project);
+  const pinned = pinsExpanded ? pins : preview;
+  const hiddenPins = pins.length - preview.length;
+  const recent: ShortcutProject[] = [];
+  const active = project ? byKey.get(project) : undefined;
+  if (active && !pinKeys.includes(active.key)) recent.push(active);
+  for (const key of recentKeys) {
+    if (recent.length === RECENT_PREVIEW) break;
+    if (key === project || pinKeys.includes(key)) continue;
+    const item = byKey.get(key);
+    if (item) recent.push(item);
+  }
+
+  const row = (item: ShortcutProject, isPinned: boolean) => {
+    const name = projectDisplayName(item);
     return (
-      <div key={p.key} className="projrow" data-pinned={isPinned ? "" : undefined}>
+      <li key={item.key}>
         <Link
-          href={projectHref(p.key)}
+          href={projectHref(item.key)}
           onClick={onNavigate}
-          className={`proj ${project === p.key ? "on" : ""}`}
-          aria-current={project === p.key ? "page" : undefined}
-          title={p.key}
+          className={`proj ${project === item.key ? "on" : ""}`}
+          aria-current={project === item.key ? "page" : undefined}
+          title={name}
         >
-          <span className="truncate">{p.key}</span>
-          <span className="proj-prefix num">{p.prefix}</span>
-          <span className={`proj-count num ${c.n === "0" ? "zero" : ""}`} title={c.title}>{c.n}</span>
+          <span className="truncate">{name}{isPinned && <span className="sr-only"> ({t("Pinned")})</span>}</span>
+          {isPinned && <ProjectPinMark />}
         </Link>
-        <button
-          type="button"
-          className="projpin"
-          data-key={p.key}
-          aria-pressed={isPinned}
-          aria-label={`${t(isPinned ? "Unpin" : "Pin")} ${p.key}`}
-          title={t(isPinned ? "Unpin" : "Pin")}
-          onClick={(e) => {
-            if (e.currentTarget === document.activeElement) refocus.current = p.key;
-            updateSidebarPrefs((s) => ({
-              ...s,
-              pinned: s.pinned.includes(p.key) ? s.pinned.filter((k) => k !== p.key) : [...s.pinned, p.key],
-            }));
-          }}
-        >
-          <IconPin size={12} />
-        </button>
-      </div>
+      </li>
     );
   };
-  // One keyed sibling list, so a row that changes group keeps its DOM node.
-  const rows = [
-    ...pinned.map((p) => row(p, true)),
-    ...(pinned.length > 0 && shown.length > 0 ? [<div key=" sep" className="projsep" role="separator" />] : []),
-    ...shown.map((p) => row(p, false)),
-  ];
   return (
-    <div ref={listRef} className="grid gap-[2px]">
-      {projects.length === 0 && !projectsError ? (
-        <span className="mx-[10px] py-1 text-micro text-ink-500">{t("No projects yet")}</span>
-      ) : (
-        <Link href={projectHref("all")} onClick={onNavigate} className={`proj ${project === "all" ? "on" : ""}`}>
-          <span className="truncate">{t("All projects")}</span>
-          <span />
-          <span className="proj-count num" title={all.title}>{all.n}</span>
-        </Link>
-      )}
-      {rows}
-      {pinned.length > 0 && (prefs.showAll ? rest.length > 0 : rest.length > shown.length) && (
-        <button type="button" className="projmore" onClick={() => updateSidebarPrefs((s) => ({ ...s, showAll: !s.showAll }))}>
-          {prefs.showAll ? t("Show pinned only") : t("Show {count} more").replace("{count}", String(rest.length - shown.length))}
-        </button>
+    <>
+      {(pinned.length > 0 || recent.length > 0) && (
+        <ul className="project-shortcuts" aria-label={t("Project shortcuts")}>
+          {[
+            ...pinned.map((item) => row(item, true)),
+            ...(hiddenPins > 0 ? [<li key=" more">
+              <button type="button" className="projmore" aria-expanded={pinsExpanded} onClick={() => setPinsExpanded(!pinsExpanded)}>
+                {pinsExpanded ? t("Show fewer pins") : t(hiddenPins === 1 ? "Show 1 more pin" : "Show {count} more pins").replace("{count}", formatNumber(hiddenPins))}
+              </button>
+            </li>] : []),
+            ...recent.map((item) => row(item, false)),
+          ]}
+        </ul>
       )}
       {projectsError && (
-        <span className="mx-[11px] mt-1 text-micro text-fail" role="alert" title={projectsError}>
+        <p className="mx-[11px] mt-1 text-micro text-fail" role="alert" title={projectsError}>
           {t("could not load projects")}
-        </span>
+        </p>
       )}
-    </div>
+    </>
   );
 }

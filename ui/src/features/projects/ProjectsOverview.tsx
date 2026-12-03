@@ -14,6 +14,7 @@ import { projectSummary } from "./overview";
 import NewProjectModal from "./NewProjectModal";
 import { canManageProjectPolicy, isProjectViewer, type PolicyView } from "./policyContract";
 import { projectDisplayName, projectPresetLabel } from "./projectCreate";
+import { ProjectPinMenu } from "./ProjectPin";
 import { summarizeWorkflow } from "./reviewWorkflowModel";
 import ProjectMilestoneSummary from "./ProjectMilestoneSummary";
 import { useLocale } from "../../lib/locale";
@@ -199,6 +200,7 @@ export default function ProjectsOverview({
           </button>
         )}
         <Link className="project-action" href={path(project, "issues")}>{t(all ? "All work" : "Browse work")} <span aria-hidden>↗</span></Link>
+        {!all && selected && !selected.archived && <ProjectPinMenu projectKey={selected.key} name={projectDisplayName(selected)} />}
       </div>
     </header>
     {all && !archivedTab && canCreateProject && (
@@ -324,8 +326,8 @@ export default function ProjectsOverview({
           : focus
             ? `${t(focus.status === "review" ? "In review" : focus.blocked ? "Blocked work" : "Next up")} · ${focus.title}`
             : t("No open work. This project is ready for its next goal.");
-        return <article
-          key={item.key}
+        return <div key={item.key} className="project-card-slot">
+        <article
           role="link"
           tabIndex={0}
           aria-label={displayName}
@@ -369,7 +371,9 @@ export default function ProjectsOverview({
               {issues.data ? `${formatNumber(work.epics.length)} ${t("initiatives")}` : item.prefix}
             </span>
           </div>
-        </article>;
+        </article>
+        {!item.archived && <div className="project-card-menu"><ProjectPinMenu projectKey={item.key} name={displayName} /></div>}
+        </div>;
       })}</div>
       {projects.length === 0 && <p className="project-summary-card text-ink-400">{t("No projects are available yet.")}</p>}
     </section> : <div className="project-detail-grid">

@@ -1,11 +1,10 @@
 import { useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { ResourceState } from "../lib/cache";
 import type { AppNav } from "../features/app-shell/appNav";
 import type { Route, Screen } from "../lib/router";
-import type { IssueCard, Project } from "../lib/types";
+import type { Project } from "../lib/types";
 import { Logo } from "./Logo";
-import { NavList, ProjectsSection } from "./NavList";
+import { NavList, ProjectList } from "./NavList";
 import { useLocale } from "../lib/locale";
 
 interface Props {
@@ -19,8 +18,6 @@ interface Props {
   /** Opens that project's page. Never filters the current screen. */
   projectHref: (key: string) => string;
   projects: Project[];
-  /** Counts derive from the cards (counts.ts), not `/api/projects`. */
-  issues: ResourceState<IssueCard[]>;
   /** Set when the project list never loaded. */
   projectsError?: string | null;
   /** CAD-313: this browser's operator session — null while unknown. */
@@ -42,11 +39,9 @@ interface Props {
   noWiki?: boolean;
   /** Additional nav screens unsupported on this board (see boardSupports). */
   hiddenScreens?: readonly Screen[];
-  /** Hosted workspaces omit local `~/pm` hints. */
-  hosted?: boolean;
 }
 
-export default function Sidebar({ screen, navHref, project, projectHref, projects, issues, projectsError, signedIn = null, account, recovery, accountOpen = false, appMenu = null, homeCount = 0, noWiki = false, hiddenScreens, hosted = false, collapsed, onExpand }: Props) {
+export default function Sidebar({ screen, navHref, project, projectHref, projects, projectsError, signedIn = null, account, recovery, accountOpen = false, appMenu = null, homeCount = 0, noWiki = false, hiddenScreens, collapsed, onExpand }: Props) {
   const { t } = useLocale();
   const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
   const showTip = (target: EventTarget | null) => {
@@ -80,10 +75,10 @@ export default function Sidebar({ screen, navHref, project, projectHref, project
             cadence<span className="text-ink-400 font-normal"> board</span>
           </span>
         </div>
-        <NavList screen={screen} navHref={navHref} appMenu={appMenu} homeCount={homeCount} noWiki={noWiki} hiddenScreens={hiddenScreens} rail={collapsed} />
+        <NavList screen={screen} projectOpen={project !== null} navHref={navHref} appMenu={appMenu} homeCount={homeCount} noWiki={noWiki} hiddenScreens={hiddenScreens} rail={collapsed} />
         <div className="sidebar-projects" aria-hidden={collapsed || undefined} inert={collapsed || undefined}>
           <div className="sidebar-projects-in">
-            <ProjectsSection project={project} projectHref={projectHref} projects={projects} issues={issues} projectsError={projectsError} hosted={hosted} />
+            <ProjectList project={project} projectHref={projectHref} projects={projects} projectsError={projectsError} />
           </div>
         </div>
       </div>

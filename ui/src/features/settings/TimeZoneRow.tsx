@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { useTranslate } from "../../lib/locale";
 import Select from "../../ui/Select";
+import SettingsFieldRow from "./SettingsFieldRow";
 
 /** Every zone this browser's IANA database names, with UTC always offered. */
 function zoneOptions(extra: string | null): { value: string; label: string }[] {
@@ -27,6 +28,7 @@ export default function TimeZoneRow({
   current,
   followLabel,
   disabled,
+  compact = true,
   onSave,
 }: {
   title: string;
@@ -37,6 +39,7 @@ export default function TimeZoneRow({
   current: string | null;
   followLabel?: string;
   disabled?: boolean;
+  compact?: boolean;
   onSave: (zone: string | null) => Promise<void>;
 }) {
   const t = useTranslate();
@@ -63,25 +66,19 @@ export default function TimeZoneRow({
   };
 
   return (
-    <div className="grid gap-3 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(12rem,16rem)] sm:items-center">
-      <div>
-        <h2 id={`${id}-title`} className="text-secondary font-medium text-ink-100">{title}</h2>
-        <p className="mt-0.5 text-label text-ink-500">{hint}</p>
-      </div>
-      <div className="min-w-0">
-        <Select
-          id={`${id}-zone`}
-          aria-label={title}
-          full
-          searchable
-          value={value ?? (followLabel ? "follow" : current ?? "")}
-          disabled={busy || disabled}
-          placeholder={t("Not set")}
-          onChange={(zone) => void save(zone)}
-          options={options}
-        />
-        {error && <p role="alert" className="mt-2 text-label text-fail">{error}</p>}
-      </div>
-    </div>
+    <SettingsFieldRow headingId={`${id}-title`} title={title} hint={hint} compact={compact}>
+      <Select
+        id={`${id}-zone`}
+        aria-label={title}
+        full
+        searchable
+        value={value ?? (followLabel ? "follow" : current ?? "")}
+        disabled={busy || disabled}
+        placeholder={t("Not set")}
+        onChange={(zone) => void save(zone)}
+        options={options}
+      />
+      {error && <p role="alert" className="mt-2 text-label text-fail">{error}</p>}
+    </SettingsFieldRow>
   );
 }

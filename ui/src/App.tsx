@@ -15,7 +15,7 @@ import { Loading, Notice } from "./features/app-shell/shared/States";
 import type { Viewer } from "./features/projects/work";
 import { buildAppNav, readLastApp, sectionFromSearch, writeLastApp, type LastApp, type VerifiedApp } from "./features/app-shell/appNav";
 import { useCanvasChrome } from "./features/canvas/canvasChrome";
-import { noteAppScreen, updateSidebarPrefs, useSidebarPrefs } from "./features/app-shell/sidebarPrefs";
+import { noteAppScreen, noteProjectVisit, updateSidebarPrefs, useSidebarPrefs } from "./features/app-shell/sidebarPrefs";
 import { parseAppDisplayI18n } from "./features/workspace-apps/appLocale";
 import { parseNavigation } from "./features/workspace-apps/screen/screenLifecycle";
 import { useInstallations, type InstallationsState } from "./features/workspace-apps/useInstallations";
@@ -78,7 +78,7 @@ import Context from "./features/projects/Context";
 import { contextNavigationSearch } from "./features/projects/contextRoute";
 import Sidebar from "./ui/Sidebar";
 import MobileNavigation from "./ui/MobileNavigation";
-import { NavList, ProjectsSection } from "./ui/NavList";
+import { NavList, ProjectList } from "./ui/NavList";
 import Wiki from "./features/wiki/Wiki";
 import Link from "./ui/Link";
 import Button from "./ui/Button";
@@ -1063,7 +1063,9 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
     };
   }, []);
 
-  const navProject = route.screen === "projects" ? project : null;
+  const shortcutSlug = route.screen === "projects" ? route.slug : null;
+  const navProject = shortcutSlug && projects.some((item) => item.key === shortcutSlug && !item.archived) ? shortcutSlug : null;
+  useEffect(() => { if (navProject) noteProjectVisit(navProject); }, [navProject]);
   // Board-level Apps menu (CAD-784, CAD-1116): the installed apps come
   // from the verified installation list (or the shell's receipt for the
   // open one), never from the bare route, so a forged installId in the
@@ -1253,7 +1255,13 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   // CAD-1692: the sidebar unfolds Apps on entering an app, judged from the route.
   useEffect(() => { noteAppScreen(onAppScreen, activeId); }, [onAppScreen, activeId]);
   /** The href of a route, carrying the scope and drawer like `goTo`. */
-  const hrefFor = (r: Route) => locationHref(goTo(loc, r), navigationSearch(route, r, search, activeSectionQueries), route);
+  const hrefFor = (r: Route) => {
+    // The directory is an explicit destination, not the carried project scope.
+    const next = r.screen === "projects" && r.slug === null && r.section === "overview"
+      ? { ...loc, route: r, project: "all" }
+      : goTo(loc, r);
+    return locationHref(next, navigationSearch(route, r, search, activeSectionQueries), route);
+  };
   // The sidebar and the phone menu open a project page. The chip row
   // and the memory picker filter the screen, and only a screen that has one.
   const projectHref = (key: string) => {
@@ -1361,9 +1369,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
         project={navProject}
         projectHref={projectHref}
         projects={projects}
-        issues={issuesState}
         projectsError={projectsState.status === "failed" ? projectsState.error : null}
-        hosted={meta?.hosted === true}
         signedIn={meta?.signed_in ?? null}
         accountOpen={accountOpen}
         recovery={
@@ -1488,23 +1494,20 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
               noWiki={!wikiAvailable(meta)}
               hiddenScreens={hiddenScreens}
               screen={screen === "workspaceApp" || screen === "workspaceAppKey" ? "apps" : screen}
+              projectOpen={navProject !== null}
               navHref={hrefFor}
               appMenu={appMenu}
               homeCount={homeCount}
               label={t("Workspace")}
               onNavigate={closeMenu}
             />
-            <div className="pt-2">
-              <ProjectsSection
-                project={navProject}
-                projectHref={projectHref}
-                projects={projects}
-                issues={issuesState}
-                projectsError={projectsState.status === "failed" ? projectsState.error : null}
-                hosted={meta?.hosted === true}
-                onNavigate={closeMenu}
-              />
-            </div>
+            <ProjectList
+              project={navProject}
+              projectHref={projectHref}
+              projects={projects}
+              projectsError={projectsState.status === "failed" ? projectsState.error : null}
+              onNavigate={closeMenu}
+            />
             {/* Keep the manual refresh and build recovery in the navigation menu. */}
             <div className="slabel pt-2">{t("board")}</div>
             <div role="region" aria-label={t("Board")} className="flex flex-wrap items-center gap-1.5">
