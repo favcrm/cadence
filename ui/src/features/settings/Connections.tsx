@@ -331,7 +331,12 @@ function ConnectionsIndex({
   canWrite: boolean;
 }) {
   const t = useTranslate();
-  const calendarSetup = useCalendarSetup(hostedBoard && !viewer.readOnly && viewer.operator !== null);
+  // The board access proof resolves to false for a member and true for an owner.
+  // Both can set up a personal connection; an unanswered proof grants neither.
+  const verifiedMember = viewer.operator === false;
+  const verifiedOwner = viewer.operator === true;
+  const canUseHostedPersonalConnections = hostedBoard && !viewer.readOnly && (verifiedMember || verifiedOwner);
+  const calendarSetup = useCalendarSetup(canUseHostedPersonalConnections);
   const listRes = viewer.operator
     ? (hostedBoard ? resources.connectionsSummary : resources.connections)
     : null;
@@ -623,7 +628,7 @@ function ConnectionsIndex({
           aria-labelledby={hostedBoard ? "conn-tab-services" : undefined}
           className="space-y-4 min-w-0"
         >
-          {hostedBoard && !viewer.readOnly ? (
+          {canUseHostedPersonalConnections ? (
             <>
               <p className="text-label text-ink-400 break-words">
                 {t("Workspace-wide integrations are managed by the owner. Your personal Custom MCP servers appear below.")}
@@ -698,7 +703,7 @@ function ConnectionsIndex({
           role={hostedBoard ? "tabpanel" : undefined}
           aria-labelledby={hostedBoard ? "conn-tab-services" : undefined}
         >
-          {hostedBoard && !viewer.readOnly && <CalendarSetup {...calendarProps} />}
+          {canUseHostedPersonalConnections && <CalendarSetup {...calendarProps} />}
           {mcpReturned !== null && (
             <CustomMcpReturnBanner
               returned={mcpReturned}
