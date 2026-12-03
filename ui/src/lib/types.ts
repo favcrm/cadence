@@ -336,6 +336,8 @@ export interface ProjectVariation {
   cost_delta_minor: number;
   status: "pending" | "approved" | "rejected";
   task_id?: string | null;
+  wiki_path?: string | null;
+  artifact_id?: string | null;
   approved_by?: string | null;
   approved_at?: string | null;
 }
@@ -352,6 +354,8 @@ export interface ProjectQuotation {
   status: string;
   note: string;
   task_id?: string | null;
+  wiki_path?: string | null;
+  artifact_id?: string | null;
 }
 
 export interface ProjectInvoiceBill {
@@ -369,6 +373,8 @@ export interface ProjectInvoiceBill {
   flag_note: string;
   accounting_doc_ref?: string | null;
   task_id?: string | null;
+  wiki_path?: string | null;
+  artifact_id?: string | null;
 }
 
 export interface ProjectVendor {

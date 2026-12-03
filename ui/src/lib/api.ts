@@ -982,6 +982,35 @@ export const api = {
       `/api/projects/${encodeURIComponent(project)}/financials/bills/${encodeURIComponent(itemId)}/approve`,
       {},
     ),
+  uploadProjectFinancialFile: (
+    project: string,
+    kind: "quotations" | "bills" | "invoices" | "variations",
+    itemId: string,
+    file: File,
+  ) =>
+    usingPrivateOperation(undefined, async (op) => {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      const resp = await privateFetch(
+        `/api/projects/${encodeURIComponent(project)}/financials/${kind}/${encodeURIComponent(itemId)}/file`,
+        {
+          method: "POST",
+          headers: {
+            "X-Cadence-Board": "1",
+            ...sessionHeaders(),
+          },
+          body: form,
+        },
+        op,
+      );
+      const parsed = await resp.json().catch(() => null);
+      op.assertCurrent();
+      return unwrapPostJson<{ ok: true; id: string; wiki_path: string }>(
+        resp.status,
+        `${resp.status} ${resp.statusText}`,
+        parsed,
+      );
+    }),
   assignVendor: (
     project: string,
     req: { name: string; trade?: string; contact_name?: string; payment_terms?: string; accounting_contact_ref?: string },
