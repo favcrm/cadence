@@ -689,8 +689,8 @@ listStatus = 200;
   // The exact probe: the first click decides a1 and the list is re-read before the second lands.
   await click(approve, { quick: true, detail: 1 });
   await settle(() => assert(text(drawerEl()!.querySelector(".crm-drawer-title")) === "Update Harbour Tea", "advanced"));
-  await click(labelled(drawerEl()!, "Approve"), { quick: true, detail: 2 });
-  await click(labelled(drawerEl()!, "Approve"), { quick: true, detail: 1 });
+  await click(labelled(drawerEl()!, "Arming…") ?? labelled(drawerEl()!, "Approve"), { quick: true, detail: 2 });
+  await click(labelled(drawerEl()!, "Arming…") ?? labelled(drawerEl()!, "Approve"), { quick: true, detail: 1 });
   assert(sent() === 1 && posts[0].path.endsWith("/a1/approve"), `the second click did not approve a2 (${posts.map((p) => p.path).join(",")})`);
   onDecide = null;
   await v.done();
@@ -953,15 +953,21 @@ listStatus = 200;
   assert(drawerEl()!.querySelectorAll(".dx-row").length === 8 && !labelled(drawerEl()!, "6 defaults also set"), "unparseable args show the flat list");
   await x.done();
 
-  // A just-shown item is not armed yet.
+  // First open is immediately armed; queue advance arms after 400ms with Arming… state.
   actions = [customer("a1"), customer("a2", { title: "Update Harbour Tea" })];
   const y = await render();
   await settle(() => assert(y.cards().length === 2, "two"));
   await click(y.cards()[0].querySelector(".todo-hit"));
   await settle(() => assert(drawerEl(), "open"));
-  await sleep(300);
-  await click(labelled(drawerEl()!, "Approve"), { quick: true });
+  assert(labelled(drawerEl()!, "Approve")?.getAttribute("aria-disabled") !== "true", "first open is immediately armed");
+  await click(labelled(drawerEl()!, "Not now"));
+  await settle(() => assert(text(drawerEl()!.querySelector(".crm-drawer-title")) === "Update Harbour Tea", "advanced to second item"));
+  const armingBtn = labelled(drawerEl()!, "Arming…")!;
+  assert(armingBtn.getAttribute("aria-disabled") === "true" && armingBtn.getAttribute("data-arming") === "true", "queue advance shows disabled Arming… state");
+  await click(armingBtn, { quick: true });
   assert(sent() === 0, "inside the arming window a click does nothing");
+  await sleep(450);
+  await settle(() => assert(labelled(drawerEl()!, "Approve")?.getAttribute("aria-disabled") !== "true", "Approve enables after arming delay"));
   await y.done();
 }
 
@@ -1361,6 +1367,8 @@ listStatus = 200;
   await click(labelled(d, "Allow once"));
   await settle(() => assert(text(drawerEl()!.querySelector(".crm-drawer-title")) === "gmail_create_email_draft", "advanced"));
   assert(text(drawerEl()!).includes("Sent · gmail_send_email"), "ok:true reads Sent");
+  await sleep(450);
+  await settle(() => assert(labelled(drawerEl()!, "Allow once"), "Allow once armed after advance"));
   await click(labelled(drawerEl()!, "Allow once"));
   await settle(() => assert(!drawerEl(), "closed"));
   assert(/unconfirmed/.test(text(v.host)) && /may have acted/.test(text(v.host)) && !/Drafted/.test(text(v.host)), `uncertain is not success (${text(v.host)})`);
@@ -1892,19 +1900,23 @@ listStatus = 200;
   }
 }
 
-// ---- 20. CAD-3002: visible arming state, seenFailed persistence, and localized app_call titles ----
+// ---- 20. CAD-3002: first-open immediate arm, queue-advance Arming…, seenFailed persistence, and localized app_call titles ----
 {
-  // Visible arming state (`aria-disabled` + `data-arming`) clears after DRAWER_ARM_MS.
+  // First open is immediately armed; advancing in queue enters a visible disabled `Arming…` window for DRAWER_ARM_MS.
   actions = [customer("a1"), customer("a2", { title: "Second item" })];
   const v = await render();
   await settle(() => assert(v.cards().length === 2, "two cards"));
   await click(v.cards()[0].querySelector(".todo-hit"));
   await settle(() => assert(drawerEl(), "open"));
   const approveBtn = labelled(drawerEl()!, "Approve")!;
-  assert(approveBtn.getAttribute("data-arming") === "true", "Approve is visually arming during the arming window");
+  assert(approveBtn.getAttribute("aria-disabled") === null && approveBtn.getAttribute("data-arming") === null, "First open Approve is immediately armed");
   assert(text(drawerEl()!.querySelector(".crm-drawer-pills")).includes("1 of 2"), "header pill shows queue position");
+  await click(labelled(drawerEl()!, "Not now"));
+  await settle(() => assert(text(drawerEl()!.querySelector(".crm-drawer-pills")).includes("2 of 2"), "queue pill updates on advance"));
+  const armingBtn = labelled(drawerEl()!, "Arming…")!;
+  assert(armingBtn.getAttribute("aria-disabled") === "true" && armingBtn.getAttribute("data-arming") === "true", "Queue advance shows disabled Arming… state");
   await sleep(450);
-  await settle(() => assert(approveBtn.getAttribute("data-arming") === null, "Approve enables visually after the arming window"));
+  await settle(() => assert(labelled(drawerEl()!, "Approve")?.getAttribute("aria-disabled") === null && labelled(drawerEl()!, "Approve")?.getAttribute("data-arming") === null, "Approve restores after the arming window"));
   await v.done();
 
   // seenFailed persists across store reload and clears on resetDecisions().

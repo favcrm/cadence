@@ -746,11 +746,19 @@ export default function StagedWriteDetail({
       if (mode === "decision" && result === "unavailable") setDecisionUnavailable(true);
     }
   };
-  // A new item is not armed at once: a second click of a double-click that
-  // decided the previous item must not land on this one.
+  // A queued advance is not armed at once so a rapid second click on the previous item
+  // cannot land on this one; first open is immediately armed.
+  const lastArmedId = useRef(id);
   const armedAt = useRef(0);
-  const [armed, setArmed] = useState(false);
+  const [armed, setArmed] = useState(true);
+  const arming = !armed || lastArmedId.current !== id;
   useEffect(() => {
+    if (lastArmedId.current === id) {
+      armedAt.current = 0;
+      setArmed(true);
+      return;
+    }
+    lastArmedId.current = id;
     armedAt.current = Date.now() + DRAWER_ARM_MS;
     setArmed(false);
     const timer = window.setTimeout(() => setArmed(true), DRAWER_ARM_MS);
@@ -763,7 +771,7 @@ export default function StagedWriteDetail({
     });
   };
   const act = (verb: Verb, forId: string, clicks: number) => {
-    if (clicks > 1 || Date.now() < armedAt.current) return;
+    if (clicks > 1 || arming || Date.now() < armedAt.current) return;
     // The click is for the row that was on screen when the handler was made.
     if (forId !== idRef.current) return;
     if (block !== null || !pending || busy !== undefined || lost || uncertain || legacyExternal) return;
@@ -879,7 +887,7 @@ export default function StagedWriteDetail({
   // AOS-711: a member's request for an owner-only report has its own drawer and its own routes.
   if (write.share) {
     const gone = elsewhere || attempt?.phase === "elsewhere";
-    const open = (clicks: number) => clicks <= 1 && Date.now() >= armedAt.current && block === null && pending && busy === undefined && !lost && !uncertain && !gone;
+    const open = (clicks: number) => clicks <= 1 && !arming && Date.now() >= armedAt.current && block === null && pending && busy === undefined && !lost && !uncertain && !gone;
     return (
       <ShareRequestDrawer
         write={write}
@@ -904,7 +912,7 @@ export default function StagedWriteDetail({
   // AOS-816: project & wiki access requests use AccessRequestDrawer + /api/access-requests/:id/{approve,decline}.
   if (write.access) {
     const gone = elsewhere || attempt?.phase === "elsewhere";
-    const open = (clicks: number) => clicks <= 1 && Date.now() >= armedAt.current && block === null && pending && busy === undefined && !lost && !uncertain && !gone;
+    const open = (clicks: number) => clicks <= 1 && !arming && Date.now() >= armedAt.current && block === null && pending && busy === undefined && !lost && !uncertain && !gone;
     return (
       <AccessRequestDrawer
         write={write}
@@ -990,6 +998,8 @@ export default function StagedWriteDetail({
     />
   );
 
+  const queuePill = n > 1 ? <span className="dx-domain-chip num">{t("{n} of {m}").replace("{n}", String(at + 1)).replace("{m}", String(n))}</span> : null;
+
   return (
     <DrawerShell
       kind="staged"
@@ -1024,12 +1034,12 @@ export default function StagedWriteDetail({
           {pending && !uncertain && !legacyExternal && !lost && <span className="s-status-pill" data-tone="warn">{t("Awaiting approval")}</span>}
           {legacyReview && <span className="s-status-pill" data-tone="warn">{t("Outcome unconfirmed")}</span>}
           {activity?.impact && <span className="dx-domain-chip">{t(activity.impact)}</span>}
-          {!legacyReview && n > 1 && <span className="dx-domain-chip num">{t("{n} of {m}").replace("{n}", String(at + 1)).replace("{m}", String(n))}</span>}
+          {!legacyReview && queuePill}
         </>
       ) : (
         <>
           <span className="dx-domain-chip" data-domain={domain}>{t(stagedDomainLabel(domain))}</span>
-          {n > 1 && <span className="dx-domain-chip num">{t("{n} of {m}").replace("{n}", String(at + 1)).replace("{m}", String(n))}</span>}
+          {queuePill}
         </>
       )}
       tab={tab}
@@ -1129,8 +1139,8 @@ export default function StagedWriteDetail({
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
-                  aria-disabled={off || !approvable(write) || (write.kind === "reminder_propose" && reminderDue === null) || undefined}
-                  data-arming={!armed || undefined}
+                  aria-disabled={off || arming || !approvable(write) || (write.kind === "reminder_propose" && reminderDue === null) || undefined}
+                  data-arming={arming || undefined}
                   aria-busy={spin("approve") || undefined}
                   title={block !== null ? t(READ_ONLY_COPY) : !approvable(write) ? t("This request cannot be reviewed, so it cannot be approved.") : undefined}
                   onClick={(e) => act("approve", write.id, e.detail)}
@@ -1140,6 +1150,8 @@ export default function StagedWriteDetail({
                       <span className="btn-spin" aria-hidden="true" />
                       {t("Approving…")}
                     </>
+                  ) : arming ? (
+                    t("Arming…")
                   ) : (
                     t(homeTool ? "Allow once" : "Approve")
                   )}
@@ -1147,8 +1159,8 @@ export default function StagedWriteDetail({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  aria-disabled={off || undefined}
-                  data-arming={!armed || undefined}
+                  aria-disabled={off || arming || undefined}
+                  data-arming={arming || undefined}
                   aria-busy={spin("deny") || undefined}
                   title={block !== null ? t(READ_ONLY_COPY) : undefined}
                   onClick={(e) => act("deny", write.id, e.detail)}

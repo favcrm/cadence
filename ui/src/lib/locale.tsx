@@ -5936,4 +5936,5 @@ Object.assign(zhTW, {
   "Execution trace": "執行軌跡",
   "Batch · {n}": "批次 · {n}",
   "Operation": "操作",
+  "Arming…": "準備中…",
 });
