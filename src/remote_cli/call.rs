@@ -572,7 +572,7 @@ pub(super) fn call_verb_until_retry(
             _ => false,
         };
         if refused_agent {
-            if review_retry {
+            if review_attempt {
                 return Err(Error::invalid(
                     agent_credential::HUMAN_SESSION_REQUIRED,
                     "The workspace refused the managed agent credential for assigned reviews; the member login was not used.",
