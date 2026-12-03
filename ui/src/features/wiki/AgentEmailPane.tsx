@@ -1,23 +1,18 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslate } from "../../lib/locale";
 import { notifyPrivateSessionRequired, onPrivateReadsPaused, withPrivateOperation } from "../../lib/privateSession";
 import type { Route } from "../../lib/router";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { navigate } from "../../lib/useLocation";
 import Button from "../../ui/Button";
-import { closeTab, openIncomingDelivery } from "../canvas/canvasStore";
+import IncomingDeliveryBody from "../canvas/IncomingDeliveryBody";
 import { parseIncomingDelivery, type IncomingDelivery } from "../canvas/incomingDelivery";
 import { EmptyCard, Loading, Note, WikiToolbar } from "./shared";
-
-const agentEmailFolder = /^agents\/(ap_[0-9a-f-]{36}|assistant_[0-9a-f]{32})\/emails(?:\/(\d{4}-\d{2}-\d{2}))?$/;
+import "../canvas/canvas.css";
 
 function agentEmailPath(agentId: string, date?: string): string {
   return `agents/${agentId}/emails${date ? `/${date}` : ""}`;
-}
-
-export function parseAgentEmailPath(path: string): { agentId: string; date?: string } | null {
-  const match = agentEmailFolder.exec(path);
-  return match?.[1] ? { agentId: match[1], date: match[2] } : null;
 }
 
 type EmailRows = { rows: IncomingDelivery[]; time: Intl.DateTimeFormat; zone: string; partial: boolean };
@@ -48,20 +43,24 @@ export default function AgentEmailPane({ path, agentId, date, navHref }: {
   const [read, setRead] = useState<Read>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [invalidDate, setInvalidDate] = useState(false);
-  const canvasTabs = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    const closeOpened = () => {
-      if (!canvasTabs.current) return;
-      for (const id of canvasTabs.current) closeTab(id);
-      canvasTabs.current = null;
-    };
-    const unsubscribe = onPrivateReadsPaused(closeOpened);
-    return () => { unsubscribe(); closeOpened(); };
-  }, []);
+  // The dated pane is keyed by its route. A receipt must never reopen or
+  // replace a retained chat Canvas tab.
+  const [receipt, setReceipt] = useState<{ row: IncomingDelivery; zone: string } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const drawer = useRef<HTMLElement | null>(null);
+  useEffect(() => { if (receipt) drawer.current?.focus(); }, [receipt]);
+  const closeReceipt = () => {
+    setReceipt(null);
+    opener.current?.focus();
+  };
   useEffect(() => {
     if (!date) return;
     const controller = new AbortController();
-    const unsubscribe = onPrivateReadsPaused(() => { controller.abort(); setRead({ state: "denied" }); });
+    const unsubscribe = onPrivateReadsPaused(() => {
+      controller.abort();
+      setReceipt(null);
+      setRead({ state: "denied" });
+    });
     setRead({ state: "loading" });
     void withPrivateOperation(async (operation): Promise<Read> => {
       const query = new URLSearchParams({ agent_id: agentId, date });
@@ -121,9 +120,9 @@ export default function AgentEmailPane({ path, agentId, date, navHref }: {
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <time dateTime={at.toISOString()}>{loaded.time.format(at)}</time>
                     <span>{t(row.outcome === "unconfirmed" ? "Delivery unconfirmed" : row.outcome)}</span>
-                    <Button onClick={() => {
-                      const id = openIncomingDelivery(row, loaded.zone);
-                      (canvasTabs.current ??= new Set()).add(id);
+                    <Button onClick={(event) => {
+                      opener.current = event.currentTarget;
+                      setReceipt({ row, zone: loaded.zone });
                     }}>{t("Open in Canvas")}</Button>
                   </div>
                 </li>;
@@ -131,5 +130,20 @@ export default function AgentEmailPane({ path, agentId, date, navHref }: {
             </ul>}
         </>}
     </section>
+    {date && receipt && createPortal(
+      <aside ref={drawer} className="canvas-drawer" data-canvas-drawer data-wiki-receipt-canvas
+        data-mode="cover" aria-label={t("Canvas")} tabIndex={-1} onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.defaultPrevented) {
+            event.preventDefault();
+            closeReceipt();
+          }
+        }}>
+        <div className="cv-main">
+          <IncomingDeliveryBody key={JSON.stringify([receipt.row.endpoint_id, receipt.row.id])}
+            view={receipt.row} timeZone={receipt.zone} onClose={closeReceipt} />
+        </div>
+      </aside>,
+      document.body,
+    )}
   </>;
 }

@@ -34,9 +34,9 @@ function DeliveryProposalReview({ endpointId, deliveryId, id, open, onOpen, onCl
     readOnly={false} onAt={() => {}} onClose={onClose} />;
 }
 
-export default function IncomingDeliveryBody({ view, timeZone, sheet, expanded, canExpand, onExpand, onClose, onPaneClose }: {
-  view: IncomingDelivery; timeZone?: string; sheet: boolean; expanded: boolean; canExpand: boolean;
-  onExpand: () => void; onClose: () => void; onPaneClose?: () => void;
+export default function IncomingDeliveryBody({ view, timeZone, sheet = false, expanded = false, canExpand = false, onExpand, onClose, onPaneClose }: {
+  view: IncomingDelivery; timeZone?: string; sheet?: boolean; expanded?: boolean; canExpand?: boolean;
+  onExpand?: () => void; onClose: () => void; onPaneClose?: () => void;
 }) {
   const t = useTranslate();
   const [state, setState] = useState<ReadState>({ status: "loading" });
@@ -92,7 +92,7 @@ export default function IncomingDeliveryBody({ view, timeZone, sheet, expanded, 
     <header className="cv-head">
       {sheet && <button type="button" className="cv-iconbtn cv-back" onClick={onClose} aria-label={t("Back to chat")}>←</button>}
       <span className="cv-title"><b>{t("Incoming delivery")}</b><span className="cv-appview-sub">{t("read-only")}</span></span>
-      {!sheet && <><button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")}>⛶</button><button type="button" className="cv-iconbtn" onClick={onPaneClose ?? onClose} aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}><IconClose size={12} /></button></>}
+      {!sheet && <>{onExpand && <button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")}>⛶</button>}<button type="button" className="cv-iconbtn" onClick={onPaneClose ?? onClose} aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}><IconClose size={12} /></button></>}
     </header>
     <div className="cv-body cv-record-body" data-canvas-body data-incoming-delivery>
       {selection && (mayReview || state.status === "loading") && <DeliveryProposalReview

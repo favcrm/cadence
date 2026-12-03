@@ -542,10 +542,12 @@ export default function CanvasDrawer({
   hosted = false,
   templateReviewEnabled = false,
   milestonesEnabled = true,
+  hidden = false,
 }: {
   hosted?: boolean;
   templateReviewEnabled?: boolean;
   milestonesEnabled?: boolean;
+  hidden?: boolean;
 }) {
   const t = useTranslate();
   const canvas = useCanvas();
@@ -577,13 +579,8 @@ export default function CanvasDrawer({
   // on its own and shares the strip, but canvasStore never models it.
   const hasBrowser = tabVisible(browser);
   const conversation = canvas.conversation ?? browser.conversation;
-  // Receipt reads are authorized by endpoint and receipt ID, not by a chat.
-  // Outside chat the drawer must not expose other retained Canvas tabs.
-  const tabs = conversation === null && canvas.tabs.length > 0
-    ? canvas.tabs.filter((item) => item.incomingDelivery)
-    : canvas.tabs;
-  const open = (canvas.open && tabs.length > 0) || (conversation !== null && browser.open && hasBrowser);
-  const tab = tabs.find((x) => x.id === canvas.active) ?? tabs[0] ?? null;
+  const open = !hidden && conversation !== null && ((canvas.open && canvas.tabs.length > 0) || (browser.open && hasBrowser));
+  const tab = canvas.tabs.find((x) => x.id === canvas.active) ?? canvas.tabs[0] ?? null;
   const showBrowser = isBrowserPanelShown(canvas, browser);
   const rootRef = useRef<HTMLElement | null>(null);
   const lastArtifactIdRef = useRef<string | null>(tab?.id ?? null);
@@ -800,11 +797,11 @@ export default function CanvasDrawer({
     next.focus();
   };
 
-  if (!open || (!tab && !showBrowser)) return null;
+  if (!open || (!tab && !showBrowser) || conversation === null) return null;
   const sheet = layout.mode === "sheet";
 
   const working = canvas.working;
-  const tabbed = tabs.length + (hasBrowser ? 1 : 0) > 1;
+  const tabbed = canvas.tabs.length + (hasBrowser ? 1 : 0) > 1;
   const toggleChat = () => {
     setChatPeek(!chrome.peek);
     if (chrome.peek) railRef.current?.focus();
@@ -838,7 +835,7 @@ export default function CanvasDrawer({
           onKeyDown={onResizeKey}
         />
       ) : null}
-      {layout.full && conversation !== null ? (
+      {layout.full ? (
         <div className="cv-rail" data-chat-rail>
           <button ref={railRef} type="button" className="cv-iconbtn cv-rail-chat" aria-label={t("Assistant chat")} title={t("Assistant chat")} aria-expanded={chrome.peek} onClick={toggleChat}>
             <IconThreads size={16} />
@@ -862,7 +859,7 @@ export default function CanvasDrawer({
           </button>
         ) : null}
         <div className="cv-tabs" role="tablist" aria-label={t("Artifacts")} onKeyDown={onTabListKeyDown}>
-          {tabs.map((x) => {
+          {canvas.tabs.map((x) => {
             const on = !showBrowser && tab !== null && x.id === tab.id;
             return (
               <span
@@ -910,18 +907,18 @@ export default function CanvasDrawer({
         // Kept mounted while the Browser tab is in front, so an artifact's
         // scroll position and frame survive the switch.
         <PaneStage
-          tabs={tabs}
+          tabs={canvas.tabs}
           active={tab.id}
           hidden={showBrowser}
           renderBody={(x) => {
-            const minutes = x.transcript && conversation !== null ? tabs.find((candidate) =>
+            const minutes = x.transcript ? canvas.tabs.find((candidate) =>
               candidate.kind === "md" && isArtifactTab(candidate) &&
-              minutesLinks[minutesArtifactKey(conversation, candidate)] === x.transcript?.sessionId) : undefined;
+              minutesLinks[minutesArtifactKey(canvas.conversation ?? conversation, candidate)] === x.transcript?.sessionId) : undefined;
             const paneClose = undefined;
-            return isArtifactTab(x) && conversation !== null ? (
+            return isArtifactTab(x) ? (
               <Body
-                key={minutesArtifactKey(conversation, x)}
-                conversation={conversation}
+                key={minutesArtifactKey(canvas.conversation ?? conversation, x)}
+                conversation={canvas.conversation ?? conversation}
                 tab={x}
                 composerKey={canvas.composerKey}
                 working={working}
@@ -1040,12 +1037,12 @@ export default function CanvasDrawer({
                 onPaneClose={paneClose}
               />
             ) : x.incomingDelivery ? (
-              <IncomingDeliveryBody key={x.id} view={x.incomingDelivery} timeZone={x.incomingDeliveryZone} sheet={sheet} expanded={expanded} canExpand={canExpand} onExpand={() => setExpanded((v) => !v)} onClose={closeAll} onPaneClose={paneClose} />
+              <IncomingDeliveryBody key={x.id} view={x.incomingDelivery} sheet={sheet} expanded={expanded} canExpand={canExpand} onExpand={() => setExpanded((v) => !v)} onClose={closeAll} onPaneClose={paneClose} />
             ) : null;
           }}
         />
       ) : null}
-      {hasBrowser && conversation !== null ? (
+      {hasBrowser ? (
         <BrowserPanel
           key={browser.conversation}
           conversation={browser.conversation ?? conversation}
@@ -1058,7 +1055,7 @@ export default function CanvasDrawer({
           tabRow={tabbed ? (showBrowser ? tabActions : null) : undefined}
         />
       ) : null}
-      {canvas.pdfOverlay && conversation !== null ? (
+      {canvas.pdfOverlay ? (
         <PdfOverlayDrawer
           title={canvas.pdfOverlay.title}
           bytes={canvas.pdfOverlay.bytes}

@@ -1,3 +1,5 @@
+import type { Route } from "../../lib/router";
+
 /**
  * Wiki paths are root-relative and `/`-joined (`projects/cadence/notes.md`);
  * the root itself is the empty string. These helpers are the only place
@@ -51,4 +53,19 @@ export function encodePath(path: string): string {
 /** The folder a new page or upload lands in, given the open path and kind. */
 export function targetDir(path: string, kind: "dir" | "page" | "file"): string {
   return kind === "dir" ? path : parentPath(path);
+}
+
+const agentEmailFolder = /^agents\/(ap_[0-9a-f-]{36}|assistant_[0-9a-f]{32})\/emails(?:\/(\d{4}-\d{2}-\d{2}))?$/;
+
+export function parseAgentEmailPath(path: string): { agentId: string; date?: string } | null {
+  const match = agentEmailFolder.exec(path);
+  return match?.[1] ? { agentId: match[1], date: match[2] } : null;
+}
+
+/** This view owns its own receipt drawer, never the chat Canvas. */
+export function wikiAgentEmailRoute(route: Route) {
+  return route.screen === "wiki" && route.mode === "browse" && route.at === undefined &&
+    route.file === undefined && !route.archived && !route.protectedFiles
+    ? parseAgentEmailPath(route.path ?? "")
+    : null;
 }

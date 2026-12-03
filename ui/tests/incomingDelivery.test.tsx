@@ -4,7 +4,7 @@ import { LocaleProvider } from "../src/lib/locale";
 import { IncomingDeliveryCard } from "../src/features/home/IncomingDeliveryCard";
 import { mergePage, threadItems, threadRuns } from "../src/features/home/thread";
 import { parseIncomingDeliveryRead } from "../src/features/canvas/incomingDelivery";
-import { parseAgentEmailPath } from "../src/features/wiki/AgentEmailPane";
+import { parseAgentEmailPath } from "../src/features/wiki/paths";
 import { readLocation } from "../src/lib/router";
 
 declare function require(name: "fs"): { readFileSync(path: string, encoding: "utf8"): string };

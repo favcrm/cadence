@@ -20,7 +20,7 @@ import { isCollectionRoot, readRevision } from "./knowledge";
 import CollectionPane from "./CollectionPane";
 import { treeRows } from "./tree";
 import { scopedAncestors, withinScope, type WikiScope } from "./scope";
-import { baseName, joinPath, parentPath } from "./paths";
+import { baseName, joinPath, parentPath, parseAgentEmailPath, wikiAgentEmailRoute } from "./paths";
 import { relTime } from "./history";
 import { kindLabel, previewKind, type PreviewKind } from "./preview";
 import {
@@ -51,7 +51,7 @@ import TrashPane from "./TrashPane";
 import { ManagedFilePane, ManagedList } from "./ManagedFileViews";
 import WikiHome from "./WikiHome";
 import { WikiFileHeaderSkeleton, WikiFileLoadingStage } from "./WikiLoading";
-import AgentEmailPane, { parseAgentEmailPath } from "./AgentEmailPane";
+import AgentEmailPane from "./AgentEmailPane";
 import "./wiki.css";
 
 /**
@@ -115,9 +115,7 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
   const { people } = useWorkspacePeopleDirectory(hosted === true && operator === true, viewerSub);
   const current = route.path ?? root;
   const validPath = withinScope(current, root);
-  const emails = agentEmail && !scope && route.mode === "browse" && !route.at && !route.file && !route.archived
-    ? parseAgentEmailPath(current)
-    : null;
+  const emails = agentEmail && !scope ? wikiAgentEmailRoute(route) : null;
   const mailAgentId = emails?.agentId;
   const trashMode = route.mode === "trash";
   // Trash is the workspace's, not a project context's, and only a proven

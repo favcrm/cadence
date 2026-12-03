@@ -23,6 +23,7 @@ import { isProjectViewer, readPolicy } from "./features/projects/policyContract"
 import { issuePath, refreshIssueIds } from "./features/issues/model";
 import { openIssueView } from "./features/canvas/canvasStore";
 import { onBrowserAlert } from "./features/canvas/browserStore";
+import { wikiAgentEmailRoute } from "./features/wiki/paths";
 import { documentsNavHidden, documentsProbe } from "./features/documents/documentsProbe";
 import { documentsViewer } from "./features/documents/documentsAccess";
 import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
@@ -430,6 +431,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const documentsHosted = meta?.hosted === true;
   const managedFiles = documentsHosted && meta?.wiki_managed_files === true && wikiAvailable(meta);
   const wikiDiscovery = documentsHosted && meta?.signed_in === true && meta.wiki_discovery === true && wikiAvailable(meta);
+  const wikiAgentEmail = documentsHosted && meta.wiki_agent_email === true && wikiAvailable(meta);
   const documentsProbeState = useMaybeResource(documentsHosted ? documentsProbe : null);
   const hiddenScreens: Screen[] = [
     ...(!myWorkOn ? ["myWork" as const] : []),
@@ -2139,7 +2141,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               managedFiles={managedFiles}
               wikiDiscovery={wikiDiscovery}
               onWikiSearch={(trigger) => headerSearch.current?.openWiki(trigger)}
-              agentEmail={hosted && meta?.wiki_agent_email === true}
+              agentEmail={wikiAgentEmail}
               onManagedChange={() => void resources.overview.refresh()}
               onToast={say}
             />
@@ -2338,7 +2340,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       <Toast msg={toast} />
       <RouteErrorBoundary resetKey={href} onReload={reload}>
         <Suspense fallback={null}>
-          <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady} />
+          <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady}
+            hidden={wikiAgentEmail && wikiAgentEmailRoute(route) !== null} />
         </Suspense>
       </RouteErrorBoundary>
     </div>
