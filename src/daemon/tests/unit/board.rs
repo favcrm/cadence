@@ -98,7 +98,7 @@ fn cad1280_job_list_open_tasks_only_trims_the_task_list() {
                      ('job-b','B','spec.md','pm',NULL,'done',2,2);
              INSERT INTO tasks(id,job_id,title,assignee,state,created,updated) VALUES
                ('t-open','job-a','Open','w1','running',1,2),
-               ('t-done','job-a','Done','w1','done',2,3),
+               ('t-done','job-a',NULL,'w1','done',1,3),
                ('t-bad','job-a','Failed','w1','failed',3,4),
                ('t-b','job-b','Other','w2','verified',1,5);",
     )
@@ -109,24 +109,27 @@ fn cad1280_job_list_open_tasks_only_trims_the_task_list() {
             .unwrap()["jobs"]
             .clone()
     };
-    let ids = |job: &Value| -> Vec<String> {
-        job["task_list"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["id"].as_str().unwrap().to_string())
-            .collect()
-    };
     let counts_a = json!({"running": 1, "done": 1, "failed": 1});
     let plain = list(json!({"all": true}));
     assert_eq!(plain[0]["tasks"], counts_a);
     assert!(plain[0].get("task_list").is_none());
     let full = list(json!({"all": true, "tasks_detail": true}));
-    assert_eq!(ids(&full[0]), ["t-open", "t-done", "t-bad"]);
-    assert_eq!(ids(&full[1]), ["t-b"]);
+    let running = json!({"id": "t-open", "state": "running", "title": "Open"});
+    assert_eq!(
+        full[0]["task_list"],
+        json!([
+            &running,
+            {"id": "t-done", "state": "done", "title": null},
+            {"id": "t-bad", "state": "failed", "title": "Failed"}
+        ])
+    );
+    assert_eq!(
+        full[1]["task_list"],
+        json!([{"id": "t-b", "state": "verified", "title": "Other"}])
+    );
     let open = list(json!({"all": true, "tasks_detail": true, "open_tasks_only": true}));
-    assert_eq!(ids(&open[0]), ["t-open"]);
-    assert!(ids(&open[1]).is_empty());
+    assert_eq!(open[0]["task_list"], json!([running]));
+    assert_eq!(open[1]["task_list"], json!([]));
     assert_eq!(open[0]["tasks"], counts_a);
     assert_eq!(open[1]["tasks"], json!({"verified": 1}));
 }

@@ -6,6 +6,7 @@ use crate::proto::identifier;
 use crate::task_acceptance;
 use rusqlite::params;
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 use super::agents::Agent;
@@ -69,11 +70,26 @@ pub struct AssigneeTask {
     pub job_state: Option<String>,
 }
 
+type JobTaskCounts = HashMap<String, BTreeMap<String, i64>>;
+
 /// [`Store::job_task_summary`]: per-job task counts by state and task lists.
 #[derive(Default)]
 pub struct JobTaskSummary {
-    pub counts: std::collections::HashMap<String, std::collections::BTreeMap<String, i64>>,
-    pub lists: std::collections::HashMap<String, Vec<Task>>,
+    pub counts: JobTaskCounts,
+    pub lists: HashMap<String, Vec<Task>>,
+}
+
+/// The task detail exposed by `job_list`; other task fields stay in the store.
+#[derive(serde::Serialize)]
+pub struct JobListTask {
+    pub id: String,
+    pub state: String,
+    pub title: Option<String>,
+}
+
+pub struct JobListTaskSummary {
+    pub counts: JobTaskCounts,
+    pub lists: HashMap<String, Vec<JobListTask>>,
 }
 
 /// A task: the dispatch/QA unit inside a job. `revision` counts
@@ -192,6 +208,18 @@ fn row_task(row: &rusqlite::Row) -> rusqlite::Result<Task> {
         created: row.get("created")?,
         updated: row.get("updated")?,
     })
+}
+
+fn job_task_counts(conn: &impl StoreConn) -> Result<JobTaskCounts> {
+    let mut counts = JobTaskCounts::new();
+    for (job, state, n) in conn.query_vec(
+        "SELECT job_id, state, COUNT(*) FROM tasks GROUP BY job_id, state",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )? {
+        counts.entry(job).or_default().insert(state, n);
+    }
+    Ok(counts)
 }
 
 fn row_verdict(row: &rusqlite::Row) -> rusqlite::Result<Verdict> {
@@ -573,28 +601,15 @@ impl Store {
         })
     }
 
-    /// CAD-1280: what `job list` asked of [`Self::tasks_for_job`] once per
-    /// job, in one read: every job's task counts by state (a grouped query
-    /// `tasks_job(job_id, state)` covers) and, when `lists` is
-    /// `Some(open_only)`, the tasks grouped by job in `tasks_for_job` order.
-    /// `open_only` leaves out the terminal tasks (`verified`, `done`,
-    /// `cancelled`, `failed`), the ones an assignee no longer holds.
+    /// Counts and full task records from one snapshot, used for private
+    /// delivery. `None` reads counts only; `Some(true)` leaves terminal
+    /// tasks out of the lists, which follow `tasks_for_job` order.
     pub fn job_task_summary(&self, lists: Option<bool>) -> Result<JobTaskSummary> {
         self.read_tx(|conn| {
-            let mut summary = JobTaskSummary::default();
-            for (job, state, n) in conn.query_vec(
-                "SELECT job_id, state, COUNT(*) FROM tasks GROUP BY job_id, state",
-                [],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                    ))
-                },
-            )? {
-                summary.counts.entry(job).or_default().insert(state, n);
-            }
+            let mut summary = JobTaskSummary {
+                counts: job_task_counts(conn)?,
+                ..JobTaskSummary::default()
+            };
             if let Some(open_only) = lists {
                 let sql = if open_only {
                     "SELECT * FROM tasks
@@ -609,6 +624,39 @@ impl Store {
                         .entry(task.job_id.clone())
                         .or_default()
                         .push(task);
+                }
+            }
+            Ok(summary)
+        })
+    }
+
+    /// Read the counts and optional `job_list` details from the same snapshot.
+    /// `Some(true)` filters only the list, never the counts.
+    pub fn job_list_task_summary(&self, lists: Option<bool>) -> Result<JobListTaskSummary> {
+        self.read_tx(|conn| {
+            let mut summary = JobListTaskSummary {
+                counts: job_task_counts(conn)?,
+                lists: HashMap::new(),
+            };
+            if let Some(open_only) = lists {
+                let sql = if open_only {
+                    "SELECT job_id, id, state, title FROM tasks
+                     WHERE state NOT IN ('verified','done','cancelled','failed')
+                     ORDER BY created, rowid"
+                } else {
+                    "SELECT job_id, id, state, title FROM tasks ORDER BY created, rowid"
+                };
+                for (job, task) in conn.query_vec(sql, [], |r| {
+                    Ok((
+                        r.get(0)?,
+                        JobListTask {
+                            id: r.get(1)?,
+                            state: r.get(2)?,
+                            title: r.get(3)?,
+                        },
+                    ))
+                })? {
+                    summary.lists.entry(job).or_default().push(task);
                 }
             }
             Ok(summary)

@@ -88,6 +88,16 @@ crate in production.
 [Native board snapshots](../src/ui/read_model.rs) use one `agent_list` reply
 for agent projection and change detection. The projection borrows input
 rows; the cached payload owns the projected fields after the reply is dropped.
+`job_list` reads state counts and compact task details in one Store snapshot.
+Private-delivery recovery still reads full task records.
+
+The [CAD-2974 benchmark](https://github.com/favcrm/cadence/pull/2346#issuecomment-7344922203)
+compared full and compact Store reads on matched, warmed SQLite fixtures.
+Median time for counts plus open-task rows fell from 0.690 to 0.165 ms at
+96 tasks and from 1.818 to 0.485 ms at 576 tasks, with half open in each
+fixture. Across counts-only, all-task and open-task modes, the counts and
+ordered `(id, state, title)` rows matched, including tied timestamps and null
+titles. The measurement does not cover board latency.
 
 The operational tier uses named assignment locks and typed portable migration
 requests. The root agent owns lock files, issuer validation, HTTP request
