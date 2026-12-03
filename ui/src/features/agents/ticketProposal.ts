@@ -297,19 +297,22 @@ export async function createAndAssign(
     });
     return fromStartReceipt(response, proposal);
   } catch (error) {
-    const absent = error instanceof ApiError && error.status === 404 &&
+    const missingNativeRoute = error instanceof ApiError && error.status === 404 &&
       error.code === undefined && error.message === "no such write route";
-    if (resume || !absent) {
+    // The hosted board emits this only when the hub lacks the start method, before any write.
+    const unsupported = error instanceof ApiError && error.status === 501 && error.code === "unsupported";
+    if (resume || (!missingNativeRoute && !unsupported)) {
       if (!resume && error instanceof ApiError && error.status >= 400 && error.status < 500 &&
         error.status !== 408 && (error.status !== 404 || error.code !== undefined)) throw error;
       throw new ProposalOutcomeUnconfirmed(error instanceof Error ? error.message : String(error));
     }
     if (proposal.artifacts.length) throw new Error("This board cannot start proposals with input artifacts.");
-    // Native boards never handled the hosted start route. Prove the board type
-    // before using a second write path, including on a fresh mount after a lost reply.
-    const meta = await client.meta().catch(() => null);
-    if (meta?.hosted !== false || meta.session?.origin === "public") {
-      throw new ProposalOutcomeUnconfirmed("The board did not confirm the proposal outcome.");
+    if (missingNativeRoute) {
+      // An unstructured 404 is only conclusive on a known native board.
+      const meta = await client.meta().catch(() => null);
+      if (meta?.hosted !== false || meta.session?.origin === "public") {
+        throw new ProposalOutcomeUnconfirmed("The board did not confirm the proposal outcome.");
+      }
     }
   }
 

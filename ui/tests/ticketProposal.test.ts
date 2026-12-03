@@ -178,6 +178,21 @@ async function main(): Promise<void> {
   const settled = await createAndAssign(landed, parsed!);
   check(settled.state === "assigned", "a lost answer is settled by reading the ticket");
 
+  const unsupportedStart = async (): Promise<never> => {
+    throw new ApiError("This board does not start a proposal in one step; create and assign separately.", 501, { code: "unsupported" });
+  };
+  const legacyHosted = await createAndAssign({
+    ...client,
+    startProposal: unsupportedStart,
+    meta: async () => ({ hosted: true }),
+    create: async (request) => {
+      check(request.idempotency_key === "c-0001", "hosted fallback keeps the proposal id as its create key");
+      return { issue: { id: "DEMO-5" }, card: { rev: "r1" } };
+    },
+  }, parsed!);
+  check(legacyHosted.ticket === "DEMO-5" && legacyHosted.state === "assigned", "an old hosted hub can still start a fresh artifact-free proposal");
+  check(patches.at(-1)?.id === "DEMO-5" && patches.at(-1)?.owner === "agents/ap_1", "legacy fallback assigns the intended ticket and agent");
+
   const unexpectedCreate = async (): Promise<never> => { throw new Error("must not fall back"); };
   const confirmed = {
     ...client,
@@ -221,10 +236,12 @@ async function main(): Promise<void> {
     check(outcome instanceof Error && match.test(outcome.message), "the refusal remains visible without legacy writes");
   }
   await expectRefusal(legacyStart, /cannot start proposals with input artifacts/);
+  await expectRefusal(unsupportedStart, /cannot start proposals with input artifacts/);
   await expectRefusal(async () => { throw new ApiError("unknown project", 404, { code: "not_found" }); }, /unknown project/, parsed!);
   await expectRefusal(async () => { throw new ApiError("Forbidden", 403); }, /Forbidden/, parsed!);
   const unknownStarts = [
     async () => { throw new ApiError("404 Not Found", 404); },
+    async () => { throw new ApiError("Not implemented", 501, { code: "other" }); },
     async () => { throw new ApiError("permission denied", 404); },
     async () => { throw new Error("network reset"); },
     async () => ({ ...wire.start, receipt: { ...wire.start.receipt, ticket: "WRONG-1" } }),
@@ -233,9 +250,11 @@ async function main(): Promise<void> {
     const outcome = await createAndAssign({ ...confirmed, startProposal }, parsed!).catch((error: unknown) => error);
     check(outcome instanceof ProposalOutcomeUnconfirmed, "unknown outcome uses neither legacy writes nor definite failure");
   }
-  const lostThenMissing = await createAndAssign({ ...confirmed, startProposal: legacyStart }, parsed!, true)
-    .catch((error: unknown) => error);
-  check(lostThenMissing instanceof ProposalOutcomeUnconfirmed, "a receipt retry cannot fall back even when the route disappears");
+  for (const startProposal of [legacyStart, unsupportedStart]) {
+    const lostThenMissing = await createAndAssign({ ...confirmed, startProposal }, parsed!, true)
+      .catch((error: unknown) => error);
+    check(lostThenMissing instanceof ProposalOutcomeUnconfirmed, "a receipt retry cannot fall back even when the route disappears");
+  }
   for (const meta of [
     async () => ({ hosted: true }),
     async () => ({ hosted: false, session: { origin: "public" } }),
