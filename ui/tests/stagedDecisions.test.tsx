@@ -966,8 +966,10 @@ listStatus = 200;
   assert(armingBtn.getAttribute("aria-disabled") === "true" && armingBtn.getAttribute("data-arming") === "true", "queue advance shows disabled Arming… state");
   await click(armingBtn, { quick: true });
   assert(sent() === 0, "inside the arming window a click does nothing");
-  await sleep(450);
-  await settle(() => assert(labelled(drawerEl()!, "Approve")?.getAttribute("aria-disabled") !== "true", "Approve enables after arming delay"));
+  await settle(() => {
+    const btn = labelled(drawerEl()!, "Approve");
+    assert(btn && btn.getAttribute("aria-disabled") !== "true", "Approve enables after arming delay");
+  });
   await y.done();
 }
 
@@ -1367,8 +1369,10 @@ listStatus = 200;
   await click(labelled(d, "Allow once"));
   await settle(() => assert(text(drawerEl()!.querySelector(".crm-drawer-title")) === "gmail_create_email_draft", "advanced"));
   assert(text(drawerEl()!).includes("Sent · gmail_send_email"), "ok:true reads Sent");
-  await sleep(450);
-  await settle(() => assert(labelled(drawerEl()!, "Allow once"), "Allow once armed after advance"));
+  await settle(() => {
+    const btn = labelled(drawerEl()!, "Allow once");
+    assert(btn && btn.getAttribute("aria-disabled") !== "true", "Allow once armed after advance");
+  });
   await click(labelled(drawerEl()!, "Allow once"));
   await settle(() => assert(!drawerEl(), "closed"));
   assert(/unconfirmed/.test(text(v.host)) && /may have acted/.test(text(v.host)) && !/Drafted/.test(text(v.host)), `uncertain is not success (${text(v.host)})`);
@@ -1915,8 +1919,10 @@ listStatus = 200;
   await settle(() => assert(text(drawerEl()!.querySelector(".crm-drawer-pills")).includes("2 of 2"), "queue pill updates on advance"));
   const armingBtn = labelled(drawerEl()!, "Arming…")!;
   assert(armingBtn.getAttribute("aria-disabled") === "true" && armingBtn.getAttribute("data-arming") === "true", "Queue advance shows disabled Arming… state");
-  await sleep(450);
-  await settle(() => assert(labelled(drawerEl()!, "Approve")?.getAttribute("aria-disabled") === null && labelled(drawerEl()!, "Approve")?.getAttribute("data-arming") === null, "Approve restores after the arming window"));
+  await settle(() => {
+    const btn = labelled(drawerEl()!, "Approve");
+    assert(btn && btn.getAttribute("aria-disabled") === null && btn.getAttribute("data-arming") === null, "Approve restores after the arming window");
+  });
   await v.done();
 
   // seenFailed persists across store reload and clears on resetDecisions().
