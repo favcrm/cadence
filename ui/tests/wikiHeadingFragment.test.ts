@@ -171,8 +171,8 @@ async function main() {
     }
     equal(refs[3].getAttribute("href"), `${version}#user-content-fn-regular`, "an unambiguous note keeps its original URL");
     const unicodeBackLinks = notes[1].querySelectorAll<HTMLAnchorElement>("a[data-footnote-backref]");
-    for (const [index, back] of [...unicodeBackLinks].entries()) {
-      await React.act(() => back.click());
+    for (const index of [0, 1] as const) {
+      await React.act(() => unicodeBackLinks[index].click());
       equal(selected(), [], "a footnote return link does not select an unrelated heading");
       equal(scrolled.at(-1), refs[index + 1].id, "each return link scrolls to its own reference");
     }
@@ -186,6 +186,11 @@ async function main() {
     await React.act(async () => root.render(reader({ text: "## footnoteuser-content-fn-note\n\nUnrelated.\n\n## Other", header })));
     equal(selected(), [], "a removed note’s reserved URL cannot select an unrelated heading");
     equal(scrolled.length, beforeRemoval, "a removed note’s URL does not scroll to another target");
+
+    win.history.replaceState({}, "", `${version}#footnote:%20setup`);
+    await React.act(async () => root.render(reader({ text: "## Footnote: setup\n\nSetup details.\n\n## Other", header })));
+    equal(selected(), ["Footnote: setup", "Footnote: setup"], "a human-authored bookmark is not mistaken for a generated note URL");
+    equal(scrolled.at(-1), "user-content-footnote-setup", "the historical heading fragment still scrolls");
   } finally {
     await React.act(async () => root.unmount());
     loader.prototype.require = originalRequire;

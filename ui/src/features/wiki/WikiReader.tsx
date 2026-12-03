@@ -18,6 +18,7 @@ type ReaderInfo = {
 const EMPTY_INFO: ReaderInfo = { headings: [] };
 // Keep generated DOM targets out of the authored-heading namespace.
 const FOOTNOTE_FRAGMENT_PREFIX = "footnote:";
+const GFM_FOOTNOTE_ID = /^user-content-fn(?:ref)?-.+$/;
 type ReaderNode = {
   type: string;
   depth?: number;
@@ -40,7 +41,7 @@ function prepareFootnotes(tree: ReaderNode, collisions: ReadonlySet<string> | un
     const props = node.properties;
     if (props) {
       const reference = node.tagName === "a" && props.dataFootnoteRef === true;
-      if ((reference || (inside && node.tagName === "li")) && typeof props.id === "string") {
+      if ((reference || (inside && node.tagName === "li")) && typeof props.id === "string" && GFM_FOOTNOTE_ID.test(props.id)) {
         props.id = FOOTNOTE_FRAGMENT_PREFIX + props.id;
       }
       if ((reference || (inside && node.tagName === "a" && props.dataFootnoteBackref !== undefined)) &&
@@ -162,9 +163,11 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
       const raw = hash.slice(1);
       const fragment = decodeFragment(raw);
       const footnotes = info.footnotes;
-      if (fragment?.startsWith(FOOTNOTE_FRAGMENT_PREFIX)) {
+      const noteId = fragment?.startsWith(FOOTNOTE_FRAGMENT_PREFIX) ? fragment.slice(FOOTNOTE_FRAGMENT_PREFIX.length) : undefined;
+      // Reserve only generated note URLs; e.g. #footnote:%20setup still names "Footnote: setup".
+      if (noteId && GFM_FOOTNOTE_ID.test(noteId)) {
         setActiveHeading(undefined);
-        footnotes?.targets.get(fragment.slice(FOOTNOTE_FRAGMENT_PREFIX.length))?.scrollIntoView();
+        footnotes?.targets.get(noteId)?.scrollIntoView();
         return;
       }
       // Old bookmarks keep the authored target when a generated footnote used the same URL.
