@@ -1,0 +1,9 @@
+{
+  "app": "ads-studio",
+  "memberPath": "/api/app-requests/ads-studio",
+  "ownerPath": "/api/app-requests",
+  "notRequested": { "state": "not_requested" },
+  "pending": { "state": "pending" },
+  "installed": { "state": "installed" },
+  "ownerPending": { "requests": [], "request_counts": { "ads-studio": 1 } }
+}

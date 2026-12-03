@@ -425,9 +425,10 @@ function catalogDetailHref(appId: string, installId: string | null): string {
   return installId ? `${base}?installation=${encodeURIComponent(installId)}` : base;
 }
 
-export function PublicDirectory({ viewer, afterListings }: {
+export function PublicDirectory({ viewer, afterListings, requestCounts }: {
   viewer: Viewer;
   afterListings?: (publishedIds: ReadonlySet<string>) => ReactNode;
+  requestCounts?: Readonly<Record<string, number>>;
 }) {
   const { locale, t } = useLocale();
   const { apps, error, retry } = usePublicList();
@@ -542,6 +543,7 @@ export function PublicDirectory({ viewer, afterListings }: {
             canOpenInstall(only.state, only.removed) && app.installable &&
             typeof only.version === "string" && compareSemverVersions(app.version, only.version) === 1;
           const localized = localizedById.get(app.id);
+          const requestCount = canInstall ? requestCounts?.[app.id] ?? 0 : 0;
           return <AppTile key={app.id}
             name={app.app}
             title={localized?.title ?? app.title}
@@ -550,6 +552,11 @@ export function PublicDirectory({ viewer, afterListings }: {
             status={t(!known ? "Not checked" : hasUpdate ? "Update available" : installed ? "Installed" : "Not installed")}
             tone={hasUpdate ? "info" : installed ? "" : "muted"}
             href={catalogDetailHref(app.id, only?.install_id ?? null)}
+            meta={requestCount > 0
+              ? <span className="card-publisher">{requestCount === 1
+                ? t("1 app request")
+                : t("{count} app requests").replace("{count}", String(requestCount))}</span>
+              : undefined}
           />;
         })}
       </div>}

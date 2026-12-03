@@ -894,6 +894,15 @@ export interface InstallRequest {
   id: string; catalog_id: string; requested_by: string; at: number;
 }
 
+export type HostedAppRequestState = "not_requested" | "pending" | "installed";
+
+async function hostedAppRequest(appId: string, submit = false): Promise<HostedAppRequestState> {
+  const receipt = await request<unknown>(`/api/app-requests/${part(appId)}`, undefined, submit ? {} : undefined);
+  const state = receipt && typeof receipt === "object" && "state" in receipt ? receipt.state : null;
+  if (state === "pending" || state === "installed" || (!submit && state === "not_requested")) return state;
+  throw new ApiError("Invalid app request status", 502);
+}
+
 /** The remove sheet's `remove-preview` payload. */
 export interface RemovePreview {
   install_id: string; name: string; title: string;
@@ -947,7 +956,10 @@ export const appExplorer = {
     ? coalesceInFlightRead(homeReads, authority, (sharedSignal) => request<{ installations: HomeInstallation[] }>("/api/app-home", sharedSignal), signal)
     : request<{ installations: HomeInstallation[] }>("/api/app-home", signal),
   favorites: async (signal?: AbortSignal) => favoritesFromDaemon(await request<DaemonFavorites>("/api/app-favorites", signal)),
-  requests: (signal?: AbortSignal) => request<{ requests: InstallRequest[] }>("/api/app-requests", signal),
+  requests: (signal?: AbortSignal) =>
+    request<{ requests: InstallRequest[]; request_counts?: Record<string, number> }>("/api/app-requests", signal),
+  hostedRequestStatus: (appId: string) => hostedAppRequest(appId),
+  requestHostedInstall: (appId: string) => hostedAppRequest(appId, true),
   /** CAD-1194: the read-only install proposal. `source` is a path or a
    * Git URL (`builtin:<catalog id>` is the retired source form and is
    * refused); the returned `digest` is the pin every install below must

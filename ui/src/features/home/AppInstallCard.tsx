@@ -1,22 +1,33 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { ApiError } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
-import { resources } from "../../lib/resources";
-import { useQuery } from "../../lib/useResource";
+import { privateSessionGeneration } from "../../lib/privateSession";
+import { cache, resources } from "../../lib/resources";
+import { useMaybeResource, useQuery } from "../../lib/useResource";
 import Link from "../../ui/Link";
 import { TurnCard, type CardDensity, type CardStatus } from "../../ui/TurnCard";
 import { isActiveInstalledApp } from "../apps/appViewModel";
 import { HireBlock, WriteGate } from "../auth/WriteGate";
-import { APPS_CHANGED_EVENT } from "../workspace-apps/workspaceApps";
+import { APPS_CHANGED_EVENT, appExplorer, type HostedAppRequestState } from "../workspace-apps/workspaceApps";
 import AppInstallDrawer from "./AppInstallDrawer";
-import { parseAppInstallRef, plainText } from "./chatCards";
+import { parseAppInstallRef, plainText, type AppInstallCardModel } from "./chatCards";
 import type { ThreadEntry } from "./thread";
 
-/**
- * CAD-2936 / CAD-2939 (agenticos-v2 AOS-839): host-written `app_install_ref` Action Card.
- * Opens the in-chat owner-consent `AppInstallDrawer` (never auto-installs and
- * never redirects away from Home), reminds non-owners that owner approval is
- * required, and flips live to `Open app` once the app is installed.
- */
+const appRequest = cache.family<string, HostedAppRequestState | "unavailable">(
+  "chat:app-install-request",
+  async (appId) => {
+    try {
+      return await appExplorer.hostedRequestStatus(appId);
+    } catch (error) {
+      // Missing on native/older boards; a refused read must also retire any
+      // old receipt. Transient failures instead retain the last good value.
+      if (error instanceof ApiError && [401, 403, 404, 405].includes(error.status)) return "unavailable";
+      throw error;
+    }
+  },
+);
+
+/** Host-written recommendation; only the existing owner drawer installs. */
 export default function AppInstallCard({
   entry,
   density = "full",
@@ -24,13 +35,40 @@ export default function AppInstallCard({
   entry: ThreadEntry;
   density?: CardDensity;
 }) {
+  const model = parseAppInstallRef(entry);
+  if (!model) {
+    return (
+      <p className="text-micro text-ink-500 break-words chatcard-line" data-kind="app_install_ref">
+        · {plainText(entry.text, 500)}
+      </p>
+    );
+  }
+  return <InstallRecommendation key={model.appKey} model={model} density={density} text={entry.text} />;
+}
+
+function InstallRecommendation({ model, density, text }: {
+  model: AppInstallCardModel;
+  density: CardDensity;
+  text: string;
+}) {
   const t = useTranslate();
   const writeBlock = useContext(WriteGate);
   const operatorBlock = useContext(HireBlock);
   const appsState = useQuery(resources.apps);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [installedNow, setInstalledNow] = useState(false);
-  const model = parseAppInstallRef(entry);
+  const [busy, setBusy] = useState<"send" | "check" | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const inFlight = useRef(false);
+  const isOwner = writeBlock === null && operatorBlock === null;
+  // Only the permission-scoped app list (or this owner's committed install)
+  // proves the app can be opened. A member request receipt can prove presence.
+  const canOpen = installedNow || appsState.data?.some(
+    (app) => app.name === model.appKey && isActiveInstalledApp(app),
+  ) === true;
+  const requestStore = writeBlock === null && !isOwner && !canOpen ? appRequest(model.appKey) : null;
+  const request = useMaybeResource(requestStore);
+  useEffect(() => { void requestStore?.revalidate(); }, [requestStore]);
 
   useEffect(() => {
     const onAppsChanged = () => {
@@ -40,29 +78,50 @@ export default function AppInstallCard({
     return () => window.removeEventListener(APPS_CHANGED_EVENT, onAppsChanged);
   }, []);
 
-  if (!model) {
-    return (
-      <p className="text-micro text-ink-500 break-words chatcard-line" data-kind="app_install_ref">
-        · {plainText(entry.text, 500)}
-      </p>
-    );
-  }
-
-  const isOwner = writeBlock === null && operatorBlock === null;
-  // WorkspaceApp.name is the canonical app_key (same matching key used in HireSheet.tsx).
-  const isInstalled =
-    installedNow ||
-    appsState.data?.some(
-      (app) => app.name === model.appKey && isActiveInstalledApp(app),
-    ) === true;
+  const requestState = request?.data;
+  const isInstalled = canOpen || requestState === "installed";
+  const pending = requestState === "pending";
+  const failed = request?.status === "stale" || request?.status === "failed";
+  const canSend = requestState === "not_requested" && !failed && !request?.inFlight && !unconfirmed;
+  const canCheck = requestStore !== null && requestState !== "unavailable" && (pending || failed || unconfirmed);
+  const actOnRequest = async () => {
+    if (requestStore === null || inFlight.current || request?.inFlight || (!canSend && !canCheck)) return;
+    inFlight.current = true;
+    setBusy(canSend ? "send" : "check");
+    const generation = privateSessionGeneration();
+    try {
+      if (canSend) {
+        const result = await appExplorer.requestHostedInstall(model.appKey);
+        if (generation === privateSessionGeneration()) requestStore.write(() => result);
+      } else {
+        await requestStore.refresh();
+        if (requestStore.get().status === "ok") setUnconfirmed(false);
+      }
+    } catch {
+      // A write may have committed even if its receipt was lost. Read
+      // the status before offering another submit.
+      if (generation === privateSessionGeneration()) setUnconfirmed(true);
+    } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
+  };
   const catalogHref = `/apps/catalog/${encodeURIComponent(model.appKey)}`;
   const appHref = `/apps/${encodeURIComponent(model.appKey)}`;
 
   const status: CardStatus = isInstalled
     ? { text: t("Installed"), tone: "ok" }
-    : { text: t("Not installed"), tone: "warn" };
+    : pending
+      ? { text: t("Waiting on owner"), tone: "warn" }
+      : requestStore !== null && unconfirmed
+        ? { text: t("Request not confirmed"), tone: "warn" }
+        : failed
+          ? { text: t("Request status unavailable"), tone: "muted" }
+          : request?.status === "loading"
+            ? { text: t("Checking this board…"), tone: "muted" }
+            : { text: t("Not installed"), tone: "warn" };
 
-  const bodyText = model.reason ?? plainText(entry.text, 500);
+  const bodyText = model.reason ?? plainText(text, 500);
 
   return (
     <>
@@ -79,7 +138,7 @@ export default function AppInstallCard({
         subject={model.appLabel}
         status={status}
         footer={
-          isInstalled ? (
+          canOpen ? (
             <div className="flex flex-wrap items-center gap-2">
               <Link className="btn btn-primary" href={appHref}>
                 {t("Open app")}
@@ -101,6 +160,17 @@ export default function AppInstallCard({
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
+              {!isInstalled && (canSend || canCheck) && (
+                <button
+                  type="button"
+                  className={canSend ? "btn btn-sm" : "btn btn-sm btn-ghost"}
+                  aria-busy={busy !== null || undefined}
+                  aria-disabled={busy !== null || request?.inFlight || undefined}
+                  onClick={() => void actOnRequest()}
+                >
+                  {t(busy === "send" ? "Sending request…" : busy === "check" ? "Checking…" : canSend ? "Request app" : "Check request")}
+                </button>
+              )}
               <Link
                 className="btn btn-sm btn-ghost"
                 href={catalogHref}
@@ -113,9 +183,14 @@ export default function AppInstallCard({
         }
       >
         <p className="text-label text-ink-300 break-words">{bodyText}</p>
-        {!isInstalled && !isOwner && (
+        {pending && failed && <p className="text-micro text-ink-400" role="status">{t("Request status unavailable")}</p>}
+        {!isOwner && !canOpen && (
           <p className="text-micro text-ink-400 break-words">
-            {t("Only a workspace owner can install apps. Ask an owner to review it in Apps.")}
+            {t(isInstalled
+              ? "An owner can grant access in Apps."
+              : requestState == null || requestState === "unavailable"
+                ? "Only a workspace owner can install apps. Ask an owner to review it in Apps."
+                : "Only a workspace owner can install apps.")}
           </p>
         )}
       </TurnCard>
