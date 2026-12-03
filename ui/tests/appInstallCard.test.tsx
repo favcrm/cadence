@@ -36,9 +36,12 @@ import AppInstallCard from "../src/features/home/AppInstallCard";
 import type { ThreadEntry } from "../src/features/home/thread";
 import { APPS_CHANGED_EVENT } from "../src/features/workspace-apps/workspaceApps";
 import { LocaleProvider, translateUiText } from "../src/lib/locale";
-import { resources } from "../src/lib/resources";
+import { cache, resources } from "../src/lib/resources";
 
-declare const process: { exit(code?: number): never };
+declare const process: { cwd(): string; exit(code?: number): never };
+declare const require: (name: string) => { readFileSync(path: string, encoding: string): string };
+
+const requestWire = JSON.parse(require("fs").readFileSync(`${process.cwd()}/tests/fixtures/app-install-request.json`, "utf8"));
 
 const SAMPLE_DIGEST = `sha256:${"a".repeat(64)}`;
 
@@ -148,6 +151,11 @@ async function main() {
   ];
   let installedAppsPayload: Array<Record<string, unknown>> = [...BASE_APPS_PAYLOAD];
   let appsFetchCount = 0;
+  let requestReceipt: object | null = null;
+  let requestReadError = 0;
+  const submitted = deferred();
+  const finishWrite = deferred();
+  const requestMethods: string[] = [];
 
   const unsubscribe = resources.apps.subscribe(() => {
     if (resources.apps.get().data !== undefined) {
@@ -164,6 +172,20 @@ async function main() {
       nonGetRequests += 1;
     }
     const url = String(input);
+    if (url === requestWire.memberPath) {
+      requestMethods.push(method);
+      if (!requestReceipt) return Response.json({ code: "not_implemented" }, { status: 501 });
+      if (method === "POST") {
+        assert(init?.body === "{}", "member submits no actor, version, or installation data");
+        submitted.resolve();
+        await finishWrite.promise;
+        requestReceipt = requestWire.pending;
+        return Response.json({}, { status: 503 });
+      } else if (requestReadError) {
+        return Response.json({}, { status: requestReadError });
+      }
+      return Response.json(requestReceipt);
+    }
     if (url.includes("/api/public-apps/ads-studio/versions")) {
       publicVersionsFetched.resolve();
       return new Response(
@@ -362,6 +384,7 @@ async function main() {
     const viewLink = container.querySelector('a[data-app-install-view="ads-studio"]');
     assert(viewLink?.getAttribute("href") === "/apps/catalog/ads-studio", `${gate.name}: links to catalog view`);
     assert((viewLink?.textContent ?? "").includes("View in Apps"), `${gate.name}: renders View in Apps`);
+    assert(!container.querySelector("button"), `${gate.name}: a read-only or older board offers only the catalog link`);
     assert(
       text.includes("Only a workspace owner can install apps. Ask an owner to review it in Apps."),
       `${gate.name}: shows owner-only reminder`,
@@ -497,7 +520,67 @@ async function main() {
     await unmount();
   }
 
-  assert(nonGetRequests === 0, "zero non-GET API calls across all scenarios");
+  assert(nonGetRequests === 0, "owner install review and unsupported member cards make no writes");
+
+  // A lost receipt must be read back; later read failure must not erase a
+  // confirmed pending request. Installed does not imply app access.
+  requestReceipt = requestWire.notRequested;
+  const member = { hireBlock: "owner only" };
+  let card = await renderCard(makeEntry(), member);
+  let sibling = await renderCard(makeEntry(), member);
+  const buttonFor = (label: string, container = card.container) => {
+    const button = [...container.querySelectorAll("button")].find((el) => el.textContent === label);
+    assert(button, `${label} is available in Chat`);
+    return button;
+  };
+  const press = async (label: string, container = card.container) => {
+    await React.act(async () => { buttonFor(label, container).click(); });
+  };
+  const methodsBefore = requestMethods.length;
+  const firstSubmit = buttonFor("Request app");
+  const secondSubmit = buttonFor("Request app", sibling.container);
+  await React.act(async () => {
+    firstSubmit.click();
+    secondSubmit.click();
+    await submitted.promise;
+  });
+  assert(requestMethods.slice(methodsBefore).join() === "POST", "two cards cannot submit concurrently");
+  assert(buttonFor("Sending request…", sibling.container).getAttribute("aria-disabled") === "true", "a sibling is disabled during submission");
+  await card.unmount();
+  await sibling.unmount();
+  const otherCards = cache.family<string, null>("app-request-test-unrelated", async () => null);
+  for (let i = 0; i < 64; i++) otherCards(`other-${i}`);
+  card = await renderCard(makeEntry(), member);
+  sibling = await renderCard(makeEntry(), member);
+  assert(buttonFor("Sending request…").getAttribute("aria-disabled") === "true", "leaving Chat during submission cannot reopen Request app");
+  assert(requestMethods.slice(methodsBefore).join() === "POST", "cache pressure does not lose the active send");
+  await React.act(async () => { finishWrite.resolve(); });
+  assert(card.container.textContent?.includes("Request not confirmed"), "lost response requires readback");
+  assert(sibling.container.textContent?.includes("Request not confirmed"), "the sibling shares the unconfirmed receipt");
+  await press("Check request", sibling.container);
+  assert(card.container.textContent?.includes("Waiting on owner"), "readback confirms the queued request");
+  assert(requestMethods.slice(methodsBefore).join() === "POST,GET", "Check request does not replay the write");
+  await card.unmount();
+  await sibling.unmount();
+
+  const readsBefore = requestMethods.length;
+  card = await renderCard(makeEntry(), member);
+  assert(requestMethods.slice(readsBefore).includes("GET"), "reopening Chat reads the saved request");
+  assert(card.container.textContent?.includes("Waiting on owner"), "pending survives reopening the card");
+  for (const status of [503, 404]) {
+    requestReadError = status;
+    await press("Check request");
+    assert(card.container.textContent?.includes("Waiting on owner"), `HTTP ${status} preserves the known receipt`);
+    assert(card.container.textContent?.includes("Request status unavailable"), `HTTP ${status} is shown separately`);
+  }
+  requestReadError = 0;
+  requestReceipt = requestWire.installed;
+  await press("Check request");
+  assert(card.container.textContent?.includes("Installed"), "verified workspace install replaces the pending receipt");
+  assert(!card.container.querySelector('a[href="/apps/ads-studio"]'), "receipt alone never enables Open app");
+  assert(!card.container.textContent?.includes("Waiting on owner"), "verified installation settles the request");
+  await card.unmount();
+  assert(requestMethods.filter((method) => method === "POST").length === 1, "one member request was submitted");
   console.log("appInstallCard checks passed");
 }
 

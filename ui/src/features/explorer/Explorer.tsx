@@ -31,9 +31,12 @@ export default function Explorer({ viewer }: { viewer: Viewer }) {
   // The retired catalog still answers: tombstones for ids history names,
   // never a fake "no apps" or up-to-date state. A failed read is shown.
   const catalogLoad = useBackoffLoad((signal) => appExplorer.catalog(signal).then((r) => r.catalog), revision, viewer.operator !== null);
-  const requestsLoad = useBackoffLoad((signal) => appExplorer.requests(signal).then((r) => r.requests), revision, isOp);
+  const requestsLoad = useBackoffLoad((signal) => appExplorer.requests(signal), revision, isOp);
   const catalog = catalogLoad.data;
-  const requests = requestsLoad.data;
+  const requestCounts = isOp ? requestsLoad.data?.request_counts : undefined;
+  const requestCount = requestCounts
+    ? Object.values(requestCounts).reduce((total, count) => total + count, 0)
+    : requestsLoad.data?.requests.length ?? 0;
   const error = catalogLoad.error === null ? null : appLoadErrorCopy(catalogLoad.error, "The catalog didn't load.");
 
   const retiredListings = (publishedIds: ReadonlySet<string>) => {
@@ -84,7 +87,7 @@ export default function Explorer({ viewer }: { viewer: Viewer }) {
           )}
         </div>
       </div>
-      <PublicDirectory viewer={viewer} afterListings={retiredListings} />
+      <PublicDirectory viewer={viewer} afterListings={retiredListings} requestCounts={requestCounts} />
 
       {isOp && gitOpen && (
         <GitAdd
@@ -95,9 +98,15 @@ export default function Explorer({ viewer }: { viewer: Viewer }) {
 
       {notice && <div className="alert info mb-4" role="status">{displayUiNotice(notice, t)}</div>}
 
-      {isOp && requests && requests.length > 0 && (
+      {isOp && requestCount > 0 && (
         <div className="alert info mb-4" role="status">
-          {t(requests.length === 1 ? "{count} teammate asked for an app — see the request count on its card." : "{count} teammates asked for an app — see the request count on its card.").replace("{count}", String(requests.length))}
+          {requestCount === 1 ? t("1 app request") : t("{count} app requests").replace("{count}", String(requestCount))}
+        </div>
+      )}
+      {isOp && requestsLoad.error !== null && (
+        <div className="alert warn mb-4 text-label" role="status">
+          {t("Request status unavailable")}{" "}
+          <Button className="btn-sm" disabled={requestsLoad.loading} onClick={requestsLoad.retry}>{t("Try again")}</Button>
         </div>
       )}
 
