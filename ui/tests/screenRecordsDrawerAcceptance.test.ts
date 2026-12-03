@@ -48,13 +48,14 @@ const projection: ScreenPush = {
   publish_intents: { status: "ok", withheld: 0, rows: [] }, actions: ["records.list"],
 };
 const requests: string[] = [];
+let wabaReceipt = false;
 globalThis.fetch = async (input, init) => {
   requests.push(String(input));
   // Frame teardown revokes its mount token; this is not a records operation.
   if (String(input) === "/api/app-screen-tools/revoke" && init?.method === "POST")
     return new Response("{}", { headers: { "Content-Type": "application/json" } });
   assert(String(input) === `/api/app-installations/${receipt.install_id}/screens/main/mount` && init?.method === "POST", "presentation must never reach a backend operation");
-  return new Response(JSON.stringify(receipt), { headers: { "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(wabaReceipt ? { ...receipt, operations: ["records.list", "records.show", "records.update"] } : receipt), { headers: { "Content-Type": "application/json" } });
 };
 class Port {
   onmessage: ((event: { data: unknown }) => void) | null = null;
@@ -146,6 +147,31 @@ async function main() {
         assert(sharingVisible(), "returning to the outlet restores the sharing control for the selected customer");
       }
     } finally { await recordView.close(); }
+  }
+  wabaReceipt = true;
+  const wabaProjection = { ...projection, installation: { ...projection.installation, name: "waba" } };
+  const root = createRoot(host);
+  const renderWaba = (allowCrmLinkage: boolean) => React.createElement(LocaleProvider, null, React.createElement(ScreenOutlet, {
+    projection: wabaProjection,
+    fallback: React.createElement("p", null, "Frame refused"),
+    allowCrmLinkage,
+  }));
+  try {
+    await React.act(async () => root.render(renderWaba(true)));
+    await flush();
+    const ownerFrame = host.querySelector("iframe");
+    assert(ownerFrame, "an admitted WABA owner mounts a real screen iframe");
+    assert(new URL(ownerFrame.src, win.location.href).searchParams.get("wa_crm_link") === "1", "the owner iframe receives the CRM linkage hint");
+
+    await React.act(async () => root.render(renderWaba(false)));
+    await flush();
+    const memberFrame = host.querySelector("iframe");
+    assert(memberFrame, "a WABA member with the same generic record operations mounts an iframe");
+    assert(memberFrame !== ownerFrame && !ownerFrame.isConnected, "changing owner capability displaces the old iframe");
+    assert(!new URL(memberFrame.src, win.location.href).searchParams.has("wa_crm_link"), "the member iframe receives no CRM linkage hint");
+  } finally {
+    await React.act(async () => root.unmount());
+    wabaReceipt = false;
   }
   assert(requests.every(path => path === `/api/app-installations/${receipt.install_id}/screens/main/mount` || path === "/api/app-screen-tools/revoke"), `no presentation path used a records backend endpoint: ${JSON.stringify(requests)}`);
   await win.happyDOM.close();

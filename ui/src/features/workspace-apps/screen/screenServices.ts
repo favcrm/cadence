@@ -268,7 +268,12 @@ function refusal(error: unknown, operation?: RecordCallVerb | RecordSlotVerb): A
 }
 export type HostCommand = { operation: string; args: ActionArgs; conversation_id?: string | null };
 export type ScreenRefusalReason = { status: number; code: string | null };
-export interface RecordHost { current(): boolean; command(command: HostCommand): void; refused(reason?: ScreenRefusalReason): void }
+export interface RecordHost {
+  current(): boolean;
+  command(command: HostCommand): void;
+  refused(reason?: ScreenRefusalReason): void;
+  crmNavigation?: { location(): string | null; open(href: string): boolean };
+}
 
 /** Validate a `connections.connect` host_command payload (`{ url: "https://..." }` only). */
 export function hostedConnectCommandUrl(args: Record<string, unknown>): string | null {
@@ -295,6 +300,14 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
   let retired = false;
   let previewRevision = 0;
   let latestShow: { id: string; revision: number } | null = null;
+  // Only the latest open can be consumed, by this same mounted frame. The
+  // frame first checks its own selection (which need not be in the board URL).
+  let crmRevision = 0;
+  let crmOpen: { receipt: string; href: string; location: string; expires: number } | null = null;
+  const staleCrmOpen = (): ActionResult => ({
+    ok: false, refusal: { code: "navigation_cancelled", text: "Open Customer 360 again from the current conversation." },
+  });
+  function resetCrmOpen(): void { crmRevision += 1; crmOpen = null; }
   const current = () => !retired && host.current();
   const permitted = (op: string) => current() && receipt.host_contract === "screen-records.v1" && receipt.operations?.includes(op) && receipt.action_token;
   async function post(path: "call" | "slot-prepare" | "slot-confirm" | "status", body: ActionArgs, catalog = false): Promise<unknown> {
@@ -339,6 +352,7 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
       (error.status === 401 || (error.status === 403 && classifyNonFatalForbidden(error, operation) === null))
     ) {
       retired = true;
+      resetCrmOpen();
       purgeDisplayCache();
       host.refused({ status: error.status, code: error.code ?? null });
     }
@@ -349,6 +363,7 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
     if (object(raw) && raw.host_command !== undefined) {
       const c = raw.host_command;
       if (!object(c) || !exact(c, ["operation", "args", "conversation_id"]) || typeof c.operation !== "string" || !object(c.args) || (c.conversation_id !== undefined && c.conversation_id !== null && (typeof c.conversation_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(c.conversation_id)))) throw new ApiError("Invalid host command", 502);
+      if (c.operation === "crm.customer.open") throw new ApiError("Missing CRM navigation receipt", 502);
       if (executeCommand) host.command(c as unknown as HostCommand);
     }
     return sanitized(raw);
@@ -438,10 +453,27 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
     return { ok: true, data: { bytes, mime_type: mimeType, sha256: expectedHex } };
   }
   return {
-    retire() { retired = true; csv.clear(); },
+    retire() { retired = true; csv.clear(); resetCrmOpen(); },
     async call(operation: RecordCallVerb, args: ActionArgs, ui?: { signal?: AbortSignal }): Promise<ActionResult> {
       if (!permitted(operation) || !(RECORD_CALL_VERBS as readonly string[]).includes(operation)) return { ok: false, refusal: { code: "forbidden", text: "This operation is unavailable." } };
       if (operation === "media.artifact.read") return readMediaArtifact(args, ui?.signal);
+      const crmLinkage = (operation === "records.show" || operation === "records.update") && Object.hasOwn(args, "waba_crm");
+      const crm = crmLinkage && object(args.waba_crm) ? args.waba_crm : null;
+      const crmNavigation = host.crmNavigation;
+      const crmLocation = crmLinkage ? crmNavigation?.location() : null;
+      if (crmLinkage && (!crmLocation || !crm || !exact(args, ["waba_crm"]))) return staleCrmOpen();
+      if (crm?.action === "navigate") {
+        const open = crmOpen;
+        if (operation !== "records.show" || !exact(crm, ["action", "navigation_receipt"]) || !open ||
+            crm.navigation_receipt !== open.receipt || Date.now() >= open.expires ||
+            crmLocation !== open.location || !crmNavigation) return staleCrmOpen();
+        resetCrmOpen(); // Consume before invoking the normal navigation guard.
+        return crmNavigation.open(open.href) ? { ok: true, data: { state: "opened" } } : staleCrmOpen();
+      }
+      const openingCrm = operation === "records.show" && crm?.action === "open";
+      if (openingCrm || operation === "screen.route.patch" || (crmLinkage && operation === "records.update")) resetCrmOpen();
+      const openRevision = crmRevision;
+      const openLocation = openingCrm ? crmLocation : null;
       const epoch = displayEpoch(domain);
       const previewId = (operation === "screen.preview.show" || operation === "screen.preview.clear") && typeof args.preview_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(args.preview_id) ? args.preview_id : null;
       let revision = previewRevision;
@@ -453,16 +485,40 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
         const raw = operation === "catalog.call" || operation === "catalog.status"
           ? await post(operation === "catalog.status" ? "status" : "call", catalogArgs(args), true)
           : await post("call", { operation, args });
+        if (crmLinkage && object(raw) && Object.hasOwn(raw, "host_command")) {
+          const hostCommand = raw.host_command;
+          if (!object(hostCommand) || hostCommand.operation !== "crm.customer.open" ||
+              !openingCrm || !openLocation || openRevision !== crmRevision ||
+              crmNavigation?.location() !== openLocation || !current()) return staleCrmOpen();
+          const target = object(hostCommand.args) ? hostCommand.args : null;
+          if (!crm || typeof crm.conversation_id !== "string" || !crm.conversation_id ||
+              raw.state !== "opening" || !exact(raw, ["state", "host_command"]) ||
+              !exact(hostCommand, ["operation", "args", "conversation_id"]) ||
+              hostCommand.conversation_id !== crm.conversation_id ||
+              !target || !exact(target, ["install_id", "customer_id"]) ||
+              typeof target.install_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(target.install_id) ||
+              typeof target.customer_id !== "string" || !/^[a-z0-9_-]{1,64}$/.test(target.customer_id)) return staleCrmOpen();
+          const token = crypto.randomUUID();
+          const href = `/apps/crm?install=${target.install_id}&record=${target.customer_id}`;
+          crmOpen = { receipt: token, href, location: openLocation, expires: Date.now() + 10_000 };
+          return { ok: true, data: { state: "opening", navigation_receipt: token } };
+        }
         const stalePreview = !!previewId && ((operation === "screen.preview.show" && (latestShow?.id !== previewId || latestShow.revision !== revision)) || (operation === "screen.preview.clear" && latestShow?.id === previewId && latestShow.revision > revision));
         let data = deliver(raw, !stalePreview);
         if (operation === "catalog.status" && object(data) && (data.state === "not_started" || data.state === "review_required")) {
           if (!exact(data, ["state"])) throw new ApiError("Invalid app tool status", 502);
           data = { state: "uncertain" };
         }
-        if (WRITES.has(operation)) invalidateDisplay(domain);
-        else if (operation !== "catalog.status" && operation !== "connections.connect" && operation !== "connections.ads.campaigns" && receipt.display_scope_key) observeRead(receipt.display_scope_key, receipt.display_session_key!, domain, operation, args, data, epoch);
+        // CRM observations belong to the current thread and current CRM ACL;
+        // never put them in WABA's display cache or its next frame's PUSH.
+        if (!crmLinkage) {
+          if (WRITES.has(operation)) invalidateDisplay(domain);
+          else if (operation !== "catalog.status" && operation !== "connections.connect" && operation !== "connections.ads.campaigns" && receipt.display_scope_key) observeRead(receipt.display_scope_key, receipt.display_session_key!, domain, operation, args, data, epoch);
+        }
         return { ok: true, data };
       } catch (error) {
+        if (crmLinkage && error instanceof ApiError && error.status === 409 && error.code === "record_access_unavailable")
+          return { ok: false, refusal: { code: "record_access_unavailable", text: "Current CRM record access is unavailable." } };
         const refusal = failed(error, operation);
         if (current() && previewId && operation === "screen.preview.show" && latestShow?.id === previewId && latestShow.revision === revision) host.command({ operation: "screen.preview.clear", args: { preview_id: previewId } });
         return { ok: false, refusal };

@@ -17,7 +17,7 @@ import { workspaceApps } from "../workspaceApps";
 import { translateUiText, useLocale } from "../../../lib/locale";
 import { appliedFrameTheme, onAppliedThemeChange, type FrameTheme } from "../../../lib/theme";
 import { downscaleToDataUrl } from "./screenAssets";
-import { registerNavigationGuard, useHref } from "../../../lib/useLocation";
+import { navigate, registerNavigationGuard, useHref } from "../../../lib/useLocation";
 import { recordServices, object, exact, type HostCommand } from "./screenServices";
 import { hydrateDisplaySession, purgeDisplayCache, withReadObservations } from "./screenDisplayCache";
 import InertPreviewLayer, { type InertPreview } from "./InertPreviewLayer";
@@ -132,7 +132,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export default function ScreenOutlet({ projection, fallback, renderFailure, onRefreshScope, loadAsset, actions, onMounted, onToolInvoked, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, presentation, readOnly = false, route, surfaceRole = "primary", drawerSurface, drawerSize, drawerTarget, parentActionToken, drawerContext, restoreDrawer, onRestoreDrawerConsumed, socialSources, socialVisit, suppressLoadingOverlay = false, onStateChange }: {
+export default function ScreenOutlet({ projection, fallback, renderFailure, onRefreshScope, loadAsset, actions, onMounted, onToolInvoked, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, presentation, readOnly = false, allowCrmLinkage = false, route, surfaceRole = "primary", drawerSurface, drawerSize, drawerTarget, parentActionToken, drawerContext, restoreDrawer, onRestoreDrawerConsumed, socialSources, socialVisit, suppressLoadingOverlay = false, onStateChange }: {
   projection: ScreenPush; fallback: ReactNode;
   /** Render the specific pane for a mount failure; absent keeps `fallback`. */
   renderFailure?: ScreenFailurePane;
@@ -161,6 +161,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   /** CAD-2471 — the canvas's app view: the frame may only read (see
    *  screenReadOnly.ts) and runs none of the screen's tools. */
   readOnly?: boolean;
+  /** The full-page shell authorizes CRM linkage for its current owner only. */
+  allowCrmLinkage?: boolean;
   /** CAD-2471 — where this frame opens, held by its owner. Absent, the route
    *  comes from the board URL (the full-page app); present, the board URL is
    *  never consulted. */
@@ -336,7 +338,9 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     if (drawerTarget) { hadDrawerTarget.current = true; return; }
     if (hadDrawerTarget.current) { hadDrawerTarget.current = false; setOverlay(null); setOverlayContext(null); setOverlaySize(undefined); }
   }, [drawerTarget]);
-  const scope = JSON.stringify([projection.install_id, projection.digest, projection.tag, projection.context_id]);
+  const scope = JSON.stringify([projection.install_id, projection.digest, projection.tag, projection.context_id, allowCrmLinkage]);
+  const latestScope = useRef(scope);
+  latestScope.current = scope;
   // A connect that left the board returns with the surface it was started from. The hint is
   // taken only once a primary frame is READY and can actually open the drawer: a first mount
   // that fails keeps it for the retry, and the ready mount opens it exactly once. Nothing is
@@ -398,7 +402,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     let actionToken: string | null = null;
     let inlineAudio: ScreenAudioSessionController | null = null;
     let services: ReturnType<typeof recordServices> | null = null;
-    const isCurrent = () => !retired && !controller.signal.aborted && !session.signal.aborted && privateReadsAllowed() && generation === privateSessionGeneration() && JSON.stringify([latest.current.install_id, latest.current.digest, latest.current.tag, latest.current.context_id]) === scope;
+    const isCurrent = () => !retired && !controller.signal.aborted && !session.signal.aborted && privateReadsAllowed() && generation === privateSessionGeneration() && latestScope.current === scope;
     let releaseLeaveGuard: (() => void) | null = null;
     let frameUnsaved = false;
     let composerUnsaved = false;
@@ -645,6 +649,9 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         }
         if (!isCurrent() || !container.current) return;
         mounted.current = receipt;
+        const crmLinkage = allowCrmLinkage && primary && !readOnly && current.installation.name === "waba" &&
+          receipt.host_contract === "screen-records.v1" && receipt.operations?.includes("records.show") &&
+          receipt.operations.includes("records.update");
         navigationCallbacks.current.onMounted?.({ hostContract: receipt.host_contract ?? null });
         if (receipt.host_contract === "screen-records.v1") {
           await hydrateDisplaySession(receipt.display_session_key!);
@@ -653,6 +660,16 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
           setRemoteImages(receipt.remote_images ?? []);
           services = recordServices(receipt, JSON.stringify([current.install_id, current.context_id]), {
             current: isCurrent,
+            ...(crmLinkage ? { crmNavigation: {
+              location: () => isCurrent() && mounted.current === receipt &&
+                /^\/apps\/waba\/?$/.test(location.pathname) && !navigationCallbacks.current.route &&
+                frameRoute(receipt.navigation, receipt.tag, navigationCallbacks.current).section === "inbox"
+                ? location.pathname + location.search : null,
+              open: (href: string) => {
+                navigate(href);
+                return location.pathname + location.search === href;
+              },
+            } } : {}),
             command,
             refused: reason => {
               if (
@@ -757,6 +774,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
           mountQuery.set("wa_pdf_preview", "1");
         }
         if (whatsappUxEnabled) mountQuery.set("wa_ux", "1");
+        if (crmLinkage) mountQuery.set("wa_crm_link", "1");
         frame.src = `${receipt.mount}${mountQuery.size ? `?${mountQuery}` : ""}${composeServices ? WHATSAPP_COMPOSE_HASH : ""}`;
         // The URL carries the pick at mount time; a change during the load can
         // only be delivered once the document's listener runs, so repeat the
