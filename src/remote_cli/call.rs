@@ -425,17 +425,20 @@ pub(super) fn call_verb_until_retry(
     let keyed_create = matches!(surface, Surface::Cli)
         && verb == "issue_new"
         && arguments.contains_key("request_id");
-    // Both legs of an assigned-review retry must keep the bound agent.
+    // Inspection and both legs of an attempt change must keep the bound actor.
     // Initial dispatch keeps its existing compatibility behavior.
-    let review_retry = verb == "review_assignments"
+    let review_attempt = verb == "review_assignments"
         || (verb == "review_assignments_write"
-            && arguments.get("action").and_then(Value::as_str) == Some("retry"));
-    let pin_managed_actor = keyed_create || review_retry;
+            && matches!(
+                arguments.get("action").and_then(Value::as_str),
+                Some("cancel" | "retry")
+            ));
+    let pin_managed_actor = keyed_create || review_attempt;
     let identity_changed = || {
-        if review_retry {
+        if review_attempt {
             return Error::invalid(
                 "agent_credential_required",
-                "A managed assigned-review retry needs its own agent credential; the member login was not used.",
+                "A managed assigned-review operation needs its own agent credential; the member login was not used.",
             );
         }
         reject(

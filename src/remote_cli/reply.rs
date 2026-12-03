@@ -283,6 +283,12 @@ pub(super) fn refusal_message(refusal: Refusal, reason: Option<&str>, status: u1
             "the remote is unavailable ({category}, HTTP {status}{code}) — retry later; \
              saved credentials are kept"
         ),
+        Refusal::Unknown if status == 409 && reason == Some("review_cancel_required") => {
+            "the review assignment is still active (HTTP 409, review_cancel_required) — inspect it with \
+             `cadence issue review-assignments` and use `cadence issue cancel-review` for the exact \
+             assignment and generation before retrying. Nothing was retried"
+                .into()
+        }
         Refusal::Unknown => format!(
             "the remote refused the request ({category}, HTTP {status}{code}); it did not match \
              a known refusal, so nothing was retried"

@@ -182,8 +182,11 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
         IssueAction::RequestReview { .. } => Err(Error::rejected(
             "requesting an assigned review needs a hosted org — pass `--org <org>`; nothing was sent",
         )),
-        IssueAction::RetryReview { .. } => Err(Error::rejected(
-            "retrying an assigned review needs a hosted org — pass `--org <org>`; nothing was sent",
+        IssueAction::ReviewAssignments(_) => Err(Error::rejected(
+            "inspecting assigned reviews needs a hosted org — pass `--org <org>`; nothing was read",
+        )),
+        IssueAction::CancelReview(_) | IssueAction::RetryReview(_) => Err(Error::rejected(
+            "changing an assigned review needs a hosted org — pass `--org <org>`; nothing was sent",
         )),
         // The tenant store holds them; a local tracker has no equivalent yet.
         IssueAction::Say { .. }

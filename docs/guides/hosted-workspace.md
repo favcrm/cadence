@@ -1400,26 +1400,39 @@ with verb `review_producer` and the same tuple to read it; MCP may not attest
 it. A changed head needs a new receipt. If an attestation response is lost,
 read the receipt before repeating the command.
 
-### Retrying an assigned GitHub review
+### Recovering an assigned GitHub review
 
-`issue request-review` requests the plan for an exact PR head. Repeating
-that command for an unchanged plan does not retry a failed attempt. Once
-the GitHub dispatch problem is fixed, use the `assignment_id` and
-`generation` of the refused attempt from the receipt:
+`issue request-review` requests the plan for an exact PR head. Repeating the
+command for an unchanged plan does not retry an old attempt. Inspect the
+Cadence assignment, not just the GitHub job:
 
 ```sh
-cadence --org acme issue retry-review TOOL-42 --project tools \
+cadence --org acme issue review-assignments --as-human TOOL-42 --project tools \
+  --repo acme/tools --pr 27 --head "$head"
+```
+
+Fix the underlying dispatch or reviewer failure first. If GitHub finished
+without filing a verdict and Cadence still shows the attempt as active, cancel
+that exact assignment and generation. Cancellation revokes the Cadence attempt
+and its evidence; it does not stop a running GitHub job. If Cadence instead
+recorded a definite dispatch refusal, cancellation is not needed.
+
+```sh
+cadence --org acme issue cancel-review --as-human TOOL-42 --project tools \
+  --repo acme/tools --pr 27 --head "$head" \
+  --assignment-id "$assignment_id" --generation "$generation"
+cadence --org acme issue retry-review --as-human TOOL-42 --project tools \
   --repo acme/tools --pr 27 --head "$head" \
   --assignment-id "$assignment_id" --generation "$generation"
 ```
 
-Retry one assignment per call. The CLI first checks that the hosted
-workspace can read the same exact PR selector. The workspace checks
-project write access and whether that attempt is current and eligible for
-retry. The command never cancels an attempt or changes the review plan.
-Look for a newer generation of the same slot with a GitHub `run_id` in the
-receipt. A `dispatch_refused` or indeterminate `dispatching` row does not
-confirm a launch. Inspect the attempt before acting on an uncertain response.
+Submit a retry only after the cancellation receipt shows `revoked` or the
+read confirms a definite dispatch refusal. The host still checks permission,
+the current attempt, and review policy. A recorded REVISE is not a runner
+failure; address the finding on a new PR head. Look for a newer generation of
+the same slot with a GitHub `run_id`. After an unknown result, inspect the
+assignment before repeating either command; an indeterminate dispatch is not
+proof of a launch.
 
 ### Workspace skills from the CLI (CAD-2396)
 

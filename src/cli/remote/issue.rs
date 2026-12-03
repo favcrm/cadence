@@ -412,24 +412,17 @@ pub(super) fn build(action: &IssueAction, ctx: &Ctx<'_>) -> Result<Built> {
             args.insert("action".into(), json!("dispatch"));
             "review_assignments_write"
         }
-        IssueAction::RetryReview {
-            id,
-            project,
-            repo,
-            pr,
-            head,
-            assignment_id,
-            generation,
-        } => {
-            args = review_assignments::retry_args(
-                id,
-                project,
-                repo,
-                *pr,
-                head,
-                assignment_id,
-                *generation,
-            )?;
+        IssueAction::ReviewAssignments(target) => {
+            args = review_assignments::target_args(target)?;
+            "review_assignments"
+        }
+        IssueAction::CancelReview(attempt) | IssueAction::RetryReview(attempt) => {
+            let change = if matches!(action, IssueAction::CancelReview(_)) {
+                review_assignments::Change::Cancel
+            } else {
+                review_assignments::Change::Retry
+            };
+            args = review_assignments::attempt_args(attempt, change)?;
             "review_assignments_write"
         }
         IssueAction::Say {

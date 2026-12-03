@@ -4,7 +4,7 @@
 use std::io::Read;
 use std::path::PathBuf;
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
@@ -126,6 +126,31 @@ pub enum WorkflowReviewAction {
         #[arg(long, conflicts_with = "text", required_unless_present = "text")]
         file: Option<PathBuf>,
     },
+}
+
+#[derive(Args)]
+pub struct ReviewAssignmentTarget {
+    pub id: String,
+    #[arg(long)]
+    pub project: String,
+    #[arg(long)]
+    pub repo: String,
+    #[arg(long)]
+    pub pr: u64,
+    #[arg(long)]
+    pub head: String,
+}
+
+#[derive(Args)]
+pub struct ReviewAssignmentAttempt {
+    #[command(flatten)]
+    pub target: ReviewAssignmentTarget,
+    /// The assignment ID from the hosted receipt.
+    #[arg(long)]
+    pub assignment_id: String,
+    /// The generation of that attempt, not the next generation.
+    #[arg(long)]
+    pub generation: u64,
 }
 
 #[derive(Subcommand)]
@@ -676,24 +701,12 @@ pub enum IssueAction {
         #[arg(long)]
         repo: Option<String>,
     },
+    /// Inspect hosted review assignments on an exact PR head without dispatching.
+    ReviewAssignments(ReviewAssignmentTarget),
+    /// Revoke one hosted assignment generation; does not stop its GitHub job.
+    CancelReview(ReviewAssignmentAttempt),
     /// Retry one refused or cancelled hosted review attempt on an exact PR head.
-    RetryReview {
-        id: String,
-        #[arg(long)]
-        project: String,
-        #[arg(long)]
-        repo: String,
-        #[arg(long)]
-        pr: u64,
-        #[arg(long)]
-        head: String,
-        /// The assignment ID from the previous hosted receipt.
-        #[arg(long)]
-        assignment_id: String,
-        /// The generation of that attempt, not the next generation.
-        #[arg(long)]
-        generation: u64,
-    },
+    RetryReview(ReviewAssignmentAttempt),
     /// Leave a message for a role on a ticket (hosted orgs). It is stored for
     /// whoever holds that role to read: nothing wakes a session or proves a read.
     Say {
@@ -1249,7 +1262,9 @@ pub fn run(action: &IssueAction, state_dir: &std::path::Path) -> Result<i32> {
         | IssueAction::Artifact { .. }
         | IssueAction::Review { .. }
         | IssueAction::RequestReview { .. }
-        | IssueAction::RetryReview { .. }
+        | IssueAction::ReviewAssignments(_)
+        | IssueAction::CancelReview(_)
+        | IssueAction::RetryReview(_)
         | IssueAction::Say { .. }
         | IssueAction::Messages { .. }
         | IssueAction::MessagesRead { .. } => links::run(action, state_dir),

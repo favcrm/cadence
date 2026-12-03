@@ -1570,8 +1570,14 @@ where
             issue_query::call(action, args, &target.org, send)
         }
         Commands::Issue {
-            action: cadence_agent::issue::cli::IssueAction::RetryReview { .. },
-        } => review_assignments::retry(args, call),
+            action: cadence_agent::issue::cli::IssueAction::ReviewAssignments(_),
+        } => review_assignments::inspect(&args, call),
+        Commands::Issue {
+            action: cadence_agent::issue::cli::IssueAction::CancelReview(_),
+        } => review_assignments::change(review_assignments::Change::Cancel, args, call),
+        Commands::Issue {
+            action: cadence_agent::issue::cli::IssueAction::RetryReview(_),
+        } => review_assignments::change(review_assignments::Change::Retry, args, call),
         _ => send(args),
     };
     let out = match result {
