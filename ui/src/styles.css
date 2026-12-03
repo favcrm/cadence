@@ -451,6 +451,7 @@ body {
 }
 .project-shortcuts {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 14px 0 8px;
   padding: 8px 0 0;
