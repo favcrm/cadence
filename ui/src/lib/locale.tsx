@@ -5185,8 +5185,6 @@ const CAD2726_ZHTW: Record<string, string> = {
   "Monthly or trial allowance is always used first; extra usage activates automatically at 100%.": "優先使用月費或試用內含額度；達到 100% 時才自動從額外用量儲備扣減。",
   "Credits": "額度變動",
   "Workspaces": "工作區",
-  "Current workspace": "目前工作區",
-  "Create another workspace": "建立其他工作區",
   "Help me set up my first project and break down the initial milestones.": "協助我建立第一個專案，並拆解初期的重要里程碑。",
   "Draft a weekly operating plan for my team and turn the key tasks into tickets.": "為我的團隊草擬每週營運計畫，並將關鍵工作建立為追蹤單。",
   "What can you help me organize, automate, and track in this workspace?": "在這個工作區中，你可以協助我整理、自動化與追蹤哪些工作？",

@@ -164,24 +164,6 @@ async function run(): Promise<void> {
   ]) {
     equal(display.safeStripeCheckoutUrl(bad), null, `rejects unsafe checkout URL ${bad}`);
   }
-  equal(
-    display.safeWorkspaceUrl("https://beta.cadencecloud.app"),
-    "https://beta.cadencecloud.app/",
-    "accepts cadencecloud workspace URL",
-  );
-  equal(
-    display.safeWorkspaceUrl("https://app-v2.agenticos.hk/register?mode=new"),
-    "https://app-v2.agenticos.hk/register?mode=new",
-    "accepts web register URL",
-  );
-  for (const badWs of [
-    "javascript:alert(1)",
-    "http://acme.cadencecloud.app",
-    "https://user@acme.cadencecloud.app",
-    "https://acme.cadencecloud.app.evil.test",
-  ]) {
-    equal(display.safeWorkspaceUrl(badWs), null, `rejects unsafe workspace URL ${badWs}`);
-  }
 
   const requests: Array<{ path: string; headers: Headers; body: string }> = [];
   let nextBillingStatus = 200;

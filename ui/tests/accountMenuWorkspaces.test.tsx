@@ -1,19 +1,17 @@
 export {};
 /**
- * CAD-2726: AccountMenu workspace switcher lazy-fetch, session cache & Billing shortcut.
+ * A hosted Account menu stays account-only, even when the workspace offers Settings and Security.
  */
 import {
   assertCondition as assert,
   assertEqual as equal,
-  createEventSignal,
   installHostedDom,
-  waitForDom,
 } from "./hostedDom.fixture";
 import type { Meta } from "../src/lib/types";
 
 declare function require<T>(name: string): T;
 
-const win = installHostedDom("https://acme.cadencecloud.app/");
+installHostedDom("https://acme.cadencecloud.app/");
 
 const React = require<typeof import("react")>("react");
 const { createRoot } = require<typeof import("react-dom/client")>("react-dom/client");
@@ -35,6 +33,7 @@ const baseHosted = {
   signed_in: true,
   actor: "Fable",
   platform_account_configured: true,
+  settings_sections: ["preferences", "security", "support"],
   session: {
     id: "sess-ws-1",
     origin: "public",
@@ -44,200 +43,42 @@ const baseHosted = {
 
 async function main(): Promise<void> {
   const fetches: string[] = [];
-  let wsStatus = 200;
-  let fetchSignal = createEventSignal<void>();
-  let wsBody: unknown = {
-    currentWorkspaceId: "ws_1",
-    createWorkspaceUrl: "https://app-v2.agenticos.hk/register?mode=new",
-    workspaces: [
-      {
-        workspaceId: "ws_1",
-        slug: "acme",
-        name: "Acme Lab",
-        nameZh: "Acme 實驗室",
-        role: "owner",
-        boardHost: "acme.cadencecloud.app",
-        boardUrl: "https://acme.cadencecloud.app",
-        boardState: "active",
-        current: true,
-      },
-      {
-        workspaceId: "ws_2",
-        slug: "beta",
-        name: "Beta Studio",
-        nameZh: null,
-        role: "member",
-        boardHost: "beta.cadencecloud.app",
-        boardUrl: "https://beta.cadencecloud.app",
-        boardState: "active",
-        current: false,
-      },
-      {
-        workspaceId: "ws_prep",
-        slug: "prep",
-        name: "Prep Co",
-        nameZh: null,
-        role: "owner",
-        boardHost: "prep.cadencecloud.app",
-        boardUrl: "https://prep.cadencecloud.app",
-        boardState: "prepared",
-        current: false,
-      },
-      {
-        workspaceId: "ws_bad",
-        slug: "evil",
-        name: "Unsafe Link Co",
-        nameZh: null,
-        role: "member",
-        boardHost: "evil.test",
-        boardUrl: "javascript:alert(1)",
-        boardState: "active",
-        current: false,
-      },
-    ],
-  };
-
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const path = String(input);
-    fetches.push(path);
-    queueMicrotask(() => fetchSignal.emit());
-    return new Response(JSON.stringify(wsBody), {
-      status: wsStatus,
-      headers: { "Content-Type": "application/json" },
-    });
+    fetches.push(String(input));
+    return new Response(null, { status: 404 });
   }) as typeof fetch;
 
-  const mount = (meta: Meta) => {
-    fetchSignal = createEventSignal<void>();
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = createRoot(host);
-    React.act(() => {
-      root.render(
-        React.createElement(NavigationProvider, {
-          adapter,
-          children: React.createElement(LocaleProvider, {
-            children: React.createElement(AccountMenu, {
-              meta,
-              onChange: () => undefined,
-              trigger: "row",
-              placement: "above-start",
-              settingsHref: "/settings/preferences",
-            }),
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  React.act(() => {
+    root.render(
+      React.createElement(NavigationProvider, {
+        adapter,
+        children: React.createElement(LocaleProvider, {
+          children: React.createElement(AccountMenu, {
+            meta: baseHosted,
+            onChange: () => undefined,
+            trigger: "row",
+            placement: "above-start",
           }),
         }),
-      );
-    });
-    return {
-      host,
-      trigger: () => host.querySelector("button[aria-haspopup=dialog]") as HTMLButtonElement,
-      panel: () => host.querySelector("[role=dialog]"),
-      done: () => {
-        React.act(() => root.unmount());
-        host.remove();
-      },
-    };
-  };
-
-  // 1. Non-hosted board never fetches workspaces even when opened
-  {
-    fetches.length = 0;
-    const { host, trigger, panel, done } = mount({ ...baseHosted, hosted: false } as unknown as Meta);
-    await React.act(async () => trigger().click());
-    await waitForDom(React.act, host, () => Boolean(panel()), "native account menu panel");
-    equal(fetches.filter((p) => p === "/api/account/workspaces").length, 0, "native board makes no workspaces read");
-    assert(!panel()?.querySelector("[data-workspace-switcher]"), "switcher omitted on native board");
-    done();
-  }
-
-  // 2. Hosted signed-in: zero reads while closed, lazy fetch once on open, cached on reopen
-  {
-    fetches.length = 0;
-    const { host, trigger, panel, done } = mount(baseHosted);
-    equal(fetches.filter((p) => p === "/api/account/workspaces").length, 0, "zero fetches while menu is closed");
-
-    await React.act(async () => trigger().click());
-    await waitForDom(
-      React.act,
-      host,
-      () => Boolean(panel()?.querySelector("[data-workspace-switcher]")),
-      "workspace switcher opens and renders",
+      }),
     );
-    equal(fetches.filter((p) => p === "/api/account/workspaces").length, 1, "fetches workspaces lazily when opened");
-
-    const switcher = panel()?.querySelector("[data-workspace-switcher]");
-    assert(switcher, "workspace switcher renders when hosted response succeeds");
-    assert(
-      switcher.textContent?.includes("Acme Lab") && switcher.textContent.includes("Current workspace"),
-      "active workspace marked Current workspace",
-    );
-    const betaLink = switcher.querySelector('a[href="https://beta.cadencecloud.app/"]') as HTMLAnchorElement | null;
-    assert(betaLink && betaLink.textContent?.includes("Beta Studio"), "safe peer workspace renders link");
-    assert(betaLink.textContent?.includes("Workspace member"), "peer role shows Workspace member");
-    assert(
-      switcher.textContent.includes("Prep Co") && !switcher.querySelector('a[href="https://prep.cadencecloud.app/"]'),
-      "non-active workspace is non-clickable",
-    );
-    assert(!switcher.querySelector('a[href^="javascript:"]'), "unsafe javascript workspace URL never rendered as anchor");
-    const createLink = switcher.querySelector('a[href="https://app-v2.agenticos.hk/register?mode=new"]');
-    assert(createLink && createLink.textContent?.includes("Create another workspace"), "create workspace link rendered");
-
-    assert(!panel()?.querySelector('a[href="/settings/account"]'), "Billing is not an account menu shortcut");
-
-    // Close and reopen -> cache hit (still 1 fetch)
-    await React.act(async () => trigger().click());
-    await waitForDom(React.act, host, () => !panel(), "account menu closes");
-    await React.act(async () => trigger().click());
-    await waitForDom(
-      React.act,
-      host,
-      () => Boolean(panel()?.querySelector("[data-workspace-switcher]")),
-      "workspace switcher renders from cache on reopen",
-    );
-    equal(fetches.filter((p) => p === "/api/account/workspaces").length, 1, "cached across open/close");
-    done();
-  }
-
-  // 2b. zh-TW locale uses non-colliding translations
-  {
-    win.localStorage.setItem("cadence-locale", "zh-TW");
-    const { host, trigger, panel, done } = mount(
-      { ...baseHosted, session: { ...baseHosted.session, id: "sess-ws-zh" } } as unknown as Meta,
-    );
-    await React.act(async () => trigger().click());
-    await waitForDom(
-      React.act,
-      host,
-      () => Boolean(panel()?.querySelector("[data-workspace-switcher]")),
-      "zh-TW workspace switcher",
-    );
-    const switcher = panel()?.querySelector("[data-workspace-switcher]");
-    assert(switcher, "zh-TW workspace switcher renders");
-    assert(switcher.textContent?.includes("目前工作區"), "zh-TW Current workspace label shown");
-    assert(switcher.textContent?.includes("工作區成員"), "zh-TW Workspace member label shown");
-    assert(!switcher.textContent?.includes("進行中"), "zh-TW avoids collided Current='進行中'");
-    done();
-    win.localStorage.removeItem("cadence-locale");
-  }
-
-  // 3. 404 omits workspace switcher cleanly without errors
-  {
-    fetches.length = 0;
-    wsStatus = 404;
-    wsBody = { error: { code: "not_found" } };
-    const { host, trigger, panel, done } = mount(
-      { ...baseHosted, session: { ...baseHosted.session, id: "sess-ws-404" } } as unknown as Meta,
-    );
-    await React.act(async () => trigger().click());
-    await waitForDom(React.act, host, () => Boolean(panel()), "404 account menu opens");
-    await fetchSignal.wait(React.act, "404 workspaces response");
-    await React.act(async () => {
-      await Promise.resolve();
-    });
-    assert(panel() && !panel()?.querySelector("[data-workspace-switcher]"), "404 hides switcher without crashing menu");
-    done();
-  }
-
+  });
+  const trigger = host.querySelector<HTMLButtonElement>("button[aria-haspopup=dialog]");
+  assert(trigger, "hosted Account trigger renders");
+  await React.act(async () => trigger.click());
+  const panel = host.querySelector("[role=dialog]");
+  assert(panel, "hosted Account menu opens");
+  equal(
+    Array.from(panel.querySelectorAll("a[href], button"), (action) => action.textContent?.trim()).join(", "),
+    "Technical support, Sign out",
+    "hosted Account menu has no workspace, Settings, Security or Billing shortcuts",
+  );
+  assert(!fetches.includes("/api/account/workspaces"), "opening Account does not load the workspace directory");
+  React.act(() => root.unmount());
+  host.remove();
   console.log("accountMenuWorkspaces checks passed");
 }
 

@@ -1335,24 +1335,13 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
         ? { text: appLoadErrorCopy(installations.error, "Your apps didn't load."), retrying: false, onRetry: installations.retry }
         : null,
   };
-  // Keep build recovery beside the account's version link, not in the board header.
   const accountFooter = (
-    <>
-      <button type="button" onClick={refresh} className="block w-full rounded-md px-2.5 py-2 text-left text-secondary text-ink-200 hover:bg-ink-800">
-        {t("Refresh board")}
-      </button>
-      {staleBuild !== null && staleBuild !== dismissedBuild && (
-        <button type="button" onClick={reload} className="block w-full rounded-md px-2.5 py-2 text-left text-secondary text-ink-200 hover:bg-ink-800">
-          {t("Reload to use the latest version.")}
-        </button>
-      )}
-      <VersionLine
-        release={runningRelease(meta)}
-        build={UI_BUILD}
-        href={hrefFor({ screen: "settings", section: "update" })}
-        updatePending={updateBanner !== null || staleBuild !== null}
-      />
-    </>
+    <VersionLine
+      release={runningRelease(meta)}
+      build={UI_BUILD}
+      href={hrefFor({ screen: "settings", section: "update" })}
+      updatePending={updateBanner !== null || staleBuild !== null}
+    />
   );
 
   const projectsLoaded = projectsState.status === "ok" || projectsState.status === "empty";
@@ -1415,8 +1404,6 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
           onChange={refresh}
           trigger="row"
           placement="above-start"
-          settingsHref={hrefFor({ screen: "settings", section: "preferences" })}
-          securityHref={meta?.settings_sections?.includes("security") ? hrefFor({ screen: "settings", section: "security" }) : undefined}
           footer={accountFooter}
         />}
       />
@@ -1493,8 +1480,6 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
               onChange={refresh}
               trigger="avatar"
               placement="below-end"
-              settingsHref={hrefFor({ screen: "settings", section: "preferences" })}
-              securityHref={meta?.settings_sections?.includes("security") ? hrefFor({ screen: "settings", section: "security" }) : undefined}
               footer={accountFooter}
             /></div> : <div className="header-local-preferences contents"><LocalLanguage /><ThemeToggle /></div>}
           </div>
@@ -1556,8 +1541,6 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
               onChange={refresh}
               trigger="row"
               placement="above-start"
-              settingsHref={hrefFor({ screen: "settings", section: "preferences" })}
-              securityHref={meta?.settings_sections?.includes("security") ? hrefFor({ screen: "settings", section: "security" }) : undefined}
               footer={accountFooter}
             /></div>}
             {meta?.signed_in !== true && <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-ink-700 pt-2">
