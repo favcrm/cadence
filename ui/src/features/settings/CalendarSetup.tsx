@@ -3,6 +3,7 @@ import { api, ApiError } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import type { CalendarBoardSetup, ConnectionAssetsPayload } from "../../lib/types";
 import Button from "../../ui/Button";
+import type { HostedReturn } from "./connectionsView";
 import { hostedConnectError, hostedConnectUrl, UI_HOSTED_REFUSED } from "./hostedConnect";
 
 type Mode = "personal" | "shared";
@@ -50,34 +51,43 @@ export function useCalendarSetup(enabled: boolean) {
       if (!abort.signal.aborted) setState(isCalendarSetup(setup) ? setup : "error");
     }).catch((error: unknown) => {
       if (abort.signal.aborted) return;
-      setState(error instanceof ApiError && [401, 403, 404].includes(error.status) ? "unsupported" : "error");
+      setState(error instanceof ApiError && error.status === 404 ? "unsupported" : "error");
     });
     return () => abort.abort();
   }, [enabled, revision]);
-  return { state, refresh: () => setRevision((n) => n + 1) };
+  const refresh = () => {
+    setState("loading");
+    setRevision((n) => n + 1);
+  };
+  return { state, refresh };
 }
 
-export default function CalendarSetup({ state, refresh, outcome, onDismiss }: {
+export default function CalendarSetup({ state, refresh, onChanged, outcome, onDismiss }: {
   state: Load;
   refresh: () => void;
-  outcome?: "connected" | "failed" | null;
+  onChanged: (connectionId: string) => void;
+  outcome?: HostedReturn["outcome"] | null;
   onDismiss?: () => void;
 }) {
   const t = useTranslate();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const refreshAfterChange = () => {
+  const reload = () => {
     heading.current?.focus();
     refresh();
+  };
+  const changed = (connectionId: string) => {
+    reload();
+    onChanged(connectionId);
   };
   if (state === "unsupported") return null;
   return (
     <section className="min-w-0 space-y-2 mb-4" aria-labelledby={headingId}>
       <h2 ref={heading} id={headingId} tabIndex={-1} className="slabel">Google Calendar</h2>
       {outcome && (
-        <div className="flex flex-wrap items-center gap-2" role={outcome === "failed" ? "alert" : "status"}>
-          <p className={`text-label min-w-0 flex-1 ${outcome === "failed" ? "text-fail" : "text-ink-300"}`}>
-            {outcome === "failed"
+        <div className="flex flex-wrap items-center gap-2" role={outcome === "connected" ? "status" : "alert"}>
+          <p className={`text-label min-w-0 flex-1 ${outcome === "connected" ? "text-ink-300" : "text-fail"}`}>
+            {outcome !== "connected"
               ? t("Google Calendar sign-in did not complete. Try again from the same access mode below.")
               : t("Choose a calendar in the access mode you connected to finish setup.")}
           </p>
@@ -88,7 +98,7 @@ export default function CalendarSetup({ state, refresh, outcome, onDismiss }: {
         state === "error" ? (
           <div className="flex flex-wrap items-center gap-2">
             <p role="alert" className="text-label text-ink-400">{t("Google Calendar setup could not be loaded.")}</p>
-            <Button size="sm" onClick={refresh}>{t("Retry")}</Button>
+            <Button size="sm" onClick={reload}>{t("Retry")}</Button>
           </div>
         ) : (
           <>
@@ -98,8 +108,8 @@ export default function CalendarSetup({ state, refresh, outcome, onDismiss }: {
               </p>
             )}
             <div className="settings-rows">
-              <CalendarLane key={state.personal?.id ?? "personal"} mode="personal" lane={state.personal} available={state.availability === "available"} refresh={refreshAfterChange} />
-              {state.can_share === true && <CalendarLane key={state.shared?.id ?? "shared"} mode="shared" lane={state.shared} available={state.availability === "available"} refresh={refreshAfterChange} />}
+              <CalendarLane key={state.personal?.id ?? "personal"} mode="personal" lane={state.personal} available={state.availability === "available"} refresh={reload} onChanged={changed} />
+              {state.can_share === true && <CalendarLane key={state.shared?.id ?? "shared"} mode="shared" lane={state.shared} available={state.availability === "available"} refresh={reload} onChanged={changed} />}
             </div>
           </>
         )}
@@ -107,11 +117,12 @@ export default function CalendarSetup({ state, refresh, outcome, onDismiss }: {
   );
 }
 
-function CalendarLane({ mode, lane, available, refresh }: {
+function CalendarLane({ mode, lane, available, refresh, onChanged }: {
   mode: Mode;
   lane: CalendarBoardSetup[Mode];
   available: boolean;
   refresh: () => void;
+  onChanged: (connectionId: string) => void;
 }) {
   const t = useTranslate();
   const titleId = useId();
@@ -154,7 +165,12 @@ function CalendarLane({ mode, lane, available, refresh }: {
       }
       window.location.assign(url.href);
     } catch (cause) {
-      setError(hostedConnectError(cause));
+      if (!mounted.current) return;
+      if (cause instanceof ApiError && cause.status === 409 && cause.code === "disabled") {
+        refresh();
+      } else {
+        setError(hostedConnectError(cause));
+      }
     } finally {
       setBusy(false);
     }
@@ -189,7 +205,7 @@ function CalendarLane({ mode, lane, available, refresh }: {
       if (asset.kind !== "google_calendar" || asset.value !== draft) throw new Error("Unconfirmed calendar pin");
       returnFocus.current = null;
       setPicker(null);
-      refresh();
+      onChanged(lane.id);
     } catch {
       setError("Could not confirm that the calendar was pinned. Reload before retrying.");
     } finally {
@@ -206,7 +222,7 @@ function CalendarLane({ mode, lane, available, refresh }: {
       if (response.revoked !== true || response.connection_id !== lane.id) throw new Error("Unconfirmed disconnect");
       returnFocus.current = null;
       setConfirmDisconnect(false);
-      refresh();
+      onChanged(lane.id);
     } catch {
       setError("Could not confirm that Google Calendar was disconnected. Reload before retrying.");
     } finally {

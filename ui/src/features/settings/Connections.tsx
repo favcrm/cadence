@@ -32,6 +32,7 @@ import {
   hostedAccountLine,
   hostedProvider,
   hostedReturn,
+  type HostedReturn,
   hostedTime,
   isAvailable,
   pinWord,
@@ -376,6 +377,11 @@ function ConnectionsIndex({
   );
   const calendarOutcome = hostedBoard && returned?.toolkit === "googlecalendar" ? returned.outcome : null;
   const calendarHandled = calendarOutcome !== null && calendarSetup.state !== "unsupported";
+  const genericReturn =
+    returned !== null && returned.toolkit !== "custom_mcp" &&
+    returned.outcome !== "cancelled" && !calendarHandled
+      ? returned
+      : null;
 
   // On hosted boards the index renders directly from `/api/connections?view=summary`;
   // `/api/connection-providers` is loaded only on `+ Add`, native boards, or non-hosted details.
@@ -383,7 +389,7 @@ function ConnectionsIndex({
     viewer.operator &&
       (!hostedBoard ||
         (open !== null && !hostedAccount(open)) ||
-        (returned !== null && returned.toolkit !== "custom_mcp")),
+        genericReturn !== null),
   );
   const providersRes = needProviders ? resources.connectionProviders : null;
   const providersState = useMaybeResource(providersRes);
@@ -458,9 +464,11 @@ function ConnectionsIndex({
     state: calendarSetup.state,
     outcome: calendarOutcome,
     onDismiss: () => setReturned(null),
-    refresh: () => {
-      if (viewer.operator) invalidateConnections();
-      calendarSetup.refresh();
+    refresh: calendarSetup.refresh,
+    onChanged: (connectionId: string) => {
+      if (!viewer.operator) return;
+      void resources.connectionsSummary.invalidate();
+      if (open?.id === connectionId && detailRes) void detailRes.invalidate();
     },
   };
 
@@ -502,8 +510,8 @@ function ConnectionsIndex({
   }, [mcpLoaded, mcpRows, mcpReturned, mcpFocus]);
 
   const newRow =
-    returned?.outcome === "connected" && returned.toolkit !== "custom_mcp" && !calendarHandled && viewer.operator
-      ? returnedRow(visibleRows, returned.toolkit)
+    genericReturn?.outcome === "connected" && viewer.operator
+      ? returnedRow(visibleRows, genericReturn.toolkit)
       : null;
 
   const onTabKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
@@ -702,11 +710,11 @@ function ConnectionsIndex({
               onDismiss={() => setMcpReturned(null)}
             />
           )}
-          {returned !== null && returned.toolkit !== "custom_mcp" && !calendarHandled && (
+          {genericReturn !== null && (
             <HostedReturnBanner
-              returned={returned}
+              returned={genericReturn}
               row={newRow}
-              provider={providers.find((p) => p.provider === returned.toolkit) ?? null}
+              provider={providers.find((p) => p.provider === genericReturn.toolkit) ?? null}
               onDismiss={() => setReturned(null)}
             />
           )}
@@ -964,7 +972,7 @@ function HostedReturnBanner({
   provider,
   onDismiss,
 }: {
-  returned: { outcome: "connected" | "failed"; toolkit: string };
+  returned: HostedReturn;
   row: Connection | null;
   provider: ConnectionProvider | null;
   onDismiss: () => void;

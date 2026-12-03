@@ -312,13 +312,14 @@ export function hostedTime(ms: number): string {
   return fmtTime(new Date(ms).toISOString());
 }
 
-export type HostedReturn = { outcome: "connected" | "failed"; toolkit: string };
+export type HostedReturn = { outcome: "connected" | "failed" | "cancelled"; toolkit: string };
 
 /** The `?aos_connect=…&toolkit=…` a hosted connect returns with. Anything else is not ours. */
 export function hostedReturn(search: string): HostedReturn | null {
   const query = new URLSearchParams(search);
   const outcome = query.get("aos_connect");
   const toolkit = query.get("toolkit");
+  if (outcome === "cancelled" && toolkit === "googlecalendar") return { outcome, toolkit };
   if (outcome !== "connected" && outcome !== "failed") return null;
   return toolkit !== null && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(toolkit) ? { outcome, toolkit } : null;
 }
