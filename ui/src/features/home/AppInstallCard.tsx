@@ -103,6 +103,12 @@ function InstallRecommendation({ model, density, text }: {
     const live = requestStore.get();
     if (live.status !== "ok" || live.data !== "not_requested") return;
     const generation = privateSessionGeneration();
+    // Keep unresolved sends in the family even when Chat unmounts.
+    // An authoritative read, successful submit, or session reset releases it.
+    const release = requestStore.subscribe(() => {
+      const status = requestStore.get().data;
+      if (status !== "sending" && status !== "unconfirmed") release();
+    });
     requestStore.write(() => "sending");
     try {
       const result = await appExplorer.requestHostedInstall(model.appKey);

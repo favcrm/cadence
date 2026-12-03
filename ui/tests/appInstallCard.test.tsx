@@ -36,7 +36,7 @@ import AppInstallCard from "../src/features/home/AppInstallCard";
 import type { ThreadEntry } from "../src/features/home/thread";
 import { APPS_CHANGED_EVENT } from "../src/features/workspace-apps/workspaceApps";
 import { LocaleProvider, translateUiText } from "../src/lib/locale";
-import { resources } from "../src/lib/resources";
+import { cache, resources } from "../src/lib/resources";
 
 declare const process: { cwd(): string; exit(code?: number): never };
 declare const require: (name: string) => { readFileSync(path: string, encoding: string): string };
@@ -177,9 +177,9 @@ async function main() {
       if (!requestReceipt) return Response.json({ code: "not_implemented" }, { status: 501 });
       if (method === "POST") {
         assert(init?.body === "{}", "member submits no actor, version, or installation data");
-        requestReceipt = requestWire.pending;
         submitted.resolve();
         await finishWrite.promise;
+        requestReceipt = requestWire.pending;
         return Response.json({}, { status: 503 });
       } else if (requestReadError) {
         return Response.json({}, { status: requestReadError });
@@ -525,9 +525,9 @@ async function main() {
   // A lost receipt must be read back; later read failure must not erase a
   // confirmed pending request. Installed does not imply app access.
   requestReceipt = requestWire.notRequested;
-  let card = await renderCard(makeEntry(), { hireBlock: "owner only" });
   const member = { hireBlock: "owner only" };
-  const sibling = await renderCard(makeEntry(), member);
+  let card = await renderCard(makeEntry(), member);
+  let sibling = await renderCard(makeEntry(), member);
   const buttonFor = (label: string, container = card.container) => {
     const button = [...container.querySelectorAll("button")].find((el) => el.textContent === label);
     assert(button, `${label} is available in Chat`);
@@ -546,6 +546,14 @@ async function main() {
   });
   assert(requestMethods.slice(methodsBefore).join() === "POST", "two cards cannot submit concurrently");
   assert(buttonFor("Sending request…", sibling.container).getAttribute("aria-disabled") === "true", "a sibling is disabled during submission");
+  await card.unmount();
+  await sibling.unmount();
+  const otherCards = cache.family<string, null>("app-request-test-unrelated", async () => null);
+  for (let i = 0; i < 64; i++) otherCards(`other-${i}`);
+  card = await renderCard(makeEntry(), member);
+  sibling = await renderCard(makeEntry(), member);
+  assert(buttonFor("Sending request…").getAttribute("aria-disabled") === "true", "leaving Chat during submission cannot reopen Request app");
+  assert(requestMethods.slice(methodsBefore).join() === "POST", "cache pressure does not lose the active send");
   await React.act(async () => { finishWrite.resolve(); });
   assert(card.container.textContent?.includes("Request not confirmed"), "lost response requires readback");
   assert(sibling.container.textContent?.includes("Request not confirmed"), "the sibling shares the unconfirmed receipt");
