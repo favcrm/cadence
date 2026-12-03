@@ -656,7 +656,9 @@ export default function StagedWriteDetail({
   const [denyOpen, setDenyOpen] = useState(false);
   const [denyReason, setDenyReason] = useState("");
   const [decisionUnavailable, setDecisionUnavailable] = useState(false);
-  const [reminder, setReminder] = useState<ReminderInput | undefined>(write?.reminder);
+  const retainedReminder = attempt?.phase === "busy" || attempt?.phase === "unconfirmed" ? attempt.reminder : undefined;
+  const [reminderDraft, setReminder] = useState<ReminderInput | undefined>(retainedReminder ?? write?.reminder);
+  const reminder = retainedReminder ?? reminderDraft;
   const [reminderError, setReminderError] = useState(false);
   const [previewAt, setPreviewAt] = useState(Date.now);
   const reminderDue = useMemo(
@@ -676,8 +678,8 @@ export default function StagedWriteDetail({
     };
   }, []);
   useEffect(() => {
-    if (!reminder && write?.reminder) setReminder(write.reminder);
-  }, [write?.reminder, reminder]);
+    if (!reminderDraft && write?.reminder) setReminder(write.reminder);
+  }, [write?.reminder, reminderDraft]);
 
   // A new item is a new subject: land on its title (the first mount is the shell's), and reset tab + deny note.
   const first = useRef(true);
@@ -686,7 +688,7 @@ export default function StagedWriteDetail({
     setDenyOpen(false);
     setDenyReason("");
     setDecisionUnavailable(false);
-    setReminder(write?.reminder);
+    setReminder(retainedReminder ?? write?.reminder);
     setReminderError(false);
     setPreviewAt(Date.now());
     if (first.current) {

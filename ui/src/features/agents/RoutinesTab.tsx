@@ -92,6 +92,10 @@ function targetSummary(r: Routine, t: (s: string) => string): string {
   return t("Playbook (.md)");
 }
 
+function routineTitle(r: Routine, t: (s: string) => string): string {
+  return r.target_kind === "reminder" && r.name === "Reminder" ? t("Reminder") : r.name;
+}
+
 function targetPathLabel(r: Routine): string {
   if (r.target_kind === "reminder") return r.reminder_text ?? "";
   if (r.target_kind === "script_then_markdown") {
@@ -494,7 +498,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
         onClick={() => setOpenId(r.id)}
       >
         <span className="rtn-row-main">
-          <b>{r.name}</b>
+          <b>{routineTitle(r, t)}</b>
           <small>
             {scheduleSummary(r, t, viewerZone)} · {targetSummary(r, t)}
           </small>
@@ -1013,8 +1017,8 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           trapFocus
           size="md"
           preventClose={busy}
-          label={activeRoutine.name}
-          title={activeRoutine.name}
+          label={routineTitle(activeRoutine, t)}
+          title={routineTitle(activeRoutine, t)}
           subtitle={`${scheduleSummary(activeRoutine, t, viewerZone)} · ${targetSummary(activeRoutine, t)}`}
           pills={
             <span className="rtn-pill" data-tone={statusMeta(activeRoutine).tone}>

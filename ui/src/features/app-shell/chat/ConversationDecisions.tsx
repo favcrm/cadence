@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslate } from "../../../lib/locale";
 import StagedWriteDetail, { noticeText } from "../../decisions/StagedWriteDetail";
-import { failureReason, isolate, outcomeOf, sourceLine, type StagedWrite } from "../../decisions/stagedWrite";
+import { failureReason, isolate, outcomeOf, sourceLine, titleOf, type StagedWrite } from "../../decisions/stagedWrite";
 import { api } from "../../../lib/api";
 import { customMcpErrorText } from "../../settings/customMcpView";
 import InlineToolDecision, { isInlineTool, type InlineEntry, type InlineVerb } from "./InlineToolDecision";
@@ -162,6 +162,7 @@ export default function ConversationDecisions({
           {active.map((write) => {
             if (isInlineTool(write)) return inlineCard(write, !liveRows.has(write.id));
             const source = sourceLine(write, t);
+            const title = isolate(write.kind === "reminder_propose" ? titleOf(write, t) : write.title);
             const batchBadge = write.batch
               ? write.batch.status === "running"
                 ? `${t("Running")} · ${write.batch.completedCount}/${write.batch.totalCount}`
@@ -172,11 +173,11 @@ export default function ConversationDecisions({
             return (
               <article className="app-assistant-card" key={write.id} data-chat-staged>
                 <div className="app-assistant-card-head">
-                  <strong className="text-label text-ink-100"><bdi>{isolate(write.title)}</bdi></strong>
+                  <strong className="text-label text-ink-100"><bdi>{title}</bdi></strong>
                   <span className="text-micro text-ink-400 num">{batchBadge}</span>
                 </div>
                 {source && <p className="text-label text-ink-300"><bdi>{isolate(source)}</bdi></p>}
-                <button type="button" className="btn btn-sm" aria-label={`${t("Review")} \u2068${isolate(write.title)}\u2069`} onClick={(event) => open(write.id, event.currentTarget)}>
+                <button type="button" className="btn btn-sm" aria-label={`${t("Review")} \u2068${title}\u2069`} onClick={(event) => open(write.id, event.currentTarget)}>
                   {t("Review")}
                 </button>
               </article>
@@ -194,7 +195,7 @@ export default function ConversationDecisions({
               const label = outcome === "applied" ? t("Applied") : outcome === "denied" ? t("Denied") : outcome === "failed" ? t("Did not apply") : t("Result not confirmed");
               return (
                 <li key={write.id} className="text-label text-ink-300">
-                  <bdi>{isolate(write.title)}</bdi> · {label}{outcome === "failed" ? ` · ${t(failureReason(write))}` : ""}
+                  <bdi>{isolate(write.kind === "reminder_propose" ? titleOf(write, t) : write.title)}</bdi> · {label}{outcome === "failed" ? ` · ${t(failureReason(write))}` : ""}
                 </li>
               );
             })}

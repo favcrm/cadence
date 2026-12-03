@@ -21,9 +21,9 @@ export type DecisionsPhase = "idle" | "loading" | "ready" | "error" | "unavailab
 
 /** What happened to one decision the owner just tried. */
 export type Attempt =
-  | { phase: "busy"; verb: Verb }
+  | { phase: "busy"; verb: Verb; reminder?: ReminderInput }
   /** The reply never arrived or was not understood: it may have gone through. */
-  | { phase: "unconfirmed"; verb: Verb }
+  | { phase: "unconfirmed"; verb: Verb; reminder?: ReminderInput }
   /** The server refused the owner (403). */
   | { phase: "access" }
   /** It was decided, or is gone, by someone else. `winner` / `accessWinner`: a 409 naming who decided. */
@@ -133,6 +133,10 @@ export function createDecisionsStore(
 
   function setAttempt(id: string, attempt: Attempt | null) {
     const attempts = new Map(state.attempts);
+    const previous = attempts.get(id);
+    if (attempt?.phase === "unconfirmed" && (previous?.phase === "busy" || previous?.phase === "unconfirmed") && previous.reminder) {
+      attempt = { ...attempt, reminder: previous.reminder };
+    }
     if (attempt === null) attempts.delete(id);
     else attempts.set(id, attempt);
     patch({ attempts });
@@ -299,7 +303,7 @@ export function createDecisionsStore(
     if (isExternalToolDecision(current) && (current.externalApprovalReceipts !== true || listSource?.rows !== state.rows || listSource.generation !== generation || !listSource.receipts)) return "unavailable";
     if (deciding() || hasPendingExternalUncertainty(current)) return "unconfirmed";
     if (state.attempts.get(id)?.phase === "unconfirmed") return "unconfirmed";
-    setAttempt(id, { phase: "busy", verb });
+    setAttempt(id, { phase: "busy", verb, ...(verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder: { ...reminder } } : {}) });
     const note = verb === "deny" && typeof reason === "string" ? reason.trim().slice(0, 500) : "";
     const payload = JSON.stringify(note ? { reason: note } : verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder } : {});
     let status = 0;

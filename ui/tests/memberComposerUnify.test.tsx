@@ -700,9 +700,17 @@ async function main(): Promise<void> {
   assert(zone?.value === "Asia/Hong_Kong", "member opens the existing reminder approval drawer");
   const at = win.document.querySelector("#reminder-at") as HTMLInputElement | null;
   assert(at !== null, "member can edit the date and time");
+  const text = win.document.querySelector("#reminder-text") as HTMLTextAreaElement | null;
+  assert(text !== null, "member can edit the reminder text");
   await React.act(async () => {
     Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set?.call(at, "2030-02-02T10:30+08:00");
     at.dispatchEvent(new win.Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(text, "Remember the revised plan");
+    text.dispatchEvent(new win.Event("input", { bubbles: true }));
+    text.dispatchEvent(new win.Event("change", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set?.call(zone, "Asia/Singapore");
+    zone.dispatchEvent(new win.Event("input", { bubbles: true }));
+    zone.dispatchEvent(new win.Event("change", { bubbles: true }));
     at.dispatchEvent(new win.Event("change", { bubbles: true }));
   });
   const drawer = win.document.querySelector('[data-drawer="staged"]') as HTMLElement;
@@ -717,6 +725,8 @@ async function main(): Promise<void> {
   await React.act(async () => { approve.click(); });
   await flush();
   assert(drawer.textContent?.includes("Check again"), "a lost response calls for a status check");
+  const approvalsBeforeRemount = requests.filter((r) => r.method === "POST" && r.url.includes(`/api/assist/actions/${fixture.proposal.id}/approve`)).length;
+  assert(approvalsBeforeRemount === 2, "only the refused and lost approvals were submitted");
   await React.act(async () => { memberRoot.unmount(); });
   const remounted = await mountReminderChat();
   await React.act(async () => {
@@ -724,6 +734,13 @@ async function main(): Promise<void> {
   });
   const reopened = win.document.querySelector('[data-drawer="staged"]') as HTMLElement;
   assert(reopened?.textContent?.includes("Check again"), "remount keeps the unresolved approval, rather than offering to resubmit");
+  const reopenedAt = reopened.querySelector<HTMLInputElement>("#reminder-at");
+  const reopenedText = reopened.querySelector<HTMLTextAreaElement>("#reminder-text");
+  const reopenedZone = reopened.querySelector<HTMLInputElement>("#reminder-zone");
+  assert(reopenedAt?.value === "2030-02-02T10:30+08:00" && reopenedAt.disabled, "unconfirmed approval retains the submitted date");
+  assert(reopenedText?.value === "Remember the revised plan" && reopenedText.disabled, "unconfirmed approval retains the submitted text");
+  assert(reopenedZone?.value === "Asia/Singapore" && reopenedZone.disabled, "unconfirmed approval retains the submitted time zone");
+  assert(requests.filter((r) => r.method === "POST" && r.url.includes(`/api/assist/actions/${fixture.proposal.id}/approve`)).length === approvalsBeforeRemount, "remount does not submit a second transaction");
   await React.act(async () => { remounted.unmount(); });
   Date.now = originalNow;
   resetPrivateSession();

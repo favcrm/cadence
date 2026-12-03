@@ -937,6 +937,7 @@ export function shareHeadline(share: Pick<ShareInput, "requester" | "viewLabel" 
 
 /** The row's own heading: a connected effect leads with its verb. */
 export function titleOf(write: StagedWrite, t: (english: string) => string): string {
+  if (write.kind === "reminder_propose") return t("Schedule reminder");
   if (write.share) return shareHeadline(write.share, t);
   if (write.access) {
     return t("{name} asks for {target}")

@@ -9,7 +9,7 @@ import { openArtifact, openProjectView } from "../canvas/canvasStore";
 import { artifactRef } from "../canvas/feed";
 import { useImageConversation } from "../canvas/imageConversation";
 import { stagedChipView } from "../decisions/stagedRef";
-import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, visible, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
+import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, titleOf, visible, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
 import CheckActionStatus from "../decisions/CheckActionStatus";
 import { openAttachmentInTab } from "./AttachmentMedia";
 import type { ThreadEntry } from "./thread";
@@ -316,7 +316,7 @@ function StagedActionCard({ write, source, density }: { write: StagedWrite; sour
   const collapsed = view.reviewable && folded;
   const { fields, more, body } = stagedFields(write);
   const preview = write.connected?.preview ?? write.customMcp?.preview;
-  const title = preview?.title ?? view.title;
+  const title = write.kind === "reminder_propose" ? titleOf(write, t) : preview?.title ?? view.title;
   const app = preview?.toolkitLabel ?? write.customMcp?.connectionName ?? write.connected?.toolkit ?? view.app;
   const account = stagedAccount(write);
   const outside = outsideDomainRecipients(write);
