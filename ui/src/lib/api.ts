@@ -31,6 +31,7 @@ import type {
   AppOutputsPayload,
   AppRunsPayload,
   AppsPayload,
+  CalendarBoardSetup,
   ConnectionAssetPayload,
   ConnectionAssetsPayload,
   ConnectionPayload,
@@ -1657,6 +1658,19 @@ export const api = {
       `/api/connection-providers/${encodeURIComponent(provider)}/connect`,
       {},
     ),
+  calendarSetup: (signal?: AbortSignal) =>
+    get<CalendarBoardSetup>("/api/connections/google-calendar/setup", signal),
+  calendarConnect: (visibility: "personal" | "shared", replaceConnectionId?: string) =>
+    post<unknown>("/api/connection-providers/googlecalendar/connect", {
+      visibility,
+      ...(replaceConnectionId !== undefined ? { replace_connection_id: replaceConnectionId } : {}),
+    }),
+  calendarAssets: (id: string) =>
+    get<ConnectionAssetsPayload>(`/api/connections/${encodeURIComponent(id)}/assets?toolkit=googlecalendar`),
+  calendarPin: (id: string, value: string) =>
+    post<ConnectionAssetPayload>(`/api/connections/${encodeURIComponent(id)}/asset?toolkit=googlecalendar`, { value }),
+  calendarDisconnect: (id: string) =>
+    post<{ connection_id: string; revoked: boolean }>(`/api/connections/${encodeURIComponent(id)}/revoke?toolkit=googlecalendar`, {}),
   /**
    * `GET /api/connection-custody/status` — the custody facts as the daemon
    * reports them: configured/unlocked/fenced, the isolation kind and whether

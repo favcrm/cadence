@@ -2366,11 +2366,26 @@ export interface ConnectionSitePayload {
   site: ConnectionSite;
 }
 
+/** Calendar-only setup on the hosted board; account and provider credentials never cross it. */
+export interface CalendarBoardSetup {
+  availability: "available" | "disabled" | "unavailable";
+  can_share: boolean;
+  personal: CalendarSetupConnection | null;
+  shared: CalendarSetupConnection | null;
+}
+
+interface CalendarSetupConnection {
+  id: string;
+  status: "active" | "pending" | "expired" | "error";
+  selected_calendar: string | null;
+}
+
 /** Provider asset kinds supported by `/api/connections/<id>/assets`. */
 export type ConnectionAssetKind =
   | "search_console_site"
   | "meta_ad_account"
-  | "google_ads_customer";
+  | "google_ads_customer"
+  | "google_calendar";
 
 /** One selectable provider asset returned by `GET /api/connections/<id>/assets`. */
 export interface ConnectionAsset {

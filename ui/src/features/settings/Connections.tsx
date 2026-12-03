@@ -32,6 +32,7 @@ import {
   hostedAccountLine,
   hostedProvider,
   hostedReturn,
+  type HostedReturn,
   hostedTime,
   isAvailable,
   pinWord,
@@ -85,6 +86,7 @@ import { connectionLabel } from "../../lib/connections";
 import { hostedConnectError, hostedConnectUrl, UI_HOSTED_REFUSED } from "./hostedConnect";
 import { useTranslate } from "../../lib/locale";
 import { ConnectionAssetPicker, isAssetPinningProvider } from "./ConnectionAssetPicker";
+import CalendarSetup, { useCalendarSetup } from "./CalendarSetup";
 import "./connections.css";
 
 /**
@@ -329,6 +331,12 @@ function ConnectionsIndex({
   canWrite: boolean;
 }) {
   const t = useTranslate();
+  // The board access proof resolves to false for a member and true for an owner.
+  // Both can set up a personal connection; an unanswered proof grants neither.
+  const verifiedMember = viewer.operator === false;
+  const verifiedOwner = viewer.operator === true;
+  const canUseHostedPersonalConnections = hostedBoard && !viewer.readOnly && (verifiedMember || verifiedOwner);
+  const calendarSetup = useCalendarSetup(canUseHostedPersonalConnections);
   const listRes = viewer.operator
     ? (hostedBoard ? resources.connectionsSummary : resources.connections)
     : null;
@@ -372,6 +380,13 @@ function ConnectionsIndex({
   const [returned, setReturned] = useState(() =>
     typeof window === "undefined" ? null : hostedReturn(window.location.search),
   );
+  const calendarOutcome = hostedBoard && returned?.toolkit === "googlecalendar" ? returned.outcome : null;
+  const calendarHandled = calendarOutcome !== null && calendarSetup.state !== "unsupported";
+  const genericReturn =
+    returned !== null && returned.toolkit !== "custom_mcp" &&
+    returned.outcome !== "cancelled" && !calendarHandled
+      ? returned
+      : null;
 
   // On hosted boards the index renders directly from `/api/connections?view=summary`;
   // `/api/connection-providers` is loaded only on `+ Add`, native boards, or non-hosted details.
@@ -379,7 +394,7 @@ function ConnectionsIndex({
     viewer.operator &&
       (!hostedBoard ||
         (open !== null && !hostedAccount(open)) ||
-        (returned !== null && returned.toolkit !== "custom_mcp")),
+        genericReturn !== null),
   );
   const providersRes = needProviders ? resources.connectionProviders : null;
   const providersState = useMaybeResource(providersRes);
@@ -450,6 +465,17 @@ function ConnectionsIndex({
     if (detailRes) void detailRes.invalidate();
     cache.invalidate("smtp-connections");
   };
+  const calendarProps = {
+    state: calendarSetup.state,
+    signInIncomplete: calendarOutcome === "failed" || calendarOutcome === "cancelled",
+    onDismiss: () => setReturned(null),
+    refresh: calendarSetup.refresh,
+    onChanged: (connectionId: string) => {
+      if (!viewer.operator) return;
+      void resources.connectionsSummary.invalidate();
+      if (open?.id === connectionId && detailRes) void detailRes.invalidate();
+    },
+  };
 
   const refresh = () => {
     if (listRes) void listRes.refresh();
@@ -489,8 +515,8 @@ function ConnectionsIndex({
   }, [mcpLoaded, mcpRows, mcpReturned, mcpFocus]);
 
   const newRow =
-    returned?.outcome === "connected" && returned.toolkit !== "custom_mcp" && viewer.operator
-      ? returnedRow(visibleRows, returned.toolkit)
+    genericReturn?.outcome === "connected" && viewer.operator
+      ? returnedRow(visibleRows, genericReturn.toolkit)
       : null;
 
   const onTabKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
@@ -602,11 +628,12 @@ function ConnectionsIndex({
           aria-labelledby={hostedBoard ? "conn-tab-services" : undefined}
           className="space-y-4 min-w-0"
         >
-          {hostedBoard && !viewer.readOnly ? (
+          {canUseHostedPersonalConnections ? (
             <>
               <p className="text-label text-ink-400 break-words">
                 {t("Workspace-wide integrations are managed by the owner. Your personal Custom MCP servers appear below.")}
               </p>
+              <CalendarSetup {...calendarProps} />
               {mcpRows.length > 0 ? (
                 <CustomMcpServerList
                   rows={mcpRows}
@@ -676,6 +703,7 @@ function ConnectionsIndex({
           role={hostedBoard ? "tabpanel" : undefined}
           aria-labelledby={hostedBoard ? "conn-tab-services" : undefined}
         >
+          {canUseHostedPersonalConnections && <CalendarSetup {...calendarProps} />}
           {mcpReturned !== null && (
             <CustomMcpReturnBanner
               returned={mcpReturned}
@@ -687,11 +715,11 @@ function ConnectionsIndex({
               onDismiss={() => setMcpReturned(null)}
             />
           )}
-          {returned !== null && returned.toolkit !== "custom_mcp" && (
+          {genericReturn !== null && (
             <HostedReturnBanner
-              returned={returned}
+              returned={genericReturn}
               row={newRow}
-              provider={providers.find((p) => p.provider === returned.toolkit) ?? null}
+              provider={providers.find((p) => p.provider === genericReturn.toolkit) ?? null}
               onDismiss={() => setReturned(null)}
             />
           )}
@@ -785,10 +813,14 @@ function ConnectionsIndex({
                 !catalogUnavailable
               }
               onClose={() => setOpenId(null)}
-              onChanged={invalidateConnections}
+              onChanged={() => {
+                invalidateConnections();
+                if (drawerRow.provider === "googlecalendar") calendarSetup.refresh();
+              }}
               onRevoked={() => {
                 setOpenId(null);
                 invalidateConnections();
+                if (drawerRow.provider === "googlecalendar") calendarSetup.refresh();
               }}
             />
           )}
@@ -945,7 +977,7 @@ function HostedReturnBanner({
   provider,
   onDismiss,
 }: {
-  returned: { outcome: "connected" | "failed"; toolkit: string };
+  returned: HostedReturn;
   row: Connection | null;
   provider: ConnectionProvider | null;
   onDismiss: () => void;

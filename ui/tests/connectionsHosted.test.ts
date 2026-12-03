@@ -137,6 +137,11 @@ equal(serviceGroups([provider()], [])[0].label, "gmail", "group label without ho
 // Return banner.
 equal(hostedReturn("?aos_connect=connected&toolkit=gmail"), { outcome: "connected", toolkit: "gmail" }, "connected return");
 equal(hostedReturn("?aos_connect=failed&toolkit=google_calendar"), { outcome: "failed", toolkit: "google_calendar" }, "failed return");
+equal(
+  hostedReturn("?aos_connect=cancelled&toolkit=googlecalendar"),
+  { outcome: "cancelled", toolkit: "googlecalendar" },
+  "Google Calendar cancellation returns to its setup flow",
+);
 equal(hostedReturn("?aos_connect=cancelled&toolkit=gmail"), null, "other outcome");
 equal(hostedReturn("?aos_connect=connected"), null, "no toolkit");
 equal(hostedReturn("?aos_connect=connected&toolkit=%3Cb%3E"), null, "unsafe toolkit");

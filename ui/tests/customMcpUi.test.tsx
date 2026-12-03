@@ -123,11 +123,14 @@ async function main() {
   let mismatchStandingGrant = false;
   const creates: Array<Record<string, unknown>> = [];
   const catalogGrants: Array<Record<string, unknown>> = [];
+  let serveMemberCalendar = false;
   const innerFetch = globalThis.fetch;
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     const pathname = new URL(url, "http://localhost").pathname;
     const method = init?.method ?? "GET";
+    if (serveMemberCalendar && pathname === "/api/connections/google-calendar/setup" && method === "GET")
+      return jsonRes({ availability: "available", can_share: false, personal: null, shared: null });
     if (pathname === "/api/connections/mcp" && method === "GET") return jsonRes({
       connections: [returnedMcp], ...(standingProfile ? { standing_read_offers: [{ profile: "inventory_v2", endpoint_url: "https://inventory.example/", required_scopes: ["stock:read"], tool_name: "stock.lookup" }] } : {}),
     });
@@ -309,10 +312,14 @@ async function main() {
 
   // Member read-only on shared server & unauthenticated readOnly gate.
   policyCalls.length = 0;
-  await act(async () => { root.render(React.createElement(Connections, { viewer: { operator: false, readOnly: false }, hostedBoard: true })); });
+  serveMemberCalendar = true;
+  await act(async () => { root.render(React.createElement(Connections, { key: "member", viewer: { operator: false, readOnly: false }, hostedBoard: true })); });
   await settle(() => {
     assert(text().includes("+ Connect custom MCP server"), "signed-in member sees + Connect custom MCP server");
+    assert(byText("h3", "User only") && byText("button", "Connect Google Calendar") && !byText("h3", "Workspace shared"),
+      "signed-in member loads Calendar setup with only the User only action");
   });
+  serveMemberCalendar = false;
   await act(async () => byText("button", "+ Connect custom MCP server")!.click());
   await settle(() => {
     const radios = Array.from(document.querySelectorAll('[role="dialog"] [role="radio"]')).map((el) => el.textContent ?? "");
@@ -344,6 +351,7 @@ async function main() {
   await act(async () => { root.render(React.createElement(Connections, { viewer: { operator: false, readOnly: true }, hostedBoard: true })); });
   await settle(() => {
     assert(text().includes("Shared Custom MCP servers (read-only)") && !text().includes("+ Connect custom MCP server") && document.querySelectorAll('input[type="password"]').length === 0, "readOnly viewer read-only");
+    assert(!byText("h2", "Google Calendar"), "read-only viewer does not see Calendar setup");
   });
   if (origAssign) {
     Object.defineProperty(win.location, "assign", { configurable: true, value: origAssign });
