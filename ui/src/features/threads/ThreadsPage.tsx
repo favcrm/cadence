@@ -506,6 +506,9 @@ export default function ThreadsPage({
     url.kind !== "all" ||
     url.project !== null ||
     url.agent !== null;
+  const legacyList = list.legacy && operator && workConversationsEnabled;
+  const listFailed = list.error !== null || human.error !== null || humanRooms.error !== null;
+  const firstRun = !hasVisibleRows && !sidebarLoading && !hasFilters && !legacyList && !listFailed;
   const searchVisible = searchOpen || query.trim() !== "";
   const detailsTitle = humanId && humanRoom
     ? humanRoom.title.trim() || (humanRoom.kind === "dm" ? t("Direct message") : t("Channel"))
@@ -526,6 +529,24 @@ export default function ThreadsPage({
     : open
       ? t(KIND_LABEL[open.kind])
       : undefined;
+
+  const addConversation = (
+    <Button
+      variant="secondary"
+      size={firstRun ? "md" : "sm"}
+      icon={firstRun ? (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      ) : undefined}
+      onClick={() => {
+        setCreateMode(human.me ? "direct" : "agent");
+        setCreateOpen(true);
+      }}
+    >
+      {firstRun ? t("New conversation") : t("Add")}
+    </Button>
+  );
 
   const page = (
     <section className="threads-page" aria-labelledby="threads-title">
@@ -561,12 +582,7 @@ export default function ThreadsPage({
             >
               <IconRefresh size={12} />
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => {
-              setCreateMode(human.me ? "direct" : "agent");
-              setCreateOpen(true);
-            }}>
-              {t("Add")}
-            </Button>
+            {!firstRun && addConversation}
           </div>
           {searchVisible && (
             <label className="threads-search">
@@ -584,7 +600,7 @@ export default function ThreadsPage({
               />
             </label>
           )}
-          {list.legacy && operator && workConversationsEnabled ? (
+          {legacyList ? (
             <p className="threads-note">{t("This daemon predates Channels. Update it to see agent conversations.")}</p>
           ) : list.error ? (
             <p className="threads-note" role="status">{t("Conversations could not load:")} {list.error}</p>
@@ -623,11 +639,25 @@ export default function ThreadsPage({
                   />
                 </ul>
               )}
-              {!hasVisibleRows && !list.error && human.error === null && humanRooms.error === null && (
+              {firstRun ? (
+                <div className="threads-starter">
+                  <svg className="threads-starter-glyph" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+                    <rect x=".6" y=".6" width="30.8" height="30.8" rx="7" />
+                    <path className="threads-empty-arrival" d="m14 10-2.5 12m8.5-12-2.5 12M11 14h12m-13 4h12" />
+                  </svg>
+                  <div>
+                    <h2>{t("No channels yet")}</h2>
+                    <p>{human.me
+                      ? t("Create a channel or start a direct message.")
+                      : t("Start a conversation to see it in this list.")}</p>
+                    {addConversation}
+                  </div>
+                </div>
+              ) : !hasVisibleRows && !listFailed ? (
                 <p className="threads-note">
                   {hasFilters ? t("No conversations match these filters.") : t("No channels yet.")}
                 </p>
-              )}
+              ) : null}
             </>
           )}
         </aside>
@@ -724,21 +754,29 @@ export default function ThreadsPage({
                 });
               }}
             />
-          ) : (
+          ) : draftAlias !== null ? (
             <div className="threads-empty">
               <span aria-hidden><IconThreads size={28} /></span>
-              {draftAlias !== null ? (
-                <p>
-                  {agentsState.data === null
-                    ? t("Checking the agent roster…")
-                    : t("No registered agent named {alias} — the draft link may be stale.")
-                        .replace("{alias}", () => draftAlias)}
-                </p>
-              ) : (
-                <p>{t("Select a conversation to read it.")}</p>
-              )}
+              <p>
+                {agentsState.data === null
+                  ? t("Checking the agent roster…")
+                  : t("No registered agent named {alias} — the draft link may be stale.")
+                      .replace("{alias}", () => draftAlias)}
+              </p>
             </div>
-          )}
+          ) : hasVisibleRows || firstRun ? (
+            <div className="threads-empty">
+              <div className="threads-idle">
+                <ConversationIdleArt />
+                <h2>{hasVisibleRows ? t("Select a conversation") : t("Conversations will appear here")}</h2>
+                <p>
+                  {visibleHumanRooms.length > 0 ? t("Choose a channel or direct message from the list to read and reply.")
+                    : hasVisibleRows ? t("Choose a conversation from the list to read and reply.")
+                    : t("Start a conversation from Channels to read and reply here.")}
+                </p>
+              </div>
+            </div>
+          ) : null}
         </main>
       </div>
       {(open || humanId) && detailsOpen && (
@@ -792,6 +830,43 @@ export default function ThreadsPage({
     </section>
   );
   return <OpenWorkItem.Provider value={onOpenWorkItem ?? null}>{page}</OpenWorkItem.Provider>;
+}
+
+function ConversationIdleArt() {
+  const id = useId();
+  return (
+    <svg className="threads-idle-art" width="320" height="170" viewBox="0 0 320 170" aria-hidden="true">
+      <defs>
+        <pattern id={`${id}-dots`} width="12" height="12" patternUnits="userSpaceOnUse">
+          <circle cx="2" cy="2" r=".8" fill="var(--threads-art-edge)" />
+        </pattern>
+        <radialGradient id={`${id}-fade`}>
+          <stop offset=".35" stopColor="white" />
+          <stop offset="1" stopColor="white" stopOpacity="0" />
+        </radialGradient>
+        <mask id={`${id}-mask`}>
+          <ellipse cx="160" cy="82" rx="157" ry="79" fill={`url(#${id}-fade)`} />
+        </mask>
+      </defs>
+      <rect width="320" height="170" fill={`url(#${id}-dots)`} mask={`url(#${id}-mask)`} opacity=".63" />
+      <g fill="var(--color-ink-950)" stroke="var(--threads-art-edge)" opacity=".65">
+        <path fill="none" d="M26 105h35l24-23h22m108-10h26l23-21h29M45 131h36l19-17h17m96 20h41l23-21h22" />
+        <circle cx="26" cy="105" r="3" />
+        <circle cx="293" cy="51" r="3" />
+        <circle cx="45" cy="131" r="2" />
+        <circle cx="299" cy="113" r="2" />
+      </g>
+      <path fill="var(--color-ink-850)" stroke="var(--color-ink-700)" strokeWidth="1.2" d="M142 63h78a12 12 0 0 1 12 12v26a12 12 0 0 1-12 12h-7v14l-19-14h-52a12 12 0 0 1-12-12V75a12 12 0 0 1 12-12Z" />
+      <path fill="none" stroke="var(--threads-art-edge)" strokeWidth="1.6" strokeLinecap="round" d="M204 84h13m-18 10h18" />
+      <g className="threads-empty-arrival">
+        <path fill="var(--threads-art-fill)" stroke="var(--threads-art-edge)" strokeWidth="1.2" d="M93 37h96a13 13 0 0 1 13 13v35a13 13 0 0 1-13 13h-59l-24 17V98H93a13 13 0 0 1-13-13V50a13 13 0 0 1 13-13Z" />
+        <rect x="98" y="55" width="26" height="26" rx="7" fill="var(--color-ink-800)" stroke="var(--threads-art-edge)" />
+        <path fill="none" stroke="var(--viz-1)" strokeWidth="1.65" strokeLinecap="round" d="m109 61-3 14m9-14-3 14m-8-10h14m-15 6h14m20-8h43m-43 10h28" />
+        <circle cx="241" cy="72" r="2.6" fill="var(--viz-1)" />
+        <circle cx="61" cy="105" r="2.6" fill="var(--viz-1)" />
+      </g>
+    </svg>
+  );
 }
 
 /** `?h=<room>`: an open human room (CAD-1412). */
