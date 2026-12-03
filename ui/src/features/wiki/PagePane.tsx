@@ -58,7 +58,7 @@ export default function PagePane({ page, navHref, readOnly, hosted, section, cit
       operation.dispose();
     }
   };
-  const edit = <Button variant={page.historical ? "secondary" : "primary"} disabled={readOnly}
+  const edit = <Button variant={page.historical || readOnly ? "secondary" : "primary"} disabled={readOnly}
     title={readOnly ? t("Sign in with editing access to edit") : undefined}
     href={readOnly ? undefined : navHref({ screen: "wiki", mode: "edit", path: page.path, query: null })}>{t("Edit")}</Button>;
   const current = page.historical ? <Button variant="primary" href={navHref({ screen: "wiki", mode: "browse", path: page.path, query: null })}>{t("Open the current revision")}</Button> : null;
@@ -81,7 +81,7 @@ export default function PagePane({ page, navHref, readOnly, hosted, section, cit
       secondary={<>
         <Button href={navHref({ screen: "wiki", mode: "search", path: null, query: null })}>{t("Search")}</Button>
         <Button href={navHref({ screen: "wiki", mode: "history", path: page.path, query: null })}>{t("History")}</Button>
-        {current && edit}
+        {(current || readOnly) && edit}
         {downloadAction && (current || !readOnly) && downloadAction}
         {accessButton}
       </>}

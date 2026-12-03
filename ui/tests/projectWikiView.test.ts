@@ -249,7 +249,7 @@ async function run() {
   await React.act(flush);
   assert(host.querySelectorAll(".wk-document-header").length === 1 && host.querySelectorAll("h1").length === 1, "global Wiki uses the same single-header reader");
   assert(Array.from(host.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Files"), "global Wiki uses the same collapsible explorer");
-  assert(!Array.from(host.querySelectorAll("button, a")).some((element) => element.textContent === "Edit"), "the live reader does not offer editing in read-only mode");
+  assert(Array.from(host.querySelectorAll<HTMLButtonElement>(".wk-document-more button")).find((button) => button.textContent === "Edit")?.disabled, "read-only Wiki keeps Edit disabled in More");
 
   // The pane now drives the durable transfer import; the queue contract
   // below is unchanged, so it is asserted at that seam.
