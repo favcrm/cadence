@@ -87,7 +87,7 @@ function ChangeRow({ change, update, create, t }: { change: StagedChange; update
 /** FSI…PDI: the title cannot bleed into the sentence around it. */
 const iso = (text: string) => `\u2068${isolate(text)}\u2069`;
 
-export function noticeText(n: DecisionNotice, t: Say, where: "feed" | "delivery" = "feed"): string {
+export function noticeText(n: DecisionNotice, t: Say, _where: "feed" | "delivery" = "feed"): string {
   switch (n.outcome) {
     case "applied":
       if (n.share) return `${t("Shared")} · ${iso(n.title)}`;
@@ -97,20 +97,18 @@ export function noticeText(n: DecisionNotice, t: Say, where: "feed" | "delivery"
       if (n.share || n.access) return `${t("Declined")} · ${iso(n.title)}`;
       return `${t("Denied")} · ${iso(n.title)} · ${t("nothing ran")}`;
     case "failed":
-      return t(where === "delivery"
-        ? "{title} was approved but did not apply: {reason}."
-        : "{title} was approved but did not apply: {reason}. See Feed.")
+      return t("{title} was approved but did not apply: {reason}.")
         .replace("{title}", iso(n.title))
         .replace("{reason}", reasonText(n.reason ?? "the reason is not recognised", t));
     case "unconfirmed":
-      if (where === "delivery") return t("{title}: the result could not be confirmed.").replace("{title}", iso(n.title));
-      if (n.effect !== undefined) return t("{title}: the result is unconfirmed. The provider may have acted, so do not assume it did not. See Feed.").replace("{title}", iso(n.title));
-      return t("{title}: the result could not be confirmed. See Feed.").replace("{title}", iso(n.title));
+      if (_where === "delivery") return t("{title}: the result could not be confirmed.").replace("{title}", iso(n.title));
+      if (n.effect !== undefined) return t("{title}: the result is unconfirmed. The provider may have acted, so do not assume it did not.").replace("{title}", iso(n.title));
+      return t("{title}: the result could not be confirmed.").replace("{title}", iso(n.title));
     case "still-waiting":
       if (n.effect !== undefined && n.reason !== undefined) return t("It is still waiting. The last attempt did not finish ({reason}), so check before approving again.").replace("{reason}", reasonText(n.reason, t));
       return t("It is still waiting. Nothing was recorded, so you can decide again.");
     default:
-      return t(where === "delivery" ? "Already decided elsewhere." : "Already decided elsewhere. See Feed.");
+      return t("Already decided elsewhere.");
   }
 }
 
@@ -605,8 +603,10 @@ function AuditTab({ write, t }: { write: StagedWrite; t: Say }) {
   );
 }
 
-/** How long a newly shown item ignores Approve and Deny. */
+/** How long a newly shown inline item ignores Approve and Always allow. */
 export const ARM_MS = 800;
+/** Shorter visible arming delay in StagedWriteDetail so accidental double-clicks are blocked without feeling broken. */
+const DRAWER_ARM_MS = 400;
 
 /**
  * CAD-2186: one staged write in the shared DrawerShell, with the queue of
@@ -749,8 +749,12 @@ export default function StagedWriteDetail({
   // A new item is not armed at once: a second click of a double-click that
   // decided the previous item must not land on this one.
   const armedAt = useRef(0);
+  const [armed, setArmed] = useState(false);
   useEffect(() => {
-    armedAt.current = Date.now() + ARM_MS;
+    armedAt.current = Date.now() + DRAWER_ARM_MS;
+    setArmed(false);
+    const timer = window.setTimeout(() => setArmed(true), DRAWER_ARM_MS);
+    return () => window.clearTimeout(timer);
   }, [id]);
   const toggleDenyOpen = () => {
     setDenyOpen((prev) => {
@@ -823,7 +827,7 @@ export default function StagedWriteDetail({
           {lost
             ? t("Only the workspace owner can decide this request.")
             : toldElsewhere
-              ? t("Already decided elsewhere. See Feed.")
+              ? t("Already decided elsewhere.")
               : t("The latest list does not include this request. Its outcome is still unknown.")}
         </p>
       </DrawerShell>
@@ -1020,8 +1024,14 @@ export default function StagedWriteDetail({
           {pending && !uncertain && !legacyExternal && !lost && <span className="s-status-pill" data-tone="warn">{t("Awaiting approval")}</span>}
           {legacyReview && <span className="s-status-pill" data-tone="warn">{t("Outcome unconfirmed")}</span>}
           {activity?.impact && <span className="dx-domain-chip">{t(activity.impact)}</span>}
+          {!legacyReview && n > 1 && <span className="dx-domain-chip num">{t("{n} of {m}").replace("{n}", String(at + 1)).replace("{m}", String(n))}</span>}
         </>
-      ) : <span className="dx-domain-chip" data-domain={domain}>{t(stagedDomainLabel(domain))}</span>}
+      ) : (
+        <>
+          <span className="dx-domain-chip" data-domain={domain}>{t(stagedDomainLabel(domain))}</span>
+          {n > 1 && <span className="dx-domain-chip num">{t("{n} of {m}").replace("{n}", String(at + 1)).replace("{m}", String(n))}</span>}
+        </>
+      )}
       tab={tab}
       onTab={(next) => setTab(next as DetailTabId)}
       tabs={homeMcp ? undefined : [
@@ -1120,6 +1130,7 @@ export default function StagedWriteDetail({
                   type="button"
                   className="btn btn-sm btn-primary"
                   aria-disabled={off || !approvable(write) || (write.kind === "reminder_propose" && reminderDue === null) || undefined}
+                  data-arming={!armed || undefined}
                   aria-busy={spin("approve") || undefined}
                   title={block !== null ? t(READ_ONLY_COPY) : !approvable(write) ? t("This request cannot be reviewed, so it cannot be approved.") : undefined}
                   onClick={(e) => act("approve", write.id, e.detail)}
@@ -1137,6 +1148,7 @@ export default function StagedWriteDetail({
                   type="button"
                   className="btn btn-sm"
                   aria-disabled={off || undefined}
+                  data-arming={!armed || undefined}
                   aria-busy={spin("deny") || undefined}
                   title={block !== null ? t(READ_ONLY_COPY) : undefined}
                   onClick={(e) => act("deny", write.id, e.detail)}

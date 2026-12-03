@@ -25,7 +25,7 @@ function assert(value: unknown, why: string): asserts value {
 async function main() {
 const { Window } = require("happy-dom");
 const win = new Window({ url: "http://localhost/" });
-for (const name of ["window", "document", "Node", "Element", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement", "SVGElement", "navigator", "MutationObserver", "ResizeObserver", "Event", "MouseEvent", "KeyboardEvent", "location", "history", "sessionStorage"])
+for (const name of ["window", "document", "Node", "Element", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement", "SVGElement", "navigator", "MutationObserver", "ResizeObserver", "Event", "MouseEvent", "KeyboardEvent", "location", "history", "localStorage", "sessionStorage"])
   Object.defineProperty(globalThis, name, { value: name === "window" ? win : win[name], configurable: true, writable: true });
 for (const name of ["addEventListener", "removeEventListener"])
   Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
@@ -819,7 +819,15 @@ listStatus = 200;
       await settle(() => assert(labelled(drawerEl()!, "Approve") && text(drawerEl()).includes(expect), "pending: decide again is allowed"));
     } else {
       await settle(() => assert(!drawerEl(), `${name}: the queue ends`));
-      assert(text(v.host.querySelector(".todo-note")).includes(expect), `${name}: the row's actual outcome is reported (got "${text(v.host.querySelector(".todo-note"))}")`);
+      if (name === "applied") {
+        assert(v.host.querySelector(".todo-note") === null, "applied: redundant rail banner is omitted");
+        assert(text(v.host.querySelector("[data-decided-write]")).includes(expect), "applied: Recent activity shows the settled outcome");
+      } else {
+        assert(text(v.host.querySelector(".todo-note")).includes(expect), `${name}: the row's actual outcome is reported (got "${text(v.host.querySelector(".todo-note"))}")`);
+        assert(labelled(v.host.querySelector(".todo-note")!, "Inspect receipt") && labelled(v.host.querySelector(".todo-note")!, "Dismiss"), `${name}: failure banner offers Inspect receipt and Dismiss`);
+        await click(labelled(v.host.querySelector(".todo-note")!, "Dismiss"));
+        assert(v.host.querySelector(".todo-note") === null, `${name}: Dismiss clears the alert banner`);
+      }
     }
     assert(sent() === n, "Check again never resubmits");
     onDecide = null;
@@ -843,7 +851,7 @@ listStatus = 200;
   assert(listCalls === reads, "no background read while a decision settles");
   release(); listHold = null;
   await settle(() => assert(!drawerEl(), "settled and closed"));
-  assert(/Applied/.test(text(w.host.querySelector(".todo-note"))) && !/could not be confirmed/.test(text(w.host)), "reported as applied, not unconfirmed");
+  assert(w.host.querySelector(".todo-note") === null && text(w.host.querySelector("[data-decided-write]")).includes("Applied") && !/could not be confirmed/.test(text(w.host)), "reported as applied in Recent activity without redundant banner");
   onDecide = null;
 
   // Checking a previous receipt cannot supersede the settlement read of a separate decision.
@@ -1882,6 +1890,51 @@ listStatus = 200;
     assert(cleared === 1 && toasts.some((m) => m.includes("not available")), "clears URL and notifies unavailable");
     await w.done();
   }
+}
+
+// ---- 20. CAD-3002: visible arming state, seenFailed persistence, and localized app_call titles ----
+{
+  // Visible arming state (`aria-disabled` + `data-arming`) clears after DRAWER_ARM_MS.
+  actions = [customer("a1"), customer("a2", { title: "Second item" })];
+  const v = await render();
+  await settle(() => assert(v.cards().length === 2, "two cards"));
+  await click(v.cards()[0].querySelector(".todo-hit"));
+  await settle(() => assert(drawerEl(), "open"));
+  const approveBtn = labelled(drawerEl()!, "Approve")!;
+  assert(approveBtn.getAttribute("data-arming") === "true", "Approve is visually arming during the arming window");
+  assert(text(drawerEl()!.querySelector(".crm-drawer-pills")).includes("1 of 2"), "header pill shows queue position");
+  await sleep(450);
+  await settle(() => assert(approveBtn.getAttribute("data-arming") === null, "Approve enables visually after the arming window"));
+  await v.done();
+
+  // seenFailed persists across store reload and clears on resetDecisions().
+  actions = [customer("f1", { status: "approved", decidedAt: Date.now(), result: { ok: false, code: "revision_conflict" } })];
+  const s1 = createDecisionsStore(null);
+  s1.acquire();
+  await s1.reloadDecisions();
+  assert(s1.currentDecisions().failedUnseen === true, "failed write starts unseen");
+  s1.markFailedSeen();
+  assert(s1.currentDecisions().failedUnseen === false, "markFailedSeen clears flag");
+  s1.release();
+  const s2 = createDecisionsStore(null);
+  s2.acquire();
+  await s2.reloadDecisions();
+  assert(s2.currentDecisions().failedUnseen === false, "seenFailed persists across reload");
+  s2.resetDecisions();
+  s2.release();
+
+  // titleOf localizes server-generated app_call titles via t().
+  const { titleOf } = require("../src/features/decisions/stagedWrite") as typeof import("../src/features/decisions/stagedWrite");
+  const mockT = (en: string) => ({
+    "Add 1 record together": "同時新增 1 筆記錄",
+    "Add {n} records together": "同時新增 {n} 筆記錄",
+    "Add a record": "新增 1 筆記錄",
+    "Add a record to {table}": "新增記錄至 {table}",
+  }[en] ?? en);
+  assert(titleOf(parseStagedRow(customer("t1", { title: "Add 6 records together" }))!, mockT) === "同時新增 6 筆記錄", "localizes Add N records together");
+  assert(titleOf(parseStagedRow(customer("t2", { title: "Add 1 record together" }))!, mockT) === "同時新增 1 筆記錄", "localizes Add 1 record together");
+  assert(titleOf(parseStagedRow(customer("t3", { title: "Add a record to settings" }))!, mockT) === "新增記錄至 settings", "localizes Add a record to table");
+  assert(titleOf(parseStagedRow(customer("t4", { title: "Add a record" }))!, mockT) === "新增 1 筆記錄", "localizes Add a record");
 }
 
 console.log("staged decision checks passed");

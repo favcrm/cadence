@@ -84,6 +84,37 @@ function hasUnresolved(attempts: ReadonlyMap<string, Attempt>): boolean {
   return false;
 }
 
+const SEEN_FAILED_STORAGE_KEY = "cadence:decisions:seenFailed";
+
+function loadPersistedSeenFailed(): string[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(SEEN_FAILED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string" && item.length > 0).slice(-200)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePersistedSeenFailed(seen: ReadonlySet<string>) {
+  try {
+    globalThis.localStorage?.setItem(SEEN_FAILED_STORAGE_KEY, JSON.stringify(Array.from(seen).slice(-200)));
+  } catch {
+    // Ignore storage quota or private-mode refusal.
+  }
+}
+
+function clearPersistedSeenFailed() {
+  try {
+    globalThis.localStorage?.removeItem(SEEN_FAILED_STORAGE_KEY);
+  } catch {
+    // Ignore storage refusal.
+  }
+}
+
 const isActionableWrite = (row: StagedWrite): boolean =>
   row.kind === "action_batch" && row.batch ? isBatchActive(row.batch) : row.status === "pending";
 
@@ -97,10 +128,11 @@ export function createDecisionsStore(
   const selector = endpoint
     ? `?${new URLSearchParams({ endpoint_id: endpoint.endpointId, delivery_id: endpoint.deliveryId, action_id: endpoint.actionId })}`
     : conversation === null ? "" : `?conversation=${encodeURIComponent(conversation)}`;
+  const persistSeenFailed = conversation === null && !endpoint && !onlyKind;
   let lifetime = 0;
   let state: DecisionsState = EMPTY;
   const listeners = new Set<() => void>();
-  const seenFailed = new Set<string>();
+  const seenFailed = new Set<string>(persistSeenFailed ? loadPersistedSeenFailed() : []);
   let batchPollTimer: ReturnType<typeof setTimeout> | null = null;
   const BATCH_POLL_MS = 2_000;
 
@@ -562,7 +594,10 @@ export function createDecisionsStore(
         seenFailed.add(r.id);
         changed = true;
       }
-    if (changed) patch({});
+    if (changed) {
+      if (persistSeenFailed) savePersistedSeenFailed(seenFailed);
+      patch({});
+    }
   }
 
   function resetDecisions() {
@@ -570,6 +605,7 @@ export function createDecisionsStore(
     generation += 1;
     listSource = null;
     seenFailed.clear();
+    if (persistSeenFailed) clearPersistedSeenFailed();
     clearTimeout(batchPollTimer ?? undefined);
     batchPollTimer = null;
     state = holders > 0 ? { ...EMPTY, phase: "loading" } : EMPTY;

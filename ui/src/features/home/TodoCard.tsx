@@ -27,11 +27,14 @@ function useIssueTitle(need: HomeNeed): string | null {
 export default function TodoCard({
   need,
   doneText,
+  approving = false,
   onOpen,
 }: {
   need: HomeNeed;
   /** What the operator did, once they did it — the card dims. */
   doneText: string | undefined;
+  /** True while this staged decision request is in flight. */
+  approving?: boolean;
   onOpen: (need: HomeNeed, opener: HTMLElement) => void;
 }) {
   const t = useTranslate();
@@ -132,7 +135,8 @@ export default function TodoCard({
           : undefined
       : [need.project && need.project !== "all" && need.project !== rawSource ? need.project : null, need.issue]
           .filter(Boolean).join(" · ") || undefined;
-  const status = done ? t("Done") : sending ? t("Sending…") : sent ? t("Sent to Master") : batchKindLabel;
+  const cardTone = approving ? ("info" as const) : batchTone;
+  const status = done ? t("Done") : approving ? t("Approving…") : sending ? t("Sending…") : sent ? t("Sent to Master") : batchKindLabel;
 
   return (
     <li
@@ -146,7 +150,8 @@ export default function TodoCard({
       <RailCard
         className="todo-card"
         titleClassName="todo-hit"
-        tone={batchTone}
+        tone={cardTone}
+        live={approving || undefined}
         statusLabel={status}
         source={action.type === "staged" && action.app ? <bdi>{isolate(rawSource)}</bdi> : rawSource}
         age={ageWords(need.age)}

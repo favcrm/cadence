@@ -259,6 +259,21 @@ export default function NeedsRail({
     recentHeading.current?.scrollIntoView({ block: "start" });
     recentHeading.current?.focus({ preventScroll: true });
   };
+  const inspectNoticeReceipt = (opener: HTMLElement) => {
+    const notice = staged.notice;
+    const match = notice?.actionId
+      ? staged.decided.find((row) => row.id === notice.actionId)
+      : notice
+        ? staged.decided.find((row) => row.title === notice.title && outcomeOf(row) === notice.outcome)
+        : undefined;
+    homeDecisions.clearNotice();
+    homeDecisions.markFailedSeen();
+    if (match) {
+      openFeedDetail({ kind: "staged_receipt", write: match }, opener);
+      return;
+    }
+    showRecent();
+  };
 
   const closeStaged = () => {
     setReview(null);
@@ -580,11 +595,15 @@ export default function NeedsRail({
       );
     }
     if (item.kind === "need") {
+      const approving =
+        item.need.action.type === "staged" &&
+        staged.attempts.get(item.need.action.id)?.phase === "busy";
       return (
         <TodoCard
           key={item.key}
           need={item.need}
           doneText={marksFor(local, item.need).doneText}
+          approving={approving}
           onOpen={openNeedCard}
         />
       );
@@ -730,14 +749,22 @@ export default function NeedsRail({
           </button>
         </p>
       )}
-      {staged.notice && review === null && (
+      {staged.notice && review === null &&
+        ((staged.notice.outcome !== "applied" && staged.notice.outcome !== "denied") ||
+          Boolean(staged.notice.share) ||
+          Boolean(staged.notice.access)) && (
         <p className="todo-note text-label text-ink-300 px-3 pt-2" role="status">
           <span>{noticeText(staged.notice, t)}</span>
-          {staged.notice.outcome !== "still-waiting" && (
-            <button type="button" className="lnk text-label" onClick={showRecent}>
-              {t("View in Activity")}
+          <span className="inline-flex items-center gap-2 shrink-0">
+            {staged.notice.outcome !== "still-waiting" && (
+              <button type="button" className="lnk text-label" onClick={(event) => inspectNoticeReceipt(event.currentTarget)}>
+                {t("Inspect receipt")}
+              </button>
+            )}
+            <button type="button" className="lnk text-label" onClick={() => homeDecisions.clearNotice()}>
+              {t("Dismiss")}
             </button>
-          )}
+          </span>
         </p>
       )}
       {overview && !overviewData && overview.status === "failed" && (
