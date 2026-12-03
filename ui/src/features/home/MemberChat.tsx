@@ -20,7 +20,7 @@ import ConversationIdCopy from "./ConversationIdCopy";
 import { tailTop } from "./dock";
 import { fmtCommandResult, helpSummary, SLASH_COMMANDS } from "./master";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
-import { createDecisionsStore, homeDecisions } from "../decisions/useDecisions";
+import { conversationDecisions, homeDecisions } from "../decisions/useDecisions";
 import ConversationDecisions from "../app-shell/chat/ConversationDecisions";
 import { StagedSourceContext } from "../../ui/StagedChip";
 import { AttachmentNamesContext } from "./TurnRichCards";
@@ -324,7 +324,7 @@ export default function MemberChat({
   // use the chat's decision drawer, scoped to the server-proven conversation.
   const reminders = useMemo(
     () => !decisions && !readOnly && available && conversationId
-      ? createDecisionsStore(conversationId, undefined, undefined, "reminder_propose")
+      ? conversationDecisions(conversationId, "reminder_propose")
       : null,
     [available, conversationId, decisions, readOnly],
   );

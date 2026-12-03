@@ -89,6 +89,7 @@ async function main(): Promise<void> {
   let conversationId = "tc_member_home_1";
   let historyEntries: Array<Record<string, unknown>> = [];
   let decisionRows: unknown[] = [];
+  let loseReminderResponse = false;
   let holdMasterState: (() => void) | null = null;
   let masterStateGate: Promise<void> | null = null;
   const streamControllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
@@ -124,6 +125,10 @@ async function main(): Promise<void> {
       requests.push({ method, url: `${url.pathname}${url.search}`, body: parsedBody });
       if (url.pathname === "/api/assist/actions") {
         return Response.json({ actions: decisionRows });
+      }
+      if (url.pathname.startsWith("/api/assist/actions/") && url.pathname.endsWith("/approve")) {
+        if (loseReminderResponse) throw new TypeError("connection lost after approval");
+        return Response.json({ error: { code: "owner_required" } }, { status: 409 });
       }
 
       if (url.pathname === "/api/member-assistant/state") {
@@ -668,17 +673,24 @@ async function main(): Promise<void> {
     { id: "csrid_reminder_4", role: "agent", kind: "tool_result", text: JSON.stringify({ staged: true, action_id: otherId }) },
     { id: "csrid_reminder_5", role: "agent", kind: "turn_result", text: "Review the reminder below." },
   ];
-  const memberRoot = createRoot(host);
-  await React.act(async () => {
-    memberRoot.render(
-      React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
-        scope: "sess_reminders:user_member", viewerSub: "user_member", readOnly: false,
-        onOpenIssue: () => undefined, decisions: false,
-      })),
-    );
-  });
-  await flush();
-  await flush();
+  async function mountReminderChat() {
+    const reminderRoot = createRoot(host);
+    await React.act(async () => {
+      reminderRoot.render(
+        React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
+          scope: "sess_reminders:user_member", viewerSub: "user_member", readOnly: false,
+          onOpenIssue: () => undefined, decisions: false,
+        })),
+      );
+    });
+    await flush();
+    await flush();
+    return reminderRoot;
+  }
+  const originalNow = Date.now;
+  let now = Date.parse("2026-12-03T12:00Z");
+  Date.now = () => now;
+  const memberRoot = await mountReminderChat();
   const proposal = host.querySelector<HTMLElement>(`[data-staged-id="${fixture.proposal.id}"] [data-staged-review]`);
   assert(proposal !== null, "member's private thread shows its reminder proposal");
   assert(host.querySelector(`[data-staged-id="${otherId}"]`) === null, "member reminder view does not surface unrelated decisions");
@@ -686,7 +698,34 @@ async function main(): Promise<void> {
   await React.act(async () => { proposal?.click(); });
   const zone = win.document.querySelector("#reminder-zone") as HTMLInputElement | null;
   assert(zone?.value === "Asia/Hong_Kong", "member opens the existing reminder approval drawer");
+  const at = win.document.querySelector("#reminder-at") as HTMLInputElement | null;
+  assert(at !== null, "member can edit the date and time");
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set?.call(at, "2030-02-02T10:30+08:00");
+    at.dispatchEvent(new win.Event("input", { bubbles: true }));
+    at.dispatchEvent(new win.Event("change", { bubbles: true }));
+  });
+  const drawer = win.document.querySelector('[data-drawer="staged"]') as HTMLElement;
+  assert(drawer.textContent?.includes("2 Feb 10:30"), "the next occurrence reflects the edited day and time");
+  const approve = Array.from(drawer.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Approve");
+  assert(approve !== undefined, "the edited reminder can be approved");
+  now += 1000;
+  await React.act(async () => { approve.click(); });
+  await flush();
+  assert(drawer.textContent?.includes("The reminder was not scheduled."), "an explicit access refusal does not claim another person decided");
+  loseReminderResponse = true;
+  await React.act(async () => { approve.click(); });
+  await flush();
+  assert(drawer.textContent?.includes("Check again"), "a lost response calls for a status check");
   await React.act(async () => { memberRoot.unmount(); });
+  const remounted = await mountReminderChat();
+  await React.act(async () => {
+    host.querySelector<HTMLElement>(`[data-staged-id="${fixture.proposal.id}"] [data-staged-review]`)?.click();
+  });
+  const reopened = win.document.querySelector('[data-drawer="staged"]') as HTMLElement;
+  assert(reopened?.textContent?.includes("Check again"), "remount keeps the unresolved approval, rather than offering to resubmit");
+  await React.act(async () => { remounted.unmount(); });
+  Date.now = originalNow;
   resetPrivateSession();
   console.log("memberComposerUnify checks passed");
 }

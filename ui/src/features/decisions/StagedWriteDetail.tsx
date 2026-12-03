@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import { useWriteBlock } from "../auth/WriteGate";
 import { READ_ONLY_COPY } from "../home/AnswerForm";
@@ -16,8 +16,9 @@ import { withPrivateOperation } from "../../lib/privateSession";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { openIncomingDelivery } from "../canvas/canvasStore";
 import { parseIncomingDeliveryRead } from "../canvas/incomingDelivery";
-import { fmtInZone, validZone } from "../../lib/timeZone";
+import { fmtInZone } from "../../lib/timeZone";
 import type { ReminderInput } from "./stagedWrite";
+import { reminderNextOccurrence } from "./reminderPreview";
 import "../agents/routines.css";
 import "./decisions.css";
 
@@ -657,6 +658,16 @@ export default function StagedWriteDetail({
   const [decisionUnavailable, setDecisionUnavailable] = useState(false);
   const [reminder, setReminder] = useState<ReminderInput | undefined>(write?.reminder);
   const [reminderError, setReminderError] = useState(false);
+  const [previewAt, setPreviewAt] = useState(Date.now);
+  const reminderDue = useMemo(
+    () => reminder ? reminderNextOccurrence(reminder, previewAt) : null,
+    [reminder, previewAt],
+  );
+  const editReminder = (draft: ReminderInput) => {
+    setReminder(draft);
+    setPreviewAt(Date.now());
+    setReminderError(false);
+  };
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -677,6 +688,7 @@ export default function StagedWriteDetail({
     setDecisionUnavailable(false);
     setReminder(write?.reminder);
     setReminderError(false);
+    setPreviewAt(Date.now());
     if (first.current) {
       first.current = false;
       return;
@@ -738,20 +750,12 @@ export default function StagedWriteDetail({
     if (block !== null || !pending || busy !== undefined || lost || uncertain || legacyExternal) return;
     if (verb === "approve" && write !== null && !approvable(write)) return;
     if (verb === "approve" && write?.kind === "reminder_propose") {
-      let valid = !!reminder && !!reminder.text.trim() && reminder.text.length <= 2000 && reminder.timezone.length <= 100 && validZone(reminder.timezone);
-      if (valid && reminder && "at" in reminder) {
-        const match = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?:Z|[+-]\d\d:\d\d)$/.exec(reminder.at);
-        const instant = Date.parse(reminder.at);
-        valid = !!match && Number.isFinite(instant) && instant > Date.now();
-        if (valid && match) {
-          const parts = new Intl.DateTimeFormat("en", {
-            timeZone: reminder.timezone, year: "numeric", month: "2-digit", day: "2-digit",
-            hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-          }).formatToParts(instant);
-          valid = ["year", "month", "day", "hour", "minute"].every((kind, i) => parts.find((part) => part.type === kind)?.value === match[i + 1]);
-        }
+      const now = Date.now();
+      if (reminderDue !== null && reminderDue * 1000 <= now) {
+        setPreviewAt(now);
+        return;
       }
-      if (!valid) {
+      if (reminderDue === null || !reminder?.text.trim()) {
         setReminderError(true);
         return;
       }
@@ -1014,23 +1018,23 @@ export default function StagedWriteDetail({
                   <h4 className="rv-h">{t("Review reminder")}</h4>
                   <div className="rtn-field">
                     <label htmlFor="reminder-text">{t("Reminder text")}</label>
-                    <textarea id="reminder-text" className="rtn-input" maxLength={2000} value={reminder.text} disabled={off} onChange={(e) => setReminder({ ...reminder, text: e.target.value })} />
+                    <textarea id="reminder-text" className="rtn-input" maxLength={2000} value={reminder.text} disabled={off} onChange={(e) => editReminder({ ...reminder, text: e.target.value })} />
                   </div>
                   <div className="rtn-field">
                     <label htmlFor="reminder-zone">{t("Timezone (IANA)")}</label>
-                    <input id="reminder-zone" className="rtn-input" value={reminder.timezone} disabled={off} onChange={(e) => setReminder({ ...reminder, timezone: e.target.value })} />
+                    <input id="reminder-zone" className="rtn-input" value={reminder.timezone} disabled={off} onChange={(e) => editReminder({ ...reminder, timezone: e.target.value })} />
                   </div>
                   {"at" in reminder ? (
                     <div className="rtn-field">
                       <label htmlFor="reminder-at">{t("Date and time with offset")}</label>
-                      <input id="reminder-at" className="rtn-input" value={reminder.at} disabled={off} onChange={(e) => setReminder({ ...reminder, at: e.target.value })} aria-describedby="reminder-at-hint" />
+                      <input id="reminder-at" className="rtn-input" value={reminder.at} disabled={off} onChange={(e) => editReminder({ ...reminder, at: e.target.value })} aria-describedby="reminder-at-hint" />
                       <small id="reminder-at-hint">{t("Use ISO local time with an explicit offset, for example 2030-02-01T09:00+08:00.")}</small>
                     </div>
                   ) : (
                     <>
                       <div className="rtn-field">
                         <label htmlFor="reminder-day">{t("Every week on")}</label>
-                        <select id="reminder-day" className="rtn-input" value={reminder.weekday} disabled={off} onChange={(e) => setReminder({ ...reminder, weekday: Number(e.target.value) })}>
+                        <select id="reminder-day" className="rtn-input" value={reminder.weekday} disabled={off} onChange={(e) => editReminder({ ...reminder, weekday: Number(e.target.value) })}>
                           {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day, i) => <option key={day} value={i}>{t(day)}</option>)}
                         </select>
                       </div>
@@ -1038,7 +1042,7 @@ export default function StagedWriteDetail({
                         <label htmlFor="reminder-time">{t("Time")}</label>
                         <input id="reminder-time" type="time" className="rtn-input" value={`${String(reminder.hour).padStart(2, "0")}:${String(reminder.minute).padStart(2, "0")}`} disabled={off} onChange={(e) => {
                           const match = /^(\d\d):(\d\d)$/.exec(e.target.value);
-                          if (match) setReminder({ ...reminder, hour: Number(match[1]), minute: Number(match[2]) });
+                          if (match) editReminder({ ...reminder, hour: Number(match[1]), minute: Number(match[2]) });
                         }} />
                       </div>
                     </>
@@ -1046,16 +1050,17 @@ export default function StagedWriteDetail({
                   <p className="text-label">
                     {t("Delivers to this private chat.")}
                   </p>
-                  {write.reminderNextDueAt !== undefined && write.reminder &&
-                    reminder.timezone === write.reminder.timezone &&
-                    ("at" in reminder
-                      ? "at" in write.reminder && reminder.at === write.reminder.at
-                      : "weekday" in write.reminder && reminder.weekday === write.reminder.weekday &&
-                        reminder.hour === write.reminder.hour && reminder.minute === write.reminder.minute) && (
-                      <p className="text-label">
-                        {t("Next occurrence:")} {fmtInZone(write.reminderNextDueAt, reminder.timezone)} ({reminder.timezone})
-                      </p>
-                    )}
+                  {pending ? (
+                    <p className="text-label" role="status">
+                      {reminderDue === null
+                        ? t("Enter a valid future schedule to preview the next occurrence.")
+                        : <>{t("Next occurrence:")} {fmtInZone(reminderDue, reminder.timezone)} ({reminder.timezone})</>}
+                    </p>
+                  ) : write.status === "approved" && write.reminderNextDueAt !== undefined && (
+                    <p className="text-label">
+                      {t("Scheduled for:")} {fmtInZone(write.reminderNextDueAt, reminder.timezone)} ({reminder.timezone})
+                    </p>
+                  )}
                   {reminderError && <p className="text-label text-fail" role="alert">{t("Enter reminder text and a valid IANA timezone. A one-time reminder must be in the future and its offset must match that timezone.")}</p>}
                   {!reminderError && attempt?.phase === "refused" && (
                     <p className="text-label text-fail" role="alert">{t(attempt.message)}</p>
@@ -1101,7 +1106,7 @@ export default function StagedWriteDetail({
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
-                  aria-disabled={off || !approvable(write) || undefined}
+                  aria-disabled={off || !approvable(write) || (write.kind === "reminder_propose" && reminderDue === null) || undefined}
                   aria-busy={spin("approve") || undefined}
                   title={block !== null ? t(READ_ONLY_COPY) : !approvable(write) ? t("This request cannot be reviewed, so it cannot be approved.") : undefined}
                   onClick={(e) => act("approve", write.id, e.detail)}

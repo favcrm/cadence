@@ -303,6 +303,7 @@ export function createDecisionsStore(
     const note = verb === "deny" && typeof reason === "string" ? reason.trim().slice(0, 500) : "";
     const payload = JSON.stringify(note ? { reason: note } : verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder } : {});
     let status = 0;
+    let reminderRefusal: unknown;
     try {
       status = await withPrivateOperation(async (operation) => {
         const response = await operation.fetch(`/api/assist/actions/${encodeURIComponent(id)}/${verb}${selector}`, {
@@ -311,6 +312,10 @@ export function createDecisionsStore(
           headers: { accept: "application/json", "content-type": "application/json" },
           body: payload,
         });
+        if (current.kind === "reminder_propose" && verb === "approve" && response.status === 409) {
+          const body = await response.json().catch(() => null);
+          reminderRefusal = body?.error?.code;
+        }
         return response.status;
       });
     } catch {
@@ -331,6 +336,14 @@ export function createDecisionsStore(
     }
     if (status === 400 && current.kind === "reminder_propose") {
       setAttempt(id, { phase: "refused", message: "Choose a future time with an explicit offset that matches the time zone." });
+      return "refused";
+    }
+    if (status === 409 && (
+      reminderRefusal === "owner_required" || reminderRefusal === "approval_authority_changed" ||
+      reminderRefusal === "destination_missing" || reminderRefusal === "not_found" ||
+      reminderRefusal === "reminder_not_scheduled"
+    )) {
+      setAttempt(id, { phase: "refused", message: "The reminder was not scheduled. Check your access to this private chat and try again." });
       return "refused";
     }
     if (status === 409 || status === 404) {
@@ -593,14 +606,15 @@ export const homeDecisions = createDecisionsStore(null);
 // Retain only conversations with an unresolved decision, never their old rows.
 const unresolvedConversations = new Map<string, DecisionsStore>();
 
-export function conversationDecisions(conversation: string): DecisionsStore {
-  const existing = unresolvedConversations.get(conversation);
+export function conversationDecisions(conversation: string, onlyKind?: StagedWrite["kind"]): DecisionsStore {
+  const key = JSON.stringify([conversation, onlyKind]);
+  const existing = unresolvedConversations.get(key);
   if (existing) return existing;
   let store: DecisionsStore;
   store = createDecisionsStore(conversation, (unresolved) => {
-    if (unresolved) unresolvedConversations.set(conversation, store);
-    else if (unresolvedConversations.get(conversation) === store) unresolvedConversations.delete(conversation);
-  });
+    if (unresolved) unresolvedConversations.set(key, store);
+    else if (unresolvedConversations.get(key) === store) unresolvedConversations.delete(key);
+  }, undefined, onlyKind);
   return store;
 }
 

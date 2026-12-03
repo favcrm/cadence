@@ -43,6 +43,16 @@ function statusMeta(r: Routine): { label: string; tone: "ok" | "warn" | "ink" } 
   }
 }
 
+function reminderOutcome(state: string | null): string {
+  switch (state) {
+    case "completed": return "Delivered";
+    case "expired": return "Expired";
+    case "destination_missing": return "Private destination unavailable";
+    case null: return "Not yet delivered";
+    default: return state;
+  }
+}
+
 /** A preset's text with its 09:00 replaced by the viewer's clock, when the run keeps its day. */
 function presetSummary(r: Routine, text: string, tz: string, viewer: string): string {
   if (viewer !== tz && r.next_due_at) {
@@ -488,6 +498,9 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           <small>
             {scheduleSummary(r, t, viewerZone)} · {targetSummary(r, t)}
           </small>
+          {r.target_kind === "reminder" && r.last_run_state !== null && (
+            <small>{t("Last outcome")}: {t(reminderOutcome(r.last_run_state))}</small>
+          )}
           <span className="rtn-row-path">{targetPathLabel(r)}</span>
         </span>
         <span className="rtn-pill" data-tone={meta.tone}>
@@ -1134,6 +1147,12 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                         <dt>{t("Trigger")}</dt>
                         <dd>{scheduleSummary(activeRoutine, t, viewerZone)}</dd>
                       </div>
+                      {activeRoutine.target_kind === "reminder" && (
+                        <div className="rtn-kv">
+                          <dt>{t("Last outcome")}</dt>
+                          <dd>{t(reminderOutcome(activeRoutine.last_run_state))}</dd>
+                        </div>
+                      )}
                       {activeRoutine.target_kind !== "reminder" && activeRoutine.next_due_at && (
                         <div className="rtn-kv">
                           <dt>{t("Next slot")}</dt>
