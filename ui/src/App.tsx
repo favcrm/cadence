@@ -2499,6 +2499,7 @@ function WorkspaceAppEntry({
           contextId={contextId}
           onMediaAttach={onMediaAttach}
           onScreenDrawer={screen.onScreenDrawer}
+          onRoute={screen.onRoute}
           presentation={screen.presentation}
           onScreenClosed={screen.onScreenClosed}
           drawerTarget={screen.drawerTarget}

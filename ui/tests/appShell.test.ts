@@ -769,11 +769,7 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
   document.body.append(unifiedSurface);
   const unifiedRoot = createRoot(unifiedSurface);
   history.pushState(null, "", "/app-installations/install-social");
-  let screenArg: {
-    suppressLoadingOverlay?: boolean;
-    onScreenState?: (state: "loading" | "ready" | "fallback") => void;
-    initialScope?: { installation: { install_id: string }; contexts: unknown[] };
-  } | undefined;
+  let screenArg: Parameters<NonNullable<Parameters<typeof AppShell>[0]["children"]>>[2] | undefined;
   try {
     await React.act(async () => {
       unifiedRoot.render(
@@ -801,6 +797,12 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
       screenArg?.onScreenState?.("ready");
     });
     assert(!unifiedSurface.querySelector(".wa-shell-loading-overlay"), "unified loading overlay clears after onScreenState('ready')");
+    const navigation = { section_query: "social", default_section: "studio", sections: [{ id: "studio", label: "Studio" }] };
+    const draftId = `sdr-${"a".repeat(32)}`;
+    await React.act(async () => { screenArg?.onRoute?.({ record_id: draftId }, navigation); });
+    equal(new URLSearchParams(location.search).get("record"), draftId, "Social opens the selected draft on the shell-owned URL");
+    await React.act(async () => { screenArg?.onRoute?.({ record_id: null }, navigation); });
+    equal(new URLSearchParams(location.search).has("record"), false, "Social closes the selected draft on the shell-owned URL");
     await React.act(async () => {
       screenArg?.onScreenState?.("loading");
     });
