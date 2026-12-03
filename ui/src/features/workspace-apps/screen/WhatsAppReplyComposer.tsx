@@ -380,6 +380,13 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
     (!isOfficial || !Number.isFinite(freeformExpiry) || freeformExpiry > Date.now());
   const assistState = useRef({ selection, recipient, enabled: assistEnabled });
   const unreadSnapshot = useWhatsAppUnread().get(selection.draftScope ?? "");
+  const unreadRevision = useRef<{ scope: string; value: string | undefined }>({ scope: "", value: undefined });
+  const unreadScope = `${selection.draftScope ?? ""}\u0000${provider}\u0000${selection.conversationId}`;
+  if (unreadRevision.current.scope !== unreadScope) unreadRevision.current = { scope: unreadScope, value: undefined };
+  if (unreadSnapshot?.provider === provider && unreadSnapshot.latest?.conversationId === selection.conversationId) {
+    const latest = unreadSnapshot.latest;
+    unreadRevision.current.value = JSON.stringify([latest.lastInboundAt, latest.unreadCount, latest.preview, latest.mediaKind, latest.fileName, latest.ptt]);
+  }
   assistState.current = { selection, recipient, enabled: assistEnabled };
   const assist = useTextAssist({
     editor: input,
@@ -387,7 +394,7 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
     scope: `${selection.receiptScope}\u0000${provider}\u0000${selection.conversationId}`,
     draft: text,
     enabled: assistEnabled,
-    invalidationKey: unreadSnapshot,
+    invalidationKey: unreadRevision.current.value,
     maxLength: 4096,
     getContext: async signal => {
       const expected = recipient;

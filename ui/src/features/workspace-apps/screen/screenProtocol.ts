@@ -208,6 +208,18 @@ export type TextAssistContext =
   | { kind: "minutes_record"; record_id: string; revision: number }
   | { kind: "social_draft"; draft_id: string; revision: number }
   | { kind: "social_manual_brief"; brief: string };
+
+/** Match a claimed assist context against host-known route and drawer IDs.
+ * This is a fail-closed filter, not proof that either ID is an active record. */
+export function textAssistMatchesSelection(
+  purpose: "summary" | "content_draft", context: TextAssistContext,
+  selected: string | null | undefined, drawerId: string | null,
+): boolean {
+  if (purpose === "summary" ? context.kind !== "minutes_record" : context.kind === "minutes_record") return false;
+  const id = context.kind === "minutes_record" ? context.record_id : context.kind === "social_draft" ? context.draft_id : null;
+  if (!id) return !selected && !drawerId;
+  return !!(selected || drawerId) && (!selected || selected === id) && (!drawerId || drawerId === id);
+}
 /** CAD-1365 — the media contract's verbs parse on the closed call
  *  envelope but are NEVER in the generic advertised set: they are
  *  appended per-mount, only to a media-opted-in child whose minted

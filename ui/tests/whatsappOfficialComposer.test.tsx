@@ -6,6 +6,7 @@ export {};
 import type { MountReceipt } from "../src/features/workspace-apps/screen/screenLifecycle";
 import type { WhatsAppReplySelection } from "../src/features/workspace-apps/screen/WhatsAppReplyComposer";
 import type * as TextAssist from "../src/lib/textAssist";
+import type * as WhatsAppUnread from "../src/features/app-shell/whatsappUnread";
 
 declare function require(name: string): any;
 
@@ -28,6 +29,11 @@ async function main() {
       writable: true,
     });
   }
+  // happy-dom has no layout; expose rendered rectangles to the real tabbable helper.
+  Object.defineProperty(win.HTMLElement.prototype, "getClientRects", {
+    configurable: true, value() { return [{ width: 100, height: 20 }]; },
+  });
+  Object.defineProperty(globalThis, "getComputedStyle", { configurable: true, value: win.getComputedStyle.bind(win) });
   Object.defineProperty(globalThis, "ResizeObserver", {
     value: class {
       observe() {}
@@ -57,6 +63,7 @@ async function main() {
   const { recordServices } = require("../src/features/workspace-apps/screen/screenServices") as typeof import("../src/features/workspace-apps/screen/screenServices");
   const { parseChild } = require("../src/features/workspace-apps/screen/screenProtocol") as typeof import("../src/features/workspace-apps/screen/screenProtocol");
   const { setTextAssistPreference } = require("../src/lib/textAssist") as typeof TextAssist;
+  const { setWhatsAppUnreadSnapshot } = require("../src/features/app-shell/whatsappUnread") as typeof WhatsAppUnread;
 
   // 1. screenProtocol whatsapp-compose accepts Linked legacy, explicit linked, and explicit official IDs cleanly.
   assert(
@@ -239,6 +246,7 @@ async function main() {
       actionToken: token,
       provider: "official",
       receiptScope: "scope_1",
+      draftScope: "assist_unread_test",
       services: mockServices,
       current: () => true,
       announceAvailability: (s) => availabilities.push(s),
@@ -273,8 +281,21 @@ async function main() {
       context.conversation_id === selection.conversationId && /^[0-9a-f]{64}$/.test(String(context.message_revision)), "request binds the authorized thread and revision");
     assert(calls.some((c) => c.op === "whatsapp.messages" && c.args.provider === "official" &&
       c.args.conversation_id === selection.conversationId && c.args.limit === 10), "history is scoped to the verified recipient");
+    const postCount = assistPosts.length;
+    await React.act(async () => {
+      setWhatsAppUnreadSnapshot("assist_unread_test", {
+        provider: "official", available: true, totalUnread: 1, unreadThreads: 1,
+        latest: { conversationId: "another_thread", label: null, preview: "New message", mediaKind: null,
+          fileName: null, ptt: false, lastInboundAt: "2026-01-01T00:00:00Z", unreadCount: 1 },
+      });
+    });
+    await advanceAssist();
+    await flush();
+    assert(assistPosts.length === postCount, "unrelated unread activity never triggers another paid suggestion");
+    assert(!!host.querySelector(".text-assist-ghost"), "unrelated unread activity preserves the suggestion");
     await React.act(async () => { textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
     assert(String(textarea.value) === " We’re checking the sample.", "Tab copies the editable reply");
+    assert(document.activeElement === textarea, "successful acceptance keeps focus in the editor");
     assert(!calls.some((c) => c.op === "whatsapp.reply.prepare"), "Tab never authorizes a send");
     await React.act(async () => {
       const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!;
@@ -285,10 +306,33 @@ async function main() {
     await advanceAssist();
     await flush();
     assert(!!host.querySelector(".text-assist-ghost"), "a new edit produces a suggestion");
+    const beforeSelectedUpdate = assistPosts.length;
+    await React.act(async () => {
+      setWhatsAppUnreadSnapshot("assist_unread_test", {
+        provider: "official", available: true, totalUnread: 2, unreadThreads: 2,
+        latest: { conversationId: selection.conversationId, label: null, preview: "Updated", mediaKind: null,
+          fileName: null, ptt: false, lastInboundAt: "2026-01-01T00:00:01Z", unreadCount: 1 },
+      });
+    });
+    await advanceAssist();
+    await flush();
+    assert(!host.querySelector(".text-assist-ghost"), "a selected-thread update invalidates the suggestion");
+    assert(assistPosts.length === beforeSelectedUpdate, "a selected-thread update does not request a suggestion without typing");
+    await React.act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(textarea, "Review again");
+      textarea.setSelectionRange(12, 12);
+      textarea.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText" }));
+    });
+    await advanceAssist();
+    await flush();
+    assert(!!host.querySelector(".text-assist-ghost"), "typing after a thread update requests a fresh suggestion");
     messageBody = "The sample was changed";
     await React.act(async () => { textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
     await flush();
-    assert(String(textarea.value) === "Review", "Tab refuses a suggestion when the authorized history changed");
+    assert(String(textarea.value) === "Review again", "Tab refuses a suggestion when the authorized history changed");
+    assert(document.activeElement === Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Clear draft"), "refused verification advances to the next visible enabled control");
+    await React.act(async () => textarea.focus());
     await React.act(async () => {
       const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set;
       setter?.call(textarea, "Official reply hello");
@@ -313,6 +357,7 @@ async function main() {
 
   // 4. Official composer closed 24h window (`template_only`): disables composer and names 24h template requirement.
   {
+    const priorAssistPosts = assistPosts.length;
     const availabilities: string[] = [];
     const mockServices = {
       call: async (op: string) => {
@@ -342,6 +387,7 @@ async function main() {
       conversationId: "conv_official_closed",
       provider: "official",
       receiptScope: "scope_2",
+      actionToken: token,
       services: mockServices,
       current: () => true,
       announceAvailability: (s) => availabilities.push(s),
@@ -366,7 +412,7 @@ async function main() {
     assert(host.textContent?.includes("24-hour free-form reply window is closed"), "closed window explains template requirement");
     await React.act(async () => host.querySelector<HTMLTextAreaElement>("textarea.app-chat-box")?.focus());
     await advanceAssist();
-    assert(assistPosts.length === 2, "template-only conversations never request another suggestion");
+    assert(assistPosts.length === priorAssistPosts, "template-only conversations never request another suggestion");
   }
 
   Reflect.deleteProperty(crypto.subtle, "digest");

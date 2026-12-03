@@ -89,7 +89,7 @@ export interface ScreenActions {
   audioSession?(request: AudioSessionRequest, ui: { actionToken: string; signal: AbortSignal }): Promise<ActionResult>;
   disposeAudioSession?(): void;
   textAssist?: {
-    current(): boolean;
+    current(requireFocus?: boolean): boolean;
     available(purpose: "summary" | "content_draft"): boolean;
     currentContext(purpose: "summary" | "content_draft", context: TextAssistContext): boolean;
     request(purpose: "summary" | "content_draft", input: { request_id: string; draft: string; context: TextAssistContext }, signal: AbortSignal): Promise<{ request_id: string; completion: string } | null>;
@@ -480,9 +480,9 @@ export class ScreenChannel extends FrameChannel {
     return this.shape === "v2" && !!this.assistPurpose() && !!this.actions?.textAssist &&
       !!this.receipt.action_token && !this.canvasReadOnly && this.surfaceRole !== "canvas" && writable;
   }
-  private assistCurrent(): boolean {
+  private assistCurrent(requireFocus = true): boolean {
     return !this.closed && this.ready && this.textAssistCapable() &&
-      this.surfaceState?.role !== "canvas" && !this.surfaceState?.modal && !!this.actions?.textAssist?.current();
+      this.surfaceState?.role !== "canvas" && !this.surfaceState?.modal && !!this.actions?.textAssist?.current(requireFocus);
   }
   private assistCall(request: CallRequest): void {
     const assist = this.actions!.textAssist!;
@@ -496,7 +496,7 @@ export class ScreenChannel extends FrameChannel {
       return;
     }
     if (request.args.op === "available") {
-      reply({ enabled: this.assistCurrent() && assist.available(purpose) });
+      reply({ enabled: this.assistCurrent(false) && assist.available(purpose) });
       return;
     }
     this.cancelTextAssist();

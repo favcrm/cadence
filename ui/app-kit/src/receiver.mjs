@@ -1354,15 +1354,17 @@ export function createScreenBridge(options = {}) {
       assertScope(scope);
       const fieldsMap = kind === "call" ? calls : slots;
       if (!(verb in fieldsMap) || !can(verb)) throw makeError("This workspace doesn't offer that action.", 403, { code: "forbidden" });
-      if (kind === "call" && (extra.timeoutMs !== undefined || extra.keepAliveOnTimeout === true)) {
-        if (writeVerbSet.has(verb)) throw makeError("Optional call deadlines are not available for writes", 400, { code: "invalid" });
+      const lockKey = matchSingleFlight(verb);
+      if (extra.timeoutMs !== undefined || extra.keepAliveOnTimeout === true) {
+        if (kind === "slot" || writeVerbSet.has(verb) || lockKey) {
+          throw makeError("Optional call deadlines are not available for slots, writes, or single-flight calls", 400, { code: "invalid" });
+        }
         if (extra.timeoutMs !== undefined && (!Number.isFinite(extra.timeoutMs) || extra.timeoutMs <= 0)) {
           throw makeError("call timeoutMs must be positive", 400, { code: "invalid" });
         }
       }
       const args = cleanArgs(verb, rawArgs, fieldsMap, extra.extraFields);
       if (inFlight >= maxInFlight) return Promise.reject(makeError("Screen bridge is busy; wait for the current request", 429, { code: "conflict" }));
-      const lockKey = matchSingleFlight(verb);
       if (lockKey && activeSingleFlight.has(lockKey)) {
         return Promise.reject(makeError("A conflicting request is already pending", 429, { code: "conflict" }));
       }
@@ -1399,7 +1401,7 @@ export function createScreenBridge(options = {}) {
             status === 403 &&
             !accessRevoked &&
             (kind === "slot" || writeVerbSet.has(verb) || mapped.code === "owner_required" || extra.keepAliveOnForbidden === true);
-          const keepOnTimeout = status === 504 &&
+          const keepOnTimeout = status === 504 && !lockKey &&
             (verb === "catalog.call" || verb === "catalog.confirm" || verb === "catalog.status" ||
               (kind === "call" && !writeVerbSet.has(verb) && extra.keepAliveOnTimeout === true && err instanceof ScreenTimeoutError));
           if (status === 401 || status === 502 || (status === 504 && !keepOnTimeout) || (status === 403 && !keepOnForbidden)) retire(mapped);

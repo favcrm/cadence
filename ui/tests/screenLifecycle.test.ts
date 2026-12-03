@@ -826,7 +826,7 @@ check(pdfUnoptedPort.closed && previewed.length === 1,
   const signals: AbortSignal[] = [];
   const resolutions: ((value: { request_id: string; completion: string } | null) => void)[] = [];
   const host = { ...toolHost, textAssist: {
-    current: () => current,
+    current: (requireFocus = true) => !requireFocus || current,
     currentContext: () => true,
     available: () => enabled,
     request: (_purpose: string, _input: unknown, signal: AbortSignal) => {
@@ -840,13 +840,21 @@ check(pdfUnoptedPort.closed && previewed.length === 1,
   channel.receive({ source, origin: "null", data: init, ports: [port as unknown as MessagePort] });
   port.receive({ v: 1, op: "ready", accepts: ["screen.v2", "screen-actions.v1"] });
   check((port.sent[0] as ScreenPush).actions?.includes(verb), "eligible mount advertises assist without another ready capability");
-  port.receive(envelope({ op: "available" }));
-  check((port.sent.at(-1) as { data: { enabled: boolean } }).data.enabled, "focused opted-in app sees availability");
+  const availability = () => {
+    port.receive(envelope({ op: "available" }));
+    const reply = port.sent.at(-1);
+    if (!reply || typeof reply !== "object" || !("data" in reply)) return undefined;
+    const data = reply.data;
+    return data && typeof data === "object" && "enabled" in data ? data.enabled : undefined;
+  };
+  check(availability() === true, "focused opted-in app sees availability");
   enabled = false;
+  check(availability() === false, "opt-out is not advertised as available");
   port.receive(envelope(args));
   check(signals.length === 0 && (port.sent.at(-1) as { data: unknown }).data === null, "opt-out prevents dispatch");
   enabled = true;
   current = false;
+  check(availability() === true, "live app discovers preference before focus");
   port.receive(envelope(args));
   check(signals.length === 0, "unfocused app cannot dispatch");
   current = true;

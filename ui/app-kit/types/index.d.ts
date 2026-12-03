@@ -255,6 +255,7 @@ export interface ScreenBridgeRuntimeOverrides {
 export interface ScreenBridgeCallOptions {
   quiet?: boolean;
   keepAliveOnForbidden?: boolean;
+  /** Optional read deadlines are not supported for slots, declared writes, or single-flight verbs. */
   timeoutMs?: number;
   keepAliveOnTimeout?: boolean;
 }

@@ -1169,6 +1169,48 @@ test("optional read deadlines preserve records after timeout and never weaken wr
   assert.equal(bridge.getState().status, "error");
 });
 
+test("single-flight deadlines cannot release a host operation early", async () => {
+  const bridge = createScreenBridge({
+    tag: "notes", records: true, timeoutMs: 80, maxInFlight: 2,
+    calls: { "records.csv.preview": [], "records.csv.check": [], "exact.read": [], "records.create": [], "assist.read": [] },
+    slots: { "records.export": [] },
+    singleFlight: ["records.csv.", "exact.read"],
+    writeVerbs: ["records.create"],
+  });
+  const { host, inbox } = startBridge(bridge);
+  host.postMessage(fullPush({ actions: ["records.csv.preview", "records.csv.check", "exact.read", "records.create", "records.export", "assist.read"] }));
+  await waitFor(() => bridge.getState().status === "ready", "bridge ready");
+  const { scope } = bridge.getSnapshot();
+
+  for (const options of [{ timeoutMs: 10 }, { keepAliveOnTimeout: true }, { timeoutMs: 10, keepAliveOnTimeout: true }]) {
+    for (const verb of ["records.csv.preview", "exact.read", "records.create"]) {
+      await assert.rejects(bridge.call(scope, verb, {}, options), (err) => err.status === 400);
+    }
+    await assert.rejects(bridge.slot(scope, "records.export", {}, "footer", options), (err) => err.status === 400);
+  }
+  await tick();
+  assert.equal(inbox.filter((m) => m.op === "call" || m.op === "slot").length, 0);
+
+  const preview = bridge.call(scope, "records.csv.preview", {});
+  const request = await waitFor(() => inbox.find((m) => m.verb === "records.csv.preview"), "preview");
+  await assert.rejects(bridge.call(scope, "records.csv.check", {}), (err) => err.status === 429);
+  const other = bridge.call(scope, "assist.read", {});
+  const otherRequest = await waitFor(() => inbox.find((m) => m.verb === "assist.read"), "other read");
+  await assert.rejects(bridge.call(scope, "exact.read", {}), (err) => err.status === 429);
+  host.postMessage({ v: 2, op: "reply", id: otherRequest.id, ok: true, data: {} });
+  await other;
+  host.postMessage({ v: 2, op: "reply", id: request.id, ok: true, data: {} });
+  await preview;
+  const next = bridge.call(scope, "records.csv.check", {});
+  const nextRequest = await waitFor(() => inbox.find((m) => m.verb === "records.csv.check"), "next preview");
+  const nextTimeout = assert.rejects(next, (err) => err.status === 504);
+  await assert.rejects(bridge.call(scope, "records.csv.preview", {}), (err) => err.status === 429);
+  await nextTimeout;
+  assert.equal(bridge.getState().status, "error");
+  host.postMessage({ v: 2, op: "reply", id: nextRequest.id, ok: true, data: {} });
+  await assert.rejects(bridge.call(scope, "records.csv.preview", {}), (err) => err.status === 504);
+});
+
 test("createScreenBridge supports actions/media tool, asset, and state channels", async () => {
   const bridge = createScreenBridge({ tag: "studio", actions: true, media: true, locale: true, calls: { "social.drafts.list": [] } });
   const { host, inbox } = startBridge(bridge);
@@ -1589,6 +1631,22 @@ async function catalogFixture(timeoutMs = 100) {
   await waitFor(() => bridge.getState().status === "ready", "catalog bridge ready");
   return { bridge, scope: bridge.getSnapshot().scope, host, inbox };
 }
+
+test("single-flight catalogue timeout retires rather than unlocking a pending host call", async () => {
+  const bridge = createScreenBridge({
+    tag: "notes", records: true, catalog: true, timeoutMs: 30, singleFlight: ["catalog."],
+  });
+  const { host, inbox } = startBridge(bridge);
+  host.postMessage(fullPush({ actions: ["catalog.call", "catalog.confirm", "catalog.status"] }));
+  await waitFor(() => bridge.getState().status === "ready", "catalog bridge ready");
+  const { scope } = bridge.getSnapshot();
+  const pending = bridge.catalog(scope, "lookup", catalogInput, "request-flight-1");
+  const timedOut = assert.rejects(pending, (err) => err.status === 504);
+  await waitFor(() => inbox.find((message) => message.verb === "catalog.call"), "catalog call");
+  await assert.rejects(bridge.catalogStatus(scope, "lookup", catalogInput, "request-flight-1"), (err) => err.status === 429);
+  await timedOut;
+  assert.equal(bridge.getState().status, "error");
+});
 
 test("catalogue direct free receipt goes through one call and no host slot", async () => {
   const { bridge, scope, host, inbox } = await catalogFixture();

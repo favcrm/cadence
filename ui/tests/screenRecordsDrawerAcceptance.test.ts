@@ -6,12 +6,23 @@ import type * as ReactModule from "react";
 import type * as ReactDomModule from "react-dom/client";
 import type * as LocaleModule from "../src/lib/locale";
 import type ScreenOutletComponent from "../src/features/workspace-apps/screen/ScreenOutlet";
+import { textAssistMatchesSelection } from "../src/features/workspace-apps/screen/screenProtocol";
 
 declare function require(name: string): any;
 export {};
 function assert(value: unknown, why: string): asserts value {
   if (!value) throw new Error(why);
 }
+const minutes = { kind: "minutes_record" as const, record_id: "record-a", revision: 1 };
+const draft = { kind: "social_draft" as const, draft_id: "record-a", revision: 1 };
+const brief = { kind: "social_manual_brief" as const, brief: "Launch" };
+assert(!textAssistMatchesSelection("summary", minutes, null, null), "a saved record needs a host selection");
+assert(textAssistMatchesSelection("summary", minutes, "record-a", null), "matching route admits the record");
+assert(textAssistMatchesSelection("content_draft", draft, null, "record-a"), "matching drawer admits the draft");
+assert(!textAssistMatchesSelection("content_draft", draft, "record-b", "record-a"), "conflicting host IDs refuse the draft");
+assert(!textAssistMatchesSelection("content_draft", draft, "record-b", null), "a different selected ID refuses the draft");
+assert(!textAssistMatchesSelection("content_draft", brief, "record-a", null), "manual brief cannot replace a selected saved record");
+assert(textAssistMatchesSelection("content_draft", brief, null, null), "an unselected manual brief remains available");
 const { Window } = require("happy-dom");
 const win = new Window({ url: "http://localhost/apps/records-drawer-acceptance", settings: { fetch: { interceptor: {
   beforeAsyncRequest: async ({ window }: { window: any }) => new window.Response("<!doctype html><title>Records acceptance</title>", { headers: { "Content-Type": "text/html" } }),

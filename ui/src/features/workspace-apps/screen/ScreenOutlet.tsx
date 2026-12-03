@@ -11,7 +11,7 @@ import ScreenSlotLayer from "./ScreenSlotLayer";
 import ScreenAudioModal from "./ScreenAudioModal";
 import CustomerSharing from "./CustomerSharing";
 import { createScreenAudioSession, type ScreenAudioSessionController } from "./screenAudioSession";
-import { parseDraftImageRef, parseUploadImageRef, SOCIAL_SOURCES_INVALIDATED, type ActionResult, type AudioSessionRequest, type ScreenAudioMode, type ScreenPush, type ScreenSurfaceRole } from "./screenProtocol";
+import { parseDraftImageRef, parseUploadImageRef, SOCIAL_SOURCES_INVALIDATED, textAssistMatchesSelection, type ActionResult, type AudioSessionRequest, type ScreenAudioMode, type ScreenPush, type ScreenSurfaceRole } from "./screenProtocol";
 import { DrawerRestorer } from "./drawerRestore";
 import { SourcesInvalidator } from "./sourcesInvalidation";
 import { workspaceApps } from "../workspaceApps";
@@ -801,10 +801,10 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         container.current.replaceChildren(frame);
         if (!frame.contentWindow) { pending = { kind: "frame_unavailable" }; throw new Error("Screen frame unavailable"); }
         activeFrameWindow = frame.contentWindow;
-        const assistCurrent = () => isCurrent() && channel.current === owned && mounted.current === receipt &&
+        const assistCurrent = (requireFocus = true) => isCurrent() && channel.current === owned && mounted.current === receipt &&
           !assistSurface.current.readOnly && assistSurface.current.surfaceRole === surfaceRole &&
           assistSurface.current.surfaceRole !== "canvas" && assistSurface.current.presentation === presentation &&
-          document.visibilityState === "visible" && document.hasFocus() && document.activeElement === frame;
+          document.visibilityState === "visible" && (!requireFocus || (document.hasFocus() && document.activeElement === frame));
         const retireAssist = () => owned?.cancelTextAssist();
         frame.addEventListener("blur", retireAssist);
         document.addEventListener("visibilitychange", () => {
@@ -980,13 +980,11 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
               current: assistCurrent,
               available: textAssistAvailable,
               currentContext: (purpose, context) => {
-                if (purpose === "summary" ? context.kind !== "minutes_record" : context.kind === "minutes_record") return false;
                 const selected = frameRoute(receipt.navigation, receipt.tag, navigationCallbacks.current).record_id;
                 const drawer = assistDrawerContext.current;
                 const drawerId = object(drawer) && typeof drawer.record_id === "string" ? drawer.record_id :
                   object(drawer) && typeof drawer.draft_id === "string" ? drawer.draft_id : null;
-                const id = context.kind === "minutes_record" ? context.record_id : context.kind === "social_draft" ? context.draft_id : null;
-                return (!selected || selected === id) && (!drawerId || drawerId === id);
+                return textAssistMatchesSelection(purpose, context, selected, drawerId);
               },
               request: (purpose, input, signal) =>
                 requestTextAssist({ ...input, purpose, action_token: actionToken!, locale: presentationLocale.current === "zh-TW" ? "zh-HK" : "en" }, signal),

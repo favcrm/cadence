@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type RefObject } from "react";
+import { tabbable } from "tabbable";
 import { useLocale } from "./locale";
 import { requestTextAssist, subscribeTextAssist, textAssistAvailable, type TextAssistPurpose } from "./textAssist";
 
@@ -55,6 +56,10 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
     setEditedDraft({ scope, draft: event.currentTarget.value });
   };
 
+  // A thread revision retires a pending or visible suggestion, but is not a
+  // typing event and must not schedule another paid request.
+  useLayoutEffect(() => { invalidate(); }, [invalidationKey]);
+
   useLayoutEffect(() => {
     const editedHere = editedDraft?.scope === scope && editedDraft.draft === draft;
     if (!active || draft.length > MAX_DRAFT || likelyCredential.test(draft) ||
@@ -83,7 +88,7 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
       request.abort();
       if (controller.current === request) controller.current = null;
     };
-  }, [active, draft, editedDraft, editor, locale, maxLength, purpose, scope, invalidationKey]);
+  }, [active, draft, editedDraft, editor, locale, maxLength, purpose, scope]);
 
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>, onAccept: (next: string) => void): boolean => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
@@ -103,12 +108,18 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
     const input = event.currentTarget;
     if (accepted.current) {
       setCandidate(null);
-      void accepted.current(accepted.signal).then(current => {
-        if (!current || accepted.signal.aborted || input.ownerDocument.activeElement !== input || !atEnd(input, draft)) return;
+      void accepted.current(accepted.signal).catch(() => false).then(current => {
+        if (accepted.signal.aborted || input.ownerDocument.activeElement !== input || !atEnd(input, draft)) return;
+        if (!current) {
+          const targets = tabbable(input.ownerDocument.body);
+          const index = targets.indexOf(input);
+          if (index !== -1) targets[index + 1]?.focus();
+          return;
+        }
         invalidate();
         setEditedDraft(null);
         onAccept(draft + accepted.text);
-      }).catch(() => {});
+      });
     } else {
       invalidate();
       setEditedDraft(null);
