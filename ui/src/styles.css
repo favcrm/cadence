@@ -164,7 +164,7 @@ body {
   color: var(--board-nav-current-fg);
 }
 /* The sidebar footer's account trigger (CAD-1312): one compact 36px
-   line — avatar, name and role, the up-chevron at the edge. */
+   line — avatar and name, with the up-chevron at the edge. */
 .navlink.account-row {
   width: 100%;
   min-width: 0;

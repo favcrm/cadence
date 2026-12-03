@@ -9,6 +9,7 @@ export interface McpActivity {
   effect?: string;
   success?: string;
   completedLabel?: string;
+  showArguments?: true;
   fields: Field[];
 }
 
@@ -25,6 +26,15 @@ export function describeMcpActivity(host: string, tool: string, args: Args, visi
   const operation = !broker ? tool : typeof args.tool_id === "string" && /^[a-zA-Z0-9][\w.:-]{0,159}$/.test(args.tool_id) ? args.tool_id : null;
   const input = !broker ? args : nested && typeof nested === "object" && !Array.isArray(nested) ? nested as Args : null;
   const fields: Field[] = [];
+  if (host === "api.favcrm.io" && tool === "find_tools") {
+    return {
+      operation, fields,
+      title: "Look up available merchant tools",
+      impact: "Read only",
+      effect: "Lists available merchant tools without running any of them.",
+      showArguments: true,
+    };
+  }
   if (host !== "emw-mcp.simplebuild.site" || !input) return broker ? { operation, fields } : undefined;
 
   const text = (label: string, value: unknown) => {

@@ -1,11 +1,10 @@
 /** Master's ticket proposal in the thread (AOS-517 / CAD-2188).
  *
  *  The board projects a `ticket_proposal` entry after the `propose_ticket`
- *  tool result. Its payload is the whole card, so this module only validates
- *  it and performs the one confirmed write: create the ticket (the proposal id
- *  is the idempotency key, so a retry cannot mint a second one) and then assign
- *  it to the agent profile. Nothing here runs until the person clicks. */
+ *  tool result. Nothing here runs until the person confirms the card.
+ *  The board's start receipt, not a successful HTTP status alone, proves assignment. */
 
+import { ApiError } from "../../lib/apiError";
 import { PROJECT_KEY } from "../../lib/projectKey";
 
 export type TicketProposal = {
@@ -15,6 +14,7 @@ export type TicketProposal = {
   title: string;
   brief: string;
   agent: { id: string; name: string };
+  artifacts: { artifact_id: string; version: number }[];
   tools: string[];
   /** Who can read the ticket once it exists. Only the company-wide card is known. */
   visibility: "company";
@@ -71,20 +71,45 @@ export function parseTicketProposal(
     !tools.every((tool) => typeof tool === "string" && tool !== "")
   )
     return null;
+  const artifacts: TicketProposal["artifacts"] = [];
+  if (payload.artifact_ids !== undefined) {
+    if (!Array.isArray(payload.artifact_ids) || payload.artifact_ids.length > 20) return null;
+    const ids = new Set<string>();
+    for (const raw of payload.artifact_ids) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+      const { artifact_id, version } = raw as { artifact_id?: unknown; version?: unknown };
+      if (
+        typeof artifact_id !== "string" ||
+        !/^art-[A-Za-z0-9]{1,40}$/.test(artifact_id) ||
+        ids.has(artifact_id) ||
+        typeof version !== "number" ||
+        !Number.isSafeInteger(version) ||
+        version < 1
+      ) return null;
+      ids.add(artifact_id);
+      artifacts.push({ artifact_id, version });
+    }
+  }
   return {
     id,
     project,
     title,
     brief,
     agent: { id: agentId, name: agentName },
+    artifacts,
     tools,
     visibility: "company",
     ...(ticket !== null && outcome !== undefined ? { ticket, run: outcome } : {}),
   };
 }
 
-/** The two board writes this card makes, narrowed so a test can supply them. */
+/** Confirmed start and the artifact-free compatibility writes. */
 export type TicketProposalClient = {
+  startProposal: (
+    id: string,
+    request: { project: string; title: string; body: string; agent: string; confirm_artifacts?: true },
+  ) => Promise<unknown>;
+  meta: () => Promise<{ hosted: boolean; session?: { origin?: string } | null }>;
   create: (req: {
     project: string;
     title: string;
@@ -108,7 +133,9 @@ export type TicketProposalClient = {
 export type CreateAndAssignOutcome =
   | { ticket: string; state: "assigned" }
   /** The ticket exists but this card did not (or cannot) assign it. */
-  | { ticket: string; state: "replayed" | "owned" | "unconfirmed"; error?: string };
+  | { ticket: string; state: "replayed" | "owned" | "refused" | "unconfirmed"; error?: string; retry?: true };
+
+export class ProposalOutcomeUnconfirmed extends Error {}
 
 export type ProposalCapabilityGroup = {
   id: string;
@@ -230,10 +257,65 @@ export function proposalCapabilities(tools: readonly string[]): ProposalCapabili
   return groups;
 }
 
+function fromStartReceipt(value: unknown, proposal: TicketProposal): CreateAndAssignOutcome {
+  const response = value as {
+    issue?: { id?: unknown };
+    receipt?: { proposal?: unknown; ticket?: unknown; agent?: unknown; owner?: unknown; state?: unknown; reason?: unknown };
+  } | null;
+  const receipt = response?.receipt;
+  const ticket = receipt?.ticket;
+  const agent = `agents/${proposal.agent.id}`;
+  if (
+    typeof ticket !== "string" || ticket === "" || response?.issue?.id !== ticket ||
+    receipt?.proposal !== proposal.id || receipt.agent !== agent ||
+    (receipt.owner !== null && typeof receipt.owner !== "string") ||
+    (receipt.state !== "assigned" && receipt.state !== "refused" && receipt.state !== "pending")
+  ) throw new Error("The board did not confirm the proposal outcome.");
+  if (receipt.state === "assigned" && receipt.owner === agent) return { ticket, state: "assigned" };
+  if (receipt.owner !== null) return { ticket, state: "owned" };
+  if (receipt.state === "refused") {
+    const retry = receipt.reason === "agent_unknown" || receipt.reason === "agent_not_permitted";
+    return { ticket, state: "refused", ...(retry ? { retry: true } : {}) };
+  }
+  return receipt.state === "pending"
+    ? { ticket, state: "unconfirmed", retry: true }
+    : { ticket, state: "replayed" };
+}
+
 export async function createAndAssign(
   client: TicketProposalClient,
   proposal: TicketProposal,
+  resume = false,
 ): Promise<CreateAndAssignOutcome> {
+  try {
+    const response = await client.startProposal(proposal.id, {
+      project: proposal.project,
+      title: proposal.title,
+      body: proposal.brief,
+      agent: proposal.agent.id,
+      ...(proposal.artifacts.length ? { confirm_artifacts: true as const } : {}),
+    });
+    return fromStartReceipt(response, proposal);
+  } catch (error) {
+    const missingNativeRoute = error instanceof ApiError && error.status === 404 &&
+      error.code === undefined && error.message === "no such write route";
+    // The hosted board emits this only when the hub lacks the start method, before any write.
+    const unsupported = error instanceof ApiError && error.status === 501 && error.code === "unsupported";
+    if (resume || (!missingNativeRoute && !unsupported)) {
+      if (!resume && error instanceof ApiError && error.status >= 400 && error.status < 500 &&
+        error.status !== 408 && (error.status !== 404 || error.code !== undefined)) throw error;
+      throw new ProposalOutcomeUnconfirmed(error instanceof Error ? error.message : String(error));
+    }
+    if (proposal.artifacts.length) throw new Error("This board cannot start proposals with input artifacts.");
+    if (missingNativeRoute) {
+      // An unstructured 404 is only conclusive on a known native board.
+      const meta = await client.meta().catch(() => null);
+      if (meta?.hosted !== false || meta.session?.origin === "public") {
+        throw new ProposalOutcomeUnconfirmed("The board did not confirm the proposal outcome.");
+      }
+    }
+  }
+
   const created = await client.create({
     project: proposal.project,
     title: proposal.title,

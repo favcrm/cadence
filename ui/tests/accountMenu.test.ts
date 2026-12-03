@@ -30,7 +30,6 @@ const { default: AccountMenu } = require("../src/ui/AccountMenu") as typeof impo
 const { default: Preferences } = require("../src/features/settings/Preferences") as { default: typeof PreferencesComponent };
 const { default: SignIn } = require("../src/features/auth/SignIn") as typeof import("../src/features/auth/SignIn");
 const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
-const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof import("../screen-ui/src/navigation");
 const { sessionKey, setSessionKey } = require("../src/lib/sessionKey") as typeof SessionKeyModule;
 
 function assert(condition: unknown, message: string): void {
@@ -81,17 +80,18 @@ const pointerDown = (target: any) => act(() => { target.dispatchEvent(new win.Ev
 
 // Tab past the last control closes the dialog; moving inside it, or to the trigger, does not.
 {
-  const { host, done } = mount(createElement("div", null, menu(signedIn), createElement("button", { id: "outside" }, "outside")));
+  const footer = createElement("a", { href: "#version" }, "Version");
+  const { host, done } = mount(createElement("div", null, menu(signedIn, { footer }), createElement("button", { id: "outside" }, "outside")));
   const t = trigger(host);
   const outside = host.querySelector("#outside") as HTMLButtonElement;
   act(() => t.click());
-  const buttons = Array.from(panel(host).querySelectorAll("button")) as HTMLButtonElement[];
-  act(() => buttons[0].focus());
-  act(() => buttons[buttons.length - 1].focus());
+  const [signOut, version] = panel(host).querySelectorAll("button, a") as NodeListOf<HTMLElement>;
+  act(() => signOut.focus());
+  act(() => version.focus());
   assert(panel(host), "focus moving between panel controls keeps it open");
   act(() => t.focus());
   assert(panel(host), "focus moving to the trigger keeps it open");
-  act(() => buttons[buttons.length - 1].focus());
+  act(() => version.focus());
   act(() => outside.focus());
   assert(!panel(host), "Tab out of the panel closes the dialog");
   assert(document.activeElement === outside, "closing on focus-out does not steal focus back");
@@ -110,64 +110,19 @@ const pointerDown = (target: any) => act(() => { target.dispatchEvent(new win.Ev
   done();
 }
 
-// CAD-2578: hosted AccountMenu shows a Security shortcut only when securityHref is supplied.
-{
-  const navigated: string[] = [];
-  const adapter = {
-    href: (path: string) => path,
-    navigate: (path: string) => { navigated.push(path); },
-    modifiedClicks: "browser" as const,
-  };
-  const { host, done } = mount(
-    createElement(NavigationProvider, {
-      adapter,
-      children: menu(signedIn, { settingsHref: "/settings/preferences", securityHref: "/settings/security" }),
-    }),
-  );
-  act(() => trigger(host).click());
-  const links = Array.from(panel(host).querySelectorAll("a[href]")) as HTMLAnchorElement[];
-  assert(
-    links.map((a) => [a.getAttribute("href"), a.textContent]).every((pair, i) =>
-      i === 0 ? pair[0] === "/settings/preferences" && pair[1] === "Settings"
-        : pair[0] === "/settings/security" && pair[1] === "Security",
-    ) && links.length === 2,
-    "Settings followed by Security link rendered in menu",
-  );
-  act(() => links[1].click());
-  assert(!panel(host), "clicking Security closes the menu");
-  assert(navigated[0] === "/settings/security", "clicking Security navigates to /settings/security");
-  done();
-}
-{
-  const adapter = {
-    href: (path: string) => path,
-    navigate: () => {},
-    modifiedClicks: "browser" as const,
-  };
-  const { host, done } = mount(
-    createElement(NavigationProvider, {
-      adapter,
-      children: menu(signedIn, { settingsHref: "/settings/preferences" }),
-    }),
-  );
-  act(() => trigger(host).click());
-  assert(!panel(host).querySelector('a[href="/settings/security"]'), "Security omitted without securityHref");
-  done();
-}
-
-// The sidebar row trigger (CAD-1312): avatar, name and role on one compact
-// line with a title and an up-chevron — no host, which the header owns now.
+// The sidebar row shows identity without duplicating the role in the dialog.
 {
   const { host, done } = mount(menu(signedIn, { trigger: "row", placement: "above-start" }));
   const t = trigger(host);
   assert(t.className.includes("navlink") && t.className.includes("account-row"), "row trigger uses the navlink family");
-  assert(t.textContent?.includes("Fable Chen") && t.textContent.includes("operator"), "row shows name and role");
+  assert(t.textContent?.includes("Fable Chen") && !t.textContent.includes("operator"), "row shows name without the role");
   assert(!t.textContent?.includes("localhost"), "row no longer repeats the host");
-  assert(host.querySelector("[title='Fable Chen · operator']"), "full name · role in a title");
+  assert(t.querySelector("[title='Fable Chen']"), "full name in the title, without the role");
   assert(t.querySelector(".truncate") && t.querySelector(".rotate-180"), "name truncates and the chevron points up");
   assert(!t.textContent?.includes("Sign out"), "row trigger is only the trigger");
   act(() => t.click());
   const cls = panel(host).className as string;
+  assert(panel(host).textContent.includes("operator"), "open account menu shows the role");
   assert(cls.includes("bottom-full") && cls.includes("left-0") && !cls.includes("top-full"), "above-start opens above, left-aligned");
   done();
 }

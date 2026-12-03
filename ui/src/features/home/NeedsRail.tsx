@@ -5,7 +5,7 @@ import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssign
 import { activityTimeMs } from "../../lib/fmt";
 import { ageWords, kindSpec, stagedNeed, todoSplit, updateTitle, withStaged, type HomeNeed } from "./needs";
 import StagedWriteDetail, { noticeText } from "../decisions/StagedWriteDetail";
-import { ageText, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
+import { ageText, countNonLegacyRequests, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isLegacyExternalRequest, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
 import { mcpActivitySubject, mcpActivityTitle } from "../decisions/mcpActivity";
 import { homeDecisions, useDecisions } from "../decisions/useDecisions";
 import AgentUpdates from "./AgentUpdates";
@@ -156,19 +156,22 @@ export default function NeedsRail({
   const routineProposals = (overviewData?.routine_proposals ?? []).filter((p) => !local.decidedRoutines.has(p.id));
   const routineStepHolds = (overviewData?.routine_step_holds ?? []).filter((run) => !local.decidedRoutines.has(run.id));
 
-  const { stagedCards, pendingToolReceipts } = useMemo(() => {
+  const { stagedCards, pendingToolReceipts, legacyRequests } = useMemo(() => {
     const stagedCards: HomeNeed[] = [];
     const pendingToolReceipts: StagedWrite[] = [];
+    const legacyRequests: StagedWrite[] = [];
     for (const write of staged.pending) {
       if (isExternalToolDecision(write) &&
           (hasPendingExternalUncertainty(write) || staged.attempts.get(write.id)?.phase === "unconfirmed")) {
         pendingToolReceipts.push(write);
+      } else if (isLegacyExternalRequest(write, staged.externalApprovalReceipts)) {
+        legacyRequests.push(write);
       } else {
         stagedCards.push(stagedNeed(write, t));
       }
     }
-    return { stagedCards, pendingToolReceipts };
-  }, [staged.pending, staged.attempts, t]);
+    return { stagedCards, pendingToolReceipts, legacyRequests };
+  }, [staged.pending, staged.attempts, staged.externalApprovalReceipts, t]);
   const todo = useMemo(() => withStaged(split.todo.filter((need) =>
     need.action.type !== "merge" || readOnly ||
       !managedDelivery?.replaces(need.action.issue, need.action.pr, need.action.sha),
@@ -411,7 +414,8 @@ export default function NeedsRail({
   const visibleApprovals = expanded ? approvals : approvals.slice(0, APPROVAL_PREVIEW);
   const settled = unifiedTodos.filter((row) => row.kind === "need" && isDone(row.need));
 
-  const count = pending.length + pendingToolReceipts.length + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
+  const waitingReceipts = countNonLegacyRequests(pendingToolReceipts, staged.externalApprovalReceipts);
+  const count = pending.length + waitingReceipts + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
   const countKnown =
     !deliveryLoading &&
     (Boolean(overviewData) ||
@@ -460,10 +464,17 @@ export default function NeedsRail({
     setReview({ queue, at });
   };
 
+  const stagedQueue = useCallback((id: string) => {
+    const write = staged.pending.find((row) => row.id === id);
+    if (!write) return [];
+    if (isLegacyExternalRequest(write, staged.externalApprovalReceipts)) return [id];
+    return staged.pending.filter((row) => !isLegacyExternalRequest(row, staged.externalApprovalReceipts)).map((row) => row.id);
+  }, [staged.pending, staged.externalApprovalReceipts]);
+
   // CAD-2364: a chip in the thread opens the same review card, over what is waiting now.
   const openStaged = useRef<(id: string, opener: HTMLElement) => void>(() => {});
   openStaged.current = (id: string, opener: HTMLElement) => {
-    const queue = staged.pending.map((w) => w.id);
+    const queue = stagedQueue(id);
     const at = queue.indexOf(id);
     if (at >= 0) reviewStaged(queue, at, opener);
   };
@@ -499,7 +510,7 @@ export default function NeedsRail({
       return;
     }
     handledActionRef.current = deepLinkActionId;
-    const queue = staged.pending.map((w) => w.id);
+    const queue = stagedQueue(deepLinkActionId);
     const at = queue.indexOf(deepLinkActionId);
     if (at >= 0) {
       setDeepLinkNotice(null);
@@ -520,7 +531,7 @@ export default function NeedsRail({
     setDeepLinkNotice(msg);
     onToast?.(msg);
     onClearDeepLinkAction?.();
-  }, [deepLinkActionId, decisionsOn, staged.phase, staged.pending, staged.decided, onClearDeepLinkAction, onToast, t]);
+  }, [deepLinkActionId, decisionsOn, staged.phase, stagedQueue, staged.decided, onClearDeepLinkAction, onToast, t]);
 
   const openDecision = (key: string, opener?: HTMLElement) => {
     const stagedCard = cards.find((n) => n.key === key && n.action.type === "staged");
@@ -929,7 +940,7 @@ export default function NeedsRail({
       .filter((row) => feedFilter === "all" || (feedFilter === "tickets" || feedFilter === "workspace"
         ? row.scope === feedFilter : row.categories.includes(feedFilter)))
       .sort((a, b) => b.at - a.at);
-    const hasAttention = attention.length > 0 || needsAttention.length > 0;
+    const hasAttention = attention.length > 0 || legacyRequests.length > 0 || needsAttention.length > 0;
     return (
       <div
         className="rail-scroll activity-scroll min-h-0"
@@ -967,6 +978,26 @@ export default function NeedsRail({
               <div className="activity-section-head"><h3>{t("Needs attention")}</h3></div>
               <ul className="rail-cards todo-list">
                 {attention.map(renderUnifiedTodoItem)}
+                {legacyRequests.map((write) => {
+                  const activity = write.customMcp?.activity;
+                  const source = write.customMcp?.connectionName ?? write.app;
+                  const subject = mcpActivitySubject(activity, t);
+                  return (
+                    <li key={`legacy:${write.id}`} className="needrow">
+                      <RailCard
+                        tone="warn"
+                        statusLabel={t("Outcome unconfirmed")}
+                        source={source ? <bdi>{isolate(source)}</bdi> : t("Workspace")}
+                        title={<bdi>{isolate(activity ? mcpActivityTitle(activity, t) : titleOf(write, t))}</bdi>}
+                        subject={subject ? <bdi>{isolate(subject)}</bdi> : undefined}
+                        age={ageText(write.createdAt, t)}
+                        meta={activity?.impact ? t(activity.impact) : t("External")}
+                        external
+                        onOpen={(event) => reviewStaged([write.id], 0, event.currentTarget)}
+                      />
+                    </li>
+                  );
+                })}
                 {needsAttention}
               </ul>
             </section>
@@ -1116,7 +1147,7 @@ export default function NeedsRail({
         readOnly={readOnly}
         onCheckDecision={(id) => homeDecisions.checkDecision(id)}
         onReviewDecision={(id) => {
-          const queue = staged.pending.map((write) => write.id);
+          const queue = stagedQueue(id);
           const at = queue.indexOf(id);
           if (at < 0) return;
           closeFeedDetail(false);

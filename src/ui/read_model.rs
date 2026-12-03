@@ -4,11 +4,11 @@
 //!
 //! - **Tracker**: every issue folder is parsed once and kept with a
 //!   stamp — `(inode, size, mtime)` of `issue.md` and of each comment and
-//!   artifact. A read re-stamps the folders (a few thousand `lstat`s, no
-//!   reads) and re-parses only the folders whose stamp moved, so the
-//!   index is never staler than the request: a `cadence issue …` write
-//!   shows on the next read. Views (derived status, links, readiness)
-//!   are cached per tracker generation, notes-dir stamp and job state.
+//!   artifact. A read uses a metadata scan started after it arrived at
+//!   the tracker, sharing one only with readers that were already waiting.
+//!   Only folders whose stamps moved are re-parsed, so a completed tracker
+//!   write still shows on the next read. Views are cached per tracker
+//!   generation, notes-dir stamp and job state.
 //! - **Daemon**: one `agent_list` (with the per-agent board slice) and one
 //!   `job_list` (with each job's tasks) make a snapshot. While a board
 //!   stream is open, one shared watcher refreshes it every second and
@@ -175,6 +175,8 @@ struct ViewsKey {
 struct Tracker {
     /// `project/id` → entry.
     entries: HashMap<String, Entry>,
+    /// Start of the last completed metadata scan, independent of `gen`.
+    scan_started: Option<Instant>,
     /// Bumped whenever any folder was added, removed or re-parsed.
     gen: u64,
     views: HashMap<ViewsKey, Arc<Vec<board::View>>>,
@@ -360,8 +362,19 @@ fn notes_stamp(dir: &Path) -> u64 {
 }
 
 impl Tracker {
-    /// Re-stamp every issue folder and re-parse the ones that moved.
-    fn refresh(&mut self, pm_dir: &Path) {
+    /// Re-stamp every issue folder and re-parse those that moved, unless
+    /// a completed scan already covered this request.
+    fn refresh(&mut self, pm_dir: &Path, requested_at: Instant) {
+        if self
+            .scan_started
+            .is_some_and(|started| requested_at < started)
+        {
+            return;
+        }
+        // Publish the start only after the whole scan completes. If it
+        // unwinds, the next reader must refresh rather than reusing it.
+        self.scan_started = None;
+        let started = Instant::now();
         let mut seen = HashSet::new();
         let mut changed = false;
         for p in project::list(pm_dir).unwrap_or_default() {
@@ -403,6 +416,9 @@ impl Tracker {
             self.views.clear();
             self.revs = None;
         }
+        #[cfg(test)]
+        tests::pause_tracker(tests::TrackerPoint::AfterWalk);
+        self.scan_started = Some(started);
     }
 
     /// The loaded issues, `load_all` order, optionally one project's.
@@ -1136,6 +1152,17 @@ impl Model {
         })
     }
 
+    fn fresh_tracker(&self, pm_dir: &Path) -> MutexGuard<'_, Tracker> {
+        // Capture the request before waiting for the scan lock. A scan
+        // already underway could have missed a write that this read must see.
+        let requested_at = Instant::now();
+        #[cfg(test)]
+        tests::pause_tracker(tests::TrackerPoint::BeforeLock);
+        let mut tracker = lock(&self.tracker);
+        tracker.refresh(pm_dir, requested_at);
+        tracker
+    }
+
     fn board_with(
         &self,
         pm: &Pm,
@@ -1144,8 +1171,7 @@ impl Model {
         readable: Option<&BTreeSet<String>>,
         scoped_jobs: Option<(&board::JobOutcomes, u64)>,
     ) -> BoardRead {
-        let mut t = lock(&self.tracker);
-        t.refresh(&pm.dir);
+        let mut t = self.fresh_tracker(&pm.dir);
         let jobs = scoped_jobs.unwrap_or((&snap.outcomes, snap.jobs_fp.unwrap_or(0)));
         let (_, views) = t.views(pm, project, Some(jobs), readable);
         BoardRead {
@@ -1187,8 +1213,8 @@ impl Model {
 
     /// A board write is about to answer — drop what the daemon side
     /// cached, and refuse anything read before now, so the writer's next
-    /// read sees its own write. Tracker writes need nothing more: the
-    /// next read re-stamps the folders.
+    /// read sees its own write. Tracker reads require a scan started
+    /// after the read requested the tracker, with no invalidation needed.
     pub(super) fn invalidate(&self) {
         self.mark_changed(Instant::now());
         // A fetch in flight may predate the write: its build is dropped
@@ -1203,11 +1229,7 @@ impl Model {
     /// The overview's tracker input and its key — the views' key plus
     /// the repo `HEAD`, so a commit alone rebuilds the overview too.
     fn tracker_views(&self, pm: &Pm) -> (u64, Arc<Vec<board::View>>) {
-        let (key, views) = {
-            let mut t = lock(&self.tracker);
-            t.refresh(&pm.dir);
-            t.views(pm, None, None, None)
-        };
+        let (key, views) = self.fresh_tracker(&pm.dir).views(pm, None, None, None);
         let mut h = DefaultHasher::new();
         (key, head_stamp(&pm.dir), self.delivery_stamp()).hash(&mut h);
         (h.finish(), views)
@@ -1263,8 +1285,7 @@ impl Model {
     /// plan or an intake row renders its title, so those stay in.
     fn overview_inputs(&self) -> Option<u64> {
         let pm = Pm::at(&self.pm_dir).ok()?;
-        let mut t = lock(&self.tracker);
-        t.refresh(&pm.dir);
+        let t = self.fresh_tracker(&pm.dir);
         Some(overview_inputs_fp(&pm, &t, self.delivery_stamp()))
     }
 
@@ -1379,8 +1400,7 @@ impl Model {
             return (None, None);
         };
         let (projects, inputs) = {
-            let mut t = lock(&self.tracker);
-            t.refresh(&pm.dir);
+            let t = self.fresh_tracker(&pm.dir);
             let projects = value_fp(&super::projects_payload(&pm, &project_counts(&t)));
             let inputs = overview_inputs_fp(&pm, &t, self.delivery_stamp());
             (projects, inputs)
@@ -1417,14 +1437,12 @@ impl Model {
     /// `/api/projects` from the indexed issues. Same bytes as a full
     /// collection load; the count does not read issue bodies again.
     pub(super) fn projects(&self, pm: &Pm) -> Value {
-        let mut t = lock(&self.tracker);
-        t.refresh(&pm.dir);
+        let t = self.fresh_tracker(&pm.dir);
         super::projects_payload(pm, &project_counts(&t))
     }
 
     pub(super) fn archived_projects(&self, pm: &Pm) -> Value {
-        let mut t = lock(&self.tracker);
-        t.refresh(&pm.dir);
+        let t = self.fresh_tracker(&pm.dir);
         super::stream::archived_projects_payload(pm, &project_counts(&t))
     }
 
@@ -2653,6 +2671,87 @@ mod tests {
         });
         let model = Arc::new(Model::new(Path::new("/nonexistent/state"), &pm.dir, fetch));
         (tmp, model, down, Box::new(write_card))
+    }
+
+    const TRACKER_TEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+    #[derive(PartialEq)]
+    pub(super) enum TrackerPoint {
+        BeforeLock,
+        AfterWalk,
+    }
+
+    struct TrackerPause {
+        point: TrackerPoint,
+        reached: Sender<()>,
+        resume: Receiver<()>,
+    }
+
+    std::thread_local! {
+        static TRACKER_PAUSE: std::cell::Cell<Option<TrackerPause>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    pub(super) fn pause_tracker(point: TrackerPoint) {
+        if let Some(pause) = TRACKER_PAUSE.take() {
+            if point == pause.point {
+                pause.reached.send(()).unwrap();
+                pause.resume.recv_timeout(TRACKER_TEST_TIMEOUT).unwrap();
+            } else {
+                TRACKER_PAUSE.set(Some(pause));
+            }
+        }
+    }
+
+    #[test]
+    fn tracker_reuses_a_scan_only_for_reads_already_waiting_when_it_started() {
+        let (tmp, model, _, _) = outage_fixture();
+        let pm = Pm::at(&tmp.path().join("pm")).unwrap();
+        let path = pm.dir.join("cadence/CAD-1/issue.md");
+        let issue = std::fs::read_to_string(&path).unwrap();
+        let replace_title = |title_line: &str| {
+            let next = path.with_extension("next");
+            std::fs::write(&next, issue.replace("title: first", title_line)).unwrap();
+            std::fs::rename(next, &path).unwrap();
+        };
+
+        std::thread::scope(|scope| {
+            let (model, pm) = (&model, &pm);
+            let read_at = |point| {
+                let (reached, paused) = mpsc::channel();
+                let (resume, released) = mpsc::channel();
+                let reader = scope.spawn(move || {
+                    TRACKER_PAUSE.set(Some(TrackerPause {
+                        point,
+                        reached,
+                        resume: released,
+                    }));
+                    model.tracker_views(pm).1
+                });
+                paused.recv_timeout(TRACKER_TEST_TIMEOUT).unwrap();
+                (reader, resume)
+            };
+
+            let (waiting, resume_waiting) = read_at(TrackerPoint::BeforeLock);
+            let (scanning, resume_scan) = read_at(TrackerPoint::AfterWalk);
+            replace_title("title: after");
+            let (later, resume_later) = read_at(TrackerPoint::BeforeLock);
+
+            resume_scan.send(()).unwrap();
+            assert_eq!(scanning.join().unwrap()[0].issue.front.title, "first");
+            resume_waiting.send(()).unwrap();
+            assert_eq!(waiting.join().unwrap()[0].issue.front.title, "first");
+            resume_later.send(()).unwrap();
+            assert_eq!(later.join().unwrap()[0].issue.front.title, "after");
+        });
+
+        // A reader tied with the scan start may have arrived second.
+        replace_title("title: third");
+        let mut tracker = lock(&model.tracker);
+        let scan_started = tracker.scan_started.unwrap();
+        tracker.refresh(&pm.dir, scan_started);
+        let (_, tied) = tracker.views(&pm, None, None, None);
+        assert_eq!(tied[0].issue.front.title, "third");
     }
 
     fn issue_frames(frames: &[Arc<str>]) -> Vec<String> {

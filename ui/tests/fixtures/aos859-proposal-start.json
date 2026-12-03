@@ -1,0 +1,32 @@
+{
+  "proposal": {
+    "id": "7f0f4a52-6a4d-4b4d-9a52-2f4d0b4f2a11",
+    "title": "Review the brief",
+    "brief": "Review the attached brief.",
+    "project": "synthetic",
+    "agent": { "id": "ap_11111111-1111-4111-8111-111111111111", "name": "reviewer" },
+    "tools": ["ticket_artifact_read"],
+    "visibility": "company",
+    "artifact_ids": [{ "artifact_id": "art-brief", "version": 3 }]
+  },
+  "request": {
+    "project": "synthetic",
+    "title": "Review the brief",
+    "body": "Review the attached brief.",
+    "agent": "ap_11111111-1111-4111-8111-111111111111",
+    "confirm_artifacts": true
+  },
+  "start": {
+    "receipt": {
+      "proposal": "7f0f4a52-6a4d-4b4d-9a52-2f4d0b4f2a11",
+      "ticket": "SYN-1",
+      "agent": "agents/ap_11111111-1111-4111-8111-111111111111",
+      "owner": "agents/ap_11111111-1111-4111-8111-111111111111",
+      "state": "assigned",
+      "reason": null,
+      "at": 1735689600000
+    },
+    "issue": { "id": "SYN-1" },
+    "replayed": false
+  }
+}
