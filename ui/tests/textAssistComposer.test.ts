@@ -25,7 +25,7 @@ const { setTextAssistPreference } = require<typeof Assist>("../src/lib/textAssis
 const AssistantComposer = require<typeof AssistantComposerModule>("../src/features/app-shell/chat/AssistantComposer").default;
 
 async function main() {
-  const sent: string[] = [];
+  const sent: unknown[] = [];
   const pending: Array<{ input: { request_id: string; draft: string }; signal: AbortSignal; reply(text: string): void }> = [];
   globalThis.fetch = async (path, init) => {
     assert.equal(path, "/api/text-assist");
@@ -59,7 +59,7 @@ async function main() {
   const paint = () => host.querySelector(".text-assist-ghost")?.textContent ?? null;
   const mount = (scope: string) => React.act(async () => {
     root.render(React.createElement(LocaleProvider, null,
-      React.createElement(AssistantComposer, { key: scope, density: "compact", storeKey: scope, block: null, onSend: (value: string) => { sent.push(value); } })));
+      React.createElement(AssistantComposer, { key: scope, density: "compact", storeKey: scope, block: null, onSend: value => { sent.push(value); } })));
   });
   await mount("cad2993-a");
   const textarea = host.querySelector("textarea")!;

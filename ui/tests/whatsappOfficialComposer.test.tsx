@@ -5,6 +5,7 @@ export {};
  */
 import type { MountReceipt } from "../src/features/workspace-apps/screen/screenLifecycle";
 import type { WhatsAppReplySelection } from "../src/features/workspace-apps/screen/WhatsAppReplyComposer";
+import type * as TextAssist from "../src/lib/textAssist";
 
 declare function require(name: string): any;
 
@@ -55,6 +56,7 @@ async function main() {
   ).default;
   const { recordServices } = require("../src/features/workspace-apps/screen/screenServices") as typeof import("../src/features/workspace-apps/screen/screenServices");
   const { parseChild } = require("../src/features/workspace-apps/screen/screenProtocol") as typeof import("../src/features/workspace-apps/screen/screenProtocol");
+  const { setTextAssistPreference } = require("../src/lib/textAssist") as typeof TextAssist;
 
   // 1. screenProtocol whatsapp-compose accepts Linked legacy, explicit linked, and explicit official IDs cleanly.
   assert(
@@ -121,6 +123,15 @@ async function main() {
   );
 
   const flush = () => React.act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const assistPosts: Record<string, unknown>[] = [];
+  globalThis.fetch = async (url, init) => {
+    assert(url === "/api/text-assist", `unexpected request: ${url}`);
+    if (init?.method !== "POST") return Response.json({ purposes: ["whatsapp_reply"] });
+    const body = JSON.parse(String(init.body));
+    assistPosts.push(body);
+    return Response.json({ request_id: body.request_id, completion: " We’re checking the sample." });
+  };
+  await React.act(async () => setTextAssistPreference(true));
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -149,6 +160,15 @@ async function main() {
               unreadCount: 1,
               handoffAt: null,
             },
+          };
+        }
+        if (op === "whatsapp.messages") {
+          return {
+            ok: true as const,
+            data: { contract: "agenticos.whatsapp-door.v1", messages: [
+              { type: "text", direction: "inbound", body: "Is the sample ready?", author: "Synthetic Recipient" },
+              { type: "image", direction: "inbound", body: "Do not use this media caption", media: { file: "image.jpg" } },
+            ] },
           };
         }
         if (op === "whatsapp.reply.prepare") {
@@ -214,6 +234,17 @@ async function main() {
 
     const textarea = host.querySelector<HTMLTextAreaElement>("textarea.app-chat-box")!;
     assert(!textarea.readOnly, "textarea enabled when official window is open");
+    await React.act(async () => textarea.focus());
+    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 270)); });
+    await flush();
+    assert(host.querySelector(".text-assist-ghost")?.textContent === " We’re checking the sample.", "verified composer shows a ghost reply");
+    assert(textarea.value === "", "the ghost is not written before Tab");
+    assert(assistPosts[0]?.source === "Incoming: Is the sample ready?", "only text from the current thread reaches the model");
+    assert(calls.some((c) => c.op === "whatsapp.messages" && c.args.provider === "official" &&
+      c.args.conversation_id === selection.conversationId && c.args.limit === 10), "history is scoped to the verified recipient");
+    await React.act(async () => { textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
+    assert(String(textarea.value) === " We’re checking the sample.", "Tab copies the editable reply");
+    assert(!calls.some((c) => c.op === "whatsapp.reply.prepare"), "Tab never authorizes a send");
     await React.act(async () => {
       const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set;
       setter?.call(textarea, "Official reply hello");
@@ -289,9 +320,12 @@ async function main() {
     assert(host.querySelector<HTMLTextAreaElement>("textarea.app-chat-box")?.readOnly === true, "textarea disabled in closed window");
     assert(host.querySelector<HTMLButtonElement>("button.wa-reply-send")?.disabled === true, "send disabled in closed window");
     assert(host.textContent?.includes("24-hour free-form reply window is closed"), "closed window explains template requirement");
+    await React.act(async () => host.querySelector<HTMLTextAreaElement>("textarea.app-chat-box")?.focus());
+    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 270)); });
+    assert(assistPosts.length === 1, "template-only conversations never request another suggestion");
   }
 
-  await React.act(async () => { root.unmount(); });
+  await React.act(async () => { setTextAssistPreference(false); root.unmount(); });
   host.remove();
   console.log("whatsapp official composer checks passed");
 }
