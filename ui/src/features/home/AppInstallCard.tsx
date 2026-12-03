@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { ApiError } from "../../lib/api";
 import type { Resource } from "../../lib/cacheCore";
 import { useTranslate } from "../../lib/locale";
@@ -14,10 +14,14 @@ import AppInstallDrawer from "./AppInstallDrawer";
 import { parseAppInstallRef, plainText, type AppInstallCardModel } from "./chatCards";
 import type { ThreadEntry } from "./thread";
 
-type AppRequestStatus = HostedAppRequestState | "unavailable";
+type AppRequestStatus = HostedAppRequestState | "unavailable" | "sending" | "unconfirmed";
 const appRequest: (appId: string) => Resource<AppRequestStatus> = cache.family<string, AppRequestStatus>(
   "chat:app-install-request",
   async (appId) => {
+    const current = appRequest(appId).get().data;
+    // A second card mounting while the write is in flight must not let an
+    // older status read re-enable either submit button.
+    if (current === "sending") return current;
     try {
       return await appExplorer.hostedRequestStatus(appId);
     } catch (error) {
@@ -25,7 +29,7 @@ const appRequest: (appId: string) => Resource<AppRequestStatus> = cache.family<s
         // An access refusal retires the receipt. A missing route or a
         // withdrawn listing can't invalidate a previously accepted request.
         if (error.status === 401 || error.status === 403) return "unavailable";
-        if ((error.status === 404 || error.status === 405) && appRequest(appId).get().data !== "pending") return "unavailable";
+        if ((error.status === 404 || error.status === 405) && current !== "pending" && current !== "unconfirmed") return "unavailable";
       }
       throw error;
     }
@@ -62,9 +66,6 @@ function InstallRecommendation({ model, density, text }: {
   const appsState = useQuery(resources.apps);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [installedNow, setInstalledNow] = useState(false);
-  const [busy, setBusy] = useState<"send" | "check" | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  const inFlight = useRef(false);
   const isOwner = writeBlock === null && operatorBlock === null;
   // Only the permission-scoped app list (or this owner's committed install)
   // proves the app can be opened. A member request receipt can prove presence.
@@ -87,28 +88,28 @@ function InstallRecommendation({ model, density, text }: {
   const isInstalled = canOpen || requestState === "installed";
   const pending = requestState === "pending";
   const failed = request?.status === "stale" || request?.status === "failed";
-  const canSend = requestState === "not_requested" && !failed && !request?.inFlight && !unconfirmed;
-  const canCheck = requestStore !== null && requestState !== "unavailable" && (pending || failed || unconfirmed);
+  const sending = requestState === "sending";
+  const unconfirmed = requestState === "unconfirmed";
+  const canSend = requestState === "not_requested" && !failed && !request?.inFlight;
+  const canCheck = requestState !== "unavailable" && (pending || failed || unconfirmed);
   const actOnRequest = async () => {
-    if (requestStore === null || inFlight.current || request?.inFlight || (!canSend && !canCheck)) return;
-    inFlight.current = true;
-    setBusy(canSend ? "send" : "check");
+    if (requestStore === null || requestStore.get().inFlight) return;
+    // Keep the intent from the rendered control: a Check action never
+    // becomes a submit, even if another card has just refreshed this app.
+    if (!canSend) {
+      if (canCheck) await requestStore.refresh();
+      return;
+    }
+    const live = requestStore.get();
+    if (live.status !== "ok" || live.data !== "not_requested") return;
     const generation = privateSessionGeneration();
+    requestStore.write(() => "sending");
     try {
-      if (canSend) {
-        const result = await appExplorer.requestHostedInstall(model.appKey);
-        if (generation === privateSessionGeneration()) requestStore.write(() => result);
-      } else {
-        await requestStore.refresh();
-        if (requestStore.get().status === "ok") setUnconfirmed(false);
-      }
+      const result = await appExplorer.requestHostedInstall(model.appKey);
+      if (generation === privateSessionGeneration()) requestStore.write(() => result);
     } catch {
-      // A write may have committed even if its receipt was lost. Read
-      // the status before offering another submit.
-      if (generation === privateSessionGeneration()) setUnconfirmed(true);
-    } finally {
-      inFlight.current = false;
-      setBusy(null);
+      // Every mounted copy now requires readback before offering another send.
+      if (generation === privateSessionGeneration()) requestStore.write(() => "unconfirmed");
     }
   };
   const catalogHref = `/apps/catalog/${encodeURIComponent(model.appKey)}`;
@@ -118,7 +119,7 @@ function InstallRecommendation({ model, density, text }: {
     ? { text: t("Installed"), tone: "ok" }
     : pending
       ? { text: t("Waiting on owner"), tone: "warn" }
-      : requestStore !== null && unconfirmed
+      : unconfirmed
         ? { text: t("Request not confirmed"), tone: "warn" }
         : failed
           ? { text: t("Request status unavailable"), tone: "muted" }
@@ -165,15 +166,15 @@ function InstallRecommendation({ model, density, text }: {
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              {!isInstalled && (canSend || canCheck) && (
+              {!isInstalled && (canSend || canCheck || sending) && (
                 <button
                   type="button"
-                  className={canSend ? "btn btn-sm" : "btn btn-sm btn-ghost"}
-                  aria-busy={busy !== null || undefined}
-                  aria-disabled={busy !== null || request?.inFlight || undefined}
+                  className={canSend || sending ? "btn btn-sm" : "btn btn-sm btn-ghost"}
+                  aria-busy={sending || request?.inFlight || undefined}
+                  aria-disabled={sending || request?.inFlight || undefined}
                   onClick={() => void actOnRequest()}
                 >
-                  {t(busy === "send" ? "Sending request…" : busy === "check" ? "Checking…" : canSend ? "Request app" : "Check request")}
+                  {t(sending ? "Sending request…" : request?.inFlight ? "Checking…" : canSend ? "Request app" : "Check request")}
                 </button>
               )}
               <Link

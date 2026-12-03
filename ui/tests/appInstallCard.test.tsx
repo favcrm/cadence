@@ -153,7 +153,8 @@ async function main() {
   let appsFetchCount = 0;
   let requestReceipt: object | null = null;
   let requestReadError = 0;
-  let loseWriteReceipt = false;
+  const submitted = deferred();
+  const finishWrite = deferred();
   const requestMethods: string[] = [];
 
   const unsubscribe = resources.apps.subscribe(() => {
@@ -177,7 +178,9 @@ async function main() {
       if (method === "POST") {
         assert(init?.body === "{}", "member submits no actor, version, or installation data");
         requestReceipt = requestWire.pending;
-        if (loseWriteReceipt) return Response.json({}, { status: 503 });
+        submitted.resolve();
+        await finishWrite.promise;
+        return Response.json({}, { status: 503 });
       } else if (requestReadError) {
         return Response.json({}, { status: requestReadError });
       }
@@ -521,21 +524,35 @@ async function main() {
   // A lost receipt must be read back; later read failure must not erase a
   // confirmed pending request. Installed does not imply app access.
   requestReceipt = requestWire.notRequested;
-  loseWriteReceipt = true;
+  let card = await renderCard(makeEntry(), { hireBlock: "owner only" });
   const member = { hireBlock: "owner only" };
-  let card = await renderCard(makeEntry(), member);
-  const press = async (label: string) => {
-    const button = [...card.container.querySelectorAll("button")].find((el) => el.textContent === label);
+  const sibling = await renderCard(makeEntry(), member);
+  const buttonFor = (label: string, container = card.container) => {
+    const button = [...container.querySelectorAll("button")].find((el) => el.textContent === label);
     assert(button, `${label} is available in Chat`);
-    await React.act(async () => { button.click(); });
+    return button;
+  };
+  const press = async (label: string, container = card.container) => {
+    await React.act(async () => { buttonFor(label, container).click(); });
   };
   const methodsBefore = requestMethods.length;
-  await press("Request app");
+  const firstSubmit = buttonFor("Request app");
+  const secondSubmit = buttonFor("Request app", sibling.container);
+  await React.act(async () => {
+    firstSubmit.click();
+    secondSubmit.click();
+    await submitted.promise;
+  });
+  assert(requestMethods.slice(methodsBefore).join() === "POST", "two cards cannot submit concurrently");
+  assert(buttonFor("Sending request…", sibling.container).getAttribute("aria-disabled") === "true", "a sibling is disabled during submission");
+  await React.act(async () => { finishWrite.resolve(); });
   assert(card.container.textContent?.includes("Request not confirmed"), "lost response requires readback");
-  await press("Check request");
+  assert(sibling.container.textContent?.includes("Request not confirmed"), "the sibling shares the unconfirmed receipt");
+  await press("Check request", sibling.container);
   assert(card.container.textContent?.includes("Waiting on owner"), "readback confirms the queued request");
   assert(requestMethods.slice(methodsBefore).join() === "POST,GET", "Check request does not replay the write");
   await card.unmount();
+  await sibling.unmount();
 
   const readsBefore = requestMethods.length;
   card = await renderCard(makeEntry(), member);
