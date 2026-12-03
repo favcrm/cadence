@@ -335,9 +335,10 @@ export function ProjectList({ project, projectHref, projects, projectsError, onN
           className={`proj ${project === item.key ? "on" : ""}`}
           aria-current={project === item.key ? "page" : undefined}
           title={name}
+          aria-label={isPinned ? `${name} (${t("Pinned")})` : undefined}
         >
           <IconProjects size={16} />
-          <span className="flex-1 truncate">{name}{isPinned && <span className="sr-only"> ({t("Pinned")})</span>}</span>
+          <span className="flex-1 truncate">{name}</span>
           {isPinned && <ProjectPinMark />}
         </Link>
       </li>
