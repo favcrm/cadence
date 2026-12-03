@@ -339,7 +339,13 @@ pub(crate) fn encoded_file(
                 ("/assets/index.css", "gzip") => Some(embedded::CSS_GZ),
                 ("/index.html", "br") => Some(embedded::INDEX_BR),
                 ("/index.html", "gzip") => Some(embedded::INDEX_GZ),
-                _ => None,
+                _ => target
+                    .strip_prefix("/assets/")
+                    .and_then(|name| match encoding {
+                        "br" => embedded::ASSETS_BR.get(name).copied(),
+                        "gzip" => embedded::ASSETS_GZ.get(name).copied(),
+                        _ => None,
+                    }),
             };
             if let Some(b) = bytes {
                 return Some((target.to_string(), b.to_vec(), encoding));
@@ -505,42 +511,10 @@ mod embedded {
     pub const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../ui/dist/apple-touch-icon.png");
     pub const NOTIFICATIONS_SW: &[u8] = include_bytes!("../../ui/dist/notifications-sw.js");
 
-    /// The latin woff2 files the CSS references (woff fallbacks are not
-    /// embedded — every supported browser takes woff2 first).
-    pub static ASSETS: LazyLock<HashMap<&'static str, &'static [u8]>> = LazyLock::new(|| {
-        HashMap::from([
-            (
-                "ibm-plex-sans-latin-400-normal.woff2",
-                include_bytes!("../../ui/dist/assets/ibm-plex-sans-latin-400-normal.woff2")
-                    as &[u8],
-            ),
-            (
-                "ibm-plex-sans-latin-500-normal.woff2",
-                include_bytes!("../../ui/dist/assets/ibm-plex-sans-latin-500-normal.woff2")
-                    as &[u8],
-            ),
-            (
-                "ibm-plex-sans-latin-600-normal.woff2",
-                include_bytes!("../../ui/dist/assets/ibm-plex-sans-latin-600-normal.woff2")
-                    as &[u8],
-            ),
-            (
-                "ibm-plex-mono-latin-400-normal.woff2",
-                include_bytes!("../../ui/dist/assets/ibm-plex-mono-latin-400-normal.woff2")
-                    as &[u8],
-            ),
-            (
-                "ibm-plex-mono-latin-500-normal.woff2",
-                include_bytes!("../../ui/dist/assets/ibm-plex-mono-latin-500-normal.woff2")
-                    as &[u8],
-            ),
-            (
-                "ibm-plex-mono-latin-600-normal.woff2",
-                include_bytes!("../../ui/dist/assets/ibm-plex-mono-latin-600-normal.woff2")
-                    as &[u8],
-            ),
-        ])
-    });
+    // Emitted latin woff2 fonts and code-split route chunks (plus `.br`/`.gz`
+    // siblings) collected by `crates/cadence-ui/build.rs` when `--features ui`
+    // is enabled.
+    include!(concat!(env!("OUT_DIR"), "/embedded_ui_assets.rs"));
 }
 
 /// One task assignment enriched with its job context for the board. The

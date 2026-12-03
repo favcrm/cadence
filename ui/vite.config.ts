@@ -150,12 +150,31 @@ export default defineConfig(({ command, isPreview }) => ({
     command === "serve" && !isPreview
       ? { proxy: { "/api": `http://127.0.0.1:${devBoardPort()}` } }
       : undefined,
+  worker: {
+    rollupOptions: {
+      output: {
+        hashCharacters: "hex",
+      },
+    },
+  },
   build: {
     assetsInlineLimit: 0,
+    cssCodeSplit: false,
     rollupOptions: {
       output: {
         entryFileNames: "assets/index.js",
-        chunkFileNames: "assets/[name].js",
+        chunkFileNames: "assets/[name]-[hash].js",
+        hashCharacters: "hex",
+        codeSplitting: {
+          groups: [
+            {
+              name: "core",
+              test: (id) =>
+                /[\\/]src[\\/](lib|ui)[\\/]/.test(id) &&
+                !/[\\/]src[\\/]ui[\\/](Md|TurnCard)\.tsx$/.test(id),
+            },
+          ],
+        },
         assetFileNames: (asset) =>
           asset.names?.some((n) => n.endsWith(".css"))
             ? "assets/index.css"

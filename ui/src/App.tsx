@@ -1,16 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type WriteResp } from "./lib/api";
 import { useLocale } from "./lib/locale";
-import Agents from "./features/agents/Agents";
 import type { AgentTab } from "./features/agents/agentTabModel";
 import "./features/agents/recruit.css";
-import Apps from "./features/apps/Apps";
 import { installationAppHref } from "./features/apps/appViewModel";
-import AppDetail from "./features/apps/AppDetail";
-import Explorer from "./features/explorer/Explorer";
-import CatalogDetail from "./features/explorer/CatalogDetail";
-import ManageApp from "./features/explorer/ManageApp";
-import AppShell, { type ActiveInstallation, type AppShellHeaderTargets } from "./features/app-shell/AppShell";
+import type { ActiveInstallation, AppShellHeaderTargets } from "./features/app-shell/AppShell";
 import { Loading, Notice } from "./features/app-shell/shared/States";
 import type { Viewer } from "./features/projects/work";
 import { buildAppNav, readLastApp, sectionFromSearch, writeLastApp, type LastApp, type VerifiedApp } from "./features/app-shell/appNav";
@@ -21,65 +15,26 @@ import { parseNavigation } from "./features/workspace-apps/screen/screenLifecycl
 import { useInstallations, type InstallationsState } from "./features/workspace-apps/useInstallations";
 import { APPS_CHANGED_EVENT } from "./features/workspace-apps/workspaceApps";
 import { appLoadErrorCopy } from "./features/explorer/appErrors";
-import WorkspaceApp from "./features/workspace-apps/WorkspaceApp";
-import Board from "./features/projects/Board";
-import WorkItemDetail from "./features/work-items/WorkItemDetail";
 import { restoreDetailFocus } from "./features/work-items/focus";
 import { applyDecisionDone, homeNeedIssueId, type HomeDecisionOpen, type MyWorkDraft, type WorkItemOrigin } from "./lib/workItems";
-import ProjectSettings from "./features/projects/ProjectSettings";
-import ProjectFinancials from "./features/projects/ProjectFinancials";
 import { presetPresentation } from "./features/projects/presetModel";
 import { isProjectViewer, readPolicy } from "./features/projects/policyContract";
-import ProjectsOverview from "./features/projects/ProjectsOverview";
-import IssuePage from "./features/issues/IssuePage";
 import { issuePath, refreshIssueIds } from "./features/issues/model";
-import Epics from "./features/projects/Epics";
-import Milestones from "./features/projects/Milestones";
-import Plan from "./features/projects/Plan";
-import Timeline from "./features/projects/Timeline";
-import MasterPermissions from "./features/settings/MasterPermissions";
-import CanvasDrawer from "./features/canvas/CanvasDrawer";
 import { openIssueView } from "./features/canvas/canvasStore";
 import { onBrowserAlert } from "./features/canvas/browserStore";
-import Memory from "./features/settings/Memory";
-import Members from "./features/settings/Members";
-import DocumentTypes from "./features/settings/DocumentTypes";
 import { documentsNavHidden, documentsProbe } from "./features/documents/documentsProbe";
-import DocumentsScreen from "./features/documents/DocumentsScreen";
 import { documentsViewer } from "./features/documents/documentsAccess";
-import ModelDefaults from "./features/settings/ModelDefaults";
-import PlatformAccount from "./features/settings/PlatformAccount";
 import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
-import Connections from "./features/settings/Connections";
-import CredentialEntry from "./features/connections/CredentialEntry";
-import CredentialAuthorize from "./features/connections/CredentialAuthorize";
-import EmailSending, { EmailAccount } from "./features/settings/EmailSending";
-import SettingsLayout from "./features/settings/SettingsLayout";
-import General from "./features/settings/General";
-import HostedStatus from "./features/settings/HostedStatus";
-import Daemons from "./features/settings/Daemons";
-import AdvancedCustody from "./features/settings/AdvancedCustody";
 import { settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
-import Preferences from "./features/settings/Preferences";
-import Security from "./features/settings/Security";
-import TechnicalSupport from "./features/settings/TechnicalSupport";
-import Templates from "./features/templates/Templates";
 import { useHostedTemplatePendingCount } from "./features/templates/HostedTemplateReview";
-import Update from "./features/settings/Update";
-import Outbox from "./features/outbox/Outbox";
-import ThreadsPage from "./features/threads/ThreadsPage";
-import Home from "./features/home/Home";
 import type { DocumentFollowUpState } from "./features/home/NeedsRail";
 import { ownerDecisionsOn, useDecisions } from "./features/decisions/useDecisions";
-import MyWork from "./features/home/MyWork";
 import { useHomeCount } from "./features/home/todoLocal";
 import { useManagedDeliveryActivity } from "./features/home/useManagedDeliveryActivity";
-import Context from "./features/projects/Context";
 import { contextNavigationSearch } from "./features/projects/contextRoute";
 import Sidebar from "./ui/Sidebar";
 import MobileNavigation from "./ui/MobileNavigation";
 import { NavList, ProjectList } from "./ui/NavList";
-import Wiki from "./features/wiki/Wiki";
 import Link from "./ui/Link";
 import Button from "./ui/Button";
 import PageState from "./ui/PageState";
@@ -96,7 +51,6 @@ import BuildUpdateNotice from "./ui/BuildUpdateNotice";
 import HeaderSearch from "./ui/HeaderSearch";
 import NotificationInbox from "./features/threads/NotificationInbox";
 import { NotificationToastProvider } from "./features/threads/NotificationToast";
-import Setup from "./features/setup/Setup";
 import SetupNudge from "./features/setup/SetupNudge";
 import AuthBoundary from "./features/auth/AuthBoundary";
 import SignIn from "./features/auth/SignIn";
@@ -123,13 +77,62 @@ import { RESOURCE_NAMES, type ResourceState } from "./lib/cache";
 import { noteThreadsChanged } from "./features/threads/threadsClient";
 import { noteMasterChanged } from "./lib/masterChanged";
 import { applyThemePref } from "./lib/theme";
-import PrintView from "./features/print/PrintView";
 import { isPrintPath } from "./features/print/printRequest";
 import { useHomeUnread } from "./features/app-shell/chat/homeUnread";
 import { AssistantUnreadProbes } from "./features/app-shell/chat/unreadShell";
 import { WhatsAppUnreadProbes } from "./features/app-shell/WhatsAppUnreadProbes";
 import { cache, onIssueUnavailable, resources, type MyWorkList } from "./lib/resources";
 import { useMaybeResource, useResource } from "./lib/useResource";
+
+const Home = lazy(() => import("./features/home/Home"));
+const MyWork = lazy(() => import("./features/home/MyWork"));
+const Agents = lazy(() => import("./features/agents/Agents"));
+const Apps = lazy(() => import("./features/apps/Apps"));
+const AppDetail = lazy(() => import("./features/apps/AppDetail"));
+const Explorer = lazy(() => import("./features/explorer/Explorer"));
+const CatalogDetail = lazy(() => import("./features/explorer/CatalogDetail"));
+const ManageApp = lazy(() => import("./features/explorer/ManageApp"));
+const AppShell = lazy(() => import("./features/app-shell/AppShell"));
+const WorkspaceApp = lazy(() => import("./features/workspace-apps/WorkspaceApp"));
+const Board = lazy(() => import("./features/projects/Board"));
+const WorkItemDetail = lazy(() => import("./features/work-items/WorkItemDetail"));
+const ProjectSettings = lazy(() => import("./features/projects/ProjectSettings"));
+const ProjectFinancials = lazy(() => import("./features/projects/ProjectFinancials"));
+const ProjectsOverview = lazy(() => import("./features/projects/ProjectsOverview"));
+const IssuePage = lazy(() => import("./features/issues/IssuePage"));
+const Epics = lazy(() => import("./features/projects/Epics"));
+const Milestones = lazy(() => import("./features/projects/Milestones"));
+const Plan = lazy(() => import("./features/projects/Plan"));
+const Timeline = lazy(() => import("./features/projects/Timeline"));
+const MasterPermissions = lazy(() => import("./features/settings/MasterPermissions"));
+const CanvasDrawer = lazy(() => import("./features/canvas/CanvasDrawer"));
+const Memory = lazy(() => import("./features/settings/Memory"));
+const Members = lazy(() => import("./features/settings/Members"));
+const DocumentTypes = lazy(() => import("./features/settings/DocumentTypes"));
+const DocumentsScreen = lazy(() => import("./features/documents/DocumentsScreen"));
+const ModelDefaults = lazy(() => import("./features/settings/ModelDefaults"));
+const PlatformAccount = lazy(() => import("./features/settings/PlatformAccount"));
+const Connections = lazy(() => import("./features/settings/Connections"));
+const CredentialEntry = lazy(() => import("./features/connections/CredentialEntry"));
+const CredentialAuthorize = lazy(() => import("./features/connections/CredentialAuthorize"));
+const EmailSending = lazy(() => import("./features/settings/EmailSending"));
+const EmailAccount = lazy(() => import("./features/settings/EmailSending").then((m) => ({ default: m.EmailAccount })));
+const SettingsLayout = lazy(() => import("./features/settings/SettingsLayout"));
+const General = lazy(() => import("./features/settings/General"));
+const HostedStatus = lazy(() => import("./features/settings/HostedStatus"));
+const Daemons = lazy(() => import("./features/settings/Daemons"));
+const AdvancedCustody = lazy(() => import("./features/settings/AdvancedCustody"));
+const Preferences = lazy(() => import("./features/settings/Preferences"));
+const Security = lazy(() => import("./features/settings/Security"));
+const TechnicalSupport = lazy(() => import("./features/settings/TechnicalSupport"));
+const Templates = lazy(() => import("./features/templates/Templates"));
+const Update = lazy(() => import("./features/settings/Update"));
+const Outbox = lazy(() => import("./features/outbox/Outbox"));
+const ThreadsPage = lazy(() => import("./features/threads/ThreadsPage"));
+const Context = lazy(() => import("./features/projects/Context"));
+const Wiki = lazy(() => import("./features/wiki/Wiki"));
+const Setup = lazy(() => import("./features/setup/Setup"));
+const PrintView = lazy(() => import("./features/print/PrintView"));
 import {
   appNavigationSearch,
   goTo,
@@ -245,14 +248,26 @@ export default function App() {
   if (entry.screen === "credentialEntry") {
     return (
       <NavigationProvider adapter={hostNavigation}>
-        <CredentialEntry requestId={entry.requestId} />
+        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>Loading…</Loading></div>}>
+          <CredentialEntry requestId={entry.requestId} />
+        </Suspense>
       </NavigationProvider>
     );
   }
   // AOS-711: the snapshot renderer's page — one app view, no chrome, under the signed-in viewer's own session.
   if (isPrintPath(window.location.pathname)) {
     applyThemePref("light");
-    return <NavigationProvider adapter={hostNavigation}><AuthBoundary>{() => <PrintView search={window.location.search} />}</AuthBoundary></NavigationProvider>;
+    return (
+      <NavigationProvider adapter={hostNavigation}>
+        <AuthBoundary>
+          {() => (
+            <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>Loading…</Loading></div>}>
+              <PrintView search={window.location.search} />
+            </Suspense>
+          )}
+        </AuthBoundary>
+      </NavigationProvider>
+    );
   }
   // Private room alerts share the admitted workspace's concealment and reset lifecycle.
   return <NavigationProvider adapter={hostNavigation}><AuthBoundary>{(meta, recheck) => <NotificationToastProvider><Workspace meta={meta} recheck={recheck} /></NotificationToastProvider>}</AuthBoundary></NavigationProvider>;
@@ -779,6 +794,18 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   }, [runRefresh]);
 
   const reconcile = useCallback(() => {
+    const generation = privateSessionGeneration();
+    const isInitialBootReconcile =
+      initialReconcileGenRef.current !== null &&
+      initialReconcileGenRef.current === generation &&
+      privateReadsAllowed();
+    if (isInitialBootReconcile) {
+      initialReconcileGenRef.current = null;
+      // Initial mount already kicked off fresh reads for boot resources (`health`,
+      // `projects`, `issues`, `agents`, `document-types`, `master`). When SSE
+      // opens within 5s of mount, skip the duplicate post-open refetch wave.
+      if (Date.now() - bootedAtRef.current < 5000) return;
+    }
     // A GET begun before subscription can still be in flight. Invalidate
     // before refresh so it schedules one trailing post-subscription read;
     // refresh alone would merely join the potentially stale request.
@@ -789,16 +816,8 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
     cache.invalidate("lane");
     invalidatePersonal();
     noteThreadsChanged();
-    const generation = privateSessionGeneration();
-    const isInitialBootReconcile =
-      initialReconcileGenRef.current !== null &&
-      initialReconcileGenRef.current === generation &&
-      privateReadsAllowed();
-    if (!isInitialBootReconcile || Date.now() - bootedAtRef.current >= 5000) {
-      noteMasterChanged();
-    }
+    noteMasterChanged();
     if (isInitialBootReconcile) {
-      initialReconcileGenRef.current = null;
       runRefresh(false);
       return;
     }
@@ -1416,14 +1435,14 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             {onAppScreen ? (
               <>
                 <Link href={hrefFor({ screen: "apps", project: null, name: null })}>{t("Apps")}</Link>
-                <span ref={setAppBreadcrumbTarget} className="app-header-location-target" />
+                <span key="app-breadcrumb-target" ref={setAppBreadcrumbTarget} className="app-header-location-target" />
               </>
             ) : (
               <>
             {/* The organisation's display name, or the board's neutral
                 label — never a hostname or project mistaken for an org. */}
             <span className="header-org hidden truncate font-medium text-ink-100 sm:inline" title={headerOrgName}>{headerOrgName}</span>
-            <span className="hidden sm:inline text-ink-600" aria-hidden="true">/</span>
+            <span key="org-sep" className="hidden sm:inline text-ink-600" aria-hidden="true">/</span>
             {route.screen === "projects" && route.slug ? (
               <>
                 <Link href={hrefFor({ screen: "projects", slug: null, section: "overview" })} className="hidden sm:inline-flex">{t("Projects")}</Link>
@@ -1540,6 +1559,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
           </MobileNavigation>
         )}
 
+        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>{t("Loading…")}</Loading></div>}>
         {route.screen === "myWork" && (
           myWorkOn ? (
             <MyWork
@@ -1596,6 +1616,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             }
           />
         )}
+        </Suspense>
         {(route.screen === "issue" || (route.screen === "projects" && route.slug)) && (
           <SectionTabs
             label={route.screen === "issue" ? route.project : route.slug!}
@@ -1703,6 +1724,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             <span>{t("Viewer access · Read-only")}</span>
           </div>
         )}
+        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>{t("Loading…")}</Loading></div>}>
         {route.screen === "projects" && route.section === "overview" && (
           <ProjectsOverview
             project={project}
@@ -2092,6 +2114,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
               })),
             }))}
           >
+            <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>{t("Loading…")}</Loading></div>}>
             {/* Mount nothing that's about to redirect: its failed read would flash first. */}
             {!settingsTarget && !(route.section === "models" && meta === null) && (<>
             {route.section === "memory" && (
@@ -2148,8 +2171,10 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             {route.section === "custody" && <AdvancedCustody viewer={viewer} />}
             {route.section === "permissions" && <MasterPermissions viewer={{ ...viewer, boardReadOnly, signedIn: meta?.signed_in === true, sessionId: meta?.session?.id ?? null }} />}
             </>)}
+            </Suspense>
           </SettingsLayout>
         )}
+        </Suspense>
         {screen === "notFound" && (
           <main className="px-4 lg:px-8 pt-10 pb-9">
             <h1 className="text-section font-semibold text-ink-100">{t("Nothing lives here")}</h1>
@@ -2164,6 +2189,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
       </div>
 
       {openId && route.screen !== "issue" && (
+        <Suspense fallback={null}>
         <WorkItemDetail
           key={`${openId}:${decision?.need.key ?? ""}`}
           id={openId}
@@ -2221,10 +2247,13 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
           stagedActions={decisions.rows}
           onClose={closeWorkItem}
         />
+        </Suspense>
       )}
 
       <Toast msg={toast} />
-      <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady} />
+      <Suspense fallback={null}>
+        <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady} />
+      </Suspense>
     </div>
     </MilestonesEnabled.Provider>
     </HireBlock.Provider>
@@ -2377,6 +2406,7 @@ function WorkspaceAppEntry({
     return <LegacyAppRedirect href={canonicalPath + pinnedSearch + location.hash} />;
   }
   return (
+    <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>{t("Loading…")}</Loading></div>}>
     <AppShell
       key={installation.install_id}
       installId={installation.install_id}
@@ -2406,6 +2436,7 @@ function WorkspaceAppEntry({
         />
       )}
     </AppShell>
+    </Suspense>
   );
 }
 

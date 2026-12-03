@@ -1089,6 +1089,46 @@ mod tests {
         assert!(svg.starts_with(b"<svg"));
     }
 
+    /// Every script and stylesheet referenced by the embedded HTML shell
+    /// resolves in both raw and precompressed embedded lookup maps.
+    #[cfg(feature = "ui")]
+    #[test]
+    fn embedded_html_assets_are_served() {
+        let (_, html_bytes) = static_file(None, "/index.html").unwrap();
+        let html = std::str::from_utf8(&html_bytes).unwrap();
+        let mut refs: Vec<&str> = Vec::new();
+        for attr in ["src=\"/assets/", "href=\"/assets/"] {
+            let mut rest = html;
+            while let Some(idx) = rest.find(attr) {
+                let start = idx + attr.len() - "/assets/".len();
+                let tail = &rest[start..];
+                let Some(end) = tail.find('"') else { break };
+                refs.push(&tail[..end]);
+                rest = &tail[end + 1..];
+            }
+        }
+        assert!(refs.contains(&"/assets/index.js"));
+        assert!(refs.contains(&"/assets/index.css"));
+        assert!(refs
+            .iter()
+            .any(|p| *p != "/assets/index.js" && p.ends_with(".js")));
+        for path in refs {
+            let (name, bytes) = static_file(None, path)
+                .unwrap_or_else(|| panic!("embedded raw asset missing for HTML ref {path}"));
+            assert_eq!(name, path);
+            assert!(!bytes.is_empty());
+            if path.ends_with(".js") || path.ends_with(".css") {
+                match static_answer_for(None, path, None, Some("br")) {
+                    StaticAnswer::File(enc_name, enc_bytes, Some("br")) => {
+                        assert_eq!(enc_name, path);
+                        assert!(!enc_bytes.is_empty());
+                    }
+                    other => panic!("embedded .br missing for HTML ref {path}: {other:?}"),
+                }
+            }
+        }
+    }
+
     /// CAD-336: a proven serve-proxy request writes as its login, and
     /// one without a usable login (Funnel, a tagged node) is refused —
     /// never `operator (ui)`. Unit-level: a board test cannot be the
