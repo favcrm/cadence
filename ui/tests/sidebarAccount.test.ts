@@ -162,6 +162,19 @@ const rowTrigger = (host: Element) => host.querySelector("aside button[aria-hasp
   done();
 }
 
+// A verified native session has no public user record.
+for (const readOnly of [false, true]) {
+  const session = { ...validSession, origin: "loopback", user: undefined };
+  const { host, done } = await mountApp({ ...base, read_only: readOnly, signed_in: true, session });
+  const row = rowTrigger(host);
+  assert(row && !/\boperator\b/.test(row.textContent ?? ""), "a nameless native session does not duplicate the role in its trigger");
+  await React.act(async () => { row.click(); });
+  const badge = host.querySelector("aside [role=dialog] .chip");
+  const label = readOnly ? "operator · Read only" : "operator";
+  assert(badge?.textContent === label, `the open native menu shows ${label}`);
+  done();
+}
+
 // signed_in is not enough when the accompanying session is malformed.
 // Even the local anonymous opt-in cannot bypass a malformed signed-in claim.
 const malformedSessions: [string, unknown][] = [

@@ -32,7 +32,7 @@ export default function AccountMenu({
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const user = meta?.session?.user;
-  const name = user?.name || user?.email || user?.handle || user?.sub || "operator";
+  const name = user?.name || user?.email || user?.handle || user?.sub || t("Account");
 
   useEffect(() => {
     if (!open) return;
@@ -134,7 +134,7 @@ export default function AccountMenu({
             <div className="min-w-0">
               <p className="text-body font-semibold leading-snug text-ink-100 break-words">{name}</p>
               {user?.email && user.email !== name && <p className="text-micro text-ink-500 break-all">{user.email}</p>}
-              {user?.role && <span className="chip bg-ink-800 text-ink-400 mt-1">{accessLabel}</span>}
+              <span className="chip bg-ink-800 text-ink-400 mt-1">{accessLabel}</span>
             </div>
           </div>
           <div className="my-1 border-t border-ink-700" />
