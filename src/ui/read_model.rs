@@ -416,6 +416,8 @@ impl Tracker {
             self.views.clear();
             self.revs = None;
         }
+        #[cfg(test)]
+        tests::pause_tracker(tests::TrackerPoint::AfterWalk);
         self.scan_started = Some(started);
     }
 
@@ -1154,6 +1156,8 @@ impl Model {
         // Capture the request before waiting for the scan lock. A scan
         // already underway could have missed a write that this read must see.
         let requested_at = Instant::now();
+        #[cfg(test)]
+        tests::pause_tracker(tests::TrackerPoint::BeforeLock);
         let mut tracker = lock(&self.tracker);
         tracker.refresh(pm_dir, requested_at);
         tracker
@@ -2669,6 +2673,36 @@ mod tests {
         (tmp, model, down, Box::new(write_card))
     }
 
+    const TRACKER_TEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+    #[derive(PartialEq)]
+    pub(super) enum TrackerPoint {
+        BeforeLock,
+        AfterWalk,
+    }
+
+    struct TrackerPause {
+        point: TrackerPoint,
+        reached: Sender<()>,
+        resume: Receiver<()>,
+    }
+
+    std::thread_local! {
+        static TRACKER_PAUSE: std::cell::Cell<Option<TrackerPause>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    pub(super) fn pause_tracker(point: TrackerPoint) {
+        if let Some(pause) = TRACKER_PAUSE.take() {
+            if point == pause.point {
+                pause.reached.send(()).unwrap();
+                pause.resume.recv_timeout(TRACKER_TEST_TIMEOUT).unwrap();
+            } else {
+                TRACKER_PAUSE.set(Some(pause));
+            }
+        }
+    }
+
     #[test]
     fn tracker_reuses_a_scan_only_for_reads_already_waiting_when_it_started() {
         let (tmp, model, _, _) = outage_fixture();
@@ -2681,25 +2715,43 @@ mod tests {
             std::fs::rename(next, &path).unwrap();
         };
 
-        let queued_at = Instant::now() - Duration::from_secs(1);
-        let (_, before) = model.tracker_views(&pm);
-        assert_eq!(before[0].issue.front.title, "first");
-        replace_title("title: later");
-        {
-            let mut tracker = lock(&model.tracker);
-            let scan_started = tracker.scan_started.unwrap();
-            tracker.refresh(&pm.dir, queued_at);
-            let (_, waiting) = tracker.views(&pm, None, None, None);
-            assert_eq!(waiting[0].issue.front.title, "first");
+        std::thread::scope(|scope| {
+            let (model, pm) = (&model, &pm);
+            let read_at = |point| {
+                let (reached, paused) = mpsc::channel();
+                let (resume, released) = mpsc::channel();
+                let reader = scope.spawn(move || {
+                    TRACKER_PAUSE.set(Some(TrackerPause {
+                        point,
+                        reached,
+                        resume: released,
+                    }));
+                    model.tracker_views(pm).1
+                });
+                paused.recv_timeout(TRACKER_TEST_TIMEOUT).unwrap();
+                (reader, resume)
+            };
 
-            // Equal timestamps must scan too: the scan might have
-            // started first on a clock that ties the two observations.
-            tracker.refresh(&pm.dir, scan_started);
-            let (_, arrived_at_start) = tracker.views(&pm, None, None, None);
-            assert_eq!(arrived_at_start[0].issue.front.title, "later");
-        }
+            let (waiting, resume_waiting) = read_at(TrackerPoint::BeforeLock);
+            let (scanning, resume_scan) = read_at(TrackerPoint::AfterWalk);
+            replace_title("title: after");
+            let (later, resume_later) = read_at(TrackerPoint::BeforeLock);
+
+            resume_scan.send(()).unwrap();
+            assert_eq!(scanning.join().unwrap()[0].issue.front.title, "first");
+            resume_waiting.send(()).unwrap();
+            assert_eq!(waiting.join().unwrap()[0].issue.front.title, "first");
+            resume_later.send(()).unwrap();
+            assert_eq!(later.join().unwrap()[0].issue.front.title, "after");
+        });
+
+        // A reader tied with the scan start may have arrived second.
         replace_title("title: third");
-        assert_eq!(model.tracker_views(&pm).1[0].issue.front.title, "third");
+        let mut tracker = lock(&model.tracker);
+        let scan_started = tracker.scan_started.unwrap();
+        tracker.refresh(&pm.dir, scan_started);
+        let (_, tied) = tracker.views(&pm, None, None, None);
+        assert_eq!(tied[0].issue.front.title, "third");
     }
 
     fn issue_frames(frames: &[Arc<str>]) -> Vec<String> {
