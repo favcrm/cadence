@@ -55,6 +55,7 @@
 .dx-raw { max-height: 14rem; overflow: auto; }
 .crm-drawer[data-drawer="staged"] .crm-drawer-body { overscroll-behavior: contain; }
 .crm-drawer[data-drawer="staged"] .btn[aria-disabled="true"] { pointer-events: none; }
+.crm-drawer[data-drawer="staged"] .btn[data-arming="true"] { opacity: 0.65; }
 @media (max-width: 639px) { .dx-row, .dx-kv-line { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; } }
 
 /* A programmatic focus target (the title) gets no ring; controls keep a visible one. */

@@ -949,6 +949,16 @@ export function shareHeadline(share: Pick<ShareInput, "requester" | "viewLabel" 
   return period === "" ? head : `${head} · ${period}`;
 }
 
+function localizedAppCallTitle(title: string, t: (english: string) => string): string {
+  if (title === "Add 1 record together") return t("Add 1 record together");
+  const batchMatch = /^Add (\d+) records together$/.exec(title);
+  if (batchMatch) return t("Add {n} records together").replace("{n}", batchMatch[1]);
+  if (title === "Add a record") return t("Add a record");
+  const tableMatch = /^Add a record to (.+)$/.exec(title);
+  if (tableMatch) return t("Add a record to {table}").replace("{table}", () => tableMatch[1]);
+  return title;
+}
+
 /** The row's own heading: a connected effect leads with its verb. */
 export function titleOf(write: StagedWrite, t: (english: string) => string): string {
   if (write.kind === "reminder_propose") return t("Schedule reminder");
@@ -959,6 +969,7 @@ export function titleOf(write: StagedWrite, t: (english: string) => string): str
       .replace("{target}", () => write.access!.targetLabel);
   }
   if (write.customMcp != null) return `${t("Run tool")} · ${write.title}`;
+  if (write.kind === "app_call") return localizedAppCallTitle(write.title, t);
   return write.connected === null ? write.title : `${t(write.connected.effect === "send" ? "Send" : "Draft")} · ${write.title}`;
 }
 
