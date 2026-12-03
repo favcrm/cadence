@@ -2,6 +2,8 @@ import { recordServices } from "../src/features/workspace-apps/screen/screenServ
 import type { MountReceipt } from "../src/features/workspace-apps/screen/screenLifecycle";
 import type { RecordCard } from "../src/features/workspace-apps/screen/screenSlot";
 
+declare const require: (name: string) => { readFileSync(path: string, encoding: string): string };
+
 // CAD-2146: the send, content and test-send cards read plainly for both host
 // fact shapes, and the prepare-reply validation is unchanged.
 const check = (ok: unknown, why: string): void => { if (!ok) throw new Error(why); };
@@ -62,24 +64,24 @@ async function main(): Promise<void> {
   check(typeof test !== "string" && test.input?.field === "to_email" && test.facts.length === 0 && labels(test.details) === "Version|Name|Campaign|SMTP connection|Binding revision|Binding state|Binding digest", "test-send card omits what the host did not send");
   // Any other operation keeps its card.
   const other = await card("works.review", { title: "Plan", revision: 3 }, { id: "doc-1", revision: 3 });
-  // The host, not the app, must establish that an investigation is read-only.
-  const operation = "ads.investigation.start";
-  const args = { campaign_id: "camp-synthetic" };
-  const facts = {
-    account: "Synthetic Meta account", campaign: "Synthetic launch campaign",
-    since: "2026-11-25", until: "2026-12-01", specialist: "ads-specialist", mode: "read_only",
+  // AOS-870's saved campaign belongs to act_600, not the workspace default.
+  // Only the opaque generated token and message ID are normalized in this wire fixture.
+  const wire = JSON.parse(require("node:fs").readFileSync("tests/fixtures/aos870-ads-investigation.json", "utf8")) as {
+    default_account: string;
+    prepare: { operation: "ads.investigation.start"; args: { campaign_id: string } };
+    prepared: { confirmation_token: string; card: { operation: string; facts: Record<string, string> } };
+    confirmed: { message: string; alias: string; state: string; mode: string; report_receipt: string };
   };
-  const result = {
-    message: "msg-ads-synthetic", alias: "ads-specialist", state: "queued",
-    mode: "read_only", report_receipt: "usage-ads-synthetic",
-  };
+  const { operation, args } = wire.prepare;
+  const { facts } = wire.prepared.card;
+  let result = wire.confirmed;
   const requests: { url: string; body: Record<string, unknown> }[] = [];
   let preparedFacts: Record<string, unknown> = facts;
   globalThis.fetch = async (input, init) => {
     const url = String(input);
     requests.push({ url, body: JSON.parse(String(init?.body)) });
     const response = url.endsWith("/slot-prepare")
-      ? { confirmation_token: "b".repeat(64), card: { operation, facts: preparedFacts } }
+      ? { ...wire.prepared, card: { ...wire.prepared.card, facts: preparedFacts } }
       : result;
     return new Response(JSON.stringify(response), { status: 200, headers: { "Content-Type": "application/json" } });
   };
@@ -97,17 +99,29 @@ async function main(): Promise<void> {
   check("run" in plan && !!plan.recordCard, "read-only investigation produces a host card");
   if ("run" in plan && plan.recordCard) {
     const displayed = Object.fromEntries(plan.recordCard.facts.map(row => [row.label, row.value]));
-    check(displayed.Account === facts.account && displayed.Campaign === facts.campaign &&
+    check(displayed.Account === facts.account && !displayed.Account.includes(wire.default_account) &&
+      displayed.Campaign === facts.campaign &&
       displayed["Start date"] === facts.since && displayed["End date"] === facts.until &&
       displayed.Specialist === facts.specialist && displayed.Mode === "read_only",
       "host card exposes the reviewed scope and read-only specialist");
-    check(requests.length === 3 && requests.every(r => r.url.endsWith("/slot-prepare")), "no confirmation is sent before the host confirms");
+    check(requests.length === 3 && requests.every(r => r.url.endsWith("/slot-prepare")) &&
+      JSON.stringify(requests[2].body.args) === JSON.stringify(args),
+      "only the saved campaign is prepared; no confirmation is sent before the host confirms");
     const confirmed = await plan.run();
     check(confirmed.ok && JSON.stringify(confirmed.data) === JSON.stringify(result), "confirmation returns the actual specialist receipt");
     check(requests.length === 4 && requests[3].url.endsWith("/slot-confirm") &&
-      requests[3].body.confirmation_token === "b".repeat(64) &&
+      requests[3].body.confirmation_token === wire.prepared.confirmation_token &&
       JSON.stringify(requests[3].body.confirmation) === JSON.stringify({ confirmed: true }),
       "host confirmation consumes the prepared token");
+  }
+  // Stage completion carries the host's message state, not an invented queue success.
+  for (const state of ["queued", "failed"]) {
+    result = { ...wire.confirmed, state };
+    const next = await adsServices.planner(operation, args);
+    if (!("run" in next)) throw new Error(`expected a host card for ${state} receipt`);
+    const confirmed = await next.run();
+    check(confirmed.ok && JSON.stringify(confirmed.data) === JSON.stringify(result),
+      `confirmation preserves the host's ${state} message state`);
   }
   for (const code of ["invalid_record", "report_unavailable", "specialist_unavailable", "owner_required"]) {
     globalThis.fetch = async () => new Response(JSON.stringify({ code }), { status: 409, headers: { "Content-Type": "application/json" } });

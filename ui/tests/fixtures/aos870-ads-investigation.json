@@ -1,0 +1,29 @@
+{
+  "source": "agenticos-stack/agenticos-v2@8030dfed3687a690cc76ed2da81f8699bb4b4718:apps/api/src/tenant-board/worker/ads-investigation.acceptance.test.ts",
+  "default_account": "act_500",
+  "prepare": {
+    "operation": "ads.investigation.start",
+    "args": { "campaign_id": "camp-synthetic" }
+  },
+  "prepared": {
+    "confirmation_token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "card": {
+      "operation": "ads.investigation.start",
+      "facts": {
+        "account": "Account (act_600)",
+        "campaign": "Campaign",
+        "since": "2026-11-26",
+        "until": "2026-12-02",
+        "specialist": "ads-specialist",
+        "mode": "read_only"
+      }
+    }
+  },
+  "confirmed": {
+    "message": "msg-ads-cccccccccccccccccccccccccccccccc",
+    "alias": "ads-specialist",
+    "state": "delivered",
+    "mode": "read_only",
+    "report_receipt": "usage-synthetic"
+  }
+}
