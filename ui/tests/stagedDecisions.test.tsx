@@ -45,7 +45,7 @@ const ConversationDecisions = (require("../src/features/app-shell/chat/Conversat
 const RecruitChat = (require("../src/features/agents/RecruitChat") as typeof import("../src/features/agents/RecruitChat")).default;
 const { resetTodoLocal, useHomeCount } = require("../src/features/home/todoLocal") as typeof import("../src/features/home/todoLocal");
 const { createDecisionsStore, homeDecisions, useDecisions } = require("../src/features/decisions/useDecisions") as typeof import("../src/features/decisions/useDecisions");
-const { parseStagedRow, parseStagedList, askedBy, sourceLine, outcomeOf, stagedDomain } = require("../src/features/decisions/stagedWrite") as typeof StagedWriteModule;
+const { countNonLegacyRequests, parseStagedRow, parseStagedList, askedBy, sourceLine, outcomeOf, stagedDomain } = require("../src/features/decisions/stagedWrite") as typeof StagedWriteModule;
 // ---- a fake board: the staged list and the decide routes ----
 const AGO = 2 * 60_000;
 const customer = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -154,7 +154,7 @@ const text = (el: Element | null) => el?.textContent?.replace(/[\u2068\u2069]/g,
 
 function Badge({ needs, owner }: { needs: unknown[]; owner: boolean }) {
   const decisions = useDecisions(owner);
-  return React.createElement("span", { "data-badge": true }, String(useHomeCount(needs as never, decisions.pending.length)));
+  return React.createElement("span", { "data-badge": true }, String(useHomeCount(needs as never, countNonLegacyRequests(decisions.pending, decisions.externalApprovalReceipts))));
 }
 
 async function render(opts: {
@@ -1660,6 +1660,7 @@ listStatus = 200;
     const w = await render();
     const attention = w.host.querySelector('[aria-label="Needs attention"]');
     assert(attention && !w.host.querySelector('[aria-label="Pending approval"]'), "a row with receipt support is not actionable when the board API lacks support");
+    assert(w.badge() === "0", "a legacy-only Home view does not advertise work awaiting approval");
     await click(attention.querySelector(".rc-title"));
     assert(text(drawerEl()).includes("There is no confirmed execution outcome"), "legacy drawer explains the missing outcome");
     assert(text(drawerEl()?.querySelector('[aria-label="Arguments"]') ?? null).includes("stock"), "the lookup description does not hide supplied arguments");
@@ -1680,6 +1681,7 @@ listStatus = 200;
     const approvals = w.host.querySelector('[aria-label="Pending approval"]');
     assert(attention && text(attention).includes("Look up available merchant tools") && text(attention).includes("Outcome unconfirmed"), "the pre-upgrade merchant lookup is visible as unconfirmed attention");
     assert(approvals && text(approvals.querySelector(".todo-count")) === "1" && !text(approvals).includes("Outcome unconfirmed"), "only the supported request counts as pending approval");
+    assert(w.badge() === "1", "Home navigation counts the supported request but not the legacy lookup");
     await click(attention.querySelector(".rc-title"));
     const legacy = drawerEl()!;
     assert(text(legacy.querySelector('[aria-label="What was requested"]')).includes("without running any of them") && text(legacy).includes("No arguments."), "the drawer explains the read-only lookup, not its outcome");
@@ -1726,6 +1728,14 @@ listStatus = 200;
     await w.done();
   }
   onDecide = null;
+  actions = [broker("search-all", "products.search", {})];
+  {
+    const w = await render();
+    await click(w.cards()[0]?.querySelector(".todo-hit"));
+    assert(!drawerEl()?.querySelector('[aria-label="Arguments"]') && text(drawerEl()?.querySelector("details") ?? null).includes("execute_tool"),
+      "an unfiltered EMW search keeps its technical envelope in audit instead of the request summary");
+    await w.done();
+  }
   actions = [
     broker("update", "products.update", { id: "product-42", changes: { name: "New display name" } }),
     broker("stage-request", "catalog.spreadsheet.stage", {

@@ -5,7 +5,7 @@ import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssign
 import { activityTimeMs } from "../../lib/fmt";
 import { ageWords, kindSpec, stagedNeed, todoSplit, updateTitle, withStaged, type HomeNeed } from "./needs";
 import StagedWriteDetail, { noticeText } from "../decisions/StagedWriteDetail";
-import { ageText, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isLegacyExternalRequest, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
+import { ageText, countNonLegacyRequests, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isLegacyExternalRequest, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
 import { mcpActivitySubject, mcpActivityTitle } from "../decisions/mcpActivity";
 import { homeDecisions, useDecisions } from "../decisions/useDecisions";
 import AgentUpdates from "./AgentUpdates";
@@ -414,8 +414,7 @@ export default function NeedsRail({
   const visibleApprovals = expanded ? approvals : approvals.slice(0, APPROVAL_PREVIEW);
   const settled = unifiedTodos.filter((row) => row.kind === "need" && isDone(row.need));
 
-  const waitingReceipts = pendingToolReceipts.reduce((total, write) =>
-    total + (isLegacyExternalRequest(write, staged.externalApprovalReceipts) ? 0 : 1), 0);
+  const waitingReceipts = countNonLegacyRequests(pendingToolReceipts, staged.externalApprovalReceipts);
   const count = pending.length + waitingReceipts + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
   const countKnown =
     !deliveryLoading &&

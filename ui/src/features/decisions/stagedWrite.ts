@@ -800,6 +800,15 @@ export function isLegacyExternalRequest(write: StagedWrite, receiptsSupported: b
   return write.status === "pending" && isExternalToolDecision(write) && (!receiptsSupported || write.externalApprovalReceipts !== true);
 }
 
+/** Home's waiting badges omit pending requests that cannot be decided. */
+export function countNonLegacyRequests(rows: readonly StagedWrite[], receiptsSupported: boolean): number {
+  let count = 0;
+  for (const write of rows) {
+    if (!isLegacyExternalRequest(write, receiptsSupported)) count++;
+  }
+  return count;
+}
+
 /** The origin shown before a tool decision, not the tool's argument summary. */
 export function externalToolDestination(write: StagedWrite): string | null {
   return write.customMcp?.endpointHost ?? write.connected?.account ?? null;

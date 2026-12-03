@@ -162,8 +162,8 @@ function ApprovalsTab({
   const mcp = homeTool ? write.customMcp : null;
   const activity = mcp?.activity;
   const effectHeading = t(legacyReview ? "What was requested" : "What will happen");
-  // Only a populated read-only summary can replace the argument list.
-  const showArguments = activity?.impact !== "Read only" || activity.fields.length === 0;
+  // Read-only activity normally uses the compact summary; some operations keep their argument list.
+  const showArguments = activity?.impact !== "Read only" || activity.showArguments === true;
   return (
     <div className="wi-panel dx-panel">
       {notice && (

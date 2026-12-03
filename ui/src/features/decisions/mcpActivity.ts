@@ -9,6 +9,7 @@ export interface McpActivity {
   effect?: string;
   success?: string;
   completedLabel?: string;
+  showArguments?: true;
   fields: Field[];
 }
 
@@ -31,6 +32,7 @@ export function describeMcpActivity(host: string, tool: string, args: Args, visi
       title: "Look up available merchant tools",
       impact: "Read only",
       effect: "Lists available merchant tools without running any of them.",
+      showArguments: true,
     };
   }
   if (host !== "emw-mcp.simplebuild.site" || !input) return broker ? { operation, fields } : undefined;
