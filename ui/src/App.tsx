@@ -28,6 +28,7 @@ import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
 import { settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
 import { useHostedTemplatePendingCount } from "./features/templates/HostedTemplateReview";
 import type { DocumentFollowUpState } from "./features/home/NeedsRail";
+import { countNonLegacyRequests } from "./features/decisions/stagedWrite";
 import { ownerDecisionsOn, useDecisions } from "./features/decisions/useDecisions";
 import { useHomeCount } from "./features/home/todoLocal";
 import { useManagedDeliveryActivity } from "./features/home/useManagedDeliveryActivity";
@@ -905,7 +906,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   const homeCount =
     useHomeCount(
       privateAssistantView ? undefined : overviewState.data?.needs_me,
-      decisions.pending.length,
+      countNonLegacyRequests(decisions.pending, decisions.externalApprovalReceipts),
       privateAssistantView ? undefined : overviewState.data,
       managedDelivery,
     ) +

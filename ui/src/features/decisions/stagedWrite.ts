@@ -795,6 +795,20 @@ export function isExternalToolDecision(write: Pick<StagedWrite, "kind">): boolea
   return write.kind === "connected_effect" || write.kind === "custom_mcp_effect";
 }
 
+/** Pending external requests that cannot be decided through the current receipt API. */
+export function isLegacyExternalRequest(write: StagedWrite, receiptsSupported: boolean): boolean {
+  return write.status === "pending" && isExternalToolDecision(write) && (!receiptsSupported || write.externalApprovalReceipts !== true);
+}
+
+/** Home's waiting badges omit pending requests that cannot be decided. */
+export function countNonLegacyRequests(rows: readonly StagedWrite[], receiptsSupported: boolean): number {
+  let count = 0;
+  for (const write of rows) {
+    if (!isLegacyExternalRequest(write, receiptsSupported)) count++;
+  }
+  return count;
+}
+
 /** The origin shown before a tool decision, not the tool's argument summary. */
 export function externalToolDestination(write: StagedWrite): string | null {
   return write.customMcp?.endpointHost ?? write.connected?.account ?? null;
