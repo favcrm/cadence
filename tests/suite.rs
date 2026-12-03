@@ -11640,6 +11640,9 @@ if (mode === 'keys') {
         for (a, b) in [
             ("inputs.pr", PR.to_string()),
             ("inputs.head_sha", HEAD.to_string()),
+            // Legacy workflow_dispatch omits both optional assignment inputs.
+            ("inputs.assignment_id", String::new()),
+            ("inputs.generation", String::new()),
             ("github.token", "gh-test-token".to_string()),
             ("vars.REVIEW_SEAL_PUBLIC_KEY", k.pub_a.clone()),
             ("secrets.REVIEW_SEAL_PRIVATE_KEY", k.priv_a.clone()),
