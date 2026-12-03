@@ -154,9 +154,11 @@ The evaluator returns three classes:
   `Risk` that is not `auto` forces the operator. Their path lists alone force
   only the strict class and the two-review count.
 
-Those are the evaluator's counts. On a hosted org the gate counts the review
-axes itself (below), so a hosted `routine` PR still wants the two workflow
-reviews and the operator's approval unless the PR is `class: auto`.
+Those are the evaluator's counts. On a hosted org with an approved `delivery:` /
+`review_workflow` policy (like `fav-limited` `project: cadence`), the board
+enforces the project's configured review slots via staged project reviews
+(`issue review request`), and any profile-backed slot requires the operator's
+approval.
 
 **Review standard.** A source review is independent when a fresh-context
 session other than the author does it; a read-only subagent qualifies. A
@@ -164,9 +166,10 @@ resumed authoring session or a fork that inherits its conversation does not.
 Brief the reviewer with the PR, exact head and ticket, not the author's
 conclusions. A separate human, account or model vendor is not required for
 source review. Record "fresh-session review," not "independent parties."
-For hosted Standards and Spec/security, only eligible owner-attested verdicts
-or trusted workflow results count. A fresh OMP review is evidence, not a
-hosted verdict. See [Review evidence](docs/guides/delivery.md#review-evidence).
+For hosted Standards and Spec/security, only eligible owner-attested verdicts,
+staged `review_workflow` (`assigned-review`) verdicts, or trusted workflow
+results count. A fresh OMP review is evidence, not a hosted verdict. See
+[Review evidence](docs/guides/delivery.md#review-evidence).
 If two source reviews are required, use separate fresh, read-only sessions for
 Standards and Spec/security. Use the repository's approved reviewer routing.
 Fresh, read-only OMP subagents qualify, including for gate, security, schema
@@ -176,24 +179,28 @@ Review changes to this policy under the rules already on protected `main`.
 
 **The hosted route** is this repository's supported delivery route.
 
-1. **Author.** Work in the lane, run the checks, open the PR as a draft and
-   iterate there. A non-draft same-repository PR on `main` starts two review
-   workflows on opening, on leaving draft and on each push
-   (`.github/workflows/review-dispatch.yml`): `review-standards.yml` and
-   `review-spec.yml`. Each push to a ready PR buys two reviews.
-2. **Workflow reviews.** The gate counts a workflow row only for a principal in
-   `docs/roles/review-workflow-principals.toml` at main's live tip, filling the
-   one kind it may fill, on a PR whose base is `main`. A row may say
-   `Risk: auto`, and a prompt-injected model can write that, so a PR with any
-   workflow row needs the operator's approval unless every changed path matches
-   `docs/roles/workflow-auto-paths.toml` (Markdown under `docs/**` only, read at
-   main's live tip) as a plain add or modify, is on no human-class path, has both
-   reviews passing and fits the size limit. The gate's dry run reports that as
-   `class: auto`; being on the list is not enough. In practice every hosted PR
-   needs both workflow passes: a non-routine PR needs standards and
-   spec-security from distinct principals (a combined review fills both; one
-   qualifying one-review PR needs one), and a routine PR needs both too. Field
-   shapes are in delivery.md; what a row proves is below.
+1. **Author.** Work in the lane, run the checks, and open the PR targeting
+   `main`. No GitHub Actions review workflow runs automatically on PR open,
+   ready-for-review, or push. When ready for review, explicitly request staged
+   project reviews for the exact full head:
+
+   ```bash
+   cadence --org fav-limited issue review request <ID> \
+     --target 'pr:favcrm/cadence#<n>@<full-sha>'
+   ```
+
+2. **Staged project reviews (`review_workflow`).** The hosted board resolves the
+   live PR, base, and merge base itself and runs the project's configured
+   review stages and slots (for `fav-limited` `project: cadence`, hosted agent
+   profiles for `standards` and `spec`; no GitHub Actions workflow is
+   required). Passing verdicts are recorded as `assigned-review` evidence pinned
+   to that exact head, and any profile-backed review requires the operator's
+   approval before enqueue. On `revise`, fix the finding, push a new commit,
+   and re-run `issue review request` for the new head. Legacy manual
+   `workflow_dispatch` runs of `review-standards.yml` / `review-spec.yml` still
+   count only under `docs/roles/review-workflow-principals.toml` at `main`'s
+   live tip (`docs/roles/workflow-auto-paths.toml` applies only to those
+   `workflow-oidc` rows).
 3. **Browser QA for `ui/**`.** A fresh QA session at desktop and narrow widths
    reports to the dispatcher. The dispatcher posts the full report, then, only on
    a pass, a separate unedited PR comment of exactly `Browser QA: pass` and
@@ -207,15 +214,14 @@ Review changes to this policy under the rules already on protected `main`.
    report. An agent never switches credentials or impersonates the operator.
 4. **Check before requesting approval.** Resolve the owning ticket and current
    full PR head. Run `cadence --org fav-limited delivery check --project cadence
-   --issue <ID> --repo favcrm/cadence --pr <n> --head <full-sha>` (or the
-   read-only `scripts/enqueue-reviewed <n> --head <full-sha> --org fav-limited
-   --dry-run`). Read `audit verdicts --body` with the same selectors on REVISE.
-   Clear missing CI, review and Browser QA evidence before requesting approval.
-   When a matching author-posted Browser QA pass waits on the operator's
-   approval, link the full report for that decision. Leave the issue in Review
-   and post one handoff comment with the full head, evidence links, exact
-   remaining refusal or approval ID, and the operator command(s). A new head
-   needs new evidence; do not reuse approval or request it for a stale head.
+   --issue <ID> --repo favcrm/cadence --pr <n> --head <full-sha>`. Read
+   `audit verdicts --body` with the same selectors on REVISE. Clear missing CI,
+   review and Browser QA evidence before requesting approval. When a matching
+   author-posted Browser QA pass waits on the operator's approval, link the
+   full report for that decision. Leave the issue in Review and post one
+   handoff comment with the full head, evidence links, exact remaining refusal
+   or approval ID, and the operator command(s). A new head needs new evidence;
+   do not reuse approval or request it for a stale head.
 5. **Operator: CLI first.** Supply a paste-ready command block with literal
    issue, PR, full head and a truthful approval source (who decided and where).
    The operator reviews the evidence, then runs the commands from their own
@@ -272,8 +278,8 @@ credential, signature, secret or confinement logic in a one-review PR returns
 REVISE, names the trigger in `Risk:` and asks for the second pass. When unsure,
 two. A reviewer of a PR that changes or deletes a check states that no gate
 check and no isolation or fail-closed default was weakened, naming what was
-checked. A workflow review that says REVISE: fix the finding, push, and let the
-new head be reviewed.
+checked. A staged or workflow review that says REVISE: fix the finding, push, and
+request a new review for the new head.
 
 **Bot reviews** (Devin Review, CodeRabbit and similar) are advisory: before a
 PASS, the reviewer blocks on or refutes each severe bug and each critical
