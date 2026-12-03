@@ -246,6 +246,17 @@ Pi currently disables native skill loading, confined agents may lack access,
 and remote workers need an accessible approved path or supplied guidance.
 Do not change permissions or agent configuration to conceal those limits.
 
+## Hosted platform & documentation
+
+Cadence powers the hosted **AgenticOS** workspace at
+[agenticos.hk](https://agenticos.hk/), pairing this execution board with
+multi-agent team coordination, an approval guard before external actions, and
+installable business apps (`CRM`, `WABA`, `Works`, and `Meeting Minutes`) at
+[agenticos.hk/apps/](https://agenticos.hk/apps/).
+
+Full platform guides, Workspace MCP setup instructions, and host contract
+references live at [docs.agenticos.hk](https://docs.agenticos.hk/).
+
 ## Principles
 
 - Preserve native session identity and visible terminal conversations.
