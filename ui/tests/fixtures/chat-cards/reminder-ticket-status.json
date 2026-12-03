@@ -6,8 +6,6 @@
       "text": "Private: follow up on CAD-3005",
       "when": { "kind": "ticket_status", "issueId": "CAD-3005", "toStatus": "done" },
       "already_at_target": true,
-      "subjectId": "user_1",
-      "conversationId": "conversation_1",
       "next_due_at": null
     },
     "createdAt": 1893456000000,
@@ -31,6 +29,7 @@
         "id": "rtn_5ce2e1fc448a0dfca8b91c4bfaa6340b",
         "when": { "kind": "ticket_status", "issueId": "CAD-3005", "toStatus": "done" },
         "event_state": "waiting",
+        "timezone": null,
         "next_due_at": null
       }
     }

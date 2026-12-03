@@ -744,7 +744,7 @@ async function main(): Promise<void> {
   await React.act(async () => { remounted.unmount(); });
   const eventFixture = JSON.parse(readFileSync("tests/fixtures/chat-cards/reminder-ticket-status.json", "utf8"));
   loseReminderResponse = false;
-  decisionRows = [eventFixture.proposal];
+  decisionRows = [{ ...eventFixture.proposal, input: { ...eventFixture.proposal.input, already_at_target: false } }];
   conversationId = "tc_member_event_reminders";
   historyEntries = [
     { id: "csrid_event_1", role: "operator", kind: "message", text: "Remind me when CAD-3005 is done." },
@@ -757,8 +757,8 @@ async function main(): Promise<void> {
     host.querySelector<HTMLElement>(`[data-staged-id="${eventFixture.proposal.id}"] [data-staged-review]`)?.click();
   });
   const eventDrawer = win.document.querySelector('[data-drawer="staged"]') as HTMLElement;
-  assert(eventDrawer?.textContent?.includes("CAD-3005") && eventDrawer.textContent.includes("done"), "event review shows the exact ticket and status");
-  assert(eventDrawer.textContent?.includes("Already at this status") && eventDrawer.textContent.includes("Once") && eventDrawer.textContent.includes("private chat"), "event review shows the next transition, once and private delivery");
+  assert(eventDrawer?.textContent?.replace(/[\u2066-\u2069]/g, "").includes("When CAD-3005 next moves to done"), "event review names the next transition even when the ticket is not already at the target");
+  assert(eventDrawer.textContent?.includes("Once") && eventDrawer.textContent.includes("private chat"), "event review shows once and private delivery");
   assert(!eventDrawer.querySelector("#reminder-zone, #reminder-at, #reminder-day, #reminder-time"), "event review has no time controls");
   const eventText = eventDrawer.querySelector<HTMLTextAreaElement>("#reminder-text");
   assert(eventText !== null, "event text is editable");

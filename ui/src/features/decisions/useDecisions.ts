@@ -374,6 +374,9 @@ export function createDecisionsStore(
       setAttempt(id, { phase: "refused", message: reminder && "when" in reminder ? "Enter reminder text." : "Choose a future time with an explicit offset that matches the time zone." });
       return "refused";
     }
+    if (status === 409 && reminderRefusal === "source_unavailable") {
+      return settle(id, verb, epoch);
+    }
     if (status === 409 && (
       reminderRefusal === "owner_required" || reminderRefusal === "approval_authority_changed" ||
       reminderRefusal === "destination_missing" || reminderRefusal === "not_found" ||

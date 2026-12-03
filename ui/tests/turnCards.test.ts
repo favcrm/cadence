@@ -185,6 +185,8 @@ const appRow = (id: string, status = "pending") =>
   const proposal = parseStagedRow(fixture.proposal);
   check(proposal?.changesComplete === true && proposal.reminder !== undefined && "when" in proposal.reminder && proposal.reminder.when.issueId === "CAD-3005" && proposal.reminder.when.toStatus === "done" && proposal.reminder.already_at_target, "ticket status reminder preserves its exact trigger and current-status hint");
   check(stagedInTurn([result(JSON.stringify(fixture.tool_result))], proposal ? [proposal] : [])[0]?.id === fixture.proposal.id, "the event proposal attaches to its staging turn");
+  const unavailable = parseStagedRow({ ...fixture.proposal, status: "approved", result: { ok: false, code: "source_unavailable" } });
+  check(unavailable !== null && failureReason(unavailable) === "the watched ticket is no longer available", "a terminal event refusal identifies the unavailable ticket rather than the private chat");
   for (const when of [{ kind: "unknown" }, { kind: "ticket_status", issueId: "CAD-3005" }, { kind: "ticket_status", issueId: "CAD-3005", toStatus: "other" }]) {
     check(parseStagedRow({ ...fixture.proposal, input: { ...fixture.proposal.input, when } })?.changesComplete === false, "unknown or incomplete event cannot be approved");
   }

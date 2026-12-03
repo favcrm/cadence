@@ -932,6 +932,7 @@ export function failureReason(write: StagedWrite): string {
       case "approval_authority_changed": return "your access to this private chat changed";
       case "destination_missing":
       case "not_found": return "this private chat is no longer available";
+      case "source_unavailable": return "the watched ticket is no longer available";
       case "validation_failed": return "the reminder time is no longer valid";
       default: return "the reminder was not scheduled";
     }

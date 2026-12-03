@@ -18,7 +18,7 @@ import { openIncomingDelivery } from "../canvas/canvasStore";
 import { parseIncomingDeliveryRead } from "../canvas/incomingDelivery";
 import { fmtInZone } from "../../lib/timeZone";
 import type { ReminderInput } from "./stagedWrite";
-import { reminderNextOccurrence } from "./reminderPreview";
+import { reminderNextOccurrence, ticketReminderCondition } from "./reminderPreview";
 import "../agents/routines.css";
 import "./decisions.css";
 
@@ -1059,8 +1059,7 @@ export default function StagedWriteDetail({
                   </div>
                   {"when" in reminder ? (
                     <>
-                      <p className="text-label">{t("Ticket")}: <B>{visible(reminder.when.issueId)}</B></p>
-                      <p className="text-label">{t("Status")}: <B>{reminder.when.toStatus}</B></p>
+                      <p className="text-label">{ticketReminderCondition(reminder.when, t)}</p>
                       <p className="text-label">{t("Once")}</p>
                       {reminder.already_at_target && <p className="text-label">{t("Already at this status. The reminder waits for the next change into it.")}</p>}
                     </>
