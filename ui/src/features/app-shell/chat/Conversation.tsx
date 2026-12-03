@@ -43,7 +43,7 @@ import {
   type Follow,
   type ScrollKind,
 } from "../../home/scrollFollow";
-import { ThreadTurn, ThreadItemView, type Density } from "../../home/ThreadView";
+import { ThreadTurn, ThreadItemView, ToolDecisionDivider, type Density } from "../../home/ThreadView";
 import { DayDivider, dayKey, itemCreated } from "../../home/DayDivider";
 import CorrectionReport from "../../wiki/CorrectionReport";
 import {
@@ -302,11 +302,18 @@ function HomeList({
     noToolDecisions,
   );
   const runs = useMemo(() => threadRuns(items), [items]);
-  const { toolNotes, toolsByRun } = useMemo(() => {
+  const { toolNotes, toolsByRun, pendingIds, externalIds, decidedById } = useMemo(() => {
     const toolNotes = new Map<string, StagedWrite>();
     const toolsByRun = new Map<string, { all: readonly StagedWrite[]; visible: readonly StagedWrite[]; continuing: boolean }>();
+    const pendingIds = new Set(toolRows.filter((write) => write.status === "pending").map((write) => write.id));
+    const decidedById = new Map(
+      toolRows
+        .filter((write) => write.status !== "pending" && !isExternalToolDecision(write))
+        .map((write) => [write.id, write]),
+    );
     const external = toolRows.filter(isExternalToolDecision);
-    if (external.length === 0) return { toolNotes, toolsByRun };
+    const externalIds = new Set(external.map((write) => write.id));
+    if (external.length === 0) return { toolNotes, toolsByRun, pendingIds, externalIds, decidedById };
     const byId = new Map(external.map((write) => [write.id, write]));
     const seen = new Set<string>();
     for (const item of items) {
@@ -333,7 +340,7 @@ function HomeList({
       });
       toolsByRun.set(run.key, { all: tools, visible, continuing: activityAfterStagedTool(entries, tools).continuing });
     }
-    return { toolNotes, toolsByRun };
+    return { toolNotes, toolsByRun, pendingIds, externalIds, decidedById };
   }, [items, runs, toolRows]);
   const clocks = useMemo(() => clockRuns(runs), [runs]);
   // Only a transcript with no answer kind anywhere predates the mapper. A
@@ -449,12 +456,15 @@ function HomeList({
     }
     const toolNote = toolNotes.get(item.key);
     const marker = item.type === "operator" && toolApprovalDecisionId(item.entry) !== null;
-    if (marker && !toolNote && (act?.kind !== "row" || hoist)) return null;
+    const decisionId = marker ? toolApprovalDecisionId(item.entry) : null;
+    const hideMarker = decisionId !== null && (pendingIds.has(decisionId) || externalIds.has(decisionId));
+    if (marker && !toolNote && hideMarker && (act?.kind !== "row" || hoist)) return null;
     return (
       <li key={rowPaintKey(item)} className={`min-w-0 space-y-2${live ? " msg-in" : ""}`}>
         {act?.kind === "row" && act.position === "before" && !hoist ? act.node : null}
         {toolNote ? <HomeToolReceipt write={toolNote} /> :
-          !marker && <ThreadItemView item={item} readOnly={readOnly} highlightSkillCommand={highlightSkillCommand} onOpenIssue={onOpenIssue} onRetry={onRetry} onDiscard={onDiscard} activity={act?.kind === "header" ? act.node : undefined} />}
+          marker ? (!hideMarker && <ToolDecisionDivider entry={item.entry} write={decisionId !== null ? decidedById.get(decisionId) : undefined} />) :
+          <ThreadItemView item={item} readOnly={readOnly} highlightSkillCommand={highlightSkillCommand} onOpenIssue={onOpenIssue} onRetry={onRetry} onDiscard={onDiscard} activity={act?.kind === "header" ? act.node : undefined} />}
         {item.type === "answer" && <CorrectionReport question={visibleQuestion(items, items.indexOf(item))} answer={item.entry.text} />}
         {act?.kind === "row" && act.position === "after" && !hoist ? act.node : null}
         {after?.(item)}
