@@ -826,6 +826,9 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         const mountedTheme = appliedFrameTheme();
         const mountQuery = new URLSearchParams();
         mountQuery.set("inline", "1");
+        const socialRouteOffered = primary && !readOnly && current.installation.name === "social-content" &&
+          Boolean(receipt.action_token && navigationCallbacks.current.onRoute);
+        if (socialRouteOffered) mountQuery.set("text_assist_route", "1");
         if (mountedTheme) mountQuery.set("theme", mountedTheme);
         if (composeServices) {
           mountQuery.set("wa_compose_availability", "1");
@@ -1043,7 +1046,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
             ...(actionToken && !readOnly ? { textAssist: {
               current: assistCurrent,
               available: textAssistAvailable,
-              ...(primary && current.installation.name === "social-content" && navigationCallbacks.current.onRoute ? {
+              ...(socialRouteOffered ? {
                 route: (recordId: string | null) => {
                   if (!assistCurrent(false) || !navigationCallbacks.current.onRoute) return false;
                   const selected = frameRoute(SOCIAL_NAVIGATION, receipt.tag, navigationCallbacks.current).record_id;
