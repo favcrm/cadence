@@ -178,8 +178,9 @@ export default function ThreadsPage({
   const issuesState = useResource(resources.issues);
   const issueProjects = useMemo(() => issueProjectMap(issuesState.data ?? []), [issuesState.data]);
 
-  const [list, setList] = useState<{ rows: ConversationRow[] | null; error: string | null; legacy: boolean }>({
+  const [list, setList] = useState<{ rows: ConversationRow[] | null; scope: string | null; error: string | null; legacy: boolean }>({
     rows: null,
+    scope: null,
     error: null,
     legacy: false,
   });
@@ -263,11 +264,13 @@ export default function ThreadsPage({
   const listLegacyRef = useRef(false);
   const listScope = `${operator}|${workConversationsEnabled}|${url.project ?? ""}|${url.agent ?? ""}|${url.includeSystem}`;
   const listScopeNow = useRef(listScope);
-  const loadList = useCallback(async (): Promise<ConversationRow[] | null> => {
+  const loadList = useCallback(async (foreground = false): Promise<ConversationRow[] | null> => {
     if (!operator || !workConversationsEnabled || listLegacyRef.current) {
-      setList({ rows: [], error: null, legacy: listLegacyRef.current });
+      setList({ rows: [], scope: listScope, error: null, legacy: listLegacyRef.current });
       return [];
     }
+    // Keep visible rows, but don't offer first-run from a result being refreshed.
+    if (foreground) setList((s) => s.scope === null ? s : { ...s, scope: null });
     const n = ++listRequest.current;
     // Publish only the newest request; a rows result is still returned to a
     // caller in the same scope (the send that opened a draft needs it).
@@ -279,12 +282,12 @@ export default function ThreadsPage({
         agent: url.agent ?? undefined,
         include_system: url.includeSystem,
       });
-      if (latest()) setList({ rows: out.conversations, error: null, legacy: false });
+      if (latest()) setList({ rows: out.conversations, scope: listScope, error: null, legacy: false });
       return sameScope() ? out.conversations : null;
     } catch (e) {
       if (predatesThreads(e)) listLegacyRef.current = true;
       if (latest()) {
-        if (predatesThreads(e)) setList({ rows: [], error: null, legacy: true });
+        if (predatesThreads(e)) setList({ rows: [], scope: listScope, error: null, legacy: true });
         else setList((s) => ({ ...s, error: e instanceof Error ? e.message : String(e) }));
       }
       return sameScope() ? [] : null;
@@ -494,10 +497,10 @@ export default function ThreadsPage({
   ) : null;
 
   const workLoading =
-    operator && workConversationsEnabled && list.rows === null && !list.legacy && list.error === null;
+    operator && workConversationsEnabled && list.scope !== listScope && !list.legacy && list.error === null;
   const humanLoading =
     humanThreadsEnabled &&
-    (human.loading || (human.me !== null && humanRooms.rooms === null && humanRooms.error === null));
+    (human.loading || (human.me !== null && (humanRooms.refreshing || (humanRooms.rooms === null && humanRooms.error === null))));
   const hasVisibleRows = visible.length > 0 || visibleHumanRooms.length > 0;
   const sidebarLoading = (workLoading || humanLoading) && !hasVisibleRows;
   const hasSelection = Boolean(humanId || open || draft);
@@ -505,7 +508,11 @@ export default function ThreadsPage({
     query.trim() !== "" ||
     url.kind !== "all" ||
     url.project !== null ||
-    url.agent !== null;
+    url.agent !== null ||
+    url.includeSystem;
+  const legacyList = list.legacy && operator && workConversationsEnabled;
+  const listFailed = list.error !== null || human.error !== null || humanRooms.error !== null;
+  const firstRun = !hasVisibleRows && !sidebarLoading && !hasFilters && !legacyList && !listFailed;
   const searchVisible = searchOpen || query.trim() !== "";
   const detailsTitle = humanId && humanRoom
     ? humanRoom.title.trim() || (humanRoom.kind === "dm" ? t("Direct message") : t("Channel"))
@@ -531,60 +538,86 @@ export default function ThreadsPage({
     <section className="threads-page" aria-labelledby="threads-title">
       <div className="threads-layout" data-open={hasSelection ? "1" : "0"}>
         <aside className="threads-list" aria-label={t("Conversations")}>
-          <div className="threads-list-head">
-            <h1 id="threads-title">{t("Channels")}</h1>
+          <div className="threads-list-top" data-first-run={firstRun ? "" : undefined}>
+            <div className="threads-list-head">
+              <h1 id="threads-title">{t("Channels")}</h1>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<IconSearch size={13} />}
+                className={searchVisible ? "threads-list-icon-btn is-open" : "threads-list-icon-btn"}
+                aria-expanded={searchVisible}
+                aria-label={t("Search conversations")}
+                onClick={() => {
+                  if (searchOpen && query.trim() === "") {
+                    setSearchOpen(false);
+                  } else {
+                    setSearchOpen(true);
+                    window.requestAnimationFrame(() => searchInputRef.current?.focus());
+                  }
+                }}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                className="threads-list-icon-btn"
+                onClick={() => {
+                  if (operator && workConversationsEnabled) void loadList(true);
+                  if (human.me) void humanRooms.reload();
+                }}
+                aria-label={t("Refresh conversations")}
+              >
+                <IconRefresh size={12} />
+              </Button>
+            </div>
+            {searchVisible && (
+              <label className="threads-search">
+                <IconSearch size={13} />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && query.trim() === "") setSearchOpen(false);
+                  }}
+                  placeholder={t("Search conversations")}
+                  aria-label={t("Search conversations")}
+                />
+              </label>
+            )}
+            {firstRun && (
+              <div className="threads-starter">
+                <svg className="threads-starter-glyph" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+                  <rect x=".6" y=".6" width="30.8" height="30.8" rx="7" />
+                  <path className="threads-empty-arrival" d="m14 10-2.5 12m8.5-12-2.5 12M11 14h12m-13 4h12" />
+                </svg>
+                <div>
+                  <h2>{t("No channels yet")}</h2>
+                  <p>{human.me
+                    ? t("Create a channel or start a direct message.")
+                    : t("Start a conversation to see it in this list.")}</p>
+                </div>
+              </div>
+            )}
             <Button
-              variant="ghost"
-              size="sm"
-              icon={<IconSearch size={13} />}
-              className={searchVisible ? "threads-list-icon-btn is-open" : "threads-list-icon-btn"}
-              aria-expanded={searchVisible}
-              aria-label={t("Search conversations")}
+              className="threads-list-add"
+              variant="secondary"
+              size={firstRun ? "md" : "sm"}
+              icon={firstRun ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              ) : undefined}
               onClick={() => {
-                if (searchOpen && query.trim() === "") {
-                  setSearchOpen(false);
-                } else {
-                  setSearchOpen(true);
-                  window.requestAnimationFrame(() => searchInputRef.current?.focus());
-                }
+                setCreateMode(human.me ? "direct" : "agent");
+                setCreateOpen(true);
               }}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              className="threads-list-icon-btn"
-              onClick={() => {
-                if (operator && workConversationsEnabled) void loadList();
-                if (human.me) void humanRooms.reload();
-              }}
-              aria-label={t("Refresh conversations")}
             >
-              <IconRefresh size={12} />
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => {
-              setCreateMode(human.me ? "direct" : "agent");
-              setCreateOpen(true);
-            }}>
-              {t("Add")}
+              {firstRun ? t("New conversation") : t("Add")}
             </Button>
           </div>
-          {searchVisible && (
-            <label className="threads-search">
-              <IconSearch size={13} />
-              <input
-                ref={searchInputRef}
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape" && query.trim() === "") setSearchOpen(false);
-                }}
-                placeholder={t("Search conversations")}
-                aria-label={t("Search conversations")}
-              />
-            </label>
-          )}
-          {list.legacy && operator && workConversationsEnabled ? (
+          {legacyList ? (
             <p className="threads-note">{t("This daemon predates Channels. Update it to see agent conversations.")}</p>
           ) : list.error ? (
             <p className="threads-note" role="status">{t("Conversations could not load:")} {list.error}</p>
@@ -623,11 +656,11 @@ export default function ThreadsPage({
                   />
                 </ul>
               )}
-              {!hasVisibleRows && !list.error && human.error === null && humanRooms.error === null && (
+              {!firstRun && !hasVisibleRows && !listFailed ? (
                 <p className="threads-note">
                   {hasFilters ? t("No conversations match these filters.") : t("No channels yet.")}
                 </p>
-              )}
+              ) : null}
             </>
           )}
         </aside>
@@ -724,21 +757,29 @@ export default function ThreadsPage({
                 });
               }}
             />
-          ) : (
+          ) : draftAlias !== null ? (
             <div className="threads-empty">
               <span aria-hidden><IconThreads size={28} /></span>
-              {draftAlias !== null ? (
-                <p>
-                  {agentsState.data === null
-                    ? t("Checking the agent roster…")
-                    : t("No registered agent named {alias} — the draft link may be stale.")
-                        .replace("{alias}", () => draftAlias)}
-                </p>
-              ) : (
-                <p>{t("Select a conversation to read it.")}</p>
-              )}
+              <p>
+                {agentsState.data === null
+                  ? t("Checking the agent roster…")
+                  : t("No registered agent named {alias} — the draft link may be stale.")
+                      .replace("{alias}", () => draftAlias)}
+              </p>
             </div>
-          )}
+          ) : hasVisibleRows || firstRun ? (
+            <div className="threads-empty">
+              <div className="threads-idle">
+                <ConversationIdleArt />
+                <h2>{hasVisibleRows ? t("Select a conversation") : t("Conversations will appear here")}</h2>
+                <p>
+                  {visibleHumanRooms.length > 0 ? t("Choose a channel or direct message from the list to read and reply.")
+                    : hasVisibleRows ? t("Choose a conversation from the list to read and reply.")
+                    : t("Start a conversation from Channels to read and reply here.")}
+                </p>
+              </div>
+            </div>
+          ) : null}
         </main>
       </div>
       {(open || humanId) && detailsOpen && (
@@ -779,7 +820,7 @@ export default function ThreadsPage({
           {createMode === "project" && <NewGroup writeBlock={writeBlock}
             onCancel={() => setCreateOpen(false)} onBusy={setCreateBusy} onCreated={(id) => {
               setCreateOpen(false);
-              void loadList();
+              void loadList(true);
               setUrl({ conversation: id });
             }} />}
           {createMode === "agent" && <NewThread agents={agentNames} current={draft}
@@ -792,6 +833,43 @@ export default function ThreadsPage({
     </section>
   );
   return <OpenWorkItem.Provider value={onOpenWorkItem ?? null}>{page}</OpenWorkItem.Provider>;
+}
+
+function ConversationIdleArt() {
+  const id = useId();
+  return (
+    <svg className="threads-idle-art" width="320" height="170" viewBox="0 0 320 170" aria-hidden="true">
+      <defs>
+        <pattern id={`${id}-dots`} width="12" height="12" patternUnits="userSpaceOnUse">
+          <circle cx="2" cy="2" r=".8" fill="var(--threads-art-edge)" />
+        </pattern>
+        <radialGradient id={`${id}-fade`}>
+          <stop offset=".35" stopColor="white" />
+          <stop offset="1" stopColor="white" stopOpacity="0" />
+        </radialGradient>
+        <mask id={`${id}-mask`}>
+          <ellipse cx="160" cy="82" rx="157" ry="79" fill={`url(#${id}-fade)`} />
+        </mask>
+      </defs>
+      <rect width="320" height="170" fill={`url(#${id}-dots)`} mask={`url(#${id}-mask)`} opacity=".63" />
+      <g fill="var(--color-ink-950)" stroke="var(--threads-art-edge)" opacity=".65">
+        <path fill="none" d="M26 105h35l24-23h22m108-10h26l23-21h29M45 131h36l19-17h17m96 20h41l23-21h22" />
+        <circle cx="26" cy="105" r="3" />
+        <circle cx="293" cy="51" r="3" />
+        <circle cx="45" cy="131" r="2" />
+        <circle cx="299" cy="113" r="2" />
+      </g>
+      <path fill="var(--color-ink-850)" stroke="var(--color-ink-700)" strokeWidth="1.2" d="M142 63h78a12 12 0 0 1 12 12v26a12 12 0 0 1-12 12h-7v14l-19-14h-52a12 12 0 0 1-12-12V75a12 12 0 0 1 12-12Z" />
+      <path fill="none" stroke="var(--threads-art-edge)" strokeWidth="1.6" strokeLinecap="round" d="M204 84h13m-18 10h18" />
+      <g className="threads-empty-arrival">
+        <path fill="var(--threads-art-fill)" stroke="var(--threads-art-edge)" strokeWidth="1.2" d="M93 37h96a13 13 0 0 1 13 13v35a13 13 0 0 1-13 13h-59l-24 17V98H93a13 13 0 0 1-13-13V50a13 13 0 0 1 13-13Z" />
+        <rect x="98" y="55" width="26" height="26" rx="7" fill="var(--color-ink-800)" stroke="var(--threads-art-edge)" />
+        <path fill="none" stroke="var(--viz-1)" strokeWidth="1.65" strokeLinecap="round" d="m109 61-3 14m9-14-3 14m-8-10h14m-15 6h14m20-8h43m-43 10h28" />
+        <circle cx="241" cy="72" r="2.6" fill="var(--viz-1)" />
+        <circle cx="61" cy="105" r="2.6" fill="var(--viz-1)" />
+      </g>
+    </svg>
+  );
 }
 
 /** `?h=<room>`: an open human room (CAD-1412). */
