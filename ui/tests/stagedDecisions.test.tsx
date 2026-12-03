@@ -1620,8 +1620,7 @@ listStatus = 200;
     await w.done();
   }
 
-  // Custom MCP staged action in Home drawer offers Allow once, Always allow, and Don’t allow;
-  // Always allow approves once and updates the tool pin mode to read.
+  // Custom MCP approvals are per request. Standing permissions live in Connections.
   const mcpEffect = (id: string) => ({
     id, tool: "custom_mcp_effect", status: "pending", createdAt: Date.now() - AGO, decidedAt: null,
     externalApprovalReceipts: true,
@@ -1631,6 +1630,10 @@ listStatus = 200;
     },
     result: null,
   });
+  const broker = (id: string, operation: string, input: Record<string, unknown>, endpointHost = "emw-mcp.simplebuild.site") => {
+    const row = mcpEffect(id);
+    return { ...row, input: { ...row.input, endpoint_host: endpointHost, tool: "execute_tool", args: JSON.stringify({ tool_id: operation, input }) } };
+  };
   receiptsCapability = undefined;
   actions = [mcpEffect("legacy-mcp")];
   {
@@ -1653,49 +1656,96 @@ listStatus = 200;
     assert(!labelled(drawerEl()!, "Allow once") && !labelled(drawerEl()!, "Always allow") && !labelled(drawerEl()!, "Don’t allow"), "upgraded API does not make old rows actionable");
     await w.done();
   }
-  actions = [mcpEffect("mcp1")];
+  const searches = [
+    { ...broker("search-a", "products.search", { q: "Riesling", state: "in_stock" }), createdAt: 1_735_689_600_000 },
+    broker("search-b", "products.search", { q: "Bordeaux", status: "draft" }),
+    broker("foreign-shop", "products.search", { q: "Not EMW" }, "shop.example"),
+  ];
+  actions = searches;
   onDecide = (id) => {
-    actions = actions.map((a: any) =>
+    actions = searches.map((a) =>
       a.id !== id ? a : { ...a, status: "approved", decidedAt: Date.now(), result: { ok: true } },
     );
   };
   {
     const w = await render();
-    await settle(() => assert(w.cards().length === 1, "one custom_mcp_effect card"));
-    await click(w.cards()[0].querySelector(".todo-hit"));
-    await settle(() => assert(drawerEl(), "custom_mcp_effect drawer opens"));
-    assert(labelled(drawerEl()!, "Allow once") && labelled(drawerEl()!, "Always allow") && labelled(drawerEl()!, "Don’t allow"), "custom_mcp_effect drawer renders Allow once, Always allow, and Don’t allow");
-    const postStart = posts.length;
-    await click(labelled(drawerEl()!, "Always allow"));
-    await settle(() => assert(drawerEl() === null, "Always allow closes after approving and updating mode"));
-    const recorded: ReadonlyArray<{ path: string; body: any }> = posts.slice(postStart);
-    assert(
-      recorded.length === 2 &&
-        recorded[0]?.path === "/api/assist/actions/mcp1/approve" &&
-        recorded[1]?.path === "/api/connections/mcp/conn_mcp_demo/tools" &&
-        recorded[1]?.body.tools?.[0]?.tool_name === "cart.add" &&
-        recorded[1]?.body.tools?.[0]?.mode === "read",
-      `Always allow approves then updates tool mode (${JSON.stringify(recorded)})`,
-    );
+    await settle(() => assert(w.cards().length === 3, "the three approval cards are visible"));
+    const riesling = w.cards().find((item) => text(item.querySelector(".rc-subject")) === "Riesling · In stock");
+    const bordeaux = w.cards().find((item) => text(item.querySelector(".rc-subject")) === "Bordeaux · Draft");
+    assert(riesling && bordeaux && [riesling, bordeaux].every((item) => text(item.querySelector(".rc-title")) === "Search products"), "each search shows its operation and distinguishing filters");
+    assert(w.cards().some((item) => text(item).includes("Run tool · products.search") && !text(item).includes("Read only")), "another provider cannot borrow EMW effect descriptions with the same operation ID");
+    await click(riesling.querySelector(".todo-hit"));
+    const d = drawerEl()!;
+    assert(text(d.querySelector(".crm-drawer-title")) === "Search products", "approval uses the operation headline");
+    assert(text(d.querySelector('[aria-label="What will happen"]')).includes("without changing products or inventory"), "approval explains the actual effect");
+    assert(text(d.querySelector('[aria-label="Request details"]')).includes("Riesling"), "approval shows relevant arguments");
+    const audit = d.querySelector("details")!;
+    assert(!audit.open && text(audit).includes("execute_tool"), "the exact broker is available in a closed technical disclosure");
+    assert(text(audit).includes("2025-01-01T00:00:00.000Z"), "the audit preserves the exact staged time");
+    assert(labelled(d, "Allow once") && labelled(d, "Don’t allow") && labelled(d, "Decide later") && !labelled(d, "Always allow"), "there is no standing permission shortcut");
+    await click(labelled(d, "Allow once"));
+    await settle(() => assert(homeDecisions.currentDecisions().rows.some((row) => row.id === "search-a" && row.status === "approved"), "the selected search settles"));
+    assert(sent() === 1 && posts.map((post) => post.path).includes("/api/assist/actions/search-a/approve"), "only the selected request is approved, never the broker");
     await w.done();
   }
   onDecide = null;
+  actions = [
+    broker("update", "products.update", { id: "product-42", changes: { name: "New display name" } }),
+    broker("stage-request", "catalog.spreadsheet.stage", {
+      mode: "rows", rows: [{ sku: "DEMO-SKU-42", countedOnHand: "6" }], stockLocationId: "demo-warehouse",
+    }),
+  ];
+  {
+    const w = await render();
+    await click(w.cards().find((row) => text(row).includes("Update product details"))?.querySelector(".todo-hit"));
+    const fields = drawerEl()!.querySelector('[aria-label="Arguments"]');
+    assert(text(fields).includes("New display name"), "the proposed product change is visible before approval");
+    assert(!drawerEl()!.querySelector("details[open]"), "the proposal is visible without opening technical audit");
+    await click(w.cards().find((row) => text(row).includes("Stage catalogue spreadsheet"))?.querySelector(".todo-hit"));
+    const staging = drawerEl()!.querySelector('[aria-label="Arguments"]');
+    assert(text(staging).includes("DEMO-SKU-42") && text(staging).includes("demo-warehouse"), "the staging request shows affected SKUs and location before approval");
+    assert(sent() === 0, "defer and review do not run either tool");
+    await w.done();
+  }
+
   actions = [mcpEffect("mcp-denied")];
-  onDecide = (id) => {
-    assert(id === "mcp-denied", "the submitted decision targets the staged action");
+  onDecide = (id, verb) => {
+    assert(id === "mcp-denied" && verb === "deny", "the denial targets the selected request");
     actions = [{ ...mcpEffect(id), status: "denied", decidedAt: Date.now(), result: null }];
   };
   {
     const w = await render();
-    await settle(() => assert(w.cards().length === 1, "standing permission decision visible"));
+    await settle(() => assert(w.cards().length === 1, "the request is waiting for a decision"));
     await click(w.cards()[0].querySelector(".todo-hit"));
-    const before = posts.length;
-    await click(labelled(drawerEl()!, "Always allow"));
-    await settle(() => assert(homeDecisions.currentDecisions().rows.some((row) => row.id === "mcp-denied" && row.status === "denied"), "competing denial settled"));
-    assert(posts.slice(before).every((post) => !post.path.includes("/tools")), "a denial settlement never updates standing permission");
+    await click(labelled(drawerEl()!, "Don’t allow"));
+    await settle(() => assert(homeDecisions.currentDecisions().rows.some((row) => row.id === "mcp-denied" && row.status === "denied"), "the denial settles"));
+    const line = w.host.querySelector("[data-decided-write]")!;
+    assert(text(line).includes("Not run"), "a confirmed denial is not execution");
+    await click(line.querySelector(".rc-title"));
+    const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
+    assert(text(receipt.querySelector('[aria-label="What happened"]')).includes("The tool did not run"), "receipt says that a denied call did not run");
+    assert(sent() === 1 && posts.map((post) => post.path).includes("/api/assist/actions/mcp-denied/deny"), "denial does not update connection policy");
     await w.done();
   }
   onDecide = null;
+  const upload = mcpEffect("upload");
+  actions = [
+    { ...broker("stage", "catalog.spreadsheet.stage", { mode: "rows", rows: [{ sku: "WINE-1" }] }), status: "approved", result: { ok: true }, decidedAt: 1_735_689_601_000 },
+    { ...upload, input: { ...upload.input, tool: "catalog.spreadsheet.stage", args: '{"mode":"upload"}' }, status: "approved", result: { ok: true }, decidedAt: Date.now() },
+  ];
+  {
+    const w = await render();
+    const rows = [...w.host.querySelectorAll("[data-decided-write]")];
+    const staged = rows.find((row) => text(row).includes("Staged for review"));
+    assert(staged && rows.some((row) => text(row).includes("Ready to upload")), "upload and row staging have different receipt outcomes");
+    await click(staged.querySelector(".rc-title"));
+    const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
+    assert(text(receipt.querySelector('[aria-label="What happened"]')).includes("before applying any changes"), "staging is not an inventory update");
+    await click(labelled(receipt, "Technical details & audit"));
+    assert(text(receipt).includes("2025-01-01T00:00:01.000Z"), "the receipt audit preserves the exact decision time");
+    assert(!labelled(receipt, "Allow once"), "settled receipt is read-only");
+    await w.done();
+  }
 
   actions = [{
     ...mcpEffect("mcp-unknown"),

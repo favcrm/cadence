@@ -4,7 +4,7 @@ export {};
  *  - parses shared AOS-759 fixture & orders attention_required -> working -> monitoring -> completed
  *  - maps running + silent_secs >= 240 to `unverifiable` in fallback projection
  *  - mounts the Home activity rail and verifies direct Feed access,
- *    drawer command and clipboard feedback, Ask handoff, and Live/Poll 15s pill.
+ *    drawer command and clipboard feedback, Ask handoff, and a live-only status indicator.
  */
 import type { Agent, AgentFeedItem, Overview } from "../src/lib/types";
 import type { ResourceState } from "../src/lib/cache";
@@ -199,7 +199,7 @@ async function main() {
     document.body.append(host);
     const root = createRoot(host);
 
-    function Probe({ data, streamDegraded }: { data: ResourceState<Overview>; streamDegraded: boolean }) {
+    function Probe({ data, streamHealthy }: { data: ResourceState<Overview>; streamHealthy: boolean }) {
       const managedDelivery = useManagedDeliveryActivity(data.data?.managed_delivery_targets, true, () => {});
       const homeCount = useHomeCount(data.data?.needs_me, 0, data.data, managedDelivery);
       return React.createElement(React.Fragment, null,
@@ -208,18 +208,18 @@ async function main() {
           overview: data,
           managedDelivery,
           readOnly: false,
-          streamDegraded,
+          streamHealthy,
           onAskFeedItem: (item: AgentFeedItem) => asked.push(item),
         }),
       );
     }
-    async function renderProbe(data: ResourceState<Overview>, streamDegraded = false) {
+    async function renderProbe(data: ResourceState<Overview>, streamHealthy = false) {
       await React.act(async () => {
-        root.render(React.createElement(LocaleProvider, null, React.createElement(Probe, { data, streamDegraded })));
+        root.render(React.createElement(LocaleProvider, null, React.createElement(Probe, { data, streamHealthy })));
       });
       await flush();
     }
-    await renderProbe(overview);
+    await renderProbe(overview, true);
 
     assert(!Array.from(host.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Feed"), "no Feed tab is needed to access activity");
 
@@ -274,16 +274,16 @@ async function main() {
       askBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     assert(asked.length === 1 && asked[0].id === operatorItem.id, "drawer Ask callback receives the selected Feed item");
-    // Rerender with streamDegraded=true -> shows Poll 15s badge.
+    await renderProbe(overview);
+    assert(!host.querySelector(".rail-stream-pill") && !host.textContent?.includes("Poll 15s"), "background polling displays neither a poll badge nor a false Live indicator");
     await renderProbe(overview, true);
-    const pollPill = host.querySelector(".rail-stream-pill.warn");
-    assert(pollPill?.textContent?.trim() === "Poll 15s", "streamDegraded flips indicator to Poll 15s");
+    assert(host.querySelector(".rail-stream-pill")?.textContent?.trim() === "Live", "recovering the stream restores Live");
 
     const retired = { ...overview, data: { ...overview.data!, managed_delivery_targets: [] } };
-    await renderProbe(retired, true);
+    await renderProbe(retired);
     compatibleGate = true;
     Object.defineProperty(win, "innerWidth", { value: 1440, configurable: true });
-    await renderProbe(overview, true);
+    await renderProbe(overview);
     const openDelivery = [...host.querySelectorAll<HTMLButtonElement>(".rc-title")]
       .find((button) => button.textContent === "Hosted issue controls");
     assert(openDelivery && !openDelivery.disabled, "a verified managed action is usable");
@@ -294,12 +294,12 @@ async function main() {
     const heading = host.querySelector<HTMLElement>("[data-home-activity-focus]");
     assert(heading, "Activity heading exists");
     const focused = require("node:events").once(heading, "focus", { signal: AbortSignal.timeout(500) });
-    await renderProbe(retired, true);
+    await renderProbe(retired);
     await focused;
     assert(document.activeElement === heading, "retiring the selected card returns keyboard focus to Activity");
     assert(!document.querySelector('[data-drawer="delivery-activity"]'), "retiring the selected card closes its drawer");
     assert(host.querySelector('[aria-label="Home count"]')?.textContent === "0", "retirement removes the managed action from the badge");
-    await renderProbe(overview, true);
+    await renderProbe(overview);
     assert(!document.querySelector('[data-drawer="delivery-activity"]'), "a returning candidate does not reopen the retired selection");
 
     await React.act(async () => {

@@ -782,7 +782,7 @@ export default function Home({
   credentialRequestsEnabled = true,
   templateReviewEnabled = false,
   templateReviewCanApprove = false,
-  streamDegraded = false,
+  streamHealthy = false,
   workspaceEmpty = false,
   deepLinkActionId = null,
   onClearDeepLinkAction,
@@ -795,7 +795,7 @@ export default function Home({
   credentialRequestsEnabled?: boolean;
   templateReviewEnabled?: boolean;
   templateReviewCanApprove?: boolean;
-  streamDegraded?: boolean;
+  streamHealthy?: boolean;
   deepLinkActionId?: string | null;
   onClearDeepLinkAction?: () => void;
   /** CAD-1817: the verified session proves operator authority, the only
@@ -883,7 +883,7 @@ export default function Home({
           templateRail={review.rail}
           templateCount={review.pendingCount}
           templateList={review.templateList}
-          streamDegraded={streamDegraded}
+          streamHealthy={streamHealthy}
           deepLinkActionId={deepLinkActionId}
           onClearDeepLinkAction={onClearDeepLinkAction}
           onToast={onToast}
@@ -916,7 +916,7 @@ export default function Home({
         templateRail={review.rail}
         templateCount={review.pendingCount}
         templateList={review.templateList}
-        streamDegraded={streamDegraded}
+        streamHealthy={streamHealthy}
         workspaceEmpty={workspaceEmpty}
         deepLinkActionId={deepLinkActionId}
         onClearDeepLinkAction={onClearDeepLinkAction}
@@ -950,7 +950,7 @@ function MasterHome({
   templateRail,
   templateCount,
   templateList,
-  streamDegraded = false,
+  streamHealthy = false,
   workspaceEmpty = false,
   deepLinkActionId = null,
   onClearDeepLinkAction,
@@ -964,7 +964,7 @@ function MasterHome({
   templateRail?: HostedTemplateRail;
   templateCount?: number;
   templateList?: HostedTemplateList;
-  streamDegraded?: boolean;
+  streamHealthy?: boolean;
   deepLinkActionId?: string | null;
   onClearDeepLinkAction?: () => void;
   operator?: boolean | null;
@@ -1773,7 +1773,7 @@ function MasterHome({
           onAsk={onAsk}
           onOpenDecision={onOpenDecision}
           decisions={decisions}
-          streamDegraded={streamDegraded}
+          streamHealthy={streamHealthy}
           deepLinkActionId={deepLinkActionId}
           onClearDeepLinkAction={onClearDeepLinkAction}
           onAskFeedItem={!effectiveReadOnly ? (item) => setSeed((s) => ({

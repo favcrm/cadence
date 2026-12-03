@@ -133,11 +133,11 @@ function listFocusable(root: HTMLElement): HTMLElement[] {
   const checkLayout = typeof root.getClientRects === "function" && root.getClientRects().length > 0;
   return Array.from(
     root.querySelectorAll<HTMLElement>(
-      'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), a[href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
+      'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), a[href]:not([tabindex="-1"]), details > summary:first-of-type:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
     ),
   ).filter((element) => {
     if (element.closest('[role="dialog"]') !== root) return false;
-    if (element.closest("[hidden], [inert]") !== null) return false;
+    if (element.closest("[hidden], [inert], details:not([open]) > :not(summary)") !== null) return false;
     if (checkLayout && element.getClientRects().length === 0) return false;
     return true;
   });

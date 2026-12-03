@@ -14,6 +14,7 @@ import { optionsLine } from "../canvas/viewParams";
 import { parseAccessInput, type AccessInput } from "../home/accessRequest";
 import { parseShareInput, type ShareInput } from "../home/shareRequest";
 import { parseBatchSummary, type StagedBatch } from "./actionBatch";
+import { describeMcpActivity, type McpActivity } from "./mcpActivity";
 
 export type StagedStatus = "pending" | "approved" | "denied";
 /** What the owner sees: a failed apply is `approved` with `result.ok === false`. */
@@ -126,6 +127,7 @@ export interface StagedWrite {
     tool: string;
     snapshotRevision: number;
     preview?: ConnectedPreview;
+    activity?: McpActivity;
   } | null;
   /** AOS-779 `action_batch`: grouped staged items sharing one approval card. */
   batch?: StagedBatch | null;
@@ -519,6 +521,7 @@ function parseCustomMcpEffect(
   if (!isRecord(args)) return null;
   const preview = parsePreview(input.preview);
   const origin = parseOrigin(row.origin);
+  const activity = describeMcpActivity(endpointHost, tool, args, visible);
   return {
     ...base,
     kind: "custom_mcp_effect",
@@ -526,7 +529,7 @@ function parseCustomMcpEffect(
     app: visible(`${connectionName} (${endpointHost})`),
     target: null,
     changes: Object.entries(args).map(([field, v]) => {
-      const rendered = valueText(v);
+      const rendered = v !== null && typeof v === "object" ? JSON.stringify(v, null, 2) : valueText(v);
       return {
         field: visible(field),
         label: visible(field),
@@ -551,6 +554,7 @@ function parseCustomMcpEffect(
       tool: visible(tool),
       snapshotRevision,
       ...(preview ? { preview } : {}),
+      ...(activity ? { activity } : {}),
     },
   };
 }
@@ -926,6 +930,11 @@ export function ageText(fromMs: number, t: Say = same, nowMs = Date.now()): stri
   if (s < 3600) return t("{n} min").replace("{n}", String(Math.floor(s / 60)));
   if (s < 86400) return t("{n} h").replace("{n}", String(Math.floor(s / 3600)));
   return t("{n} d").replace("{n}", String(Math.floor(s / 86400)));
+}
+
+export function auditTime(ms: number, t: Say): string {
+  const exact = Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString() : "—";
+  return `${ageText(ms, t)} (${exact})`;
 }
 
 /** The keys the call itself sent (`profile` in the stored args), or null when they cannot be read. */

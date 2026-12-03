@@ -2543,6 +2543,17 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
 .rail-card:has(.todo-batch-summary) {
   height: auto;
 }
+.rail-card:has(.rc-subject) {
+  height: auto;
+  min-height: 3.875rem;
+}
+.rc-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-label);
+  color: var(--color-ink-300);
+}
 .rail-card:has(.rc-title:enabled):hover {
   background: var(--color-ink-800);
 }
@@ -2875,17 +2886,6 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
   border: 0;
   background: color-mix(in srgb, var(--color-ink-850) 80%, transparent);
   white-space: nowrap;
-}
-.rail-stream-pill.warn::before {
-  content: "";
-  width: .375rem;
-  height: .375rem;
-  border-radius: 9999px;
-  background: var(--color-warn);
-  flex: none;
-}
-.rail-stream-pill.warn {
-  color: var(--color-warn);
 }
 .rc2-verb {
   flex: none;
