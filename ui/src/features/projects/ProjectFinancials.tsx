@@ -1,12 +1,78 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../../lib/api";
 import { useLocale } from "../../lib/locale";
 import type { ProjectFinancialsSummary } from "../../lib/types";
 import Button from "../../ui/Button";
+import { projectWikiRoot } from "./contextRoute";
 import ProfitStatement from "./ProfitStatement";
 import { buildProfitStatement, fmtDelta, fmtMoney } from "./profitStatementModel";
 
 type SubTab = "statement" | "budget" | "quotations" | "invoices" | "vendors";
+type FinancialItemKind = "quotations" | "bills" | "invoices" | "variations";
+
+function financialWikiHref(project: string, wikiPath?: string | null): string | null {
+  if (!wikiPath) return null;
+  const prefix = `${projectWikiRoot(project)}/`;
+  if (!wikiPath.startsWith(prefix)) return null;
+  const relative = wikiPath.slice(prefix.length);
+  if (!relative) return null;
+  return `/projects/${encodeURIComponent(project)}/context?file=${encodeURIComponent(relative)}`;
+}
+
+function FinancialFileAction({
+  project,
+  kind,
+  itemId,
+  wikiPath,
+  readOnly,
+  uploading,
+  onUpload,
+}: {
+  project: string;
+  kind: FinancialItemKind;
+  itemId: string;
+  wikiPath?: string | null;
+  readOnly: boolean;
+  uploading: boolean;
+  onUpload: (kind: FinancialItemKind, itemId: string, file: File) => void;
+}) {
+  const { t } = useLocale();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const href = financialWikiHref(project, wikiPath);
+  const fileName = wikiPath ? wikiPath.split("/").pop() || wikiPath : undefined;
+  return (
+    <>
+      {href && (
+        <Button size="sm" variant="ghost" href={href} title={fileName}>
+          {t("Open in Wiki")}
+        </Button>
+      )}
+      {!readOnly && (
+        <>
+          <input
+            ref={inputRef}
+            type="file"
+            className="hidden"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.md,.html,.txt"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) onUpload(kind, itemId, file);
+            }}
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={uploading}
+            onClick={() => inputRef.current?.click()}
+          >
+            {href ? t("Replace") : t("Attach file")}
+          </Button>
+        </>
+      )}
+    </>
+  );
+}
 
 const STATUS_META: Record<string, { label: string; tone: string }> = {
   pending: { label: "Pending", tone: "is-warn" },
@@ -115,6 +181,14 @@ export default function ProjectFinancials({
     } finally {
       setBusyId(null);
     }
+  };
+
+  const uploadFile = (kind: FinancialItemKind, itemId: string, file: File) => {
+    void runAction(
+      `file:${itemId}`,
+      () => api.uploadProjectFinancialFile(project, kind, itemId, file),
+      t("Filed to Wiki"),
+    );
   };
 
   const toMinor = (raw: string) => Math.round((Number.parseFloat(raw) || 0) * 100);
@@ -420,16 +494,27 @@ export default function ProjectFinancials({
                           <span>{t("Cost")} {fmtDelta(v.cost_delta_minor, cur)}</span>
                         </div>
                       </div>
-                      {!readOnly && v.status === "pending" && (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          loading={busyId === v.id}
-                          onClick={() => void runAction(v.id, () => api.approveVariation(project, v.id), t("Variation approved"))}
-                        >
-                          {t("Approve variation")}
-                        </Button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <FinancialFileAction
+                          project={project}
+                          kind="variations"
+                          itemId={v.id}
+                          wikiPath={v.wiki_path}
+                          readOnly={readOnly}
+                          uploading={busyId === `file:${v.id}`}
+                          onUpload={uploadFile}
+                        />
+                        {!readOnly && v.status === "pending" && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            loading={busyId === v.id}
+                            onClick={() => void runAction(v.id, () => api.approveVariation(project, v.id), t("Variation approved"))}
+                          >
+                            {t("Approve variation")}
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -482,7 +567,16 @@ export default function ProjectFinancials({
                         <span className="num text-ink-200">{fmtMoney(q.amount_minor, cur)}</span>
                       </div>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <FinancialFileAction
+                        project={project}
+                        kind="quotations"
+                        itemId={q.id}
+                        wikiPath={q.wiki_path}
+                        readOnly={readOnly}
+                        uploading={busyId === `file:${q.id}`}
+                        onUpload={uploadFile}
+                      />
                       {!readOnly && q.direction === "vendor_quote" && q.status !== "awarded" && (
                         <Button
                           size="sm"
@@ -574,7 +668,16 @@ export default function ProjectFinancials({
                         )}
                       </div>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <FinancialFileAction
+                        project={project}
+                        kind={b.direction === "client_invoice" ? "invoices" : "bills"}
+                        itemId={b.id}
+                        wikiPath={b.wiki_path}
+                        readOnly={readOnly}
+                        uploading={busyId === `file:${b.id}`}
+                        onUpload={uploadFile}
+                      />
                       {!readOnly && b.direction === "vendor_bill" && b.status !== "approved_posted" && b.status !== "paid" && (
                         <Button
                           size="sm"
