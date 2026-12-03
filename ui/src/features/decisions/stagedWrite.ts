@@ -14,6 +14,7 @@ import { optionsLine } from "../canvas/viewParams";
 import { parseAccessInput, type AccessInput } from "../home/accessRequest";
 import { parseShareInput, type ShareInput } from "../home/shareRequest";
 import { parseBatchSummary, type StagedBatch } from "./actionBatch";
+import { describeMcpActivity, type McpActivity } from "./mcpActivity";
 
 export type StagedStatus = "pending" | "approved" | "denied";
 /** What the owner sees: a failed apply is `approved` with `result.ok === false`. */
@@ -126,6 +127,7 @@ export interface StagedWrite {
     tool: string;
     snapshotRevision: number;
     preview?: ConnectedPreview;
+    activity?: McpActivity;
   } | null;
   /** AOS-779 `action_batch`: grouped staged items sharing one approval card. */
   batch?: StagedBatch | null;
@@ -519,6 +521,7 @@ function parseCustomMcpEffect(
   if (!isRecord(args)) return null;
   const preview = parsePreview(input.preview);
   const origin = parseOrigin(row.origin);
+  const activity = describeMcpActivity(endpointHost, tool, args, visible);
   return {
     ...base,
     kind: "custom_mcp_effect",
@@ -551,6 +554,7 @@ function parseCustomMcpEffect(
       tool: visible(tool),
       snapshotRevision,
       ...(preview ? { preview } : {}),
+      ...(activity ? { activity } : {}),
     },
   };
 }

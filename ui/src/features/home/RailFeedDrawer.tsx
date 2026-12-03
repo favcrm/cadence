@@ -9,6 +9,8 @@ import { displayName } from "../assistant/identity";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import { ageText, externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
 import CheckActionStatus from "../decisions/CheckActionStatus";
+import { McpActivityAudit, McpActivityFields } from "../decisions/McpActivityDetail";
+import { mcpActivityTitle } from "../decisions/mcpActivity";
 import type { Attempt } from "../decisions/useDecisions";
 import { agentWorkHref } from "./agentUpdateModel";
 import { feedToneForState, formatFeedAge, isLiveFeedState } from "./feedRailModel";
@@ -300,6 +302,14 @@ export default function RailFeedDrawer({
     const receipt = write && external ? externalToolReceipt(write) : null;
     const checkable = !write || canCheckActivityReceipt(write, attempt);
     const destination = write ? externalToolDestination(write) : null;
+    const mcp = write?.customMcp;
+    const activity = mcp?.activity;
+    const resultText = !write || !mcp ? null
+      : unresolved || outcome === "unconfirmed" ? "The provider may have acted. Check the result before requesting this again."
+      : outcome === "failed" ? failureReason(write)
+      : outcome === "denied" && write.externalApprovalReceipts ? "The request was declined. The tool did not run."
+      : outcome === "applied" ? activity?.success ?? "The provider confirmed the tool ran."
+      : null;
 
     return (
       <DrawerShell
@@ -309,9 +319,12 @@ export default function RailFeedDrawer({
         scrim="board"
         modal
         trapFocus
-        title={write ? <bdi>{isolate(titleOf(write, t))}</bdi> : t("Receipt unavailable")}
-        subtitle={write ? `${statusLabel} · ${when}` : undefined}
-        pills={write ? <span className="s-status-pill" data-tone={checkable || outcome === "failed" || outcome === "unconfirmed" ? "warn" : "ok"}>{statusLabel}</span> : undefined}
+        title={write ? <bdi>{isolate(activity ? mcpActivityTitle(activity, t) : titleOf(write, t))}</bdi> : t("Receipt unavailable")}
+        subtitle={write ? `${mcp?.connectionName ?? statusLabel} · ${when}` : undefined}
+        pills={write ? <>
+          <span className="s-status-pill" data-tone={checkable || outcome === "failed" || outcome === "unconfirmed" ? "warn" : outcome === "denied" ? "muted" : "ok"}>{statusLabel}</span>
+          {activity?.impact && <span className="dx-domain-chip">{t(activity.impact)}</span>}
+        </> : undefined}
         note={t("Read-only activity")}
         primary={<Button size="sm" variant="ghost" onClick={() => onClose()}>{t("Close")}</Button>}
         tabs={[{
@@ -320,14 +333,22 @@ export default function RailFeedDrawer({
           panel: (
             <div className="dx-panel" ref={receiptPanel} tabIndex={-1}>
               {!write && <p role="status">{t("The latest list does not include this request. Its outcome is still unknown.")}</p>}
+              {resultText && (
+                <section className="dx-kv-card dx-tool-effect" aria-label={t("What happened")}>
+                  <h4 className="rv-h">{t("What happened")}</h4>
+                  <p>{outcome === "failed" ? reasonText(resultText, t) : t(resultText)}</p>
+                </section>
+              )}
+              <McpActivityFields activity={activity} t={t} />
               {receipt && (
                 <dl className="dx-kv-card">
-                  {destination && <div className="dx-kv-line"><dt>{t("Destination")}</dt><dd><bdi>{isolate(destination)}</bdi></dd></div>}
+                  {destination && !mcp && <div className="dx-kv-line"><dt>{t("Destination")}</dt><dd><bdi>{isolate(destination)}</bdi></dd></div>}
                   {unresolved && !receipt.decision && <div className="dx-kv-line"><dt>{t("Decision")}</dt><dd>{t("Decision not confirmed")}</dd></div>}
                   {receipt.decision && <div className="dx-kv-line"><dt>{t("Decision")}</dt><dd>{t(receipt.decision)}</dd></div>}
-                  {receipt.execution && <div className="dx-kv-line"><dt>{t("Tool result")}</dt><dd>{t(receipt.execution)}</dd></div>}
+                  {receipt.execution && <div className="dx-kv-line"><dt>{t("Tool result")}</dt><dd>{mcp && outcome === "applied" ? statusLabel : t(receipt.execution)}</dd></div>}
                 </dl>
               )}
+              {mcp && write?.decisionReason && <p className="rv-note m-0">{t("Decision note")}: <bdi>{isolate(write.decisionReason)}</bdi></p>}
               {checkable && <CheckActionStatus onCheck={() => onCheckDecision(id)} returnFocusTo={receiptPanel} />}
               {write && write.status === "pending" && !unresolved && !isUncertain(write) && (
                 <Button size="sm" onClick={() => onReviewDecision(write.id)}>{t("Review")}</Button>
@@ -352,20 +373,20 @@ export default function RailFeedDrawer({
                   )}
                 </dl>
               )}
-              {write && (outcome === "failed" || (checkable && isUncertain(write))) && (
+              {!resultText && write && (outcome === "failed" || (checkable && isUncertain(write))) && (
                 <p className="text-label text-ink-300">{reasonText(failureReason(write), t)}</p>
               )}
               {write && (outcome === "failed" || external) && (
                 <div className="dx-why" ref={rawEvidenceRef}>
                   <button type="button" className="lnk dx-rawbtn" aria-expanded={showRaw} onClick={() => setRawState({ target: rawTarget ?? null, open: !showRaw })}>
-                    {showRaw ? t("Hide raw") : t("Show raw")}
+                    {mcp ? t("Technical details & audit") : showRaw ? t("Hide raw") : t("Show raw")}
                   </button>
-                  {showRaw && (
+                  {showRaw && (mcp ? <McpActivityAudit write={write} mcp={mcp} t={t} /> : (
                     <pre className="rv-tech dx-raw" tabIndex={0}>
                       {write.result?.code ? `${t("code")}: ${write.result.code}\n\n` : ""}
                       {write.raw}
                     </pre>
-                  )}
+                  ))}
                 </div>
               )}
             </div>

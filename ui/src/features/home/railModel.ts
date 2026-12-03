@@ -222,6 +222,9 @@ export function decidedWriteStatusLabel(
       .replace("{done}", String(write.batch.completedCount))
       .replace("{total}", String(write.batch.totalCount));
   }
+  const mcp = write.customMcp;
+  if (mcp?.activity && outcome === "applied") return t(mcp.activity.completedLabel ?? "Completed");
+  if (mcp && write.externalApprovalReceipts && outcome === "denied") return t("Not run");
   if (isExternalToolDecision(write)) {
     const receipt = externalToolReceipt(write);
     return t(receipt.execution ?? receipt.decision ?? (write.status === "pending" ? "Waiting" : "Decision not confirmed"));

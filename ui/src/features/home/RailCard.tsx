@@ -9,6 +9,7 @@ export interface RailCardProps {
   source: ReactNode;
   age?: string;
   title: ReactNode;
+  subject?: ReactNode;
   summary?: ReactNode;
   details?: ReactNode;
   meta?: ReactNode;
@@ -21,7 +22,7 @@ export interface RailCardProps {
 }
 
 /**
- * Two-line Activity card. The heading button is the only hit target.
+ * Activity card. The heading button is the only hit target.
  */
 export function RailCard({
   tone,
@@ -30,6 +31,7 @@ export function RailCard({
   source,
   age,
   title,
+  subject,
   summary,
   details,
   meta,
@@ -60,11 +62,14 @@ export function RailCard({
             {title}
           </button>
         </h4>
-        <div className="rc-context" id={contextId}>
-          <span className={`status-txt ${tone}`}>{statusLabel}</span>
-          {source != null && <> · <span className="rc-source">{source}</span></>}
-          {meta != null && <> · <span className={`rc-meta${external ? " ext" : ""}`}>{meta}</span></>}
-          {summary != null && <> · <span className="rc-summary">{summary}</span></>}
+        <div id={contextId}>
+          {subject != null && <div className="rc-subject">{subject}</div>}
+          <div className="rc-context">
+            <span className={`status-txt ${tone}`}>{statusLabel}</span>
+            {source != null && <> · <span className="rc-source">{source}</span></>}
+            {meta != null && <> · <span className={`rc-meta${external ? " ext" : ""}`}>{meta}</span></>}
+            {summary != null && <> · <span className="rc-summary">{summary}</span></>}
+          </div>
         </div>
         {details}
       </div>

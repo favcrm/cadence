@@ -6,6 +6,7 @@ import { activityTimeMs } from "../../lib/fmt";
 import { ageWords, kindSpec, stagedNeed, todoSplit, updateTitle, withStaged, type HomeNeed } from "./needs";
 import StagedWriteDetail, { noticeText } from "../decisions/StagedWriteDetail";
 import { ageText, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
+import { mcpActivitySubject, mcpActivityTitle } from "../decisions/mcpActivity";
 import { homeDecisions, useDecisions } from "../decisions/useDecisions";
 import AgentUpdates from "./AgentUpdates";
 import { useTranslate } from "../../lib/locale";
@@ -872,6 +873,8 @@ export default function NeedsRail({
       const at = write.decidedAt ?? write.createdAt;
       const status = decidedWriteStatusLabel(write, outcome, t);
       const external = isExternalToolDecision(write);
+      const activity = write.customMcp?.activity;
+      const subject = mcpActivitySubject(activity, t);
       const receipt = external ? externalToolReceipt(write) : null;
       const reason =
         outcome === "failed" || (outcome === "unconfirmed" && external && isUncertain(write))
@@ -886,10 +889,11 @@ export default function NeedsRail({
           <li key={`write:${write.id}`} className="needrow" data-decided-write={write.status !== "pending" ? "" : undefined} data-fail={outcome === "failed" ? "" : undefined}>
             <RailCard
               className="decided-card"
-              tone={outcome === "failed" ? "fail" : outcome === "unconfirmed" ? "warn" : "ok"}
+              tone={outcome === "failed" ? "fail" : outcome === "unconfirmed" ? "warn" : outcome === "denied" ? "muted" : "ok"}
               statusLabel={status}
-              source={write.app ? <bdi>{isolate(write.app)}</bdi> : t("Workspace")}
-              title={<bdi>{isolate(titleOf(write, t))}</bdi>}
+              source={write.app ? <bdi>{isolate(activity ? write.customMcp?.connectionName ?? write.app : write.app)}</bdi> : t("Workspace")}
+              title={<bdi>{isolate(activity ? mcpActivityTitle(activity, t) : titleOf(write, t))}</bdi>}
+              subject={subject ? <bdi>{isolate(subject)}</bdi> : undefined}
               age={ageText(at, t)}
               summary={summary ? <bdi>{isolate(summary)}</bdi> : undefined}
               meta={external ? t("External") : undefined}
@@ -1011,10 +1015,12 @@ export default function NeedsRail({
           {t("Failed")}
         </button>
       )}
-      <span className={`rail-stream-pill${streamDegraded ? " warn" : ""}`} aria-live="polite">
-        {!streamDegraded && <span className={`live-dot${liveAgents ? " active" : ""}`} aria-hidden="true" />}
-        {streamDegraded ? t("Poll 15s") : t("Live")}
-      </span>
+      {!streamDegraded && (
+        <span className="rail-stream-pill" aria-live="polite">
+          <span className={`live-dot${liveAgents ? " active" : ""}`} aria-hidden="true" />
+          {t("Live")}
+        </span>
+      )}
     </div>
   );
 

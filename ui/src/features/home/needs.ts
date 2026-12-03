@@ -4,6 +4,7 @@ import { hasScopedAssistantRoster, PERSONAL_ALIAS } from "../agents/personalAssi
 import { MASTER } from "./master";
 import type { StagedBatch } from "../decisions/actionBatch";
 import { askedBy, sourceLine, titleOf, type StagedWrite } from "../decisions/stagedWrite";
+import { mcpActivitySubject, mcpActivityTitle } from "../decisions/mcpActivity";
 
 /**
  * The Home rail's "Needs you" (CAD-328), built from the overview's
@@ -55,6 +56,7 @@ export type NeedAction =
       askedBy: string | null;
       external: boolean;
       batch?: StagedBatch | null;
+      toolImpact?: string;
     }
   | {
       type: "permission";
@@ -556,18 +558,20 @@ function stagedSummary(write: StagedWrite): string | null {
 
 /** A pending staged decision as a To do card (CAD-2186). Built here, never read from `needs_me`. */
 export function stagedNeed(write: StagedWrite, t: (english: string) => string, nowMs = Date.now()): HomeNeed {
+  const activity = write.customMcp?.activity;
+  const title = activity ? mcpActivityTitle(activity, t) : titleOf(write, t);
   return {
     key: `staged:${write.id}`,
     kind: "staged_write",
     label: "write",
-    title: titleOf(write, t),
-    shortTitle: titleOf(write, t),
+    title,
+    shortTitle: title,
     why: sourceLine(write, t) || null,
     owner: "operator",
     age: Math.max(0, Math.floor((nowMs - write.createdAt) / 1000)),
     project: null,
     subject: null,
-    summary: stagedSummary(write),
+    summary: activity ? mcpActivitySubject(activity, t) ?? null : stagedSummary(write),
     escalatedBy: null,
     command: "",
     link: null,
@@ -576,10 +580,11 @@ export function stagedNeed(write: StagedWrite, t: (english: string) => string, n
     action: {
       type: "staged",
       id: write.id,
-      app: write.app,
+      app: activity ? write.customMcp?.connectionName ?? write.app : write.app,
       askedBy: askedBy(write, t),
       external: write.connected !== null || write.customMcp != null,
       batch: write.batch ?? null,
+      ...(activity?.impact ? { toolImpact: t(activity.impact) } : {}),
     },
   };
 }

@@ -4,7 +4,7 @@ export {};
  *  - parses shared AOS-759 fixture & orders attention_required -> working -> monitoring -> completed
  *  - maps running + silent_secs >= 240 to `unverifiable` in fallback projection
  *  - mounts the Home activity rail and verifies direct Feed access,
- *    drawer command and clipboard feedback, Ask handoff, and Live/Poll 15s pill.
+ *    drawer command and clipboard feedback, Ask handoff, and a live-only status indicator.
  */
 import type { Agent, AgentFeedItem, Overview } from "../src/lib/types";
 import type { ResourceState } from "../src/lib/cache";
@@ -274,10 +274,8 @@ async function main() {
       askBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     assert(asked.length === 1 && asked[0].id === operatorItem.id, "drawer Ask callback receives the selected Feed item");
-    // Rerender with streamDegraded=true -> shows Poll 15s badge.
     await renderProbe(overview, true);
-    const pollPill = host.querySelector(".rail-stream-pill.warn");
-    assert(pollPill?.textContent?.trim() === "Poll 15s", "streamDegraded flips indicator to Poll 15s");
+    assert(!host.querySelector(".rail-stream-pill") && !host.textContent?.includes("Poll 15s"), "background polling displays neither a poll badge nor a false Live indicator");
 
     const retired = { ...overview, data: { ...overview.data!, managed_delivery_targets: [] } };
     await renderProbe(retired, true);

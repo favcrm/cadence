@@ -54,6 +54,7 @@ export default function TodoCard({
   const stagedDetail = action.type === "staged" ? need.summary ?? action.askedBy ?? null : null;
   const stagedFooterAsker = action.type === "staged" && need.summary && action.askedBy ? action.askedBy : null;
   const stagedExternal = action.type === "staged" && action.external;
+  const impact = action.type === "staged" ? action.toolImpact : undefined;
 
   const batch = action.type === "staged" ? action.batch ?? null : null;
   const batchTone =
@@ -152,9 +153,10 @@ export default function TodoCard({
         done={done}
         disabled={done}
         title={<span className="todo-title" title={title}>{action.type === "staged" ? <bdi>{isolate(title)}</bdi> : title}</span>}
-        summary={summary}
+        subject={impact && !done && need.summary ? <bdi>{isolate(need.summary)}</bdi> : undefined}
+        summary={impact && !done && need.summary ? undefined : summary}
         details={batchDetails}
-        meta={projectMeta}
+        meta={impact ?? projectMeta}
         external={stagedExternal}
         onOpen={(event) => {
           if (done) return;

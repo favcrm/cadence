@@ -3,8 +3,8 @@ import DrawerShell from "../app-shell/shared/DrawerShell";
 import { useWriteBlock } from "../auth/WriteGate";
 import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
-import { api } from "../../lib/api";
-import { customMcpErrorText } from "../settings/customMcpView";
+import { McpActivityAudit, McpActivityFields } from "./McpActivityDetail";
+import { mcpActivityTitle } from "./mcpActivity";
 import { ageText, approvable, askedBy, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
 import type { DecisionNotice, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
 import AccessRequestDrawer from "./AccessRequestDrawer";
@@ -153,6 +153,8 @@ function ApprovalsTab({
   const folded = sent === null || main.length === 0 ? [] : write.changes.filter((c) => !sent.has(c.field));
   const shown = folded.length === 0 ? write.changes : main;
   const [defaults, setDefaults] = useState(false);
+  const mcp = homeTool ? write.customMcp : null;
+  const activity = mcp?.activity;
   return (
     <div className="wi-panel dx-panel">
       {notice && (
@@ -161,7 +163,17 @@ function ApprovalsTab({
         </p>
       )}
       {state}
-      {homeTool && (
+      {mcp && (
+        <>
+          <section className="dx-kv-card dx-tool-effect" aria-label={t("What will happen")}>
+            <h4 className="rv-h">{t("What will happen")}</h4>
+            <p>{t(activity?.effect ?? "Runs the requested tool once. Review the exact request before allowing it.")}</p>
+            {notStarted && pending && write.result === null && <p className="rv-note m-0">{t("Nothing has run yet.")}</p>}
+          </section>
+          <McpActivityFields activity={activity} t={t} />
+        </>
+      )}
+      {homeTool && !mcp && (
         <section aria-label={t("Request details")}>
           <h4 className="rv-h">{t("Request details")}</h4>
           <div className="dx-kv-card">
@@ -192,7 +204,7 @@ function ApprovalsTab({
           {t(write.whatsapp.warning)}
         </p>
       )}
-      {notStarted && (write.connected !== null || write.customMcp != null) && write.status === "pending" && write.result === null && (
+      {!mcp && notStarted && (write.connected !== null || write.customMcp != null) && write.status === "pending" && write.result === null && (
         <p className="rv-note m-0">
           {write.customMcp != null
             ? t("Approving runs this pinned Custom MCP tool once on {host} (snapshot v{rev}). Nothing has run yet.")
@@ -224,7 +236,7 @@ function ApprovalsTab({
           {t("Summary")}: <B>{write.cli.summary}</B>
         </p>
       )}
-      {(write.changes.length > 0 || write.changesComplete) && (
+      {(!mcp || !activity?.effect) && (write.changes.length > 0 || write.changesComplete) && (
         <section aria-label={heading}>
           <h4 className="rv-h">{heading}</h4>
           {write.changes.length > 0 ? (
@@ -306,16 +318,23 @@ function ApprovalsTab({
           )}
         </div>
       )}
-      <div>
-        <button type="button" className="rv-dlnk dx-rawbtn" aria-expanded={raw} onClick={() => setRaw((r) => !r)}>
-          {raw ? t("Hide raw") : t("Show raw")}
-        </button>
-        {raw && (
-          <pre className="rv-tech dx-raw" tabIndex={0}>
-            <B>{write.raw}</B>
-          </pre>
-        )}
-      </div>
+      {mcp ? (
+        <details className="dx-tool-audit">
+          <summary>{t("Technical details & audit")}</summary>
+          <McpActivityAudit write={write} mcp={mcp} t={t} />
+        </details>
+      ) : (
+        <div>
+          <button type="button" className="rv-dlnk dx-rawbtn" aria-expanded={raw} onClick={() => setRaw((r) => !r)}>
+            {raw ? t("Hide raw") : t("Show raw")}
+          </button>
+          {raw && (
+            <pre className="rv-tech dx-raw" tabIndex={0}>
+              <B>{write.raw}</B>
+            </pre>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -631,8 +650,6 @@ export default function StagedWriteDetail({
   const [tab, setTab] = useState<DetailTabId>("approvals");
   const [denyOpen, setDenyOpen] = useState(false);
   const [denyReason, setDenyReason] = useState("");
-  const [alwaysBusy, setAlwaysBusy] = useState(false);
-  const [alwaysNote, setAlwaysNote] = useState<string | null>(null);
   const [decisionUnavailable, setDecisionUnavailable] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -648,8 +665,6 @@ export default function StagedWriteDetail({
     setTab("approvals");
     setDenyOpen(false);
     setDenyReason("");
-    setAlwaysBusy(false);
-    setAlwaysNote(null);
     setDecisionUnavailable(false);
     if (first.current) {
       first.current = false;
@@ -709,49 +724,14 @@ export default function StagedWriteDetail({
     if (clicks > 1 || Date.now() < armedAt.current) return;
     // The click is for the row that was on screen when the handler was made.
     if (forId !== idRef.current) return;
-    if (block !== null || !pending || busy !== undefined || alwaysBusy || lost || uncertain || legacyExternal) return;
+    if (block !== null || !pending || busy !== undefined || lost || uncertain || legacyExternal) return;
     if (verb === "approve" && write !== null && !approvable(write)) return;
     const reason = verb === "deny" && denyOpen ? denyReason : undefined;
     setDecisionUnavailable(false);
     void run(() => store.decide(forId, verb, reason), "decision");
   };
-  const actAlways = async (target: StagedWrite, clicks: number) => {
-    if (clicks > 1 || Date.now() < armedAt.current) return;
-    if (target.id !== idRef.current || !target.customMcp) return;
-    if (block !== null || !pending || busy !== undefined || alwaysBusy || lost || uncertain || legacyExternal || !approvable(target)) return;
-    setAlwaysBusy(true);
-    setAlwaysNote(null);
-    setDecisionUnavailable(false);
-    mine.current = target.id;
-    const activeScope = scope.current;
-    const result = await store.decide(target.id, "approve");
-    if (!alive.current) return;
-    if (result !== "decided") {
-      if (idRef.current !== target.id || scope.current !== activeScope) return;
-      mine.current = null;
-      setAlwaysBusy(false);
-      if (result === "unavailable") setDecisionUnavailable(true);
-      return;
-    }
-    if (store.currentDecisions().rows.find((row) => row.id === target.id)?.status !== "approved") {
-      if (idRef.current !== target.id || scope.current !== activeScope) return;
-      mine.current = null;
-      setAlwaysBusy(false);
-      return;
-    }
-    try {
-      await api.customMcpUpdateTools(target.customMcp.connectionId, [{ tool_name: target.customMcp.tool, mode: "read" }]);
-      if (!alive.current || idRef.current !== target.id || scope.current !== activeScope) return;
-      setAlwaysBusy(false);
-      advance();
-    } catch (e: unknown) {
-      if (!alive.current || idRef.current !== target.id || scope.current !== activeScope) return;
-      setAlwaysBusy(false);
-      setAlwaysNote(t(customMcpErrorText(e)));
-    }
-  };
   const check = async () => {
-    if (busy !== undefined || alwaysBusy) return;
+    if (busy !== undefined) return;
     const control = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     await run(() => store.checkDecision(idRef.current), "check");
     if (control) document.defaultView?.requestAnimationFrame(() => {
@@ -760,7 +740,7 @@ export default function StagedWriteDetail({
     });
   };
   const skip = () => {
-    if (busy !== undefined || alwaysBusy) return;
+    if (busy !== undefined) return;
     store.clearNotice();
     advance();
   };
@@ -900,10 +880,6 @@ export default function StagedWriteDetail({
     <p className="issue-peek-note err m-0" role="alert">
       {t("Only the workspace owner can decide this request.")}
     </p>
-  ) : alwaysNote !== null ? (
-    <p className="issue-peek-note warn m-0" role="alert">
-      {alwaysNote}
-    </p>
   ) : providerUncertain ? (
     <p className="issue-peek-note warn m-0" role="status">
       {receipt?.decision && <>{t(receipt.decision)} · </>}
@@ -933,12 +909,31 @@ export default function StagedWriteDetail({
     : write.origin === null ? t(store.conversation === null ? "in Home" : "in this conversation")
     : t("via {via}").replace("{via}", write.origin.via.toLowerCase() === "cli" ? "CLI" : write.origin.via);
   const link = safeLink(write.recordLink);
-  const where = [write.app, write.target?.label].filter((p): p is string => !!p).join(" · ");
+  const homeMcp = home ? write.customMcp : null;
+  const activity = homeMcp?.activity;
+  const where = [homeMcp?.connectionName ?? write.app, write.target?.label].filter((p): p is string => !!p).join(" · ");
   const domain = stagedDomain(write);
-  const off = block !== null || busy !== undefined || alwaysBusy || lost || uncertain || legacyExternal || !pending;
+  const off = block !== null || busy !== undefined || lost || uncertain || legacyExternal || !pending;
   const homeTool = home && (write.kind === "connected_effect" || write.kind === "custom_mcp_effect");
   const previewTitle = write.customMcp?.preview?.title ?? write.connected?.preview?.title;
   const spin = (verb: Verb) => busy?.phase === "busy" && busy.verb === verb && attempt?.phase === "busy";
+  const approvalPanel = (
+    <ApprovalsTab
+      key={write.id}
+      write={write}
+      notice={notice}
+      state={state}
+      pending={pending}
+      notStarted={busy === undefined && !lost && !uncertain && !legacyExternal}
+      off={off}
+      denyOpen={denyOpen}
+      onToggleDenyOpen={toggleDenyOpen}
+      denyReason={denyReason}
+      onDenyReasonChange={setDenyReason}
+      homeTool={homeTool}
+      t={t}
+    />
+  );
 
   return (
     <DrawerShell
@@ -947,9 +942,9 @@ export default function StagedWriteDetail({
       trapFocus
       scrim="board"
       size="md"
-      preventClose={busy !== undefined || alwaysBusy}
+      preventClose={busy !== undefined}
       label={label}
-      title={<B>{homeTool ? visible(previewTitle ?? write.customMcp?.tool ?? write.connected?.slug ?? write.title) : titleOf(write, t)}</B>}
+      title={<B>{activity ? mcpActivityTitle(activity, t) : homeTool ? visible(previewTitle ?? write.customMcp?.tool ?? write.connected?.slug ?? write.title) : titleOf(write, t)}</B>}
       subtitle={
         <>
           <B>{where}</B>
@@ -969,30 +964,19 @@ export default function StagedWriteDetail({
           </div>
         </>
       }
-      pills={<span className="dx-domain-chip" data-domain={domain}>{t(stagedDomainLabel(domain))}</span>}
+      pills={homeMcp ? (
+        <>
+          {pending && !uncertain && !legacyExternal && !lost && <span className="s-status-pill" data-tone="warn">{t("Awaiting approval")}</span>}
+          {activity?.impact && <span className="dx-domain-chip">{t(activity.impact)}</span>}
+        </>
+      ) : <span className="dx-domain-chip" data-domain={domain}>{t(stagedDomainLabel(domain))}</span>}
       tab={tab}
       onTab={(next) => setTab(next as DetailTabId)}
-      tabs={[
+      tabs={homeMcp ? undefined : [
         {
           id: "approvals",
           label: t("Approvals"),
-          panel: (
-            <ApprovalsTab
-              key={write.id}
-              write={write}
-              notice={notice}
-              state={state}
-              pending={pending}
-              notStarted={busy === undefined && !alwaysBusy && !uncertain && !legacyExternal}
-              off={off}
-              denyOpen={denyOpen}
-              onToggleDenyOpen={toggleDenyOpen}
-              denyReason={denyReason}
-              onDenyReasonChange={setDenyReason}
-              homeTool={homeTool}
-              t={t}
-            />
-          ),
+          panel: approvalPanel,
         },
         {
           id: "overview",
@@ -1018,7 +1002,7 @@ export default function StagedWriteDetail({
             </p>
           )}
           <div className="crm-drawer-actions">
-            {!providerUncertain && (alwaysNote !== null || elsewhere || attempt?.phase === "elsewhere") ? (
+            {!providerUncertain && (elsewhere || attempt?.phase === "elsewhere") ? (
               <button type="button" className="btn btn-sm btn-primary" onClick={advance}>
                 {t("Continue")}
               </button>
@@ -1043,25 +1027,6 @@ export default function StagedWriteDetail({
                     t(homeTool ? "Allow once" : "Approve")
                   )}
                 </button>
-                {write.kind === "custom_mcp_effect" && write.customMcp != null && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-disabled={off || !approvable(write) || undefined}
-                    aria-busy={alwaysBusy || undefined}
-                    title={block !== null ? t(READ_ONLY_COPY) : !approvable(write) ? t("This request cannot be reviewed, so it cannot be approved.") : undefined}
-                    onClick={(e) => void actAlways(write, e.detail)}
-                  >
-                    {alwaysBusy ? (
-                      <>
-                        <span className="btn-spin" aria-hidden="true" />
-                        {t("Saving…")}
-                      </>
-                    ) : (
-                      t("Always allow")
-                    )}
-                  </button>
-                )}
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -1081,8 +1046,8 @@ export default function StagedWriteDetail({
                 </button>
               </>
             )}
-            <button type="button" className="btn btn-sm btn-ghost" aria-disabled={busy !== undefined || alwaysBusy || undefined} onClick={skip}>
-              {t("Not now")}
+            <button type="button" className="btn btn-sm btn-ghost" aria-disabled={busy !== undefined || undefined} onClick={skip}>
+              {t(homeMcp ? "Decide later" : "Not now")}
             </button>
           </div>
           <span className="crm-drawer-note" aria-live="polite">
@@ -1091,6 +1056,8 @@ export default function StagedWriteDetail({
         </>
       }
       onClose={onClose}
-    />
+    >
+      {homeMcp ? approvalPanel : null}
+    </DrawerShell>
   );
 }
