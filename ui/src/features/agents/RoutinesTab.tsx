@@ -501,7 +501,13 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
       load();
       c.toast("ok", t(r.target_kind === "reminder" ? "Reminder cancelled." : "Routine removed."));
     } catch (e: unknown) {
-      if (e instanceof ApiError && e.status === 409 && (e.code === "delivery_in_progress" || e.code === "reminder_already_finished")) {
+      if (isEventReminder(r) && e instanceof ApiError && e.status === 404 && e.code === "not_found") {
+        setOpenId(null);
+        setDetail(null);
+        setRoutines((items) => items?.filter((item) => item.id !== r.id) ?? null);
+        load();
+        c.toast("warn", t("This reminder is no longer available."));
+      } else if (e instanceof ApiError && e.status === 409 && (e.code === "delivery_in_progress" || e.code === "reminder_already_finished")) {
         setActionErr(t(e.code === "delivery_in_progress"
           ? "Delivery is in progress. This reminder can no longer be cancelled."
           : "This reminder has already finished and cannot be cancelled."));

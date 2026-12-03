@@ -26,6 +26,7 @@ const zhTW: Record<string, string> = {
   "Enter reminder text.": "請輸入提醒內容。",
   "Delivery is in progress. This reminder can no longer be cancelled.": "正在傳送提醒，無法再取消。",
   "This reminder has already finished and cannot be cancelled.": "此提醒已結束，無法取消。",
+  "This reminder is no longer available.": "此提醒已不可用。",
   "the watched ticket is no longer available": "追蹤的議題已不可用",
   "Remove {title}?": "移除 {title}？",
   "Installation: {id}": "安裝項目：{id}",
