@@ -1050,15 +1050,11 @@ export default function StagedWriteDetail({
                   <p className="text-label">
                     {t("Delivers to this private chat.")}
                   </p>
-                  {pending ? (
+                  {pending && (
                     <p className="text-label" role="status">
                       {reminderDue === null
                         ? t("Enter a valid future schedule to preview the next occurrence.")
                         : <>{t("Next occurrence:")} {fmtInZone(reminderDue, reminder.timezone)} ({reminder.timezone})</>}
-                    </p>
-                  ) : write.status === "approved" && write.reminderNextDueAt !== undefined && (
-                    <p className="text-label">
-                      {t("Scheduled for:")} {fmtInZone(write.reminderNextDueAt, reminder.timezone)} ({reminder.timezone})
                     </p>
                   )}
                   {reminderError && <p className="text-label text-fail" role="alert">{t("Enter reminder text and a valid IANA timezone. A one-time reminder must be in the future and its offset must match that timezone.")}</p>}

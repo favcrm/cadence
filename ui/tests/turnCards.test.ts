@@ -1,4 +1,4 @@
-import { parsePreview, parseStagedRow, type StagedWrite } from "../src/features/decisions/stagedWrite";
+import { failureReason, parsePreview, parseStagedRow, type StagedWrite } from "../src/features/decisions/stagedWrite";
 import { reminderNextOccurrence } from "../src/features/decisions/reminderPreview";
 import type { ThreadEntry } from "../src/features/home/thread";
 declare function require(name: string): any;
@@ -172,9 +172,12 @@ const appRow = (id: string, status = "pending") =>
   check(proposal?.kind === "reminder_propose", "the action row parses as a private reminder");
   check(proposal?.reminder?.text === "Private: call my doctor", "the exact text is editable");
   check(proposal?.reminder?.timezone === "Asia/Hong_Kong", "the confirmed zone is preserved");
-  check(proposal?.reminderNextDueAt === 1896138000, "the staged next occurrence is displayed");
+  const draft = proposal?.reminder;
+  check(draft !== undefined && "at" in draft && draft.at === "2030-02-01T09:00+08:00", "the draft preserves its exact local time and offset");
   const turn = stagedInTurn([result(JSON.stringify(fixture.tool_result))], proposal ? [proposal] : []);
   check(turn[0]?.id === fixture.proposal.id, "the proposal is attached to the staging turn");
+  const refused = parseStagedRow({ ...fixture.proposal, status: "approved", result: { ok: false, code: "owner_required" } });
+  check(refused !== null && failureReason(refused) === "your access to this private chat changed", "a terminal reminder refusal describes access, not workspace ownership");
 }
 
 {

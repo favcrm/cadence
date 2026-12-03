@@ -111,7 +111,6 @@ export interface StagedWrite {
   /** `app_call` for `waba` / `whatsapp.*` operations. */
   whatsapp?: StagedWhatsApp | null;
   reminder?: ReminderInput;
-  reminderNextDueAt?: number;
   /** AOS-711 `share_request`: a member's ask for an owner-only report. Decided through the share-request routes, never approve/deny. */
   share?: ShareInput;
   /** AOS-816 `access_request`: a member's ask for project membership or a wiki path grant. */
@@ -743,9 +742,6 @@ function parseReminder(base: Pick<StagedWrite, "id" | "status" | "createdAt" | "
     app: null, target: null, changes, unchangedCount: 0, changesComplete: !!reminder,
     reason: null, consent: null, effects: [], raw: visible(rawText(row.input)),
     origin: parseOrigin(row.origin), result, recordLink: null, connected: null, reminder,
-    ...(typeof input.next_due_at === "number" && Number.isSafeInteger(input.next_due_at) &&
-      input.next_due_at > 0 && input.next_due_at <= 8_640_000_000_000
-      ? { reminderNextDueAt: input.next_due_at } : {}),
   };
 }
 
@@ -907,6 +903,16 @@ export function failureReason(write: StagedWrite): string {
   }
   if (isExternalToolDecision(write) && isUncertain(write)) return "the provider may have acted, so do not assume it did not";
   const code = write.result?.code;
+  if (write.kind === "reminder_propose") {
+    switch (code) {
+      case "owner_required":
+      case "approval_authority_changed": return "your access to this private chat changed";
+      case "destination_missing":
+      case "not_found": return "this private chat is no longer available";
+      case "validation_failed": return "the reminder time is no longer valid";
+      default: return "the reminder was not scheduled";
+    }
+  }
   if (write.cli) return `refused (${code ?? "unknown"})`;
   if (write.customMcp != null) return (code && CUSTOM_MCP_REASONS[code]) || `refused (${code ?? "unknown"})`;
   if (write.connected !== null) return (code && CONNECTED_REASONS[code]) || `refused (${code ?? "unknown"})`;
