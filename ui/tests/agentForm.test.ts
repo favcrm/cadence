@@ -61,6 +61,20 @@ check(types.join(",") === "operator,tools,form,answer", `the form follows its to
 const runs = threadRuns(items);
 check(runs.length === 2 && runs[1].turn === true && runs[1].items.some((i) => i.type === "form"), "the form is a card of the master's turn");
 
+// Member history uses opaque row IDs and local render order, not the server's surface sequence.
+const formId = "e1234567-89ab-4def-8123-456789abcdef";
+const memberForm = { ...form, seq: 1000, memberId: "csrid_form", payload: { ...form.payload, form: formId, form_seq: 42, form_state: "open" } };
+const memberRef = [{ kind: "surface", id: "42", form: formId }];
+const memberStatus = (entries: ThreadEntry[], pendingRows: PendingMessage[] = []) => {
+  const item = threadItems({ exists: true, entries, pending: pendingRows }).find((value) => value.type === "form");
+  if (!item || item.type !== "form") throw new Error("member form missing");
+  return item.status.state;
+};
+check(memberStatus([memberForm], [pending("member-p", "sending", memberRef)]) === "sending", "member pending form matches the UUID, not render order");
+check(memberStatus([memberForm, operator(1001, "member answer", memberRef)]) === "sent", "member answer matches the UUID despite a different local sequence");
+check(memberStatus([{ ...memberForm, payload: { ...memberForm.payload, form_state: "sent" } }]) === "sent", "server status closes an answered form when its answer is outside the page");
+check(memberStatus([{ ...memberForm, payload: { ...memberForm.payload, form_state: "closed" } }]) === "closed", "server status closes an overtaken form outside the page");
+
 // CAD-2346: a sent form shows what was answered, read from the answer's
 // A2UI action, never the surface's defaults — also after a reload.
 const compiled = agent(6, "surface", "Review", "m1", {

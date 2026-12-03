@@ -57,7 +57,7 @@ export interface PendingMessage {
   at: number;
   /** CAD-574: the cited needs subjects the send carried — a retry must
    *  resend the same refs or the daemon's idempotency check conflicts. */
-  refs?: { kind: string; id: string }[];
+  refs?: { kind: string; id: string; form?: string }[];
   /** CAD-1168: the retained-file ids the send carried (plus display metadata
    *  while pending). A retry resends `{id}` — sending text without them under
    *  the same message id is the daemon's content-conflict refusal. */
@@ -307,7 +307,7 @@ export function addPending(
   message: string,
   text: string,
   at: number,
-  refs?: { kind: string; id: string }[],
+  refs?: { kind: string; id: string; form?: string }[],
   attachments?: PendingAttachment[],
   app?: { install_id: string; context_id?: string },
   conversation?: string,
@@ -419,6 +419,23 @@ export function formStatus(seq: number, entries: ThreadEntry[], pending: Pending
   return { state: "open" };
 }
 
+function memberFormStatus(entry: ThreadEntry, entries: ThreadEntry[], pending: PendingMessage[]): FormStatus {
+  const form = entry.payload?.form;
+  const matches = (refs: unknown) => Array.isArray(refs) && refs.some((ref) =>
+    ref && typeof ref === "object" && ref.kind === "surface" && typeof form === "string" && ref.form === form);
+  for (const e of entries) {
+    if (e.seq > entry.seq && e.role === "operator" && matches(e.payload?.refs))
+      return { state: "sent", at: e.created ?? null, answer: e.text };
+  }
+  if (entry.payload?.form_state === "sent") return { state: "sent", at: null, answer: "" };
+  if (entry.payload?.form_state === "closed") return { state: "closed" };
+  const own = pending.find((p) => matches(p.refs));
+  if (own) return own.state === "failed" ? { state: "failed", pending: own } : { state: "sending" };
+  if (entries.some((e) => e.seq > entry.seq && e.role === "operator") ||
+      pending.some((p) => !matches(p.refs))) return { state: "closed" };
+  return { state: "open" };
+}
+
 const TOOL_KINDS = new Set(["tool_call", "tool_result"]);
 
 /** The item type of an entry kind that is a card in a turn; null otherwise. */
@@ -479,12 +496,15 @@ export function threadItems(state: ThreadState | null, homeToolApprovals = false
   for (const entry of state?.entries ?? []) {
     const key = `e${entry.seq}`;
     const card = cardType(entry.kind);
-    if (entry.kind === "surface") surfaces.set(String(entry.seq), entry);
+    if (entry.kind === "surface") {
+      surfaces.set(String(entry.seq), entry);
+      if (typeof entry.payload?.form_seq === "number") surfaces.set(String(entry.payload.form_seq), entry);
+    }
     // CAD-2285: the form is written inside its `ask-form` tool call, so it
     // waits for the run to end like any other card.
     const form: ThreadItem | null =
       entry.kind === "surface"
-        ? { type: "form", key, entry, status: formStatus(entry.seq, state?.entries ?? [], state?.pending ?? []) }
+        ? { type: "form", key, entry, status: "memberId" in entry ? memberFormStatus(entry, state?.entries ?? [], state?.pending ?? []) : formStatus(entry.seq, state?.entries ?? [], state?.pending ?? []) }
         : null;
     if ((card || form) && items[items.length - 1]?.type === "tools") {
       held.push(form ?? { type: card!, key, entry });

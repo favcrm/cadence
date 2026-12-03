@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslate } from "../../lib/locale";
 import { useWriteBlock } from "../auth/WriteGate";
 import { resources } from "../../lib/resources";
 import { carriesSecret } from "../app-shell/chat/directive";
 import { TurnCard, type CardDensity, type CardTone } from "../../ui/TurnCard";
 import AgentForm from "./AgentForm";
-import { sendToMaster } from "./send";
+import { memberSurfaceRef, sendToMaster, SurfaceSenderContext } from "./send";
 import { newMessageId, type FormStatus, type ThreadEntry } from "./thread";
 import {
   ACTION_MARK,
@@ -89,7 +89,8 @@ function ChatV2SurfaceCard({
   onOpenIssue?: (id: string) => void;
 }) {
   const surface = useMemo(() => parseChatV2Surface(entry), [entry]);
-  if (!surface) {
+  const sender = useContext(SurfaceSenderContext);
+  if (!surface || (sender && surfaceHasSubmit(surface) && !memberSurfaceRef(entry))) {
     return (
       <div className="agentform-fallback text-secondary text-ink-300 whitespace-pre-wrap break-words" data-kind="surface-fallback">
         {entry.text}
@@ -321,6 +322,8 @@ function BreakdownCard({
   density: CardDensity;
 }) {
   const t = useTranslate();
+  const sender = useContext(SurfaceSenderContext);
+  const memberRef = sender ? memberSurfaceRef(entry) : null;
   const block = useWriteBlock(false);
   const bk = surface.order.find((c) => c.component === "Breakdown")!;
   const button = surface.order.find((c) => c.component === "Button");
@@ -332,7 +335,7 @@ function BreakdownCard({
 
   const initial = useMemo(() => readBreakdownItems(resolve(bk.items, surface.data)), [bk.items, surface.data]);
   const open = status.state === "open" || status.state === "failed";
-  const disabled = status.state !== "open" || block !== null;
+  const disabled = status.state !== "open" || block !== null || (sender !== null && (!sender.canSend || !memberRef));
   const answer = status.state === "sent" ? status.answer : null;
   const answered = useMemo(() => (answer !== null ? answeredBreakdown(surface, answer) : null), [surface, answer]);
 
@@ -382,8 +385,11 @@ function BreakdownCard({
     const lines = items.map((it, i) => `${it.label}: ${formatAmount(it.amount, currency, unit)} (${shares[i]}%)`);
     const text = [`Form answer (${surface.id}):`, ...lines].join("\n") + ACTION_MARK + json;
     sent.current = true;
-    const conversation = resources.masterThread.get().data?.conversation;
-    void sendToMaster(text, message.current, [{ kind: "surface", id: String(entry.seq) }], undefined, conversation);
+    if (sender && memberRef) sender.send(text, message.current, memberRef);
+    else if (!sender) {
+      const conversation = resources.masterThread.get().data?.conversation;
+      void sendToMaster(text, message.current, [{ kind: "surface", id: String(entry.seq) }], undefined, conversation);
+    }
   };
 
   const onFormSubmit = (e: FormEvent) => {
@@ -404,7 +410,7 @@ function BreakdownCard({
       : status.state === "closed"
         ? { tone: "muted", text: t("Closed") }
         : status.state === "failed"
-          ? { tone: "fail", text: t("Not sent") }
+          ? { tone: "fail", text: t(status.pending.delivery === "unconfirmed" ? "Delivery unconfirmed" : "Not sent") }
           : status.state === "sending"
             ? { tone: "muted", text: t("Sending…") }
             : { tone: "accent", text: t("Waiting for you") };

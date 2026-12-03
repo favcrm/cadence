@@ -162,6 +162,10 @@ async function main(): Promise<void> {
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }
+      if (url.pathname === "/api/threads/master/messages") {
+        if (sendStatus !== 200) return Response.json({ error: { code: "refused", message: "refused" } }, { status: sendStatus });
+        return Response.json({ ok: true, message: (parsedBody as { message: string }).message });
+      }
       if (url.pathname === "/api/member-assistant/send") {
         if (sendStatus !== 200) {
           return new Response(JSON.stringify({ error: { code: "bad_request", message: "refused" } }), {
@@ -246,7 +250,7 @@ async function main(): Promise<void> {
   const { isBareMasterStreamSnapshot, mergeMasterStreamSnapshot } = require<typeof AssistantModelStateModule>(
     "../src/features/app-shell/chat/assistantModelState",
   );
-  const { memberThreadStore, sendToAssistant } = require<typeof MemberThreadModule>(
+  const { memberThreadStore, memberWrite, sendToAssistant } = require<typeof MemberThreadModule>(
     "../src/features/home/memberThread",
   );
 
@@ -326,6 +330,34 @@ async function main(): Promise<void> {
     "member-assistant/send payload carries attachments",
   );
 
+  const formScope = "sess_form:user_member";
+  const formStore = memberThreadStore(formScope);
+  memberWrite(formStore, () => ({ exists: true, entries: [], pending: [], conversation: conversationId }));
+  const formRefs = [{ kind: "surface", id: "42", form: "e1234567-89ab-4def-8123-456789abcdef" }];
+  sendStatus = 400;
+  const refusedForm = await sendToAssistant(formScope, "Form answer", "form-message", undefined, undefined, { refs: formRefs, conversation: conversationId });
+  assert(!refusedForm.ok, "a refused form answer is not sent");
+  const failedForm = formStore.get().data?.pending.find((p) => p.message === "form-message");
+  assert(failedForm?.state === "failed" && failedForm.refs?.[0].form === formRefs[0].form, "failed form retains its canonical ref");
+  sendStatus = 200;
+  const retriedForm = await sendToAssistant(formScope, failedForm.text, failedForm.message, undefined, undefined, { refs: failedForm.refs!, conversation: failedForm.conversation! });
+  assert(retriedForm.ok, "same form answer retry accepts a matching thread receipt");
+  const formRequests = requests.filter((r) => r.url === "/api/threads/master/messages");
+  assert(formRequests.length === 2 && JSON.stringify(formRequests[0].body) === JSON.stringify(formRequests[1].body), "retry preserves the complete form envelope");
+  assert(JSON.stringify(formRequests[1].body) === JSON.stringify({ text: "Form answer", message: "form-message", refs: formRefs, conversation: conversationId }), "form answer targets the verified conversation and canonical form");
+  assert(!requests.some((r) => r.url === "/api/member-assistant/send" && (r.body as { message?: string })?.message === "form-message"), "form answer never falls back to unscoped send");
+  const rejected = await sendToAssistant(formScope, "Form answer", "wrong-conversation", undefined, undefined, { refs: formRefs, conversation: "another" });
+  assert(!rejected.ok && requests.filter((r) => r.url === "/api/threads/master/messages").length === 2, "mismatched conversation is rejected before transport");
+  sendStatus = 500;
+  const unknownForm = await sendToAssistant(formScope, "Another answer", "form-unknown", undefined, undefined, { refs: formRefs, conversation: conversationId });
+  assert(!unknownForm.ok && unknownForm.unconfirmed, "a server error does not claim the form answer was refused");
+  sendStatus = 400;
+  const unknownRetry = await sendToAssistant(formScope, "Another answer", "form-unknown", undefined, undefined, { refs: formRefs, conversation: conversationId });
+  assert(!unknownRetry.ok && unknownRetry.unconfirmed, "a retry refusal cannot erase an earlier uncertain delivery");
+  const unknownRequests = requests.filter((r) => r.url === "/api/threads/master/messages").slice(-2);
+  assert(JSON.stringify(unknownRequests[0].body) === JSON.stringify(unknownRequests[1].body), "uncertain retry resends the identical envelope");
+  sendStatus = 200;
+
   // 2. Mount MemberChat and verify attach + model select + effort pill render & work scoped to tc_member_home_1.
   const host: Element = win.document.createElement("div");
   win.document.body.appendChild(host);
@@ -336,8 +368,74 @@ async function main(): Promise<void> {
     });
   };
 
+  const formPayload = {
+    form: formRefs[0].form, form_seq: 42, form_state: "open",
+    a2ui: { version: "1.0", createSurface: {
+      surfaceId: "member-form",
+      components: [
+        { id: "root", component: "Column", children: ["name", "submit", "label"] },
+        { id: "name", component: "TextField", label: "Name", value: { "@path": "/name" } },
+        { id: "submit", component: "Button", child: "label", action: { event: { name: "answer", context: { name: { "@path": "/name" } } } } },
+        { id: "label", component: "Text", text: "Send answer" },
+      ],
+      dataModel: { name: "Alice" },
+    } },
+  };
+  historyEntries = [{ id: "csrid_form_1", role: "agent", kind: "surface", text: "Please answer", payload: formPayload }];
+  sendStatus = 400;
   await React.act(async () => {
-    root.render(
+    root.render(React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
+      scope: "sess_form_ui:user_member", readOnly: false, onOpenIssue: () => undefined,
+    })));
+  });
+  await flush();
+  await flush();
+  const answerButton = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Send answer");
+  assert(answerButton && !answerButton.disabled, "member sees an enabled inline form answer");
+  await React.act(async () => { answerButton.click(); });
+  await flush();
+  const uiFirst = requests.filter((r) => r.url === "/api/threads/master/messages").at(-1);
+  const firstBody = uiFirst?.body;
+  assert(firstBody && typeof firstBody === "object" && "refs" in firstBody &&
+    JSON.stringify(firstBody.refs) === JSON.stringify(formRefs), "inline answer sends the canonical surface ref");
+  assert(host.textContent?.includes("Not sent") || host.textContent?.includes("not sent"), "refused answer is shown as failed");
+  const retryButton = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Retry");
+  assert(retryButton, "failed form answer offers retry");
+  sendStatus = 200;
+  await React.act(async () => { retryButton.click(); });
+  await flush();
+  const uiRetry = requests.filter((r) => r.url === "/api/threads/master/messages").at(-1);
+  assert(JSON.stringify(uiRetry?.body) === JSON.stringify(firstBody), "inline retry preserves id, text, reference and conversation");
+  await React.act(async () => { root.unmount(); });
+  historyEntries = [{ id: "csrid_no_ref", role: "agent", kind: "surface", text: "Readable fallback", payload: { a2ui: formPayload.a2ui } }];
+  const noRefRoot = createRoot(host);
+  await React.act(async () => {
+    noRefRoot.render(React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
+      scope: "sess_missing_ref:user_member", readOnly: false, onOpenIssue: () => undefined,
+    })));
+  });
+  await flush();
+  await flush();
+  assert(host.textContent?.includes("Readable fallback") && !Array.from(host.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Send answer"), "missing member form ref displays text without submit");
+  await React.act(async () => { noRefRoot.unmount(); });
+  historyEntries = [{ id: "csrid_read_only", role: "agent", kind: "surface", text: "Please answer", payload: formPayload }];
+  const readOnlyRoot = createRoot(host);
+  await React.act(async () => {
+    readOnlyRoot.render(React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
+      scope: "sess_read_only:user_member", readOnly: true, onOpenIssue: () => undefined,
+    })));
+  });
+  await flush();
+  await flush();
+  const readOnlyAnswer = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Send answer");
+  assert(readOnlyAnswer?.disabled, "read-only member cannot submit the form");
+  await React.act(async () => { readOnlyRoot.unmount(); });
+  historyEntries = [];
+
+  const memberRootForChat = createRoot(host);
+
+  await React.act(async () => {
+    memberRootForChat.render(
       React.createElement(
         LocaleProvider,
         null,
@@ -479,7 +577,7 @@ async function main(): Promise<void> {
 
   // 2d. Race condition: bare SSE master frame arrives BEFORE GET /api/master/state resolves.
   await React.act(async () => {
-    root.unmount();
+    memberRootForChat.unmount();
   });
   conversationId = "tc_member_race_1";
   historyEntries = [];
