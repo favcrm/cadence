@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslate } from "../../lib/locale";
 import { NAVIGATED } from "../../lib/useLocation";
+import { IconCaret } from "../../ui/icons";
 import Link from "../../ui/Link";
 import Md from "../../ui/Md";
 import { splitFrontmatter } from "./citations";
@@ -8,6 +9,7 @@ import { HEADING_ID_PREFIX, headingSlug, issueHeadingId } from "./headingSlug";
 
 type Heading = { id: string; text: string; level: number };
 type ReaderInfo = { title?: { text: string; id: string | undefined }; headings: Heading[]; legacyFootnoteId?: string };
+const EMPTY_INFO: ReaderInfo = { headings: [] };
 type ReaderNode = {
   type: string;
   depth?: number;
@@ -38,13 +40,15 @@ function readerPlugins(title: string | undefined) {
   return { result, remark: [remark], rehype: [rehype] };
 }
 
-function Outline({ headings }: { headings: Heading[] }) {
+function Outline({ headings, activeHeading }: { headings: Heading[]; activeHeading: string | undefined }) {
   const t = useTranslate();
   return <nav aria-label={t("On this page")}><ul>{headings.map((heading) => (
     <li key={heading.id} style={{ paddingInlineStart: `${Math.max(0, heading.level - 2) * 12}px` }}>
-      <Link href={`${location.pathname}${location.search}#${encodeURIComponent(heading.id.slice(HEADING_ID_PREFIX.length))}`} onClick={(event) => {
+      <Link href={`${location.pathname}${location.search}#${encodeURIComponent(heading.id.slice(HEADING_ID_PREFIX.length))}`} aria-current={heading.id === activeHeading ? "location" : undefined} onClick={(event) => {
         if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
           document.getElementById(heading.id)?.focus({ preventScroll: true });
+          const disclosure = event.currentTarget.closest<HTMLDetailsElement>("details.wk-outline-mobile");
+          if (disclosure) disclosure.open = false;
         }
       }}>{heading.text}</Link>
     </li>
@@ -63,7 +67,8 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
   const { meta, body } = useMemo(() => path === undefined ? { meta: [], body: text } : splitFrontmatter(text), [path, text]);
   const { result, remark, rehype } = useMemo(() => readerPlugins(managedTitle), [body, path, managedTitle]);
   const [state, setState] = useState<{ source: typeof result; info: ReaderInfo } | null>(null);
-  const info = state?.source === result ? state.info : { headings: [] };
+  const [activeHeading, setActiveHeading] = useState<string>();
+  const info = state?.source === result ? state.info : EMPTY_INFO;
   const root = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -92,36 +97,53 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
     setState({ source: result, info: { title, headings, legacyFootnoteId } });
   }, [result]);
   useLayoutEffect(() => {
-    const scroll = () => {
+    const syncFragment = () => {
+      const hash = location.hash;
+      if (!hash && !location.href.endsWith("#")) {
+        setActiveHeading(info.headings[0]?.id);
+        return;
+      }
       let target: string;
-      try { target = headingSlug(decodeURIComponent(location.hash.slice(1))); } catch { return; }
-      if (!target) return;
-      const id = HEADING_ID_PREFIX + target;
+      try {
+        target = headingSlug(decodeURIComponent(hash.slice(1)));
+      } catch {
+        setActiveHeading(undefined);
+        return;
+      }
+      const id = target ? HEADING_ID_PREFIX + target : undefined;
+      setActiveHeading(id);
+      if (!id) return;
       const element = id === info.legacyFootnoteId
         ? article.current?.querySelector("[data-footnotes]")
         : document.getElementById(id);
       if (element && root.current?.contains(element)) element.scrollIntoView();
     };
-    scroll();
-    window.addEventListener("popstate", scroll);
-    window.addEventListener("hashchange", scroll);
-    window.addEventListener(NAVIGATED, scroll);
+    syncFragment();
+    window.addEventListener("popstate", syncFragment);
+    window.addEventListener("hashchange", syncFragment);
+    window.addEventListener(NAVIGATED, syncFragment);
     return () => {
-      window.removeEventListener("popstate", scroll);
-      window.removeEventListener("hashchange", scroll);
-      window.removeEventListener(NAVIGATED, scroll);
+      window.removeEventListener("popstate", syncFragment);
+      window.removeEventListener("hashchange", syncFragment);
+      window.removeEventListener(NAVIGATED, syncFragment);
     };
   }, [info]);
   const outline = info.headings.length >= 2;
   return <div ref={root} className="wk-reader">
     {header(info.title?.text, info.title?.id)}
-    {outline && <details className="wk-outline-mobile"><summary>{t("On this page")}</summary><Outline headings={info.headings} /></details>}
+    {outline && <details className="wk-outline-mobile">
+      <summary>{t("On this page")}<IconCaret size={12} /></summary>
+      <Outline headings={info.headings} activeHeading={activeHeading} />
+    </details>}
     <div className="wk-reader-layout">
-      <article ref={article} className="md wk-md issue-reader">
+      <article ref={article} className="md issue-reader wk-reader-prose">
         {meta.length > 0 && <dl className="wk-front">{meta.map(([key, value], index) => <div key={index}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>}
         {body.trim() ? <Md text={body} wikiPage={path} remarkPlugins={remark} rehypePlugins={rehype} /> : empty}
       </article>
-      {outline && <aside className="wk-outline"><div>{t("On this page")}</div><Outline headings={info.headings} /></aside>}
+      {outline && <aside className="wk-outline">
+        <div className="wk-outline-label">{t("On this page")}</div>
+        <Outline headings={info.headings} activeHeading={activeHeading} />
+      </aside>}
     </div>
   </div>;
 }

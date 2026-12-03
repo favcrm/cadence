@@ -79,6 +79,12 @@ async function main() {
 
     const header = (title: string | undefined, id: string | undefined) =>
       React.createElement("h1", { id }, title ?? "Fallback");
+    win.history.replaceState({}, "", "/wiki/global/book/target.md#target-heading");
+    await React.act(async () => root.render(reader({ path: "global/book/target.md", text, header })));
+    equal(host.querySelector('.wk-outline a[aria-current="location"]')?.getAttribute("href"), "/wiki/global/book/target.md#target-heading", "direct load selects the section in the outline");
+    await React.act(async () => navigate("/wiki/global/book/target.md#missing"));
+    equal(host.querySelector('.wk-outline a[aria-current="location"]'), null, "an unknown fragment clears the outline selection");
+
     win.history.replaceState({}, "", "/wiki?file=artifact-1&version=7#foo");
     await React.act(async () => root.render(reader({
       text: "# Foo\n\n## Foo\n\n## Foo-1\n", managedTitle: "Foo", header,
@@ -90,12 +96,12 @@ async function main() {
     await React.act(async () => root.render(reader({
       text: "# Different\n\nBody text.\n", managedTitle: "Foo", header,
     })));
-    equal(host.querySelector(".wk-md h1")?.textContent, "Different", "different managed heading remains visible");
+    equal(host.querySelector("article")?.querySelector("h1")?.textContent, "Different", "different managed heading remains visible");
     equal(host.querySelectorAll("nav").length, 0, "one body heading has no outline");
     await React.act(async () => root.render(reader({
       text: "# **Rich title**\n\n## Body\n", path: "global/book/dups.md", header,
     })));
-    equal(host.querySelector(".wk-md h1")?.textContent, "Rich title", "rich heading is not promoted");
+    equal(host.querySelector("article")?.querySelector("h1")?.textContent, "Rich title", "rich heading is not promoted");
     const issueTitle = "CAD-2988 rollout";
     await React.act(async () => root.render(reader({
       text: `# ${issueTitle}\n\n## Run <task>\n\n## 復原步驟\n\n## ![Recovery diagram](https://example.invalid/diagram.png)\n\nA footnote.[^note]\n\n[^note]: Details.\n`,
@@ -113,6 +119,14 @@ async function main() {
     await React.act(() => outlineLink?.click());
     equal(document.activeElement?.id, "user-content-run-task", "outline activation focuses the heading");
     equal(location.hash, "#run-task", "outline activation navigates to the existing fragment");
+    const disclosure = host.querySelector<HTMLDetailsElement>(".wk-outline-mobile")!;
+    disclosure.open = true;
+    const recovery = disclosure.querySelectorAll<HTMLAnchorElement>("a")[1];
+    await React.act(() => recovery.click());
+    equal(disclosure.open, false, "mobile outline closes after a heading is selected");
+    equal(document.activeElement?.id, "user-content-復原步驟", "focus leaves the closed disclosure for the heading");
+    equal(location.search, "?file=artifact-1&version=7", "heading navigation preserves the managed file version");
+    equal(host.querySelector('.wk-outline a[aria-current="location"]')?.getAttribute("href"), recovery.getAttribute("href"), "both outlines share the selected fragment");
   } finally {
     await React.act(async () => root.unmount());
     loader.prototype.require = originalRequire;

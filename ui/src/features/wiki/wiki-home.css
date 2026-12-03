@@ -1,29 +1,46 @@
-.wk-home { max-width: 960px; margin: 0 auto; min-width: 0; }
-.wk-home-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
-.wk-home-head .wk-title { margin: 0; }
+.wk-home { min-width: 0; container: wiki-home / inline-size; }
+.wk-home-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.wk-home-heading { min-width: 0; }
+.wk-home-head .wk-title { margin: 0; font-size: 1.5rem; line-height: 1.2; letter-spacing: -.02em; }
+.wk-home-heading p { margin: 4px 0 0; color: var(--color-ink-400); font-size: var(--text-secondary); }
 .wk-home-library { position: relative; }
-.wk-home-library summary { cursor: pointer; color: var(--color-ink-300); padding: 10px; }
-.wk-home-library nav { position: absolute; right: 0; z-index: 3; min-width: 180px; display: grid; padding: 6px; background: var(--color-ink-875); border: 1px solid var(--color-ink-700); border-radius: 6px; }
-.wk-home-library nav a { padding: 10px; color: var(--color-ink-200); }
+.wk-home-library summary { display: flex; align-items: center; gap: 6px; min-height: 36px; cursor: pointer; list-style: none; }
+.wk-home-library summary::-webkit-details-marker { display: none; }
+.wk-home-library[open] summary > svg:last-child { rotate: 180deg; }
+.wk-home-library nav { position: absolute; inset-inline-end: 0; z-index: 3; min-width: 180px; display: grid; padding: 6px; background: var(--color-ink-875); border: 1px solid var(--color-ink-700); border-radius: 6px; }
+.wk-home-library nav a { display: flex; align-items: center; min-height: 36px; padding: 6px 10px; color: var(--color-ink-200); }
 .wk-home-library nav a:hover { background: var(--color-ink-800); }
-.wk-home-search { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; border: 1px solid var(--color-ink-700); border-radius: 6px; background: var(--color-ink-875); color: var(--color-ink-300); text-align: left; cursor: pointer; }
-.wk-home-search span { flex: 1; }
-.wk-home-search kbd { color: var(--color-ink-500); }
-.wk-home-section { margin-top: 36px; }
-.wk-home-section h2 { margin: 0 0 12px; color: var(--color-ink-100); font-size: var(--text-cardtitle); font-weight: 600; }
+.wk-home-search { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 48px; margin-top: 16px; padding: 0 12px; border: 1px solid var(--color-ink-700); border-radius: 6px; background: var(--color-ink-875); color: var(--color-ink-300); text-align: start; cursor: pointer; }
+.wk-home-search:hover { background: var(--color-ink-800); }
+.wk-home-search strong { color: var(--color-ink-100); font-weight: 600; }
+.wk-home-search-hint { color: var(--color-ink-400); font-size: var(--text-secondary); }
+.wk-home-search kbd { margin-inline-start: auto; padding: 1px 5px; border: 1px solid var(--color-ink-700); border-radius: 4px; color: var(--color-ink-400); font-size: var(--text-label); white-space: nowrap; }
+.wk-home-sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 24px; }
+@container wiki-home (min-width: 900px) {
+  .wk-home-sections:has(> section + section) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 28px; }
+}
+.wk-home-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding-inline-end: 28px; }
+.wk-home-section h2 { margin: 0; color: var(--color-ink-100); font-size: 1rem; line-height: 1.35; font-weight: 600; }
 .wk-home-section p { color: var(--color-ink-500); }
 .wk-home-records { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-ink-700); }
 .wk-home-records li { border-bottom: 1px solid var(--color-ink-700); }
-.wk-home-records a { display: grid; grid-template-columns: 16px minmax(0, 1.4fr) minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 52px; padding: 10px 8px; color: var(--color-ink-200); text-decoration: none; }
-.wk-home-records a:hover { background: var(--color-ink-800); }
-.wk-home-records a > svg { color: var(--color-accent); }
-.wk-home-record-title, .wk-home-record-path { min-width: 0; overflow-wrap: anywhere; }
-.wk-home-record-path, .wk-home-records time { color: var(--color-ink-500); font-size: var(--text-label); }
-.wk-home-records time { white-space: nowrap; }
+.wk-home-records a { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto 12px; align-items: center; gap: 10px; min-height: 48px; padding: 4px 6px 4px 8px; color: var(--color-ink-200); text-decoration: none; }
+.wk-home-records a:hover { background: var(--color-ink-875); }
+.wk-home-record-icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; background: var(--color-ink-875); color: var(--color-ink-400); }
+.wk-home-record-title, .wk-home-record-path { display: block; overflow-wrap: anywhere; }
+.wk-home-record-title { color: var(--color-ink-100); font-weight: 600; }
+.wk-home-record-path, .wk-home-record-meta { color: var(--color-ink-400); font-size: var(--text-label); line-height: 1.3; }
+.wk-home-record-meta { text-align: end; white-space: nowrap; }
+.wk-home-record-version { padding: 1px 5px; border: 1px solid var(--color-ink-700); border-radius: 4px; }
+.wk-home-record-arrow { color: var(--color-ink-500); }
 .wk-home :is(a, button, summary):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-@media (max-width: 640px) {
-  .wk-home-records a { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px 12px; }
-  .wk-home-record-path { grid-column: 2; grid-row: 2; }
-  .wk-home-records time { grid-column: 3; grid-row: 1 / 3; }
-  .wk-home-library summary { min-height: 44px; }
+.wk-home-records a:focus-visible { outline-offset: -2px; }
+@container wiki-home (max-width: 470px) {
+  .wk-home-library :is(summary, nav a) { min-height: 44px; }
+  .wk-home-search-hint { display: none; }
+}
+@container wiki-home (max-width: 320px) {
+  .wk-home-section-head { padding-inline-end: 6px; }
+  .wk-home-records a { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px; }
+  .wk-home-record-arrow { display: none; }
 }
