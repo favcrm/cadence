@@ -505,7 +505,8 @@ export default function ThreadsPage({
     query.trim() !== "" ||
     url.kind !== "all" ||
     url.project !== null ||
-    url.agent !== null;
+    url.agent !== null ||
+    url.includeSystem;
   const legacyList = list.legacy && operator && workConversationsEnabled;
   const listFailed = list.error !== null || human.error !== null || humanRooms.error !== null;
   const firstRun = !hasVisibleRows && !sidebarLoading && !hasFilters && !legacyList && !listFailed;
