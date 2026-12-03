@@ -1512,10 +1512,12 @@ listStatus = 200;
     await click(recent.querySelector(".rc-title"));
     const receipt = document.querySelector<HTMLElement>('[data-drawer="feed-detail"]')!;
     assert(text(receipt).includes("Decision not confirmed") && labelled(receipt, "Check again") && !labelled(receipt, "Review"), "local lost POST is unconfirmed and check-only");
+    assert(w.host.querySelector(".needbtn")?.getAttribute("aria-label") === "Activity — 1 waiting", "the supported pending receipt is counted while it can be reconciled");
     // Without the row fence, a read cannot resolve the local attempt.
     actions = [effect("local-lost", { externalApprovalReceipts: false })];
     await click(labelled(receipt, "Check again"));
     assert(text(receipt).includes("Decision not confirmed") && labelled(receipt, "Check again") && !labelled(receipt, "Review"), "unfenced pending row stays unconfirmed");
+    assert(w.host.querySelector(".needbtn")?.getAttribute("aria-label") === "Open Activity", "an unsupported request stays available for a check without adding to the waiting badge");
     actions = [effect("local-lost")];
     const check = labelled(receipt, "Check again")!;
     check.focus();

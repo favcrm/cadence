@@ -414,7 +414,9 @@ export default function NeedsRail({
   const visibleApprovals = expanded ? approvals : approvals.slice(0, APPROVAL_PREVIEW);
   const settled = unifiedTodos.filter((row) => row.kind === "need" && isDone(row.need));
 
-  const count = pending.length + pendingToolReceipts.length + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
+  const waitingReceipts = pendingToolReceipts.reduce((total, write) =>
+    total + (isLegacyExternalRequest(write, staged.externalApprovalReceipts) ? 0 : 1), 0);
+  const count = pending.length + waitingReceipts + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
   const countKnown =
     !deliveryLoading &&
     (Boolean(overviewData) ||
