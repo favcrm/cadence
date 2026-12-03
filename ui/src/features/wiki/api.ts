@@ -83,6 +83,14 @@ export interface WikiSearchResponse {
    */
   partial?: boolean;
 }
+export type WikiDiscoveryRow =
+  | { kind: "page"; path: string; title: string; updated_at: string }
+  | { kind: "file"; id: string; version: number; title: string; updated_at: string };
+
+export interface WikiDiscoveryResponse {
+  rows: WikiDiscoveryRow[];
+}
+
 
 export interface WikiHistoryResponse {
   path: string;
@@ -348,6 +356,8 @@ export const wiki = {
   mv: (from: string, to: string) => send<WikiListing>("POST", "/api/wiki/mv", mvBody(from, to)),
   rm: (path: string) => send<{ path: string; trash?: string }>("POST", "/api/wiki/rm", rmBody(path)),
   search: (query: string, type?: string, path?: string) => get<Parameters<typeof normalizeSearch>[0]>(searchQuery(query, type, path)).then(normalizeSearch),
+  discovery: (query: string, operation?: PrivateOperation) =>
+    get<WikiDiscoveryResponse>(`/api/wiki/discovery${query ? `?${new URLSearchParams({ q: query })}` : ""}`, operation),
   history: (path: string, from?: string, to?: string) =>
     get<Parameters<typeof normalizeHistory>[0]>(historyQuery(path, from, to)).then(normalizeHistory),
   /** AOS-816: Owner-only wiki path access policy, active grants, and pending requests. */

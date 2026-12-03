@@ -9,6 +9,8 @@ import ArtifactView, { downloadName, saveBytes, useArtifactBytes } from "../canv
 import { ARTIFACT_KINDS, type ArtifactKind } from "../canvas/canvasStore";
 import { approve, archive, restore } from "../documents/documentsClient";
 import { getManagedFile, listManagedFiles, type WikiManagedFile } from "./managedFiles";
+import WikiDocumentHeader from "./WikiDocumentHeader";
+import WikiReader from "./WikiReader";
 
 export function managedRoute(row: WikiManagedFile): Route {
   return { screen: "wiki", mode: "browse", path: null, query: null, file: row.file.id, version: row.file.version };
@@ -70,29 +72,32 @@ function FileContent({ row, readOnly, choose }: { row: WikiManagedFile; readOnly
   const content = useArtifactBytes("wiki:managed", id, version);
   const ref = useRef<HTMLDivElement>(null);
   const data = content.status === "ready" ? content.data : null;
-  return (
-    <>
-      <h1 className="text-section font-semibold text-ink-100">{title}</h1>
-      <p className="text-secondary text-ink-400">
-        {t("Version")} {version}{row.document ? ` · ${t(row.document.stage.replaceAll("_", " "))} · ${row.document.type}` : ""}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {data && kind && <Button onClick={() => saveBytes(data.bytes, data.mime, downloadName(title, kind, data.mime))}>{t("Download")}</Button>}
-        {!readOnly && row.actions.approve && row.document?.submittedVersion === version && (
-          <Button variant="primary" disabled={!data} onClick={() => choose("approve")}>{t("Approve")} v{version}</Button>
-        )}
-        {!readOnly && row.actions.archive && <Button onClick={() => choose("archive")}>{t("Archive")}</Button>}
-        {!readOnly && row.actions.restore && <Button onClick={() => choose("restore")}>{t("Restore")}</Button>}
-      </div>
-      {content.status === "loading" && <p role="status">{t("Loading file…")}</p>}
-      {content.status === "failed" && <p role="alert" className="text-fail">{content.error}</p>}
-      {data && kind && (
-        <div className="card min-w-0 overflow-auto p-3">
-          <ArtifactView kind={kind} title={title} data={data} contentRef={ref} />
-        </div>
-      )}
-    </>
-  );
+  const canApprove = !readOnly && row.actions.approve && row.document?.submittedVersion === version;
+  const canArchive = !readOnly && row.actions.archive;
+  const canRestore = !readOnly && row.actions.restore;
+  const download = data && kind ? <Button variant={canApprove ? "secondary" : "primary"} onClick={() => saveBytes(data.bytes, data.mime, downloadName(title, kind, data.mime))}>{t("Download")}</Button> : null;
+  const header = (_title?: string, titleId?: string) => <WikiDocumentHeader
+    breadcrumb={null}
+    title={title}
+    titleId={titleId}
+    metadata={<p className="wk-meta">{t("Version")} {version}{row.document ? ` · ${t(row.document.stage.replaceAll("_", " "))} · ${row.document.type}` : ""}</p>}
+    primary={canApprove ? <Button variant="primary" disabled={!data} onClick={() => choose("approve")}>{t("Approve")} v{version}</Button> : download}
+    secondary={(canArchive || canRestore || (canApprove && download)) ? <>
+      {canApprove && download}
+      {canArchive && <Button onClick={() => choose("archive")}>{t("Archive")}</Button>}
+      {canRestore && <Button onClick={() => choose("restore")}>{t("Restore")}</Button>}
+    </> : null}
+  />;
+  return <>
+    {kind === "md" ? <WikiReader text={data ? new TextDecoder("utf-8").decode(data.bytes) : ""} managedTitle={title} header={header} /> : <>
+      {header()}
+      {data && kind && <div className="card min-w-0 overflow-auto p-3">
+        <ArtifactView kind={kind} title={title} data={data} contentRef={ref} />
+      </div>}
+    </>}
+    {content.status === "loading" && <p role="status">{t("Loading file…")}</p>}
+    {content.status === "failed" && <p role="alert" className="text-fail">{content.error}</p>}
+  </>;
 }
 
 export function ManagedFilePane({ id, version, readOnly, navHref, onChange }: { id: string; version: number; readOnly: boolean; navHref: (route: Route) => string; onChange?: () => void }) {

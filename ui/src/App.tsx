@@ -48,7 +48,7 @@ import VersionLine from "./ui/VersionLine";
 import ThemeToggle from "./ui/ThemeToggle";
 import LocalLanguage from "./ui/LocalLanguage";
 import BuildUpdateNotice from "./ui/BuildUpdateNotice";
-import HeaderSearch from "./ui/HeaderSearch";
+import HeaderSearch, { type HeaderSearchHandle } from "./ui/HeaderSearch";
 import NotificationInbox from "./features/threads/NotificationInbox";
 import { NotificationToastProvider } from "./features/threads/NotificationToast";
 import SetupNudge from "./features/setup/SetupNudge";
@@ -343,6 +343,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   const [workOrigin, setWorkOrigin] = useState<WorkItemOrigin | null>(null);
   const [decision, setDecision] = useState<HomeDecisionOpen | null>(null);
   const workOpener = useRef<Element | null>(null);
+  const headerSearch = useRef<HeaderSearchHandle>(null);
   // Late decision replies read the live selection, never the render they
   // were created in (CAD-1811 review): a dismissed/replaced decision must
   // not close or replace what the operator is looking at now.
@@ -366,6 +367,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   // probed; the nav shows Documents once the probe answers `available`.
   const documentsHosted = meta?.hosted === true;
   const managedFiles = documentsHosted && meta?.wiki_managed_files === true && wikiAvailable(meta);
+  const wikiDiscovery = documentsHosted && meta?.signed_in === true && meta.wiki_discovery === true && wikiAvailable(meta);
   const documentsProbeState = useMaybeResource(documentsHosted ? documentsProbe : null);
   const hiddenScreens: Screen[] = [
     ...(!myWorkOn ? ["myWork" as const] : []),
@@ -1466,7 +1468,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             )}
           </nav>
 
-          <HeaderSearch noWiki={!wikiAvailable(meta)} issues={issuesState} navHref={hrefFor} />
+          <HeaderSearch ref={headerSearch} noWiki={!wikiAvailable(meta)} wikiDiscovery={wikiDiscovery && route.screen === "wiki"} issues={issuesState} navHref={hrefFor} />
 
           {humanThreadsAvailable(meta) && (
             <NotificationInbox
@@ -2066,6 +2068,8 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
               readOnlyReason={block}
               actor={actor}
               managedFiles={managedFiles}
+              wikiDiscovery={wikiDiscovery}
+              onWikiSearch={(trigger) => headerSearch.current?.openWiki(trigger)}
               onManagedChange={() => void resources.overview.refresh()}
               onToast={say}
             />

@@ -1,8 +1,11 @@
 import type * as ReactModule from "react";
 import type * as ReactDomClient from "react-dom/client";
 import type * as PageTextModule from "../src/features/wiki/PageText";
+import type * as WikiReaderModule from "../src/features/wiki/WikiReader";
 import type * as LocationModule from "../src/lib/useLocation";
 import type { Window as TestWindow } from "happy-dom";
+import type * as NavigationModule from "../screen-ui/src/navigation";
+import type * as HostNavigationModule from "../src/ui/hostNavigation";
 
 declare function require<T = unknown>(name: string): T;
 
@@ -31,6 +34,12 @@ async function main() {
   const React = require<typeof ReactModule>("react");
   const { createRoot } = require<typeof ReactDomClient>("react-dom/client");
   const PageText = require<typeof PageTextModule>("../src/features/wiki/PageText").default;
+  const WikiReader = require<typeof WikiReaderModule>("../src/features/wiki/WikiReader").default;
+  const { NavigationProvider } = require<typeof NavigationModule>("../screen-ui/src/navigation");
+  const { hostNavigation } = require<typeof HostNavigationModule>("../src/ui/hostNavigation");
+  const reader = (props: ReactModule.ComponentProps<typeof WikiReader>) => React.createElement(
+    NavigationProvider, { adapter: hostNavigation, children: React.createElement(WikiReader, props) },
+  );
   const { navigate } = require<typeof LocationModule>("../src/lib/useLocation");
   const scrolled: string[] = [];
   (win.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = function (this: { id: string }) {
@@ -67,6 +76,43 @@ async function main() {
       await React.act(async () => root.render(React.createElement(PageText, { path: "global/book/dups.md", text: "## \u{1F680}\n\n## Foo\n" })));
     }
     equal(scrolled.length, before, "no scroll without a usable hash");
+
+    const header = (title: string | undefined, id: string | undefined) =>
+      React.createElement("h1", { id }, title ?? "Fallback");
+    win.history.replaceState({}, "", "/wiki?file=artifact-1&version=7#foo");
+    await React.act(async () => root.render(reader({
+      text: "# Foo\n\n## Foo\n\n## Foo-1\n", managedTitle: "Foo", header,
+    })));
+    equal(host.querySelector("h1:not([hidden])")?.id, "user-content-foo", "promoted managed title retains its fragment");
+    equal(host.querySelectorAll("h1").length, 1, "promoted title is not duplicated in the document");
+    equal([...host.querySelectorAll("h2")].map((h) => h.id), ["user-content-foo-1", "user-content-foo-1-1"], "promoted title reserves its slug");
+    equal(host.querySelector("nav a")?.getAttribute("href"), "/wiki?file=artifact-1&version=7#foo-1", "outline preserves managed version");
+    await React.act(async () => root.render(reader({
+      text: "# Different\n\nBody text.\n", managedTitle: "Foo", header,
+    })));
+    equal(host.querySelector(".wk-md h1")?.textContent, "Different", "different managed heading remains visible");
+    equal(host.querySelectorAll("nav").length, 0, "one body heading has no outline");
+    await React.act(async () => root.render(reader({
+      text: "# **Rich title**\n\n## Body\n", path: "global/book/dups.md", header,
+    })));
+    equal(host.querySelector(".wk-md h1")?.textContent, "Rich title", "rich heading is not promoted");
+    const issueTitle = "CAD-2988 rollout";
+    await React.act(async () => root.render(reader({
+      text: `# ${issueTitle}\n\n## Run <task>\n\n## 復原步驟\n\n## ![Recovery diagram](https://example.invalid/diagram.png)\n\nA footnote.[^note]\n\n[^note]: Details.\n`,
+      managedTitle: issueTitle, header,
+    })));
+    equal(host.querySelectorAll("h1").length, 1, "a plain title with an automatic issue link is still promoted");
+    equal(host.querySelector("h1")?.textContent, issueTitle, "the authoritative managed title is retained");
+    equal(host.querySelector("h1")?.id, "user-content-cad-2988-rollout", "promoted issue title retains its fragment");
+    equal(Array.from(host.querySelectorAll(".wk-outline a"), (link) => link.getAttribute("href")), [
+      "/wiki?file=artifact-1&version=7#run-task",
+      "/wiki?file=artifact-1&version=7#%E5%BE%A9%E5%8E%9F%E6%AD%A5%E9%A9%9F",
+      "/wiki?file=artifact-1&version=7#recovery-diagram",
+    ], "fragments use rendered text and Unicode, exclude the generated footnote label");
+    const outlineLink = host.querySelector<HTMLAnchorElement>(".wk-outline a");
+    await React.act(() => outlineLink?.click());
+    equal(document.activeElement?.id, "user-content-run-task", "outline activation focuses the heading");
+    equal(location.hash, "#run-task", "outline activation navigates to the existing fragment");
   } finally {
     await React.act(async () => root.unmount());
     loader.prototype.require = originalRequire;

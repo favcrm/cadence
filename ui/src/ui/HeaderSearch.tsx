@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { wiki } from "../features/wiki/api";
 import { hitKind, type SearchHit } from "../features/wiki/search";
+import { discoveryRoute, useWikiDiscovery } from "../features/wiki/discovery";
+import { parentPath } from "../features/wiki/paths";
+import { onPrivateReadsPaused } from "../lib/privateSession";
 import { issuePath } from "../features/issues/model";
 import { contextHref } from "../features/projects/contextRoute";
 import { navigate } from "../lib/useLocation";
@@ -65,6 +68,13 @@ function issueMeta(card: IssueCard, t: (english: string) => string): string {
   const parts = [card.project, t(card.status), card.container ? t("container") : null, card.work?.type ? t(card.work.type) : null];
   return parts.filter(Boolean).join(" · ");
 }
+export interface HeaderSearchHandle {
+  openWiki(trigger: HTMLElement): void;
+}
+
+export function searchShortcutHint(): string {
+  return /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+}
 
 /**
  * Workspace-wide search over loaded issue cards and the existing Wiki search.
@@ -74,15 +84,20 @@ export default function HeaderSearch({
   issues,
   navHref,
   noWiki = false,
+  wikiDiscovery = false,
+  ref,
 }: {
   issues: ResourceState<IssueCard[]>;
   navHref: (route: Route) => string;
   /** The board does not serve /api/wiki (see wikiAvailable); the Knowledge group is absent there. */
   noWiki?: boolean;
+  wikiDiscovery?: boolean;
+  ref?: Ref<HeaderSearchHandle>;
 }) {
   const t = useTranslate();
-  const label = t(noWiki ? "Search issues" : "Search workspace");
-  const shortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+  const inWikiMode = wikiDiscovery && !noWiki;
+  const label = t(inWikiMode ? "Search wiki" : noWiki ? "Search issues" : "Search workspace");
+  const shortcut = searchShortcutHint();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<{ href: string; explicit: boolean } | null>(null);
@@ -92,12 +107,24 @@ export default function HeaderSearch({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
   const returnFocusRef = useRef(false);
+  const invokedByRef = useRef<HTMLElement | null>(null);
   const requestRef = useRef(0);
   const trimmed = query.trim();
-  const openSearch = () => {
+  const discovery = useWikiDiscovery(trimmed, open && inWikiMode, DEBOUNCE_MS);
+
+  const openSearch = useCallback((trigger?: HTMLElement) => {
+    invokedByRef.current = trigger ?? triggerRef.current;
+    if (inWikiMode) setQuery("");
     setSelection(null);
     setOpen(true);
-  };
+  }, [inWikiMode]);
+  useImperativeHandle(ref, () => ({ openWiki: openSearch }), [openSearch]);
+  useEffect(() => onPrivateReadsPaused(() => {
+    requestRef.current += 1;
+    setWikiState({ status: "idle", key: "" });
+    setQuery("");
+    setSelection(null);
+  }), []);
 
   const updateQuery = (value: string) => {
     setQuery(value);
@@ -112,13 +139,12 @@ export default function HeaderSearch({
       if (open) inputRef.current?.focus();
       // A different modal already owns the board's keyboard focus.
       else if (!document.querySelector("dialog:modal, [aria-modal='true']")) {
-        setSelection(null);
-        setOpen(true);
+        openSearch();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, openSearch]);
 
   // While open, focus that leaves the dialog (Tab, pointer or script) returns to the query.
   useEffect(() => {
@@ -135,7 +161,8 @@ export default function HeaderSearch({
   useEffect(() => {
     if (open || !returnFocusRef.current) return;
     returnFocusRef.current = false;
-    triggerRef.current?.focus();
+    const opener = invokedByRef.current;
+    (opener?.getClientRects().length ? opener : triggerRef.current)?.focus();
   }, [open]);
 
   useEffect(() => {
@@ -145,13 +172,14 @@ export default function HeaderSearch({
   // Knowledge: debounce typing and drop replies superseded by a newer query.
   useEffect(() => {
     requestRef.current += 1;
-    if (!open || !trimmed || noWiki) {
+    if (!open || !trimmed || noWiki || inWikiMode) {
       setWikiState({ status: "idle", key: trimmed });
       return;
     }
     setWikiState({ status: "loading", key: trimmed });
     const id = requestRef.current;
     const timer = window.setTimeout(() => {
+      if (id !== requestRef.current) return;
       wiki
         .search(trimmed)
         .then((resp) => {
@@ -164,14 +192,14 @@ export default function HeaderSearch({
         });
     }, DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [open, trimmed, noWiki]);
+  }, [open, trimmed, noWiki, inWikiMode]);
 
   const { matches: issueMatches, ambiguous, compactQuery } = useMemo(
-    () => rankIssues(issues.data ?? [], trimmed),
-    [issues.data, trimmed],
+    () => rankIssues(inWikiMode ? [] : issues.data ?? [], trimmed),
+    [inWikiMode, issues.data, trimmed],
   );
   const issueShown = issueMatches.slice(0, LIMIT);
-  const knowledge = noWiki
+  const knowledge = noWiki || inWikiMode
     ? { status: "idle" as const }
     : wikiState.key === trimmed
       ? wikiState
@@ -195,9 +223,14 @@ export default function HeaderSearch({
       snippet: hit.snippet,
     };
   });
-  const rows = [...issueRows, ...hitRows];
+  const discoveryRows: Row[] = discovery.state.status === "ok" ? discovery.state.rows.map((row) => ({
+    href: navHref(discoveryRoute(row)),
+    title: row.title,
+    meta: row.kind === "page" ? parentPath(row.path) || "/" : `${t("Version")} ${row.version}`,
+  })) : [];
+  const rows = inWikiMode ? discoveryRows : [...issueRows, ...hitRows];
 
-  const requiresExplicit = ambiguous || (compactQuery && issues.data === null && issues.status !== "failed");
+  const requiresExplicit = !inWikiMode && (ambiguous || (compactQuery && issues.data === null && issues.status !== "failed"));
   const selected = selection && (!requiresExplicit || selection.explicit) ? selection : null;
   const defaultActive = rows.length > 0 && !requiresExplicit ? 0 : -1;
   const active = selected ? rows.findIndex((row) => row.href === selected.href) : defaultActive;
@@ -272,7 +305,7 @@ export default function HeaderSearch({
           aria-expanded={open}
           aria-controls={open ? "header-search-dialog" : undefined}
           aria-keyshortcuts="Control+K Meta+K"
-          onClick={openSearch}
+          onClick={(event) => openSearch(event.currentTarget)}
           onKeyDown={(e) => { if (e.key === "Escape") setTooltipDismissed(true); }}
         >
           <IconSearch size={16} />
@@ -289,7 +322,7 @@ export default function HeaderSearch({
             className="card header-search-dialog"
             role="dialog"
             aria-modal="true"
-            aria-label={t(noWiki ? "Search issues" : "Search issues and knowledge")}
+            aria-label={t(inWikiMode ? "Search wiki" : noWiki ? "Search issues" : "Search issues and knowledge")}
             onKeyDown={onKeyDown}
           >
             <div className="header-search-controls">
@@ -307,7 +340,7 @@ export default function HeaderSearch({
                 aria-activedescendant={rows[active] ? `header-search-row-${active}` : undefined}
                 aria-autocomplete="list"
                 aria-label={label}
-                placeholder={t(noWiki ? "Search issues…" : "Search workspace…")}
+                placeholder={t(inWikiMode ? "Search pages and files…" : noWiki ? "Search issues…" : "Search workspace…")}
                 value={query}
                 onChange={(e) => updateQuery(e.target.value)}
               />
@@ -324,7 +357,25 @@ export default function HeaderSearch({
               </button>
             </div>
 
-            {!trimmed ? (
+            {inWikiMode ? (
+              <div id="header-search-results" className="header-search-body header-search-results">
+                <section aria-labelledby="header-search-wiki-h">
+                  <h3 id="header-search-wiki-h" className="slabel">{t(trimmed ? "Search results" : "Recently updated")}</h3>
+                  {discovery.state.status === "loading" ? <p role="status" className="text-label text-ink-400">{t(trimmed ? "Searching knowledge…" : "Loading recent pages…")}</p>
+                    : discovery.state.status === "error" ? <p role="alert" className="text-label text-fail">
+                      {t("Wiki search failed.")} <button type="button" className="lnk" onClick={() => {
+                        inputRef.current?.focus();
+                        discovery.retry();
+                      }}>{t("Retry")}</button>
+                    </p>
+                    : discoveryRows.length === 0 ? <p className="text-label text-ink-400">{t(trimmed ? "No wiki results." : "No recently updated pages.")}</p>
+                    : <ResultList rows={discoveryRows} offset={0} active={active} onHover={hoverRow} onFocus={setActive} onPick={choose} />}
+                </section>
+                <Link className="text-accent hover:underline" href={navHref({ screen: "wiki", mode: "search", path: null, query: trimmed || null })} onClick={(event) => {
+                  if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) setOpen(false);
+                }}>{t("Full-text search")}</Link>
+              </div>
+            ) : !trimmed ? (
               <div id="header-search-results" className="header-search-body header-search-guide">
                 <p className="font-semibold">{t(noWiki ? "Find an issue" : "Find an issue or Wiki page")}</p>
                 <p className="text-ink-400">{t("Search issues by ID, title, owner, or tag. Descriptions and comments are not searched.")}</p>
@@ -376,7 +427,7 @@ export default function HeaderSearch({
               </div>
             )}
             <footer className="header-search-footer">
-              <span>{t("Workspace-wide")}</span>
+              <span>{t(inWikiMode ? "Wiki" : "Workspace-wide")}</span>
               <span className="header-search-keys" aria-hidden="true">
                 <span><kbd>↑</kbd> <kbd>↓</kbd> {t("Navigate")}</span>
                 <span><kbd>↵</kbd> {t("Open")}</span>

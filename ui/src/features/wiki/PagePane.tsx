@@ -3,13 +3,14 @@ import type { Route } from "../../lib/router";
 import Button from "../../ui/Button";
 import type { WikiPage } from "./api";
 import { relTime } from "./history";
-import { Note, WikiToolbar } from "./shared";
+import { Crumbs, Note } from "./shared";
 import { useTranslate } from "../../lib/locale";
 import { beginPrivateOperation } from "../../lib/privateSession";
 import { exportOriginal } from "./transfer";
 import { baseName } from "./paths";
 import { whoLabel } from "./hosted";
-import PageText from "./PageText";
+import WikiDocumentHeader from "./WikiDocumentHeader";
+import WikiReader from "./WikiReader";
 
 /** The same document toolbar and reader in Wiki and project Context. */
 export default function PagePane({ page, navHref, readOnly, hosted, section, citedPage, viewerSub, accessButton, accessPanel }: {
@@ -57,34 +58,40 @@ export default function PagePane({ page, navHref, readOnly, hosted, section, cit
       operation.dispose();
     }
   };
-  return (
-    <>
-      <WikiToolbar path={page.path} navHref={navHref} actions={<>
-          <Button href={navHref({ screen: "wiki", mode: "search", path: null, query: null })}>{t("Search")}</Button>
-          <Button href={navHref({ screen: "wiki", mode: "history", path: page.path, query: null })}>{t("History")}</Button>
-          {page.historical && canDownload && <Button onClick={() => void download()}>{t("Download original")}</Button>}
-          {page.historical && <Button href={navHref({ screen: "wiki", mode: "browse", path: page.path, query: null })}>{t("Open the current revision")}</Button>}
-          <Button variant="primary" disabled={readOnly}
-            title={readOnly ? t("Sign in with editing access to edit") : undefined}
-            href={readOnly ? undefined : navHref({ screen: "wiki", mode: "edit", path: page.path, query: null })}>{t("Edit")}</Button>
-          {accessButton}
-      </>} />
-      {accessPanel}
-      {page.historical && <Note>{t("Pinned revision")} <span className="num">{page.rev}</span>. {t("Open the current revision to read the live page.")}</Note>}
-      {section && <p className="wk-meta">{t("Cited section")}: {section}</p>}
-      {citedPage !== undefined && <p className="wk-meta">{t("Cited page")}: {citedPage}</p>}
-      {downloadError && <Note warn>{downloadError}</Note>}
-      {(page.edited_by || page.mtime) && <p className="wk-meta mb-4">
-        {page.edited_by && <>{t("Edited by")} <b>{whoLabel(page.edited_by, viewerSub, t, hosted)}</b></>}
-        {page.edited_by && page.mtime && " · "}{relTime(page.mtime)}
-      </p>}
-      <article className="md wk-md issue-reader">
-        {page.text?.trim() ? <PageText path={page.path} text={page.text} /> : <p className="text-ink-500">{page.historical
-          ? canDownload
-            ? t("This revision has no page text. Download the pinned original.")
-            : t("This board cannot serve this file’s historical bytes.")
-          : t("This page is empty.")}</p>}
-      </article>
-    </>
-  );
+  const edit = <Button variant={page.historical || readOnly ? "secondary" : "primary"} disabled={readOnly}
+    title={readOnly ? t("Sign in with editing access to edit") : undefined}
+    href={readOnly ? undefined : navHref({ screen: "wiki", mode: "edit", path: page.path, query: null })}>{t("Edit")}</Button>;
+  const current = page.historical ? <Button variant="primary" href={navHref({ screen: "wiki", mode: "browse", path: page.path, query: null })}>{t("Open the current revision")}</Button> : null;
+  const downloadAction = page.historical && canDownload ? <Button onClick={() => void download()}>{t("Download original")}</Button> : null;
+  return <WikiReader path={page.path} text={page.text ?? ""} header={(title, titleId) => <>
+    <WikiDocumentHeader
+      breadcrumb={<Crumbs path={page.path} hrefFor={(path) => navHref({ screen: "wiki", mode: "browse", path: path || null, query: null })} />}
+      title={title ?? baseName(page.path).replace(/\.(?:md|markdown|txt)$/i, "")}
+      titleId={titleId}
+      metadata={<>
+        {page.historical && <p className="wk-meta">{t("Pinned revision")} <span className="num">{page.rev}</span></p>}
+        {section && <p className="wk-meta">{t("Cited section")}: {section}</p>}
+        {citedPage !== undefined && <p className="wk-meta">{t("Cited page")}: {citedPage}</p>}
+        {(page.edited_by || page.mtime) && <p className="wk-meta">
+          {page.edited_by && <>{t("Edited by")} <b>{whoLabel(page.edited_by, viewerSub, t, hosted)}</b></>}
+          {page.edited_by && page.mtime && " · "}{relTime(page.mtime)}
+        </p>}
+      </>}
+      primary={current ?? (!readOnly ? edit : downloadAction)}
+      secondary={<>
+        <Button href={navHref({ screen: "wiki", mode: "search", path: null, query: null })}>{t("Search")}</Button>
+        <Button href={navHref({ screen: "wiki", mode: "history", path: page.path, query: null })}>{t("History")}</Button>
+        {(current || readOnly) && edit}
+        {downloadAction && (current || !readOnly) && downloadAction}
+        {accessButton}
+      </>}
+    />
+    {accessPanel}
+    {page.historical && <Note>{t("Open the current revision to read the live page.")}</Note>}
+    {downloadError && <Note warn>{downloadError}</Note>}
+  </>} empty={<p className="text-ink-500">{page.historical
+    ? canDownload
+      ? t("This revision has no page text. Download the pinned original.")
+      : t("This board cannot serve this file’s historical bytes.")
+    : t("This page is empty.")}</p>} />;
 }

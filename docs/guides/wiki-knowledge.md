@@ -47,11 +47,21 @@ an uploaded document into accepted operational guidance.
 
 ### Board navigation and recovery
 
-The Wiki root lists the fixed namespaces; it is not itself a place to create
-pages. Open a writable folder such as `global/`, a project folder, or your
-personal folder. Native boards identify that folder by handle; hosted boards
-use the verified member subject. A read-only message on one folder does not
-mean every folder is read-only.
+On hosted boards with Wiki discovery, Wiki home starts with **Search wiki** and
+**Recently updated**. Use the explorer to browse folders, or open **Browse
+files** on narrow screens. The **Library** menu groups the recovery and
+restricted views available to your role. On other boards, the Wiki root
+continues to list its folders directly.
+
+**Search wiki** and `Ctrl+K` / `Cmd+K` look up names on supported Wiki screens.
+Choose **Full-text search** to search document contents or filter by file type.
+Use **On this page** to jump between sections in a Markdown document. Section
+links keep the existing page address and exact version, where one is pinned.
+
+The root is not a place to create pages. Open a writable folder such as
+`global/`, a project folder, or your personal folder. Native boards identify
+that folder by handle; hosted boards use the verified member subject. A
+read-only message on one folder does not mean every folder is read-only.
 
 On a Wiki-managed hosted board, Wiki browse and filename search also show
 durable workspace files that the viewer may read. A linked Evidence item
