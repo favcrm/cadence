@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { createPortal } from "react-dom";
 import { sessionHeaders } from "../../../lib/sessionKey";
 import { beginPrivateOperation, onPrivateReadsPaused, privateFetch, privateReadsAllowed, privateSessionGeneration, type PrivateOperation } from "../../../lib/privateSession";
+import { requestTextAssist, textAssistAvailable } from "../../../lib/textAssist";
 import { admitsWhatsAppComposer, admitsWhatsAppMediaDownload, compareShellVersions, parseMount, ScreenChannel, shellVersion, type AssetLoader, type MediaChatAttach, type ScreenActions } from "./screenLifecycle";
 import type { ScreenFailure, ScreenPaneState } from "./screenFailure";
 import { invokeTool, revokeTool } from "./screenActions";
@@ -208,6 +209,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   const customerChat = useContext(CustomerChatLauncher);
   const presentationLocale = useRef(locale);
   presentationLocale.current = locale;
+  const assistSurface = useRef({ readOnly, surfaceRole, presentation });
+  assistSurface.current = { readOnly, surfaceRole, presentation };
   const href = useHref();
   const navigationCallbacks = useRef({ onMounted, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, href, route });
   navigationCallbacks.current = { onMounted, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, href, route };
@@ -328,6 +331,9 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   useEffect(() => {
     channel.current?.surface(surfaceRole, primary && overlay !== null, primary ? undefined : drawerSurface);
   }, [surfaceRole, primary, overlay, state]);
+  useLayoutEffect(() => {
+    channel.current?.cancelTextAssist();
+  }, [readOnly, surfaceRole, presentation]);
   // SOC-55 — the drawer child's own open context. It is host-local data,
   // never authority; a closed/reopened drawer gets a new mount and a fresh
   // value.
@@ -792,6 +798,20 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         container.current.replaceChildren(frame);
         if (!frame.contentWindow) { pending = { kind: "frame_unavailable" }; throw new Error("Screen frame unavailable"); }
         activeFrameWindow = frame.contentWindow;
+        const assistCurrent = () => isCurrent() && channel.current === owned && mounted.current === receipt &&
+          !assistSurface.current.readOnly && assistSurface.current.surfaceRole === surfaceRole &&
+          assistSurface.current.surfaceRole !== "canvas" && assistSurface.current.presentation === presentation &&
+          document.visibilityState === "visible" && document.hasFocus() && document.activeElement === frame;
+        const retireAssist = () => owned?.cancelTextAssist();
+        frame.addEventListener("blur", retireAssist);
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState !== "visible") retireAssist();
+        }, { signal: controller.signal });
+        window.addEventListener("blur", () => {
+          queueMicrotask(() => { if (!assistCurrent()) retireAssist(); });
+        }, { signal: controller.signal });
+        controller.signal.addEventListener("abort", retireAssist, { once: true });
+        session.signal.addEventListener("abort", retireAssist, { once: true, signal: controller.signal });
         // CAD-1177: hold the mount's action token host-side. It is never
         // rendered into the frame and never crosses the MessagePort — a
         // `tool` op only carries alias/input/request_id, and the host
@@ -953,6 +973,12 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
                   navigationCallbacks.current.onScreenDrawer?.(mode, surface, false);
                 }
               : undefined,
+            ...(actionToken && !readOnly ? { textAssist: {
+              current: assistCurrent,
+              available: textAssistAvailable,
+              request: (purpose: "summary" | "content_draft", input: { request_id: string; draft: string; source: string }, signal: AbortSignal) =>
+                requestTextAssist({ ...input, purpose, locale: presentationLocale.current === "zh-TW" ? "zh-HK" : "en" }, signal),
+            } } : {}),
             ...(actionToken && !readOnly ? { invoke: async (alias: string, input: Record<string, unknown>, requestId: string, scope?:import("./screenProtocol").GenerationScope) => {
               const result = await invokeTool(actionToken!, alias, input, requestId, scope);
               if (result.ok && isCurrent()) await toolInvoked.current?.();

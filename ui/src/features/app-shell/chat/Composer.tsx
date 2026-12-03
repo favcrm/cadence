@@ -14,6 +14,7 @@ import {
 import type { ThreadRef } from "../../../lib/types";
 import { useLocale } from "../../../lib/locale";
 import { onPrivateSessionReset } from "../../../lib/privateSession";
+import { useTextAssist } from "../../../lib/useTextAssist";
 import { parseSlash, SLASH_COMMANDS, slashMatches, WORKSPACE_SKILLS_COMMAND, type SlashCommand } from "../../home/master";
 import type { PendingAttachment } from "../../home/thread";
 import WorkspaceSkillPicker from "../../home/WorkspaceSkillPicker";
@@ -180,6 +181,8 @@ export interface ComposerProps {
   allowEmptyWithAttachments?: boolean;
   /** Optional model and reasoning-effort selector docked inside the footer. */
   modelControls?: ReactNode;
+  /** Hosted assistant drafts can opt in; human-to-human threads do not. */
+  textAssist?: boolean;
 }
 
 const PASTE_MIME_EXT: Record<string, string> = {
@@ -487,8 +490,9 @@ export default function Composer({
   onSilentChange,
   allowEmptyWithAttachments = false,
   modelControls,
+  textAssist = false,
 }: ComposerProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const compact = density === "compact";
   const disabled = !!block || preparing;
   const translateAttachText = t;
@@ -570,17 +574,16 @@ export default function Composer({
   const resizeBox = useCallback(() => {
     const el = box.current;
     if (!el || el.clientWidth === 0) return;
+    const mirror = highlightMirror.current;
     el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-    if (highlightMirror.current) {
-      highlightMirror.current.style.height = el.style.height;
-      highlightMirror.current.scrollTop = el.scrollTop;
-      highlightMirror.current.scrollLeft = el.scrollLeft;
+    if (mirror) mirror.style.height = "auto";
+    el.style.height = `${Math.max(el.scrollHeight, mirror?.hasAttribute("data-text-assist") ? mirror.scrollHeight : 0)}px`;
+    if (mirror) {
+      mirror.style.height = el.style.height;
+      mirror.scrollTop = el.scrollTop;
+      mirror.scrollLeft = el.scrollLeft;
     }
   }, []);
-  useEffect(() => {
-    resizeBox();
-  }, [draft, disabled, preparingPlaceholder, blockedPlaceholder, placeholder, compact, t, hasArtifactRef, resizeBox]);
   useEffect(() => {
     const el = box.current;
     // No observer where the API is missing; the initial measure above stays.
@@ -637,6 +640,14 @@ export default function Composer({
       : selectableMentionIndices.includes(mentionHi)
         ? mentionHi
         : selectableMentionIndices[0]!;
+  const assist = useTextAssist({
+    editor: box,
+    purpose: "chat",
+    scope: key,
+    draft,
+    enabled: textAssist && !disabled && !silent && !activeMention && !skillPickerOpen &&
+      !draft.trimStart().startsWith("/") && !refs.length && !attachItems.length && !libraryImage,
+  });
   useEffect(() => {
     setMentionHi(0);
   }, [mentionSpanKey]);
@@ -876,6 +887,7 @@ export default function Composer({
         return;
       }
     }
+    if (assist.onKey(e, setDraft)) return;
     if (e.key === "ArrowUp" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && draft === "" && !matches.length && !disabled) {
       if (onArrowUpEmpty?.()) {
         e.preventDefault();
@@ -921,6 +933,7 @@ export default function Composer({
     [draft, mentionCandidates, commands, allowNote, showSilentToggle],
   );
   const hasHighlights = !disabled && highlightSpans.some((s) => s.kind !== "text");
+  const showMirror = hasHighlights || assist.suffix !== "";
 
   const syncHighlightScroll = useCallback(() => {
     if (!highlightMirror.current || !box.current) return;
@@ -929,8 +942,8 @@ export default function Composer({
   }, []);
 
   useLayoutEffect(() => {
-    syncHighlightScroll();
-  }, [draft, hasHighlights, syncHighlightScroll]);
+    resizeBox();
+  }, [draft, showMirror, assist.suffix, disabled, preparingPlaceholder, blockedPlaceholder, placeholder, compact, t, hasArtifactRef, resizeBox]);
 
   const boxEl = (
     <>
@@ -947,11 +960,12 @@ export default function Composer({
         </button>
       </div>
     ) : null}
-    <div className="composer-input-wrap" data-has-hl={hasHighlights ? "" : undefined}>
-      {hasHighlights && (
+    <div className="composer-input-wrap" data-has-hl={showMirror ? "" : undefined}>
+      {showMirror && (
         <div
           ref={highlightMirror}
           className={`${textareaClass} composer-hl-mirror`}
+          data-text-assist={assist.suffix ? "" : undefined}
           aria-hidden="true"
         >
           {highlightSpans.map((span, idx) =>
@@ -964,13 +978,19 @@ export default function Composer({
             ),
           )}
           {draft.endsWith("\n") ? "\u200b" : null}
+          {assist.suffix && <span className="text-assist-ghost">{assist.suffix}</span>}
         </div>
       )}
+      {assist.suffix && <span className="sr-only" role="status">
+        {locale === "zh-TW" ? "建議文字：" : "Suggested text: "}{assist.suffix}
+      </span>}
       <textarea
         ref={box}
         id={textareaId}
         value={draft}
+        {...assist.inputProps}
         onChange={(e) => {
+          assist.edited(e);
           setSkillsFor(null);
           setMentionOffFor(null);
           setCaret(e.target.selectionStart ?? e.target.value.length);
@@ -978,7 +998,10 @@ export default function Composer({
         }}
         onClick={(e) => setCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
         onKeyUp={(e) => setCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
-        onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+        onSelect={(e) => {
+          assist.inputProps.onSelect(e);
+          setCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+        }}
         onScroll={syncHighlightScroll}
         onKeyDown={onKey}
         onPaste={(e) => {

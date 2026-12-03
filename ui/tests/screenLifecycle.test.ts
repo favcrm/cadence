@@ -805,3 +805,56 @@ pdfUnoptedPort.receive({ v: 1, op: "ready", accepts: ["screen.v2", "screen-recor
 pdfUnoptedPort.receive({ v: 2, op: "whatsapp-pdf-preview", conversation_id: "conv_1", message_id: "msg_pdf_1" });
 check(pdfUnoptedPort.closed && previewed.length === 1,
   "unopted frame sending whatsapp-pdf-preview closes immediately");
+
+// Host-local assistance stays on the mounted, focused, opted-in app.
+{
+  const verb = "screen.text-assist";
+  const id = "9b7a75a1-0a5a-4fee-9dc7-88c6b7a882dd";
+  const envelope = (args: Record<string, unknown>) => ({ v: 2, op: "call", id: "assist", verb, args });
+  const args = { op: "request", request_id: id, draft: "Draft", source: "Source" };
+  check(!parseChild(envelope(args)), "assist is not a generic call");
+  check(parseChild(envelope(args), undefined, false, true), "eligible host parses assist");
+  for (const invalid of [
+    { ...args, purpose: "chat" }, { ...args, request_id: "bad" },
+    { ...args, source: "" }, { ...args, source: "x".repeat(12001) },
+    { ...args, draft: "x".repeat(2001) }, { op: "cancel", request_id: id, source: "extra" },
+  ]) check(!parseChild(envelope(invalid), undefined, false, true), "invalid assist arguments are refused");
+  let enabled = true, current = true;
+  const signals: AbortSignal[] = [];
+  const resolutions: ((value: { request_id: string; completion: string } | null) => void)[] = [];
+  const host = { ...toolHost, textAssist: {
+    current: () => current,
+    available: () => enabled,
+    request: (_purpose: string, _input: unknown, signal: AbortSignal) => {
+      signals.push(signal);
+      return new Promise<{ request_id: string; completion: string } | null>(resolve => resolutions.push(resolve));
+    },
+  } } as NonNullable<ConstructorParameters<typeof ScreenChannel>[7]>;
+  const source = {} as Window, port = new Port();
+  const socialPush = { ...actingPush, actions: ["social.drafts.update"], installation: { ...actingPush.installation, name: "social-content" } };
+  const channel = new ScreenChannel(source, toolReceipt, socialPush, () => {}, () => {}, () => {}, undefined, host);
+  channel.receive({ source, origin: "null", data: init, ports: [port as unknown as MessagePort] });
+  port.receive({ v: 1, op: "ready", accepts: ["screen.v2", "screen-actions.v1"] });
+  check((port.sent[0] as ScreenPush).actions?.includes(verb), "eligible mount advertises assist without another ready capability");
+  port.receive(envelope({ op: "available" }));
+  check((port.sent.at(-1) as { data: { enabled: boolean } }).data.enabled, "focused opted-in app sees availability");
+  enabled = false;
+  port.receive(envelope(args));
+  check(signals.length === 0 && (port.sent.at(-1) as { data: unknown }).data === null, "opt-out prevents dispatch");
+  enabled = true;
+  current = false;
+  port.receive(envelope(args));
+  check(signals.length === 0, "unfocused app cannot dispatch");
+  current = true;
+  port.receive(envelope(args));
+  port.receive({ ...envelope({ op: "cancel", request_id: id }), id: "cancel" });
+  check(signals[0]?.aborted, "matching cancellation aborts dispatch");
+  port.receive(envelope(args));
+  channel.surface("primary", true);
+  check(signals[1]?.aborted, "surface change aborts dispatch");
+  channel.surface("primary", false);
+  port.receive(envelope(args));
+  channel.close();
+  check(signals[2]?.aborted, "retirement aborts dispatch");
+  for (const resolve of resolutions) resolve({ request_id: id, completion: " suffix" });
+}

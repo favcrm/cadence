@@ -202,6 +202,8 @@ export const SLOT_VERBS = ["run.start", "publish.draft.confirm", "publish.draft.
 /** CAD-1365 — the protected original download slot. Qualified per mount
  *  (screen-media.v1 + media.read + live token); never a generic action verb. */
 export const ORIGINAL_DOWNLOAD_VERB = "media.original.download" as const;
+/** Host-local editor assistance; never a records right or generic action. */
+export const SCREEN_TEXT_ASSIST = "screen.text-assist" as const;
 /** CAD-1365 — the media contract's verbs parse on the closed call
  *  envelope but are NEVER in the generic advertised set: they are
  *  appended per-mount, only to a media-opted-in child whose minted
@@ -508,7 +510,7 @@ export const ACTION_ARGS_BYTES = 16 * 1024;
  *  frame's own viewport (host clamps it to the frame), or the host footer bar. */
 export type SlotAnchor = { x: number; y: number; w: number; h: number } | "footer";
 export type ActionArgs = Record<string, unknown>;
-export interface CallRequest { v: 2; op: "call"; id: string; verb: CallVerb; args: ActionArgs }
+export interface CallRequest { v: 2; op: "call"; id: string; verb: CallVerb | typeof SCREEN_TEXT_ASSIST; args: ActionArgs }
 export interface SlotRequest { v: 2; op: "slot"; id: string; verb: SlotVerb; args: ActionArgs; anchor: SlotAnchor }
 /** CAD-1177 — a standalone tool call. `alias` is the app-declared logical
  *  name its `app-screens/v2` `tools` map binds (never a provider/tool/
@@ -995,7 +997,7 @@ function slotAnchor(value: unknown): SlotAnchor | null {
  *  closed presentation verbs; a drawer frame admits only
  *  `screen.drawer.close`, so it can never open another drawer. The verbs
  *  are never the generic call set and never a records operation. */
-export function parseChild(data: unknown, records?: readonly string[], drawer: boolean | readonly ScreenDrawerVerb[] = false): ChildToHost | null {
+export function parseChild(data: unknown, records?: readonly string[], drawer: boolean | readonly ScreenDrawerVerb[] = false, textAssist = false): ChildToHost | null {
   if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
   const d = data as Record<string, unknown>;
   if (Object.keys(d).sort().join() === "op,v" && d.v === 1 && d.op === "ready") {
@@ -1187,9 +1189,20 @@ export function parseChild(data: unknown, records?: readonly string[], drawer: b
     const hostVerb = drawerVerbs.length > 0 && records !== undefined && typeof d.verb === "string" &&
       isScreenDrawerVerb(d.verb) && drawerVerbs.includes(d.verb);
     const allowed = records ? RECORD_CALL_VERBS.filter(v => records.includes(v)) : CALL_VERBS;
-    const admitted = hostVerb || (allowed as readonly unknown[]).includes(d.verb);
-    const args = actionArgs(d.args, records && admitted && !hostVerb ? recordArgsLimit(d.verb as string) : ACTION_ARGS_BYTES);
+    const assistVerb = textAssist && d.verb === SCREEN_TEXT_ASSIST;
+    const admitted = hostVerb || assistVerb || (allowed as readonly unknown[]).includes(d.verb);
+    const args = actionArgs(d.args, records && admitted && !hostVerb && !assistVerb ? recordArgsLimit(d.verb as string) : ACTION_ARGS_BYTES);
     if (typeof d.id !== "string" || !ACTION_ID.test(d.id) || !admitted || !args) return null;
+    if (assistVerb) {
+      const keys = Object.keys(args).sort().join();
+      const uuid = typeof args.request_id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(args.request_id);
+      const valid = args.op === "available" && keys === "op" ||
+        args.op === "cancel" && keys === "op,request_id" && uuid ||
+        args.op === "request" && keys === "draft,op,request_id,source" && uuid &&
+          typeof args.draft === "string" && args.draft.length <= 2000 &&
+          typeof args.source === "string" && args.source.trim().length > 0 && args.source.length <= 12000;
+      return valid ? { v: 2, op: "call", id: d.id, verb: SCREEN_TEXT_ASSIST, args } : null;
+    }
     // A host-local presentation verb's exact argument shape is enforced by
     // the dispatch guard (`parseScreenDrawerCall`), so a malformed request is
     // refused with `bad_args` and the live frame survives — it never changes
