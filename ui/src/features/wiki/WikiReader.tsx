@@ -4,38 +4,50 @@ import { NAVIGATED } from "../../lib/useLocation";
 import Link from "../../ui/Link";
 import Md from "../../ui/Md";
 import { splitFrontmatter } from "./citations";
-import { headingSlug } from "./headingSlug";
-
-const PREFIX = "user-content-";
+import { HEADING_ID_PREFIX, headingSlug, issueHeadingId } from "./headingSlug";
 
 type Heading = { id: string; text: string; level: number };
 type ReaderInfo = { title?: Heading; headings: Heading[] };
-type HtmlNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HtmlNode[] };
-const nodeText = (node: HtmlNode): string => node.type === "text" ? node.value ?? "" : (node.children ?? []).map(nodeText).join("");
+type ReaderNode = {
+  type: string;
+  depth?: number;
+  tagName?: string;
+  value?: string;
+  position?: { start: { offset?: number } };
+  properties?: Record<string, unknown>;
+  children?: ReaderNode[];
+};
+const nodeText = (node: ReaderNode): string => node.type === "text" || node.type === "raw"
+  ? node.value ?? "" : (node.children ?? []).map(nodeText).join("");
 
-/** Process the same HTML tree that Md renders, after its Markdown transforms. */
-function readerPlugin(result: { info: ReaderInfo }, title: string | null) {
-  return () => (tree: HtmlNode) => {
+function readerPlugins(title: string | undefined) {
+  let authoredTitleOffset: number | undefined;
+  const result = { info: { headings: [] } as ReaderInfo };
+  const remark = () => (tree: ReaderNode) => {
+    // Match the authored node by position: automatic links are not authored formatting.
+    authoredTitleOffset = tree.children?.find((node) =>
+      node.type === "heading" && node.depth === 1 && node.children?.every((child) => child.type === "text"),
+    )?.position?.start.offset;
+  };
+  const rehype = () => (tree: ReaderNode) => {
     const first = tree.children?.find((node) => node.type !== "text" || node.value?.trim());
-    const plainTitle = first?.tagName === "h1" && first.children?.every((node) => node.type === "text")
-      ? nodeText(first).trim() : "";
-    const promote = !!plainTitle && (title === null || plainTitle === title);
+    const plainTitle = first?.tagName === "h1" && authoredTitleOffset !== undefined &&
+      first.position?.start.offset === authoredTitleOffset ? nodeText(first).trim() : "";
+    const promote = !!plainTitle && (title === undefined || plainTitle === title);
     const issued = new Set<string>();
     const headings: Heading[] = [];
     let promoted: Heading | undefined;
-    const visit = (node: HtmlNode) => {
+    const visit = (node: ReaderNode) => {
       const match = /^h([1-6])$/.exec(node.tagName ?? "");
-      if (match) {
+      // GFM adds a generated footnote label, not an authored section.
+      if (match && node.position) {
         const text = nodeText(node);
-        const base = headingSlug(text);
-        if (base) {
-          let slug = base;
-          for (let n = 1; issued.has(slug); n++) slug = `${base}-${n}`;
-          issued.add(slug);
-          const heading = { id: PREFIX + slug, text, level: Number(match[1]) };
+        const id = issueHeadingId(text, issued);
+        if (id) {
+          const heading = { id, text, level: Number(match[1]) };
           if (node === first && promote) promoted = heading;
           else {
-            node.properties = { ...node.properties, id: heading.id };
+            node.properties = { ...node.properties, id, tabIndex: -1 };
             headings.push(heading);
           }
         }
@@ -47,13 +59,18 @@ function readerPlugin(result: { info: ReaderInfo }, title: string | null) {
     if (promote && tree.children) tree.children = tree.children.filter((node) => node !== first);
     result.info = { title: promoted, headings };
   };
+  return { result, remark: [remark], rehype: [rehype] };
 }
 
 function Outline({ headings }: { headings: Heading[] }) {
   const t = useTranslate();
   return <nav aria-label={t("On this page")}><ul>{headings.map((heading) => (
     <li key={heading.id} style={{ paddingInlineStart: `${Math.max(0, heading.level - 2) * 12}px` }}>
-      <Link href={`${location.pathname}${location.search}#${encodeURIComponent(heading.id.slice(PREFIX.length))}`}>{heading.text}</Link>
+      <Link href={`${location.pathname}${location.search}#${encodeURIComponent(heading.id.slice(HEADING_ID_PREFIX.length))}`} onClick={(event) => {
+        if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+          document.getElementById(heading.id)?.focus({ preventScroll: true });
+        }
+      }}>{heading.text}</Link>
     </li>
   ))}</ul></nav>;
 }
@@ -68,8 +85,7 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
 }) {
   const t = useTranslate();
   const { meta, body } = useMemo(() => path === undefined ? { meta: [], body: text } : splitFrontmatter(text), [path, text]);
-  const result = useMemo(() => ({ info: { headings: [] } as ReaderInfo }), [body, path, managedTitle]);
-  const plugins = useMemo(() => [readerPlugin(result, managedTitle ?? null)], [result, managedTitle]);
+  const { result, remark, rehype } = useMemo(() => readerPlugins(managedTitle), [body, path, managedTitle]);
   const [state, setState] = useState<{ source: typeof result; info: ReaderInfo } | null>(null);
   const info = state?.source === result ? state.info : { headings: [] };
   const root = useRef<HTMLDivElement>(null);
@@ -79,7 +95,7 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
       let target: string;
       try { target = headingSlug(decodeURIComponent(location.hash.slice(1))); } catch { return; }
       if (!target) return;
-      const element = document.getElementById(PREFIX + target);
+      const element = document.getElementById(HEADING_ID_PREFIX + target);
       if (element && root.current?.contains(element)) element.scrollIntoView();
     };
     scroll();
@@ -99,7 +115,7 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
     <div className="wk-reader-layout">
       <article className="md wk-md issue-reader">
         {meta.length > 0 && <dl className="wk-front">{meta.map(([key, value], index) => <div key={index}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>}
-        {body.trim() ? <Md text={body} wikiPage={path} rehypePlugins={plugins} /> : empty}
+        {body.trim() ? <Md text={body} wikiPage={path} remarkPlugins={remark} rehypePlugins={rehype} /> : empty}
       </article>
       {outline && <aside className="wk-outline"><div>{t("On this page")}</div><Outline headings={info.headings} /></aside>}
     </div>

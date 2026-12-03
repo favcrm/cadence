@@ -96,6 +96,22 @@ async function main() {
       text: "# **Rich title**\n\n## Body\n", path: "global/book/dups.md", header,
     })));
     equal(host.querySelector(".wk-md h1")?.textContent, "Rich title", "rich heading is not promoted");
+    const issueTitle = "CAD-2988 rollout";
+    await React.act(async () => root.render(reader({
+      text: `# ${issueTitle}\n\n## Run <task>\n\n## 復原步驟\n\nA footnote.[^note]\n\n[^note]: Details.\n`,
+      managedTitle: issueTitle, header,
+    })));
+    equal(host.querySelectorAll("h1").length, 1, "a plain title with an automatic issue link is still promoted");
+    equal(host.querySelector("h1")?.textContent, issueTitle, "the authoritative managed title is retained");
+    equal(host.querySelector("h1")?.id, "user-content-cad-2988-rollout", "promoted issue title retains its fragment");
+    equal(Array.from(host.querySelectorAll(".wk-outline a"), (link) => link.getAttribute("href")), [
+      "/wiki?file=artifact-1&version=7#run-task",
+      "/wiki?file=artifact-1&version=7#%E5%BE%A9%E5%8E%9F%E6%AD%A5%E9%A9%9F",
+    ], "legacy literal-text fragments and Unicode headings work, excluding the generated footnote label");
+    const outlineLink = host.querySelector<HTMLAnchorElement>(".wk-outline a");
+    await React.act(() => outlineLink?.click());
+    equal(document.activeElement?.id, "user-content-run-task", "outline activation focuses the heading");
+    equal(location.hash, "#run-task", "outline activation navigates to the existing fragment");
   } finally {
     await React.act(async () => root.unmount());
     loader.prototype.require = originalRequire;

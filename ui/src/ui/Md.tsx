@@ -630,6 +630,7 @@ export default function Md({
   knownIssue,
   focusableTables = false,
   mentionNames,
+  remarkPlugins,
   rehypePlugins,
 }: {
   text: string;
@@ -646,6 +647,8 @@ export default function Md({
   focusableTables?: boolean;
   /** Known multi-word participant display names so full-name `@mentions` highlight whole. */
   mentionNames?: readonly string[];
+  /** Inspect authored Markdown before Cadence adds links and other markup. */
+  remarkPlugins?: ComponentProps<typeof Markdown>["remarkPlugins"];
   /** Optional Wiki reader presentation, applied after Markdown is rendered to HTML. */
   rehypePlugins?: ComponentProps<typeof Markdown>["rehypePlugins"];
 }) {
@@ -655,12 +658,14 @@ export default function Md({
     .join("\u0000");
   const hasTsJump = onJumpTimestamp !== undefined;
   const plugins = useMemo(() => {
-    let base = wikiPage !== undefined ? PAGE_PLUGINS : idTokens ? ID_PLUGINS : PLUGINS;
+    let base: NonNullable<ComponentProps<typeof Markdown>["remarkPlugins"]> =
+      wikiPage !== undefined ? PAGE_PLUGINS : idTokens ? ID_PLUGINS : PLUGINS;
+    if (remarkPlugins) base = [...remarkPlugins, ...base];
     if (hasTsJump) base = [...base, remarkTimestampLinks];
     if (!multiWordKey) return base;
     const names = multiWordKey.split("\u0000");
     return base.map((plugin) => (plugin === remarkMentions ? remarkMentionsWith(names) : plugin));
-  }, [wikiPage, idTokens, multiWordKey, hasTsJump]);
+  }, [wikiPage, idTokens, multiWordKey, hasTsJump, remarkPlugins]);
 
   const components =
     knownIssue && onOpen && wikiPage === undefined && !onJumpTimestamp
