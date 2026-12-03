@@ -288,7 +288,8 @@ var RECORD_SLOT_VERBS = [
 	"chat.whatsapp.brief",
 	"works.review",
 	"works.export",
-	"catalog.confirm"
+	"catalog.confirm",
+	"ads.investigation.start"
 ];
 [...RECORD_CALL_VERBS, ...RECORD_SLOT_VERBS];
 Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get;
