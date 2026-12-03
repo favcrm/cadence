@@ -3681,6 +3681,10 @@ button.refchip:hover {
 .fin-preset-chip:hover { background: var(--board-surface-card-hover); color: var(--color-ink-100); }
 .fin-inline-action { border: 0; background: transparent; padding: 0 .25rem; color: var(--color-ink-400); font-size: var(--text-micro); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .fin-inline-action:hover { color: var(--color-accent); }
+.fin-statement-table th:first-child,
+.fin-statement-table td:first-child { padding-left: .65rem; }
+.fin-statement-table th:last-child,
+.fin-statement-table td:last-child { padding-right: .65rem; }
 .fin-statement-table tbody tr.fin-statement-sec-row:hover td { background: transparent; }
 .fin-statement-sec-row td { padding-top: 1.05rem; padding-bottom: .35rem; border-top: 0 !important; }
 .fin-statement-sec-label { font-size: var(--text-micro); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--color-ink-400); }
