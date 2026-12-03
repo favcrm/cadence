@@ -56,17 +56,15 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
-# CAD-1967: the Linux gates run on instabox-medium. Its kernel 6.18.54 is
-# listed in supported_kernel_abi and both host acceptances (cad1196, cad1377)
-# pass there; the test profile compiles in 3:20 against 5:44 on ubuntu-latest.
-# The Linux cache writer in ci-cache-warm.yml uses the same runner. Actions
-# cache versions include the cached paths, so moving one without the other
-# can leave the gate compiling cold.
+# CAD-3006: Linux gates run on ubuntu-24.04 (switched back from instabox-medium
+# after runner queue stalls; see CAD-1967 for the earlier move).
+# The Linux cache writer in ci-cache-warm.yml uses the same runner so Actions
+# cache versions match across the gate and cache warmer.
 jobs:
   native-fixture-release-exclusion:
     # C1 is an explicitly dispatched, isolated artifact check, not a fixture run.
     if: github.event_name == 'workflow_dispatch' && inputs.native_fixture
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -117,7 +115,7 @@ jobs:
   # run because their `if` tolerates a skipped need.
   queue-evidence:
     if: github.event_name == 'push'
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: read
@@ -177,7 +175,7 @@ jobs:
   # PR feedback selection runs BASE policy, never a PR-provided classifier.
   # Merge groups, main, tags and any uncertainty retain all real gates.
   change-scope:
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
@@ -238,7 +236,7 @@ jobs:
   fmt:
     needs: [queue-evidence, change-scope]
     if: ${{ !cancelled() && needs.queue-evidence.outputs.tested != 'true' }}
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Not applicable — rust PR feedback gate
@@ -286,7 +284,7 @@ jobs:
   clippy:
     needs: [queue-evidence, change-scope]
     if: ${{ !cancelled() && needs.queue-evidence.outputs.tested != 'true' }}
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Not applicable — rust PR feedback gate
@@ -312,7 +310,7 @@ jobs:
   build:
     needs: [queue-evidence, change-scope]
     if: ${{ !cancelled() && needs.queue-evidence.outputs.tested != 'true' }}
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Not applicable — rust PR feedback gate
@@ -421,7 +419,7 @@ jobs:
   ui:
     needs: [queue-evidence, change-scope]
     if: ${{ !cancelled() && needs.queue-evidence.outputs.tested != 'true' }}
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -1544,7 +1542,7 @@ jobs:
     name: cross-build (required)
     needs: [cross-build]
     if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -1561,7 +1559,7 @@ jobs:
   # this phase.
   secrets:
     if: github.event_name == 'pull_request'
-    runs-on: instabox-medium
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
