@@ -93,7 +93,7 @@ export default function NeedsRail({
   templateCount,
   templateList,
   hasLiveAgents = false,
-  streamDegraded = false,
+  streamHealthy = false,
   deepLinkActionId = null,
   onClearDeepLinkAction,
 }: {
@@ -123,8 +123,8 @@ export default function NeedsRail({
   templateList?: HostedTemplateList;
   /** Live running agents known from the parent workspace roster. */
   hasLiveAgents?: boolean;
-  /** True when the live event stream is degraded to 15s polling. */
-  streamDegraded?: boolean;
+  /** The same stream health check that gates background recovery reads. */
+  streamHealthy?: boolean;
   /** CAD-2825: staged action ID from `/?action=<actionId>` deep-link. */
   deepLinkActionId?: string | null;
   onClearDeepLinkAction?: () => void;
@@ -1015,7 +1015,7 @@ export default function NeedsRail({
           {t("Failed")}
         </button>
       )}
-      {!streamDegraded && (
+      {streamHealthy && (
         <span className="rail-stream-pill" aria-live="polite">
           <span className={`live-dot${liveAgents ? " active" : ""}`} aria-hidden="true" />
           {t("Live")}

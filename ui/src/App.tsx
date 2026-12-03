@@ -318,6 +318,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   const agents = agentsState.data;
   const [health, setHealth] = useState<Health | null | "unavailable">(null);
   const [partialUpdates, setPartialUpdates] = useState(false);
+  const [streamHealthy, setStreamHealthy] = useState(false);
   const [updateBanner, setUpdateBanner] = useState<UpdateBanner | null>(null);
   // The open drawer's detail, cached per id: reopening a drawer paints
   // the last payload while it revalidates.
@@ -806,7 +807,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   }, [refresh, runRefresh, invalidatePersonal]);
 
   const liveUpdates = useBoardLiveUpdates(
-    reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStaleBuild,
+    reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStreamHealthy, setStaleBuild,
   );
 
   // Reload is explicit — never automatic. The composer draft is
@@ -843,9 +844,14 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
   // Full reads are recovery only: suppress them while named heartbeat
   // frames prove the stream healthy; reconnects resync immediately.
   useEffect(() => {
-    const onFocus = () => { if (!liveUpdates.current?.healthy()) refresh(); };
+    const onFocus = () => {
+      if (!liveUpdates.current?.healthy()) {
+        setStreamHealthy(false);
+        refresh();
+      }
+    };
     const tick = () => {
-      if (document.visibilityState === "visible" && !liveUpdates.current?.healthy()) refresh();
+      if (document.visibilityState === "visible") onFocus();
     };
     const timer = setInterval(tick, 30_000);
     addEventListener("focus", onFocus);
@@ -1586,7 +1592,7 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
             decisions={decisionsOn}
             permissionsHref={hrefFor({ screen: "settings", section: "permissions" })}
             resolveAppPath={resolveAppPath}
-            streamDegraded={partialUpdates}
+            streamHealthy={streamHealthy}
             workspaceEmpty={workspaceEmpty}
             setupNotice={
               <SetupNudge

@@ -529,7 +529,7 @@ function parseCustomMcpEffect(
     app: visible(`${connectionName} (${endpointHost})`),
     target: null,
     changes: Object.entries(args).map(([field, v]) => {
-      const rendered = valueText(v);
+      const rendered = v !== null && typeof v === "object" ? JSON.stringify(v, null, 2) : valueText(v);
       return {
         field: visible(field),
         label: visible(field),
@@ -930,6 +930,11 @@ export function ageText(fromMs: number, t: Say = same, nowMs = Date.now()): stri
   if (s < 3600) return t("{n} min").replace("{n}", String(Math.floor(s / 60)));
   if (s < 86400) return t("{n} h").replace("{n}", String(Math.floor(s / 3600)));
   return t("{n} d").replace("{n}", String(Math.floor(s / 86400)));
+}
+
+export function auditTime(ms: number, t: Say): string {
+  const exact = Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString() : "—";
+  return `${ageText(ms, t)} (${exact})`;
 }
 
 /** The keys the call itself sent (`profile` in the stored args), or null when they cannot be read. */

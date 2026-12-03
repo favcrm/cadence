@@ -121,7 +121,7 @@ export default function MemberChat({
   templateRail,
   templateCount,
   templateList,
-  streamDegraded = false,
+  streamHealthy = false,
   deepLinkActionId = null,
   onClearDeepLinkAction,
   onToast,
@@ -137,7 +137,7 @@ export default function MemberChat({
   templateRail?: HostedTemplateRail;
   templateCount?: number;
   templateList?: HostedTemplateList;
-  streamDegraded?: boolean;
+  streamHealthy?: boolean;
   deepLinkActionId?: string | null;
   onClearDeepLinkAction?: () => void;
   onToast?: (msg: string) => void;
@@ -895,7 +895,7 @@ export default function MemberChat({
             templateCount={templateCount}
             templateList={templateList}
             hasLiveAgents={hasLiveAgents}
-            streamDegraded={streamDegraded}
+            streamHealthy={streamHealthy}
             onOpenIssue={onOpenIssue}
             onAskFeedItem={!readOnly ? (item) => {
               const text = `Check in with ${item.alias}${item.ticket_id ? ` on ${item.ticket_id}` : ""}. Latest update (${item.state_label}): ${item.latest_action}. What is the current progress, and does anything need my input?`;

@@ -1657,7 +1657,7 @@ listStatus = 200;
     await w.done();
   }
   const searches = [
-    broker("search-a", "products.search", { q: "Riesling", state: "in_stock" }),
+    { ...broker("search-a", "products.search", { q: "Riesling", state: "in_stock" }), createdAt: 1_735_689_600_000 },
     broker("search-b", "products.search", { q: "Bordeaux", status: "draft" }),
     broker("foreign-shop", "products.search", { q: "Not EMW" }, "shop.example"),
   ];
@@ -1681,6 +1681,7 @@ listStatus = 200;
     assert(text(d.querySelector('[aria-label="Request details"]')).includes("Riesling"), "approval shows relevant arguments");
     const audit = d.querySelector("details")!;
     assert(!audit.open && text(audit).includes("execute_tool"), "the exact broker is available in a closed technical disclosure");
+    assert(text(audit).includes("2025-01-01T00:00:00.000Z"), "the audit preserves the exact staged time");
     assert(labelled(d, "Allow once") && labelled(d, "Don’t allow") && labelled(d, "Decide later") && !labelled(d, "Always allow"), "there is no standing permission shortcut");
     await click(labelled(d, "Allow once"));
     await settle(() => assert(homeDecisions.currentDecisions().rows.some((row) => row.id === "search-a" && row.status === "approved"), "the selected search settles"));
@@ -1688,6 +1689,25 @@ listStatus = 200;
     await w.done();
   }
   onDecide = null;
+  actions = [
+    broker("update", "products.update", { id: "product-42", changes: { name: "New display name" } }),
+    broker("stage-request", "catalog.spreadsheet.stage", {
+      mode: "rows", rows: [{ sku: "DEMO-SKU-42", countedOnHand: "6" }], stockLocationId: "demo-warehouse",
+    }),
+  ];
+  {
+    const w = await render();
+    await click(w.cards().find((row) => text(row).includes("Update product details"))?.querySelector(".todo-hit"));
+    const fields = drawerEl()!.querySelector('[aria-label="Arguments"]');
+    assert(text(fields).includes("New display name"), "the proposed product change is visible before approval");
+    assert(!drawerEl()!.querySelector("details[open]"), "the proposal is visible without opening technical audit");
+    await click(w.cards().find((row) => text(row).includes("Stage catalogue spreadsheet"))?.querySelector(".todo-hit"));
+    const staging = drawerEl()!.querySelector('[aria-label="Arguments"]');
+    assert(text(staging).includes("DEMO-SKU-42") && text(staging).includes("demo-warehouse"), "the staging request shows affected SKUs and location before approval");
+    assert(sent() === 0, "defer and review do not run either tool");
+    await w.done();
+  }
+
   actions = [mcpEffect("mcp-denied")];
   onDecide = (id, verb) => {
     assert(id === "mcp-denied" && verb === "deny", "the denial targets the selected request");
@@ -1710,7 +1730,7 @@ listStatus = 200;
   onDecide = null;
   const upload = mcpEffect("upload");
   actions = [
-    { ...broker("stage", "catalog.spreadsheet.stage", { mode: "rows", rows: [{ sku: "WINE-1" }] }), status: "approved", result: { ok: true }, decidedAt: Date.now() },
+    { ...broker("stage", "catalog.spreadsheet.stage", { mode: "rows", rows: [{ sku: "WINE-1" }] }), status: "approved", result: { ok: true }, decidedAt: 1_735_689_601_000 },
     { ...upload, input: { ...upload.input, tool: "catalog.spreadsheet.stage", args: '{"mode":"upload"}' }, status: "approved", result: { ok: true }, decidedAt: Date.now() },
   ];
   {
@@ -1721,6 +1741,8 @@ listStatus = 200;
     await click(staged.querySelector(".rc-title"));
     const receipt = document.querySelector('[data-drawer="feed-detail"]')!;
     assert(text(receipt.querySelector('[aria-label="What happened"]')).includes("before applying any changes"), "staging is not an inventory update");
+    await click(labelled(receipt, "Technical details & audit"));
+    assert(text(receipt).includes("2025-01-01T00:00:01.000Z"), "the receipt audit preserves the exact decision time");
     assert(!labelled(receipt, "Allow once"), "settled receipt is read-only");
     await w.done();
   }

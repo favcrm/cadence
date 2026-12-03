@@ -1,5 +1,5 @@
 import { mcpFieldValue, type McpActivity } from "./mcpActivity";
-import { ageText, isolate, type StagedWrite } from "./stagedWrite";
+import { auditTime, isolate, type StagedWrite } from "./stagedWrite";
 
 type Say = (english: string) => string;
 
@@ -31,8 +31,8 @@ export function McpActivityAudit({ write, mcp, t }: { write: StagedWrite; mcp: N
         {operation !== mcp.tool && <div className="dx-kv-line"><dt>{t("Called through")}</dt><dd><bdi>{isolate(mcp.tool)}</bdi></dd></div>}
         <div className="dx-kv-line"><dt>{t("Snapshot revision")}</dt><dd>{mcp.snapshotRevision}</dd></div>
         <div className="dx-kv-line"><dt>{t("Authority")}</dt><dd>{t("Workspace owner only")}</dd></div>
-        <div className="dx-kv-line"><dt>{t("Staged")}</dt><dd>{ageText(write.createdAt, t)}</dd></div>
-        {write.decidedAt !== null && <div className="dx-kv-line"><dt>{t("Decided")}</dt><dd>{ageText(write.decidedAt, t)}</dd></div>}
+        <div className="dx-kv-line"><dt>{t("Staged")}</dt><dd>{auditTime(write.createdAt, t)}</dd></div>
+        {write.decidedAt !== null && <div className="dx-kv-line"><dt>{t("Decided")}</dt><dd>{auditTime(write.decidedAt, t)}</dd></div>}
       </dl>
       <pre className="rv-tech dx-raw" tabIndex={0}>
         {write.result?.code ? `${t("code")}: ${isolate(write.result.code)}\n\n` : ""}

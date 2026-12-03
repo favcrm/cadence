@@ -14,6 +14,7 @@ export function useBoardLiveUpdates(
   overviewWantedRef: RefObject<boolean>,
   mergePersonalCard: (previous: MyWorkList, card: IssueCard) => MyWorkList,
   setPartialUpdates: (partial: boolean) => void,
+  setStreamHealthy: (healthy: boolean) => void,
   setStaleBuild: (build: string | null) => void,
 ): RefObject<{ healthy: () => boolean } | null> {
   const liveUpdates = useRef<LiveUpdates | null>(null);
@@ -83,9 +84,15 @@ export function useBoardLiveUpdates(
     const sub = subscribeSse({
       url: "/api/stream?entities=1&accept_degraded=1",
       events: ["hello", "heartbeat", "issues", "agents", "jobs", "monitoring", "issue", "agent", "agent_meta", "plan", "aggregates", "threads", "master"],
-      onEvent: updates.event,
+      onEvent: (event) => {
+        updates.event(event);
+        setStreamHealthy(updates.healthy());
+      },
       onOpen: updates.opened,
-      onError: updates.failed,
+      onError: () => {
+        updates.failed();
+        setStreamHealthy(false);
+      },
       onBuild: (server) => setStaleBuild(buildChanged(server, UI_BUILD) ? server : null),
       probeBuild: serverBuild,
     });
@@ -93,8 +100,9 @@ export function useBoardLiveUpdates(
       updates.close();
       sub.close();
       if (liveUpdates.current === updates) liveUpdates.current = null;
+      setStreamHealthy(false);
     };
-  }, [reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStaleBuild]);
+  }, [reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStreamHealthy, setStaleBuild]);
 
   return liveUpdates;
 }

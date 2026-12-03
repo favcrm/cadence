@@ -5,7 +5,7 @@ import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
 import { McpActivityAudit, McpActivityFields } from "./McpActivityDetail";
 import { mcpActivityTitle } from "./mcpActivity";
-import { ageText, approvable, askedBy, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
+import { ageText, approvable, askedBy, auditTime, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
 import type { DecisionNotice, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
 import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
@@ -155,6 +155,8 @@ function ApprovalsTab({
   const [defaults, setDefaults] = useState(false);
   const mcp = homeTool ? write.customMcp : null;
   const activity = mcp?.activity;
+  // Only read-only operations can replace the argument list with a compact summary.
+  const showArguments = !mcp || activity?.impact !== "Read only";
   return (
     <div className="wi-panel dx-panel">
       {notice && (
@@ -236,7 +238,7 @@ function ApprovalsTab({
           {t("Summary")}: <B>{write.cli.summary}</B>
         </p>
       )}
-      {(!mcp || !activity?.effect) && (write.changes.length > 0 || write.changesComplete) && (
+      {showArguments && (write.changes.length > 0 || write.changesComplete) && (
         <section aria-label={heading}>
           <h4 className="rv-h">{heading}</h4>
           {write.changes.length > 0 ? (
@@ -504,8 +506,6 @@ function EvidenceTab({ write, t, onClose }: { write: StagedWrite; t: Say; onClos
   );
 }
 
-const isoOrDash = (ms: number) => (Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString() : "—");
-
 function AuditTab({ write, t }: { write: StagedWrite; t: Say }) {
   const [rawCode, setRawCode] = useState(false);
   const outcome = outcomeOf(write);
@@ -534,11 +534,11 @@ function AuditTab({ write, t }: { write: StagedWrite; t: Say }) {
             </div>
             <div className="dx-kv-line">
               <dt>{t("Staged")}</dt>
-              <dd>{`${ageText(write.createdAt, t)} (${isoOrDash(write.createdAt)})`}</dd>
+              <dd>{auditTime(write.createdAt, t)}</dd>
             </div>
             <div className="dx-kv-line">
               <dt>{t("Decided")}</dt>
-              <dd>{write.decidedAt !== null ? `${ageText(write.decidedAt, t)} (${isoOrDash(write.decidedAt)})` : t("Waiting for owner")}</dd>
+              <dd>{write.decidedAt !== null ? auditTime(write.decidedAt, t) : t("Waiting for owner")}</dd>
             </div>
             {write.decisionReason ? (
               <div className="dx-kv-line">
