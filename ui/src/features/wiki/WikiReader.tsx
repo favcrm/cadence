@@ -7,24 +7,68 @@ import Md from "../../ui/Md";
 import { splitFrontmatter } from "./citations";
 import { HEADING_ID_PREFIX, headingSlug, issueHeadingId } from "./headingSlug";
 
-type Heading = { id: string; fragment: string; text: string; level: number };
+type Heading = { id: string; element: HTMLElement; text: string; level: number };
+type Footnotes = { section: Element; targets: Map<string, Element>; collisions?: Set<string> };
 type ReaderInfo = {
   title?: { text: string; id: string | undefined };
   headings: Heading[];
-  footnotes?: { section: Element; targets: Map<string, Element> };
+  footnotes?: Footnotes;
   legacyFootnoteId?: string;
 };
 const EMPTY_INFO: ReaderInfo = { headings: [] };
-// A colon cannot occur in a canonical heading slug. Only ambiguous links use this alias.
-const HEADING_FRAGMENT_ALIAS = "heading:";
+// Keep generated DOM targets out of the authored-heading namespace.
+const FOOTNOTE_FRAGMENT_PREFIX = "footnote:";
 type ReaderNode = {
   type: string;
   depth?: number;
   tagName?: string;
   value?: string;
+  properties?: Record<string, unknown>;
   position?: { start: { offset?: number } };
   children?: ReaderNode[];
 };
+
+function decodeFragment(raw: string): string | undefined {
+  try { return decodeURIComponent(raw); } catch { return undefined; }
+}
+
+function prepareFootnotes(tree: ReaderNode, collisions: ReadonlySet<string> | undefined) {
+  const footer = tree.children?.find((node) => node.tagName === "section" && node.properties?.dataFootnotes === true);
+  if (!footer) return;
+  function visit(node: ReaderNode, inFooter: boolean) {
+    const inside = inFooter || node === footer;
+    const props = node.properties;
+    if (props) {
+      const reference = node.tagName === "a" && props.dataFootnoteRef === true;
+      if ((reference || (inside && node.tagName === "li")) && typeof props.id === "string") {
+        props.id = FOOTNOTE_FRAGMENT_PREFIX + props.id;
+      }
+      if ((reference || (inside && node.tagName === "a" && props.dataFootnoteBackref !== undefined)) &&
+          typeof props.href === "string" && props.href.startsWith("#")) {
+        props.dataWikiFootnoteLink = true;
+        const id = props.href.slice(1);
+        if (collisions?.has(id)) props.href = `#${encodeURIComponent(FOOTNOTE_FRAGMENT_PREFIX + id)}`;
+      }
+    }
+    if (node.children) for (const child of node.children) visit(child, inside);
+  }
+  visit(tree, false);
+}
+
+function collectFootnotes(article: HTMLElement | null, issued: ReadonlySet<string>): Footnotes | undefined {
+  const section = article?.querySelector("[data-footnotes]");
+  if (!article || !section) return undefined;
+  const targets = new Map<string, Element>();
+  let collisions: Set<string> | undefined;
+  for (const element of article.querySelectorAll("[data-footnotes] #footnote-label, [data-footnotes] li[id], a[data-footnote-ref][id]")) {
+    const id = element.id.startsWith(FOOTNOTE_FRAGMENT_PREFIX) ? element.id.slice(FOOTNOTE_FRAGMENT_PREFIX.length) : element.id;
+    targets.set(id, element);
+    // GFM IDs can contain literal percent escapes; decode only for the legacy slug comparison.
+    const decoded = decodeFragment(id);
+    if (decoded !== undefined && issued.has(headingSlug(decoded))) (collisions ??= new Set()).add(id);
+  }
+  return { section, targets, collisions };
+}
 
 function readerPlugins(title: string | undefined) {
   let authoredTitleOffset: number | undefined;
@@ -37,23 +81,24 @@ function readerPlugins(title: string | undefined) {
     authoredTitleOffset = node?.position?.start.offset;
     authoredTitle = node?.children?.map((child) => child.value ?? "").join("").trim();
   };
-  const rehype = () => (tree: ReaderNode) => {
+  const rehype = (collisions: ReadonlySet<string> | undefined) => () => (tree: ReaderNode) => {
     const first = tree.children?.find((node) => node.type !== "text" || node.value?.trim());
     const plainTitle = first?.tagName === "h1" && authoredTitleOffset !== undefined &&
       first.position?.start.offset === authoredTitleOffset ? authoredTitle : undefined;
     result.title = plainTitle && (title === undefined || plainTitle === title) ? plainTitle : undefined;
     if (result.title && tree.children) tree.children = tree.children.filter((node) => node !== first);
+    prepareFootnotes(tree, collisions);
   };
-  return { result, remark: [remark], rehype: [rehype] };
+  return { result, remark: [remark], rehype };
 }
 
 function Outline({ headings, activeHeading }: { headings: Heading[]; activeHeading: string | undefined }) {
   const t = useTranslate();
   return <nav aria-label={t("On this page")}><ul>{headings.map((heading) => (
     <li key={heading.id} style={{ paddingInlineStart: `${Math.max(0, heading.level - 2) * 12}px` }}>
-      <Link href={`${location.pathname}${location.search}#${encodeURIComponent(heading.fragment)}`} aria-current={heading.id === activeHeading ? "location" : undefined} onClick={(event) => {
+      <Link href={`${location.pathname}${location.search}#${encodeURIComponent(heading.id.slice(HEADING_ID_PREFIX.length))}`} aria-current={heading.id === activeHeading ? "location" : undefined} onClick={(event) => {
         if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-          document.getElementById(heading.id)?.focus({ preventScroll: true });
+          heading.element.focus({ preventScroll: true });
           const disclosure = event.currentTarget.closest<HTMLDetailsElement>("details.wk-outline-mobile");
           if (disclosure) disclosure.open = false;
         }
@@ -76,24 +121,19 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
   const [state, setState] = useState<{ source: typeof result; info: ReaderInfo } | null>(null);
   const [activeHeading, setActiveHeading] = useState<string>();
   const info = state?.source === result ? state.info : EMPTY_INFO;
+  const collisions = info.footnotes?.collisions;
+  const rehypePlugins = useMemo(() => [rehype(collisions)], [rehype, collisions]);
   const root = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const issued = new Set<string>();
     const title = result.title === undefined ? undefined : { text: result.title, id: issueHeadingId(result.title, issued) };
     const headings: Heading[] = [];
-    const section = article.current?.querySelector("[data-footnotes]");
-    const footnotes = section ? { section, targets: new Map<string, Element>() } : undefined;
-    if (footnotes) {
-      for (const target of footnotes.section.querySelectorAll("#footnote-label, li[id]")) {
-        footnotes.targets.set(target.id, target);
-      }
-    }
     let legacyFootnoteId: string | undefined;
     // Use rendered text, including Md's policy-controlled fallback text, as existing fragments do.
     article.current?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6").forEach((heading) => {
       if (heading.id === "footnote-label") {
-        // Preserve the old fragment without changing GFM's reference IDs or exposing the heading in the outline.
+        // Keep the legacy #footnotes target without showing its generated label in the outline.
         legacyFootnoteId = issueHeadingId(heading.textContent ?? "", issued);
         return;
       }
@@ -102,14 +142,13 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
       if (id) {
         heading.id = id;
         heading.tabIndex = -1;
-        const slug = id.slice(HEADING_ID_PREFIX.length);
-        const fragment = footnotes?.targets.has(slug) ? HEADING_FRAGMENT_ALIAS + slug : slug;
-        headings.push({ id, fragment, text, level: Number(heading.tagName[1]) });
+        headings.push({ id, element: heading, text, level: Number(heading.tagName[1]) });
       } else {
         heading.removeAttribute("id");
         heading.removeAttribute("tabindex");
       }
     });
+    const footnotes = collectFootnotes(article.current, issued);
     setState({ source: result, info: { title, headings, footnotes, legacyFootnoteId } });
   }, [result]);
   useLayoutEffect(() => {
@@ -120,29 +159,28 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
         setActiveHeading(info.headings[0]?.id);
         return;
       }
-      let fragment: string;
-      try {
-        fragment = decodeURIComponent(hash.slice(1));
-      } catch {
+      const raw = hash.slice(1);
+      const fragment = decodeFragment(raw);
+      const footnotes = info.footnotes;
+      if (fragment?.startsWith(FOOTNOTE_FRAGMENT_PREFIX)) {
         setActiveHeading(undefined);
+        footnotes?.targets.get(fragment.slice(FOOTNOTE_FRAGMENT_PREFIX.length))?.scrollIntoView();
         return;
       }
-      const footnote = info.footnotes?.targets.get(fragment);
-      if (footnote) {
-        setActiveHeading(undefined);
-        footnote.scrollIntoView();
-        return;
+      // Old bookmarks keep the authored target when a generated footnote used the same URL.
+      const slug = fragment ? headingSlug(fragment) : "";
+      const id = slug ? HEADING_ID_PREFIX + slug : undefined;
+      const heading = id ? info.headings.find((entry) => entry.id === id) : undefined;
+      setActiveHeading(heading?.id);
+      let element: Element | null | undefined = heading?.element;
+      if (!element && id) {
+        if (id === info.title?.id) element = document.getElementById(id);
+        else if (id === info.legacyFootnoteId) element = footnotes?.section;
       }
-      const aliased = fragment.startsWith(HEADING_FRAGMENT_ALIAS)
-        ? info.headings.find((heading) => heading.fragment === fragment)
-        : undefined;
-      const slug = aliased ? "" : headingSlug(fragment);
-      const id = aliased?.id ?? (slug ? HEADING_ID_PREFIX + slug : undefined);
-      setActiveHeading(id);
-      if (!id) return;
-      const element = id === info.legacyFootnoteId
-        ? info.footnotes?.section
-        : document.getElementById(id);
+      if (!element && footnotes) {
+        element = footnotes.targets.get(raw);
+        if (!element && fragment !== undefined && fragment !== raw) element = footnotes.targets.get(fragment);
+      }
       if (element && root.current?.contains(element)) element.scrollIntoView();
     };
     syncFragment();
@@ -165,7 +203,7 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
     <div className="wk-reader-layout">
       <article ref={article} className="md issue-reader wk-reader-prose">
         {meta.length > 0 && <dl className="wk-front">{meta.map(([key, value], index) => <div key={index}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>}
-        {body.trim() ? <Md text={body} wikiPage={path} remarkPlugins={remark} rehypePlugins={rehype} /> : empty}
+        {body.trim() ? <Md text={body} wikiPage={path} remarkPlugins={remark} rehypePlugins={rehypePlugins} /> : empty}
       </article>
       {outline && <aside className="wk-outline">
         <div className="wk-outline-label">{t("On this page")}</div>

@@ -132,40 +132,60 @@ async function main() {
       "both outlines share the selected fragment",
     );
 
-    const footnotePage = "/wiki/global/book/footnote-collision.md";
-    win.history.replaceState({}, "", `${footnotePage}#user-content-fn-note`);
-    await React.act(async () => root.render(reader({
-      text: "## user-content-fn-note\n\nA footnote.[^note]\n\n## footnote-label\n\nMore text.\n\n[^note]: Details.\n",
-      path: "global/book/footnote-collision.md",
-      header,
-    })));
-    equal(host.querySelector('nav a[aria-current="location"]')?.textContent, undefined, "a generated footnote does not select a conflicting body heading");
-    equal(scrolled.at(-1), "user-content-fn-note", "the exact footnote target is scrolled into view");
-    await React.act(async () => navigate(`${footnotePage}#footnote-label`));
-    equal(host.querySelector('nav a[aria-current="location"]')?.textContent, undefined, "the generated footnote label does not select a conflicting body heading");
-    equal(scrolled.at(-1), "footnote-label", "the exact generated label is scrolled into view");
-
-    const collisionLinks = host.querySelectorAll<HTMLAnchorElement>(".wk-outline a");
-    for (const [index, headingId, footnoteId] of [
-      [0, "user-content-user-content-fn-note", "user-content-fn-note"],
-      [1, "user-content-footnote-label", "footnote-label"],
+    const version = "/wiki?file=artifact-1&version=7";
+    const collisionText = [
+      "## user-content-fn-note", "ASCII ref.[^note]",
+      "## user-content-fn-復原", "Unicode ref.[^復原] Again.[^復原]",
+      "## user-content-fnref-復原", "A return-link collision.",
+      "## footnote-label", "An authored heading.",
+      "## fn-note", "This heading must not share a DOM ID with the note.",
+      "## Ordinary", "A regular ref.[^regular]",
+      "[^note]: ASCII note.\n[^復原]: Unicode note.\n[^regular]: Regular note.",
+    ].join("\n\n");
+    const selected = () => [...host.querySelectorAll('nav a[aria-current="location"]')].map((anchor) => anchor.textContent);
+    win.history.replaceState({}, "", `${version}#user-content-fn-note`);
+    await React.act(async () => root.render(reader({ text: collisionText, header })));
+    equal(selected(), ["user-content-fn-note", "user-content-fn-note"], "a legacy shared URL still selects the authored heading");
+    equal(scrolled.at(-1), "user-content-user-content-fn-note", "the legacy shared URL scrolls to its historical target");
+    const outlineLinks = [...host.querySelectorAll<HTMLAnchorElement>(".wk-outline a")];
+    for (const [index, fragment, title] of [
+      [0, "user-content-fn-note", "user-content-fn-note"],
+      [1, "user-content-fn-%E5%BE%A9%E5%8E%9F", "user-content-fn-復原"],
+      [3, "footnote-label", "footnote-label"],
+      [4, "fn-note", "fn-note"],
     ] as const) {
-      const link = collisionLinks[index];
-      const href = link.getAttribute("href")!;
-      await React.act(() => link.click());
-      equal(document.activeElement?.id, headingId, "a colliding outline link focuses the authored heading");
-      equal(scrolled.at(-1), headingId, "a colliding outline link scrolls to the authored heading");
-      equal(
-        [...host.querySelectorAll('nav a[aria-current="location"]')].map((anchor) => anchor.getAttribute("href")),
-        [href, href],
-        "both outlines select the authored heading",
-      );
-      await React.act(async () => navigate(`${footnotePage}#${footnoteId}`));
-      equal(host.querySelector('nav a[aria-current="location"]'), null, "the original generated footnote URL is still distinct");
-      equal(scrolled.at(-1), footnoteId, "the original footnote URL still scrolls to the exact target");
-      await React.act(async () => navigate(href));
-      equal(scrolled.at(-1), headingId, "opening the copied outline URL still scrolls to the heading");
+      equal(outlineLinks[index].getAttribute("href"), `${version}#${fragment}`, "the authored heading keeps its canonical URL");
+      await React.act(() => outlineLinks[index].click());
+      equal(selected(), [title, title], "both outlines select the heading rather than a generated footnote");
+      equal(document.activeElement?.id, `user-content-${title}`, "the activated heading gets focus");
+      equal(scrolled.at(-1), document.activeElement?.id, "scroll and focus land on the same heading");
     }
+
+    const refs = host.querySelectorAll<HTMLAnchorElement>("a[data-footnote-ref]");
+    const notes = host.querySelectorAll("[data-footnotes] li[id]");
+    for (const [index, noteIndex] of [[0, 0], [1, 1], [2, 1], [3, 2]] as const) {
+      await React.act(() => refs[index].click());
+      equal(location.search, "?file=artifact-1&version=7", "footnote activation keeps the exact managed version");
+      equal(selected(), [], "a footnote never marks an authored heading");
+      equal(scrolled.at(-1), notes[noteIndex].id, "the rendered footnote link opens its exact ASCII or Unicode note");
+    }
+    equal(refs[3].getAttribute("href"), `${version}#user-content-fn-regular`, "an unambiguous note keeps its original URL");
+    const unicodeBackLinks = notes[1].querySelectorAll<HTMLAnchorElement>("a[data-footnote-backref]");
+    for (const [index, back] of [...unicodeBackLinks].entries()) {
+      await React.act(() => back.click());
+      equal(selected(), [], "a footnote return link does not select an unrelated heading");
+      equal(scrolled.at(-1), refs[index + 1].id, "each return link scrolls to its own reference");
+    }
+
+    const copiedNote = refs[0].getAttribute("href")!;
+    await React.act(async () => navigate(copiedNote));
+    const beforeRevision = scrolled.length;
+    await React.act(async () => root.render(reader({ text: "## Start\n\nA note.[^note]\n\n[^note]: Kept.", header })));
+    equal(scrolled.slice(beforeRevision), [host.querySelector("[data-footnotes] li[id]")?.id], "a copied note link survives after its collision disappears");
+    const beforeRemoval = scrolled.length;
+    await React.act(async () => root.render(reader({ text: "## footnoteuser-content-fn-note\n\nUnrelated.\n\n## Other", header })));
+    equal(selected(), [], "a removed note’s reserved URL cannot select an unrelated heading");
+    equal(scrolled.length, beforeRemoval, "a removed note’s URL does not scroll to another target");
   } finally {
     await React.act(async () => root.unmount());
     loader.prototype.require = originalRequire;
