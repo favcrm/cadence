@@ -790,9 +790,6 @@ impl Store {
         })
     }
 
-    /// Merge `patch` (a JSON object of string keys/values) into the
-    /// agent's `params` — the endpoint-option bag (`auto_ready`,
-    /// `upstream`, `session`). Existing keys not in the patch survive.
     /// Persist a provider-minted native session/conversation id discovered
     /// after initial `open()` (e.g. Agy's `"init"`/`"result"` `conversation_id`),
     /// so later restarts resume on `--resume <id>`.
@@ -849,6 +846,9 @@ impl Store {
         })
     }
 
+    /// Merge `patch` (a JSON object of string keys/values) into the
+    /// agent's `params` — the endpoint-option bag (`auto_ready`,
+    /// `upstream`, `session`). Existing keys not in the patch survive.
     pub fn set_params(&self, alias: &str, patch: &Value) -> Result<()> {
         self.set_params_by(alias, patch, &Value::Null)
     }

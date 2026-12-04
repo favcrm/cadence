@@ -15,6 +15,14 @@ impl Shared {
         let is_review = spec.review_id.is_some();
         let role = if is_review { "reviewer" } else { "worker" };
         crate::adapter::registry::refuse_reviewer_pane(provider, kind, role)?;
+        if is_review && !(matches!(provider, "agy" | "omp" | "pi") && kind == "managed") {
+            return Err(Error::invalid(
+                "unsupported_reviewer_harness",
+                format!(
+                    "local staged review spawn requires agy/managed, omp/managed, or pi/managed; got {provider}/{kind}"
+                ),
+            ));
+        }
         let reviewer_auth_dir = if is_review {
             let profile_id = spec.profile_id.as_deref().ok_or_else(|| {
                 Error::invalid(
@@ -58,12 +66,8 @@ impl Shared {
         if let Some(effort) = spec.effort.as_deref() {
             launch.insert("effort".to_string(), json!(effort));
         }
-        if is_review {
-            if crate::adapter::registry::pi_family_managed(provider, kind) {
-                launch.insert("disabled_tools".to_string(), json!(["edit", "write"]));
-            } else if provider == "claude" && kind == "managed" {
-                launch.insert("disabled_tools".to_string(), json!(["Edit", "Write"]));
-            }
+        if is_review && crate::adapter::registry::pi_family_managed(provider, kind) {
+            launch.insert("disabled_tools".to_string(), json!(["edit", "write"]));
         }
         let launch_val = Value::Object(launch.clone());
         if !launch.is_empty() {
@@ -998,13 +1002,22 @@ mod tests {
             .and_then(|p| p.get("cadence_auth_dir"))
             .is_none());
 
-        // PTY harness is refused for reviewer role.
-        let mut pty_spec = spec;
-        pty_spec.provider = "cursor".into();
-        let pty_err = shared
-            .spawn_hosted_worker("fav-limited", &pty_spec, &wt)
-            .unwrap_err();
-        assert!(pty_err.to_string().contains("terminal pane"), "{pty_err}");
+        // PTY harness and managed harnesses without reviewer auth/plan isolation are refused.
+        for (unsupported_provider, want_fragment) in [
+            ("cursor", "terminal pane"),
+            ("claude", "agy/managed, omp/managed, or pi/managed"),
+            ("codex", "agy/managed, omp/managed, or pi/managed"),
+        ] {
+            let mut bad_spec = spec.clone();
+            bad_spec.provider = unsupported_provider.into();
+            let bad_err = shared
+                .spawn_hosted_worker("fav-limited", &bad_spec, &wt)
+                .unwrap_err();
+            assert!(
+                bad_err.to_string().contains(want_fragment),
+                "{unsupported_provider}: {bad_err}"
+            );
+        }
 
         shared
             .closing
