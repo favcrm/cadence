@@ -111,6 +111,8 @@ pub struct Kickoff<'a> {
     pub note: Option<&'a str>,
     /// Pinned staged review metadata when dispatching `work_kind: "review"`.
     pub review: Option<reporting::ReviewKickoffMeta>,
+    /// Hydrated `cadence-task-bundle.v1` payload when returned by the board.
+    pub task_bundle: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +179,7 @@ pub(super) struct Assignment {
     target_agent_id: Option<String>,
     spawn: Option<SpawnSpec>,
     resume: Option<ResumeSpec>,
+    task_bundle: Option<Value>,
     guidance: Option<Value>,
     reported_head_sha: Option<String>,
     text: Option<String>,
@@ -190,9 +193,10 @@ impl Assignment {
         self.unsupported_kind.as_deref() == Some("review")
             && self.action != "resume"
             && self.resume.is_none()
-            && self.spawn.as_ref().is_some_and(|spec| {
-                spec.provider == "omp" && spec.review_id.is_some() && spec.profile_id.is_some()
-            })
+            && self
+                .spawn
+                .as_ref()
+                .is_some_and(|spec| spec.review_id.is_some() && spec.profile_id.is_some())
     }
 }
 
@@ -2304,7 +2308,7 @@ impl<H: CoordHttp> Coordinator<H> {
         if assignment.is_pinned_review() && !matches!(target, PickupTarget::Spawn { .. }) {
             return Err(Error::invalid(
                 "unsupported_work_kind",
-                "staged reviews require dedicated managed omp spawn pickup",
+                "staged reviews require dedicated managed spawn pickup",
             ));
         }
         let client_agent_id = self.client_agent_id()?;
@@ -2479,6 +2483,7 @@ impl<H: CoordHttp> Coordinator<H> {
                         .as_deref()
                         .map(|review_id| reporting::ReviewKickoffMeta {
                             review_id: review_id.to_string(),
+                            harness: spec.provider.clone(),
                             slot: spec.slot.clone(),
                             target: spec.target.clone(),
                             brief: spec.brief.clone(),
@@ -2504,6 +2509,7 @@ impl<H: CoordHttp> Coordinator<H> {
                 action: &current.action,
                 note: current.text.as_deref(),
                 review,
+                task_bundle: current.task_bundle.clone(),
             };
             match deliver(&kickoff) {
                 Ok(value) => {

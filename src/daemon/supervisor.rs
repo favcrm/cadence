@@ -164,6 +164,21 @@ impl Shared {
                     let _ = self.store.set_model_reported(alias, model);
                 }
             }
+            if kind == "agy_init" {
+                if let Some(conv_id) = params
+                    .get("conversation_id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    if let Err(e) = self.store.set_native_session_id(alias, conv_id) {
+                        eprintln!("agy_init: persist conversation_id failed for '{alias}': {e}");
+                    }
+                }
+                if let Some(model) = params.get("model").and_then(Value::as_str) {
+                    let _ = self.store.set_model_reported(alias, model);
+                }
+            }
             if kind == "skills_loaded" {
                 if let Some(skills) = params.get("skills").and_then(Value::as_array) {
                     let loaded: Vec<String> = skills

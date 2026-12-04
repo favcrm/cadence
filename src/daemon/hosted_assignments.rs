@@ -14,10 +14,13 @@ impl Shared {
         let kind = crate::adapter::registry::default_kind(provider)?;
         let is_review = spec.review_id.is_some();
         let role = if is_review { "reviewer" } else { "worker" };
-        if is_review && (provider != "omp" || kind != "managed") {
+        crate::adapter::registry::refuse_reviewer_pane(provider, kind, role)?;
+        if is_review && !(matches!(provider, "agy" | "omp" | "pi") && kind == "managed") {
             return Err(Error::invalid(
-                "review_harness_invalid",
-                "local staged reviews require the managed omp harness",
+                "unsupported_reviewer_harness",
+                format!(
+                    "local staged review spawn requires agy/managed, omp/managed, or pi/managed; got {provider}/{kind}"
+                ),
             ));
         }
         let reviewer_auth_dir = if is_review {
@@ -27,15 +30,10 @@ impl Shared {
                     "local staged review spawn requires a profile_id",
                 )
             })?;
-            Some(events::resolve_reviewer_auth_dir(
-                &self.state_dir,
-                org,
-                profile_id,
-            )?)
+            events::optional_reviewer_auth_dir(&self.state_dir, org, profile_id)?
         } else {
             None
         };
-        crate::adapter::registry::refuse_reviewer_pane(provider, kind, role)?;
         self.kickoff_launch_policy(
             provider,
             kind,
@@ -68,7 +66,7 @@ impl Shared {
         if let Some(effort) = spec.effort.as_deref() {
             launch.insert("effort".to_string(), json!(effort));
         }
-        if is_review {
+        if is_review && crate::adapter::registry::pi_family_managed(provider, kind) {
             launch.insert("disabled_tools".to_string(), json!(["edit", "write"]));
         }
         let launch_val = Value::Object(launch.clone());
@@ -284,6 +282,7 @@ impl Shared {
                             .filter(|h| !h.is_empty())
                             .unwrap_or_else(|| {
                                 vec![
+                                    "agy".to_string(),
                                     "omp".to_string(),
                                     "pi".to_string(),
                                     "claude".to_string(),
@@ -958,5 +957,80 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.to_string().contains("cadence_auth_dir"), "{err}");
+    }
+
+    #[test]
+    fn cad3030_review_spawn_allows_agy_without_per_profile_enrollment_and_enforces_reviewer_role() {
+        let dir = tempfile::Builder::new()
+            .prefix("c3030rev")
+            .tempdir()
+            .unwrap();
+        let pm = dir.path().join("pm");
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        crate::issue::Pm::init(&pm).unwrap();
+        let opts = ServeOptions::default();
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm.to_str().unwrap());
+        opts.provider_env.set("CADENCE_AGY_COMMAND", "/bin/false");
+        let shared = std::sync::Arc::new(Shared::new(dir.path(), &opts).unwrap());
+
+        let spec = crate::local_assignment::SpawnSpec {
+            runner_id: "lri_00000000-0000-4000-8000-000000000001".into(),
+            provider: "agy".into(),
+            model: None,
+            effort: None,
+            repo: "favcrm/cadence".into(),
+            profile_id: Some("ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba".into()),
+            review_id: Some("revjob_00000000-0000-4000-8000-000000000001".into()),
+            slot: Some("spec".into()),
+            target: Some("pr:favcrm/cadence#1@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+            brief: Some("Check spec".into()),
+        };
+
+        // Zero-enrollment: no reviewers/<ap_id>/auth on disk -> succeeds and registers reviewer/read-only.
+        let (alias, adapter) = shared
+            .spawn_hosted_worker("fav-limited", &spec, &wt)
+            .expect("agy review spawn succeeds without per-profile enrollment");
+        assert_eq!(adapter, "agy/managed");
+        let agent = shared.store.agent(&alias).unwrap();
+        assert_eq!(agent.role, "reviewer");
+        assert_eq!(agent.sandbox, "read-only");
+        assert!(agent
+            .params
+            .as_ref()
+            .and_then(|p| p.get("cadence_auth_dir"))
+            .is_none());
+
+        // PTY harness and managed harnesses without reviewer auth/plan isolation are refused.
+        for (unsupported_provider, want_fragment) in [
+            ("cursor", "terminal pane"),
+            ("claude", "agy/managed, omp/managed, or pi/managed"),
+            ("codex", "agy/managed, omp/managed, or pi/managed"),
+        ] {
+            let mut bad_spec = spec.clone();
+            bad_spec.provider = unsupported_provider.into();
+            let bad_err = shared
+                .spawn_hosted_worker("fav-limited", &bad_spec, &wt)
+                .unwrap_err();
+            assert!(
+                bad_err.to_string().contains(want_fragment),
+                "{unsupported_provider}: {bad_err}"
+            );
+        }
+
+        shared
+            .closing
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        shared.wake();
+        let ctls: Vec<_> = shared
+            .lifecycle
+            .lock()
+            .unwrap()
+            .agents
+            .values()
+            .cloned()
+            .collect();
+        shared.stop_ctls(&ctls);
     }
 }

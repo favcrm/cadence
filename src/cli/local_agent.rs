@@ -66,7 +66,7 @@ pub(crate) enum LocalAgentAction {
         /// Allowlisted local repository binding (`<logical-name>=<path>` or `<path>`). Repeatable.
         #[arg(long = "spawn-repo")]
         spawn_repos: Vec<String>,
-        /// Allowlisted harnesses for spawned workers (comma-separated, e.g. `omp,pi,claude,codex`).
+        /// Allowlisted harnesses for spawned workers (comma-separated, e.g. `agy,omp,pi,claude,codex`).
         #[arg(long, value_delimiter = ',')]
         harnesses: Vec<String>,
         /// Concurrent spawned lane cap for this daemon (1..=32). Defaults to 2 when `--allow-spawn` is set.
@@ -560,6 +560,7 @@ mod context_snapshots {
             action: "dispatch",
             note: None,
             review: None,
+            task_bundle: None,
         };
         let first = write_note(dir.path(), &kickoff, &json!({"issue": "original work"}))
             .expect("first context");

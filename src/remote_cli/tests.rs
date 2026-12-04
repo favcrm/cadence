@@ -9527,8 +9527,13 @@ mod agent_credential_refusals {
                     req.body["expected_generation"].as_u64().unwrap_or_default(),
                     900,
                 )),
-                "authorize" => ok200(json!({"version": CLI_VERSION, "envelope": format!(
-                    "h.e.{}", envelopes.fetch_add(1, std::sync::atomic::Ordering::SeqCst))})),
+                "authorize" => ok200(json!({
+                    "version": if req.path.contains("/wiki/") { WIKI_VERSION } else { CLI_VERSION },
+                    "envelope": format!(
+                        "h.e.{}",
+                        envelopes.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    )
+                })),
                 _ => ok200(json!({"issue": {"id": "SYN-1"}, "comment": {"body": "Synthetic"}})),
             });
             deliver(socket, reply);
@@ -9738,6 +9743,105 @@ mod agent_credential_refusals {
             vec![MINT, "authorize:A", "call:A", "authorize:A"],
             "a policy 401 was re-minted"
         );
+    }
+
+    #[test]
+    fn cad3030_require_agent_review_slot_never_falls_back_to_member_login() {
+        // 1. Both Surface::Wiki and audit_verdict ride the agent credential (not member login),
+        //    and 404/409/403 human_session_required refuse without ever calling the board with BRIDGE.
+        for (verb, args) in [
+            ("enumerate", json!({"path": ""})),
+            (
+                "audit_verdict",
+                json!({"project": "cadence", "issue": "CAD-3030"}),
+            ),
+            (
+                "issue_review",
+                json!({"id": "CAD-3030", "decision": "pass"}),
+            ),
+        ] {
+            for (stage, status, code) in [
+                ("agent-credential", 404, "not_found"),
+                ("agent-credential", 409, "renewable_login_required"),
+                ("authorize", 403, "human_session_required"),
+            ] {
+                let r = rig(8, move |route, req| {
+                    if route == "agent-credential" && stage == route {
+                        return Some(Reply::Json(status, refused(code)));
+                    }
+                    (agent(req) && route == stage)
+                        .then(|| Reply::Json(403, refused("human_session_required")))
+                });
+                let slot = r.slot(CLAIM, 1).with_require_agent(Some(r.dir.clone()));
+                let err = r.send(Some(&slot), verb, args.clone()).unwrap_err();
+                let mut expected = vec![MINT];
+                if stage != "agent-credential" {
+                    expected.push("authorize:A");
+                }
+                assert_eq!(
+                    r.trail(),
+                    expected,
+                    "{verb} at {stage} ({status} {code}) fell back to member login"
+                );
+                assert!(
+                    err.to_string().contains("person")
+                        || err.to_string().contains("agent credential")
+                        || err.to_string().contains("refused"),
+                    "{err}"
+                );
+            }
+        }
+
+        // 2. When the board accepts the scoped agent credential, Surface::Wiki uses the agent bearer.
+        let r = rig(8, |_, _| None);
+        let slot = r.slot(CLAIM, 1).with_require_agent(Some(r.dir.clone()));
+        r.send(Some(&slot), "enumerate", json!({"path": ""}))
+            .unwrap();
+        assert_eq!(r.trail(), vec![MINT, "authorize:A", "call:A"]);
+
+        // 3. upload_template_in refuses fallback on require_agent when mint returns 404.
+        let r_tpl = rig(4, |route, _| {
+            (route == "agent-credential").then(|| Reply::Json(404, refused("not_found")))
+        });
+        let tpl_slot = r_tpl
+            .slot(CLAIM, 1)
+            .with_require_agent(Some(r_tpl.dir.clone()));
+        let tpl = crate::remote_cli::TemplateUpload {
+            media_type: "text/markdown",
+            file_name: "tpl.md",
+            bytes: b"hi",
+        };
+        let tpl_err = crate::remote_cli::artifact::upload_template_in(
+            &r_tpl.dir,
+            &r_tpl.target,
+            &tpl,
+            10,
+            Some(&tpl_slot),
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(tpl_err.code(), Some("agent_credential_required"));
+        assert_eq!(r_tpl.trail(), vec![MINT]);
+
+        // 4. wiki::upload_file_in fails closed when a review AgentSlot is bound.
+        crate::remote_cli::bind_managed_session(
+            r_tpl
+                .slot(CLAIM, 1)
+                .with_require_agent(Some(r_tpl.dir.clone())),
+        );
+        let wiki_err = crate::remote_cli::wiki::upload_file_in(
+            &r_tpl.dir,
+            &r_tpl.target,
+            "projects/cadence/notes.md",
+            "notes.md",
+            b"hi",
+            true,
+            10,
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(wiki_err.code(), Some("reviewer_read_only"));
+        crate::remote_cli::unbind_managed_session();
     }
 
     #[test]

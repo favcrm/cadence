@@ -374,6 +374,7 @@ fn cloud_prewrite_fails_and_preserves_a_hosted_failure_report() {
             action: "dispatch",
             note: None,
             review: None,
+            task_bundle: None,
         },
         "Synthetic terminal failure",
     )

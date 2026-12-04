@@ -447,7 +447,8 @@ pub(super) fn call_verb_until_retry(
     if pin_managed_actor && agent.is_some() && on_agent.is_none() {
         return Err(identity_changed());
     }
-    let require_agent = verb == "platform_call" && agent.is_some();
+    let require_agent =
+        (verb == "platform_call" && agent.is_some()) || agent.is_some_and(|s| s.require_agent);
     if require_agent && on_agent.is_none() {
         return Err(agent_credential::platform_agent_required());
     }

@@ -5,6 +5,7 @@
 //! `OutcomeUnknown` transport failures; the daemon preserves the latter for
 //! review rather than replaying potentially executed work.
 
+pub mod agy;
 pub mod claude;
 pub mod cloud;
 mod role_env;
@@ -40,7 +41,7 @@ pub enum AgentToolRoute {
 pub fn agent_tool_route(provider: &str) -> Option<AgentToolRoute> {
     match provider {
         "codex" => Some(AgentToolRoute::Mcp),
-        "claude" | "pi" | "omp" => Some(AgentToolRoute::Cli),
+        "claude" | "pi" | "omp" | "agy" => Some(AgentToolRoute::Cli),
         _ => None,
     }
 }
@@ -170,7 +171,8 @@ use crate::store::Agent;
 /// credentialed provider (or a real tmux server holding the suite lock).
 /// `tests/provider_commands.rs` fails when a new `CADENCE_*_COMMAND` read
 /// appears in `src/` without being listed here or named as a non-provider.
-pub const PROVIDER_COMMAND_VARS: [&str; 9] = [
+pub const PROVIDER_COMMAND_VARS: [&str; 10] = [
+    "CADENCE_AGY_COMMAND",
     "CADENCE_CLAUDE_COMMAND",
     "CADENCE_CLAUDE_TUI_COMMAND",
     "CADENCE_CODEX_COMMAND",
@@ -970,6 +972,7 @@ pub fn build(
         "managed" => match agent.provider.as_str() {
             "codex" => Ok(Box::new(codex::CodexAdapter::new(hooks, log_path, env))),
             "claude" => Ok(Box::new(claude::ClaudeAdapter::new(hooks, log_path, env))),
+            "agy" => Ok(Box::new(agy::AgyAdapter::new(hooks, log_path, env))),
             "pi" => Ok(Box::new(pi::PiAdapter::new(
                 hooks, log_path, env, agent_uid,
             ))),
@@ -987,7 +990,7 @@ pub fn build(
                 )))
             }
             other => Err(crate::error::Error::rejected(format!(
-                "No managed adapter for provider '{other}' (implemented: codex, claude, pi, omp)"
+                "No managed adapter for provider '{other}' (implemented: codex, claude, pi, omp, agy)"
             ))),
         },
         "managed-ws" => match agent.provider.as_str() {
@@ -1106,6 +1109,7 @@ mod split_launch_tests {
         // fail-closed protected-prereq gate, but no launch can occur. Every
         // other provider/endpoint still refuses at construction.
         for (provider, endpoint) in [
+            ("agy", "managed"),
             ("claude", "managed"),
             ("codex", "managed"),
             ("codex", "managed-ws"),
@@ -1275,6 +1279,7 @@ mod split_launch_tests {
             );
         }
         for (provider, endpoint) in [
+            ("agy", "managed"),
             ("claude", "managed"),
             ("codex", "managed"),
             ("codex", "managed-ws"),
@@ -1432,6 +1437,11 @@ mod tests {
             managed.env_remove(name);
         }
         assert_child_lacks_secrets(&mut managed);
+
+        let agy = agy::agy_env_scrub();
+        for name in CLOUD_SECRET_ENV {
+            assert!(agy.removes_name(name), "agy scrub missed {name}");
+        }
 
         let codex = codex::scrub_names();
         let mut app = Command::new("env");

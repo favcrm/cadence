@@ -110,11 +110,16 @@ pub const CLAUDE_MANAGED_TURN_TOKENS: TurnTokenScheme = TurnTokenScheme { prefix
 /// turn; the generation is minted per provider-process `open`.
 pub const PI_MANAGED_TURN_TOKENS: TurnTokenScheme = TurnTokenScheme { prefix: "pi" };
 
+/// Managed Agy (stream-json): `agy-<generation>-<uuid>` per turn; the
+/// generation is minted per provider-process `open`.
+pub const AGY_MANAGED_TURN_TOKENS: TurnTokenScheme = TurnTokenScheme { prefix: "agy" };
+
 /// Every scheme an adapter mints turn tokens under.
-pub const TURN_TOKEN_SCHEMES: [TurnTokenScheme; 3] = [
+pub const TURN_TOKEN_SCHEMES: [TurnTokenScheme; 4] = [
     PTY_TURN_TOKENS,
     CLAUDE_MANAGED_TURN_TOKENS,
     PI_MANAGED_TURN_TOKENS,
+    AGY_MANAGED_TURN_TOKENS,
 ];
 
 /// CAD-407: a regex for the generation a turn token is minted under — 32
@@ -444,6 +449,46 @@ pub static SPECS: &[EndpointSpec] = &[
         // The endpoint an explicitly named `join <pm> omp` selects. This is not
         // the installation default provider — `join <pm>` keeps resolving to pi
         // until the operator moves that default deliberately.
+        launch_default: true,
+        internal: false,
+    },
+    EndpointSpec {
+        provider: "agy",
+        endpoint_kind: "managed",
+        display: "Agy (managed stream-json)",
+        has_actor: true,
+        attach: Attach::Headless,
+        ready_gate: false,
+        screen_probe: false,
+        reports: Reporting::TurnResult,
+        report_hint: Reporting::TurnResult,
+        turn_token: Some(AGY_MANAGED_TURN_TOKENS),
+        brokers_requests: false,
+        resumable: true,
+        resume_label: "agy --resume <session>",
+        live_settable_params: &["stall_secs", "auto_stop", "auto_stop_idle_secs"],
+        launch_params: &[
+            "model",
+            "effort",
+            "permission_mode",
+            "settings",
+            "sandbox",
+            "turn_idle_secs",
+            "turn_max_secs",
+            "session",
+            "upstream",
+            "agents_md",
+            "stall_secs",
+        ],
+        session_id_label: "Agy conversation",
+        respond_rejection: Some(
+            "managed agy endpoints broker no requests — configure permissions \
+             with `--permission-mode <mode>` (auto, accept-edits, plan)",
+        ),
+        capabilities: &["managed_agy_stream"],
+        doctor_caps: &["managed_agy_stream"],
+        probe_bins: &[("agy", &["--version"])],
+        session_disposable: false,
         launch_default: true,
         internal: false,
     },
@@ -1044,7 +1089,7 @@ pub fn default_kind(provider: &str) -> Result<&'static str> {
         .map(|s| s.endpoint_kind)
         .ok_or_else(|| {
             Error::rejected(format!(
-                "Unknown provider '{provider}' — expected devin, codex, claude, pi, cursor or fake"
+                "Unknown provider '{provider}' — expected devin, codex, claude, pi, omp, agy, cursor or fake"
             ))
         })
 }
@@ -1076,7 +1121,7 @@ pub fn has_actor(provider: &str, kind: &str) -> bool {
 /// enrolls for strict build-slot admission (CAD-230). Panes keep their
 /// legacy binding; the fake and mailbox kinds own no provider process.
 pub fn enrolls_build_slots(provider: &str, kind: &str) -> bool {
-    (matches!(provider, "claude" | "codex") && matches!(kind, "managed" | "managed-ws"))
+    (matches!(provider, "claude" | "codex" | "agy") && matches!(kind, "managed" | "managed-ws"))
         || pi_family_managed(provider, kind)
 }
 
@@ -1329,6 +1374,36 @@ pub fn pi_effort(level: &str) -> Result<()> {
     }
 }
 
+/// The Agy CLI's `--mode` levels.
+pub const AGY_PERMISSION_MODES: &[&str] = &["auto", "accept-edits", "plan"];
+
+/// Reject an Agy permission mode outside the three-value vocabulary.
+pub fn agy_permission_mode(mode: &str) -> Result<()> {
+    if AGY_PERMISSION_MODES.contains(&mode) {
+        Ok(())
+    } else {
+        Err(Error::rejected(format!(
+            "unknown agy permission mode '{mode}' — expected one of: {}",
+            AGY_PERMISSION_MODES.join(", ")
+        )))
+    }
+}
+
+/// The Agy CLI's `--effort` levels.
+pub const AGY_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+/// Reject an effort level the Agy CLI does not accept.
+pub fn agy_effort(level: &str) -> Result<()> {
+    if AGY_EFFORTS.contains(&level) {
+        Ok(())
+    } else {
+        Err(Error::rejected(format!(
+            "unknown agy effort '{level}' — expected one of: {}",
+            AGY_EFFORTS.join(", ")
+        )))
+    }
+}
+
 /// Launch params `agent set --next-launch` may change: stored for the
 /// next open, never pushed to the live process.
 const NEXT_LAUNCH_PARAMS: &[&str] = &["model", "effort", "approval_policy", "confine"];
@@ -1361,6 +1436,7 @@ pub const TRUST_BEARING_PARAMS: &[&str] = &[
     "approval_policy",
     "sandbox",
     "permission_mode",
+    "settings",
     "bypass",
     "bypass_approval",
     "allowed_tools",
@@ -1428,16 +1504,16 @@ pub fn validate_next_launch_param(
         return Err(Error::rejected(format!(
             "'{key}' cannot be set for the next launch of a {provider}/{kind} \
              agent — --next-launch takes the launch params an endpoint \
-             declares (claude: model, effort; cursor: model; codex: model, \
-             effort, \
-             approval_policy). Recreate the agent to change wiring \
-             params like upstream or session"
+             declares (agy: model, effort; claude: model, effort; cursor: model; \
+             codex: model, effort, approval_policy). Recreate the agent to \
+             change wiring params like upstream or session"
         )));
     }
     match (key, value) {
         (_, Value::Null) => Ok(()),
         ("effort", Value::String(level)) if provider == "claude" => claude_effort(level),
         ("effort", Value::String(level)) if provider == "codex" => codex_effort(level),
+        ("effort", Value::String(level)) if provider == "agy" => agy_effort(level),
         ("effort", Value::String(level)) if pi_family_managed(provider, kind) => pi_effort(level),
         ("approval_policy", Value::String(policy)) => codex_approval_policy(policy),
         ("confine", Value::Bool(_)) => Ok(()),
@@ -1845,6 +1921,47 @@ pub fn validate_launch_params(provider: &str, kind: &str, params: &Value) -> Res
             }
         }
     }
+    if provider == "agy" && kind == "managed" {
+        if let Some(v) = params.get("model").filter(|v| !v.is_null()) {
+            match v.as_str() {
+                Some(model) if !model.trim().is_empty() => {}
+                _ => return Err(Error::rejected("agy model must be a non-empty string")),
+            }
+        }
+        if let Some(v) = params.get("effort").filter(|v| !v.is_null()) {
+            match v.as_str() {
+                Some(level) => agy_effort(level)?,
+                None => {
+                    return Err(Error::rejected(format!(
+                        "agy effort must be a string, one of: {}",
+                        AGY_EFFORTS.join(", ")
+                    )))
+                }
+            }
+        }
+        if let Some(v) = params.get("permission_mode").filter(|v| !v.is_null()) {
+            match v.as_str() {
+                Some(mode) => agy_permission_mode(mode)?,
+                None => {
+                    return Err(Error::rejected(format!(
+                        "agy permission_mode must be a string, one of: {}",
+                        AGY_PERMISSION_MODES.join(", ")
+                    )))
+                }
+            }
+        }
+        if let Some(v) = params.get("settings").filter(|v| !v.is_null()) {
+            match v.as_str() {
+                Some(settings) if !settings.trim().is_empty() => {}
+                _ => return Err(Error::rejected("agy settings must be a non-empty string")),
+            }
+        }
+        if let Some(v) = params.get("sandbox").filter(|v| !v.is_null()) {
+            if !v.is_boolean() {
+                return Err(Error::rejected("agy sandbox must be a boolean"));
+            }
+        }
+    }
     if pi_family_managed(provider, kind) {
         if let Some(v) = params.get("model") {
             match v.as_str() {
@@ -2206,6 +2323,7 @@ mod tests {
             ("codex", "managed"),
             ("codex", "managed-ws"),
             ("claude", "managed"),
+            ("agy", "managed"),
             ("claude", "pty"),
             ("devin", "pty"),
             ("devin", "cloud"),
@@ -2259,7 +2377,7 @@ mod tests {
         );
         assert_eq!(
             spec("devin", "managed").unwrap_err().to_string(),
-            "No managed adapter for provider 'devin' (implemented: codex, claude, pi, omp)"
+            "No managed adapter for provider 'devin' (implemented: codex, claude, pi, omp, agy)"
         );
         assert_eq!(
             spec("devin", "bogus").unwrap_err().to_string(),
@@ -2278,6 +2396,7 @@ mod tests {
             "managed_codex_ws",
             "managed_claude_stream",
             "managed_pi_rpc",
+            "managed_agy_stream",
             "native_turn_steering",
             "pty_claude_tmux",
             "pty_devin_tmux",
@@ -2315,6 +2434,7 @@ mod tests {
                 "claude",
                 "pi",
                 "omp",
+                "agy",
                 "devin",
                 "cursor",
                 "sandbox",
@@ -2329,12 +2449,14 @@ mod tests {
         }));
         assert!(rows.iter().any(|row| row.id == "claude" && row.eligible));
         assert!(rows.iter().any(|row| row.id == "pi" && row.eligible));
+        assert!(rows.iter().any(|row| row.id == "agy" && row.eligible));
         assert!(rows
             .iter()
             .any(|row| { row.id == "devin" && !row.eligible && row.limitation.is_some() }));
         assert!(rows.iter().all(|row| row.id != "fake" && row.id != "inbox"));
         assert!(supports_model("claude", "managed"));
         assert!(supports_model("pi", "managed"));
+        assert!(supports_model("agy", "managed"));
         assert!(supports_model("cursor", "pty"));
         assert!(!supports_model("devin", "pty"));
         assert!(!supports_model("fake", "fake"));
@@ -2803,11 +2925,39 @@ mod tests {
             let expected = match (s.provider, s.endpoint_kind) {
                 (_, "pty") => Some(PTY_TURN_TOKENS),
                 ("claude", "managed") => Some(CLAUDE_MANAGED_TURN_TOKENS),
+                ("agy", "managed") => Some(AGY_MANAGED_TURN_TOKENS),
                 _ if pi_family_managed(s.provider, s.endpoint_kind) => Some(PI_MANAGED_TURN_TOKENS),
                 _ => None,
             };
             assert_eq!(s.turn_token, expected, "{}/{}", s.provider, s.endpoint_kind);
         }
+    }
+
+    #[test]
+    fn agy_managed_spec_and_turn_tokens() {
+        assert_eq!(default_kind("agy").unwrap(), "managed");
+        assert!(refuse_reviewer_pane("agy", "managed", "reviewer").is_ok());
+        let s = spec("agy", "managed").unwrap();
+        assert_eq!(s.attach, Attach::Headless);
+        assert_eq!(s.reports, Reporting::TurnResult);
+        assert_eq!(s.turn_token, Some(AGY_MANAGED_TURN_TOKENS));
+        assert!(s.resumable);
+        assert!(s.launch_default);
+        assert_eq!(s.probe_bins, &[("agy", &["--version"][..])]);
+        assert_eq!(
+            resume_command("agy", "managed", "conv-1", "conv-1", ""),
+            Some("agy --resume conv-1".to_string())
+        );
+        let gen = "0123456789abcdef0123456789abcdef";
+        let tok = AGY_MANAGED_TURN_TOKENS.mint(gen);
+        assert!(turn_token_current("agy", "managed", Some(gen), &tok));
+        assert!(!turn_token_current("claude", "managed", Some(gen), &tok));
+        assert!(
+            validate_launch_params("agy", "managed", &json!({"permission_mode": "plan"})).is_ok()
+        );
+        assert!(
+            validate_launch_params("agy", "managed", &json!({"permission_mode": "bogus"})).is_err()
+        );
     }
 
     /// CAD-149: every param any endpoint launches with or patches live

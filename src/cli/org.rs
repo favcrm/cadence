@@ -758,23 +758,64 @@ fn hosted_assignment_target(
         return Err(managed_org_refused());
     }
     if bound.work_kind.as_deref() == Some("review") {
-        if !std::env::var_os("CADENCE_AUTH_DIR").is_some_and(|v| !v.is_empty()) {
-            return Err(Error::rejected(
-                "staged review session requires an isolated CADENCE_AUTH_DIR",
-            ));
+        // Legacy enrolled reviewer auth (`CAD-3010`): if CADENCE_AUTH_DIR is
+        // explicitly set to a directory holding an enrolled `cli-<org>.json`
+        // (and not the daemon's `empty-auth` isolation dir), keep using it.
+        if let Some(env_dir) = std::env::var_os("CADENCE_AUTH_DIR").filter(|v| !v.is_empty()) {
+            let env_path = PathBuf::from(env_dir);
+            let enrolled_file = env_path.join(format!("cli-{}.json", bound.org));
+            if std::fs::symlink_metadata(&enrolled_file).is_ok() {
+                let target = cadence_agent::remote_cli::RemoteTarget {
+                    identity: None,
+                    org: bound.org,
+                    endpoint: bound.endpoint,
+                    org_id: bound.organization_id,
+                };
+                let dir = cadence_agent::remote_auth::auth_dir(None).map_err(|_| {
+                    Error::rejected(
+                        "remote credential directory is unavailable — set HOME or XDG_CONFIG_HOME",
+                    )
+                })?;
+                cadence_agent::remote_cli::cli_material(&dir, &target)?;
+                return Ok(target);
+            }
         }
+        // Zero-enrollment `review-scoped-credential` (`CAD-3030`): bind a
+        // fail-closed AgentSlot pinned to this review assignment using the
+        // member's login solely to mint the scoped `hct_*` credential.
+        let credential_path = cadence_ops::local_assignment::reporting::agent_credential_path(
+            state_dir,
+            &message_id,
+        )?;
+        let (assignment_id, claim_id, generation) =
+            (bound.assignment_id, bound.claim_id, bound.generation);
         let target = cadence_agent::remote_cli::RemoteTarget {
-            identity: None,
+            identity: Some(cadence_agent::remote_cli::CliIdentityPin {
+                subject_id: bound.subject_id,
+                issuer: bound.issuer,
+            }),
             org: bound.org,
             endpoint: bound.endpoint,
             org_id: bound.organization_id,
         };
-        let dir = cadence_agent::remote_auth::auth_dir(None).map_err(|_| {
-            Error::rejected(
-                "remote credential directory is unavailable — set HOME or XDG_CONFIG_HOME",
+        let mint_dir = cadence_agent::home::config_dir()
+            .map(|c| c.join("remote-auth"))
+            .map_err(|_| {
+                Error::rejected(
+                    "remote credential directory is unavailable — set HOME or XDG_CONFIG_HOME",
+                )
+            })?;
+        cadence_agent::remote_cli::cli_material(&mint_dir, &target)?;
+        cadence_agent::remote_cli::bind_managed_session(
+            cadence_agent::remote_cli::AgentSlot::new(
+                credential_path,
+                &target,
+                assignment_id,
+                claim_id,
+                generation,
             )
-        })?;
-        cadence_agent::remote_cli::cli_material(&dir, &target)?;
+            .with_require_agent(Some(mint_dir)),
+        );
         return Ok(target);
     }
     let credential_path =
@@ -2193,6 +2234,7 @@ pub(super) mod tests {
             action: "dispatch",
             note: None,
             review: None,
+            task_bundle: None,
         };
         cadence_ops::local_assignment::reporting::store_kickoff_binding(
             dir,
@@ -2336,6 +2378,7 @@ pub(super) mod tests {
             action: "dispatch",
             note: None,
             review: None,
+            task_bundle: None,
         };
         cadence_ops::local_assignment::reporting::store_kickoff_binding(
             &dir,
@@ -2650,5 +2693,72 @@ pub(super) mod tests {
         let err = resolve(Some("acme"), None, None).unwrap_err();
         server.join().unwrap();
         assert_eq!(err.kind(), "rejected", "{err}");
+    }
+
+    #[test]
+    fn cad3030_review_settlement_binds_required_agent_slot_without_enrolled_auth() {
+        let _lock = RESOLVE_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let env = EnvGuard::bare();
+        let dir = managed_state(&env);
+        write_login(&env, "user_claimant", "https://issuer.example/original");
+        let kickoff = cadence_ops::local_assignment::Kickoff {
+            alias: "worker-1",
+            issue_id: "CAD-3030",
+            assignment_id: "hla_00000000000000000000000000000001",
+            worktree: "/tmp/not-a-checkout",
+            message_id: "msg-rev",
+            claim_id: "hlc_00000000000000000000000000000001",
+            generation: 4,
+            organization_id: "ws_binding",
+            audience: EP_A,
+            subject_id: Some("user_claimant"),
+            issuer: Some("https://issuer.example/original"),
+            profile_id: Some("ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba"),
+            action: "dispatch",
+            note: None,
+            review: Some(
+                cadence_ops::local_assignment::reporting::ReviewKickoffMeta {
+                    review_id: "revjob_00000000-0000-4000-8000-000000000001".into(),
+                    harness: "agy".into(),
+                    slot: Some("spec".into()),
+                    target: Some(
+                        "pr:favcrm/cadence#1@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+                    ),
+                    brief: None,
+                    profile_id: Some("ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba".into()),
+                },
+            ),
+            task_bundle: None,
+        };
+        cadence_ops::local_assignment::reporting::store_kickoff_binding(
+            &dir,
+            "acme",
+            EP_A,
+            &kickoff,
+            "hosted review kickoff",
+        )
+        .unwrap();
+
+        let empty_auth = dir.join("agents/worker-1/empty-auth");
+        std::fs::create_dir_all(&empty_auth).unwrap();
+        std::env::set_var("CADENCE_AUTH_DIR", &empty_auth);
+        std::env::set_var("CADENCE_STATE_DIR", &dir);
+        std::env::set_var("CADENCE_ALIAS", "worker-1");
+        cadence_agent::remote_cli::unbind_managed_session();
+
+        let server = serve_show(&dir, json!([hosted_message("msg-rev", "running")]), 3_000);
+        let Resolved::Remote(target) = resolve(Some("acme"), None, None).unwrap() else {
+            panic!("expected remote target");
+        };
+        server.join().unwrap();
+        assert_eq!(target.org, "acme");
+        let slot = cadence_agent::remote_cli::bound_session().expect("review binds AgentSlot");
+        assert!(slot.require_agent);
+        assert_eq!(
+            slot.mint_auth_dir.as_deref(),
+            Some(env.home.path().join("config/cadence/remote-auth").as_path())
+        );
+        std::env::remove_var("CADENCE_AUTH_DIR");
+        cadence_agent::remote_cli::unbind_managed_session();
     }
 }

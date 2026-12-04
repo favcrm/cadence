@@ -547,6 +547,7 @@ pub(crate) mod test_helpers {
             action: "dispatch",
             note: None,
             review: None,
+            task_bundle: None,
         }
     }
 }

@@ -65,6 +65,12 @@ pub struct AgentSlot {
     /// Set once the login is kept, so the line is said once and the next verb
     /// of the same invocation does not ask the board again.
     declined: AtomicBool,
+    /// Require an agent credential (never fall back to the member login,
+    /// including on wiki/stays_on_login routes). Used for `work_kind: "review"`.
+    pub require_agent: bool,
+    /// Optional member login directory to mint from when `CADENCE_AUTH_DIR`
+    /// is pinned to an empty isolation directory (e.g. `empty-auth`).
+    pub mint_auth_dir: Option<PathBuf>,
 }
 
 impl AgentSlot {
@@ -84,7 +90,17 @@ impl AgentSlot {
             claim_id,
             generation,
             declined: AtomicBool::new(false),
+            require_agent: false,
+            mint_auth_dir: None,
         }
+    }
+
+    /// Require scoped agent credentials for every verb and optionally mint
+    /// using an explicit member login directory.
+    pub fn with_require_agent(mut self, mint_auth_dir: Option<PathBuf>) -> Self {
+        self.require_agent = true;
+        self.mint_auth_dir = mint_auth_dir;
+        self
     }
 
     fn serves(&self, target: &RemoteTarget) -> bool {
@@ -155,7 +171,11 @@ pub(super) fn applies<'a>(
     surface: Surface,
     verb: &str,
 ) -> Option<&'a AgentSlot> {
-    slot.filter(|slot| slot.serves(target) && !stays_on_login(surface, verb) && !slot.declined())
+    slot.filter(|slot| {
+        slot.serves(target)
+            && (slot.require_agent || !stays_on_login(surface, verb))
+            && !slot.declined()
+    })
 }
 
 pub(super) fn platform_agent_required() -> Error {
@@ -190,7 +210,8 @@ pub(super) fn bearer(
     if let Some(cached) = read_cached(slot, target, at) {
         return Ok(Some((cached, Source::Cached)));
     }
-    match mint(slot, target, dir, deadline)? {
+    let mint_dir = slot.mint_auth_dir.as_deref().unwrap_or(dir);
+    match mint(slot, target, mint_dir, deadline)? {
         Minted::Credential(cred) => {
             // A cache that cannot be written only costs the next process a mint.
             let _ = write_cache(slot, &cred);
