@@ -3,6 +3,7 @@ import type { WikiScope } from "./scope";
 import type { Route } from "../../lib/router";
 import Link from "../../ui/Link";
 import { IconFolder, IconLock, IconWiki } from "../../ui/icons";
+import { ScreenLoading } from "../../ui/ScreenLoading";
 import { breadcrumbs } from "./paths";
 import { wikiBlob, type WikiKind } from "./api";
 import { sessionKey } from "../../lib/sessionKey";
@@ -184,11 +185,7 @@ export function WikiImage({ path, className, alt }: { path: string; className?: 
 
 export function Loading({ what }: { what: string }) {
   const t = useTranslate();
-  return (
-    <div className="wk-loading" role="status">
-      {t(what)}
-    </div>
-  );
+  return <ScreenLoading variant="card" label={t(what)} className="wk-loading" />;
 }
 
 export function Failure({ what, error, onRetry }: { what: string; error: string; onRetry?: () => void }) {

@@ -9,6 +9,7 @@ import {
 } from "react";
 import Button from "../../ui/Button";
 import { IconRefresh } from "../../ui/icons";
+import { ScreenLoading } from "../../ui/ScreenLoading";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { privateFetch, withPrivateOperation } from "../../lib/privateSession";
 import {
@@ -119,7 +120,7 @@ function NativePlatformAccount() {
       )}
 
       {!data && loading && (
-        <div className="account-state" role="status">{t("Loading account…")}</div>
+        <ScreenLoading variant="card" label={t("Loading account…")} />
       )}
 
       {data?.configured === false && (
@@ -624,7 +625,7 @@ function HostedBilling({
       )}
 
       {!data && !unsupported && loading && (
-        <div className="account-state" role="status">{t("Loading billing…")}</div>
+        <ScreenLoading variant="card" label={t("Loading billing…")} />
       )}
 
       {data && !unsupported && (

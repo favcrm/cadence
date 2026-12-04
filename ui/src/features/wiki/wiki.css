@@ -207,13 +207,7 @@
 }
 
 .wk-loading {
-  border: 1px solid var(--color-ink-700);
-  background: var(--color-ink-850);
-  border-radius: 0.5rem;
-  padding: 16px 18px;
   margin-bottom: 14px;
-  color: var(--color-ink-500);
-  font-size: var(--text-secondary);
 }
 
 .wk-failure {

@@ -5953,3 +5953,131 @@ button.turnsource:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* CAD-3018: Scoped >_ Brand Pulse loading for screen first loads and full-view initial data gates.
+   Reveals after a 120ms anti-flash grace so fast cached reads never flicker. */
+.screen-loading {
+  opacity: 0;
+  animation: screen-loading-reveal 160ms ease-out 120ms both;
+}
+.screen-loading--route {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.85rem;
+  min-height: min(44vh, 22rem);
+  padding: 2.5rem 1.5rem;
+  text-align: center;
+  border-radius: 0.75rem;
+  background: radial-gradient(
+    circle at 50% 45%,
+    color-mix(in srgb, var(--cadence-logo-start, #2DD4BF) 9%, transparent),
+    transparent 62%
+  );
+}
+.screen-loading--card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--color-ink-700);
+  background: var(--board-surface-recessed, var(--color-ink-875));
+}
+.screen-loading--card::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 30%,
+    var(--cadence-logo-start, #2DD4BF) 48%,
+    var(--cadence-logo-end, #22D3EE) 54%,
+    transparent 70%,
+    transparent 100%
+  );
+  background-size: 260% 100%;
+  animation: cad-card-sweep 2s ease-in-out infinite;
+  opacity: 0.55;
+}
+.screen-loading-label {
+  font-size: var(--text-secondary);
+  font-weight: 500;
+  color: var(--color-ink-300);
+}
+.screen-loading--card .screen-loading-label {
+  color: var(--color-ink-400);
+}
+.brand-pulse-svg {
+  display: block;
+  flex: none;
+}
+.brand-pulse-ring {
+  fill: none;
+  stroke: color-mix(in srgb, var(--cadence-logo-start, #2DD4BF) 18%, transparent);
+}
+.brand-pulse-arc {
+  fill: none;
+  stroke-linecap: round;
+  stroke-dasharray: 240 1600;
+  transform-origin: 512px 512px;
+  animation: cad-brand-orbit 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+.brand-pulse-chevron {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 585;
+  stroke-dashoffset: 0;
+  animation: cad-brand-chevron 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.brand-pulse-cursor {
+  transform-origin: 728px 696px;
+  animation: cad-brand-cursor 1.4s ease-in-out infinite;
+}
+@keyframes screen-loading-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes cad-card-sweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@keyframes cad-brand-orbit {
+  to { transform: rotate(360deg); }
+}
+@keyframes cad-brand-chevron {
+  0%, 100% { stroke-dashoffset: 0; opacity: 0.96; }
+  45% { stroke-dashoffset: 165; opacity: 0.65; }
+  55% { stroke-dashoffset: 165; opacity: 0.7; }
+}
+@keyframes cad-brand-cursor {
+  0%, 100% { opacity: 0.35; transform: scaleX(0.84); }
+  45%, 55% { opacity: 1; transform: scaleX(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen-loading {
+    animation: none;
+    opacity: 1;
+  }
+  .screen-loading--card::after,
+  .brand-pulse-arc,
+  .brand-pulse-chevron,
+  .brand-pulse-cursor {
+    animation: none;
+  }
+  .brand-pulse-chevron {
+    stroke-dashoffset: 0;
+    opacity: 0.92;
+  }
+  .brand-pulse-cursor {
+    opacity: 0.85;
+    transform: none;
+  }
+}

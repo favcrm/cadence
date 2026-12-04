@@ -1,5 +1,6 @@
 import type { ResourceState } from "../lib/cache";
 import { useLocale } from "../lib/locale";
+import { ScreenLoading } from "./ScreenLoading";
 
 function clock(ms: number | null, locale: string): string {
   return ms === null ? "never" : new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(ms);
@@ -39,11 +40,7 @@ export function ResourceGate({
 }) {
   const { t } = useLocale();
   if (state.status === "loading") {
-    return (
-      <div className="card mb-4 px-4 py-5 text-secondary text-ink-400" role="status">
-        {t(loading)}
-      </div>
-    );
+    return <ScreenLoading variant="card" label={t(loading)} className="mb-4" />;
   }
   if (state.status === "failed") {
     return (
