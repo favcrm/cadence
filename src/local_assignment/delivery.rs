@@ -176,6 +176,16 @@ pub fn deliver_kickoff_with_adapter(
             }
         }
         (text, context_note_path(state, kickoff))
+    } else if let Some(review) = kickoff.review.as_ref() {
+        let text = review_kickoff_line(&target, kickoff, review);
+        crate::local_assignment::reporting::store_kickoff_binding(
+            state,
+            &target.org,
+            &target.endpoint,
+            kickoff,
+            &text,
+        )?;
+        (text, context_note_path(state, kickoff))
     } else {
         let mut context = require_context(&target, kickoff, wake_timeout)?;
         let staged =
@@ -858,6 +868,58 @@ pub fn write_note(dir: &Path, kickoff: &Kickoff, context: &Value) -> Result<Path
         file.sync_all()?;
     }
     Ok(path)
+}
+
+fn review_kickoff_line(
+    target: &RemoteTarget,
+    kickoff: &Kickoff,
+    review: &crate::local_assignment::reporting::ReviewKickoffMeta,
+) -> String {
+    let clean = |raw: &str, max: usize| -> String {
+        raw.chars()
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .take(max)
+            .collect()
+    };
+    let mut line = format!(
+        "Staged review {} for issue {}. Use `cadence --org {}` explicitly (never change global org selection; your reviewer credential directory is pre-configured). Run: (1) `cadence --org {} issue claim {} --harness omp --session-id {}`; (2) inspect the target via `cadence --org {} issue review diff {}` (for PRs) or the read-only checkout at {}; (3) submit your verdict via `cadence --org {} issue review submit {} --decision <pass|revise|blocked> --text <markdown>`.",
+        review.review_id,
+        kickoff.issue_id,
+        target.org,
+        target.org,
+        review.review_id,
+        kickoff.alias,
+        target.org,
+        review.review_id,
+        kickoff.worktree,
+        target.org,
+        review.review_id,
+    );
+    if let Some(slot) = review
+        .slot
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        line.push_str(&format!(" Slot: {}.", clean(slot, 120)));
+    }
+    if let Some(rev_target) = review
+        .target
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        line.push_str(&format!(" Target: {}.", clean(rev_target, 300)));
+    }
+    if let Some(brief) = review
+        .brief
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+    {
+        line.push_str(&format!(" Brief: {}", clean(brief, 2000)));
+    }
+    line
 }
 
 fn kickoff_line(

@@ -575,6 +575,7 @@ fn make_kickoff<'a>(worktree: &'a str, profile_id: Option<&'a str>) -> Kickoff<'
         profile_id,
         action: "dispatch",
         note: None,
+        review: None,
     }
 }
 

@@ -430,6 +430,12 @@ pub enum IssueAction {
         /// recorded.
         #[arg(long, value_name = "REASON")]
         take_over: Option<String>,
+        /// Harness name for hosted `revjob_*` review claims (e.g. `omp`).
+        #[arg(long)]
+        harness: Option<String>,
+        /// Runner session identifier for hosted `revjob_*` review claims.
+        #[arg(long)]
+        session_id: Option<String>,
     },
     /// Ack a lane's change to a code area its PROJECT.md `areas:` gives
     /// to another owner (CAD-378): clears that Needs-you row. The daemon

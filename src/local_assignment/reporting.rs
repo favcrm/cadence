@@ -62,6 +62,19 @@ struct KickoffFile {
     /// Dispatcher-pinned private app update package bound to this turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     private_app_package: Option<PrivateAppPackageCustody>,
+    /// Hosted assignment `work_kind` when not `dev` (e.g. `"review"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_kind: Option<String>,
+}
+
+/// Pinned `work_kind: "review"` kickoff metadata passed in-memory on [`Kickoff`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewKickoffMeta {
+    pub review_id: String,
+    pub slot: Option<String>,
+    pub target: Option<String>,
+    pub brief: Option<String>,
+    pub profile_id: Option<String>,
 }
 
 fn pinned_issuer(value: &str) -> bool {
@@ -237,6 +250,8 @@ pub struct HostedBindingTarget {
     pub generation: u64,
     /// Turn-assigned private app package custody when attached at dispatch.
     pub private_app_package: Option<PrivateAppPackageCustody>,
+    /// Hosted assignment `work_kind` when not `dev` (e.g. `"review"`).
+    pub work_kind: Option<String>,
 }
 
 /// Where a session's own credential for this kickoff is cached, beside its
@@ -487,6 +502,7 @@ pub fn hosted_binding_target(
         claim_id: file.claim_id,
         generation: file.generation,
         private_app_package: file.private_app_package,
+        work_kind: file.work_kind,
     }))
 }
 
@@ -539,6 +555,7 @@ pub fn store_kickoff_binding(
             subject_id: Some(subject_id.to_string()),
             issuer: Some(issuer.to_string()),
             private_app_package: None,
+            work_kind: kickoff.review.as_ref().map(|_| "review".to_string()),
         },
     )?;
     if created {
@@ -775,6 +792,7 @@ struct Prepared {
     pending_state: String,
     pending_head: Option<String>,
     body: Value,
+    work_kind: Option<String>,
     /// Original member, when the binding recorded both pins.
     subject_id: Option<String>,
     issuer: Option<String>,
@@ -802,11 +820,38 @@ fn prepare_pending(
         let Some(message) = store.message(message_id)? else {
             return Ok((true, None));
         };
-        let Some((state, text, head)) = completion_outcome(
-            &message.state,
-            message_text(&message),
-            message_sha(&message),
-        ) else {
+        let is_review = binding.work_kind.as_deref() == Some("review");
+        let outcome = if is_review {
+            let txt = message_text(&message);
+            match message.state.as_str() {
+                "completed" | "result" => Some((
+                    "result",
+                    if txt.trim().is_empty() {
+                        Cow::Borrowed("staged review completed")
+                    } else {
+                        Cow::Borrowed(txt)
+                    },
+                    None,
+                )),
+                "failed" | "interrupted" | "cancelled" => Some((
+                    "failed",
+                    if txt.trim().is_empty() {
+                        Cow::Owned(format!("local reviewer {}", message.state))
+                    } else {
+                        Cow::Borrowed(txt)
+                    },
+                    None,
+                )),
+                _ => None,
+            }
+        } else {
+            completion_outcome(
+                &message.state,
+                message_text(&message),
+                message_sha(&message),
+            )
+        };
+        let Some((state, text, head)) = outcome else {
             return Ok((true, None));
         };
         let identity = super::wire::ReportIdentity {
@@ -814,10 +859,11 @@ fn prepare_pending(
             claim_id: &binding.claim_id,
             generation: binding.generation,
         };
-        let bounded = super::wire::bounded_report_text(
+        let bounded = super::wire::bounded_report_text_kind(
             &identity,
             state,
             head.as_deref(),
+            binding.work_kind.as_deref(),
             message_id,
             text.as_ref(),
         )?;
@@ -835,11 +881,12 @@ fn prepare_pending(
         claim_id: &binding.claim_id,
         generation: binding.generation,
     };
-    let body = super::wire::report_body(
+    let body = super::wire::report_body_kind(
         &identity,
         &state,
         binding.pending_text.as_deref(),
         binding.pending_head.as_deref(),
+        binding.work_kind.as_deref(),
     )?;
     Ok((
         true,
@@ -853,6 +900,7 @@ fn prepare_pending(
             pending_state: state,
             pending_head: binding.pending_head.clone(),
             body,
+            work_kind: binding.work_kind.clone(),
             subject_id: binding.subject_id,
             issuer: binding.issuer,
         }),
@@ -908,15 +956,21 @@ fn classify_reply(prepared: &Prepared, status: u16, body: &Value) -> Result<Repo
                 "hosted report receipt did not match this claim",
             ));
         }
-        if prepared.pending_state == "result"
-            && assignment.reported_head_sha.as_deref() != prepared.pending_head.as_deref()
-        {
-            return Err(Error::rejected(
-                "hosted report receipt did not carry the reported commit",
-            ));
-        }
-        if prepared.pending_state != "result" && assignment.reported_head_sha.is_some() {
-            return Err(Error::rejected("hosted failure receipt carried a commit"));
+        if prepared.work_kind.as_deref() == Some("review") {
+            if assignment.reported_head_sha.is_some() {
+                return Err(Error::rejected("hosted review receipt carried a commit"));
+            }
+        } else {
+            if prepared.pending_state == "result"
+                && assignment.reported_head_sha.as_deref() != prepared.pending_head.as_deref()
+            {
+                return Err(Error::rejected(
+                    "hosted report receipt did not carry the reported commit",
+                ));
+            }
+            if prepared.pending_state != "result" && assignment.reported_head_sha.is_some() {
+                return Err(Error::rejected("hosted failure receipt carried a commit"));
+            }
         }
         return Ok(ReportAck::Accepted);
     }
@@ -1060,6 +1114,7 @@ mod tests {
             profile_id: None,
             action: "dispatch",
             note: None,
+            review: None,
         }
     }
 
@@ -1308,6 +1363,7 @@ mod tests {
             pending_state: "result".to_string(),
             pending_head: Some(SHA.to_string()),
             body: json!({}),
+            work_kind: None,
             subject_id: Some("user_member".to_string()),
             issuer: Some("https://hosted-report.invalid".to_string()),
         };

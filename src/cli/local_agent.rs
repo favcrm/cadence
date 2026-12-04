@@ -559,6 +559,7 @@ mod context_snapshots {
             profile_id: None,
             action: "dispatch",
             note: None,
+            review: None,
         };
         let first = write_note(dir.path(), &kickoff, &json!({"issue": "original work"}))
             .expect("first context");

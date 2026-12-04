@@ -57,6 +57,11 @@ impl Shared {
                 "params 'launch_workdir' is set by the daemon, not the caller",
             ));
         }
+        if parsed.get("cadence_auth_dir").is_some() {
+            return Err(Error::rejected(
+                "params 'cadence_auth_dir' is set by the daemon, not the caller",
+            ));
+        }
         let mut defaulted = false;
         // CAD-556: `pm.yaml [host] confine_pi_workers` is the pm-level
         // default a bare `join … pi` picks up — an explicit `confine`
@@ -1297,6 +1302,11 @@ impl Shared {
             if key == "launch_workdir" {
                 return Err(Error::rejected(
                     "params 'launch_workdir' is set by the daemon, not the caller",
+                ));
+            }
+            if key == "cadence_auth_dir" {
+                return Err(Error::rejected(
+                    "params 'cadence_auth_dir' is set by the daemon, not the caller",
                 ));
             }
             proto::param_key(key)?;

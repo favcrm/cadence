@@ -143,7 +143,16 @@ fn parse_spawn_spec(value: Option<&Value>) -> Result<Option<super::SpawnSpec>> {
     for key in obj.keys() {
         if !matches!(
             key.as_str(),
-            "runner_id" | "provider" | "model" | "effort" | "repo" | "profile_id"
+            "runner_id"
+                | "provider"
+                | "model"
+                | "effort"
+                | "repo"
+                | "profile_id"
+                | "review_id"
+                | "slot"
+                | "target"
+                | "brief"
         ) {
             return Err(Error::rejected(
                 "assignment spawn contains an unknown or disallowed field",
@@ -189,6 +198,42 @@ fn parse_spawn_spec(value: Option<&Value>) -> Result<Option<super::SpawnSpec>> {
         Some(Value::String(id)) if prefixed_id(id, "ap_") => Some(id.clone()),
         _ => return Err(Error::rejected("assignment spawn profile_id is invalid")),
     };
+    let review_id = match obj.get("review_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(id)) if prefixed_id(id, "revjob_") && id.len() <= 207 => {
+            Some(id.clone())
+        }
+        _ => return Err(Error::rejected("assignment spawn review_id is invalid")),
+    };
+    let slot = match obj.get("slot") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s))
+            if !s.trim().is_empty()
+                && s.len() <= 120
+                && !s.bytes().any(|byte| byte.is_ascii_control()) =>
+        {
+            Some(s.trim().to_string())
+        }
+        _ => return Err(Error::rejected("assignment spawn slot is invalid")),
+    };
+    let target = match obj.get("target") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(t))
+            if !t.trim().is_empty()
+                && t.len() <= 500
+                && !t.bytes().any(|byte| byte.is_ascii_control()) =>
+        {
+            Some(t.trim().to_string())
+        }
+        _ => return Err(Error::rejected("assignment spawn target is invalid")),
+    };
+    let brief = match obj.get("brief") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(b)) if !b.trim().is_empty() && b.len() <= 8000 && !b.contains('\0') => {
+            Some(b.clone())
+        }
+        _ => return Err(Error::rejected("assignment spawn brief is invalid")),
+    };
     Ok(Some(super::SpawnSpec {
         runner_id,
         provider,
@@ -196,6 +241,10 @@ fn parse_spawn_spec(value: Option<&Value>) -> Result<Option<super::SpawnSpec>> {
         effort,
         repo,
         profile_id,
+        review_id,
+        slot,
+        target,
+        brief,
     }))
 }
 
@@ -469,6 +518,18 @@ impl Assignment {
             if let Some(profile_id) = &spawn.profile_id {
                 obj["profile_id"] = json!(profile_id);
             }
+            if let Some(review_id) = &spawn.review_id {
+                obj["review_id"] = json!(review_id);
+            }
+            if let Some(slot) = &spawn.slot {
+                obj["slot"] = json!(slot);
+            }
+            if let Some(target) = &spawn.target {
+                obj["target"] = json!(target);
+            }
+            if let Some(brief) = &spawn.brief {
+                obj["brief"] = json!(brief);
+            }
             row["spawn"] = obj;
         }
         if let Some(resume) = &self.resume {
@@ -576,7 +637,7 @@ fn parse_references(value: &Value, issue: &str) -> Result<()> {
 /// fields: an older board ignores a header and would reject anything else.
 pub(super) const CLIENT_FEATURES_HEADER: &str = "X-Cadence-Client-Features";
 pub(super) const CLIENT_FEATURES: &str =
-    "assignment-unknown-keys,event-unknown-types,target-agent,daemon-spawn,daemon-resume,work-kind.research,work-kind.design,work-kind.business,work-kind.manual,result-deliverable,claim-session";
+    "assignment-unknown-keys,event-unknown-types,target-agent,daemon-spawn,daemon-resume,work-kind.research,work-kind.design,work-kind.business,work-kind.manual,work-kind.review,result-deliverable,claim-session";
 
 pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
     let Some(object) = value.as_object() else {
@@ -734,6 +795,13 @@ pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
     };
     let spawn = parse_spawn_spec(value.get("spawn"))?;
     let resume = parse_resume_spec(value.get("resume"))?;
+    if spawn.as_ref().is_some_and(|spec| spec.review_id.is_some())
+        && unsupported_kind.as_deref() != Some("review")
+    {
+        return Err(Error::rejected(
+            "assignment spawn review_id requires kind 'review'",
+        ));
+    }
     if (action == "resume") != resume.is_some() || (resume.is_some() && spawn.is_some()) {
         return Err(Error::rejected(
             "assignment action does not match its resume/spawn target",
@@ -907,5 +975,44 @@ mod contract_tests {
             "repo": "fav-limited/cadence",
         });
         assert!(parse_assignment(&both).is_err());
+    }
+
+    #[test]
+    fn cad3010_parses_pinned_review_spawn_and_keeps_bare_review_refused() {
+        assert!(CLIENT_FEATURES
+            .split(',')
+            .any(|feat| feat == "work-kind.review"));
+
+        let mut pinned = base_assignment();
+        pinned["kind"] = json!("review");
+        pinned["spawn"] = json!({
+            "runner_id": "lri_00000000-0000-4000-8000-000000000003",
+            "provider": "omp",
+            "repo": "favcrm/cadence",
+            "profile_id": "ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba",
+            "review_id": "revjob_00000000-0000-4000-8000-000000000099",
+            "slot": "refactor",
+            "target": "pr:favcrm/cadence#2380@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "brief": "Check diff correctness",
+        });
+        let parsed = parse_assignment(&pinned).expect("pinned review parses");
+        assert!(parsed.is_pinned_review());
+        assert_eq!(
+            parsed.spawn.as_ref().and_then(|s| s.review_id.as_deref()),
+            Some("revjob_00000000-0000-4000-8000-000000000099")
+        );
+
+        let mut bare_review = base_assignment();
+        bare_review["kind"] = json!("review");
+        let parsed_bare = parse_assignment(&bare_review).expect("bare review parses safely");
+        assert!(!parsed_bare.is_pinned_review());
+        assert_eq!(
+            parsed_bare.work_kind_refusal().unwrap().code(),
+            Some("unsupported_work_kind")
+        );
+
+        let mut bad_review_id = pinned;
+        bad_review_id["spawn"]["review_id"] = json!("not_a_review_job");
+        assert!(parse_assignment(&bad_review_id).is_err());
     }
 }

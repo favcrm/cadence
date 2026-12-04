@@ -6,12 +6,36 @@ use crate::remote_cli::RemoteTarget;
 impl Shared {
     fn spawn_hosted_worker(
         self: &Arc<Self>,
+        org: &str,
         spec: &SpawnSpec,
         worktree: &Path,
     ) -> Result<(String, String)> {
         let provider = spec.provider.as_str();
         let kind = crate::adapter::registry::default_kind(provider)?;
-        crate::adapter::registry::refuse_reviewer_pane(provider, kind, "worker")?;
+        let is_review = spec.review_id.is_some();
+        let role = if is_review { "reviewer" } else { "worker" };
+        if is_review && (provider != "omp" || kind != "managed") {
+            return Err(Error::invalid(
+                "review_harness_invalid",
+                "local staged reviews require the managed omp harness",
+            ));
+        }
+        let reviewer_auth_dir = if is_review {
+            let profile_id = spec.profile_id.as_deref().ok_or_else(|| {
+                Error::invalid(
+                    "reviewer_profile_missing",
+                    "local staged review spawn requires a profile_id",
+                )
+            })?;
+            Some(events::resolve_reviewer_auth_dir(
+                &self.state_dir,
+                org,
+                profile_id,
+            )?)
+        } else {
+            None
+        };
+        crate::adapter::registry::refuse_reviewer_pane(provider, kind, role)?;
         self.kickoff_launch_policy(
             provider,
             kind,
@@ -44,11 +68,20 @@ impl Shared {
         if let Some(effort) = spec.effort.as_deref() {
             launch.insert("effort".to_string(), json!(effort));
         }
+        if is_review {
+            launch.insert("disabled_tools".to_string(), json!(["edit", "write"]));
+        }
         let launch_val = Value::Object(launch.clone());
         if !launch.is_empty() {
             crate::adapter::registry::validate_launch_params(provider, kind, &launch_val)?;
         }
-        let params_str = (!launch.is_empty()).then(|| launch_val.to_string());
+        if let Some(auth_dir) = reviewer_auth_dir.as_ref() {
+            launch.insert(
+                "cadence_auth_dir".to_string(),
+                json!(auth_dir.to_string_lossy().as_ref()),
+            );
+        }
+        let params_str = (!launch.is_empty()).then(|| Value::Object(launch).to_string());
         let profile_instructions = spawn_agent_instructions(spec.profile_id.as_deref());
         let cwd = std::fs::canonicalize(worktree)
             .map_err(|_| Error::rejected("Working directory must exist"))?;
@@ -56,7 +89,7 @@ impl Shared {
             alias: &alias,
             provider,
             endpoint_kind: kind,
-            role: "worker",
+            role,
             cwd: &cwd.to_string_lossy(),
             sandbox: "read-only",
             instructions: profile_instructions.as_deref(),
@@ -414,6 +447,7 @@ impl Shared {
 
                         let shared_spawn = self.clone();
                         let active_for_spawn = Arc::clone(&active_lanes);
+                        let spawn_org = binding.org().to_string();
                         let max_spawn_lanes = binding
                             .spawn_policy()
                             .filter(|policy| policy.spawn_allowed)
@@ -426,7 +460,8 @@ impl Shared {
                                         active_for_spawn.lock().unwrap_or_else(|e| e.into_inner());
                                     reserve_spawn_slot(&mut lanes, assignment_id, max_spawn_lanes)?;
                                 }
-                                let spawned = shared_spawn.spawn_hosted_worker(spec, worktree);
+                                let spawned =
+                                    shared_spawn.spawn_hosted_worker(&spawn_org, spec, worktree);
                                 let mut lanes =
                                     active_for_spawn.lock().unwrap_or_else(|e| e.into_inner());
                                 match spawned {
@@ -828,5 +863,100 @@ mod tests {
             .cloned()
             .collect();
         shared.stop_ctls(&ctls);
+    }
+
+    #[test]
+    fn cad3010_resolve_reviewer_auth_dir_fails_closed_when_missing_or_insecure() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::Builder::new().prefix("c3010").tempdir().unwrap();
+        let state = dir.path();
+        let profile = "ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba";
+        let org = "fav-limited";
+
+        // Invalid profile_id fails closed.
+        let bad_prof =
+            super::events::resolve_reviewer_auth_dir(state, org, "../escape").unwrap_err();
+        assert_eq!(bad_prof.code(), Some("reviewer_auth_missing"));
+
+        // Missing directory fails closed.
+        let err = super::events::resolve_reviewer_auth_dir(state, org, profile).unwrap_err();
+        assert_eq!(err.code(), Some("reviewer_auth_missing"));
+
+        let auth = state.join("reviewers").join(profile).join("auth");
+        std::fs::create_dir_all(&auth).unwrap();
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Legacy credential.json alone is NOT enough for hosted CLI commands.
+        std::fs::write(auth.join("credential.json"), b"{}").unwrap();
+        std::fs::set_permissions(
+            auth.join("credential.json"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        assert_eq!(
+            super::events::resolve_reviewer_auth_dir(state, org, profile)
+                .unwrap_err()
+                .code(),
+            Some("reviewer_auth_missing")
+        );
+
+        // Non-private dir fails closed even with cli-<org>.json.
+        let cred = auth.join(format!("cli-{org}.json"));
+        std::fs::write(&cred, b"{}").unwrap();
+        std::fs::set_permissions(&cred, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            super::events::resolve_reviewer_auth_dir(state, org, profile)
+                .unwrap_err()
+                .code(),
+            Some("reviewer_auth_missing")
+        );
+
+        // Non-private file fails closed.
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&cred, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            super::events::resolve_reviewer_auth_dir(state, org, profile)
+                .unwrap_err()
+                .code(),
+            Some("reviewer_auth_missing")
+        );
+
+        // Valid private directory + private cli-<org>.json succeeds.
+        std::fs::set_permissions(&cred, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            super::events::resolve_reviewer_auth_dir(state, org, profile).unwrap(),
+            auth
+        );
+    }
+
+    #[test]
+    fn cad3010_rpc_register_refuses_caller_cadence_auth_dir() {
+        let dir = tempfile::Builder::new()
+            .prefix("c3010rpc")
+            .tempdir()
+            .unwrap();
+        let pm = dir.path().join("pm");
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        crate::issue::Pm::init(&pm).unwrap();
+        let opts = ServeOptions::default();
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm.to_str().unwrap());
+        let shared = std::sync::Arc::new(Shared::new(dir.path(), &opts).unwrap());
+        let err = shared
+            .rpc_register(
+                &serde_json::json!({
+                    "alias": "rev-injected",
+                    "provider": "omp",
+                    "endpoint_kind": "managed",
+                    "role": "reviewer",
+                    "cwd": wt.to_str().unwrap(),
+                    "params": serde_json::json!({ "cadence_auth_dir": "/tmp/evil" }).to_string(),
+                }),
+                std::process::id(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("cadence_auth_dir"), "{err}");
     }
 }

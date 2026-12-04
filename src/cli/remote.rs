@@ -3891,6 +3891,18 @@ mod read_contract_tests {
             ),
             ("review_claim", vec!["issue", "claim", "revjob_example"]),
             (
+                "review_claim",
+                vec![
+                    "issue",
+                    "claim",
+                    "revjob_example",
+                    "--harness",
+                    "omp",
+                    "--session-id",
+                    "omp-sess-1",
+                ],
+            ),
+            (
                 "review_submit",
                 vec![
                     "issue",
