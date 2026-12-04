@@ -16,6 +16,7 @@ import {
   displayAmount,
   formatApproxHkdFromMinor,
   formatApproxHkdFromScaled,
+  formatCustomExtraCapacity,
   formatUsagePercent,
   formatUsdFromMinor,
   formatUsdFromScaled,
@@ -351,6 +352,7 @@ function HostedBilling({
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
   const [interval, setInterval] = useState<"month" | "year">("month");
   const [activeModal, setActiveModal] = useState<"plans" | "extra" | null>(null);
+  const [customExtraDollars, setCustomExtraDollars] = useState("30");
   const [returnBanner, setReturnBanner] = useState<{ kind: "subscription" | "topup"; status: "success" | "cancel" } | null>(null);
   const [usageTab, setUsageTab] = useState<"daily" | "log" | "events" | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -705,11 +707,13 @@ function HostedBilling({
               )}
 
               {(() => {
+                const isFreePlan =
+                  account.trial?.status === "active" && account.trial.deadlineAt === null;
                 const planTitle =
                   subActive && account.plan
                     ? account.plan.name
                     : account.trial?.status === "active"
-                      ? t("Free trial")
+                      ? (isFreePlan ? t("Free plan") : t("Free trial"))
                       : t("No active plan");
                 const planUsedPct = summary.cycle
                   ? summary.cycle.usedPercent
@@ -739,7 +743,7 @@ function HostedBilling({
                         : account.plan?.status === "active"
                           ? { label: t("Active"), tone: "ok" as const }
                           : account.trial?.status === "active"
-                            ? { label: t("Trial active"), tone: "info" as const }
+                            ? (isFreePlan ? { label: t("Free forever"), tone: "info" as const } : { label: t("Trial active"), tone: "info" as const })
                             : summary.mode === "refill_only"
                               ? { label: t("Pay-as-you-go"), tone: undefined }
                               : { label: t("No active subscription"), tone: undefined };
@@ -757,7 +761,9 @@ function HostedBilling({
                           </div>
                           <p className="billing-hero-sub">
                             {summary.mode === "trial"
-                              ? t("Included trial allowance · Upgrade anytime")
+                              ? (isFreePlan
+                                  ? t("One-time starter allowance · Upgrade anytime")
+                                  : t("Included trial allowance · Upgrade anytime"))
                               : !subActive
                                 ? t("No active monthly subscription")
                                 : t("Included monthly allowance")}
@@ -833,7 +839,7 @@ function HostedBilling({
                                 : t("Optional prepaid buffer for overflow at 100%")}
                           </p>
                         </div>
-                        {account.packs.length > 0 && (
+                        {(account.customTopup?.enabled || account.packs.length > 0) && (
                           <Button
                             id="billing-open-extra"
                             size="sm"
@@ -1044,7 +1050,7 @@ function HostedBilling({
                 </BillingModal>
               )}
 
-              {activeModal === "extra" && account.packs.length > 0 && (
+              {activeModal === "extra" && (account.customTopup?.enabled || account.packs.length > 0) && (
                 <BillingModal
                   title={t("Add extra usage")}
                   sizeClass="billing-modal-extra"
@@ -1081,43 +1087,129 @@ function HostedBilling({
                       </div>
                     )}
                   </div>
-                  <div id="billing-packs" className="billing-catalog-grid">
-                    {account.packs.map((pack) => {
-                      const usd = formatUsdFromMinor(pack.chargeMinor, numLocale) ?? `${pack.chargeMinor}`;
-                      const hkd = isZh ? formatApproxHkdFromMinor(pack.chargeMinor) : null;
-                      const capacity = packCapacityLabel(account.packs, allPlans, pack);
-                      const actionKey = `pack:${pack.id}`;
-                      return (
-                        <article key={pack.id} className="card billing-catalog-card" data-pack-id={pack.id}>
-                          <div>
-                            <div className="billing-plan-card-head">
-                              <strong>{pack.label}</strong>
-                              <span className="billing-multiplier-badge">{capacity}</span>
-                            </div>
-                            <div className="billing-price-row">
-                              <span className="billing-price-usd">{usd}</span>
-                              {hkd && <span className="billing-price-hkd">{hkd}</span>}
-                            </div>
-                            <p className="billing-included-credits">
-                              {t("{capacity} standard monthly capacity").replace("{capacity}", capacity)}
-                            </p>
-                          </div>
+                  {account.customTopup?.enabled ? (() => {
+                    const customCfg = account.customTopup;
+                    const minDollars = Math.ceil(customCfg.minMinor / 100);
+                    const maxDollars = Math.floor(customCfg.maxMinor / 100);
+                    const parsedDollars = Number(customExtraDollars.trim());
+                    const validDollars =
+                      Number.isInteger(parsedDollars) &&
+                      parsedDollars >= minDollars &&
+                      parsedDollars <= maxDollars;
+                    const chargeMinor = validDollars ? parsedDollars * 100 : 0;
+                    const usdLabel = validDollars
+                      ? (formatUsdFromMinor(chargeMinor, numLocale) ?? `$${parsedDollars}.00`)
+                      : "";
+                    const hkdLabel = validDollars && isZh ? formatApproxHkdFromMinor(chargeMinor) : null;
+                    const capacity = validDollars
+                      ? formatCustomExtraCapacity(chargeMinor, customCfg, allPlans)
+                      : "—";
+                    const chips = [15, 30, 50, 100].filter((n) => n >= minDollars && n <= maxDollars);
+                    return (
+                      <div id="billing-custom-extra" className="billing-custom-extra">
+                        <div className="billing-custom-chips" role="group" aria-label={t("Quick amounts")}>
+                          {chips.map((amt) => (
+                            <button
+                              key={amt}
+                              type="button"
+                              className="billing-interval-btn"
+                              aria-pressed={parsedDollars === amt}
+                              disabled={!customCfg.available || busyAction !== null}
+                              onClick={() => setCustomExtraDollars(String(amt))}
+                            >
+                              {isZh ? `${formatApproxHkdFromMinor(amt * 100) ?? ""} · $${amt}` : `$${amt}`}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="billing-custom-input-row">
+                          <label className="billing-custom-label">
+                            <span>
+                              {t("Amount (USD, ${min}–${max})")
+                                .replace("{min}", String(minDollars))
+                                .replace("{max}", String(maxDollars))}
+                            </span>
+                            <input
+                              type="number"
+                              min={minDollars}
+                              max={maxDollars}
+                              step={1}
+                              disabled={!customCfg.available || busyAction !== null}
+                              value={customExtraDollars}
+                              onChange={(event) => setCustomExtraDollars(event.target.value)}
+                            />
+                          </label>
                           <Button
-                            full
                             size="sm"
                             variant="primary"
-                            disabled={!pack.available || busyAction !== null}
-                            loading={busyAction === actionKey}
-                            onClick={() => void runAction(actionKey, "/api/account/billing/topup", { pack: pack.id })}
+                            disabled={!customCfg.available || !validDollars || busyAction !== null}
+                            loading={busyAction === "topup:custom"}
+                            onClick={() =>
+                              validDollars &&
+                              void runAction("topup:custom", "/api/account/billing/topup", {
+                                amount: `${parsedDollars}.000000`,
+                              })
+                            }
                           >
-                            {pack.available ? t("Buy pack") : t("Unavailable")}
+                            {validDollars
+                              ? t("Add {amount}").replace("{amount}", usdLabel)
+                              : t("Add extra usage")}
                           </Button>
-                        </article>
-                      );
-                    })}
-                  </div>
+                        </div>
+                        <p className="billing-included-credits">
+                          {t("Adds {capacity} standard monthly capacity")
+                            .replace("{capacity}", capacity)}
+                          {hkdLabel ? ` · ${hkdLabel}` : ""}
+                        </p>
+                        {!customCfg.available ? (
+                          <p className="billing-disclosure">
+                            {t("An active Basic, Pro, or Ultra plan is required before adding extra usage.")}
+                          </p>
+                        ) : (
+                          <p className="billing-disclosure">
+                            {t("Extra usage is priced 50% above the Basic plan rate. Upgrade to Pro or Ultra for steady usage.")}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })() : (
+                    <div id="billing-packs" className="billing-catalog-grid">
+                      {account.packs.map((pack) => {
+                        const usd = formatUsdFromMinor(pack.chargeMinor, numLocale) ?? `${pack.chargeMinor}`;
+                        const hkd = isZh ? formatApproxHkdFromMinor(pack.chargeMinor) : null;
+                        const capacity = packCapacityLabel(account.packs, allPlans, pack);
+                        const actionKey = `pack:${pack.id}`;
+                        return (
+                          <article key={pack.id} className="card billing-catalog-card" data-pack-id={pack.id}>
+                            <div>
+                              <div className="billing-plan-card-head">
+                                <strong>{pack.label}</strong>
+                                <span className="billing-multiplier-badge">{capacity}</span>
+                              </div>
+                              <div className="billing-price-row">
+                                <span className="billing-price-usd">{usd}</span>
+                                {hkd && <span className="billing-price-hkd">{hkd}</span>}
+                              </div>
+                              <p className="billing-included-credits">
+                                {t("{capacity} standard monthly capacity").replace("{capacity}", capacity)}
+                              </p>
+                            </div>
+                            <Button
+                              full
+                              size="sm"
+                              variant="primary"
+                              disabled={!pack.available || busyAction !== null}
+                              loading={busyAction === actionKey}
+                              onClick={() => void runAction(actionKey, "/api/account/billing/topup", { pack: pack.id })}
+                            >
+                              {pack.available ? t("Buy pack") : t("Unavailable")}
+                            </Button>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
                   <ul className="billing-explainer-list">
-                    <li>{t("Monthly or trial allowance is always used first; extra usage activates automatically at 100%.")}</li>
+                    <li>{t("Monthly or starter allowance is always used first; extra usage activates automatically at 100%.")}</li>
                     <li>{t("Prepaid · Never expires · No surprise overage bills")}</li>
                   </ul>
                   {isZh && (

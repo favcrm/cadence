@@ -923,3 +923,33 @@
     flex-wrap: wrap;
   }
 }
+.billing-custom-extra {
+  display: grid;
+  gap: 0.75rem;
+}
+.billing-custom-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.billing-custom-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+.billing-custom-label {
+  display: grid;
+  gap: 0.375rem;
+  font-size: var(--text-label);
+  color: var(--color-ink-300);
+}
+.billing-custom-label input {
+  block-size: 2.375rem;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 0.5rem;
+  background: var(--color-ink-900);
+  color: var(--color-ink-100);
+  font-variant-numeric: tabular-nums;
+}
