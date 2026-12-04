@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type CSSProperties } from "react";
+import { useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocaleTag } from "../../../lib/locale";
 import { beginPrivateOperation, type PrivateOperation } from "../../../lib/privateSession";
 import type { SheetCell, SheetCellStyle, WorkbookSheets } from "./vendor/xlsx-sheets";
@@ -62,7 +62,9 @@ function cellStyle(cell: SheetCell | undefined, style: SheetCellStyle | undefine
   };
 }
 
-export default function WorkbookPreview({ href, bytes: directBytes, title }: { href?: string; bytes?: ArrayBuffer; title: string }) {
+export default function WorkbookPreview({
+  href, bytes: directBytes, title, pendingPreview,
+}: { href?: string; bytes?: ArrayBuffer; title: string; pendingPreview?: ReactNode }) {
   const zh = useLocaleTag() === "zh-TW";
   const id = useId();
   const [state, setState] = useState<State>({ status: "loading" });
@@ -102,7 +104,7 @@ export default function WorkbookPreview({ href, bytes: directBytes, title }: { h
     return () => { active = false; operation?.dispose(); };
   }, [href, directBytes]);
 
-  if (state.status === "loading") return <div className="workbook-status" role="status">{zh ? "正在載入試算表…" : "Loading workbook…"}</div>;
+  if (state.status === "loading") return pendingPreview ?? <div className="workbook-status" role="status">{zh ? "正在載入試算表…" : "Loading workbook…"}</div>;
   if (state.status === "error") return <div className="workbook-status" role="alert">{zh ? "無法預覽此試算表。檔案可能無法使用、格式不支援或超過大小限制。" : "This workbook cannot be previewed. It may be unavailable, unsupported, or too large."}</div>;
   const { workbook } = state;
   const sheet = workbook.sheets[selected];

@@ -50,6 +50,7 @@ import WikiAccessPanel from "./WikiAccessPanel";
 import TrashPane from "./TrashPane";
 import { ManagedFilePane, ManagedList } from "./ManagedFileViews";
 import WikiHome from "./WikiHome";
+import { WikiFileHeaderSkeleton, WikiFileLoadingStage } from "./WikiLoading";
 import "./wiki.css";
 
 /**
@@ -92,6 +93,8 @@ type Open =
   | { path: string; kind: "dir"; listing: WikiListing }
   | { path: string; kind: "file"; page: WikiPage };
 
+type OpenError = { status: number; message: string; at?: string };
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -127,12 +130,13 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([""]));
   const [dirError, setDirError] = useState<Record<string, string>>({});
   const [opened, setOpen] = useState<{ at?: string; value: Open } | null>(null);
-  // A same-path pin change must hide the previous text before the read effect runs.
-  const open = opened && opened.at === route.at ? opened.value : null;
-  const [openError, setOpenError] = useState<{ status: number; message: string; at?: string } | null>(null);
+  const open = opened && opened.value.path === current && opened.at === route.at ? opened.value : null;
+  const [failure, setOpenError] = useState<{ path: string; at?: string; value: OpenError } | null>(null);
+  const openError = failure && failure.path === current && failure.at === route.at ? failure.value : null;
   const [tick, setTick] = useState(0);
   const [missingRoot, setMissingRoot] = useState(false);
   const chooseStartPage = useRef(Boolean(scope && current === root && route.mode === "browse"));
+  const pane = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!chooseStartPage.current || !children[root]) return;
@@ -281,11 +285,15 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
       } catch (error) {
         if (cancelled) return;
         setOpenError({
-          status: error instanceof WikiError ? error.status : 0,
-          message: message(error),
-          // Only a definitive revision refusal suppresses retry; transient
-          // service or network failures must remain retryable at the same pin.
-          ...(route.at !== undefined && unavailableRevision(error) ? { at: route.at } : {}),
+          path,
+          at: route.at,
+          value: {
+            status: error instanceof WikiError ? error.status : 0,
+            message: message(error),
+            // Only a definitive revision refusal suppresses retry; transient
+            // service or network failures must remain retryable at the same pin.
+            ...(route.at !== undefined && unavailableRevision(error) ? { at: route.at } : {}),
+          },
         });
       }
     })();
@@ -333,7 +341,7 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
           trash={!home && trashHref ? { href: trashHref, active: trashMode } : undefined}
         />
 
-        <div className="wk-pane" data-mode={route.mode}>
+        <div className="wk-pane" data-mode={route.mode} ref={pane} tabIndex={-1}>
           {managedFiles && route.file !== undefined ? (
             route.file && route.version
               ? <ManagedFilePane key={`${route.file}:${route.version}`} id={route.file} version={route.version} readOnly={readOnly} navHref={fileHref} onChange={onManagedChange} />
@@ -403,6 +411,10 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
               managedFiles={managedFiles}
               onToast={onToast}
               onRefresh={refresh}
+              onRetryOpen={() => {
+                pane.current?.focus({ preventScroll: true });
+                refresh();
+              }}
               onFail={fail}
             />
           )}
@@ -475,12 +487,13 @@ function BrowsePane({
   managedFiles,
   onToast,
   onRefresh,
+  onRetryOpen,
   onFail,
 }: {
   scope?: WikiScope;
   missingRoot: boolean;
   open: Open | null;
-  error: { status: number; message: string; at?: string } | null;
+  error: OpenError | null;
   path: string;
   dir: string;
   navHref: (route: Route) => string;
@@ -497,6 +510,7 @@ function BrowsePane({
   managedFiles?: boolean;
   onToast: (kind: "ok" | "err" | "warn", text: string) => void;
   onRefresh: () => void;
+  onRetryOpen: () => void;
   onFail: (error: unknown, verb: string) => void;
 }) {
   const t = useTranslate();
@@ -556,11 +570,18 @@ function BrowsePane({
     return (
       <>
         <Bar path={path} navHref={navHref} />
-        <Failure what="could not open this path" error={error.message} onRetry={onRefresh} />
+        <Failure what="could not open this path" error={error.message} onRetry={onRetryOpen} />
       </>
     );
   }
-  if (!open || open.path !== path) return <Loading what="loading the wiki…" />;
+  if (!open) {
+    const root = scope?.root ?? "";
+    if (path === root) return <Loading what="loading the wiki…" />;
+    return <div className="wk-file-preview">
+      <WikiFileHeaderSkeleton breadcrumb={<Crumbs path={root} hrefFor={(target) => navHref({ screen: "wiki", mode: "browse", path: target || null, query: null })} />} />
+      <WikiFileLoadingStage label="Opening…" />
+    </div>;
+  }
 
   const write = async () => {
     if (!creating) return;
@@ -772,8 +793,8 @@ function BlobPane({ page, blob, navHref, hosted, viewerSub, accessButton, access
         </>}
       />
       {accessPanel}
-      {error ? <Failure what="could not open this file" error={error} /> : <div className="wk-pstage">
-        {loading ? <Loading what="loading the file…" /> : blob === "image" && src ? (
+      {error ? <Failure what="could not open this file" error={error} /> : loading ? <WikiFileLoadingStage label="Loading file contents…" /> : <div className="wk-pstage">
+        {blob === "image" && src ? (
           <img className="wk-img" src={src} alt={name} />
         ) : blob === "video" && src ? (
           <video className="wk-video" src={src} controls preload="metadata">
