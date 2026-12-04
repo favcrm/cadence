@@ -75,14 +75,15 @@ export default function ComposerModelControls({
   const [open, setOpen] = useState<"model" | "effort" | null>(null);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
-  const [view, setView] = useState<MasterModelsView | null>(null);
-  const [catalogue, setCatalogue] = useState<MasterModelsView | null>(null);
+  const [catalogue, setCatalogue] = useState<{ conversation: string | undefined; view: MasterModelsView } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ kind: "model" | "effort"; id: string } | null>(null);
 
   const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
   const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const catalogueRequest = useRef(0);
+  const activeSource = catalogue?.conversation === conversation ? catalogue?.view ?? null : null;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [popPos, setPopPos] = useState<{
     left: number;
@@ -126,35 +127,32 @@ export default function ComposerModelControls({
   }, [open]);
 
   const loadModels = useCallback(() => {
+    const request = ++catalogueRequest.current;
     setLoading(true);
     api
       .masterModels(conversation)
       .then((m) => {
-        const parsed = masterModelsOptions(m);
-        setView(parsed);
-        setCatalogue(parsed);
+        if (request !== catalogueRequest.current) return;
+        setCatalogue({ conversation, view: masterModelsOptions(m) });
         setError(null);
       })
       .catch((e: unknown) => {
+        if (request !== catalogueRequest.current) return;
         const message = e instanceof ApiError ? e.message : String(e);
         setError(message);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (request === catalogueRequest.current) setLoading(false);
+      });
   }, [conversation]);
 
   useEffect(() => {
     if (!canPickModel || !modelId) return;
-    let current = true;
-    api
-      .masterModels(conversation)
-      .then((m) => {
-        if (current) setCatalogue(masterModelsOptions(m));
-      })
-      .catch(() => undefined);
+    loadModels();
     return () => {
-      current = false;
+      catalogueRequest.current += 1;
     };
-  }, [canPickModel, conversation, modelId]);
+  }, [canPickModel, loadModels, modelId]);
 
   const closeMenu = useCallback(
     (restoreFocus: boolean) => {
@@ -195,10 +193,10 @@ export default function ComposerModelControls({
     if (!pending) return;
     const current =
       pending.kind === "model"
-        ? (master?.model ?? row?.model_reported ?? row?.model_configured)
+        ? (activeSource?.model ?? modelId)
         : (master?.effort ?? row?.effort_reported ?? row?.effort);
     if (pickLanded(pending.kind, pending.id, current)) setPending(null);
-  }, [pending, master, row]);
+  }, [activeSource, pending, modelId, master, row]);
 
   useEffect(() => {
     if (!pending) return;
@@ -206,9 +204,13 @@ export default function ComposerModelControls({
     return () => clearTimeout(timer);
   }, [pending]);
 
-  const activeSource = view ?? catalogue;
+  const pendingModel = pending?.kind === "model" ? pending.id : null;
+  // The catalogue reports the effective choice for this conversation. The
+  // runtime can still report the model that served its previous turn.
+  const selectedModelId = pendingModel ?? activeSource?.model ?? modelId;
   const activeEntry: ModelOption | undefined =
-    activeSource?.models.find((m) => m.id === (modelId ?? activeSource.model)) ??
+    activeSource?.models.find((m) => m.id === selectedModelId) ??
+    activeSource?.models.find((m) => pickLanded("model", m.id, selectedModelId)) ??
     activeSource?.models.find((m) => m.isDefault);
   const availableEfforts =
     activeEntry?.hasEffortList
@@ -221,11 +223,11 @@ export default function ComposerModelControls({
   const clampedHighlight =
     filteredModels.length === 0 ? 0 : Math.min(highlight, filteredModels.length - 1);
 
-  const pendingModel = pending?.kind === "model" ? pending.id : null;
-  const displayModelId = pendingModel ?? modelId ?? activeSource?.model ?? activeEntry?.id ?? "";
-  const displayModelLabel = pendingModel
-    ? activeSource?.models.find((model) => model.id === pendingModel)?.label ?? pendingModel
-    : (activeEntry?.id === displayModelId ? activeEntry.label : masterLabel) ?? (displayModelId || t("Default model"));
+  const displayModelId = pendingModel ?? activeEntry?.id ?? selectedModelId ?? "";
+  const displayModelLabel =
+    (activeEntry?.id === displayModelId ? activeEntry.label : null) ??
+    (modelId === displayModelId ? masterLabel : null) ??
+    (displayModelId || t("Default model"));
   const fullModelName = displayModelId && displayModelLabel !== displayModelId
     ? `${displayModelLabel} (${displayModelId})`
     : displayModelLabel;
@@ -244,7 +246,7 @@ export default function ComposerModelControls({
   const showEffortControls = canPickEffort && availableEfforts.length > 0 && effortLabel !== null;
 
   const effortHydrating =
-    canPickModel && canPickEffort && !showEffortControls && catalogue === null && view === null && modelId !== null;
+    canPickModel && canPickEffort && !showEffortControls && activeSource === null && modelId !== null;
 
   useEffect(() => {
     if (open && (!canPickModel || controlsLoading || (open === "effort" && !showEffortControls))) closeMenu(false);
@@ -359,10 +361,10 @@ export default function ComposerModelControls({
                   />
                 </div>
                 <div className="composer-pop-list">
-                  {loading && !view && (
+                  {loading && !activeSource && (
                     <p className="composer-pop-empty">{t("Reading models…")}</p>
                   )}
-                  {error && !view && (
+                  {error && !activeSource && (
                     <p className="composer-pop-empty text-fail" role="alert">
                       {error}
                     </p>
@@ -374,8 +376,7 @@ export default function ComposerModelControls({
                     <p className="composer-pop-empty">{t("No matching models")}</p>
                   )}
                   {filteredModels.map((m, idx) => {
-                    const isCurrent =
-                      activeSource?.model === m.id || modelId === m.id || masterLabel === m.label;
+                    const isCurrent = m.id === displayModelId;
                     return (
                       <button
                         key={m.id}
@@ -451,10 +452,10 @@ export default function ComposerModelControls({
                   style={popPos}
                 >
                   <div className="composer-pop-list">
-                    {loading && !view && (
+                    {loading && !activeSource && (
                       <p className="composer-pop-empty">{t("Reading levels…")}</p>
                     )}
-                    {error && !view && (
+                    {error && !activeSource && (
                       <p className="composer-pop-empty text-fail" role="alert">
                         {error}
                       </p>

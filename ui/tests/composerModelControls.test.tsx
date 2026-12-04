@@ -233,6 +233,10 @@ async function main(): Promise<void> {
   );
 
   // Land the model pick via updated master state so pending clears, then switch back to a reasoning model.
+  serverModelsPayload = {
+    ...serverModelsPayload,
+    current: { model: "deepseek/deepseek-v4.1-flash-1017", effort: null },
+  };
   await React.act(async () => {
     root.render(
       React.createElement(
@@ -255,6 +259,10 @@ async function main(): Promise<void> {
     );
   });
   await flush();
+  serverModelsPayload = {
+    ...serverModelsPayload,
+    current: { model: "thinkingmachines/inkling-2-mini", effort: "low" },
+  };
   await React.act(async () => {
     root.render(
       React.createElement(
@@ -388,6 +396,9 @@ async function main(): Promise<void> {
   );
 
   // 7. Colon-prefixed provider names are stripped from compact model pill label.
+  const inkling = serverModelsPayload.models?.find((model) => model.id === "thinkingmachines/inkling-2-mini");
+  assert(inkling, "fixture includes Inkling");
+  serverModelsPayload = { ...serverModelsPayload, current: { model: inkling.id, effort: "low" } };
   await React.act(async () => {
     root.render(
       React.createElement(
@@ -412,6 +423,48 @@ async function main(): Promise<void> {
   assert(
     host.querySelector("[data-composer-model] .composer-pill-label")?.textContent === "Inkling 2 Mini",
     "strips colon-separated provider prefix from model label",
+  );
+
+  // A default switch takes effect even while Home still reports its previous turn's model.
+  const qwen = {
+    id: "qwen/qwen4-35b-a3b",
+    label: "Qwen: Qwen4 35B A3B",
+    is_default: true,
+    efforts: [],
+    default_effort: null,
+  };
+  serverModelsPayload = {
+    current: { model: qwen.id, effort: null },
+    models: [qwen, inkling],
+    efforts: [],
+  };
+  const currentModelBtn = host.querySelector<HTMLButtonElement>("[data-composer-model]");
+  assert(currentModelBtn, "model trigger is available");
+  await React.act(async () => currentModelBtn.click());
+  const checkedSelector = '[role="menuitemradio"][aria-checked="true"]';
+  const checkedDefault = win.document.body.querySelectorAll(checkedSelector);
+  assert(
+    checkedDefault.length === 1 && checkedDefault[0]?.textContent?.includes(qwen.id) &&
+      win.document.body.querySelectorAll(".composer-pop-check").length === 1,
+    "only the effective Qwen default is checked when the last turn reported Inkling",
+  );
+  assert(currentModelBtn.textContent?.includes("Qwen4 35B A3B"), "the composer pill matches the checked model");
+
+  await React.act(async () => currentModelBtn.click());
+  serverModelsPayload = {
+    ...serverModelsPayload,
+    current: { model: inkling.id, effort: "low" },
+    efforts: ["low", "medium", "high"],
+  };
+  await React.act(async () => currentModelBtn.click());
+  const checkedOverride = win.document.body.querySelectorAll(checkedSelector);
+  assert(
+    checkedOverride.length === 1 && checkedOverride[0]?.textContent?.includes(inkling.id),
+    "an explicit conversation override takes precedence over the global default",
+  );
+  assert(
+    win.document.body.querySelector(".composer-default-badge")?.closest("button")?.textContent?.includes(qwen.id),
+    "Qwen retains the Default badge while Inkling is selected",
   );
 
   await React.act(async () => {
