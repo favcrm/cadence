@@ -35,10 +35,19 @@ export interface HostedBillingPack {
   available: boolean;
 }
 
+export interface HostedBillingCustomTopup {
+  enabled: boolean;
+  minMinor: number;
+  maxMinor: number;
+  creditNumerator: number;
+  creditDenominator: number;
+  available: boolean;
+}
+
 export interface HostedBillingTrial {
   status: "active" | "expired" | "failed";
   startedAt: string;
-  deadlineAt: string;
+  deadlineAt: string | null;
   credit: string;
   tokenCap: number;
   tokensUsed: number;
@@ -57,7 +66,7 @@ export interface HostedBillingOfferPlan {
 
 export interface HostedBillingOfferTrialTerms {
   policyId: string;
-  durationHours: number;
+  durationHours: number | null;
   credit: string;
   tokenCap: number;
 }
@@ -149,6 +158,7 @@ export interface HostedBillingAccount {
   plan: HostedBillingPlanSummary | null;
   links: { account: string; topUp?: string };
   packs: HostedBillingPack[];
+  customTopup?: HostedBillingCustomTopup | null;
   trial: HostedBillingTrial | null;
   usageSummary?: HostedBillingUsageSummary;
 }
@@ -290,7 +300,7 @@ function parseTrial(value: unknown): HostedBillingTrial | null {
     !isRecord(value) ||
     (value.status !== "active" && value.status !== "expired" && value.status !== "failed") ||
     typeof value.startedAt !== "string" ||
-    typeof value.deadlineAt !== "string" ||
+    !isNullableString(value.deadlineAt) ||
     !isScaled6(value.credit) ||
     typeof value.tokenCap !== "number" ||
     !Number.isInteger(value.tokenCap) ||
@@ -308,6 +318,36 @@ function parseTrial(value: unknown): HostedBillingTrial | null {
     credit: value.credit,
     tokenCap: value.tokenCap,
     tokensUsed: value.tokensUsed,
+  };
+}
+
+function parseCustomTopup(value: unknown): HostedBillingCustomTopup | null {
+  if (
+    !isRecord(value) ||
+    typeof value.enabled !== "boolean" ||
+    typeof value.minMinor !== "number" ||
+    !Number.isInteger(value.minMinor) ||
+    value.minMinor <= 0 ||
+    typeof value.maxMinor !== "number" ||
+    !Number.isInteger(value.maxMinor) ||
+    value.maxMinor < value.minMinor ||
+    typeof value.creditNumerator !== "number" ||
+    !Number.isInteger(value.creditNumerator) ||
+    value.creditNumerator <= 0 ||
+    typeof value.creditDenominator !== "number" ||
+    !Number.isInteger(value.creditDenominator) ||
+    value.creditDenominator < value.creditNumerator ||
+    typeof value.available !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    enabled: value.enabled,
+    minMinor: value.minMinor,
+    maxMinor: value.maxMinor,
+    creditNumerator: value.creditNumerator,
+    creditDenominator: value.creditDenominator,
+    available: value.available,
   };
 }
 
@@ -469,6 +509,16 @@ function parseHostedAccount(value: unknown): HostedBillingAccount | null {
     if (!pack) return null;
     packs.push(pack);
   }
+  let customTopup: HostedBillingCustomTopup | null | undefined;
+  if (value.customTopup !== undefined) {
+    if (value.customTopup === null) {
+      customTopup = null;
+    } else {
+      const parsedCustom = parseCustomTopup(value.customTopup);
+      if (!parsedCustom) return null;
+      customTopup = parsedCustom;
+    }
+  }
   let trial: HostedBillingTrial | null = null;
   if (value.trial !== null) {
     trial = parseTrial(value.trial);
@@ -496,6 +546,7 @@ function parseHostedAccount(value: unknown): HostedBillingAccount | null {
       ...(value.links.topUp !== undefined ? { topUp: value.links.topUp } : {}),
     },
     packs,
+    ...(customTopup !== undefined ? { customTopup } : {}),
     trial,
     ...(usageSummary !== undefined ? { usageSummary } : {}),
   };
@@ -858,6 +909,21 @@ export function planCapacityLabel(plans: readonly HostedBillingOfferPlan[], plan
   return formatRatioMultiplier(Number(current) / Number(base));
 }
 
+function smallestPositive(values: readonly bigint[]): bigint {
+  let min = 0n;
+  for (const val of values) {
+    if (val > 0n && (min === 0n || val < min)) min = val;
+  }
+  return min;
+}
+
+function formatCapacityDelta(currentMicro: bigint, baseMicro: bigint): string {
+  if (baseMicro <= 0n || currentMicro <= 0n) return "+0%";
+  const ratio = Number(currentMicro) / Number(baseMicro);
+  if (ratio < 1) return `+${Math.max(1, Math.round(ratio * 100))}%`;
+  return `+${formatRatioMultiplier(ratio)}`;
+}
+
 /** Express an extra capacity pack relative to the standard monthly plan (`+50%`, `+2×`, ...). */
 export function packCapacityLabel(
   packs: readonly HostedBillingPack[],
@@ -869,16 +935,27 @@ export function packCapacityLabel(
     .map((entry) => positiveMicroBig(entry.includedCredit))
     .filter((v) => v > 0n);
   const packSizes = packs.map((entry) => positiveMicroBig(entry.credit)).filter((v) => v > 0n);
-  const pool = monthly.length > 0 ? monthly : packSizes;
-  let base = 0n;
-  for (const val of pool) {
-    if (base === 0n || val < base) base = val;
-  }
+  const base = smallestPositive(monthly.length > 0 ? monthly : packSizes);
   const current = positiveMicroBig(pack.credit);
   if (base <= 0n || current <= 0n) return "+1×";
-  const ratio = Number(current) / Number(base);
-  if (ratio < 1) return `+${Math.max(1, Math.round(ratio * 100))}%`;
-  return `+${formatRatioMultiplier(ratio)}`;
+  return formatCapacityDelta(current, base);
+}
+
+/** Express a custom extra-usage USD charge relative to the Basic monthly allowance (`+50%`, `+1×`, ...). */
+export function formatCustomExtraCapacity(
+  chargeMinor: number,
+  customTopup: Pick<HostedBillingCustomTopup, "creditNumerator" | "creditDenominator">,
+  plans: readonly HostedBillingOfferPlan[],
+): string {
+  const monthly = plans
+    .filter((entry) => entry.period === "month")
+    .map((entry) => positiveMicroBig(entry.includedCredit))
+    .filter((v) => v > 0n);
+  const base = monthly.length > 0 ? smallestPositive(monthly) : 15_000_000n;
+  const creditMicro =
+    (BigInt(Math.max(0, chargeMinor)) * 10_000n * BigInt(customTopup.creditNumerator)) /
+    BigInt(customTopup.creditDenominator);
+  return formatCapacityDelta(creditMicro, base);
 }
 
 /** Format a usage percentage share (`<0.1%`, `1.4%`, or `null` when unavailable). */
