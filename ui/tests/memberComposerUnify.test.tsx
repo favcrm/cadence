@@ -494,6 +494,24 @@ async function main(): Promise<void> {
     const blockedFrom = requests.length;
     await React.act(async () => { blockedButton.click(); });
     assert(messagePosts(blockedFrom).length === 0, `a conversation mismatch makes no ${key} request`);
+    if (key === "form") {
+      const composer = host.querySelector<HTMLFormElement>("form[data-composer]");
+      const text = composer?.querySelector("textarea");
+      const setText = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set;
+      assert(composer && text && setText && !text.disabled, "a blocked card leaves the plain composer editable");
+      await React.act(async () => {
+        setText.call(text, "Please keep going.");
+        text.dispatchEvent(new win.Event("input", { bubbles: true }));
+      });
+      const submit = composer.querySelector<HTMLButtonElement>('button[type="submit"]');
+      assert(submit && !submit.disabled, "a blocked card leaves plain Send available");
+      await React.act(async () => { submit.click(); });
+      const [plainPost, extraPost] = messagePosts(blockedFrom);
+      const plainBody = plainPost?.body as { text?: string; refs?: unknown; conversation?: string } | undefined;
+      assert(plainPost?.url === "/api/member-assistant/send" && !extraPost && plainBody?.text === "Please keep going." &&
+        plainBody.refs === undefined && plainBody.conversation === undefined,
+        "plain chat uses the ordinary member send route without a surface reference");
+    }
     await React.act(async () => { blockedRoot.unmount(); });
     memberStateConversation = undefined;
 
