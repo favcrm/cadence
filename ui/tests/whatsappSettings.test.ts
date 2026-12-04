@@ -786,13 +786,15 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
 
   const originalFetch = globalThis.fetch;
   let viewerRole: "owner" | "member" = "owner";
-  let linkedState: "stopped" | "pairing" | "connected" = "stopped";
+  let linkedState: "stopped" | "pairing" | "connected" | "disconnected" | "reauthorization_required" = "stopped";
   let hasCredentials = false;
   let qr: string | null = null;
   let qrSeq = 0;
   let legacy404Linked = false;
   const calledUrls: string[] = [];
   let resetPayload: string | undefined;
+  let clearedCount = 3;
+  let otpExpiresAt = Math.floor(Date.now() / 1000) + 600;
 
   try {
     const linkedSnapshot = () => ({
@@ -838,13 +840,13 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
       if (url.endsWith("/api/approvals/step-up/send")) {
         return jsonResponse({
           challenge_id: "ch_11111111-1111-4111-8111-111111111111",
-          expires_at: 1_700_000_600,
+          expires_at: otpExpiresAt,
           email_hint: "o***@example.test",
         });
       }
       if (url.endsWith("/api/apps/install_linked/whatsapp-settings/linked/reset-conversations")) {
         resetPayload = typeof init?.body === "string" ? init.body : undefined;
-        return jsonResponse({ ok: true, cleared_conversations: 3 });
+        return jsonResponse({ ok: true, cleared_conversations: clearedCount });
       }
       throw new Error(`Unexpected fetch in linked panel test: ${url}`);
     }) as typeof fetch;
@@ -877,6 +879,7 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
             React.createElement(WhatsAppSettingsPanel, {
               installId: "install_linked",
               initialMode: "linked",
+              inboxHref: "/apps/install_linked",
               onUnsupported: () => {},
             }),
           ),
@@ -884,11 +887,12 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
         await flushUi();
       });
 
-      // Never-linked stopped state displays idle ("No device linked yet") instead of Paused
+      // Never-linked stopped state displays idle ("No device linked yet") instead of Paused, and hides Danger zone
       assert(
         container.textContent?.includes("No device linked yet") &&
-          !container.textContent?.includes("Linked device is paused"),
-        "never-linked workspace shows No device linked yet instead of Paused",
+          !container.textContent?.includes("Linked device is paused") &&
+          !container.textContent?.includes("Danger zone"),
+        "never-linked workspace shows No device linked yet and hides Danger zone",
       );
 
       // Start pairing -> renders 256px EC-L QR without crispEdges and without double padding
@@ -901,8 +905,9 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
         svg !== null &&
           svg.getAttribute("width") === "256" &&
           svg.getAttribute("shape-rendering") === null &&
-          container.textContent?.includes("Live · QR #1"),
-        "pairing renders 256px crisp SVG QR with live seq label",
+          container.textContent?.includes("Live · QR #1") &&
+          !container.textContent?.includes("Danger zone"),
+        "pairing renders 256px crisp SVG QR with live seq label and hides Danger zone",
       );
 
       // Generate new QR chains reset -> start cleanly and produces QR #2
@@ -923,52 +928,169 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
         "Generate new QR chains reset -> start and renders QR #2",
       );
 
-      // Transition to connected -> Reset all conversations appears for owner and enforces 6-digit OTP
+      // Transition to connected -> Danger zone appears for owner, keeps connection card visible while expanding OTP reset
       linkedState = "connected";
       qr = null;
       await React.act(async () => {
         buttonWith("Refresh")!.click();
         await flushUi();
       });
+      const dangerSection = container.querySelector(".wa-danger-card");
       const resetConvBtn = buttonWith("Reset all conversations");
-      assert(resetConvBtn !== undefined, "owner sees Reset all conversations button");
+      assert(
+        dangerSection !== null &&
+          container.textContent?.includes("Danger zone") &&
+          container.textContent?.includes("Linked device only") &&
+          resetConvBtn !== undefined &&
+          buttonWith("Disconnect device") !== undefined,
+        "owner sees dedicated Danger zone card with Reset all conversations and Disconnect device",
+      );
 
       await React.act(async () => {
         resetConvBtn.click();
         await flushUi();
       });
       assert(
-        container.textContent?.includes("Reset all conversations?"),
-        "Reset all conversations opens inline confirmation",
+        container.textContent?.includes("Reset all conversations?") &&
+          container.textContent?.includes("Active · Messages syncing"),
+        "Reset all conversations expands inline inside Danger zone without replacing connection status card",
       );
       await React.act(async () => {
         buttonWith("Send 6-digit code")!.click();
         await flushUi();
       });
       const otpInput = container.querySelector("input[aria-label='6-digit verification code']") as HTMLInputElement | null;
-      assert(otpInput !== null && container.textContent?.includes("o***@example.test"), "6-digit OTP input and email hint render");
+      const resendBtn = buttonWith("Resend in ");
+      assert(
+        otpInput !== null &&
+          container.textContent?.includes("o***@example.test") &&
+          container.textContent?.includes("Expires in ") &&
+          resendBtn !== undefined &&
+          resendBtn.disabled === true,
+        "6-digit OTP input, expiry countdown, and 30s disabled resend cooldown render",
+      );
 
-      // Confirm reset disabled until 6 digits are entered
+      // Confirm reset disabled until 6 digits are entered; paste sanitizes formatted digits ("654-321" -> "654321")
       const confirmResetBtn = buttonWith("Confirm reset")!;
       assert(confirmResetBtn.disabled === true, "Confirm reset stays disabled before 6 digits");
-      const nativeSetter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
       await React.act(async () => {
-        nativeSetter.call(otpInput, "654321");
-        otpInput.dispatchEvent(new win.Event("input", { bubbles: true }));
+        const pasteEv = new win.Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(pasteEv, "clipboardData", {
+          value: { getData: () => "654-321" },
+        });
+        otpInput.dispatchEvent(pasteEv);
         await flushUi();
       });
+      assert(otpInput.value === "654321", "paste handler strips hyphens/spaces and keeps 6 digits");
       await React.act(async () => {
         buttonWith("Confirm reset")!.click();
         await flushUi();
       });
+      const inboxLink = container.querySelector(".wa-notice a") as HTMLAnchorElement | null;
       assert(
         resetPayload === JSON.stringify({ challenge_id: "ch_11111111-1111-4111-8111-111111111111", code: "654321" }) &&
-          container.textContent?.includes("All Linked WhatsApp conversations have been reset."),
-        "Confirm reset posts challenge_id + 6-digit code and shows confirmation notice",
+          container.textContent?.includes("Cleared 3 Linked WhatsApp conversations.") &&
+          inboxLink !== null &&
+          inboxLink.textContent?.includes("Open Inbox"),
+        "Confirm reset posts challenge_id + 6-digit code and shows count banner + Open Inbox link",
       );
 
-      // Member view hides Reset all conversations
+      // Zero count & singular count messages
+      for (const [n, expectedText] of [
+        [0, "Inbox is already empty (0 synced conversations)."],
+        [1, "Cleared 1 Linked WhatsApp conversation."],
+      ] as const) {
+        clearedCount = n;
+        otpExpiresAt = Math.floor(Date.now() / 1000) + 600;
+        await React.act(async () => {
+          buttonWith("Reset all conversations")!.click();
+          await flushUi();
+        });
+        await React.act(async () => {
+          buttonWith("Send 6-digit code")!.click();
+          await flushUi();
+        });
+        const nextOtpInput = container.querySelector("input[aria-label='6-digit verification code']") as HTMLInputElement;
+        const nativeSetter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+        await React.act(async () => {
+          nativeSetter.call(nextOtpInput, "111222");
+          nextOtpInput.dispatchEvent(new win.Event("input", { bubbles: true }));
+          await flushUi();
+        });
+        await React.act(async () => {
+          buttonWith("Confirm reset")!.click();
+          await flushUi();
+        });
+        assert(container.textContent?.includes(expectedText), `Expected notice '${expectedText}' for count=${n}`);
+      }
+
+      // Expired challenge disables Confirm reset and shows expired notice
+      otpExpiresAt = Math.floor(Date.now() / 1000) - 5;
+      await React.act(async () => {
+        buttonWith("Reset all conversations")!.click();
+        await flushUi();
+      });
+      await React.act(async () => {
+        buttonWith("Send 6-digit code")!.click();
+        await flushUi();
+      });
+      assert(
+        container.textContent?.includes("Code expired — send a new code.") &&
+          buttonWith("Confirm reset")!.disabled === true,
+        "expired OTP shows expiry notice and keeps Confirm reset disabled",
+      );
+      await React.act(async () => {
+        buttonWith("Cancel")!.click();
+        await flushUi();
+      });
+
+      // Disconnect row expands inside Danger zone without replacing connection status card
+      await React.act(async () => {
+        buttonWith("Disconnect device")!.click();
+        await flushUi();
+      });
+      assert(
+        container.textContent?.includes("Disconnect and unlink this device?") &&
+          container.textContent?.includes("Active · Messages syncing"),
+        "Disconnect inline confirm renders inside Danger zone while connection status card remains visible",
+      );
+      await React.act(async () => {
+        buttonWith("Cancel")!.click();
+        await flushUi();
+      });
+
+      // Stopped (paused) and reauthorization_required keep Danger zone visible appropriately
+      for (const stateCase of ["stopped", "reauthorization_required"] as const) {
+        linkedState = stateCase;
+        await React.act(async () => {
+          root.unmount();
+          root = createRoot(container);
+          root.render(
+            React.createElement(
+              LocaleProvider,
+              null,
+              React.createElement(WhatsAppSettingsPanel, {
+                installId: "install_linked",
+                initialMode: "linked",
+                onUnsupported: () => {},
+              }),
+            ),
+          );
+          await flushUi();
+        });
+        assert(
+          container.querySelector(".wa-danger-card") !== null &&
+            buttonWith("Reset all conversations") !== undefined &&
+            (stateCase === "reauthorization_required"
+              ? !buttonWith("Disconnect device")
+              : buttonWith("Disconnect device") !== undefined),
+          `Danger zone behaves accurately in ${stateCase}`,
+        );
+      }
+
+      // Member view hides Danger zone & Reset all conversations
       viewerRole = "member";
+      linkedState = "connected";
       React.act(() => { root.unmount(); });
       root = createRoot(container);
       await React.act(async () => {
@@ -985,7 +1107,7 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
         );
         await flushUi();
       });
-      assert(!buttonWith("Reset all conversations"), "member does not see Reset all conversations");
+      assert(!container.querySelector(".wa-danger-card") && !buttonWith("Reset all conversations"), "member does not see Danger zone or Reset all conversations");
     } finally {
       React.act(() => { root.unmount(); });
       container.remove();
