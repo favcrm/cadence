@@ -28,10 +28,11 @@ fn emit_embedded_ui_assets() {
             names.sort();
             for name in names {
                 let is_font = name.ends_with(".woff2");
+                let is_build_meta = name == "ui-build.json";
                 let is_chunk = (name.ends_with(".js") || name.ends_with(".css"))
                     && name != "index.js"
                     && name != "index.css";
-                if !is_font && !is_chunk {
+                if !is_font && !is_chunk && !is_build_meta {
                     continue;
                 }
                 let raw_path = canon_dir.join(&name);
