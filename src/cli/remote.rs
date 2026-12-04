@@ -1392,11 +1392,34 @@ where
     if let Some(verb) = connection_owner_verb(&command) {
         refuse_managed(&target, verb)?;
     }
-    if let Commands::App {
-        action: AppAction::Autonomy { .. },
-    } = &command
-    {
-        refuse_managed(&target, "app autonomy")?;
+    // Owner-only workspace app governance acts: managed callers must never
+    // spend a stored owner login to mutate autonomy, manage standing grants,
+    // or approve/reject staged writes.
+    let app_owner_verb = match &command {
+        Commands::App {
+            action: AppAction::Autonomy { .. },
+        } => Some("app autonomy"),
+        Commands::App {
+            action: AppAction::Approvals { .. },
+        } => Some("app approvals"),
+        Commands::App {
+            action:
+                AppAction::Pending {
+                    action: Some(crate::cli::app::PendingAction::Approve { .. }),
+                    ..
+                },
+        } => Some("app pending approve"),
+        Commands::App {
+            action:
+                AppAction::Pending {
+                    action: Some(crate::cli::app::PendingAction::Reject { .. }),
+                    ..
+                },
+        } => Some("app pending reject"),
+        _ => None,
+    };
+    if let Some(verb) = app_owner_verb {
+        refuse_managed(&target, verb)?;
     }
     let non_human_actor = target.identity.is_some()
         || cadence_agent::remote_cli::cli_actor_is_non_human()
@@ -3263,7 +3286,7 @@ mod read_contract_tests {
 
     #[test]
     fn hosted_app_autonomy_is_refused_to_a_managed_caller_before_any_request() {
-        use super::super::app::AppAutonomyAction;
+        use super::super::app::{AppAutonomyAction, ApprovalsAction, PendingAction};
         let _lock = crate::cli::org::tests::RESOLVE_ENV
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -3301,6 +3324,72 @@ mod read_contract_tests {
                 1,
                 None,
                 Some("app autonomy set".into()),
+            ),
+            run(
+                target(),
+                Commands::App {
+                    action: AppAction::Approvals {
+                        action: ApprovalsAction::List {
+                            app: Some("accounting".into()),
+                        },
+                    },
+                },
+                1,
+                None,
+                Some("app approvals list".into()),
+            ),
+            run(
+                target(),
+                Commands::App {
+                    action: AppAction::Approvals {
+                        action: ApprovalsAction::Revoke {
+                            grant_id: "ag_1".into(),
+                            app: Some("accounting".into()),
+                        },
+                    },
+                },
+                1,
+                None,
+                Some("app approvals revoke".into()),
+            ),
+            run(
+                target(),
+                Commands::App {
+                    action: AppAction::Pending {
+                        action: Some(PendingAction::Approve {
+                            action_id: "act_1".into(),
+                            once: true,
+                            always: false,
+                            ttl_seconds: None,
+                            max_lines: None,
+                            max_amount_minor: None,
+                            scope_json: None,
+                        }),
+                        status: None,
+                        id: None,
+                        conversation: None,
+                    },
+                },
+                1,
+                None,
+                Some("app pending approve".into()),
+            ),
+            run(
+                target(),
+                Commands::App {
+                    action: AppAction::Pending {
+                        action: Some(PendingAction::Reject {
+                            action_id: "act_1".into(),
+                            reason: Some("nope".into()),
+                        }),
+                        status: None,
+                        id: None,
+                        conversation: None,
+                    },
+                },
+                1,
+                None,
+                Some("app pending reject".into()),
             ),
         ];
         std::env::remove_var("CADENCE_ALIAS");
