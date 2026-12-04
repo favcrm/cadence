@@ -580,10 +580,100 @@
   text-align: center;
 }
 
+.wa-otp-meta {
+  font-size: var(--text-label);
+  color: var(--color-ink-300);
+}
+
 .wa-inline-error {
   margin: 0;
   font-size: var(--text-label);
   color: var(--color-fail);
+}
+
+.wa-danger-card {
+  border: 1px solid color-mix(in srgb, var(--color-fail) 34%, var(--color-ink-700));
+  border-radius: 10px;
+  background: var(--color-ink-900);
+  padding: 16px 18px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.wa-danger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wa-danger-head h3 {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--color-fail);
+}
+
+.wa-danger-scope {
+  font-size: var(--text-micro, 11px);
+  font-weight: 500;
+  color: var(--color-ink-400);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-850);
+}
+
+.wa-danger-rows {
+  display: grid;
+  gap: 12px;
+}
+
+.wa-danger-row {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-ink-700);
+  min-width: 0;
+}
+
+.wa-danger-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.wa-danger-row-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.wa-danger-row-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.wa-danger-row-copy strong {
+  font-size: var(--text-secondary);
+  font-weight: 600;
+  color: var(--color-ink-100);
+}
+
+.wa-danger-row-copy p {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--color-ink-400);
+  line-height: 1.45;
+}
+
+.wa-danger-row-action {
+  flex: none;
 }
 
 .wa-privacy-foot {
@@ -659,6 +749,16 @@
   .wa-qr-panel {
     grid-template-columns: minmax(0, 1fr);
     justify-items: stretch;
+  }
+
+  .wa-danger-row-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .wa-danger-row-action {
+    display: flex;
+    justify-content: flex-start;
   }
 }
 
