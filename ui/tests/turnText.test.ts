@@ -5,17 +5,23 @@ import { clockRuns, threadItems, threadRuns, turnStartMs, type ThreadEntry, type
 import { dayText } from "../src/features/home/DayDivider";
 import { translateUiText } from "../src/lib/locale";
 import {
+  callCarriesSecret,
   elapsedSecs,
   errorReason,
   formatElapsed,
+  formatGroupLabel,
+  formatTraceSummary,
   isIdToken,
+  parseStepDetail,
   resultCount,
   shortId,
   splitIds,
+  stepDisplay,
   toolKey,
   toolLabel,
   toolSubject,
   unwrapHarnessText,
+  unwrapUseTool,
 } from "../src/features/home/turnText";
 declare function require(name: string): any;
 
@@ -147,7 +153,7 @@ const started = Date.parse(at(0));
   check(clocks.size === 1 && clocks.has(runsB[0].key), "case B: only the first segment carries the clock");
   const last = runsB[1];
   const finished = last.turn ? renderToStaticMarkup(createElement(ThreadTurn, { items: last.items, startedAt: starts[1], clock: false, onOpenIssue: () => undefined })) : "";
-  check(finished.includes(">Thought for 10s<"), "case B: the finished segment measures from the send, as the live clock did");
+  check(finished.includes(">Worked for 10s<"), "case B: the finished segment measures from the send, as the live clock did");
   const twoLive = runsB.map((r) => (r.turn ? renderToStaticMarkup(createElement(ThreadTurn, { items: r.items, running: true, startedAt: Date.parse(at(0)), clock: clocks.has(r.key), onOpenIssue: () => undefined })) : ""));
   check(twoLive.join("").split("data-turn-clock").length - 1 === 1, "two live segments of one send paint one clock");
   // No message id: no send to find, so the head counts from its own first entry.
@@ -158,8 +164,8 @@ const started = Date.parse(at(0));
 
 // One clock: the finished turn measures from the same start the live clock counts from.
 const done = turn(entries, { startedAt: started });
-check(done.includes(">Thought for 9s<"), "finished turn measures from its start (the send), not its first entry");
-check(turn(entries).includes(">Thought for 6s<"), "without a start it measures from its first entry, as before");
+check(done.includes(">Worked for 9s<"), "finished turn measures from its start (the send), not its first entry");
+check(turn(entries).includes(">Worked for 6s<"), "without a start it measures from its first entry, as before");
 const live = turn(entries.slice(0, 3), { startedAt: started, running: true });
 check(live.includes("data-turn-clock") && !live.includes(">now<"), "a running turn shows its clock beside the name, not 'now'");
 check((live.match(/data-turn-clock/g) ?? []).length === 1, "exactly one clock");
@@ -233,7 +239,50 @@ check(done.includes("4111111111111111"), "a number is never a token");
 }
 
 // Every string the turn renders has a written-Chinese entry (Browser QA found "in the canvas" untranslated).
-for (const key of ["in the canvas", "1 result", "{n} results", "Show raw calls", "Hide raw calls", "Copy ID", "{s}s", "{m}m {s}s", "{h}h {m}m", "Today", "Yesterday", "Use an app", "Save an artifact", "Delivery unconfirmed", "Assistant could not finish this turn"])
+for (const key of ["in the canvas", "1 result", "{n} results", "Show raw calls", "Hide raw calls", "Copy ID", "{s}s", "{m}m {s}s", "{h}h {m}m", "Today", "Yesterday", "Use an app", "Save an artifact", "Delivery unconfirmed", "Assistant could not finish this turn", "Worked for", "Waiting for approval", "Run JavaScript", "Classify text", "Propose a reminder", "List projects", "Looked up {n} tools", "Looked up a tool", "{a} and {b}", "{a}, {b}, and {c}", "App", "Operation", "Formatted", "Raw JSON"])
   check(translateUiText(key, "zh-TW") !== key, `zh-TW has "${key}"`);
+
+// CAD-3041: run_js, decide, use_tool/app_call unwrapping, natural summary, + Guard 10 secret safety.
+{
+  const useReminder = 'use_tool {"id":"cadence:reminder_propose","args":{"when":{"issueId":"DEMOQA-6","kind":"ticket_status","toStatus":"review"},"text":"DEMO-3018-DRAWER-CHECK"}}';
+  check(unwrapUseTool(useReminder)?.id === "cadence:reminder_propose", "unwrapUseTool extracts inner id");
+  const disp = stepDisplay(useReminder, useReminder, (s) => s);
+  check(disp.verb === "Propose a reminder" && disp.subject.includes("DEMOQA-6 → review"), `use_tool unwraps cleanly: ${disp.verb} · ${disp.subject}`);
+  const jsCall = 'run_js {"code":"return 17 + 25;"}';
+  const jsDisp = stepDisplay(jsCall, jsCall, (s) => s);
+  check(jsDisp.verb === "Run JavaScript" && jsDisp.subject === "return 17 + 25;", "run_js formats code preview");
+  const jsDetail = parseStepDetail(jsCall, '{"ok":true,"value":42}', false, false);
+  check(jsDetail.code === "return 17 + 25;" && jsDetail.output === "42", "parseStepDetail extracts CODE and OUTPUT for run_js");
+  const appCall = 'app_call {"app":"accounting","op":"contacts.search","args":{"q":"Gia"}}';
+  const appDetail = parseStepDetail(appCall, '{"rows":[{"id":"1"}]}', false, false);
+  check(
+    appDetail.fields.some((f) => f.label === "App" && f.value === "accounting") &&
+      appDetail.fields.some((f) => f.label === "Operation" && f.value === "contacts.search") &&
+      appDetail.fields.some((f) => f.label === "q" && f.value === "Gia"),
+    "parseStepDetail unwraps app_call fields",
+  );
+  const decCall = 'decide {"choose_one":["Billing","Access"],"text_quotes":["Please refund"]}';
+  const decDisp = stepDisplay(decCall, decCall, (s) => s);
+  check(decDisp.verb === "Classify text" && decDisp.subject === "Billing / Access", "decide joins choices");
+  const secretCall = 'app_call {"app":"payments","op":"transfer.init","confirm_token":"SECRET-9","request_id":"REQ-8"}';
+  check(callCarriesSecret(secretCall), "callCarriesSecret catches prefixed tool calls");
+  check(callCarriesSecret('app_call {"app":"payments","confirm_token":"trunc...'), "callCarriesSecret catches truncated summaries");
+  const secretDisp = stepDisplay(secretCall, secretCall, (s) => s, true);
+  check(!secretDisp.subject.includes("SECRET-9") && !secretDisp.verb.includes("SECRET-9"), "secret calls omit arguments");
+  const secretDetail = parseStepDetail(secretCall, null, false, true);
+  check(secretDetail.redacted && secretDetail.rawInput === "", "secret detail redacts raw input");
+  check(formatGroupLabel("find_tools", "Find tools", 2, (s) => s) === "Looked up 2 tools", "group label folds find_tools");
+  check(
+    formatTraceSummary(
+      [
+        { groupKey: "find_tools", verb: "Find tools" },
+        { groupKey: "find_tools", verb: "Find tools" },
+        { groupKey: "use:cadence:reminder_propose", verb: "Propose a reminder" },
+      ],
+      (s) => s,
+    ) === "Looked up 2 tools and Propose a reminder",
+    "formatTraceSummary produces natural English summary",
+  );
+}
 
 console.log("turnText: ok");

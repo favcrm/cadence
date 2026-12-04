@@ -147,6 +147,18 @@ export function useConversationPreview(conversation: string | null, active: bool
   );
 }
 
+const serverHasPreview = (): boolean => false;
+
+/** Boolean selector on the live preview store so `ThreadTurn` can tell whether
+ *  tokens have started flowing without re-rendering on every token frame. */
+export function useHasConversationPreview(conversation: string | null, active: boolean): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => (active ? previewOf(conversation) !== null : false),
+    serverHasPreview,
+  );
+}
+
 // A reset abandons every private observation, live text included.
 onPrivateSessionReset(() => {
   if (previews.size === 0) return;
