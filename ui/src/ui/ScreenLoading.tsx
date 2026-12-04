@@ -21,8 +21,8 @@ export function BrandPulseMark({ size = 44, className }: { size?: number; classN
     >
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0.65" y2="0.85">
-          <stop offset="0%" stopColor="var(--cadence-logo-start, var(--color-accent))" />
-          <stop offset="100%" stopColor="var(--cadence-logo-end, var(--color-accent))" />
+          <stop offset="0%" stopColor="var(--color-accent)" />
+          <stop offset="100%" stopColor="var(--color-info)" />
         </linearGradient>
       </defs>
       <circle className="brand-pulse-ring" cx="512" cy="512" r="440" strokeWidth="56" />

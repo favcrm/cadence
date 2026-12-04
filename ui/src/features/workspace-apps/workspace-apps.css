@@ -307,7 +307,7 @@ button.wa-post-card:hover {
     transparent,
     color-mix(
       in srgb,
-      var(--cadence-logo-start, var(--color-accent)) 12%,
+      var(--color-accent) 12%,
       color-mix(in srgb, var(--color-ink-100) 8%, transparent)
     ),
     transparent
