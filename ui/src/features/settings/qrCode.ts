@@ -434,20 +434,28 @@ function applyMask(modules: boolean[][], reserved: boolean[][], maskId: number):
 }
 
 /**
- * Encode UTF-8 text into a Version 1..20 QR matrix (EC level M, fallback EC L).
+ * Encode UTF-8 text into a Version 1..20 QR matrix.
+ * Defaults to EC level M (up to 666 UTF-8 bytes) with fallback to EC level L
+ * (up to 858 UTF-8 bytes); pass `{ ecLevel: "L" }` to prefer EC level L for
+ * lower module density on large payloads such as WhatsApp pairing strings.
  * Returns `null` when the payload exceeds 858 UTF-8 bytes.
  */
-export function encodeQrMatrix(text: string): QrMatrix | null {
+export function encodeQrMatrix(
+  text: string,
+  options?: { ecLevel?: "M" | "L" },
+): QrMatrix | null {
   const payload = new TextEncoder().encode(text);
   let chosen: { version: number; ecIndicator: 0 | 1; spec: VersionEcSpec } | null = null;
 
-  for (let v = 1; v <= SPEC_M.length; v += 1) {
-    const headerBits = v >= 10 ? 4 + 16 : 4 + 8;
-    const neededBytes = Math.ceil((headerBits + payload.length * 8) / 8);
-    const spec = SPEC_M[v - 1]!;
-    if (neededBytes <= spec[0]) {
-      chosen = { version: v, ecIndicator: 0, spec };
-      break;
+  if (options?.ecLevel !== "L") {
+    for (let v = 1; v <= SPEC_M.length; v += 1) {
+      const headerBits = v >= 10 ? 4 + 16 : 4 + 8;
+      const neededBytes = Math.ceil((headerBits + payload.length * 8) / 8);
+      const spec = SPEC_M[v - 1]!;
+      if (neededBytes <= spec[0]) {
+        chosen = { version: v, ecIndicator: 0, spec };
+        break;
+      }
     }
   }
   if (!chosen) {
@@ -487,13 +495,22 @@ export function encodeQrMatrix(text: string): QrMatrix | null {
   return { size, modules: bestGrid };
 }
 
-/** Build an SVG `<path d="...">` string covering every dark QR module in `matrix`. */
+/** Build an SVG `<path d="...">` string covering every dark QR module in `matrix` using merged horizontal runs. */
 export function qrSvgPath(matrix: QrMatrix): string {
   const parts: string[] = [];
   for (let r = 0; r < matrix.size; r += 1) {
     const row = matrix.modules[r]!;
-    for (let c = 0; c < matrix.size; c += 1) {
-      if (row[c]) parts.push(`M${c},${r}h1v1h-1z`);
+    let c = 0;
+    while (c < matrix.size) {
+      if (!row[c]) {
+        c += 1;
+        continue;
+      }
+      const start = c;
+      while (c < matrix.size && row[c]) {
+        c += 1;
+      }
+      parts.push(`M${start},${r}h${c - start}v1H${start}z`);
     }
   }
   return parts.join("");

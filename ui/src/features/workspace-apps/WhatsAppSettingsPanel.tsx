@@ -17,12 +17,18 @@ import {
   WhatsAppActionUncertainError,
   isWhatsAppSettingsUnsupported,
   markWhatsAppSettingsUnsupported,
+  readLinkedWhatsAppStatus,
   readWhatsAppSettings,
+  resetLinkedConversations,
   runLinkedWhatsAppAction,
   runOfficialWhatsAppAction,
   saveWhatsAppProvider,
+  sendLinkedResetCode,
   shouldShowLinkedIdleNudge,
+  type LinkedResetOtpChallenge,
+  type LinkedWhatsAppFailureReason,
   type LinkedWhatsAppSnapshot,
+  type LinkedWhatsAppState,
   type OfficialWhatsAppActionName,
   type OfficialWhatsAppSnapshot,
   type WhatsAppProvider,
@@ -30,9 +36,15 @@ import {
 } from "./whatsappSettings";
 import "./whatsappSettings.css";
 
-type LinkedConfirmKind = "pause" | "disconnect" | "relink" | null;
+type LinkedConfirmKind = "pause" | "disconnect" | "relink" | "reset_conversations" | null;
 type OfficialConfirmKind = "pause" | "disconnect" | null;
 type BadgeTone = "ok" | "warn" | "bad" | "accent" | "muted";
+
+function effectiveLinkedState(linked: LinkedWhatsAppSnapshot): LinkedWhatsAppState {
+  if (!linked.available) return "idle";
+  if (linked.state === "stopped" && linked.has_credentials === false) return "idle";
+  return linked.state;
+}
 
 function chooseInitialMode(
   snapshot: WhatsAppSettingsSnapshot,
@@ -58,7 +70,7 @@ function linkedBadgeMeta(
   if (!linked.available) {
     return { dot: "warn", tone: "warn", tileLabel: "Unavailable", cardLabel: "Unavailable" };
   }
-  switch (linked.state) {
+  switch (effectiveLinkedState(linked)) {
     case "connected":
       return { dot: "ok", tone: "ok", tileLabel: "Connected", cardLabel: "Connected" };
     case "connecting":
@@ -116,12 +128,46 @@ function formatError(err: unknown, t: (english: string) => string, fallback: str
         return t("The FavCRM authorization was revoked. Reconnect via FavCRM.");
       case "module_disabled":
         return t("WhatsApp is not enabled on this FavCRM company.");
+      case "otp_invalid":
+        return t("That 6-digit code did not match. Check your email and try again.");
+      case "challenge_expired":
+        return t("Verification code expired. Send a new 6-digit code.");
+      case "challenge_invalid":
+        return t("Verification challenge expired or missing. Send a new 6-digit code.");
+      case "too_many_attempts":
+        return t("Too many incorrect codes. Send a new 6-digit code.");
+      case "rate_limited":
+        return t("Please wait a minute before requesting another 6-digit code.");
+      case "email_delivery_unavailable":
+        return t("Could not send verification email. Try again shortly.");
+      case "board_session_required":
+        return t("Sign in again before resetting conversations.");
       default:
         return err.message || t(fallback);
     }
   }
   if (err instanceof Error && err.message) return err.message;
   return t(fallback);
+}
+
+function linkedFailureHint(
+  reason: LinkedWhatsAppFailureReason | null | undefined,
+  t: (english: string) => string,
+): string | null {
+  switch (reason) {
+    case "pair_error":
+      return t("WhatsApp rejected the pairing attempt. Generating a fresh QR code…");
+    case "qr_timeout":
+      return t("QR code timed out waiting for scan. Refresh or generate a new QR code.");
+    case "rate_limited":
+      return t("WhatsApp temporarily rate-limited pairing. Retrying automatically…");
+    case "client_outdated":
+      return t("WhatsApp requested a client version refresh. Retrying automatically…");
+    case "no_multidevice":
+      return t("Enable Linked Devices in WhatsApp on your phone and scan again.");
+    default:
+      return null;
+  }
 }
 
 /**
@@ -161,13 +207,21 @@ export default function WhatsAppSettingsPanel({
   const [officialConfirm, setOfficialConfirm] = useState<OfficialConfirmKind>(null);
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
   const [officialAuthUrl, setOfficialAuthUrl] = useState<string | null>(null);
-  const [qrPollCount, setQrPollCount] = useState(1);
+  const [pollErrorCount, setPollErrorCount] = useState(0);
+  const [justScanned, setJustScanned] = useState(false);
+  const [resetChallenge, setResetChallenge] = useState<LinkedResetOtpChallenge | null>(null);
+  const [resetOtpCode, setResetOtpCode] = useState("");
+  const [resetOtpError, setResetOtpError] = useState<string | null>(null);
 
   const unsupportedRef = useRef(onUnsupported);
   unsupportedRef.current = onUnsupported;
   const changedRef = useRef(onSettingsChanged);
   changedRef.current = onSettingsChanged;
   const requestSeq = useRef(0);
+  const inFlightPollRef = useRef(false);
+  const snapshotRef = useRef<WhatsAppSettingsSnapshot | null>(null);
+  snapshotRef.current = snapshot;
+  const prevLinkedStateRef = useRef<LinkedWhatsAppState | null>(null);
   const lastInitialMode = useRef<WhatsAppProvider | null | undefined>(initialMode);
   const linkedRadioRef = useRef<HTMLButtonElement | null>(null);
   const officialRadioRef = useRef<HTMLButtonElement | null>(null);
@@ -185,7 +239,12 @@ export default function WhatsAppSettingsPanel({
     setOfficialConfirm(null);
     setNudgeDismissed(false);
     setOfficialAuthUrl(null);
-    setQrPollCount(1);
+    setPollErrorCount(0);
+    setJustScanned(false);
+    setResetChallenge(null);
+    setResetOtpCode("");
+    setResetOtpError(null);
+    prevLinkedStateRef.current = null;
   }, [installId]);
 
   useEffect(() => {
@@ -208,6 +267,9 @@ export default function WhatsAppSettingsPanel({
         setSnapshot(next);
         setLoadError(null);
         setLoading(false);
+        if (prevLinkedStateRef.current === null && next.linked.available) {
+          prevLinkedStateRef.current = effectiveLinkedState(next.linked);
+        }
         if (!modeInitializedRef.current) {
           modeInitializedRef.current = true;
           setFocusedMode(chooseInitialMode(next, initialMode));
@@ -270,10 +332,53 @@ export default function WhatsAppSettingsPanel({
     }
   }, [loadSnapshot, t]);
 
-  // Visible-tab background polling while pairing/connecting (3s) or connected (15s).
+  const applyLinkedUpdate = useCallback(
+    (nextLinked: LinkedWhatsAppSnapshot) => {
+      const prevState = prevLinkedStateRef.current;
+      const nextState = nextLinked.available ? effectiveLinkedState(nextLinked) : null;
+      if (nextState !== null) {
+        if (prevState === "pairing" && nextState === "connecting") {
+          setJustScanned(true);
+        } else if (nextState === "pairing" || nextState === "connected" || nextState === "idle" || nextState === "stopped") {
+          setJustScanned(false);
+        }
+        if ((prevState === "pairing" || prevState === "connecting") && nextState === "connected") {
+          setStatusNotice(t("WhatsApp device linked!"));
+          changedRef.current?.();
+          const current = snapshotRef.current;
+          if (current?.viewer_role === "owner" && current.active_provider === null) {
+            void saveWhatsAppProvider(installId, "linked", current.settings_revision)
+              .then((saved) => {
+                setSnapshot((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        active_provider: saved.active_provider,
+                        reply_mode: saved.reply_mode,
+                        settings_revision: saved.settings_revision,
+                      }
+                    : prev,
+                );
+                changedRef.current?.();
+              })
+              .catch(() => {
+                // Non-fatal: user can still select Linked device manually.
+              });
+          }
+        }
+        prevLinkedStateRef.current = nextState;
+      }
+      setSnapshot((prev) => (prev ? { ...prev, linked: nextLinked } : prev));
+    },
+    [installId, t],
+  );
+
+  // Visible-tab background polling while pairing/connecting (3s), uncertain (5s), or connected (15s).
   const linkedStateForPoll =
-    snapshot?.linked.available && focusedMode === "linked" && !linkedUncertain
-      ? snapshot.linked.state
+    focusedMode === "linked" && snapshot?.linked.available
+      ? linkedUncertain
+        ? "uncertain"
+        : effectiveLinkedState(snapshot.linked)
       : null;
 
   useEffect(() => {
@@ -282,26 +387,48 @@ export default function WhatsAppSettingsPanel({
       linkedStateForPoll === "connecting" ||
       linkedStateForPoll === "pairing" ||
       linkedStateForPoll === "disconnected";
-    const intervalMs = fast ? 3_000 : linkedStateForPoll === "connected" ? 15_000 : 0;
+    const intervalMs = fast
+      ? 3_000
+      : linkedStateForPoll === "uncertain"
+        ? 5_000
+        : linkedStateForPoll === "connected"
+          ? 15_000
+          : 0;
     if (!intervalMs) return;
 
-    const tick = () => {
+    const controller = new AbortController();
+    const tick = async () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (busyAction !== null) return;
-      if (linkedStateForPoll === "pairing") setQrPollCount((n) => n + 1);
-      void loadSnapshot({ silent: true });
+      if (busyAction !== null || inFlightPollRef.current) return;
+      inFlightPollRef.current = true;
+      try {
+        const res = await readLinkedWhatsAppStatus(installId, controller.signal);
+        if (controller.signal.aborted) return;
+        setPollErrorCount(0);
+        setLinkedUncertain(false);
+        applyLinkedUpdate(res.linked);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setPollErrorCount((n) => n + 1);
+      } finally {
+        inFlightPollRef.current = false;
+      }
     };
 
-    const timer = window.setInterval(tick, intervalMs);
+    const timer = window.setInterval(() => {
+      void tick();
+    }, intervalMs);
     const onVisibility = () => {
-      if (document.visibilityState === "visible") tick();
+      if (document.visibilityState === "visible") void tick();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      controller.abort();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [busyAction, linkedStateForPoll, loadSnapshot]);
+  }, [applyLinkedUpdate, busyAction, installId, linkedStateForPoll]);
 
   useEffect(() => {
     if (!linkedConfirm && !officialConfirm) return;
@@ -310,6 +437,9 @@ export default function WhatsAppSettingsPanel({
       event.preventDefault();
       setLinkedConfirm(null);
       setOfficialConfirm(null);
+      setResetChallenge(null);
+      setResetOtpCode("");
+      setResetOtpError(null);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -356,6 +486,9 @@ export default function WhatsAppSettingsPanel({
     setStatusNotice(null);
     setLinkedConfirm(null);
     setOfficialConfirm(null);
+    setResetChallenge(null);
+    setResetOtpCode("");
+    setResetOtpError(null);
 
     if (snapshot.viewer_role !== "owner" || snapshot.active_provider === mode) return;
 
@@ -413,8 +546,9 @@ export default function WhatsAppSettingsPanel({
       const nextLinked = await runLinkedWhatsAppAction(installId, action);
       setLinkedUncertain(false);
       setLinkedConfirm(null);
-      if (action === "reset" || action === "start") setQrPollCount(1);
-      setSnapshot((prev) => (prev ? { ...prev, linked: nextLinked } : prev));
+      setPollErrorCount(0);
+      if (action === "reset" || action === "start") setJustScanned(false);
+      applyLinkedUpdate(nextLinked);
       if (notice) setStatusNotice(notice);
       changedRef.current?.();
     } catch (err) {
@@ -423,6 +557,87 @@ export default function WhatsAppSettingsPanel({
         setLinkedConfirm(null);
       } else {
         setActionError(formatError(err, t, "Could not update Linked WhatsApp device."));
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleLinkedRelink = async () => {
+    if (!snapshot || snapshot.viewer_role !== "owner") return;
+    setBusyAction("linked:relink");
+    setActionError(null);
+    setStatusNotice(null);
+    try {
+      await runLinkedWhatsAppAction(installId, "reset");
+      const started = await runLinkedWhatsAppAction(installId, "start");
+      setLinkedUncertain(false);
+      setLinkedConfirm(null);
+      setPollErrorCount(0);
+      setJustScanned(false);
+      applyLinkedUpdate(started);
+      changedRef.current?.();
+    } catch (err) {
+      if (err instanceof WhatsAppActionUncertainError) {
+        setLinkedUncertain(true);
+        setLinkedConfirm(null);
+      } else {
+        setActionError(formatError(err, t, "Could not update Linked WhatsApp device."));
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const closeResetConversationsConfirm = () => {
+    setLinkedConfirm(null);
+    setResetChallenge(null);
+    setResetOtpCode("");
+    setResetOtpError(null);
+  };
+
+  const handleSendResetCode = async () => {
+    if (!snapshot || snapshot.viewer_role !== "owner") return;
+    setBusyAction("linked:reset_otp");
+    setResetOtpError(null);
+    setActionError(null);
+    try {
+      const challenge = await sendLinkedResetCode();
+      setResetChallenge(challenge);
+      setResetOtpCode("");
+    } catch (err) {
+      setResetOtpError(formatError(err, t, "Could not send verification code."));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmResetConversations = async () => {
+    if (!snapshot || snapshot.viewer_role !== "owner" || !resetChallenge) return;
+    const trimmed = resetOtpCode.trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      setResetOtpError(t("Enter the 6-digit verification code."));
+      return;
+    }
+    setBusyAction("linked:reset_conversations");
+    setResetOtpError(null);
+    setActionError(null);
+    setStatusNotice(null);
+    try {
+      await resetLinkedConversations(installId, {
+        challengeId: resetChallenge.challenge_id,
+        code: trimmed,
+      });
+      closeResetConversationsConfirm();
+      setStatusNotice(t("All Linked WhatsApp conversations have been reset."));
+      changedRef.current?.();
+    } catch (err) {
+      if (err instanceof WhatsAppActionUncertainError) {
+        setResetOtpError(
+          t("The request timed out before confirmation. Reload Inbox before trying again."),
+        );
+      } else {
+        setResetOtpError(formatError(err, t, "Could not reset Linked WhatsApp conversations."));
       }
     } finally {
       setBusyAction(null);
@@ -489,13 +704,26 @@ export default function WhatsAppSettingsPanel({
   const handleRecheck = async () => {
     setBusyAction("recheck");
     setActionError(null);
-    const fresh = await loadSnapshot({ silent: true });
-    if (fresh) {
-      setLinkedUncertain(false);
-      setOfficialUncertain(false);
-      setStatusNotice(t("Connection status refreshed."));
+    try {
+      if (focusedMode === "linked" && snapshot) {
+        const fresh = await readLinkedWhatsAppStatus(installId);
+        setPollErrorCount(0);
+        setLinkedUncertain(false);
+        applyLinkedUpdate(fresh.linked);
+        setStatusNotice(t("Connection status refreshed."));
+      } else {
+        const fresh = await loadSnapshot({ silent: true });
+        if (fresh) {
+          setLinkedUncertain(false);
+          setOfficialUncertain(false);
+          setStatusNotice(t("Connection status refreshed."));
+        }
+      }
+    } catch (err) {
+      setActionError(formatError(err, t, "Could not load Linked WhatsApp status."));
+    } finally {
+      setBusyAction(null);
     }
-    setBusyAction(null);
   };
 
   if (loading && !snapshot) {
@@ -557,7 +785,12 @@ export default function WhatsAppSettingsPanel({
     snapshot.linked.state === "pairing"
       ? snapshot.linked.qr
       : null;
-  const qrMatrix = qrString ? encodeQrMatrix(qrString) : null;
+  const qrMatrix = qrString ? encodeQrMatrix(qrString, { ecLevel: "L" }) : null;
+  const effectiveState = effectiveLinkedState(snapshot.linked);
+  const failureHint =
+    isOwner && snapshot.linked.available
+      ? linkedFailureHint(snapshot.linked.last_failure_reason, t)
+      : null;
 
   const replyModeLabel =
     snapshot.reply_mode === "human-only" ? t("Human-only") : t("Copilot");
@@ -837,9 +1070,9 @@ export default function WhatsAppSettingsPanel({
               <div className="wa-actions-row">
                 <Button
                   variant="primary"
-                  loading={busyAction === "linked:reset"}
+                  loading={busyAction === "linked:relink"}
                   disabled={busy}
-                  onClick={() => void handleLinkedMutation("reset")}
+                  onClick={() => void handleLinkedRelink()}
                 >
                   {t("Generate new QR")}
                 </Button>
@@ -851,6 +1084,96 @@ export default function WhatsAppSettingsPanel({
                   {t("Cancel")}
                 </Button>
               </div>
+            </div>
+          ) : isOwner && linkedConfirm === "reset_conversations" ? (
+            <div
+              className="wa-inline-confirm danger"
+              role="region"
+              aria-label={t("Reset all conversations?")}
+            >
+              <strong>{t("Reset all conversations?")}</strong>
+              <p>
+                {t(
+                  "Permanently deletes all synced WhatsApp conversations, messages, and media previews in Cadence. Your WhatsApp phone stays linked and messages on your phone are not affected.",
+                )}
+              </p>
+              {!resetChallenge ? (
+                <div className="wa-actions-row">
+                  <Button
+                    variant="danger"
+                    loading={busyAction === "linked:reset_otp"}
+                    disabled={busy}
+                    onClick={() => void handleSendResetCode()}
+                  >
+                    {t("Send 6-digit code")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={closeResetConversationsConfirm}
+                  >
+                    {t("Cancel")}
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <p>
+                    {resetChallenge.email_hint
+                      ? `${t("Verification code sent to")} ${resetChallenge.email_hint}`
+                      : t("Verification code sent to your owner email.")}
+                  </p>
+                  <div className="wa-otp-row">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      pattern="[0-9]{6}"
+                      className="field wa-otp-input"
+                      aria-label={t("6-digit verification code")}
+                      placeholder="000000"
+                      disabled={busy}
+                      value={resetOtpCode}
+                      onChange={(e) => setResetOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && /^\d{6}$/.test(resetOtpCode.trim()) && !busy) {
+                          e.preventDefault();
+                          void handleConfirmResetConversations();
+                        }
+                      }}
+                    />
+                    <Button
+                      variant="danger"
+                      loading={busyAction === "linked:reset_conversations"}
+                      disabled={busy || !/^\d{6}$/.test(resetOtpCode.trim())}
+                      onClick={() => void handleConfirmResetConversations()}
+                    >
+                      {t("Confirm reset")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      loading={busyAction === "linked:reset_otp"}
+                      disabled={busy}
+                      onClick={() => void handleSendResetCode()}
+                    >
+                      {t("Resend code")}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={closeResetConversationsConfirm}
+                    >
+                      {t("Cancel")}
+                    </Button>
+                  </div>
+                </>
+              )}
+              {resetOtpError ? (
+                <p className="wa-inline-error" role="alert">
+                  {resetOtpError}
+                </p>
+              ) : null}
             </div>
           ) : !snapshot.linked.available ? (
             <>
@@ -901,7 +1224,7 @@ export default function WhatsAppSettingsPanel({
                 </div>
               ) : null}
             </>
-          ) : snapshot.linked.state === "idle" ? (
+          ) : effectiveState === "idle" ? (
             <>
               <div className="wa-status-box">
                 <IconThreads size={16} />
@@ -929,15 +1252,33 @@ export default function WhatsAppSettingsPanel({
                 </div>
               ) : null}
             </>
-          ) : snapshot.linked.state === "connecting" ? (
+          ) : effectiveState === "connecting" ? (
             <>
               <div className="wa-status-box" role="status">
                 <span className="wa-spinner" aria-hidden="true" />
                 <div>
-                  <strong>{t("Starting WhatsApp session…")}</strong>
-                  <p>{t("Usually takes 10–20 seconds.")}</p>
+                  <strong>
+                    {justScanned
+                      ? t("QR scanned — linking your device…")
+                      : t("Starting WhatsApp session…")}
+                  </strong>
+                  <p>
+                    {justScanned
+                      ? t("Finishing encryption handshake with WhatsApp. This usually takes 5–15 seconds.")
+                      : t("Usually takes 10–20 seconds.")}
+                  </p>
                 </div>
               </div>
+              {pollErrorCount >= 2 ? (
+                <div className="wa-notice warn" role="status">
+                  <div className="wa-notice-body">
+                    <IconWarning size={15} />
+                    <div>
+                      <p>{t("Status check delayed — retrying…")}</p>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
               {isOwner ? (
                 <div className="wa-card-footer">
                   <div className="wa-card-footer-right">
@@ -952,7 +1293,7 @@ export default function WhatsAppSettingsPanel({
                 </div>
               ) : null}
             </>
-          ) : snapshot.linked.state === "pairing" ? (
+          ) : effectiveState === "pairing" ? (
             !isOwner ? (
               <div className="wa-status-box">
                 <IconLock size={15} />
@@ -984,9 +1325,9 @@ export default function WhatsAppSettingsPanel({
                       {t("Refresh")}
                     </Button>
                     <Button
-                      loading={busyAction === "linked:reset"}
+                      loading={busyAction === "linked:relink"}
                       disabled={busy}
-                      onClick={() => void handleLinkedMutation("reset")}
+                      onClick={() => void handleLinkedRelink()}
                     >
                       {t("Generate new QR")}
                     </Button>
@@ -1004,16 +1345,25 @@ export default function WhatsAppSettingsPanel({
               </>
             ) : (
               <>
+                {failureHint ? (
+                  <div className="wa-notice warn" role="status">
+                    <div className="wa-notice-body">
+                      <IconWarning size={15} />
+                      <div>
+                        <p>{failureHint}</p>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
                 <div className="wa-qr-panel">
                   <div className="wa-qr-box">
                     <div className="wa-qr-wrap">
                       <svg
                         viewBox={`-4 -4 ${qrMatrix.size + 8} ${qrMatrix.size + 8}`}
-                        width={162}
-                        height={162}
+                        width={256}
+                        height={256}
                         role="img"
                         aria-label={t("WhatsApp pairing QR code")}
-                        shapeRendering="crispEdges"
                       >
                         <rect
                           x={-4}
@@ -1022,14 +1372,20 @@ export default function WhatsAppSettingsPanel({
                           height={qrMatrix.size + 8}
                           fill="#ffffff"
                         />
-                        <path d={qrSvgPath(qrMatrix)} fill="#111318" />
+                        <path d={qrSvgPath(qrMatrix)} fill="#000000" />
                       </svg>
                     </div>
                     <div className="wa-qr-meta">
                       <span className="wa-qr-live">
                         <span className="wa-pulse" aria-hidden="true" />
                         <span>
-                          {t("Auto-refreshing · #{n}").replace("{n}", () => String(qrPollCount))}
+                          {pollErrorCount >= 2
+                            ? t("Status check delayed — retrying…")
+                            : snapshot.linked.qr_seq
+                              ? t("Live · QR #{n}").replace("{n}", () =>
+                                  String(snapshot.linked.available ? (snapshot.linked.qr_seq ?? 1) : 1),
+                                )
+                              : t("Live · waiting for scan")}
                         </span>
                       </span>
                       <Button
@@ -1074,7 +1430,7 @@ export default function WhatsAppSettingsPanel({
                 </div>
               </>
             )
-          ) : snapshot.linked.state === "stopped" ? (
+          ) : effectiveState === "stopped" ? (
             <>
               <div className="wa-notice warn">
                 <div className="wa-notice-body">
@@ -1105,33 +1461,13 @@ export default function WhatsAppSettingsPanel({
                   </div>
                   <div className="wa-card-footer-right">
                     <Button
-                      variant="danger"
+                      size="sm"
+                      variant="ghost"
                       disabled={busy}
-                      onClick={() => setLinkedConfirm("disconnect")}
+                      onClick={() => setLinkedConfirm("reset_conversations")}
                     >
-                      {t("Disconnect device")}
+                      {t("Reset all conversations")}
                     </Button>
-                  </div>
-                </div>
-              ) : null}
-            </>
-          ) : snapshot.linked.state === "disconnected" ? (
-            <>
-              <div className="wa-status-box" role="status">
-                <span className="wa-spinner" aria-hidden="true" />
-                <div>
-                  <strong>{t("Reconnecting…")}</strong>
-                  <p>{t("Connection interrupted. Reconnecting automatically…")}</p>
-                </div>
-              </div>
-              {isOwner ? (
-                <div className="wa-card-footer">
-                  <div className="wa-card-footer-left">
-                    <Button disabled={busy} onClick={() => setLinkedConfirm("pause")}>
-                      {t("Pause")}
-                    </Button>
-                  </div>
-                  <div className="wa-card-footer-right">
                     <Button
                       variant="danger"
                       disabled={busy}
@@ -1143,7 +1479,50 @@ export default function WhatsAppSettingsPanel({
                 </div>
               ) : null}
             </>
-          ) : snapshot.linked.state === "reauthorization_required" ? (
+          ) : effectiveState === "disconnected" ? (
+            <>
+              <div className="wa-status-box" role="status">
+                <span className="wa-spinner" aria-hidden="true" />
+                <div>
+                  <strong>{t("Reconnecting…")}</strong>
+                  <p>{failureHint ?? t("Connection interrupted. Reconnecting automatically…")}</p>
+                </div>
+              </div>
+              {isOwner ? (
+                <div className="wa-card-footer">
+                  <div className="wa-card-footer-left">
+                    <Button disabled={busy} onClick={() => setLinkedConfirm("pause")}>
+                      {t("Pause")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void handleLinkedMutation("start")}
+                    >
+                      {t("Retry")}
+                    </Button>
+                  </div>
+                  <div className="wa-card-footer-right">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => setLinkedConfirm("reset_conversations")}
+                    >
+                      {t("Reset all conversations")}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      disabled={busy}
+                      onClick={() => setLinkedConfirm("disconnect")}
+                    >
+                      {t("Disconnect device")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </>
+          ) : effectiveState === "reauthorization_required" ? (
             <>
               <div className="wa-notice fail">
                 <div className="wa-notice-body">
@@ -1171,6 +1550,14 @@ export default function WhatsAppSettingsPanel({
                     </Button>
                   </div>
                   <div className="wa-card-footer-right">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => setLinkedConfirm("reset_conversations")}
+                    >
+                      {t("Reset all conversations")}
+                    </Button>
                     <Button
                       variant="ghost"
                       disabled={busy}
@@ -1207,6 +1594,14 @@ export default function WhatsAppSettingsPanel({
                   <div className="wa-card-footer-left">
                     <Button disabled={busy} onClick={() => setLinkedConfirm("pause")}>
                       {t("Pause")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => setLinkedConfirm("reset_conversations")}
+                    >
+                      {t("Reset all conversations")}
                     </Button>
                   </div>
                   <div className="wa-card-footer-right">
