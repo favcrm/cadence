@@ -5,11 +5,13 @@ import type * as ReactModule from "react";
 import type { Root } from "react-dom/client";
 import type * as AssistantComposerModule from "../src/features/app-shell/chat/AssistantComposer";
 import type * as AssistantModelStateModule from "../src/features/app-shell/chat/assistantModelState";
+import type * as AgentSurfaceModule from "../src/features/home/AgentSurface";
 import type * as FormModelModule from "../src/features/home/formModel";
 import type * as MemberChatModule from "../src/features/home/MemberChat";
 import type * as MemberThreadModule from "../src/features/home/memberThread";
 import type * as LocaleModule from "../src/lib/locale";
 import type * as PrivateSessionModule from "../src/lib/privateSession";
+import type * as ResourcesModule from "../src/lib/resources";
 import type { MasterModels, MasterState } from "../src/lib/types";
 
 function assert(value: unknown, why: string): asserts value {
@@ -88,6 +90,8 @@ async function main(): Promise<void> {
   let masterStateStatus = 200;
   let sendStatus = 200;
   let conversationId = "tc_member_home_1";
+  let memberStateConversation: string | undefined;
+  let memberStateRequested: (() => void) | undefined;
   let historyEntries: Array<Record<string, unknown>> = [];
   let decisionRows: unknown[] = [];
   let loseReminderResponse = false;
@@ -133,15 +137,16 @@ async function main(): Promise<void> {
       }
 
       if (url.pathname === "/api/member-assistant/state") {
+        memberStateRequested?.();
         return new Response(
           JSON.stringify({
-            conversation_id: conversationId,
+            conversation_id: memberStateConversation ?? conversationId,
             assistant: {
               org: "org_1",
               sub: "user_member",
               assistant_id: "asst_1",
               alias: "assistant",
-              conversation_id: conversationId,
+              conversation_id: memberStateConversation ?? conversationId,
               state: "active",
               bootstrap_state: "complete",
               identity: { name: "Nova", tone: null, look: "robot", revision: 1 },
@@ -245,6 +250,8 @@ async function main(): Promise<void> {
     "../src/lib/privateSession",
   );
   const MemberChat = require<typeof MemberChatModule>("../src/features/home/MemberChat").default;
+  const AgentSurface = require<typeof AgentSurfaceModule>("../src/features/home/AgentSurface").default;
+  const { resources } = require<typeof ResourcesModule>("../src/lib/resources");
   const AssistantComposer = require<typeof AssistantComposerModule>(
     "../src/features/app-shell/chat/AssistantComposer",
   ).default;
@@ -349,14 +356,18 @@ async function main(): Promise<void> {
   assert(!requests.some((r) => r.url === "/api/member-assistant/send" && (r.body as { message?: string })?.message === "form-message"), "form answer never falls back to unscoped send");
   const rejected = await sendToAssistant(formScope, "Form answer", "wrong-conversation", undefined, undefined, { refs: formRefs, conversation: "another" });
   assert(!rejected.ok && requests.filter((r) => r.url === "/api/threads/master/messages").length === 2, "mismatched conversation is rejected before transport");
+  const beforeUnknown = requests.length;
   sendStatus = 500;
   const unknownForm = await sendToAssistant(formScope, "Another answer", "form-unknown", undefined, undefined, { refs: formRefs, conversation: conversationId });
   assert(!unknownForm.ok && unknownForm.unconfirmed, "a server error does not claim the form answer was refused");
   sendStatus = 400;
   const unknownRetry = await sendToAssistant(formScope, "Another answer", "form-unknown", undefined, undefined, { refs: formRefs, conversation: conversationId });
   assert(!unknownRetry.ok && unknownRetry.unconfirmed, "a retry refusal cannot erase an earlier uncertain delivery");
-  const unknownRequests = requests.filter((r) => r.url === "/api/threads/master/messages").slice(-2);
-  assert(JSON.stringify(unknownRequests[0].body) === JSON.stringify(unknownRequests[1].body), "uncertain retry resends the identical envelope");
+  const unknownRequests = requests.slice(beforeUnknown).filter(({ method, url }) =>
+    method === "POST" && (url === "/api/threads/master/messages" || url === "/api/member-assistant/send"));
+  assert(unknownRequests.length === 2 && unknownRequests.every((r) => r.url === "/api/threads/master/messages") &&
+    JSON.stringify(unknownRequests[0].body) === JSON.stringify(unknownRequests[1].body),
+    "uncertain retry resends the identical envelope without an unscoped fallback");
   sendStatus = 200;
 
   // 2. Mount MemberChat and verify attach + model select + effort pill render & work scoped to tc_member_home_1.
@@ -400,25 +411,54 @@ async function main(): Promise<void> {
   const { ACTION_MARK } = require<typeof FormModelModule>("../src/features/home/formModel");
   const findButton = (label: string) =>
     Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === label);
-  for (const { key, payload, label, ref, context } of [
-    { key: "form", payload: formPayload, label: "Send answer", ref: formRefs[0], context: { name: "Alice" } },
-    { key: "breakdown", payload: breakdownPayload, label: "Save allocation", ref: breakdownRef, context: { allocation: breakdownItems } },
-  ]) {
-    historyEntries = [{ id: `csrid_${key}_1`, role: "agent", kind: "surface", text: "Please answer", payload }];
-    sendStatus = 400;
-    const surfaceRoot = createRoot(host);
-    await React.act(async () => {
-      surfaceRoot.render(React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
-        scope: `sess_${key}_ui:user_member`, readOnly: false, onOpenIssue: () => undefined,
-      })));
+  const mountMemberSurface = async (scope: string) => {
+    const root = createRoot(host);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const stateRead = new Promise<void>((resolve, reject) => {
+      memberStateRequested = resolve;
+      timeout = setTimeout(() => reject(new Error("member state request did not start")), 2000);
     });
+    try {
+      await React.act(async () => {
+        root.render(React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
+          scope, readOnly: false, onOpenIssue: () => undefined,
+        })));
+      });
+      await React.act(async () => {
+        // Await the scheduled request instead of assuming mount `act` ran the timer.
+        await stateRead;
+        await memberThreadStore(scope).refresh();
+      });
+    } finally {
+      clearTimeout(timeout);
+      memberStateRequested = undefined;
+    }
+    return root;
+  };
+  const messagePosts = (from: number) => requests.slice(from).filter(({ method, url }) =>
+    method === "POST" && (url === "/api/threads/master/messages" || url === "/api/member-assistant/send"));
+  for (const { key, payload, label, ref, edited, context } of [
+    { key: "form", payload: formPayload, label: "Send answer", ref: formRefs[0], edited: "Quinn", context: { name: "Quinn" } },
+    { key: "breakdown", payload: breakdownPayload, label: "Save allocation", ref: breakdownRef,
+      edited: "450", context: { allocation: [{ label: "Infra", amount: 450 }, breakdownItems[1]] } },
+  ]) {
+    const surface = { id: `csrid_${key}_1`, role: "agent", kind: "surface", text: "Please answer", payload };
+    historyEntries = [surface];
+    const scope = `sess_${key}_ui:user_member`;
+    const surfaceRoot = await mountMemberSurface(scope);
     const answerButton = findButton(label);
     assert(answerButton && !answerButton.disabled, `member sees an enabled ${key} answer`);
+    const field = host.querySelector<HTMLInputElement>('[data-form-state="open"] input[type="text"]');
+    const setValue = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set;
+    assert(field && setValue, `${key} has an editable field`);
+    await React.act(async () => {
+      setValue.call(field, edited);
+      field.dispatchEvent(new win.Event("input", { bubbles: true }));
+    });
     const from = requests.length;
-    const sends = () => requests.slice(from).filter(({ method, url }) =>
-      method === "POST" && (url === "/api/threads/master/messages" || url === "/api/member-assistant/send"));
+    sendStatus = key === "form" ? 400 : 503;
     await React.act(async () => { answerButton.click(); });
-    const [first, extra] = sends();
+    const [first, extra] = messagePosts(from);
     assert(first?.url === "/api/threads/master/messages" && !extra, `${key} sends one conversation-scoped request`);
     const body = first.body as { message?: string; text?: string; conversation?: string; refs?: unknown };
     assert(body.message && body.text && body.conversation === conversationId &&
@@ -427,16 +467,56 @@ async function main(): Promise<void> {
     assert(actionAt !== -1 && JSON.stringify(JSON.parse(body.text.slice(actionAt + ACTION_MARK.length)).action.context) === JSON.stringify(context),
       `${key} sends its structured action context`);
     assert(host.querySelector('[data-form-state="failed"]'), `refused ${key} answer is shown as failed`);
+    if (key === "breakdown") assert(host.textContent?.includes("Delivery unconfirmed"), "unavailable Breakdown transport does not claim delivery was refused");
     const retryButton = findButton("Retry");
     assert(retryButton, `failed ${key} answer offers retry`);
     sendStatus = 200;
     await React.act(async () => { retryButton.click(); });
-    const afterRetry = sends();
+    const afterRetry = messagePosts(from);
     assert(afterRetry.length === 2 && afterRetry[1].url === first.url &&
       JSON.stringify(afterRetry[1].body) === JSON.stringify(body), `${key} retry sends a second request with the same id, text, reference and conversation`);
     assert(host.querySelector('[data-pending="sent"]') && host.querySelector('[data-form-state="sending"]') && !findButton("Retry"),
       `accepted ${key} retry is queued, not shown as answered before the thread confirms it`);
+    historyEntries = [surface, {
+      id: `csrid_${key}_answer`, role: "member", kind: "message", text: body.text,
+      message: body.message, payload: { refs: [ref] },
+    }];
+    await React.act(async () => { await memberThreadStore(scope).refresh(); });
+    assert(host.querySelector('[data-form-state="sent"]') && !host.querySelector("[data-pending]"),
+      `stored ${key} reply confirms its card and clears the pending row`);
     await React.act(async () => { surfaceRoot.unmount(); });
+
+    historyEntries = [surface];
+    memberStateConversation = "tc_different_home";
+    const blockedRoot = await mountMemberSurface(`${scope}:mismatch`);
+    const blockedButton = findButton(label);
+    assert(blockedButton?.disabled, `${key} is disabled when the verified conversation differs from history`);
+    const blockedFrom = requests.length;
+    await React.act(async () => { blockedButton.click(); });
+    assert(messagePosts(blockedFrom).length === 0, `a conversation mismatch makes no ${key} request`);
+    await React.act(async () => { blockedRoot.unmount(); });
+    memberStateConversation = undefined;
+
+    const nativeRoot = createRoot(host);
+    const nativeConversation = "tc_native_master";
+    resources.masterThread.write(() => ({ exists: true, entries: [], pending: [], conversation: nativeConversation }));
+    const { a2ui } = payload;
+    await React.act(async () => {
+      nativeRoot.render(React.createElement(LocaleProvider, null, React.createElement(AgentSurface, {
+        entry: { seq: Number(ref.id), role: "agent", kind: "surface", text: surface.text, payload: { a2ui } },
+        status: { state: "open" },
+      })));
+    });
+    const nativeButton = findButton(label);
+    assert(nativeButton && !nativeButton.disabled, `legacy owner/native ${key} remains interactive`);
+    const nativeFrom = requests.length;
+    await React.act(async () => { nativeButton.click(); });
+    const [nativePost, duplicate] = messagePosts(nativeFrom);
+    const nativeBody = nativePost?.body as { conversation?: string; refs?: unknown } | undefined;
+    assert(nativePost?.url === first.url && !duplicate && nativeBody?.conversation === nativeConversation &&
+      JSON.stringify(nativeBody.refs) === JSON.stringify([{ kind: "surface", id: ref.id }]),
+      `legacy owner/native ${key} sends to master with a sequence-only reference`);
+    await React.act(async () => { nativeRoot.unmount(); });
   }
   historyEntries = [{ id: "csrid_no_ref", role: "agent", kind: "surface", text: "Readable fallback", payload: { a2ui: formPayload.a2ui } }];
   const noRefRoot = createRoot(host);
