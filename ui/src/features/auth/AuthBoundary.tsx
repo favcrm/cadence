@@ -19,6 +19,8 @@ import { captureLoginNonce, closeSession, hostedSessionNotice, HOSTED_SESSION_NO
 
 type Status = "checking" | "signedout" | "signedoutexplicit" | "signingout" | "logoutunknown" | "unavailable" | "expired" | "refused" | "ready";
 type BoundaryState = { status: Status; meta: Meta | null; accepted: Meta | null; generation: number; hosted: boolean };
+type VerifiedTickListener = (generation: number) => void;
+export type SubscribeVerifiedTick = (listener: VerifiedTickListener) => () => void;
 const IDENTITY_STORE = "cadence.privateSessionIdentity";
 
 const RETURN_STORE = "cadence.auth.returnTo";
@@ -48,7 +50,7 @@ function explicitlySignedOut(): boolean {
  * Activity hides a previously admitted tree and disconnects all its effects on
  * an unanswered check, retaining same-session React drafts without live reads. */
 export default function AuthBoundary({ children }: {
-  children: (meta: Meta, recheck: () => Promise<boolean>) => ReactNode;
+  children: (meta: Meta, recheck: () => Promise<boolean>, subscribeVerifiedTick: SubscribeVerifiedTick) => ReactNode;
 }) {
   const { t, setSession } = useLocale();
   const href = useHref();
@@ -73,6 +75,12 @@ export default function AuthBoundary({ children }: {
   const privateFocus = useRef<HTMLElement | null>(null);
   const logoutPending = useRef(false);
   const logoutUncertain = useRef(false);
+  const verifiedTicks = useRef<Set<VerifiedTickListener> | null>(null);
+  const subscribeVerifiedTick = useCallback<SubscribeVerifiedTick>((listener) => {
+    const listeners = (verifiedTicks.current ??= new Set());
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, []);
 
   const publish = useCallback((next: BoundaryState) => {
     stateRef.current = next;
@@ -253,6 +261,18 @@ export default function AuthBoundary({ children }: {
       publish({ ...previous, status: previous.hosted && explicitlySignedOut() ? "signedoutexplicit" : expired ? "expired" : "signedout", accepted: null, generation: privateSessionGeneration() });
     };
     const focused = () => { if (!document.hidden) void recheck(); };
+    const periodic = () => {
+      if (document.hidden) return;
+      const generation = privateSessionGeneration();
+      const proof = recheck();
+      const listeners = verifiedTicks.current;
+      if (!listeners?.size) return;
+      // Recovery reads share this tick's proof, never the last successful one.
+      void proof.then((verified) => {
+        if (!verified || document.hidden || generation !== privateSessionGeneration()) return;
+        for (const listener of listeners) listener(generation);
+      });
+    };
     const online = () => { void recheck(); };
     const shared = (event: StorageEvent) => {
       if (event.key === HOSTED_SESSION_NOTICE) {
@@ -278,7 +298,7 @@ export default function AuthBoundary({ children }: {
     window.addEventListener("focus", focused);
     window.addEventListener("pageshow", restored);
     document.addEventListener("visibilitychange", focused);
-    const timer = window.setInterval(focused, 30_000);
+    const timer = window.setInterval(periodic, 30_000);
     return () => {
       sequence.current += 1;
       inFlight.current?.controller.abort();
@@ -441,7 +461,7 @@ export default function AuthBoundary({ children }: {
         </main>
         <footer className="auth-public-footer"><GateIcon kind="lock" />{t(hosted ? "Protected by AgenticOS" : "Browser-bound Cadence session")}</footer>
       </div>}
-      {state.accepted !== null && !loginRoute && <Activity key={state.generation} mode={showGate ? "hidden" : "visible"}>{children(state.accepted, recheck)}</Activity>}
+      {state.accepted !== null && !loginRoute && <Activity key={state.generation} mode={showGate ? "hidden" : "visible"}>{children(state.accepted, recheck, subscribeVerifiedTick)}</Activity>}
     </div>
   );
 }

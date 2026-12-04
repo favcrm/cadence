@@ -53,7 +53,7 @@ import HeaderSearch, { type HeaderSearchHandle } from "./ui/HeaderSearch";
 import NotificationInbox from "./features/threads/NotificationInbox";
 import { NotificationToastProvider } from "./features/threads/NotificationToast";
 import SetupNudge from "./features/setup/SetupNudge";
-import AuthBoundary from "./features/auth/AuthBoundary";
+import AuthBoundary, { type SubscribeVerifiedTick } from "./features/auth/AuthBoundary";
 import SignIn from "./features/auth/SignIn";
 import { metaAccess, wakingBanner } from "./features/auth/access";
 import {
@@ -271,11 +271,23 @@ export default function App() {
     );
   }
   // Private room alerts share the admitted workspace's concealment and reset lifecycle.
-  return <NavigationProvider adapter={hostNavigation}><AuthBoundary>{(meta, recheck) => <NotificationToastProvider><Workspace meta={meta} recheck={recheck} /></NotificationToastProvider>}</AuthBoundary></NavigationProvider>;
+  return (
+    <NavigationProvider adapter={hostNavigation}>
+      <AuthBoundary>{(meta, recheck, subscribeVerifiedTick) => (
+        <NotificationToastProvider>
+          <Workspace meta={meta} recheck={recheck} subscribeVerifiedTick={subscribeVerifiedTick} />
+        </NotificationToastProvider>
+      )}</AuthBoundary>
+    </NavigationProvider>
+  );
 }
 
 /** All private routes, subscriptions and effects live below read admission. */
-function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boolean> }) {
+function Workspace({ meta, recheck, subscribeVerifiedTick }: {
+  meta: Meta;
+  recheck: () => Promise<boolean>;
+  subscribeVerifiedTick: SubscribeVerifiedTick;
+}) {
   const { locale, t } = useLocale();
   // App selection lives in the URL — the route (`/projects/cadence`) plus
   // `?view=list&issue=CAD-16` — so a refresh or pasted link restores it.
@@ -875,15 +887,21 @@ function Workspace({ meta, recheck }: { meta: Meta; recheck: () => Promise<boole
     const tick = () => {
       if (document.visibilityState === "visible") onFocus();
     };
-    const timer = setInterval(tick, 30_000);
+    const timer = hostedBoard ? undefined : setInterval(tick, 30_000);
+    const unsubscribe = hostedBoard ? subscribeVerifiedTick((generation) => {
+      if (liveUpdates.current?.healthy()) return;
+      setStreamHealthy(false);
+      runRefreshReads(generation);
+    }) : undefined;
     addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", tick);
     return () => {
       clearInterval(timer);
+      unsubscribe?.();
       removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [refresh]);
+  }, [hostedBoard, refresh, runRefreshReads, subscribeVerifiedTick]);
 
   const say = useCallback((kind: ToastMsg["kind"], text: string) => {
     setToast({ kind, text });
