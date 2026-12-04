@@ -3393,6 +3393,9 @@ button.refchip:hover {
 .app-header-section { min-width: 0; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-200); }
 .app-header-actions-target { display: contents; }
 .app-header-app-actions { display: flex; flex: none; align-items: center; gap: .5rem; }
+.app-header-customer-actions { display: inline-flex; flex: none; align-items: center; gap: .375rem; padding-inline-end: .5rem; border-inline-end: 1px solid var(--color-ink-700); }
+.app-header-customer-actions:empty { display: none; }
+.app-header-customer-actions .btn { height: 1.75rem; }
 .app-header-more { width: 1.75rem; height: 1.75rem; }
 .app-header-action-menu { position: fixed; inset: 2.5rem 1rem auto auto; margin: 0; min-width: 12rem; max-width: calc(100vw - 2rem); padding: .5rem; border: 1px solid var(--color-ink-700); border-radius: .375rem; background: var(--color-ink-850); color: var(--color-ink-100); }
 .app-header-action-menu:popover-open { display: flex; flex-direction: column; align-items: stretch; gap: .5rem; }
@@ -3406,7 +3409,7 @@ button.refchip:hover {
 .app-header[data-installed-app] .header-breadcrumb { font-size: var(--text-label); }
 @media (width < 1024px) {
   .app-header[data-installed-app] { min-height: 2.75rem; }
-  .app-header-assistant, .app-header-more { height: 2.25rem; }
+  .app-header-assistant, .app-header-more, .app-header-customer-actions .btn { height: 2.25rem; }
   .app-header-more { width: 2.25rem; }
   .app-header-action-menu { top: 3rem; }
 }
@@ -3415,6 +3418,9 @@ button.refchip:hover {
   .app-header[data-installed-app] .header-breadcrumb { order: 0; flex: 1 1 0%; gap: .375rem; }
   .app-header[data-installed-app] .app-header-utilities { display: none; }
   .app-header-location-target, .app-header-location { gap: .375rem; }
+  .app-header-customer-actions { gap: .25rem; padding-inline-end: .25rem; }
+  .app-header-customer-actions .btn { min-width: 2.25rem; padding-inline: .4375rem; }
+  .app-header-customer-actions .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (width < 640px) {
   .app-header { height: auto; min-height: 2.25rem; flex-wrap: wrap; }

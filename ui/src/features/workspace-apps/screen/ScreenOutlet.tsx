@@ -37,6 +37,7 @@ import { readOnlyReceipt } from "./screenReadOnly";
 import { RECORD_CALL_VERBS, RECORD_SLOT_VERBS, WHATSAPP_COMPOSE_HASH, type RecordCallVerb, type RecordSlotVerb, type ScreenNavigation, type ScreenRoute, type ScreenPresentationMode, type ScreenDrawerSize, type WhatsAppComposeProvider, type WhatsAppReplyBounds } from "./screenProtocol";
 import type { MountReceipt } from "./screenLifecycle";
 import Button from "../../../ui/Button";
+import { IconThreads } from "../../../ui/icons";
 import AppLoadingSurface from "../AppLoadingSurface";
 import PdfOverlayDrawer from "../../canvas/PdfOverlayDrawer";
 import { canvasSnapshot, closePdfOverlay, openPdfOverlay } from "../../canvas/canvasStore";
@@ -58,6 +59,8 @@ export type ScreenFailurePane = (failure: ScreenPaneState, retry: () => void) =>
 
 /** Shell-owned capability; the frame cannot invoke or supply this callback. */
 export const CustomerChatLauncher = createContext<((recordId: string, isCurrent: () => boolean) => Promise<void>) | null>(null);
+/** Optional Board top-bar container into which ScreenOutlet portals trusted customer actions. */
+export const CustomerHeaderActionsTarget = createContext<HTMLElement | null>(null);
 
 export function CustomerChatButton({ recordId, launch }: {
   recordId: string;
@@ -86,11 +89,11 @@ export function CustomerChatButton({ recordId, launch }: {
       if (current.current) setPending(false);
     }
   };
-  return <div>
-    <Button size="sm" disabled={pending} onClick={() => void open()}>
+  return <div className="wa-customer-chat-trigger">
+    <Button size="sm" icon={<IconThreads size={13} />} disabled={pending} onClick={() => void open()}>
       {t(pending ? "Opening customer chat…" : "Open customer chat")}
     </Button>
-    {error && <p role="alert" className="text-secondary text-fail">{t("Customer chat could not be opened. Please try again.")}</p>}
+    {error && <p role="alert" className="wa-customer-chat-error text-secondary text-fail">{t("Customer chat could not be opened. Please try again.")}</p>}
   </div>;
 }
 
@@ -1184,18 +1187,24 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   // The child portal exists only for a live primary with a real private
   // token; the token goes into the mount POST and nowhere else.
   const drawerToken = primary ? actionTokenRef.current : null;
+  const headerActionsTarget = useContext(CustomerHeaderActionsTarget);
   const liveReceipt = mounted.current;
   const sharingRoute = primary && !readOnly && presentation !== "drawer" && state === "ready" && overlay === null &&
     projection.installation.name === "crm" && liveReceipt?.host_contract === "screen-records.v1" &&
     liveReceipt.operations?.includes("records.show")
     ? frameRoute(liveReceipt.navigation, liveReceipt.tag, { href, route })
     : null;
+  const customerRecordId = sharingRoute?.section === "customers" && sharingRoute.view === "list" ? sharingRoute.record_id : null;
+  const showSharing = Boolean(drawerToken && customerRecordId);
+  const showChat = Boolean(customerChat && typeof customerRecordId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(customerRecordId));
+  const customerActions = (showSharing || showChat) && customerRecordId ? <>
+    {showSharing && drawerToken &&
+      <CustomerSharing key={`${scope}:${attempt}:${projection.installation.install_id}:${projection.installation.digest}:${customerRecordId}`} actionToken={drawerToken} recordId={customerRecordId} installId={projection.installation.install_id} installedDigest={projection.installation.digest} inHeader={headerActionsTarget !== null} />}
+    {showChat && customerChat &&
+      <CustomerChatButton key={`${scope}:${attempt}:${customerRecordId}`} recordId={customerRecordId} launch={customerChat} />}
+  </> : null;
   return <>
-    {drawerToken && sharingRoute?.section === "customers" && sharingRoute.view === "list" && sharingRoute.record_id &&
-      <CustomerSharing key={`${scope}:${attempt}:${projection.installation.install_id}:${projection.installation.digest}:${sharingRoute.record_id}`} actionToken={drawerToken} recordId={sharingRoute.record_id} installId={projection.installation.install_id} installedDigest={projection.installation.digest} />}
-    {customerChat && sharingRoute?.section === "customers" && sharingRoute.view === "list" &&
-      typeof sharingRoute.record_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(sharingRoute.record_id) &&
-      <CustomerChatButton key={`${scope}:${attempt}:${sharingRoute.record_id}`} recordId={sharingRoute.record_id} launch={customerChat} />}
+    {customerActions && (headerActionsTarget !== null ? createPortal(customerActions, headerActionsTarget) : <div className="wa-customer-actions-bar">{customerActions}</div>)}
     <div data-installed-app-screen="" aria-label={t("Installed app screen")} style={{ position: "relative", flex: "1 1 0%", minHeight: 0, height: "100%", display: state === "fallback" ? "none" : "flex", flexDirection: "column" }}>
       <div style={{ position: "relative", flex: "1 1 0%", minHeight: 0 }}>
         <div

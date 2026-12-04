@@ -29,7 +29,7 @@ import { resolveChatCollapsed, useChatCollapsed, selectConversation, setDraftSub
 import { installedAppHref } from "../apps/appViewModel";
 import { useLocale } from "../../lib/locale";
 import { InstalledScreenOutlet } from "../workspace-apps/screen/ScreenHost";
-import { CustomerChatLauncher } from "../workspace-apps/screen/ScreenOutlet";
+import { CustomerChatLauncher, CustomerHeaderActionsTarget } from "../workspace-apps/screen/ScreenOutlet";
 import ScreenFailurePane from "../workspace-apps/screen/ScreenFailurePane";
 import type { ScreenDrawerSize, ScreenNavigation } from "../workspace-apps/screen/screenProtocol";
 import RunLauncher from "./RunLauncher";
@@ -1380,6 +1380,7 @@ export default function AppShell({
     }
     return () => { launcherOwnership.current.current = false; };
   }, [launcherRun, launcherIsCurrent]);
+  const [customerActionsTarget, setCustomerActionsTarget] = useState<HTMLDivElement | null>(null);
 
   return (
     <div className="app-shell" data-app-shell-outlet={installId} data-screen-drawer={drawerOpen ? "true" : undefined} data-screen-drawer-surface={screenDrawer || undefined}>
@@ -1410,6 +1411,7 @@ export default function AppShell({
       )}
       {header?.actions && createPortal(
       <div className="app-header-app-actions" inert={drawerOpen || independentOpen}>
+        <div ref={setCustomerActionsTarget} className="app-header-customer-actions" />
         {verified && (launchableWorkflows.length > 0 || isDev) && <>
           <button type="button" className="header-icon app-header-more" popoverTarget={appActionsId} aria-label={t("More actions")} title={t("More actions")}>
             <IconMore size={16} />
@@ -1470,7 +1472,7 @@ export default function AppShell({
       )}
 
       <div className="app-shell-grid" data-chat-collapsed={chatCollapsed || undefined}>
-        <section id="app-shell-workspace" ref={outletRef} className="app-shell-outlet" data-screen-drawer={drawerOpen ? "true" : undefined} inert={independentOpen} aria-label={`${title} ${t("workspace")}`} role={drawerOpen ? "dialog" : undefined} aria-modal={drawerOpen ? true : undefined} tabIndex={drawerOpen ? -1 : undefined}>
+        <section id="app-shell-workspace" ref={outletRef} className="app-shell-outlet" data-app-name={installation?.name || undefined} data-screen-drawer={drawerOpen ? "true" : undefined} inert={independentOpen} aria-label={`${title} ${t("workspace")}`} role={drawerOpen ? "dialog" : undefined} aria-modal={drawerOpen ? true : undefined} tabIndex={drawerOpen ? -1 : undefined}>
           {showUnifiedLoading && (
             <AppLoadingSurface
               key="shell-loading"
@@ -1575,7 +1577,7 @@ export default function AppShell({
                 // screen their package declares.
                 children(attachMediaReference, scope.contextId, { onScreenDrawer: canDriveScreen ? onScreenDrawer : undefined, presentation: canDriveScreen && screenDrawer !== null ? "drawer" : "outlet", drawerTarget: independentOpen ? drawerTarget : null, restoreDrawer: canDriveScreen && screenViewer ? returnDrawer : null, onRestoreDrawerConsumed: consumeReturnDrawer, onScreenClosed: closeScreenDrawer, initialScope, onScreenState: setScreenState, suppressLoadingOverlay: true })
               ) : (
-                <CustomerChatLauncher.Provider value={customerChat}><InstalledScreenOutlet
+                <CustomerChatLauncher.Provider value={customerChat}><CustomerHeaderActionsTarget.Provider value={customerActionsTarget}><InstalledScreenOutlet
                   key={installation.name === "waba" ? `waba-screen:${wabaScreenRevision}` : undefined}
                   installation={installation} contexts={contexts} contextId={scope.contextId}
                   onScreenDrawer={canDriveScreen ? onScreenDrawer : undefined} presentation={canDriveScreen && screenDrawer !== null ? "drawer" : "outlet"}
@@ -1596,7 +1598,7 @@ export default function AppShell({
                   fallback={contextAdoptionReady
                     ? <ScreenUnavailable installation={installation} contexts={contexts} contextId={scope.contextId}
                         admitted={viewer.operator === true && !viewer.readOnly} operator={viewer.operator === true} />
-                    : null} /></CustomerChatLauncher.Provider>
+                    : null} /></CustomerHeaderActionsTarget.Provider></CustomerChatLauncher.Provider>
               )}
             </>
           )}
