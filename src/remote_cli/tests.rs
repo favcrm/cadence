@@ -9774,7 +9774,7 @@ mod agent_credential_refusals {
     }
 
     #[test]
-    fn assigned_review_retry_never_falls_back_to_the_member_identity() {
+    fn assigned_review_attempts_never_fall_back_to_the_member_identity() {
         let selector = json!({
             "project": "demo",
             "issue": "SYN-1",
@@ -9786,12 +9786,15 @@ mod agent_credential_refusals {
         retry["action"] = json!("retry");
         retry["assignment_id"] = json!("rva_synthetic");
         retry["generation"] = json!(1);
+        let mut cancel = retry.clone();
+        cancel["action"] = json!("cancel");
         let mut dispatch = selector.clone();
         dispatch["action"] = json!("dispatch");
 
         for (verb, args, must_refuse) in [
             ("review_assignments", selector, true),
             ("review_assignments_write", retry, true),
+            ("review_assignments_write", cancel, true),
             ("review_assignments_write", dispatch, false),
         ] {
             for stage in ["agent-credential", "authorize", "call"] {
@@ -9820,6 +9823,17 @@ mod agent_credential_refusals {
                 assert_eq!(r.trail(), expected, "{verb} at {stage}");
             }
         }
+    }
+
+    #[test]
+    fn assigned_review_cancel_required_refusal_names_the_next_action() {
+        let body = json!({"ok": false, "error": {"code": "review_cancel_required"}});
+        let error = super::super::reply::refusal_error(409, Some(&body));
+        let text = error.to_string();
+        assert!(text.contains("review_cancel_required"));
+        assert!(text.contains("cadence issue cancel-review"));
+        assert!(text.contains("If it failed without filing a verdict"));
+        assert!(text.contains("Nothing was retried"));
     }
 
     // 2. Exactly `human_session_required` falls back, once; nothing else does.
