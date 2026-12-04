@@ -301,6 +301,7 @@ pub(super) fn is_assistant_allowed_call(
             | "template_upload"
             | "delivery_policy"
             | "delivery_check"
+            | "review_request"
             | "review_producer"
             | "audit_approval"
             | "audit_verdicts"
@@ -874,6 +875,21 @@ mod tests {
         assert!(!is_assistant_allowed_call(
             Surface::Cli,
             "delivery_enqueue",
+            None
+        ));
+        assert!(is_assistant_allowed_call(
+            Surface::Cli,
+            "review_request",
+            None
+        ));
+        assert!(!is_assistant_allowed_call(
+            Surface::Cli,
+            "delivery_ship",
+            None
+        ));
+        assert!(!is_assistant_allowed_call(
+            Surface::Cli,
+            "delivery_policy_set",
             None
         ));
         assert!(is_assistant_allowed_call(
