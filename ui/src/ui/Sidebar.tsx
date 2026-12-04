@@ -35,13 +35,14 @@ interface Props {
   appMenu?: AppNav | null;
   /** Pending To do items, for the Home row's badge. */
   homeCount?: number;
+  homeCountPartial?: boolean;
   /** The board does not serve the wiki (see wikiAvailable); do not advertise it there. */
   noWiki?: boolean;
   /** Additional nav screens unsupported on this board (see boardSupports). */
   hiddenScreens?: readonly Screen[];
 }
 
-export default function Sidebar({ screen, navHref, project, projectHref, projects, projectsError, signedIn = null, account, recovery, accountOpen = false, appMenu = null, homeCount = 0, noWiki = false, hiddenScreens, collapsed, onExpand }: Props) {
+export default function Sidebar({ screen, navHref, project, projectHref, projects, projectsError, signedIn = null, account, recovery, accountOpen = false, appMenu = null, homeCount = 0, homeCountPartial, noWiki = false, hiddenScreens, collapsed, onExpand }: Props) {
   const { t } = useLocale();
   const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
   const showTip = (target: EventTarget | null) => {
@@ -75,7 +76,7 @@ export default function Sidebar({ screen, navHref, project, projectHref, project
             cadence<span className="text-ink-400 font-normal"> board</span>
           </span>
         </div>
-        <NavList screen={screen} projectOpen={project !== null} navHref={navHref} appMenu={appMenu} homeCount={homeCount} noWiki={noWiki} hiddenScreens={hiddenScreens} rail={collapsed} />
+        <NavList screen={screen} projectOpen={project !== null} navHref={navHref} appMenu={appMenu} homeCount={homeCount} homeCountPartial={homeCountPartial} noWiki={noWiki} hiddenScreens={hiddenScreens} rail={collapsed} />
         <div className="sidebar-projects" aria-hidden={collapsed || undefined} inert={collapsed || undefined}>
           <div className="sidebar-projects-in">
             <ProjectList project={project} projectHref={projectHref} projects={projects} projectsError={projectsError} />

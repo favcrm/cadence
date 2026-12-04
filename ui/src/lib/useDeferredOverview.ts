@@ -12,7 +12,8 @@ export type HomeOverview = ResourceState<Overview> & { assignmentRead?: Assignme
 const projection = resources.localAssignmentTodos;
 const loading = { status: "loading" } as const;
 const unavailable = { status: "unavailable" } as const;
-const retryable = { ...unavailable, retry: projection.refresh };
+// Retrying a transient failure requires a new successful Overview admission.
+const retryable = { ...unavailable, retry: resources.overview.refresh };
 
 /** One owner projection for every committed Overview, shared by the rail, nav and bell. */
 export function useDeferredOverview(overview: ResourceState<Overview>, enabled: boolean): HomeOverview {
@@ -25,12 +26,15 @@ export function useDeferredOverview(overview: ResourceState<Overview>, enabled: 
 
   useEffect(() => {
     if (!fresh) {
+      // Changing view hides the rows immediately but does not fork the
+      // outstanding proof. A private-session change retires it in the cache.
+      if (read.inFlight) return;
       requested.current = null;
-      if (!read.discarded && (read.inFlight || read.status !== "loading")) projection.reset();
+      if (!read.discarded && read.status !== "loading") projection.reset();
       return;
     }
     // Let one request settle before taking the latest snapshot. A refusal
-    // latches in the private cache until the session is re-admitted.
+    // latches in the private cache until a new private session.
     if (read.discarded || read.inFlight || (requested.current === data && read.status !== "loading")) return;
     requested.current = data;
     projection.reset();

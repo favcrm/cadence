@@ -314,6 +314,7 @@ async function main() {
     // Use the same requests and response envelope as the tenant Worker contract test.
     const { useDeferredOverview } = require("../src/lib/useDeferredOverview") as typeof import("../src/lib/useDeferredOverview");
     const { useResource } = require("../src/lib/useResource") as typeof import("../src/lib/useResource");
+    const { NavList } = require("../src/ui/NavList") as typeof import("../src/ui/NavList");
     const { resources } = require("../src/lib/resources") as typeof import("../src/lib/resources");
     resetTodoLocal();
     const deferredHost = document.createElement("div");
@@ -349,7 +350,12 @@ async function main() {
             localAssignmentTodos: joined.data?.local_assignment_todos,
             assignmentStatus: joined.assignmentRead?.status,
           }),
-          joined.assignmentRead ? null : React.createElement("span", { "data-count": true }, String(count)),
+          React.createElement(NavList, {
+            screen: "home",
+            navHref: (route) => route.screen === "home" ? "/" : `/${route.screen}`,
+            homeCount: count,
+            homeCountPartial: joined.assignmentRead !== undefined,
+          }),
           React.createElement(NeedsRail, { overview: joined, readOnly: false }),
         ),
       );
@@ -368,15 +374,19 @@ async function main() {
     }
     const hasRows = () => Boolean(deferredHost.querySelector("[data-local-assignment-issue], [data-local-assignment-alert]"));
     const hasRetry = () => [...deferredHost.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Retry");
+    const navCount = () => deferredHost.querySelector('.navlink[aria-current="page"] .navbadge')?.textContent;
     await act(() => deferredRoot.render(React.createElement(DeferredProbe, { enabled: true })));
     await refreshSummary(overview.data!);
     assert(Number(requests.length) === 0 && hasRows(), "old Worker's inline response needs no second read");
-    assert(deferredHost.querySelector("[data-count]")?.textContent === "2", "legacy rows populate the Home count");
+    assert(navCount() === "2", "legacy rows populate the Home count");
     const deferredBell = deferredHost.querySelector<HTMLButtonElement>("button.bell-button");
     assert(deferredBell, "notifications rendered with the empty threads feed");
     await act(() => deferredBell.click());
 
-    const lean = { ...overview.data!, local_assignment_todos: undefined, ...contract.summaryMarker };
+    const lean: Overview = {
+      ...overview.data!, local_assignment_todos: undefined, ...contract.summaryMarker,
+      needs_me: [{ kind: "approval", audience: "operator", title: "Review the primary receipt", project: "demo-company", age: 30, command: "" }],
+    };
     const pendingSummary = promises.withResolvers<Response>();
     summary = pendingSummary.promise;
     await act(() => { void resources.overview.refresh(); });
@@ -384,38 +394,62 @@ async function main() {
     await act(() => pendingSummary.resolve(reply(lean)));
     assert(Number(requests.length) === 1 && !hasRows(), "one marked response starts one read without using legacy rows");
     assert(deferredHost.querySelector(".notification-popover")?.textContent?.includes("Loading assignments"), "the open inbox shows pending instead of a false all-clear");
-    assert(!deferredHost.querySelector(".notification-empty, [data-count]"), "partial data has no final empty state or Home count");
+    assert(!deferredHost.querySelector(".notification-empty"), "partial data has no final inbox empty state");
+    assert(navCount() === "1+" && deferredHost.querySelector(".needbtn .chip")?.textContent === "1+", "primary Home and Activity badges retain known work as partial");
 
     await refreshSummary({ ...lean, generated_at: 2 });
     assert(Number(requests.length) === 1, "a new Overview coalesces behind the one pending read");
     await finish(0, contract.emptyTodos);
     assert(Number(requests.length) === 2 && !hasRows(), "superseded empty data was never published");
-    assert(!deferredHost.querySelector(".notification-empty, [data-count]"), "waiting for the newer proof is not an all-clear");
-    await finish(1, { local_assignment_todos: [arriving, ...fixtureTodos] });
-    assert(deferredHost.querySelector("[data-count]")?.textContent === "3", "resolved projection reaches the Home count");
+    assert(!deferredHost.querySelector(".notification-empty") && navCount() === "1+", "superseded data does not resolve partial state");
+    const readyRows = { local_assignment_todos: [arriving, ...fixtureTodos] };
+    await finish(1, readyRows);
+    assert(navCount() === "4", "the ready Home badge combines known work and the resolved projection");
     assert(deferredHost.querySelector("[data-local-assignment-issue='DEMOCOMPANY-45']"), "resolved projection reaches the rail");
     assert(deferredHost.querySelector("[data-local-assignment-alert='DEMOCOMPANY-45']"), "resolved projection reaches the inbox");
     assert(deferredHost.querySelector(".notification-count")?.textContent === "3", "inbox badge counts those same rows");
     assert(document.body.querySelector(".notification-toast")?.textContent?.includes("DEMOCOMPANY-46"), "new assignment created a visible alert");
 
+    const detail = () => document.querySelector('[data-drawer="todo-detail"]');
+    const openDetail = deferredHost.querySelector<HTMLButtonElement>('[data-local-assignment-issue="DEMOCOMPANY-45"] .rc-title');
+    assert(openDetail, "clickable assignment detail");
+    await act(() => openDetail.click());
+    assert(detail()?.textContent?.includes("DEMOCOMPANY-45"), "selected detail shows the admitted assignment");
     await refreshSummary({ ...lean, generated_at: 3 });
     assert(!document.body.querySelector(".notification-toast") && !hasRows(), "refresh retires prior rows and assignment toasts while proving authority");
-    await finish(2, {});
-    assert(deferredHost.textContent?.includes("Assignments unavailable") && !hasRows() && hasRetry(), "invalid envelope clears rows and permits a real retry");
+    assert(detail()?.textContent?.includes("Loading assignments") && !detail()?.textContent?.includes("DEMOCOMPANY-45"), "open drawer stays mounted without old private contents");
+    await finish(2, readyRows);
+    assert(detail()?.textContent?.includes("DEMOCOMPANY-45"), "same-generation assignment restores the open drawer");
+
+    await refreshSummary(lean);
+    await finish(3, {});
+    assert(deferredHost.textContent?.includes("Assignments unavailable") && !hasRows() && !detail(), "malformed envelope drops private content and closes the detail");
     const retry = [...deferredHost.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Retry");
-    assert(retry, "retry from the failed projection");
+    assert(retry, "a malformed response can be retried from the rail");
+    summary = Promise.resolve(reply(lean));
     await act(() => retry.click());
-    await finish(3, { local_assignment_todos: [{ ...fixtureTodos[0]!, assignment: { state: "result", text: {} } }] });
+    await finish(4, { local_assignment_todos: [{ ...fixtureTodos[0]!, assignment: { state: "result", text: {} } }] });
     assert(deferredHost.textContent?.includes("Assignments unavailable") && !hasRows(), "malformed assignment fields never reach the consumers");
-    for (const [status, code] of [[403, "member_role"], [409, "tenant_placement_changed"], [503, "capability_unavailable"]] as const) {
-      await act(() => { resetPrivateSession(); allowPrivateReads(); });
+    await refreshSummary(lean);
+    await finish(5, { local_assignment_todos: [{ ...fixtureTodos[0]!, assignment: { ...fixtureTodos[0]!.assignment, state: "running" } }] });
+    assert(deferredHost.textContent?.includes("Assignments unavailable") && !hasRows(), "running cannot be presented as a finished review");
+    for (const [status, code] of [[409, "tenant_placement_changed"], [503, "capability_unavailable"]] as const) {
       const index = requests.length;
-      await refreshSummary({ ...lean, generated_at: 4 });
+      await refreshSummary(lean);
       await finish(index, { error: { code, message: "Cannot verify owner" } }, status);
-      assert(!hasRows() && !hasRetry(), `authority refusal ${status} discards rows and does not offer Retry`);
-      await refreshSummary({ ...lean, generated_at: 5 });
-      assert(requests.length === index + 1, `authority refusal ${status} is not retried on refresh`);
+      assert(!hasRows() && requests.length === index + 1, `proof outage ${status} drops rows and does not retry the old summary`);
+      await refreshSummary(lean);
+      await finish(index + 1, readyRows);
+      assert(hasRows(), `a fresh same-session Overview after ${status} recovers the projection`);
     }
+    const refused = requests.length;
+    await refreshSummary(lean);
+    await finish(refused, { error: { code: "member_role", message: "Not an owner" } }, 403);
+    assert(!hasRows() && !hasRetry() && navCount() === "1+", "definitive refusal keeps only known non-assignment work");
+    summary = Promise.resolve(reply({ error: { code: "member_role", message: "Not an owner" } }, 403));
+    await act(() => { void resources.overview.refresh(); });
+    await refreshSummary(lean);
+    assert(requests.length === refused + 1 && !hasRows(), "an Overview refusal and later success do not clear this session's refusal latch");
 
     await act(() => { resetPrivateSession(); allowPrivateReads(); });
     await act(() => deferredRoot.render(React.createElement(DeferredProbe, { enabled: false })));
@@ -424,6 +458,9 @@ async function main() {
     assert(requests.length === last, "private or demoted views do not dispatch the owner request");
     await act(() => deferredRoot.render(React.createElement(DeferredProbe, { enabled: true })));
     assert(requests.length === last + 1, "workspace-wide consumers can use the existing marked Overview");
+    await act(() => deferredRoot.render(React.createElement(DeferredProbe, { enabled: false })));
+    await act(() => deferredRoot.render(React.createElement(DeferredProbe, { enabled: true })));
+    assert(requests.length === last + 1, "switching through private Home does not fork the in-flight proof");
     await act(() => resetPrivateSession());
     await finish(last, { local_assignment_todos: fixtureTodos });
     assert(resources.localAssignmentTodos.get().data === null && !hasRows(), "late response cannot repopulate a retired session");

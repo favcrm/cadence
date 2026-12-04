@@ -980,7 +980,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           : "{issue} is ready for your approval.").replace("{issue}", first.issue));
     },
   );
-  const knownHomeCount =
+  const homeCount =
     useHomeCount(
       privateAssistantView ? undefined : overviewState.data?.needs_me,
       countNonLegacyRequests(decisions.pending, decisions.externalApprovalReceipts),
@@ -989,7 +989,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     ) +
     (!readOnly && documentFollowUps?.status === "ready" ? documentFollowUps.pending.length : 0) +
     (templateReviewCanApprove ? templatePendingCount : 0);
-  const homeCount = overviewState.assignmentRead ? undefined : knownHomeCount;
+  const homeCountPartial = overviewState.assignmentRead !== undefined;
   // CAD-2103: the Browser tab's failures reach the person here.
   useEffect(() => onBrowserAlert((text) => say("err", t(text))), [say, t]);
 
@@ -1461,6 +1461,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         navHref={hrefFor}
         appMenu={appMenu}
         homeCount={homeCount}
+        homeCountPartial={homeCountPartial}
         project={navProject}
         projectHref={projectHref}
         projects={projects}
@@ -1590,6 +1591,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               navHref={hrefFor}
               appMenu={appMenu}
               homeCount={homeCount}
+              homeCountPartial={homeCountPartial}
               label={t("Workspace")}
               onNavigate={closeMenu}
             />

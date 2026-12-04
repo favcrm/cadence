@@ -221,7 +221,9 @@ function isAssignmentTodo(value: unknown): value is HostedLocalAssignmentTodo {
     typeof row.project !== "string" || (row.category !== "blocked" && row.category !== "reviews") ||
     !optionalText(row.runner_label)) return false;
   const assignment = wireObject(row.assignment);
-  if (!assignment || typeof assignment.state !== "string" ||
+  if (!assignment ||
+    (row.category === "reviews" ? assignment.state !== "result" : assignment.state !== "blocked" && assignment.state !== "failed") ||
+    (assignment.issue_id !== undefined && assignment.issue_id !== row.issue_id) ||
     !assignmentTextFields.every((key) => optionalText(assignment[key])) ||
     (assignment.generation !== undefined && !Number.isSafeInteger(assignment.generation))) return false;
   if (assignment.deliverable != null) {
@@ -247,8 +249,7 @@ const localAssignmentTodos = cache.resource<HostedLocalAssignmentTodo[]>(
   },
   {
     isEmpty: (rows) => rows.length === 0,
-    discardOnError: (error) => unavailablePrivateRecord(error) ||
-      (error instanceof ApiError && (error.status === 409 || error.code === "capability_unavailable")),
+    discardOnError: unavailablePrivateRecord,
   },
 );
 
@@ -308,7 +309,6 @@ export const resources = {
   overview: cache.resource<Overview>("overview", () => api.overview(), {
     freshMs: 30_000,
     discardOnError: unavailablePrivateRecord,
-    onDiscard: () => localAssignmentTodos.reset(),
   }),
   localAssignmentTodos,
   masterThread,

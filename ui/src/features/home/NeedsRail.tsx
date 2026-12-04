@@ -57,6 +57,7 @@ const RAIL_WIDTH = 1100;
 type ActivityFilter = FeedCategory | "tickets" | "workspace";
 type DeliveryCard = ManagedDeliveryActivity["cards"][number];
 const NO_DELIVERY_CARDS: readonly DeliveryCard[] = [];
+const LOADING_ASSIGNMENT_TARGET = { kind: "local_assignment_loading" } as const;
 type FeedOpenTarget = Exclude<RailFeedTarget, { kind: "missing_receipt" }>;
 type FeedSelection = Exclude<FeedOpenTarget, { kind: "staged_receipt" }>
   | { kind: "staged_receipt"; id: string; checkable: boolean };
@@ -343,11 +344,14 @@ export default function NeedsRail({
     [rawLocalAssignments, local],
   );
 
-  const visibleTodoTarget = todoTarget?.kind === "local_assignment" &&
-    !localAssignmentTodos.some((item) => item.issue_id === todoTarget.item.issue_id &&
-      localAssignmentFingerprint(item) === localAssignmentFingerprint(todoTarget.item))
-    ? null
-    : todoTarget;
+  const visibleTodoTarget = useMemo(() => {
+    if (todoTarget?.kind !== "local_assignment") return todoTarget;
+    if (assignmentRead?.status === "loading") return LOADING_ASSIGNMENT_TARGET;
+    const fingerprint = localAssignmentFingerprint(todoTarget.item);
+    const item = localAssignmentTodos.find((row) =>
+      row.issue_id === todoTarget.item.issue_id && localAssignmentFingerprint(row) === fingerprint);
+    return item ? (item === todoTarget.item ? todoTarget : { ...todoTarget, item }) : null;
+  }, [todoTarget, assignmentRead?.status, localAssignmentTodos]);
   useEffect(() => {
     if ((todoTarget?.kind === "need" && !cards.some((n) => n.key === todoTarget.key)) ||
       (todoTarget !== null && visibleTodoTarget === null)) setTodoTarget(null);
@@ -426,6 +430,7 @@ export default function NeedsRail({
 
   const waitingReceipts = countNonLegacyRequests(pendingToolReceipts, staged.externalApprovalReceipts);
   const count = pending.length + waitingReceipts + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
+  const countLabel = count > 0 ? `${count}${assignmentRead ? "+" : ""}` : null;
   const countKnown =
     !assignmentRead &&
     !deliveryLoading &&
@@ -1137,13 +1142,13 @@ export default function NeedsRail({
         ref={needBtn}
         onClick={openDrawer}
         aria-expanded={drawer}
-        aria-label={count > 0
-          ? t("Activity — {count} waiting").replace("{count}", String(count))
+        aria-label={countLabel !== null
+          ? t("Activity — {count} waiting").replace("{count}", countLabel)
           : t("Open Activity")}
       >
         {t("Activity")}
         {(!countKnown || count > 0) && (
-          <span className="chip bg-warn/15 text-warn">{count > 0 ? count : "…"}</span>
+          <span className="chip bg-warn/15 text-warn">{countLabel ?? "…"}</span>
         )}
       </button>
       {review !== null && (

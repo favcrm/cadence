@@ -46,7 +46,8 @@ export type RailTodoTarget =
   | { kind: "routine_proposal"; proposal: StagedRoutineProposal }
   | { kind: "waiting_routine"; routine: Routine }
   | { kind: "document"; doc: DocumentFollowUp }
-  | { kind: "local_assignment"; item: HostedLocalAssignmentTodo };
+  | { kind: "local_assignment"; item: HostedLocalAssignmentTodo }
+  | { kind: "local_assignment_loading" };
 
 const SNOOZE_24H = 86_400;
 const SNOOZE_7D = 604_800;
@@ -708,6 +709,26 @@ export default function RailTodoDrawer({
           id: "detail",
           label: t("Details"),
           panel: <div className="dx-panel"><p className="text-secondary text-ink-300">{reason}</p></div>,
+        }]}
+        onClose={onClose}
+      />
+    );
+  }
+
+  if (target.kind === "local_assignment_loading") {
+    return (
+      <DrawerShell
+        kind="todo-detail"
+        label={t("Activity")}
+        kicker={t("Activity")}
+        scrim="board"
+        modal
+        trapFocus
+        title={t("Assignment")}
+        tabs={[{
+          id: "detail",
+          label: t("Details"),
+          panel: <div className="dx-panel" role="status">{t("Loading assignments…")}</div>,
         }]}
         onClose={onClose}
       />
