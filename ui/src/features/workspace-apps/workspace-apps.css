@@ -1018,7 +1018,7 @@ textarea.wa-prompt-input {
   border: 1px solid color-mix(in srgb, var(--color-fail) 40%, var(--color-ink-700));
   border-radius: 0.375rem;
   background: var(--color-ink-900);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.18);
+  box-shadow: var(--board-composer-shadow);
   white-space: normal;
 }
 .wa-customer-sharing-summary, .wa-customer-sharing-grants {
