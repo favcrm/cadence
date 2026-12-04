@@ -203,6 +203,17 @@ export interface IssueHistoryEntry {
   note?: string | null;
 }
 
+export type OwnerSource = "task" | "project" | "project_type";
+
+export type TicketSubTask = {
+  id: string;
+  title: string;
+  profile_id?: string | null;
+  depends_on?: string[];
+  status: "todo" | "doing" | "done" | "blocked";
+  output_ref?: string | null;
+};
+
 /** `GET /api/issues/<id>`: the issue-detail contract. Unlike a board card it
  *  has no `counts`; its comments are the recorded `comments` rows. */
 export interface IssueDetail extends Omit<IssueCard, "counts"> {
@@ -234,6 +245,12 @@ export interface IssueDetail extends Omit<IssueCard, "counts"> {
   local_assignment?: IssueLocalAssignment | null;
   /** Hosted agent-run state when an agent run was dispatched on the ticket. */
   agent_run?: IssueAgentRun | null;
+  /** CAD-3029: provenance of resolved owner (`task` | `project` | `project_type`). */
+  owner_source?: OwnerSource | null;
+  /** CAD-3029: additional reviewer profile IDs (`ap_*`). */
+  extra_reviewers?: string[];
+  /** CAD-3031: embedded sub-tasks on a deliverable ticket. */
+  sub_tasks?: TicketSubTask[];
 }
 
 /** One ticket of a plan, with its derived status. */
