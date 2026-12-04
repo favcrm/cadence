@@ -26,11 +26,11 @@ export function useDeferredOverview(overview: ResourceState<Overview>, enabled: 
 
   useEffect(() => {
     if (!fresh) {
-      // Changing view hides the rows immediately but does not fork the
-      // outstanding proof. A private-session change retires it in the cache.
-      if (read.inFlight) return;
+      // Hiding the view must not fork an in-flight proof or retry a failure
+      // against the same Overview when the owner returns.
+      if (read.inFlight || read.status === "failed") return;
       requested.current = null;
-      if (!read.discarded && read.status !== "loading") projection.reset();
+      if (read.status !== "loading") projection.reset();
       return;
     }
     // Let one request settle before taking the latest snapshot. A refusal

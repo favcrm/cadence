@@ -438,6 +438,9 @@ async function main() {
       await refreshSummary(lean);
       await finish(index, { error: { code, message: "Cannot verify owner" } }, status);
       assert(!hasRows() && requests.length === index + 1, `proof outage ${status} drops rows and does not retry the old summary`);
+      await act(() => deferredRoot.render(React.createElement(DeferredProbe, { enabled: false })));
+      await act(() => deferredRoot.render(React.createElement(DeferredProbe, { enabled: true })));
+      assert(requests.length === index + 1, `private Home round trip keeps the fresh-Overview requirement after ${status}`);
       await refreshSummary(lean);
       await finish(index + 1, readyRows);
       assert(hasRows(), `a fresh same-session Overview after ${status} recovers the projection`);
