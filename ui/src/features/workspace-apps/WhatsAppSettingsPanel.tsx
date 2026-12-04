@@ -252,6 +252,7 @@ export default function WhatsAppSettingsPanel({
   const [resetResendUntilMs, setResetResendUntilMs] = useState(0);
   const [otpNowMs, setOtpNowMs] = useState(() => Date.now());
   const resetOtpInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingOtpRefocusRef = useRef(false);
 
   const unsupportedRef = useRef(onUnsupported);
   unsupportedRef.current = onUnsupported;
@@ -285,6 +286,7 @@ export default function WhatsAppSettingsPanel({
     setResetOtpCode("");
     setResetOtpError(null);
     setResetResendUntilMs(0);
+    pendingOtpRefocusRef.current = false;
     prevLinkedStateRef.current = null;
   }, [installId]);
 
@@ -484,6 +486,16 @@ export default function WhatsAppSettingsPanel({
   }, [resetChallenge?.challenge_id]);
 
   useEffect(() => {
+    if (busyAction !== null || !resetChallenge || !pendingOtpRefocusRef.current) return;
+    pendingOtpRefocusRef.current = false;
+    const input = resetOtpInputRef.current;
+    if (input && !input.disabled) {
+      input.focus();
+      input.select();
+    }
+  }, [busyAction, resetChallenge, resetOtpError]);
+
+  useEffect(() => {
     if (!linkedConfirm && !officialConfirm) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || busyAction !== null) return;
@@ -494,6 +506,7 @@ export default function WhatsAppSettingsPanel({
       setResetOtpCode("");
       setResetOtpError(null);
       setResetResendUntilMs(0);
+      pendingOtpRefocusRef.current = false;
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -544,6 +557,7 @@ export default function WhatsAppSettingsPanel({
     setResetOtpCode("");
     setResetOtpError(null);
     setResetResendUntilMs(0);
+    pendingOtpRefocusRef.current = false;
 
     if (snapshot.viewer_role !== "owner" || snapshot.active_provider === mode) return;
 
@@ -651,10 +665,12 @@ export default function WhatsAppSettingsPanel({
     setResetOtpCode("");
     setResetOtpError(null);
     setResetResendUntilMs(0);
+    pendingOtpRefocusRef.current = false;
   };
 
   const handleSendResetCode = async () => {
     if (!snapshot || snapshot.viewer_role !== "owner") return;
+    pendingOtpRefocusRef.current = false;
     setBusyAction("linked:reset_otp");
     setResetOtpError(null);
     setActionError(null);
@@ -679,6 +695,7 @@ export default function WhatsAppSettingsPanel({
       setResetOtpError(t("Enter the 6-digit verification code."));
       return;
     }
+    pendingOtpRefocusRef.current = false;
     setBusyAction("linked:reset_conversations");
     setResetOtpError(null);
     setActionError(null);
@@ -692,6 +709,7 @@ export default function WhatsAppSettingsPanel({
       setStatusNotice(resetSuccessNotice(result.cleared_conversations, inboxHref, t));
       changedRef.current?.();
     } catch (err) {
+      pendingOtpRefocusRef.current = true;
       if (err instanceof WhatsAppActionUncertainError) {
         setResetOtpError(
           t("The request timed out before confirmation. Reload Inbox before trying again."),
@@ -699,8 +717,6 @@ export default function WhatsAppSettingsPanel({
       } else {
         setResetOtpError(formatError(err, t, "Could not reset Linked WhatsApp conversations."));
       }
-      resetOtpInputRef.current?.focus();
-      resetOtpInputRef.current?.select();
     } finally {
       setBusyAction(null);
     }

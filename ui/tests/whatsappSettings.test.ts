@@ -846,6 +846,10 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
       }
       if (url.endsWith("/api/apps/install_linked/whatsapp-settings/linked/reset-conversations")) {
         resetPayload = typeof init?.body === "string" ? init.body : undefined;
+        const parsed = resetPayload ? JSON.parse(resetPayload) : {};
+        if (parsed.code === "000000") {
+          return jsonResponse({ error: { code: "otp_invalid", message: "Invalid code" } }, 403);
+        }
         return jsonResponse({ ok: true, cleared_conversations: clearedCount });
       }
       throw new Error(`Unexpected fetch in linked panel test: ${url}`);
@@ -970,9 +974,27 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
         "6-digit OTP input, expiry countdown, and 30s disabled resend cooldown render",
       );
 
-      // Confirm reset disabled until 6 digits are entered; paste sanitizes formatted digits ("654-321" -> "654321")
+      // Confirm reset disabled until 6 digits are entered; wrong OTP keeps focus on re-enabled OTP input
       const confirmResetBtn = buttonWith("Confirm reset")!;
       assert(confirmResetBtn.disabled === true, "Confirm reset stays disabled before 6 digits");
+      const firstNativeSetter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+      await React.act(async () => {
+        firstNativeSetter.call(otpInput, "000000");
+        otpInput.dispatchEvent(new win.Event("input", { bubbles: true }));
+        await flushUi();
+      });
+      await React.act(async () => {
+        buttonWith("Confirm reset")!.click();
+        await flushUi();
+      });
+      assert(
+        container.textContent?.includes("That 6-digit code did not match. Check your email and try again.") &&
+          otpInput.disabled === false &&
+          win.document.activeElement === otpInput,
+        "invalid OTP renders error and restores focus onto re-enabled OTP input",
+      );
+
+      // Paste sanitizes formatted digits ("654-321" -> "654321")
       await React.act(async () => {
         const pasteEv = new win.Event("paste", { bubbles: true, cancelable: true });
         Object.defineProperty(pasteEv, "clipboardData", {
