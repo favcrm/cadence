@@ -3,6 +3,66 @@ use super::*;
 use crate::local_assignment::{events, reporting::ReportDriver, ResumeSpec, SpawnSpec};
 use crate::remote_cli::RemoteTarget;
 
+pub(crate) fn resolve_reviewer_auth_dir(state_dir: &Path, profile_id: &str) -> Result<PathBuf> {
+    let normalized: String = profile_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let per_profile_var = format!("CADENCE_REVIEWER_AUTH_DIR_{normalized}");
+    let dir = std::env::var_os(&per_profile_var)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("CADENCE_REVIEWER_AUTH_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| state_dir.join("reviewers").join(profile_id).join("auth"));
+    if !dir.is_absolute() {
+        return Err(Error::invalid(
+            "reviewer_auth_missing",
+            format!("reviewer credential directory for profile '{profile_id}' must be absolute"),
+        ));
+    }
+    let dir_meta = std::fs::symlink_metadata(&dir).map_err(|_| {
+        Error::invalid(
+            "reviewer_auth_missing",
+            format!(
+                "enrolled reviewer credential directory missing for profile '{profile_id}': {}",
+                dir.display()
+            ),
+        )
+    })?;
+    if !dir_meta.is_dir() || dir_meta.file_type().is_symlink() {
+        return Err(Error::invalid(
+            "reviewer_auth_missing",
+            format!(
+                "reviewer credential directory for profile '{profile_id}' is not a real directory"
+            ),
+        ));
+    }
+    let cred_path = dir.join("credential.json");
+    let cred_meta = std::fs::symlink_metadata(&cred_path).map_err(|_| {
+        Error::invalid(
+            "reviewer_auth_missing",
+            format!("enrolled reviewer credential missing for profile '{profile_id}'"),
+        )
+    })?;
+    if !cred_meta.is_file() || cred_meta.file_type().is_symlink() {
+        return Err(Error::invalid(
+            "reviewer_auth_missing",
+            format!("reviewer credential file for profile '{profile_id}' is invalid"),
+        ));
+    }
+    Ok(dir)
+}
+
 impl Shared {
     fn spawn_hosted_worker(
         self: &Arc<Self>,
@@ -11,7 +71,26 @@ impl Shared {
     ) -> Result<(String, String)> {
         let provider = spec.provider.as_str();
         let kind = crate::adapter::registry::default_kind(provider)?;
-        crate::adapter::registry::refuse_reviewer_pane(provider, kind, "worker")?;
+        let is_review = spec.review_id.is_some();
+        let role = if is_review { "reviewer" } else { "worker" };
+        if is_review && (provider != "omp" || kind != "managed") {
+            return Err(Error::invalid(
+                "review_harness_invalid",
+                "local staged reviews require the managed omp harness",
+            ));
+        }
+        let reviewer_auth_dir = if is_review {
+            let profile_id = spec.profile_id.as_deref().ok_or_else(|| {
+                Error::invalid(
+                    "reviewer_profile_missing",
+                    "local staged review spawn requires a profile_id",
+                )
+            })?;
+            Some(resolve_reviewer_auth_dir(&self.state_dir, profile_id)?)
+        } else {
+            None
+        };
+        crate::adapter::registry::refuse_reviewer_pane(provider, kind, role)?;
         self.kickoff_launch_policy(
             provider,
             kind,
@@ -48,7 +127,13 @@ impl Shared {
         if !launch.is_empty() {
             crate::adapter::registry::validate_launch_params(provider, kind, &launch_val)?;
         }
-        let params_str = (!launch.is_empty()).then(|| launch_val.to_string());
+        if let Some(auth_dir) = reviewer_auth_dir.as_ref() {
+            launch.insert(
+                "cadence_auth_dir".to_string(),
+                json!(auth_dir.to_string_lossy().as_ref()),
+            );
+        }
+        let params_str = (!launch.is_empty()).then(|| Value::Object(launch).to_string());
         let profile_instructions = spawn_agent_instructions(spec.profile_id.as_deref());
         let cwd = std::fs::canonicalize(worktree)
             .map_err(|_| Error::rejected("Working directory must exist"))?;
@@ -56,7 +141,7 @@ impl Shared {
             alias: &alias,
             provider,
             endpoint_kind: kind,
-            role: "worker",
+            role,
             cwd: &cwd.to_string_lossy(),
             sandbox: "read-only",
             instructions: profile_instructions.as_deref(),
@@ -828,5 +913,29 @@ mod tests {
             .cloned()
             .collect();
         shared.stop_ctls(&ctls);
+    }
+
+    #[test]
+    fn cad3010_resolve_reviewer_auth_dir_fails_closed_when_missing() {
+        let dir = tempfile::Builder::new().prefix("c3010").tempdir().unwrap();
+        let state = dir.path();
+        let profile = "ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba";
+        let err = super::resolve_reviewer_auth_dir(state, profile).unwrap_err();
+        assert_eq!(err.code(), Some("reviewer_auth_missing"));
+
+        let auth = state.join("reviewers").join(profile).join("auth");
+        std::fs::create_dir_all(&auth).unwrap();
+        // Still fails without credential.json
+        assert_eq!(
+            super::resolve_reviewer_auth_dir(state, profile)
+                .unwrap_err()
+                .code(),
+            Some("reviewer_auth_missing")
+        );
+        std::fs::write(auth.join("credential.json"), b"{}").unwrap();
+        assert_eq!(
+            super::resolve_reviewer_auth_dir(state, profile).unwrap(),
+            auth
+        );
     }
 }

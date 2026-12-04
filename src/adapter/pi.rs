@@ -1856,6 +1856,17 @@ impl PiAdapter {
         // token, when the operator provisions one, is a separate input.
         let role_env =
             pi_launch::reviewer_gh_env(&self.env, &agent.role, &self.state_dir, &agent.alias)?;
+        if super::is_reviewer_role(&agent.role) {
+            if let Some(auth_dir) = agent
+                .params
+                .as_ref()
+                .and_then(|p| p.get("cadence_auth_dir"))
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty() && Path::new(v).is_absolute())
+            {
+                env.push(("CADENCE_AUTH_DIR".to_string(), auth_dir.to_string()));
+            }
+        }
         if has_confinement {
             // CAD-556: under Landlock the daemon's TMPDIR may be a
             // shared root — the worker gets its own so `mktemp`

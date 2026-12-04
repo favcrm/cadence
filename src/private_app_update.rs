@@ -546,6 +546,7 @@ pub(crate) mod test_helpers {
             profile_id,
             action: "dispatch",
             note: None,
+            review: None,
         }
     }
 }

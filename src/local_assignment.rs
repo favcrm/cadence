@@ -109,6 +109,8 @@ pub struct Kickoff<'a> {
     pub action: &'a str,
     /// Optional owner/dispatch note or follow-up guidance for this turn.
     pub note: Option<&'a str>,
+    /// Pinned staged review metadata when dispatching `work_kind: "review"`.
+    pub review: Option<reporting::ReviewKickoffMeta>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +121,10 @@ pub struct SpawnSpec {
     pub effort: Option<String>,
     pub repo: String,
     pub profile_id: Option<String>,
+    pub review_id: Option<String>,
+    pub slot: Option<String>,
+    pub target: Option<String>,
+    pub brief: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +183,16 @@ pub(super) struct Assignment {
     /// The board's work kind when it is not dev work. Still parsed, listed and
     /// fenced; only `claim_with_profile` and `pickup_rows` refuse to start it.
     unsupported_kind: Option<String>,
+}
+
+impl Assignment {
+    pub(super) fn is_pinned_review(&self) -> bool {
+        self.unsupported_kind.as_deref() == Some("review")
+            && self
+                .spawn
+                .as_ref()
+                .is_some_and(|spec| spec.review_id.is_some() && spec.profile_id.is_some())
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1811,12 +1827,16 @@ impl<H: CoordHttp> Coordinator<H> {
         ) else {
             return Ok(false);
         };
-        self.report_claimed(
+        let kind = claimed.is_pinned_review().then_some("review");
+        self.report_claimed_kind(
             &claimed.assignment_id,
             claim_id,
             claimed.generation,
             "blocked",
             Some(&text),
+            None,
+            kind,
+            None,
             None,
         )
         .map(|_| true)
@@ -2298,6 +2318,18 @@ impl<H: CoordHttp> Coordinator<H> {
                 "fenced",
                 "another local worker of this member already holds the claim; this machine did not start a second one",
             ));
+        } else if assignment.is_pinned_review() {
+            let profile_id = assignment
+                .spawn
+                .as_ref()
+                .and_then(|spec| spec.profile_id.as_deref());
+            self.claim_profile_kind(
+                assignment,
+                &client_agent_id,
+                profile_id,
+                Some("review"),
+                None,
+            )?
         } else {
             // Lists are observations, not execution authority. Replay the
             // live claim even for this machine before any local handoff.
@@ -2315,11 +2347,15 @@ impl<H: CoordHttp> Coordinator<H> {
         let mut current = claimed.clone();
         if assignment.state == "blocked" {
             let (claim_id, generation) = self.resume_binding(&claimed)?;
-            current = self.report_claimed(
+            let kind = claimed.is_pinned_review().then_some("review");
+            current = self.report_claimed_kind(
                 &claimed.assignment_id,
                 &claim_id,
                 generation,
                 "running",
+                None,
+                None,
+                kind,
                 None,
                 None,
             )?;
@@ -2429,6 +2465,21 @@ impl<H: CoordHttp> Coordinator<H> {
                 }
                 Ok(())
             })?;
+            let review = if current.is_pinned_review() {
+                current.spawn.as_ref().and_then(|spec| {
+                    spec.review_id
+                        .as_deref()
+                        .map(|review_id| reporting::ReviewKickoffMeta {
+                            review_id: review_id.to_string(),
+                            slot: spec.slot.clone(),
+                            target: spec.target.clone(),
+                            brief: spec.brief.clone(),
+                            profile_id: spec.profile_id.clone(),
+                        })
+                })
+            } else {
+                None
+            };
             let kickoff = Kickoff {
                 alias: &target_alias,
                 issue_id: &current.issue_id,
@@ -2444,6 +2495,7 @@ impl<H: CoordHttp> Coordinator<H> {
                 profile_id: current.profile_id.as_deref(),
                 action: &current.action,
                 note: current.text.as_deref(),
+                review,
             };
             match deliver(&kickoff) {
                 Ok(value) => {
@@ -3271,13 +3323,15 @@ impl<H: CoordHttp> Coordinator<H> {
         let mut claimed = Vec::new();
         let mut refused = Vec::new();
         for row in rows {
-            if let Some(refusal) = row.work_kind_refusal() {
-                refused.push(json!({
-                    "assignment_id": row.assignment_id,
-                    "error": refusal.to_string(),
-                    "code": refusal.code(),
-                }));
-                continue;
+            if !row.is_pinned_review() {
+                if let Some(refusal) = row.work_kind_refusal() {
+                    refused.push(json!({
+                        "assignment_id": row.assignment_id,
+                        "error": refusal.to_string(),
+                        "code": refusal.code(),
+                    }));
+                    continue;
+                }
             }
             if row.state == "blocked" && !resume_blocked {
                 continue;

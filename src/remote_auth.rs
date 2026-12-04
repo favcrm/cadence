@@ -204,6 +204,13 @@ pub fn auth_dir(explicit: Option<&Path>) -> Result<PathBuf> {
         }
         return Ok(dir.to_owned());
     }
+    if let Some(env_dir) = std::env::var_os("CADENCE_AUTH_DIR").filter(|v| !v.is_empty()) {
+        let dir = PathBuf::from(env_dir);
+        if !dir.is_absolute() {
+            return Err(rejected("CADENCE_AUTH_DIR must be absolute"));
+        }
+        return Ok(dir);
+    }
     Ok(crate::home::config_dir()?.join("remote-auth"))
 }
 

@@ -318,6 +318,8 @@ pub(super) fn build(action: &IssueAction, ctx: &Ctx<'_>) -> Result<Built> {
             by,
             note,
             take_over,
+            harness,
+            session_id,
         } if id.starts_with("revjob_") => {
             validate_review_id(id)?;
             if by.is_some() || note.is_some() || take_over.is_some() {
@@ -327,6 +329,24 @@ pub(super) fn build(action: &IssueAction, ctx: &Ctx<'_>) -> Result<Built> {
             }
             args.insert("version".into(), json!("hosted-cadence-review-workflow.v1"));
             args.insert("review_id".into(), json!(id));
+            if let Some(raw_harness) = harness {
+                let h = raw_harness.trim();
+                if h.is_empty() || h.len() > 80 || h.bytes().any(|b| b.is_ascii_control()) {
+                    return Err(Error::rejected(
+                        "--harness must be 1..=80 non-control characters — nothing was sent",
+                    ));
+                }
+                args.insert("harness".into(), json!(h));
+            }
+            if let Some(raw_session) = session_id {
+                let s = raw_session.trim();
+                if s.is_empty() || s.len() > 200 || s.bytes().any(|b| b.is_ascii_control()) {
+                    return Err(Error::rejected(
+                        "--session-id must be 1..=200 non-control characters — nothing was sent",
+                    ));
+                }
+                args.insert("session_id".into(), json!(s));
+            }
             "review_claim"
         }
         IssueAction::Review {

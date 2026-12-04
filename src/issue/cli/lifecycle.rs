@@ -67,7 +67,14 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
             by,
             note,
             take_over,
+            harness,
+            session_id,
         } => {
+            if harness.is_some() || session_id.is_some() {
+                return Err(Error::rejected(
+                    "--harness and --session-id are only valid on hosted revjob_* review claims",
+                ));
+            }
             let pm = open_pm()?;
             let out = claim::claim(
                 &pm,

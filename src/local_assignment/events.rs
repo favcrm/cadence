@@ -1730,6 +1730,10 @@ mod record_event_tests {
             effort: None,
             repo: "fav-limited/cadence".into(),
             profile_id: None,
+            review_id: None,
+            slot: None,
+            target: None,
+            brief: None,
         };
 
         // Disabled host fails closed

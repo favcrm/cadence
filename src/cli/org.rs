@@ -2172,6 +2172,7 @@ pub(super) mod tests {
             profile_id: None,
             action: "dispatch",
             note: None,
+            review: None,
         };
         cadence_ops::local_assignment::reporting::store_kickoff_binding(
             dir,
@@ -2314,6 +2315,7 @@ pub(super) mod tests {
             profile_id: None,
             action: "dispatch",
             note: None,
+            review: None,
         };
         cadence_ops::local_assignment::reporting::store_kickoff_binding(
             &dir,
