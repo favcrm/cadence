@@ -337,7 +337,7 @@ export function createDecisionsStore(
     if (state.attempts.get(id)?.phase === "unconfirmed") return "unconfirmed";
     setAttempt(id, { phase: "busy", verb, ...(verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder: { ...reminder } } : {}) });
     const note = verb === "deny" && typeof reason === "string" ? reason.trim().slice(0, 500) : "";
-    const payload = JSON.stringify(note ? { reason: note } : verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder } : {});
+    const payload = JSON.stringify(note ? { reason: note } : verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder: "when" in reminder ? { text: reminder.text } : reminder } : {});
     let status = 0;
     let reminderRefusal: unknown;
     try {
@@ -371,8 +371,11 @@ export function createDecisionsStore(
       return "access";
     }
     if (status === 400 && current.kind === "reminder_propose") {
-      setAttempt(id, { phase: "refused", message: "Choose a future time with an explicit offset that matches the time zone." });
+      setAttempt(id, { phase: "refused", message: reminder && "when" in reminder ? "Enter reminder text." : "Choose a future time with an explicit offset that matches the time zone." });
       return "refused";
+    }
+    if (status === 409 && reminderRefusal === "source_unavailable") {
+      return settle(id, verb, epoch);
     }
     if (status === 409 && (
       reminderRefusal === "owner_required" || reminderRefusal === "approval_authority_changed" ||

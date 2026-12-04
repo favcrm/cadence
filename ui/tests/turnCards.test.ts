@@ -171,13 +171,26 @@ const appRow = (id: string, status = "pending") =>
   const proposal = parseStagedRow(fixture.proposal);
   check(proposal?.kind === "reminder_propose", "the action row parses as a private reminder");
   check(proposal?.reminder?.text === "Private: call my doctor", "the exact text is editable");
-  check(proposal?.reminder?.timezone === "Asia/Hong_Kong", "the confirmed zone is preserved");
+  check(proposal?.reminder !== undefined && "timezone" in proposal.reminder && proposal.reminder.timezone === "Asia/Hong_Kong", "the confirmed zone is preserved");
   const draft = proposal?.reminder;
   check(draft !== undefined && "at" in draft && draft.at === "2030-02-01T09:00+08:00", "the draft preserves its exact local time and offset");
   const turn = stagedInTurn([result(JSON.stringify(fixture.tool_result))], proposal ? [proposal] : []);
   check(turn[0]?.id === fixture.proposal.id, "the proposal is attached to the staging turn");
   const refused = parseStagedRow({ ...fixture.proposal, status: "approved", result: { ok: false, code: "owner_required" } });
   check(refused !== null && failureReason(refused) === "your access to this private chat changed", "a terminal reminder refusal describes access, not workspace ownership");
+}
+
+{
+  const fixture = JSON.parse(require("fs").readFileSync(require("path").join(require("process").cwd(), "tests", "fixtures", "chat-cards", "reminder-ticket-status.json"), "utf8"));
+  const proposal = parseStagedRow(fixture.proposal);
+  check(proposal?.changesComplete === true && proposal.reminder !== undefined && "when" in proposal.reminder && proposal.reminder.when.issueId === "CAD-3005" && proposal.reminder.when.toStatus === "done" && proposal.reminder.already_at_target, "ticket status reminder preserves its exact trigger and current-status hint");
+  check(stagedInTurn([result(JSON.stringify(fixture.tool_result))], proposal ? [proposal] : [])[0]?.id === fixture.proposal.id, "the event proposal attaches to its staging turn");
+  const unavailable = parseStagedRow({ ...fixture.proposal, status: "approved", result: { ok: false, code: "source_unavailable" } });
+  check(unavailable !== null && failureReason(unavailable) === "the watched ticket is no longer available", "a terminal event refusal identifies the unavailable ticket rather than the private chat");
+  for (const when of [{ kind: "unknown" }, { kind: "ticket_status", issueId: "CAD-3005" }, { kind: "ticket_status", issueId: "CAD-3005", toStatus: "other" }]) {
+    check(parseStagedRow({ ...fixture.proposal, input: { ...fixture.proposal.input, when } })?.changesComplete === false, "unknown or incomplete event cannot be approved");
+  }
+  check(parseStagedRow({ ...fixture.proposal, input: { ...fixture.proposal.input, when: null, timezone: "UTC", at: "2030-01-01T00:00Z" } })?.changesComplete === false, "a malformed event cannot fall back to a time schedule");
 }
 
 {

@@ -1,11 +1,21 @@
 import { clockInZone } from "../../lib/timeZone";
-import type { ReminderInput } from "./stagedWrite";
+import { isolate, visible, type ReminderInput } from "./stagedWrite";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 
+export function ticketReminderCondition(
+  when: { issueId: string; toStatus: string },
+  t: (english: string) => string,
+): string {
+  return t("When {ticket} next moves to {status}").replace(/\{(ticket|status)\}/g, (_, field) =>
+    isolate(field === "ticket" ? visible(when.issueId) : t(visible(when.toStatus))),
+  );
+}
+
 /** Preview the edited wall-clock schedule; the host validates it again at approval. */
 export function reminderNextOccurrence(draft: ReminderInput, now: number): number | null {
+  if ("when" in draft) return null;
   const { timezone } = draft;
   if (!timezone || timezone.length > 100 || /^[+-]/.test(timezone)) return null;
   if ("at" in draft) {

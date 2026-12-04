@@ -2569,6 +2569,8 @@ export interface Routine {
   target_kind: "markdown" | "script" | "script_then_markdown" | "reminder";
   once_at?: number | null;
   reminder_text?: string;
+  when?: { kind: "ticket_status"; issueId: string; toStatus: string };
+  event_state?: "waiting" | "delivering" | "completed" | "stopped";
   markdown_path: string | null;
   approved_rev: string | null;
   current_rev: string | null;

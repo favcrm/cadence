@@ -18,7 +18,7 @@ import { openIncomingDelivery } from "../canvas/canvasStore";
 import { parseIncomingDeliveryRead } from "../canvas/incomingDelivery";
 import { fmtInZone } from "../../lib/timeZone";
 import type { ReminderInput } from "./stagedWrite";
-import { reminderNextOccurrence } from "./reminderPreview";
+import { reminderNextOccurrence, ticketReminderCondition } from "./reminderPreview";
 import "../agents/routines.css";
 import "./decisions.css";
 
@@ -778,11 +778,11 @@ export default function StagedWriteDetail({
     if (verb === "approve" && write !== null && !approvable(write)) return;
     if (verb === "approve" && write?.kind === "reminder_propose") {
       const now = Date.now();
-      if (reminderDue !== null && reminderDue * 1000 <= now) {
+      if (reminder && !("when" in reminder) && reminderDue !== null && reminderDue * 1000 <= now) {
         setPreviewAt(now);
         return;
       }
-      if (reminderDue === null || !reminder?.text.trim()) {
+      if (!reminder || (!("when" in reminder) && reminderDue === null) || !reminder.text.trim()) {
         setReminderError(true);
         return;
       }
@@ -1057,6 +1057,13 @@ export default function StagedWriteDetail({
                     <label htmlFor="reminder-text">{t("Reminder text")}</label>
                     <textarea id="reminder-text" className="rtn-input" maxLength={2000} value={reminder.text} disabled={off} onChange={(e) => editReminder({ ...reminder, text: e.target.value })} />
                   </div>
+                  {"when" in reminder ? (
+                    <>
+                      <p className="text-label">{ticketReminderCondition(reminder.when, t)}</p>
+                      <p className="text-label">{t("Once")}</p>
+                      {reminder.already_at_target && <p className="text-label">{t("Already at this status. The reminder waits for the next change into it.")}</p>}
+                    </>
+                  ) : (<>
                   <div className="rtn-field">
                     <label htmlFor="reminder-zone">{t("Timezone (IANA)")}</label>
                     <input id="reminder-zone" className="rtn-input" value={reminder.timezone} disabled={off} onChange={(e) => editReminder({ ...reminder, timezone: e.target.value })} />
@@ -1084,17 +1091,18 @@ export default function StagedWriteDetail({
                       </div>
                     </>
                   )}
+                  </>)}
                   <p className="text-label">
                     {t("Delivers to this private chat.")}
                   </p>
-                  {pending && (
+                  {pending && !("when" in reminder) && (
                     <p className="text-label" role="status">
                       {reminderDue === null
                         ? t("Enter a valid future schedule to preview the next occurrence.")
                         : <>{t("Next occurrence:")} {fmtInZone(reminderDue, reminder.timezone)} ({reminder.timezone})</>}
                     </p>
                   )}
-                  {reminderError && <p className="text-label text-fail" role="alert">{t("Enter reminder text and a valid IANA timezone. A one-time reminder must be in the future and its offset must match that timezone.")}</p>}
+                  {reminderError && <p className="text-label text-fail" role="alert">{t("when" in reminder ? "Enter reminder text." : "Enter reminder text and a valid IANA timezone. A one-time reminder must be in the future and its offset must match that timezone.")}</p>}
                   {!reminderError && attempt?.phase === "refused" && (
                     <p className="text-label text-fail" role="alert">{t(attempt.message)}</p>
                   )}
@@ -1139,7 +1147,7 @@ export default function StagedWriteDetail({
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
-                  aria-disabled={off || arming || !approvable(write) || (write.kind === "reminder_propose" && reminderDue === null) || undefined}
+                  aria-disabled={off || arming || !approvable(write) || (write.kind === "reminder_propose" && (!reminder || (!("when" in reminder) && reminderDue === null))) || undefined}
                   data-arming={arming || undefined}
                   aria-busy={spin("approve") || undefined}
                   title={block !== null ? t(READ_ONLY_COPY) : !approvable(write) ? t("This request cannot be reviewed, so it cannot be approved.") : undefined}
