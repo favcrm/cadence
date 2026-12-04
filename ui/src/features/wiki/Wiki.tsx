@@ -25,6 +25,7 @@ import { relTime } from "./history";
 import { kindLabel, previewKind, type PreviewKind } from "./preview";
 import {
   WikiToolbar,
+  Crumbs,
   EmptyCard,
   Failure,
   Loading,
@@ -36,6 +37,7 @@ import {
 } from "./shared";
 import FileExplorer from "./FileExplorer";
 import PagePane from "./PagePane";
+import WikiDocumentHeader from "./WikiDocumentHeader";
 import { statusText, whoLabel } from "./hosted";
 import EditorPane from "./EditorPane";
 import FolderPane, { type DeleteReceipt } from "./FolderPane";
@@ -124,7 +126,9 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
   const [children, setChildren] = useState<Record<string, WikiEntry[]>>({});
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([""]));
   const [dirError, setDirError] = useState<Record<string, string>>({});
-  const [open, setOpen] = useState<Open | null>(null);
+  const [opened, setOpen] = useState<{ at?: string; value: Open } | null>(null);
+  // A same-path pin change must hide the previous text before the read effect runs.
+  const open = opened && opened.at === route.at ? opened.value : null;
   const [openError, setOpenError] = useState<{ status: number; message: string; at?: string } | null>(null);
   const [tick, setTick] = useState(0);
   const [missingRoot, setMissingRoot] = useState(false);
@@ -204,7 +208,7 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
     setOpen(null);
     const land = (next: Open) => {
       if (cancelled) return;
-      setOpen(next);
+      setOpen({ at: route.at, value: next });
       if (next.kind === "dir") setChildren((c) => ({ ...c, [path]: next.listing.entries ?? [] }));
     };
     // A blob previews from its listing entry — the file route streams the
@@ -749,15 +753,26 @@ function BlobPane({ page, blob, navHref, hosted, viewerSub, accessButton, access
   const name = baseName(page.path);
   const status = statusText(page.status);
   return (
-    <>
-      <WikiToolbar path={page.path} navHref={navHref} actions={<>
-        <Button href={navHref({ screen: "wiki", mode: "search", path: null, query: null })}>{t("Search")}</Button>
-        {download ? <a className="btn" href={download} download={name}>{t("Download")}</a> : <Button disabled>{t("Download")}</Button>}
-        {accessButton}
-      </>} />
+    <div className="wk-file-preview">
+      <WikiDocumentHeader
+        breadcrumb={<Crumbs path={page.path} hrefFor={(path) => navHref({ screen: "wiki", mode: "browse", path: path || null, query: null })} />}
+        title={name}
+        metadata={<>
+          <span className="chip bg-ink-800 text-ink-300">{kindLabel(name, page.mime)}</span>
+          {page.size != null && <p className="wk-meta">{fmtBytes(page.size)}</p>}
+          {page.mime && <p className="wk-meta">{page.mime}</p>}
+          {page.edited_by && <p className="wk-meta">{t("uploaded by")} {whoLabel(page.edited_by, viewerSub, t, hosted)}</p>}
+          {status && <p className="wk-meta">{t(status.text)}{page.status_reason ? ` — ${page.status_reason}` : ""}</p>}
+          {page.mtime && <p className="wk-meta">{relTime(page.mtime)}</p>}
+        </>}
+        primary={download && <a className="btn btn-primary" href={download} download={name}>{t("Download")}</a>}
+        secondary={<>
+          <Button href={navHref({ screen: "wiki", mode: "search", path: null, query: null })}>{t("Search")}</Button>
+          {accessButton}
+        </>}
+      />
       {accessPanel}
-      {error && <Failure what="could not open this file" error={error} />}
-      <div className="wk-pstage">
+      {error ? <Failure what="could not open this file" error={error} /> : <div className="wk-pstage">
         {loading ? <Loading what="loading the file…" /> : blob === "image" && src ? (
           <img className="wk-img" src={src} alt={name} />
         ) : blob === "video" && src ? (
@@ -767,33 +782,17 @@ function BlobPane({ page, blob, navHref, hosted, viewerSub, accessButton, access
         ) : blob === "pdf" && src ? (
           // Chrome's PDF viewer will not run in a fully sandboxed frame, and the sandbox stays:
           // the blob opens in its own tab, where the browser's isolated viewer renders it.
-          <div className="wk-download">
-            <span className="chip bg-ink-800 text-ink-400">{kindLabel(name, page.mime)}</span>
-            <div className="wk-etitle">{name}</div>
-            <a className="btn btn-primary" href={src} target="_blank" rel="noopener noreferrer">{t("Open PDF")}</a>
-          </div>
+          <a className="btn btn-primary" href={src} target="_blank" rel="noopener noreferrer">{t("Open PDF")}</a>
         ) : (
-          <div className="wk-download">
-            <span className="chip bg-ink-800 text-ink-400">{kindLabel(name, page.mime)}</span>
-            <div className="wk-etitle">{name}</div>
-            <div className="wk-ebody">
-              {t("this type has no inline preview — download it, or open it with the tool it belongs to.")}
-            </div>
-            {download && <a className="btn btn-primary" href={download} download={name}>
-              {t("Download")}
-            </a>}
+          <div className="wk-no-preview">
+            <strong>{t("No inline preview")}</strong>
+            <p className="wk-ebody">{download
+              ? t("Download the original to open it in another app.")
+              : t("This file type cannot be displayed here.")}</p>
           </div>
         )}
-      </div>
-      <div className="wk-pmeta">
-        <span className="num">{name}</span>
-        {page.size != null && <span>{fmtBytes(page.size)}</span>}
-        {page.mime && <span>{page.mime}</span>}
-        {page.edited_by && <span>{t("uploaded by")} {whoLabel(page.edited_by, viewerSub, t, hosted)}</span>}
-        {status && <span>{t(status.text)}{page.status_reason ? ` — ${page.status_reason}` : ""}</span>}
-        {page.mtime && <span>{relTime(page.mtime)}</span>}
-      </div>
-    </>
+      </div>}
+    </div>
   );
 }
 

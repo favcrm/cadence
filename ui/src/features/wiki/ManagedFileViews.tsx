@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { fmtBytes } from "../../lib/fmt";
 import { useTranslate } from "../../lib/locale";
 import { onPrivateReadsPaused } from "../../lib/privateSession";
 import type { Route } from "../../lib/router";
@@ -80,7 +81,11 @@ function FileContent({ row, readOnly, choose }: { row: WikiManagedFile; readOnly
     breadcrumb={null}
     title={title}
     titleId={titleId}
-    metadata={<p className="wk-meta">{t("Version")} {version}{row.document ? ` · ${t(row.document.stage.replaceAll("_", " "))} · ${row.document.type}` : ""}</p>}
+    metadata={<>
+      {kind !== "md" && <span className="chip bg-ink-800 text-ink-300">{row.file.kind.toUpperCase()}</span>}
+      {kind !== "md" && row.file.bytes != null && <p className="wk-meta">{fmtBytes(row.file.bytes)}</p>}
+      <p className="wk-meta">{t("Version")} {version}{row.document ? ` · ${t(row.document.stage.replaceAll("_", " "))} · ${row.document.type}` : ""}</p>
+    </>}
     primary={canApprove ? <Button variant="primary" disabled={!data} onClick={() => choose("approve")}>{t("Approve")} v{version}</Button> : download}
     secondary={(canArchive || canRestore || (canApprove && download)) ? <>
       {canApprove && download}
@@ -88,16 +93,21 @@ function FileContent({ row, readOnly, choose }: { row: WikiManagedFile; readOnly
       {canRestore && <Button onClick={() => choose("restore")}>{t("Restore")}</Button>}
     </> : null}
   />;
-  return <>
-    {kind === "md" ? <WikiReader text={data ? new TextDecoder("utf-8").decode(data.bytes) : ""} managedTitle={title} header={header} /> : <>
-      {header()}
-      {data && kind && <div className="card min-w-0 overflow-auto p-3">
-        <ArtifactView kind={kind} title={title} data={data} contentRef={ref} />
-      </div>}
-    </>}
+  const state = <>
     {content.status === "loading" && <p role="status">{t("Loading file…")}</p>}
     {content.status === "failed" && <p role="alert" className="text-fail">{content.error}</p>}
   </>;
+  if (kind === "md") return <>
+    <WikiReader text={data ? new TextDecoder("utf-8").decode(data.bytes) : ""} managedTitle={title} header={header} />
+    {state}
+  </>;
+  return <div className="wk-file-preview">
+    {header()}
+    {data && (kind ? <div className="card min-w-0 overflow-auto p-3">
+      <ArtifactView kind={kind} title={title} data={data} contentRef={ref} />
+    </div> : <p className="text-ink-500">{t("No inline preview")}</p>)}
+    {state}
+  </div>;
 }
 
 export function ManagedFilePane({ id, version, readOnly, navHref, onChange }: { id: string; version: number; readOnly: boolean; navHref: (route: Route) => string; onChange?: () => void }) {

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { Route } from "../../lib/router";
 import Button from "../../ui/Button";
+import { fmtBytes } from "../../lib/fmt";
 import type { WikiPage } from "./api";
 import { relTime } from "./history";
 import { Crumbs, Note } from "./shared";
@@ -11,6 +12,8 @@ import { baseName } from "./paths";
 import { whoLabel } from "./hosted";
 import WikiDocumentHeader from "./WikiDocumentHeader";
 import WikiReader from "./WikiReader";
+import WikiSourcePreview from "./WikiSourcePreview";
+import { extOf } from "./preview";
 
 /** The same document toolbar and reader in Wiki and project Context. */
 export default function PagePane({ page, navHref, readOnly, hosted, section, citedPage, viewerSub, accessButton, accessPanel }: {
@@ -63,12 +66,17 @@ export default function PagePane({ page, navHref, readOnly, hosted, section, cit
     href={readOnly ? undefined : navHref({ screen: "wiki", mode: "edit", path: page.path, query: null })}>{t("Edit")}</Button>;
   const current = page.historical ? <Button variant="primary" href={navHref({ screen: "wiki", mode: "browse", path: page.path, query: null })}>{t("Open the current revision")}</Button> : null;
   const downloadAction = page.historical && canDownload ? <Button onClick={() => void download()}>{t("Download original")}</Button> : null;
-  return <WikiReader path={page.path} text={page.text ?? ""} header={(title, titleId) => <>
+  const name = baseName(page.path);
+  const ext = extOf(name);
+  const isSource = ext === "json" || ext === "txt" || ext === "log";
+  const header = (title?: string, titleId?: string) => <>
     <WikiDocumentHeader
       breadcrumb={<Crumbs path={page.path} hrefFor={(path) => navHref({ screen: "wiki", mode: "browse", path: path || null, query: null })} />}
-      title={title ?? baseName(page.path).replace(/\.(?:md|markdown|txt)$/i, "")}
+      title={isSource ? name : title ?? name.replace(/\.(?:md|markdown|txt)$/i, "")}
       titleId={titleId}
       metadata={<>
+        {isSource && <span className="chip bg-ink-800 text-ink-300">{ext.toUpperCase()}</span>}
+        {isSource && page.size != null && <p className="wk-meta">{fmtBytes(page.size)}</p>}
         {page.historical && <p className="wk-meta">{t("Pinned revision")} <span className="num">{page.rev}</span></p>}
         {section && <p className="wk-meta">{t("Cited section")}: {section}</p>}
         {citedPage !== undefined && <p className="wk-meta">{t("Cited page")}: {citedPage}</p>}
@@ -89,9 +97,16 @@ export default function PagePane({ page, navHref, readOnly, hosted, section, cit
     {accessPanel}
     {page.historical && <Note>{t("Open the current revision to read the live page.")}</Note>}
     {downloadError && <Note warn>{downloadError}</Note>}
-  </>} empty={<p className="text-ink-500">{page.historical
+  </>;
+  const empty = <p className="text-ink-500">{page.historical
     ? canDownload
       ? t("This revision has no page text. Download the pinned original.")
       : t("This board cannot serve this file’s historical bytes.")
-    : t("This page is empty.")}</p>} />;
+    : t("This page is empty.")}</p>;
+  if (isSource) return <div className="wk-file-preview">
+    {header()}
+    {page.text === undefined ? empty : page.text === "" ? <p className="text-ink-500">{t("This file is empty.")}</p> :
+      <WikiSourcePreview key={JSON.stringify([page.path, page.rev, page.historical])} text={page.text} format={ext === "json" ? "json" : "text"} />}
+  </div>;
+  return <WikiReader path={page.path} text={page.text ?? ""} header={header} empty={empty} />;
 }
