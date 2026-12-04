@@ -71,6 +71,7 @@ struct KickoffFile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewKickoffMeta {
     pub review_id: String,
+    pub harness: String,
     pub slot: Option<String>,
     pub target: Option<String>,
     pub brief: Option<String>,
@@ -1115,6 +1116,7 @@ mod tests {
             action: "dispatch",
             note: None,
             review: None,
+            task_bundle: None,
         }
     }
 

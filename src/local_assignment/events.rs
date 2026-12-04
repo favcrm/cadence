@@ -8,13 +8,11 @@ use std::sync::{
 };
 use tungstenite::Message;
 
-/// Resolve and validate the isolated credential directory for an enrolled reviewer
-/// profile before claiming a hosted review assignment.
-pub fn resolve_reviewer_auth_dir(
+fn reviewer_auth_dir_candidate(
     state_dir: &Path,
     org_slug: &str,
     profile_id: &str,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, bool)> {
     if !prefixed_id(profile_id, "ap_") {
         return Err(Error::invalid(
             "reviewer_auth_missing",
@@ -43,10 +41,41 @@ pub fn resolve_reviewer_auth_dir(
         })
         .collect();
     let per_profile_var = format!("CADENCE_REVIEWER_AUTH_DIR_{normalized}");
-    let dir = std::env::var_os(&per_profile_var)
+    if let Some(dir) = std::env::var_os(&per_profile_var)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| state_dir.join("reviewers").join(profile_id).join("auth"));
+    {
+        return Ok((dir, true));
+    }
+    Ok((
+        state_dir.join("reviewers").join(profile_id).join("auth"),
+        false,
+    ))
+}
+
+/// CAD-3030: return an enrolled per-profile credential directory when present on
+/// disk (failing closed if an explicit override or existing directory is invalid),
+/// or `Ok(None)` when operating in zero-enrollment `review-scoped-credential` mode.
+pub fn optional_reviewer_auth_dir(
+    state_dir: &Path,
+    org_slug: &str,
+    profile_id: &str,
+) -> Result<Option<PathBuf>> {
+    let (dir, explicit_override) = reviewer_auth_dir_candidate(state_dir, org_slug, profile_id)?;
+    if !explicit_override && std::fs::symlink_metadata(&dir).is_err() {
+        return Ok(None);
+    }
+    resolve_reviewer_auth_dir(state_dir, org_slug, profile_id).map(Some)
+}
+
+/// Resolve and validate the isolated credential directory for an enrolled reviewer
+/// profile before claiming a hosted review assignment.
+pub fn resolve_reviewer_auth_dir(
+    state_dir: &Path,
+    org_slug: &str,
+    profile_id: &str,
+) -> Result<PathBuf> {
+    let (dir, _) = reviewer_auth_dir_candidate(state_dir, org_slug, profile_id)?;
     if !dir.is_absolute() {
         return Err(Error::invalid(
             "reviewer_auth_missing",
@@ -1214,7 +1243,7 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
                         "local staged review spawn requires a profile_id",
                     )
                 })?;
-                resolve_reviewer_auth_dir(state, &binding.org, profile_id)?;
+                optional_reviewer_auth_dir(state, &binding.org, profile_id)?;
             }
             let active_lanes = (runtime.snapshot)(binding).active_spawn_lanes;
             let repo_root = authorize_spawn_locally(binding.spawn_policy(), spec, active_lanes)?;

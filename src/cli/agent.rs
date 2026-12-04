@@ -784,7 +784,7 @@ pub(crate) enum AgentAction {
             conflicts_with = "cloud"
         )]
         spawn_repos: Vec<String>,
-        /// Allowlisted harnesses for hosted spawn (comma-separated, e.g. omp,pi,claude,codex).
+        /// Allowlisted harnesses for hosted spawn (comma-separated, e.g. agy,omp,pi,claude,codex).
         #[arg(long, value_delimiter = ',', conflicts_with = "cloud")]
         harnesses: Vec<String>,
         /// Maximum concurrent spawned lanes allowed on this runner.

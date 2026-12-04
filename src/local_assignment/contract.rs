@@ -70,7 +70,7 @@ pub(super) fn safe_code(body: &Value) -> String {
 }
 
 pub(crate) const VALID_SPAWN_HARNESSES: &[&str] =
-    &["omp", "pi", "claude", "codex", "cursor", "devin"];
+    &["agy", "omp", "pi", "claude", "codex", "cursor", "devin"];
 pub(crate) const VALID_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 pub(crate) fn logical_repo_name(value: &str) -> bool {
@@ -109,8 +109,8 @@ fn forbidden_path_key(value: &Value) -> bool {
 
 fn forbidden_assignment_key(object: &serde_json::Map<String, Value>) -> bool {
     object.iter().any(|(key, child)| {
-        if key == "spawn" || key == "resume" {
-            // `spawn` and `resume` are validated separately with exact scalar allowlists;
+        if key == "spawn" || key == "resume" || key == "task_bundle" {
+            // `spawn`, `resume`, and `task_bundle` are validated separately with exact allowlists;
             // every other key stays subject to recursive path/custody denial.
             return false;
         }
@@ -128,6 +128,268 @@ fn forbidden_assignment_key(object: &serde_json::Map<String, Value>) -> bool {
                 | "target_user_id"
         ) || forbidden_path_key(child)
     })
+}
+
+const MAX_TASK_BUNDLE_BYTES: usize = 256 * 1024;
+const TASK_BUNDLE_SCHEMA_VERSION: &str = "cadence-task-bundle.v1";
+
+fn valid_relative_bundle_path(raw: &str, required_prefix: Option<&str>) -> bool {
+    if raw.is_empty()
+        || raw.len() > 512
+        || raw.starts_with('/')
+        || raw.starts_with('\\')
+        || raw.contains('\\')
+        || raw.contains("..")
+        || raw.contains('\0')
+        || raw.bytes().any(|b| b.is_ascii_control())
+    {
+        return false;
+    }
+    required_prefix.is_none_or(|prefix| raw.starts_with(prefix))
+}
+
+fn forbidden_task_bundle_key(
+    value: &Value,
+    allow_memory_page_path: bool,
+    allow_skill_ref_path: bool,
+) -> bool {
+    match value {
+        Value::Object(object) => object.iter().any(|(key, child)| match key.as_str() {
+            "cwd" | "worktree" | "filesystem" | "bundle" | "result_custody" | "presence"
+            | "attempt" | "target_user_id" | "repo" => true,
+            "path" => {
+                let allowed = if allow_memory_page_path {
+                    child
+                        .as_str()
+                        .is_some_and(|s| valid_relative_bundle_path(s, None))
+                } else if allow_skill_ref_path {
+                    child
+                        .as_str()
+                        .is_some_and(|s| valid_relative_bundle_path(s, Some("references/")))
+                } else {
+                    false
+                };
+                !allowed
+            }
+            _ => forbidden_task_bundle_key(child, false, false),
+        }),
+        Value::Array(items) => items.iter().any(|item| {
+            forbidden_task_bundle_key(item, allow_memory_page_path, allow_skill_ref_path)
+        }),
+        _ => false,
+    }
+}
+
+fn validate_memory_area(area: &Value) -> Result<()> {
+    let obj = area
+        .as_object()
+        .ok_or_else(|| Error::rejected("task_bundle memory area must be an object"))?;
+    let available = obj
+        .get("available")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| Error::rejected("task_bundle memory area missing available flag"))?;
+    if available {
+        let pages = obj
+            .get("pages")
+            .and_then(Value::as_array)
+            .ok_or_else(|| Error::rejected("task_bundle memory area missing pages array"))?;
+        for page in pages {
+            let page_obj = page
+                .as_object()
+                .ok_or_else(|| Error::rejected("task_bundle memory page must be an object"))?;
+            let path = page_obj
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| Error::rejected("task_bundle memory page missing path"))?;
+            if !valid_relative_bundle_path(path, None) {
+                return Err(Error::rejected("task_bundle memory page path is invalid"));
+            }
+            if !page_obj.get("rev").is_some_and(Value::is_string)
+                || !page_obj.get("text").is_some_and(Value::is_string)
+            {
+                return Err(Error::rejected(
+                    "task_bundle memory page missing rev or text",
+                ));
+            }
+            if forbidden_task_bundle_key(page, true, false) {
+                return Err(Error::rejected(
+                    "task_bundle memory page contains disallowed custody key",
+                ));
+            }
+        }
+    } else if !obj.get("reason").is_some_and(Value::is_string) {
+        return Err(Error::rejected(
+            "task_bundle unavailable memory area missing reason",
+        ));
+    }
+    Ok(())
+}
+
+fn parse_task_bundle(value: Option<&Value>) -> Result<Option<Value>> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let obj = raw
+        .as_object()
+        .ok_or_else(|| Error::rejected("assignment task_bundle must be an object"))?;
+    let serialized = serde_json::to_vec(raw)
+        .map_err(|_| Error::rejected("assignment task_bundle could not be serialized"))?;
+    if serialized.len() > MAX_TASK_BUNDLE_BYTES {
+        return Err(Error::rejected(
+            "assignment task_bundle exceeds 256 KiB limit",
+        ));
+    }
+    if obj.get("schema_version").and_then(Value::as_str) != Some(TASK_BUNDLE_SCHEMA_VERSION) {
+        return Err(Error::rejected(
+            "assignment task_bundle schema_version is invalid",
+        ));
+    }
+    if !matches!(
+        obj.get("assignment_kind").and_then(Value::as_str),
+        Some("worker" | "reviewer")
+    ) {
+        return Err(Error::rejected(
+            "assignment task_bundle assignment_kind is invalid",
+        ));
+    }
+    if !obj
+        .get("assignment_id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty() && id.len() <= 128)
+        || !obj
+            .get("organization_id")
+            .and_then(Value::as_str)
+            .is_some_and(hosted_id)
+        || !obj
+            .get("project")
+            .and_then(Value::as_str)
+            .is_some_and(|p| !p.is_empty() && p.len() <= 128)
+        || !obj
+            .get("issue_id")
+            .and_then(Value::as_str)
+            .is_some_and(hosted_id)
+    {
+        return Err(Error::rejected(
+            "assignment task_bundle identity fields are invalid",
+        ));
+    }
+    let skills = obj
+        .get("skills")
+        .and_then(Value::as_object)
+        .ok_or_else(|| Error::rejected("assignment task_bundle skills must be an object"))?;
+    if skills.get("untrusted").and_then(Value::as_bool) != Some(true)
+        || !skills.get("skills").is_some_and(Value::is_array)
+        || !skills.get("truncated").is_some_and(Value::is_boolean)
+    {
+        return Err(Error::rejected(
+            "assignment task_bundle skills envelope is invalid",
+        ));
+    }
+    if let Some(skill_items) = skills.get("skills").and_then(Value::as_array) {
+        for item in skill_items {
+            if let Some(refs) = item.get("references").and_then(Value::as_array) {
+                for r in refs {
+                    if forbidden_task_bundle_key(r, false, true) {
+                        return Err(Error::rejected(
+                            "assignment task_bundle skill reference contains disallowed key or path",
+                        ));
+                    }
+                }
+            }
+            if let Some(item_obj) = item.as_object() {
+                for (k, v) in item_obj {
+                    if k == "references" {
+                        continue;
+                    }
+                    if matches!(
+                        k.as_str(),
+                        "path"
+                            | "repo"
+                            | "cwd"
+                            | "worktree"
+                            | "filesystem"
+                            | "bundle"
+                            | "result_custody"
+                            | "presence"
+                            | "attempt"
+                            | "target_user_id"
+                    ) || forbidden_task_bundle_key(v, false, false)
+                    {
+                        return Err(Error::rejected(
+                            "assignment task_bundle skill contains disallowed custody key",
+                        ));
+                    }
+                }
+            } else if forbidden_task_bundle_key(item, false, false) {
+                return Err(Error::rejected(
+                    "assignment task_bundle skill contains disallowed custody key",
+                ));
+            }
+        }
+    }
+    let memory = obj
+        .get("memory")
+        .and_then(Value::as_object)
+        .ok_or_else(|| Error::rejected("assignment task_bundle memory must be an object"))?;
+    if memory.get("untrusted").and_then(Value::as_bool) != Some(true) {
+        return Err(Error::rejected(
+            "assignment task_bundle memory must be marked untrusted",
+        ));
+    }
+    let mem_profile = memory
+        .get("profile")
+        .ok_or_else(|| Error::rejected("assignment task_bundle memory.profile is missing"))?;
+    let mem_project = memory
+        .get("project")
+        .ok_or_else(|| Error::rejected("assignment task_bundle memory.project is missing"))?;
+    validate_memory_area(mem_profile)?;
+    validate_memory_area(mem_project)?;
+    let subagent = obj
+        .get("subagent_policy")
+        .and_then(Value::as_object)
+        .ok_or_else(|| Error::rejected("assignment task_bundle subagent_policy is missing"))?;
+    if !subagent.get("allowed").is_some_and(Value::is_boolean)
+        || !matches!(
+            subagent.get("mode").and_then(Value::as_str),
+            Some("native_read_write" | "native_read_only" | "disabled")
+        )
+        || !subagent
+            .get("max_depth")
+            .and_then(Value::as_u64)
+            .is_some_and(|d| d <= 4)
+        || !subagent.get("notes").is_some_and(Value::is_string)
+    {
+        return Err(Error::rejected(
+            "assignment task_bundle subagent_policy is invalid",
+        ));
+    }
+    for (k, v) in obj {
+        if matches!(k.as_str(), "memory" | "skills") {
+            continue;
+        }
+        if matches!(
+            k.as_str(),
+            "path"
+                | "repo"
+                | "cwd"
+                | "worktree"
+                | "filesystem"
+                | "bundle"
+                | "result_custody"
+                | "presence"
+                | "attempt"
+                | "target_user_id"
+        ) || forbidden_task_bundle_key(v, false, false)
+        {
+            return Err(Error::rejected(
+                "assignment task_bundle contains disallowed custody or path key",
+            ));
+        }
+    }
+    Ok(Some(raw.clone()))
 }
 
 fn parse_spawn_spec(value: Option<&Value>) -> Result<Option<super::SpawnSpec>> {
@@ -559,6 +821,9 @@ impl Assignment {
         if let Some(deliverable) = &self.deliverable {
             row["deliverable"] = deliverable.clone();
         }
+        if let Some(task_bundle) = &self.task_bundle {
+            row["task_bundle"] = task_bundle.clone();
+        }
         row
     }
 
@@ -637,7 +902,7 @@ fn parse_references(value: &Value, issue: &str) -> Result<()> {
 /// fields: an older board ignores a header and would reject anything else.
 pub(super) const CLIENT_FEATURES_HEADER: &str = "X-Cadence-Client-Features";
 pub(super) const CLIENT_FEATURES: &str =
-    "assignment-unknown-keys,event-unknown-types,target-agent,daemon-spawn,daemon-resume,work-kind.research,work-kind.design,work-kind.business,work-kind.manual,work-kind.review,result-deliverable,claim-session";
+    "assignment-unknown-keys,event-unknown-types,target-agent,daemon-spawn,daemon-resume,work-kind.research,work-kind.design,work-kind.business,work-kind.manual,work-kind.review,result-deliverable,claim-session,task-bundle,review-scoped-credential";
 
 pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
     let Some(object) = value.as_object() else {
@@ -795,6 +1060,7 @@ pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
     };
     let spawn = parse_spawn_spec(value.get("spawn"))?;
     let resume = parse_resume_spec(value.get("resume"))?;
+    let task_bundle = parse_task_bundle(value.get("task_bundle"))?;
     if spawn.as_ref().is_some_and(|spec| spec.review_id.is_some())
         && unsupported_kind.as_deref() != Some("review")
     {
@@ -829,6 +1095,7 @@ pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
         target_agent_id,
         spawn,
         resume,
+        task_bundle,
         guidance: parse_guidance(value)?,
         reported_head_sha,
         text: optional_text(value, "text")?,
@@ -1011,8 +1278,121 @@ mod contract_tests {
             Some("unsupported_work_kind")
         );
 
-        let mut bad_review_id = pinned;
+        let mut bad_review_id = pinned.clone();
         bad_review_id["spawn"]["review_id"] = json!("not_a_review_job");
         assert!(parse_assignment(&bad_review_id).is_err());
+
+        // CAD-3030: agy harness is also accepted for pinned reviews.
+        let mut agy_pinned = pinned;
+        agy_pinned["spawn"]["provider"] = json!("agy");
+        let parsed_agy = parse_assignment(&agy_pinned).expect("agy pinned review parses");
+        assert!(parsed_agy.is_pinned_review());
+        assert_eq!(VALID_SPAWN_HARNESSES[0], "agy");
+    }
+
+    #[test]
+    fn cad3030_parses_task_bundle_and_rejects_custody_keys() {
+        assert!(CLIENT_FEATURES.split(',').any(|feat| feat == "task-bundle"));
+        assert!(CLIENT_FEATURES
+            .split(',')
+            .any(|feat| feat == "review-scoped-credential"));
+
+        let valid_bundle = json!({
+            "schema_version": "cadence-task-bundle.v1",
+            "assignment_kind": "reviewer",
+            "assignment_id": "hla_00000000-0000-4000-8000-000000000001",
+            "organization_id": "ws_1",
+            "project": "cadence",
+            "issue_id": "CAD-3030",
+            "target": "pr:favcrm/cadence#2400@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "slot": "spec",
+            "brief": "Verify spec compliance",
+            "profile": {
+                "id": "ap_1",
+                "revision": 1,
+                "name": "Spec Reviewer",
+                "role": "reviewer",
+                "responsibilities": "Review specs",
+                "skills": ["code-review"],
+                "model": "gemini-3-pro",
+            },
+            "context": {
+                "project": { "key": "cadence", "name": "Cadence", "preset": "software", "goal": "Ship" },
+                "ticket": {
+                    "id": "CAD-3030",
+                    "title": "Unified Task Bundle",
+                    "status": "in_progress",
+                    "body": "Body text",
+                    "acceptance": { "done": 1, "total": 4 }
+                },
+                "company": { "available": true, "summary": "Company summary", "soul": "Be crisp" },
+                "prior_reviews": []
+            },
+            "skills": {
+                "untrusted": true,
+                "skills": [{
+                    "name": "code-review",
+                    "description": "Review",
+                    "body": "Do review",
+                    "references": [{ "path": "references/guide.md", "content": "guide" }],
+                    "version": "sha256:abc"
+                }],
+                "truncated": false
+            },
+            "memory": {
+                "untrusted": true,
+                "profile": {
+                    "available": true,
+                    "pages": [{ "path": "agents/ap_1/memory/notes.md", "rev": "r1", "text": "note" }]
+                },
+                "project": { "available": false, "reason": "empty" }
+            },
+            "subagent_policy": {
+                "allowed": true,
+                "mode": "native_read_only",
+                "max_depth": 1,
+                "notes": "Read-only subagents only"
+            }
+        });
+
+        let mut row = base_assignment();
+        row["task_bundle"] = valid_bundle.clone();
+        let parsed = parse_assignment(&row).expect("valid task_bundle parses");
+        assert_eq!(parsed.task_bundle.as_ref(), Some(&valid_bundle));
+
+        // Forbidden local-custody keys anywhere inside task_bundle refuse.
+        for bad_key in [
+            "cwd",
+            "worktree",
+            "filesystem",
+            "result_custody",
+            "presence",
+            "attempt",
+            "target_user_id",
+            "bundle",
+        ] {
+            let mut bad_row = row.clone();
+            bad_row["task_bundle"]["context"][bad_key] = json!("evil");
+            assert!(
+                parse_assignment(&bad_row).is_err(),
+                "must reject {bad_key} in task_bundle"
+            );
+        }
+
+        // `path` outside memory pages / skill references refuses.
+        let mut bad_path = row.clone();
+        bad_path["task_bundle"]["context"]["path"] = json!("/etc/passwd");
+        assert!(parse_assignment(&bad_path).is_err());
+
+        // Traversal inside memory page path refuses.
+        let mut bad_mem_path = row.clone();
+        bad_mem_path["task_bundle"]["memory"]["profile"]["pages"][0]["path"] =
+            json!("../../etc/passwd");
+        assert!(parse_assignment(&bad_mem_path).is_err());
+
+        // Wrong schema_version refuses.
+        let mut bad_ver = row;
+        bad_ver["task_bundle"]["schema_version"] = json!("cadence-task-bundle.v0");
+        assert!(parse_assignment(&bad_ver).is_err());
     }
 }

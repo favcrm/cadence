@@ -795,6 +795,36 @@ impl Store {
     /// `upstream`, `session`). Existing keys not in the patch survive.
     /// Record the model the provider reports it is running (claude's
     /// stream `system/init`) — the `model` column, never a launch param.
+    /// Persist a provider-minted native session/conversation id discovered
+    /// after initial `open()` (e.g. Agy's `"init"`/`"result"` `conversation_id`),
+    /// so later restarts resume on `--resume <id>`.
+    pub fn set_native_session_id(&self, alias: &str, session_id: &str) -> Result<()> {
+        let trimmed = session_id.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        self.write_tx(|conn| {
+            let tx = &mut *conn;
+            let agent = self.agent_in(&tx, alias)?;
+            if agent.thread_id.as_deref() == Some(trimmed)
+                && agent.session_id.as_deref() == Some(trimmed)
+            {
+                return Ok(());
+            }
+            tx.execute(
+                "UPDATE agents SET thread_id=?,session_id=?,updated=? WHERE alias=?",
+                params![trimmed, trimmed, now(), alias],
+            )?;
+            Self::event(
+                &tx,
+                alias,
+                "session_identified",
+                json!({"thread_id": trimmed, "session_id": trimmed}),
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn set_model_reported(&self, alias: &str, model: &str) -> Result<()> {
         self.write_tx(|conn| {
             conn.execute(

@@ -255,9 +255,11 @@ pub(super) fn upload_artifact_in(
     };
     // The tenant keys private ZIP custody to the same principal that requests
     // its review. A human-staged ZIP is not readable by their agent.
-    let custody_agent = if upload.kind == "private-app-zip" && agent.is_some() {
+    let custody_agent = if (upload.kind == "private-app-zip" && agent.is_some())
+        || agent.is_some_and(|s| s.require_agent)
+    {
         Some(
-            agent_credential::applies(agent, target, Surface::Cli, "platform_call")
+            agent_credential::applies(agent, target, Surface::Cli, "artifact_put")
                 .ok_or_else(agent_credential::platform_agent_required)?,
         )
     } else {
