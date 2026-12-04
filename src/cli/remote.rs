@@ -3059,25 +3059,20 @@ mod read_contract_tests {
 
     #[test]
     fn hosted_app_pending_decisions_and_approvals_map_to_hosted_verbs() {
-        use super::super::app::{ApprovalsAction, run as run_local_app};
+        use super::super::app::{run as run_local_app, ApprovalsAction};
         use clap::Parser;
 
-        let list = Cli::try_parse_from(["cadence", "app", "pending", "list", "--status", "pending"])
-            .expect("app pending list parses");
+        let list =
+            Cli::try_parse_from(["cadence", "app", "pending", "list", "--status", "pending"])
+                .expect("app pending list parses");
         let (verb, args) = outcome(&list.command).expect("pending list maps");
         assert_eq!(verb, "platform_call");
         assert_eq!(args["tool"], json!("board_pending_actions"));
         assert_eq!(args["body"], json!({ "status": "pending" }));
 
-        let approve_once = Cli::try_parse_from([
-            "cadence",
-            "app",
-            "pending",
-            "approve",
-            "act_123",
-            "--once",
-        ])
-        .expect("app pending approve --once parses");
+        let approve_once =
+            Cli::try_parse_from(["cadence", "app", "pending", "approve", "act_123", "--once"])
+                .expect("app pending approve --once parses");
         let (verb, args) = outcome(&approve_once.command).expect("approve --once maps");
         assert_eq!(verb, "app_pending_approve");
         assert_eq!(args, json!({ "action_id": "act_123" }));
@@ -3116,13 +3111,7 @@ mod read_contract_tests {
 
         assert!(
             Cli::try_parse_from([
-                "cadence",
-                "app",
-                "pending",
-                "approve",
-                "act_456",
-                "--once",
-                "--always",
+                "cadence", "app", "pending", "approve", "act_456", "--once", "--always",
             ])
             .is_err(),
             "--once and --always must be mutually exclusive"
@@ -3158,15 +3147,9 @@ mod read_contract_tests {
             json!({ "action_id": "act_789", "reason": "duplicate upload" })
         );
 
-        let approvals_list = Cli::try_parse_from([
-            "cadence",
-            "app",
-            "approvals",
-            "list",
-            "--app",
-            "accounting",
-        ])
-        .expect("app approvals list parses");
+        let approvals_list =
+            Cli::try_parse_from(["cadence", "app", "approvals", "list", "--app", "accounting"])
+                .expect("app approvals list parses");
         let (verb, args) = outcome(&approvals_list.command).expect("approvals list maps");
         assert_eq!(verb, "app_grants_list");
         assert_eq!(args, json!({ "app": "accounting" }));

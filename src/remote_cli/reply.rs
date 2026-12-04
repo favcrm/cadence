@@ -175,7 +175,9 @@ fn safe_month_token(v: Option<&str>) -> Option<&str> {
     v.filter(|s| {
         s.len() == 7
             && s.as_bytes()[4] == b'-'
-            && s.bytes().enumerate().all(|(i, b)| i == 4 || b.is_ascii_digit())
+            && s.bytes()
+                .enumerate()
+                .all(|(i, b)| i == 4 || b.is_ascii_digit())
     })
 }
 

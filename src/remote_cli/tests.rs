@@ -11413,7 +11413,10 @@ fn aos872_app_pending_and_grants_verbs_refused_in_agent_mode_and_decoded_with_re
         .expect("409 period_closed decodes");
     assert_eq!(closed_err.code(), Some("period_closed"));
     let closed_msg = closed_err.to_string();
-    assert!(closed_msg.contains("latest_closed: 2026-03"), "{closed_msg}");
+    assert!(
+        closed_msg.contains("latest_closed: 2026-03"),
+        "{closed_msg}"
+    );
     assert!(
         closed_msg.contains("earliest_open_month: 2026-04"),
         "{closed_msg}"
@@ -11434,8 +11437,14 @@ fn aos872_app_pending_and_grants_verbs_refused_in_agent_mode_and_decoded_with_re
     assert_eq!(grant_forbidden.code(), Some("grant_forbidden"));
 
     let generic_429 = refusal_error(429, Some(&rate_body));
-    assert!(generic_429.to_string().contains("rate_limited"), "{generic_429}");
-    assert!(generic_429.to_string().contains("retry after 30s"), "{generic_429}");
+    assert!(
+        generic_429.to_string().contains("rate_limited"),
+        "{generic_429}"
+    );
+    assert!(
+        generic_429.to_string().contains("retry after 30s"),
+        "{generic_429}"
+    );
 
     let pending_denied = message_family_refusal(
         "app_pending_approve",

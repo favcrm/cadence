@@ -1243,11 +1243,9 @@ pub(super) fn call_verb_until_retry(
                 Some("app_call" | "app_describe" | "app_skill" | "board_pending_actions")
             )
         {
-            if let Some(error) = app_action_refusal(
-                status,
-                refusal_code.as_deref(),
-                body_snapshot.as_ref(),
-            ) {
+            if let Some(error) =
+                app_action_refusal(status, refusal_code.as_deref(), body_snapshot.as_ref())
+            {
                 return Err(error);
             }
         }
@@ -1283,12 +1281,7 @@ pub(super) fn call_verb_until_retry(
                     return Err(error);
                 }
                 return Err(attach_remediation(
-                    message_family_refusal(
-                        verb,
-                        status,
-                        refusal_code.as_deref(),
-                        e,
-                    ),
+                    message_family_refusal(verb, status, refusal_code.as_deref(), e),
                     body_snapshot.as_ref(),
                 ));
             }
