@@ -138,6 +138,11 @@ pub(crate) enum AppAction {
         #[arg(long)]
         conversation: Option<String>,
     },
+    /// Inspect or update per-app agent autonomy and read-only kill switch (hosted owner only).
+    Autonomy {
+        #[command(subcommand)]
+        action: AppAutonomyAction,
+    },
     /// Stable workspace installation IDs; execution and approval are separate.
     Catalog {
         #[command(subcommand)]
@@ -345,11 +350,38 @@ impl PendingStatus {
     }
 }
 
+#[derive(Subcommand)]
+pub(crate) enum AppAutonomyAction {
+    /// Inspect one app's autonomy policy (`crm`, `accounting`, or `_all`).
+    Show {
+        /// Installed app name (e.g. `crm`, `accounting`, or `_all`).
+        app: String,
+    },
+    /// Update one app's Tier-1 auto-apply flag or read-only kill switch (owner only).
+    Set {
+        /// Installed app name (e.g. `crm`, `accounting`, or `_all`).
+        app: String,
+        /// Enable or disable the read-only kill switch (`true` or `false`).
+        #[arg(long)]
+        read_only: Option<bool>,
+        /// Enable or disable Tier-1 hygiene auto-apply (`true` or `false`).
+        #[arg(long)]
+        tier1_auto_apply: Option<bool>,
+        /// Expected policy revision (`if_rev`) for compare-and-set.
+        #[arg(long)]
+        if_rev: Option<u64>,
+    },
+}
+
 impl AppAction {
     pub(crate) const fn is_hosted_action(&self) -> bool {
         matches!(
             self,
-            Self::Describe { .. } | Self::Call { .. } | Self::Skill { .. } | Self::Pending { .. }
+            Self::Describe { .. }
+                | Self::Call { .. }
+                | Self::Skill { .. }
+                | Self::Pending { .. }
+                | Self::Autonomy { .. }
         )
     }
 }

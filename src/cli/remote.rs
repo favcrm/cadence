@@ -3063,6 +3063,63 @@ mod read_contract_tests {
         }
     }
 
+    #[test]
+    fn hosted_app_autonomy_show_and_set_build_verbs_and_stay_off_local_daemon() {
+        use super::super::app::{run as run_local_app, AppAutonomyAction};
+        use clap::Parser;
+
+        let show = Cli::try_parse_from(["cadence", "app", "autonomy", "show", "crm"])
+            .expect("app autonomy show parses cleanly");
+        assert_eq!(
+            outcome(&show.command).expect("app autonomy show maps to app_autonomy_show"),
+            ("app_autonomy_show", json!({ "app": "crm" }))
+        );
+
+        let set = Cli::try_parse_from([
+            "cadence",
+            "app",
+            "autonomy",
+            "set",
+            "crm",
+            "--read-only",
+            "false",
+            "--tier1-auto-apply",
+            "true",
+            "--if-rev",
+            "3",
+        ])
+        .expect("app autonomy set parses cleanly");
+        assert_eq!(
+            outcome(&set.command).expect("app autonomy set maps to app_autonomy_set"),
+            (
+                "app_autonomy_set",
+                json!({
+                    "app": "crm",
+                    "read_only": false,
+                    "tier1_auto_apply": true,
+                    "if_rev": 3,
+                })
+            )
+        );
+
+        let missing_flags = Cli::try_parse_from(["cadence", "app", "autonomy", "set", "crm"])
+            .expect("flags validated on build");
+        let err = outcome(&missing_flags.command).unwrap_err();
+        assert!(
+            err.contains("--read-only") && err.contains("--tier1-auto-apply"),
+            "{err}"
+        );
+
+        let action = AppAction::Autonomy {
+            action: AppAutonomyAction::Show { app: "crm".into() },
+        };
+        assert!(action.is_hosted_action());
+        let local_err =
+            run_local_app(PathBuf::from("/nonexistent-cadence-state-dir"), action).unwrap_err();
+        assert_eq!(local_err.kind(), "usage", "{local_err}");
+        assert!(local_err.to_string().contains("--org"), "{local_err}");
+    }
+
     struct AgentLs {
         all: bool,
         state: Vec<String>,

@@ -25,6 +25,7 @@ import type { Viewer } from "../projects/work";
 import { useInstallations } from "../workspace-apps/useInstallations";
 import { PrivateAppDialog } from "../workspace-apps/PrivateAppDialog";
 import { AppAgentSettings } from "../workspace-apps/AppAgentSettings";
+import { AppAutonomySettings } from "../workspace-apps/AppAutonomySettings";
 import { PrivateAppUpdaterSettings } from "../workspace-apps/PrivateAppUpdaterSettings";
 import { CatalogBindings } from "../workspace-apps/CatalogBindings";
 import { declaredSlots, isCatalogSlot } from "../workspace-apps/bindingChoices";
@@ -568,6 +569,10 @@ export default function ManageApp({
           (inst.state === undefined || inst.state === "active") &&
           (inst.approved === true || inst.approval?.state === "approved") &&
           <AppAgentSettings key={appAgentSession} installId={installId} installedDigest={inst.digest} busy={applying || removing || restoring} />}
+        {hosted && isOp && appAgentSession && !removed && !off && inst.install_id === installId &&
+          (inst.state === undefined || inst.state === "active") &&
+          (inst.approved === true || inst.approval?.state === "approved") &&
+          <AppAutonomySettings key={`autonomy-${appAgentSession}`} appName={inst.name} busy={applying || removing || restoring} />}
         {inst.source_kind === "private" && isOp && appAgentSession && !removed && !off && inst.install_id === installId &&
           (inst.state === undefined || inst.state === "active") &&
           (inst.approved === true || inst.approval?.state === "approved") &&

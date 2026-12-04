@@ -41,6 +41,12 @@ export const OPT_IN_TOOL_GROUPS: { id: string; label: string; text: string; memb
     text: "Lets this agent draft accounting actions for customers it can access; an owner must review each action",
     memberSafe: false,
   },
+  {
+    id: "crm_hygiene_write",
+    label: "CRM hygiene writes",
+    text: "Lets this agent log CRM notes, tasks, activities, and customer hygiene updates when workspace CRM autonomy allows Tier-1 auto-apply",
+    memberSafe: false,
+  },
 ];
 
 export function isMemberSafeToolGroup(group: string): boolean {
