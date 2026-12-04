@@ -386,6 +386,44 @@ async function main() {
       });
       equal(attempts, 2, "Retry re-invokes lazyRoute loader after reset");
       ok(host.querySelector("[data-lazy-ok='1']"), "Retry mounts recovered lazy component");
+
+      // RouteErrorBoundary resetKey change resets failed lazyRoute before mounting children.
+      let navAttempts = 0;
+      let failNavLazy = true;
+      const LazyNavView = lazyRoute(async () => {
+        navAttempts += 1;
+        if (failNavLazy) {
+          throw new TypeError("Failed to fetch dynamically imported module: https://x/assets/Wiki-4c938f21.js");
+        }
+        return { default: () => React.createElement("div", { "data-lazy-nav-ok": "1" }, "nav recovered") };
+      });
+
+      await act(async () => {
+        root.render(
+          React.createElement(
+            RouteErrorBoundary,
+            { resetKey: "/wiki/a", onReload: () => {} },
+            React.createElement(React.Suspense, { fallback: null }, React.createElement(LazyNavView)),
+          ),
+        );
+        await flush();
+      });
+      equal(navAttempts, 1, "LazyNavView ran loader once on /wiki/a");
+      ok(host.textContent?.includes("Couldn’t load this view"), "LazyNavView failure shows chunk error fallback");
+
+      failNavLazy = false;
+      await act(async () => {
+        root.render(
+          React.createElement(
+            RouteErrorBoundary,
+            { resetKey: "/wiki/b", onReload: () => {} },
+            React.createElement(React.Suspense, { fallback: null }, React.createElement(LazyNavView)),
+          ),
+        );
+        await flush();
+      });
+      equal(navAttempts, 2, "resetKey change re-invokes LazyNavView loader without clicking Retry");
+      ok(host.querySelector("[data-lazy-nav-ok='1']"), "resetKey change mounts recovered lazy component");
     } finally {
       console.error = origError;
       await act(async () => root.unmount());

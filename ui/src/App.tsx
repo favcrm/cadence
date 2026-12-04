@@ -120,7 +120,11 @@ const Connections = lazyRoute(() => import("./features/settings/Connections"));
 const CredentialEntry = lazyRoute(() => import("./features/connections/CredentialEntry"));
 const CredentialAuthorize = lazyRoute(() => import("./features/connections/CredentialAuthorize"));
 const EmailSending = lazyRoute(() => import("./features/settings/EmailSending"));
-const EmailAccount = lazyRoute(() => import("./features/settings/EmailSending").then((m) => ({ default: m.EmailAccount })));
+const EmailAccount = lazyRoute(() =>
+  import("./features/settings/EmailSending").then((m) =>
+    m ? { default: m.EmailAccount } : (undefined as never),
+  ),
+);
 const SettingsLayout = lazyRoute(() => import("./features/settings/SettingsLayout"));
 const General = lazyRoute(() => import("./features/settings/General"));
 const HostedStatus = lazyRoute(() => import("./features/settings/HostedStatus"));

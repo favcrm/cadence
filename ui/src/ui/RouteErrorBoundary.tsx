@@ -14,6 +14,7 @@ interface RouteErrorBoundaryProps {
 interface RouteErrorBoundaryState {
   error: unknown;
   resetKey: string;
+  pendingLazyReset: boolean;
 }
 
 function RouteErrorFallback({
@@ -62,24 +63,35 @@ export default class RouteErrorBoundary extends Component<
   RouteErrorBoundaryProps,
   RouteErrorBoundaryState
 > {
-  state: RouteErrorBoundaryState = { error: null, resetKey: this.props.resetKey };
+  state: RouteErrorBoundaryState = {
+    error: null,
+    resetKey: this.props.resetKey,
+    pendingLazyReset: false,
+  };
 
   static getDerivedStateFromProps(
     props: RouteErrorBoundaryProps,
     state: RouteErrorBoundaryState,
   ): Partial<RouteErrorBoundaryState> | null {
     if (props.resetKey !== state.resetKey) {
-      return { error: null, resetKey: props.resetKey };
+      return {
+        error: null,
+        resetKey: props.resetKey,
+        pendingLazyReset: state.error !== null || state.pendingLazyReset,
+      };
     }
     return null;
   }
 
   static getDerivedStateFromError(error: unknown): Partial<RouteErrorBoundaryState> {
-    return { error };
+    return { error, pendingLazyReset: false };
   }
 
   componentDidUpdate(prevProps: RouteErrorBoundaryProps): void {
-    if (prevProps.resetKey !== this.props.resetKey) {
+    if (this.state.pendingLazyReset) {
+      resetFailedLazyRoutes();
+      this.setState({ pendingLazyReset: false });
+    } else if (prevProps.resetKey !== this.props.resetKey) {
       resetFailedLazyRoutes();
     }
   }
@@ -90,7 +102,7 @@ export default class RouteErrorBoundary extends Component<
 
   private handleRetry = () => {
     resetFailedLazyRoutes();
-    this.setState({ error: null });
+    this.setState({ error: null, pendingLazyReset: false });
   };
 
   render(): ReactNode {
@@ -102,6 +114,9 @@ export default class RouteErrorBoundary extends Component<
           onRetry={this.handleRetry}
         />
       );
+    }
+    if (this.state.pendingLazyReset) {
+      return null;
     }
     return this.props.children;
   }

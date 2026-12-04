@@ -174,41 +174,41 @@ export default defineConfig(({ command, isPreview }) => {
       __CADENCE_BUILD__: JSON.stringify(buildId),
       __SHELL_VERSION__: JSON.stringify(shellVersion()),
     },
-  server:
-    command === "serve" && !isPreview
-      ? { proxy: { "/api": `http://127.0.0.1:${devBoardPort()}` } }
-      : undefined,
-  worker: {
-    rollupOptions: {
-      output: {
-        hashCharacters: "hex",
-      },
-    },
-  },
-  build: {
-    assetsInlineLimit: 0,
-    cssCodeSplit: false,
-    rollupOptions: {
-      output: {
-        entryFileNames: "assets/index.js",
-        chunkFileNames: "assets/[name]-[hash].js",
-        hashCharacters: "hex",
-        codeSplitting: {
-          groups: [
-            {
-              name: "core",
-              test: (id) =>
-                /[\\/]src[\\/](lib|ui)[\\/]/.test(id) &&
-                !/[\\/]src[\\/]ui[\\/](Md|TurnCard)\.tsx$/.test(id),
-            },
-          ],
+    server:
+      command === "serve" && !isPreview
+        ? { proxy: { "/api": `http://127.0.0.1:${devBoardPort()}` } }
+        : undefined,
+    worker: {
+      rollupOptions: {
+        output: {
+          hashCharacters: "hex",
         },
-        assetFileNames: (asset) =>
-          asset.names?.some((n) => n.endsWith(".css"))
-            ? "assets/index.css"
-            : "assets/[name].[ext]",
       },
     },
-  },
-};
+    build: {
+      assetsInlineLimit: 0,
+      cssCodeSplit: false,
+      rollupOptions: {
+        output: {
+          entryFileNames: "assets/index.js",
+          chunkFileNames: "assets/[name]-[hash].js",
+          hashCharacters: "hex",
+          codeSplitting: {
+            groups: [
+              {
+                name: "core",
+                test: (id) =>
+                  /[\\/]src[\\/](lib|ui)[\\/]/.test(id) &&
+                  !/[\\/]src[\\/]ui[\\/](Md|TurnCard)\.tsx$/.test(id),
+              },
+            ],
+          },
+          assetFileNames: (asset) =>
+            asset.names?.some((n) => n.endsWith(".css"))
+              ? "assets/index.css"
+              : "assets/[name].[ext]",
+        },
+      },
+    },
+  };
 });
