@@ -32,15 +32,25 @@ pub(super) fn report_body(
     text: Option<&str>,
     sha: Option<&str>,
 ) -> Result<Value> {
+    report_body_kind(identity, state, text, sha, None)
+}
+
+pub(super) fn report_body_kind(
+    identity: &ReportIdentity<'_>,
+    state: &str,
+    text: Option<&str>,
+    sha: Option<&str>,
+    work_kind: Option<&str>,
+) -> Result<Value> {
     let text_escaped = match text {
         Some(text) => Some(measured_text(text)?),
         None => None,
     };
-    let encoded = pretty_len(identity, state, text_escaped, sha);
+    let encoded = pretty_len(identity, state, text_escaped, sha, work_kind);
     if encoded > MAX_BODY_BYTES {
         return Err(payload_too_large());
     }
-    let body = assemble(identity, state, text, sha);
+    let body = assemble(identity, state, text, sha, work_kind);
     debug_assert_eq!(
         encoded,
         serde_json::to_vec_pretty(&body)
@@ -62,7 +72,18 @@ pub(super) fn bounded_report_text(
     reference: &str,
     text: &str,
 ) -> Result<String> {
-    let fixed = pretty_len(identity, state, Some(0), sha);
+    bounded_report_text_kind(identity, state, sha, None, reference, text)
+}
+
+pub(super) fn bounded_report_text_kind(
+    identity: &ReportIdentity<'_>,
+    state: &str,
+    sha: Option<&str>,
+    work_kind: Option<&str>,
+    reference: &str,
+    text: &str,
+) -> Result<String> {
+    let fixed = pretty_len(identity, state, Some(0), sha, work_kind);
     if fixed > MAX_BODY_BYTES {
         return Err(payload_too_large());
     }
@@ -167,6 +188,7 @@ fn assemble(
     state: &str,
     text: Option<&str>,
     sha: Option<&str>,
+    work_kind: Option<&str>,
 ) -> Value {
     let mut body = json!({
         "version": VERSION,
@@ -180,6 +202,9 @@ fn assemble(
     }
     if let Some(sha) = sha {
         body["reported_head_sha"] = json!(sha);
+    }
+    if let Some(work_kind) = work_kind {
+        body["work_kind"] = json!(work_kind);
     }
     body
 }
@@ -238,6 +263,7 @@ fn pretty_len(
     state: &str,
     text_escaped: Option<usize>,
     sha: Option<&str>,
+    work_kind: Option<&str>,
 ) -> usize {
     let mut fields = 5usize;
     let mut inner = 0usize;
@@ -260,6 +286,10 @@ fn pretty_len(
         fields += 1;
     }
     inner = inner.saturating_add(str_field("version", escaped_len(VERSION)));
+    if let Some(work_kind) = work_kind {
+        inner = inner.saturating_add(str_field("work_kind", escaped_len(work_kind)));
+        fields += 1;
+    }
     // `{` + each field's newline and two-space indent + commas + `\n}`.
     let structural = fields.saturating_mul(4).saturating_add(2);
     inner.saturating_add(structural)

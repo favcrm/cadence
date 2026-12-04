@@ -757,6 +757,21 @@ fn hosted_assignment_target(
     if bound.org != selector {
         return Err(managed_org_refused());
     }
+    if bound.work_kind.as_deref() == Some("review") {
+        let target = cadence_agent::remote_cli::RemoteTarget {
+            identity: None,
+            org: bound.org,
+            endpoint: bound.endpoint,
+            org_id: bound.organization_id,
+        };
+        let dir = cadence_agent::remote_auth::auth_dir(None).map_err(|_| {
+            Error::rejected(
+                "remote credential directory is unavailable — set HOME or XDG_CONFIG_HOME",
+            )
+        })?;
+        cadence_agent::remote_cli::cli_material(&dir, &target)?;
+        return Ok(target);
+    }
     let credential_path =
         cadence_ops::local_assignment::reporting::agent_credential_path(state_dir, &message_id)?;
     let (assignment_id, claim_id, generation) =

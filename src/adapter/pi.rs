@@ -1723,6 +1723,20 @@ impl PiAdapter {
         want: &str,
         has_confinement: bool,
     ) -> Result<(Vec<(String, String)>, super::role_env::RoleEnv)> {
+        if self.agent_uid.is_some()
+            && !master
+            && super::is_reviewer_role(&agent.role)
+            && agent
+                .params
+                .as_ref()
+                .and_then(|p| p.get("cadence_auth_dir"))
+                .is_some()
+        {
+            return Err(Error::invalid(
+                "reviewer_auth_missing",
+                "isolated CADENCE_AUTH_DIR cannot be dropped in helper-uid launch mode",
+            ));
+        }
         // A master carries no role pin (an empty role is never a review); the
         // worker branch below replaces this with the role's environment.
         let mut role_env = super::reviewer_gh_env(&self.env, "", &self.state_dir)?;
@@ -1857,14 +1871,32 @@ impl PiAdapter {
         let role_env =
             pi_launch::reviewer_gh_env(&self.env, &agent.role, &self.state_dir, &agent.alias)?;
         if super::is_reviewer_role(&agent.role) {
-            if let Some(auth_dir) = agent
+            match agent
                 .params
                 .as_ref()
                 .and_then(|p| p.get("cadence_auth_dir"))
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty() && Path::new(v).is_absolute())
             {
-                env.push(("CADENCE_AUTH_DIR".to_string(), auth_dir.to_string()));
+                Some(val) => {
+                    let raw = val
+                        .as_str()
+                        .filter(|v| !v.is_empty() && Path::new(v).is_absolute())
+                        .ok_or_else(|| {
+                            Error::invalid(
+                                "reviewer_auth_missing",
+                                "reviewer cadence_auth_dir must be a non-empty absolute path",
+                            )
+                        })?;
+                    env.push(("CADENCE_AUTH_DIR".to_string(), raw.to_string()));
+                }
+                None => {
+                    let empty_auth =
+                        pi_worker_dir(&self.state_dir, &agent.alias)?.join("empty-auth");
+                    ensure_private_dir(&empty_auth)?;
+                    env.push((
+                        "CADENCE_AUTH_DIR".to_string(),
+                        empty_auth.to_string_lossy().to_string(),
+                    ));
+                }
             }
         }
         if has_confinement {
@@ -2905,5 +2937,104 @@ mod cad1814_tests {
             .expect("--tools present");
         assert!(tools.contains("read") && tools.contains("bash"));
         assert!(!tools.contains("write") && !tools.contains("edit"));
+    }
+
+    #[test]
+    fn cad3010_reviewer_worker_isolates_cadence_auth_dir_and_fails_closed() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("s");
+        let tracker = root.path().join("pm");
+        std::fs::create_dir_all(&state).unwrap();
+        crate::issue::Pm::init(&tracker).unwrap();
+        let store = Arc::new(crate::store::Store::open(&state.join("cadence.sqlite3")).unwrap());
+        store.import_legacy_settings(&tracker).unwrap();
+        let env = ProviderEnv::refusing_providers().with_settings_store(store);
+        env.set("HOME", root.path().to_str().unwrap());
+        let adapter_inst = PiAdapter::new(
+            AdapterHooks {
+                on_event: Box::new(|_, _| {}),
+                on_request: Box::new(|_| {}),
+            },
+            &state.join("provider.log"),
+            &env,
+            None,
+        );
+        let isolated = root.path().join("reviewer-auth");
+        std::fs::create_dir_all(&isolated).unwrap();
+
+        let base_agent = |params: Option<Value>| Agent {
+            alias: "rev-omp".into(),
+            uid: "agt-cad3010".into(),
+            provider: "omp".into(),
+            endpoint_kind: "managed".into(),
+            role: "reviewer".into(),
+            team_role: None,
+            cwd: root.path().to_string_lossy().to_string(),
+            sandbox: "read-only".into(),
+            instructions: None,
+            thread_id: None,
+            session_id: None,
+            model: None,
+            effort: None,
+            pid: None,
+            pid_start: None,
+            endpoint: None,
+            params,
+            model_selection: None,
+            quota: None,
+            generation: None,
+            state: "idle".into(),
+            enabled: true,
+            gc_keep: false,
+            archived_at: None,
+            archived_by: None,
+            archive_reason: None,
+            lifecycle_rev: 0,
+            error: None,
+            created: 0.0,
+            updated: 0.0,
+        };
+
+        // Explicit absolute cadence_auth_dir is injected.
+        let (launch_env, _) = adapter_inst
+            .build_launch_env(
+                &base_agent(Some(
+                    json!({ "cadence_auth_dir": isolated.to_str().unwrap() }),
+                )),
+                false,
+                "anthropic/claude-sonnet-4-5",
+                false,
+            )
+            .unwrap();
+        assert!(launch_env
+            .iter()
+            .any(|(k, v)| k == "CADENCE_AUTH_DIR" && v == isolated.to_str().unwrap()));
+
+        // Relative cadence_auth_dir fails closed.
+        let err = adapter_inst
+            .build_launch_env(
+                &base_agent(Some(json!({ "cadence_auth_dir": "relative/auth" }))),
+                false,
+                "anthropic/claude-sonnet-4-5",
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Some("reviewer_auth_missing"));
+
+        // Unset cadence_auth_dir falls back to private empty-auth dir (never operator remote-auth).
+        let (fallback_env, _) = adapter_inst
+            .build_launch_env(
+                &base_agent(None),
+                false,
+                "anthropic/claude-sonnet-4-5",
+                false,
+            )
+            .unwrap();
+        let injected = fallback_env
+            .iter()
+            .find(|(k, _)| k == "CADENCE_AUTH_DIR")
+            .map(|(_, v)| v.clone())
+            .expect("CADENCE_AUTH_DIR always injected for reviewer");
+        assert!(injected.ends_with("/empty-auth"), "{injected}");
     }
 }

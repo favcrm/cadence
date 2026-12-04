@@ -3,69 +3,10 @@ use super::*;
 use crate::local_assignment::{events, reporting::ReportDriver, ResumeSpec, SpawnSpec};
 use crate::remote_cli::RemoteTarget;
 
-pub(crate) fn resolve_reviewer_auth_dir(state_dir: &Path, profile_id: &str) -> Result<PathBuf> {
-    let normalized: String = profile_id
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_uppercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let per_profile_var = format!("CADENCE_REVIEWER_AUTH_DIR_{normalized}");
-    let dir = std::env::var_os(&per_profile_var)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("CADENCE_REVIEWER_AUTH_DIR")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        })
-        .unwrap_or_else(|| state_dir.join("reviewers").join(profile_id).join("auth"));
-    if !dir.is_absolute() {
-        return Err(Error::invalid(
-            "reviewer_auth_missing",
-            format!("reviewer credential directory for profile '{profile_id}' must be absolute"),
-        ));
-    }
-    let dir_meta = std::fs::symlink_metadata(&dir).map_err(|_| {
-        Error::invalid(
-            "reviewer_auth_missing",
-            format!(
-                "enrolled reviewer credential directory missing for profile '{profile_id}': {}",
-                dir.display()
-            ),
-        )
-    })?;
-    if !dir_meta.is_dir() || dir_meta.file_type().is_symlink() {
-        return Err(Error::invalid(
-            "reviewer_auth_missing",
-            format!(
-                "reviewer credential directory for profile '{profile_id}' is not a real directory"
-            ),
-        ));
-    }
-    let cred_path = dir.join("credential.json");
-    let cred_meta = std::fs::symlink_metadata(&cred_path).map_err(|_| {
-        Error::invalid(
-            "reviewer_auth_missing",
-            format!("enrolled reviewer credential missing for profile '{profile_id}'"),
-        )
-    })?;
-    if !cred_meta.is_file() || cred_meta.file_type().is_symlink() {
-        return Err(Error::invalid(
-            "reviewer_auth_missing",
-            format!("reviewer credential file for profile '{profile_id}' is invalid"),
-        ));
-    }
-    Ok(dir)
-}
-
 impl Shared {
     fn spawn_hosted_worker(
         self: &Arc<Self>,
+        org: &str,
         spec: &SpawnSpec,
         worktree: &Path,
     ) -> Result<(String, String)> {
@@ -86,7 +27,11 @@ impl Shared {
                     "local staged review spawn requires a profile_id",
                 )
             })?;
-            Some(resolve_reviewer_auth_dir(&self.state_dir, profile_id)?)
+            Some(events::resolve_reviewer_auth_dir(
+                &self.state_dir,
+                org,
+                profile_id,
+            )?)
         } else {
             None
         };
@@ -122,6 +67,9 @@ impl Shared {
         }
         if let Some(effort) = spec.effort.as_deref() {
             launch.insert("effort".to_string(), json!(effort));
+        }
+        if is_review {
+            launch.insert("disabled_tools".to_string(), json!(["edit", "write"]));
         }
         let launch_val = Value::Object(launch.clone());
         if !launch.is_empty() {
@@ -499,6 +447,7 @@ impl Shared {
 
                         let shared_spawn = self.clone();
                         let active_for_spawn = Arc::clone(&active_lanes);
+                        let spawn_org = binding.org().to_string();
                         let max_spawn_lanes = binding
                             .spawn_policy()
                             .filter(|policy| policy.spawn_allowed)
@@ -511,7 +460,8 @@ impl Shared {
                                         active_for_spawn.lock().unwrap_or_else(|e| e.into_inner());
                                     reserve_spawn_slot(&mut lanes, assignment_id, max_spawn_lanes)?;
                                 }
-                                let spawned = shared_spawn.spawn_hosted_worker(spec, worktree);
+                                let spawned =
+                                    shared_spawn.spawn_hosted_worker(&spawn_org, spec, worktree);
                                 let mut lanes =
                                     active_for_spawn.lock().unwrap_or_else(|e| e.into_inner());
                                 match spawned {
@@ -916,25 +866,66 @@ mod tests {
     }
 
     #[test]
-    fn cad3010_resolve_reviewer_auth_dir_fails_closed_when_missing() {
+    fn cad3010_resolve_reviewer_auth_dir_fails_closed_when_missing_or_insecure() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::Builder::new().prefix("c3010").tempdir().unwrap();
         let state = dir.path();
         let profile = "ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba";
-        let err = super::resolve_reviewer_auth_dir(state, profile).unwrap_err();
+        let org = "fav-limited";
+
+        // Invalid profile_id fails closed.
+        let bad_prof =
+            super::events::resolve_reviewer_auth_dir(state, org, "../escape").unwrap_err();
+        assert_eq!(bad_prof.code(), Some("reviewer_auth_missing"));
+
+        // Missing directory fails closed.
+        let err = super::events::resolve_reviewer_auth_dir(state, org, profile).unwrap_err();
         assert_eq!(err.code(), Some("reviewer_auth_missing"));
 
         let auth = state.join("reviewers").join(profile).join("auth");
         std::fs::create_dir_all(&auth).unwrap();
-        // Still fails without credential.json
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Legacy credential.json alone is NOT enough for hosted CLI commands.
+        std::fs::write(auth.join("credential.json"), b"{}").unwrap();
+        std::fs::set_permissions(
+            auth.join("credential.json"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
         assert_eq!(
-            super::resolve_reviewer_auth_dir(state, profile)
+            super::events::resolve_reviewer_auth_dir(state, org, profile)
                 .unwrap_err()
                 .code(),
             Some("reviewer_auth_missing")
         );
-        std::fs::write(auth.join("credential.json"), b"{}").unwrap();
+
+        // Non-private dir fails closed even with cli-<org>.json.
+        let cred = auth.join(format!("cli-{org}.json"));
+        std::fs::write(&cred, b"{}").unwrap();
+        std::fs::set_permissions(&cred, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(
-            super::resolve_reviewer_auth_dir(state, profile).unwrap(),
+            super::events::resolve_reviewer_auth_dir(state, org, profile)
+                .unwrap_err()
+                .code(),
+            Some("reviewer_auth_missing")
+        );
+
+        // Non-private file fails closed.
+        std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&cred, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            super::events::resolve_reviewer_auth_dir(state, org, profile)
+                .unwrap_err()
+                .code(),
+            Some("reviewer_auth_missing")
+        );
+
+        // Valid private directory + private cli-<org>.json succeeds.
+        std::fs::set_permissions(&cred, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            super::events::resolve_reviewer_auth_dir(state, org, profile).unwrap(),
             auth
         );
     }

@@ -185,11 +185,6 @@ pub fn deliver_kickoff_with_adapter(
             kickoff,
             &text,
         )?;
-        crate::local_assignment::reporting::mark_binding_work_kind(
-            state,
-            kickoff.message_id,
-            "review",
-        )?;
         (text, context_note_path(state, kickoff))
     } else {
         let mut context = require_context(&target, kickoff, wake_timeout)?;
@@ -887,7 +882,7 @@ fn review_kickoff_line(
             .collect()
     };
     let mut line = format!(
-        "Staged review {} for issue {}. Use `cadence --org {}` explicitly (never change global org selection; your reviewer credential directory is pre-configured). Run: (1) `cadence --org {} issue claim {} --harness omp --session-id {}`; (2) inspect the target via `cadence --org {} issue review diff {}` (for PRs) or the read-only checkout at {}; (3) submit your verdict via `cadence --org {} issue review submit {} --decision <pass|revise|blocked> --report <markdown>`.",
+        "Staged review {} for issue {}. Use `cadence --org {}` explicitly (never change global org selection; your reviewer credential directory is pre-configured). Run: (1) `cadence --org {} issue claim {} --harness omp --session-id {}`; (2) inspect the target via `cadence --org {} issue review diff {}` (for PRs) or the read-only checkout at {}; (3) submit your verdict via `cadence --org {} issue review submit {} --decision <pass|revise|blocked> --text <markdown>`.",
         review.review_id,
         kickoff.issue_id,
         target.org,

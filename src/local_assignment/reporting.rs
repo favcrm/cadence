@@ -250,6 +250,8 @@ pub struct HostedBindingTarget {
     pub generation: u64,
     /// Turn-assigned private app package custody when attached at dispatch.
     pub private_app_package: Option<PrivateAppPackageCustody>,
+    /// Hosted assignment `work_kind` when not `dev` (e.g. `"review"`).
+    pub work_kind: Option<String>,
 }
 
 /// Where a session's own credential for this kickoff is cached, beside its
@@ -500,16 +502,8 @@ pub fn hosted_binding_target(
         claim_id: file.claim_id,
         generation: file.generation,
         private_app_package: file.private_app_package,
+        work_kind: file.work_kind,
     }))
-}
-
-pub fn mark_binding_work_kind(state_dir: &Path, message_id: &str, work_kind: &str) -> Result<()> {
-    let path = binding_path(state_dir, message_id)?;
-    let _lock = acquire_lock(&path)?;
-    let mut binding = read_kickoff_file(&path)?
-        .ok_or_else(|| Error::rejected("hosted kickoff binding does not exist"))?;
-    binding.work_kind = Some(work_kind.to_string());
-    write_kickoff_file(&path, &binding)
 }
 
 /// Durably bind the reserved message to its originating claim before send.
@@ -561,7 +555,7 @@ pub fn store_kickoff_binding(
             subject_id: Some(subject_id.to_string()),
             issuer: Some(issuer.to_string()),
             private_app_package: None,
-            work_kind: None,
+            work_kind: kickoff.review.as_ref().map(|_| "review".to_string()),
         },
     )?;
     if created {
@@ -865,10 +859,11 @@ fn prepare_pending(
             claim_id: &binding.claim_id,
             generation: binding.generation,
         };
-        let bounded = super::wire::bounded_report_text(
+        let bounded = super::wire::bounded_report_text_kind(
             &identity,
             state,
             head.as_deref(),
+            binding.work_kind.as_deref(),
             message_id,
             text.as_ref(),
         )?;
@@ -886,15 +881,13 @@ fn prepare_pending(
         claim_id: &binding.claim_id,
         generation: binding.generation,
     };
-    let mut body = super::wire::report_body(
+    let body = super::wire::report_body_kind(
         &identity,
         &state,
         binding.pending_text.as_deref(),
         binding.pending_head.as_deref(),
+        binding.work_kind.as_deref(),
     )?;
-    if let Some(work_kind) = binding.work_kind.as_deref() {
-        body["work_kind"] = json!(work_kind);
-    }
     Ok((
         true,
         Some(Prepared {

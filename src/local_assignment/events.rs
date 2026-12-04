@@ -8,6 +8,108 @@ use std::sync::{
 };
 use tungstenite::Message;
 
+/// Resolve and validate the isolated credential directory for an enrolled reviewer
+/// profile before claiming a hosted review assignment.
+pub fn resolve_reviewer_auth_dir(
+    state_dir: &Path,
+    org_slug: &str,
+    profile_id: &str,
+) -> Result<PathBuf> {
+    if !prefixed_id(profile_id, "ap_") {
+        return Err(Error::invalid(
+            "reviewer_auth_missing",
+            "local staged review spawn requires a valid ap_ profile_id",
+        ));
+    }
+    if org_slug.is_empty()
+        || org_slug.len() > 64
+        || org_slug.contains(['/', '\\', '\0'])
+        || org_slug == "."
+        || org_slug == ".."
+    {
+        return Err(Error::invalid(
+            "reviewer_auth_missing",
+            "local staged review spawn requires a valid workspace slug",
+        ));
+    }
+    let normalized: String = profile_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let per_profile_var = format!("CADENCE_REVIEWER_AUTH_DIR_{normalized}");
+    let dir = std::env::var_os(&per_profile_var)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state_dir.join("reviewers").join(profile_id).join("auth"));
+    if !dir.is_absolute() {
+        return Err(Error::invalid(
+            "reviewer_auth_missing",
+            format!("reviewer credential directory for profile '{profile_id}' must be absolute"),
+        ));
+    }
+    let euid = unsafe { libc::geteuid() };
+    let dir_meta = std::fs::symlink_metadata(&dir).map_err(|_| {
+        Error::invalid(
+            "reviewer_auth_missing",
+            format!(
+                "enrolled reviewer credential directory missing for profile '{profile_id}': {}",
+                dir.display()
+            ),
+        )
+    })?;
+    if !dir_meta.is_dir()
+        || dir_meta.file_type().is_symlink()
+        || std::os::unix::fs::MetadataExt::uid(&dir_meta) != euid
+        || std::os::unix::fs::MetadataExt::mode(&dir_meta) & 0o077 != 0
+    {
+        return Err(Error::invalid(
+            "reviewer_auth_missing",
+            format!(
+                "reviewer credential directory for profile '{profile_id}' must be a private owned directory"
+            ),
+        ));
+    }
+    let cred_path = dir.join(format!("cli-{org_slug}.json"));
+    let cred_file = std::os::unix::fs::OpenOptionsExt::custom_flags(
+        std::fs::OpenOptions::new().read(true),
+        libc::O_NOFOLLOW,
+    )
+    .open(&cred_path)
+    .map_err(|_| {
+        Error::invalid(
+            "reviewer_auth_missing",
+            format!(
+                "enrolled reviewer credential missing for profile '{profile_id}' (org '{org_slug}')"
+            ),
+        )
+    })?;
+    let cred_meta = cred_file.metadata().map_err(|_| {
+        Error::invalid(
+            "reviewer_auth_missing",
+            format!("reviewer credential file for profile '{profile_id}' cannot be inspected"),
+        )
+    })?;
+    if !cred_meta.is_file()
+        || std::os::unix::fs::MetadataExt::uid(&cred_meta) != euid
+        || std::os::unix::fs::MetadataExt::mode(&cred_meta) & 0o077 != 0
+        || cred_meta.len() > 8192
+    {
+        return Err(Error::invalid(
+            "reviewer_auth_missing",
+            format!(
+                "reviewer credential file for profile '{profile_id}' must be a small private owned regular file"
+            ),
+        ));
+    }
+    Ok(dir)
+}
+
 pub const VERSION: &str = "hosted-cadence-local-events.v1";
 const DIRECTORY_VERSION: &str = "hosted-cadence-agent-directory.v1";
 const INBOX_LIMIT: usize = 512;
@@ -89,6 +191,9 @@ pub struct WorkspaceBinding {
 }
 
 impl WorkspaceBinding {
+    pub fn org(&self) -> &str {
+        &self.org
+    }
     pub fn organization_id(&self) -> &str {
         &self.organization_id
     }
@@ -1050,7 +1155,9 @@ struct SessionRegistration<'a> {
     sessions: &'a [String],
 }
 
+#[allow(clippy::too_many_arguments)]
 fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
+    state: &Path,
     binding: &WorkspaceBinding,
     coord: &mut Coordinator<BoardHttp>,
     http: &mut BoardHttp,
@@ -1099,6 +1206,15 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
         if let Some(spec) = row.spawn.as_ref() {
             if spec.runner_id != binding.runner_id {
                 return Ok(None);
+            }
+            if row.is_pinned_review() {
+                let profile_id = spec.profile_id.as_deref().ok_or_else(|| {
+                    Error::invalid(
+                        "reviewer_profile_missing",
+                        "local staged review spawn requires a profile_id",
+                    )
+                })?;
+                resolve_reviewer_auth_dir(state, &binding.org, profile_id)?;
             }
             let active_lanes = (runtime.snapshot)(binding).active_spawn_lanes;
             let repo_root = authorize_spawn_locally(binding.spawn_policy(), spec, active_lanes)?;
@@ -1244,6 +1360,7 @@ fn session(
                 let resume = binding.resume_operation.is_some()
                     && inbox.resumed_operation != binding.resume_operation;
                 deliver_assignments(
+                    state,
                     binding,
                     &mut coord,
                     &mut http,
@@ -1267,6 +1384,7 @@ fn session(
             let (_, rows) = coord.snapshot()?;
             if !stop.load(Ordering::SeqCst) {
                 deliver_assignments(
+                    state,
                     binding,
                     &mut coord,
                     &mut http,
@@ -1488,7 +1606,16 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
                         return Err(Error::rejected("event read named another assignment"));
                     }
                     coord.remember_discovered(&row)?;
-                    deliver_assignments(binding, coord, http, runtime, vec![row], false, deliver)?;
+                    deliver_assignments(
+                        state,
+                        binding,
+                        coord,
+                        http,
+                        runtime,
+                        vec![row],
+                        false,
+                        deliver,
+                    )?;
                 }
                 403 | 404 => {}
                 _ => return Err(Error::rejected("event assignment read was refused")),

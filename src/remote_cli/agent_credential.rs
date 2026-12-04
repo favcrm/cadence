@@ -145,7 +145,15 @@ pub fn bound_session() -> Option<Arc<AgentSlot>> {
 /// Wiki traffic and verdicts keep the member's login (operator decision,
 /// AOS-502). An allowlist: anything not named here uses the agent credential.
 pub(super) fn stays_on_login(surface: Surface, verb: &str) -> bool {
-    matches!(surface, Surface::Wiki) || matches!(verb, "audit_verdict" | "audit_verdict_project")
+    matches!(surface, Surface::Wiki)
+        || matches!(
+            verb,
+            "audit_verdict"
+                | "audit_verdict_project"
+                | "review_claim"
+                | "review_diff"
+                | "review_submit"
+        )
 }
 
 /// Whether this call is sent on the agent credential at all.

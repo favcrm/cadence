@@ -1136,4 +1136,26 @@ mod tests {
             assert!(!dir.join("credential.json").exists());
         }
     }
+
+    #[test]
+    fn cad3010_auth_dir_accepts_absolute_and_rejects_relative_env() {
+        static AUTH_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                std::env::remove_var("CADENCE_AUTH_DIR");
+            }
+        }
+        let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _reset = Reset;
+
+        std::env::set_var("CADENCE_AUTH_DIR", "relative/path");
+        assert!(auth_dir(None).is_err());
+
+        std::env::set_var("CADENCE_AUTH_DIR", "/tmp/cadence-reviewer-auth");
+        assert_eq!(
+            auth_dir(None).unwrap(),
+            PathBuf::from("/tmp/cadence-reviewer-auth")
+        );
+    }
 }
