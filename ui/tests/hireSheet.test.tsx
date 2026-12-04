@@ -120,6 +120,7 @@ async function main() {
     href: (href) => href,
     modifiedClicks: "browser",
   };
+  let closedCount = 0;
   await React.act(async () => {
     root.render(
       <NavigationProvider adapter={navAdapter}>
@@ -128,7 +129,9 @@ async function main() {
           payload={payload}
           alias="marketer-1"
           taken={[]}
-          onClose={() => undefined}
+          onClose={() => {
+            closedCount += 1;
+          }}
           onHired={() => undefined}
         />
       </NavigationProvider>,
@@ -142,6 +145,9 @@ async function main() {
   unsubscribe();
 
   const text = document.body.textContent ?? "";
+  const dialog = document.querySelector('[role="dialog"][data-modal="hire"]');
+  assert(dialog !== null, "renders centered hire modal dialog");
+  assert(dialog.getAttribute("aria-modal") === "true", "marks hire modal aria-modal=true");
   assert(text.includes("Marketing"), "shows Marketing category label");
   assert(text.includes("Recommended apps"), "shows Recommended apps heading");
   assert(text.includes("social-content · Read & draft · Installed"), "shows installed app status");
@@ -182,9 +188,19 @@ async function main() {
     "Open app",
     "Starter playbook seeded at hire",
     "Owner approval required before external sends",
+    "Customize job, model & capabilities",
   ]) {
     assert(translateUiText(label, "zh-TW") !== label, `missing zh-TW translation for ${label}`);
   }
+
+  await React.act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  assert(dialog.hasAttribute("data-closing"), "Escape marks DrawerShell modal closing");
+  await React.act(async () => {
+    dialog.dispatchEvent(new Event("transitionend", { bubbles: true }));
+  });
+  assert(closedCount === 1, "Escape key completes onClose");
 
   root.unmount();
   console.log("hireSheet checks passed");
