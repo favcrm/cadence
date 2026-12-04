@@ -995,6 +995,32 @@ textarea.wa-prompt-input {
   justify-content: flex-end;
   padding-block: 0.375rem;
 }
+.wa-customer-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.wa-customer-chat-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.app-header-customer-actions .wa-customer-chat-error {
+  position: absolute;
+  top: calc(100% + 0.375rem);
+  right: 0;
+  z-index: 30;
+  min-width: 14rem;
+  max-width: min(20rem, calc(100vw - 2rem));
+  padding: 0.375rem 0.625rem;
+  border: 1px solid color-mix(in srgb, var(--color-fail) 40%, var(--color-ink-700));
+  border-radius: 0.375rem;
+  background: var(--color-ink-900);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.18);
+  white-space: normal;
+}
 .wa-customer-sharing-summary, .wa-customer-sharing-grants {
   display: grid;
   gap: 0.75rem;

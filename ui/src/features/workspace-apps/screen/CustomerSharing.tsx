@@ -4,6 +4,7 @@ import { onPrivateReadsPaused, withPrivateOperation } from "../../../lib/private
 import { sessionHeaders } from "../../../lib/sessionKey";
 import { readTeamMembers, type TeamMember } from "../../../lib/teamRoster";
 import Button from "../../../ui/Button";
+import { IconLock } from "../../../ui/icons";
 import { WorkspaceDialog } from "../WorkspaceDialog";
 import { workspaceApps, type AppAgentSelection } from "../workspaceApps";
 import { exact, object } from "./screenServices";
@@ -457,14 +458,21 @@ function SharingDialog({ actionToken, recordId, installId, installedDigest, onCl
 }
 
 /** The caller keys this control to a ready primary mount and selected customer. */
-export default function CustomerSharing({ actionToken, recordId, installId, installedDigest }: { actionToken: string; recordId: string; installId: string; installedDigest: string }) {
+export default function CustomerSharing({ actionToken, recordId, installId, installedDigest, inHeader = false }: {
+  actionToken: string;
+  recordId: string;
+  installId: string;
+  installedDigest: string;
+  inHeader?: boolean;
+}) {
   const t = useTranslate();
   const [open, setOpen] = useState(false);
   useEffect(() => onPrivateReadsPaused(() => setOpen(false)), []);
+  const trigger = inHeader
+    ? <Button size="sm" icon={<IconLock size={13} />} onClick={() => setOpen(true)}>{t("Customer sharing")}</Button>
+    : <div className="wa-customer-sharing-trigger"><Button onClick={() => setOpen(true)}>{t("Customer sharing")}</Button></div>;
   return <>
-    <div className="wa-customer-sharing-trigger">
-      <Button onClick={() => setOpen(true)}>{t("Customer sharing")}</Button>
-    </div>
+    {trigger}
     {open && <SharingDialog actionToken={actionToken} recordId={recordId} installId={installId} installedDigest={installedDigest} onClose={() => setOpen(false)} />}
   </>;
 }
