@@ -31,6 +31,8 @@ body {
   --board-surface-2: var(--board-surface-recessed);
   --board-surface-3: var(--board-surface-card-hover);
   --board-project-surface: var(--board-surface-card);
+  --cadence-logo-start: #2DD4BF;
+  --cadence-logo-end: #22D3EE;
   --viz-1: #6ea8f7;
   --viz-2: #45c7b5;
   --viz-3: #e5a94c;
@@ -5972,7 +5974,7 @@ button.turnsource:hover {
   border-radius: 0.75rem;
   background: radial-gradient(
     circle at 50% 45%,
-    color-mix(in srgb, var(--cadence-logo-start, #2DD4BF) 9%, transparent),
+    color-mix(in srgb, var(--cadence-logo-start, var(--color-accent)) 9%, transparent),
     transparent 62%
   );
 }
@@ -5997,8 +5999,8 @@ button.turnsource:hover {
     90deg,
     transparent 0%,
     transparent 30%,
-    var(--cadence-logo-start, #2DD4BF) 48%,
-    var(--cadence-logo-end, #22D3EE) 54%,
+    var(--cadence-logo-start, var(--color-accent)) 48%,
+    var(--cadence-logo-end, var(--color-accent)) 54%,
     transparent 70%,
     transparent 100%
   );
@@ -6020,12 +6022,12 @@ button.turnsource:hover {
 }
 .brand-pulse-ring {
   fill: none;
-  stroke: color-mix(in srgb, var(--cadence-logo-start, #2DD4BF) 18%, transparent);
+  stroke: color-mix(in srgb, var(--cadence-logo-start, var(--color-accent)) 18%, transparent);
 }
 .brand-pulse-arc {
   fill: none;
   stroke-linecap: round;
-  stroke-dasharray: 240 1600;
+  stroke-dasharray: 240 2600;
   transform-origin: 512px 512px;
   animation: cad-brand-orbit 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }

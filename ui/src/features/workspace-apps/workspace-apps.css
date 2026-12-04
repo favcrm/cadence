@@ -305,7 +305,11 @@ button.wa-post-card:hover {
   background: linear-gradient(
     90deg,
     transparent,
-    color-mix(in srgb, var(--cadence-logo-start, #2DD4BF) 10%, rgb(255 255 255 / 0.08)),
+    color-mix(
+      in srgb,
+      var(--cadence-logo-start, var(--color-accent)) 12%,
+      color-mix(in srgb, var(--color-ink-100) 8%, transparent)
+    ),
     transparent
   );
   transform: translateX(-100%);
