@@ -194,9 +194,13 @@ async function main() {
   }
 
   await React.act(async () => {
-    dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });
-  assert(closedCount === 1, "Escape key triggers onClose");
+  assert(dialog.hasAttribute("data-closing"), "Escape marks DrawerShell modal closing");
+  await React.act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  assert(closedCount === 1, "Escape key completes onClose");
 
   root.unmount();
   console.log("hireSheet checks passed");
