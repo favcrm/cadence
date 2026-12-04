@@ -364,16 +364,18 @@
 }
 
 .wa-qr-wrap {
-  width: 184px;
+  width: 256px;
+  max-width: 100%;
   aspect-ratio: 1;
-  padding: 11px;
+  padding: 0;
   background: #ffffff;
-  color: #111318;
+  color: #000000;
   position: relative;
   display: grid;
   place-items: center;
   border-radius: 8px;
   border: 1px solid var(--color-ink-700);
+  overflow: hidden;
 }
 
 .wa-qr-wrap svg {
@@ -561,6 +563,27 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.wa-otp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wa-otp-input {
+  width: 132px;
+  font-family: var(--font-mono, monospace);
+  font-size: 16px;
+  letter-spacing: 0.22em;
+  text-align: center;
+}
+
+.wa-inline-error {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--color-fail);
 }
 
 .wa-privacy-foot {

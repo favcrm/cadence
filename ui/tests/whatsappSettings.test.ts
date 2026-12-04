@@ -6,10 +6,13 @@ import {
   markWhatsAppSettingsUnsupported,
   parseLinkedSnapshot,
   parseWhatsAppModeParam,
+  readLinkedWhatsAppStatus,
   readWhatsAppSettings,
+  resetLinkedConversations,
   runLinkedWhatsAppAction,
   runOfficialWhatsAppAction,
   saveWhatsAppProvider,
+  sendLinkedResetCode,
   shouldShowLinkedIdleNudge,
   whatsappSettingsSummary,
   type WhatsAppSettingsSnapshot,
@@ -732,6 +735,12 @@ async function main() {
       linked: { available: true, granted: true, state: "stopped", connected: false, qr: null },
     });
     assert(sumPausedLinked.activeMode === "linked" && sumPausedLinked.statusTone === "muted" && sumPausedLinked.statusLabel === "Paused", "summary projects stopped linked");
+    const sumNeverLinked = whatsappSettingsSummary({
+      ...runningLinkedOfficialFocus,
+      active_provider: "linked",
+      linked: { available: true, granted: true, state: "stopped", connected: false, qr: null, has_credentials: false },
+    });
+    assert(sumNeverLinked.activeMode === "linked" && sumNeverLinked.statusTone === "muted" && sumNeverLinked.statusLabel === "Not linked", "summary projects never-linked stopped as Not linked");
 
     markWhatsAppSettingsUnsupported("install_old");
     assert(isMarkedWhatsAppSettingsUnsupported("install_old"), "unsupported install cached");
@@ -742,8 +751,259 @@ async function main() {
     globalThis.fetch = originalFetch;
   }
 
+  await testLinkedQrAndResetConversationsPanel();
   await testPanelOAuthRedirectAndDisconnect();
   console.log("whatsappSettings tests passed");
+}
+
+async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
+  const { Window } = require("happy-dom");
+  const win = new Window({ url: "http://localhost/apps/waba?mode=linked" });
+  const prevDescriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const name of [
+    "window", "document", "Node", "Element", "HTMLElement", "HTMLInputElement",
+    "HTMLTextAreaElement", "HTMLButtonElement", "navigator", "MutationObserver",
+    "Event", "MouseEvent", "KeyboardEvent", "MessageEvent", "FocusEvent", "location",
+  ]) {
+    prevDescriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, {
+      value: name === "window" ? win : win[name],
+      configurable: true,
+      writable: true,
+    });
+  }
+  const prevActEnv = Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true, writable: true });
+
+  const loader = require("module");
+  const originalRequire = loader.prototype.require;
+  loader.prototype.require = function (this: unknown, id: string) {
+    if (id.endsWith(".css")) return {};
+    if (id === "@hugeicons/core-free-icons") return new Proxy({}, { get: () => ({}) });
+    if (id === "@hugeicons/react") return { HugeiconsIcon: () => null };
+    return originalRequire.apply(this, arguments);
+  };
+
+  const originalFetch = globalThis.fetch;
+  let viewerRole: "owner" | "member" = "owner";
+  let linkedState: "stopped" | "pairing" | "connected" = "stopped";
+  let hasCredentials = false;
+  let qr: string | null = null;
+  let qrSeq = 0;
+  let legacy404Linked = false;
+  const calledUrls: string[] = [];
+  let resetPayload: string | undefined;
+
+  try {
+    const linkedSnapshot = () => ({
+      available: true,
+      granted: true,
+      state: linkedState,
+      connected: linkedState === "connected",
+      qr: linkedState === "pairing" ? qr : null,
+      has_credentials: hasCredentials,
+      ...(linkedState === "pairing" ? { qr_seq: qrSeq, qr_updated_at: 1_700_000_000_000 } : {}),
+    });
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      calledUrls.push(url);
+      if (url.endsWith("/api/apps/install_linked/whatsapp-settings/linked")) {
+        if (legacy404Linked) return jsonResponse({ error: { code: "not_found" } }, 404);
+        return jsonResponse({ viewer_role: viewerRole, linked: linkedSnapshot() });
+      }
+      if (url.endsWith("/api/apps/install_linked/whatsapp-settings")) {
+        return jsonResponse({
+          viewer_role: viewerRole,
+          active_provider: "linked",
+          reply_mode: "copilot",
+          settings_revision: 1,
+          linked: linkedSnapshot(),
+          official: { available: false, error_code: "not_configured" },
+        });
+      }
+      if (url.endsWith("/api/apps/install_linked/whatsapp-settings/linked/start")) {
+        linkedState = "pairing";
+        hasCredentials = true;
+        qrSeq += 1;
+        qr = `2@TESTPAIRING${qrSeq},${"A".repeat(44)},${"B".repeat(44)},${"C".repeat(44)}`;
+        return jsonResponse({ linked: linkedSnapshot() });
+      }
+      if (url.endsWith("/api/apps/install_linked/whatsapp-settings/linked/reset")) {
+        linkedState = "stopped";
+        hasCredentials = false;
+        qr = null;
+        return jsonResponse({ linked: linkedSnapshot() });
+      }
+      if (url.endsWith("/api/approvals/step-up/send")) {
+        return jsonResponse({
+          challenge_id: "ch_11111111-1111-4111-8111-111111111111",
+          expires_at: 1_700_000_600,
+          email_hint: "o***@example.test",
+        });
+      }
+      if (url.endsWith("/api/apps/install_linked/whatsapp-settings/linked/reset-conversations")) {
+        resetPayload = typeof init?.body === "string" ? init.body : undefined;
+        return jsonResponse({ ok: true, cleared_conversations: 3 });
+      }
+      throw new Error(`Unexpected fetch in linked panel test: ${url}`);
+    }) as typeof fetch;
+
+    // 1. Legacy 404 fallback on readLinkedWhatsAppStatus
+    legacy404Linked = true;
+    const fallbackRes = await readLinkedWhatsAppStatus("install_linked");
+    assert(fallbackRes.linked.available && fallbackRes.linked.state === "stopped", "readLinkedWhatsAppStatus falls back cleanly on 404");
+    legacy404Linked = false;
+
+    const React = require("react");
+    const { createRoot } = require("react-dom/client");
+    const { LocaleProvider } = require("../src/lib/locale");
+    const WhatsAppSettingsPanel = require("../src/features/workspace-apps/WhatsAppSettingsPanel").default;
+
+    const container = win.document.createElement("div");
+    win.document.body.appendChild(container);
+    let root = createRoot(container);
+    const buttonWith = (label: string) =>
+      [...container.querySelectorAll("button")].find((b: HTMLButtonElement) =>
+        b.textContent?.includes(label),
+      ) as HTMLButtonElement | undefined;
+
+    try {
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(WhatsAppSettingsPanel, {
+              installId: "install_linked",
+              initialMode: "linked",
+              onUnsupported: () => {},
+            }),
+          ),
+        );
+        await flushUi();
+      });
+
+      // Never-linked stopped state displays idle ("No device linked yet") instead of Paused
+      assert(
+        container.textContent?.includes("No device linked yet") &&
+          !container.textContent?.includes("Linked device is paused"),
+        "never-linked workspace shows No device linked yet instead of Paused",
+      );
+
+      // Start pairing -> renders 256px EC-L QR without crispEdges and without double padding
+      await React.act(async () => {
+        buttonWith("Link a device")!.click();
+        await flushUi();
+      });
+      const svg = container.querySelector("svg[aria-label='WhatsApp pairing QR code']") as SVGElement | null;
+      assert(
+        svg !== null &&
+          svg.getAttribute("width") === "256" &&
+          svg.getAttribute("shape-rendering") === null &&
+          container.textContent?.includes("Live · QR #1"),
+        "pairing renders 256px crisp SVG QR with live seq label",
+      );
+
+      // Generate new QR chains reset -> start cleanly and produces QR #2
+      await React.act(async () => {
+        buttonWith("Generate new QR")!.click();
+        await flushUi();
+      });
+      const confirmRelink = [...container.querySelectorAll("button")].find(
+        (b: HTMLButtonElement) => b.textContent === "Generate new QR" && b.className.includes("primary"),
+      ) as HTMLButtonElement | undefined;
+      assert(confirmRelink, "relink confirmation button renders");
+      await React.act(async () => {
+        confirmRelink.click();
+        await flushUi();
+      });
+      assert(
+        container.textContent?.includes("Live · QR #2"),
+        "Generate new QR chains reset -> start and renders QR #2",
+      );
+
+      // Transition to connected -> Reset all conversations appears for owner and enforces 6-digit OTP
+      linkedState = "connected";
+      qr = null;
+      await React.act(async () => {
+        buttonWith("Refresh")!.click();
+        await flushUi();
+      });
+      const resetConvBtn = buttonWith("Reset all conversations");
+      assert(resetConvBtn !== undefined, "owner sees Reset all conversations button");
+
+      await React.act(async () => {
+        resetConvBtn.click();
+        await flushUi();
+      });
+      assert(
+        container.textContent?.includes("Reset all conversations?"),
+        "Reset all conversations opens inline confirmation",
+      );
+      await React.act(async () => {
+        buttonWith("Send 6-digit code")!.click();
+        await flushUi();
+      });
+      const otpInput = container.querySelector("input[aria-label='6-digit verification code']") as HTMLInputElement | null;
+      assert(otpInput !== null && container.textContent?.includes("o***@example.test"), "6-digit OTP input and email hint render");
+
+      // Confirm reset disabled until 6 digits are entered
+      const confirmResetBtn = buttonWith("Confirm reset")!;
+      assert(confirmResetBtn.disabled === true, "Confirm reset stays disabled before 6 digits");
+      const nativeSetter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+      await React.act(async () => {
+        nativeSetter.call(otpInput, "654321");
+        otpInput.dispatchEvent(new win.Event("input", { bubbles: true }));
+        await flushUi();
+      });
+      await React.act(async () => {
+        buttonWith("Confirm reset")!.click();
+        await flushUi();
+      });
+      assert(
+        resetPayload === JSON.stringify({ challenge_id: "ch_11111111-1111-4111-8111-111111111111", code: "654321" }) &&
+          container.textContent?.includes("All Linked WhatsApp conversations have been reset."),
+        "Confirm reset posts challenge_id + 6-digit code and shows confirmation notice",
+      );
+
+      // Member view hides Reset all conversations
+      viewerRole = "member";
+      React.act(() => { root.unmount(); });
+      root = createRoot(container);
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(WhatsAppSettingsPanel, {
+              installId: "install_linked",
+              initialMode: "linked",
+              onUnsupported: () => {},
+            }),
+          ),
+        );
+        await flushUi();
+      });
+      assert(!buttonWith("Reset all conversations"), "member does not see Reset all conversations");
+    } finally {
+      React.act(() => { root.unmount(); });
+      container.remove();
+    }
+  } finally {
+    loader.prototype.require = originalRequire;
+    globalThis.fetch = originalFetch;
+    for (const [name, desc] of prevDescriptors.entries()) {
+      if (desc) Object.defineProperty(globalThis, name, desc);
+      else delete (globalThis as Record<string, unknown>)[name];
+    }
+    if (prevActEnv) Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", prevActEnv);
+    else delete (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+  }
+
+  // Silence unused import lint if called via direct helpers check
+  void sendLinkedResetCode;
+  void resetLinkedConversations;
 }
 
 void main();

@@ -18,6 +18,13 @@ export type LinkedWhatsAppState =
   | "reauthorization_required"
   | "not_granted";
 
+export type LinkedWhatsAppFailureReason =
+  | "pair_error"
+  | "qr_timeout"
+  | "rate_limited"
+  | "client_outdated"
+  | "no_multidevice";
+
 export type LinkedWhatsAppSnapshot =
   | {
       available: true;
@@ -25,12 +32,22 @@ export type LinkedWhatsAppSnapshot =
       state: LinkedWhatsAppState;
       connected: boolean;
       qr: string | null;
+      has_credentials?: boolean;
+      qr_seq?: number | null;
+      qr_updated_at?: number | null;
+      last_failure_reason?: LinkedWhatsAppFailureReason | null;
     }
   | {
       available: false;
       granted: boolean;
       error_code: string;
     };
+
+export type LinkedResetOtpChallenge = {
+  challenge_id: string;
+  expires_at: number;
+  email_hint: string;
+};
 
 export type OfficialWhatsAppWebhook = {
   subscribed: boolean | null;
@@ -104,7 +121,15 @@ const LINKED_STATES = new Set<string>([
   "reauthorization_required",
   "not_granted",
 ]);
+const LINKED_FAILURE_REASONS = new Set<string>([
+  "pair_error",
+  "qr_timeout",
+  "rate_limited",
+  "client_outdated",
+  "no_multidevice",
+]);
 const MUTATION_TIMEOUT_MS = 20_000;
+const LINKED_START_TIMEOUT_MS = 45_000;
 
 const unsupportedInstalls = new Set<string>();
 onPrivateSessionReset(() => {
@@ -197,12 +222,43 @@ export function parseLinkedSnapshot(
     raw.qr.length > 0
       ? raw.qr
       : null;
+  const hasCredentials =
+    typeof raw.has_credentials === "boolean" ? raw.has_credentials : undefined;
+  const qrSeq =
+    viewerRole === "owner" &&
+    granted &&
+    state === "pairing" &&
+    typeof raw.qr_seq === "number" &&
+    Number.isSafeInteger(raw.qr_seq) &&
+    raw.qr_seq >= 0
+      ? raw.qr_seq
+      : null;
+  const qrUpdatedAt =
+    viewerRole === "owner" &&
+    granted &&
+    state === "pairing" &&
+    typeof raw.qr_updated_at === "number" &&
+    Number.isSafeInteger(raw.qr_updated_at) &&
+    raw.qr_updated_at >= 0
+      ? raw.qr_updated_at
+      : null;
+  const lastFailureReason =
+    viewerRole === "owner" &&
+    granted &&
+    typeof raw.last_failure_reason === "string" &&
+    LINKED_FAILURE_REASONS.has(raw.last_failure_reason)
+      ? (raw.last_failure_reason as LinkedWhatsAppFailureReason)
+      : null;
   return {
     available: true,
     granted,
     state,
     connected,
     qr,
+    ...(hasCredentials !== undefined ? { has_credentials: hasCredentials } : {}),
+    ...(qrSeq !== null ? { qr_seq: qrSeq } : {}),
+    ...(qrUpdatedAt !== null ? { qr_updated_at: qrUpdatedAt } : {}),
+    ...(lastFailureReason !== null ? { last_failure_reason: lastFailureReason } : {}),
   };
 }
 
@@ -299,6 +355,47 @@ export async function readWhatsAppSettings(
   }, signal);
 }
 
+export async function readLinkedWhatsAppStatus(
+  installId: string,
+  signal?: AbortSignal,
+): Promise<{ viewer_role: "owner" | "member"; linked: LinkedWhatsAppSnapshot }> {
+  const safeId = assertSafeInstallId(installId);
+  try {
+    return await withPrivateOperation(async (operation) => {
+      const response = await privateFetch(
+        `/api/apps/${safeId}/whatsapp-settings/linked`,
+        {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: sessionHeaders(),
+        },
+        operation,
+      );
+      const body: unknown = await response.json().catch(() => null);
+      operation.assertCurrent();
+      if (!response.ok) {
+        throw buildApiError(body, response, "Could not load Linked WhatsApp status.");
+      }
+      if (
+        !isRecord(body) ||
+        (body.viewer_role !== "owner" && body.viewer_role !== "member")
+      ) {
+        throw new Error("Invalid Linked WhatsApp status payload.");
+      }
+      return {
+        viewer_role: body.viewer_role,
+        linked: parseLinkedSnapshot(body.linked, body.viewer_role),
+      };
+    }, signal);
+  } catch (err) {
+    if (isWhatsAppSettingsUnsupported(err)) {
+      const full = await readWhatsAppSettings(installId, signal);
+      return { viewer_role: full.viewer_role, linked: full.linked };
+    }
+    throw err;
+  }
+}
+
 export async function saveWhatsAppProvider(
   installId: string,
   provider: WhatsAppProvider,
@@ -344,6 +441,58 @@ export async function runLinkedWhatsAppAction(
       return parseLinkedSnapshot(body.linked, "owner");
     },
     "Could not update Linked WhatsApp device.",
+    opts?.timeoutMs ?? (action === "start" ? LINKED_START_TIMEOUT_MS : MUTATION_TIMEOUT_MS),
+  );
+}
+
+export async function sendLinkedResetCode(): Promise<LinkedResetOtpChallenge> {
+  return postJsonMutation(
+    "/api/approvals/step-up/send",
+    "POST",
+    {},
+    (body) => {
+      if (
+        !isRecord(body) ||
+        typeof body.challenge_id !== "string" ||
+        !body.challenge_id ||
+        typeof body.expires_at !== "number"
+      ) {
+        throw new Error("Invalid verification challenge response.");
+      }
+      return {
+        challenge_id: body.challenge_id,
+        expires_at: body.expires_at,
+        email_hint: typeof body.email_hint === "string" ? body.email_hint : "",
+      };
+    },
+    "Could not send verification code.",
+  );
+}
+
+export async function resetLinkedConversations(
+  installId: string,
+  input: { challengeId: string; code: string },
+  opts?: { timeoutMs?: number },
+): Promise<{ cleared_conversations: number }> {
+  const safeId = assertSafeInstallId(installId);
+  return postJsonMutation(
+    `/api/apps/${safeId}/whatsapp-settings/linked/reset-conversations`,
+    "POST",
+    { challenge_id: input.challengeId, code: input.code },
+    (body) => {
+      if (!isRecord(body) || body.ok !== true) {
+        throw new Error("Invalid reset conversations response.");
+      }
+      return {
+        cleared_conversations:
+          typeof body.cleared_conversations === "number" &&
+          Number.isSafeInteger(body.cleared_conversations) &&
+          body.cleared_conversations >= 0
+            ? body.cleared_conversations
+            : 0,
+      };
+    },
+    "Could not reset Linked WhatsApp conversations.",
     opts?.timeoutMs,
   );
 }
@@ -494,7 +643,9 @@ export function whatsappSettingsSummary(snapshot: WhatsAppSettingsSnapshot): {
       case "disconnected":
         return { activeMode, statusTone: "warn", statusLabel: "Connecting" };
       case "stopped":
-        return { activeMode, statusTone: "muted", statusLabel: "Paused" };
+        return snapshot.linked.has_credentials === false
+          ? { activeMode, statusTone: "muted", statusLabel: "Not linked" }
+          : { activeMode, statusTone: "muted", statusLabel: "Paused" };
       case "reauthorization_required":
         return { activeMode, statusTone: "bad", statusLabel: "Needs re-link" };
       case "not_granted":

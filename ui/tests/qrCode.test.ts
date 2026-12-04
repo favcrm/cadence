@@ -92,10 +92,19 @@ function readVersionSyndrome(m: QrMatrix): {
   assert(fmt.syndromeA === 0 && fmt.syndromeB === 0, "format BCH check passes");
 
   const d = qrSvgPath(m);
-  assert(d.startsWith("M0,0h1v1h-1z"), "SVG path starts at top-left finder corner");
-  const count = d.match(/h1v1h-1z/g)?.length ?? 0;
+  assert(d.startsWith("M0,0h7v1H0z"), "SVG path merges top-left finder bar");
+  let coveredDark = 0;
+  for (const run of d.matchAll(/M(\d+),(\d+)h(\d+)v1H\1z/g)) {
+    const start = Number(run[1]);
+    const row = Number(run[2]);
+    const width = Number(run[3]);
+    coveredDark += width;
+    for (let dx = 0; dx < width; dx += 1) {
+      assert(m.modules[row]![start + dx] === true, `merged run matches dark module at (${row},${start + dx})`);
+    }
+  }
   const dark = m.modules.flat().filter(Boolean).length;
-  assert(count === dark && dark > 0, "SVG path covers exact count of dark modules");
+  assert(coveredDark === dark && dark > 0, "SVG path covers exact count of dark modules");
 }
 
 // 2. Versions 1..20 capacities, WhatsApp pairing lengths, and version BCH checks
@@ -108,8 +117,10 @@ function readVersionSyndrome(m: QrMatrix): {
   assert(readFormatSyndrome(v10M).syndromeA === 0, "v10 EC M format BCH valid");
   assert(readVersionSyndrome(v10M).syndromeA === 0, "v10 version BCH valid");
 
-  // Typical WhatsApp multi-device pairing payload (~220 bytes) upgrades cleanly into V11+
-  const waTypical = encodeQrMatrix(`2@${"A".repeat(44)},${"B".repeat(44)},${"C".repeat(44)},${"D".repeat(83)}`);
+  // Typical WhatsApp multi-device pairing payload (~220 bytes):
+  // EC M uses V11 (61x61); EC L reduces density to V9 (53x53).
+  const waPayload = `2@${"A".repeat(44)},${"B".repeat(44)},${"C".repeat(44)},${"D".repeat(83)}`;
+  const waTypical = encodeQrMatrix(waPayload);
   assert(waTypical !== null && waTypical.size >= 61, "220-byte WhatsApp payload encodes cleanly");
   assertFinderAt(waTypical, 0, 0, "waTypical TL");
   assertFinderAt(waTypical, 0, waTypical.size - 7, "waTypical TR");
@@ -117,6 +128,15 @@ function readVersionSyndrome(m: QrMatrix): {
   assert(readFormatSyndrome(waTypical).syndromeA === 0, "waTypical format BCH valid");
   const waVer = readVersionSyndrome(waTypical);
   assert(waVer.copyA === waVer.copyB && waVer.syndromeA === 0, "waTypical version BCH valid");
+
+  const waLowEc = encodeQrMatrix(waPayload, { ecLevel: "L" });
+  assert(waLowEc !== null && waLowEc.size === 53 && waLowEc.size < waTypical.size, "EC L lowers module density for 220-byte WhatsApp payload");
+  assertFinderAt(waLowEc, 0, 0, "waLowEc TL");
+  assertFinderAt(waLowEc, 0, waLowEc.size - 7, "waLowEc TR");
+  assertFinderAt(waLowEc, waLowEc.size - 7, 0, "waLowEc BL");
+  assert(readFormatSyndrome(waLowEc).syndromeA === 0, "waLowEc format BCH valid");
+  const waLowVer = readVersionSyndrome(waLowEc);
+  assert(waLowVer.copyA === waLowVer.copyB && waLowVer.syndromeA === 0, "waLowEc version BCH valid");
 
   // Longer payloads across V12..V20 (300, 600, 666 EC M max, 858 EC L max)
   for (const len of [300, 600, 666, 858]) {
