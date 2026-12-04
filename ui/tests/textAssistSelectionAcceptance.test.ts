@@ -28,16 +28,33 @@ const { setTextAssistPreference } = require<typeof AssistModule>("../src/lib/tex
 const ScreenOutlet = require<{ default: typeof ScreenOutletComponent }>("../src/features/workspace-apps/screen/ScreenOutlet").default;
 const digest = `sha256:${"c".repeat(64)}`;
 const receipt = { mount: `/api/app-screen/${"b".repeat(64)}`, bridge_nonce: "a".repeat(64), generation: 1, tag: "main", action_token: "d".repeat(64), tools: [] };
-const projection: ScreenPush = { v: 2, op: "screen", install_id: "social", context_id: "ctx", digest, tag: "main", installation: { install_id: "social", digest, title: "Social", name: "social-content", version: "1", summary: "" }, contexts: [{ id: "ctx", label: "Test" }], runs: [], outbox: [], now: 1, publish_intents: { status: "ok", withheld: 0, rows: [] }, actions: ["social.drafts.update", "read.run"] };
+const social: ScreenPush = { v: 2, op: "screen", install_id: "social", context_id: "ctx", digest, tag: "main", installation: { install_id: "social", digest, title: "Social", name: "social-content", version: "1", summary: "" }, contexts: [{ id: "ctx", label: "Test" }], runs: [], outbox: [], now: 1, publish_intents: { status: "ok", withheld: 0, rows: [] }, actions: ["social.drafts.update", "social.drafts.publish.stage", "read.run"] };
+const minutes: ScreenPush = {
+  ...social, install_id: "minutes", tag: "minutes", actions: ["records.update"],
+  installation: { ...social.installation, install_id: "minutes", name: "meeting-minutes", title: "Meeting Minutes" },
+};
+const minutesReceipt = {
+  ...receipt, tag: "minutes", install_id: minutes.install_id, context_id: minutes.context_id, digest,
+  host_contract: "screen-records.v1", operations: ["records.update", "screen.route.patch"],
+  navigation: { section_query: "minutes", default_section: "all", sections: [{ id: "all", label: "All meetings" }] },
+  display_scope_key: "e".repeat(64), display_session_key: "f".repeat(64), remote_images: [],
+};
 const a = `sdr-${"1".repeat(32)}`, b = `sdr-${"2".repeat(32)}`;
-type SelectionRequest = { selection: { draft_id: string } | null; selection_seq: number };
-type AssistRequest = { request_id: string; selection_receipt: string; context: { draft_id: string } };
+type Selected = { kind: "social_draft"; draft_id: string } | { kind: "minutes_record"; record_id: string };
+type SelectionRequest = { selection: Selected | null; selection_seq: number; action_token: string };
+type AssistRequest = { request_id: string; purpose: string; draft: string; selection_receipt: string; context: Selected & { revision: number } };
 const pending: Array<{ body: SelectionRequest; reply: (response: Response) => void }> = [];
 const assists: AssistRequest[] = [];
+const recordsActions: Array<{ operation: string; args: unknown }> = [];
 globalThis.fetch = async (path, init) => {
-  if (String(path).endsWith("/mount")) return Response.json(receipt);
+  if (String(path) === "/api/app-installations/social/screens/main/mount") return Response.json(receipt);
+  if (String(path) === "/api/app-installations/minutes/screens/minutes/mount") return Response.json(minutesReceipt);
   if (String(path) === "/api/app-screen-tools/revoke") return Response.json({});
-  if (String(path) === "/api/text-assist" && init?.method !== "POST") return Response.json({ purposes: ["content_draft"], context_version: 3 });
+  if (String(path) === "/api/text-assist" && init?.method !== "POST") return Response.json({ purposes: ["content_draft", "summary"], context_version: 3 });
+  if (String(path) === "/api/app-screen-services/call") {
+    recordsActions.push(JSON.parse(String(init?.body)));
+    return Response.json({ status: "ok" });
+  }
   if (String(path) === "/api/text-assist/selection") {
     const body: SelectionRequest = JSON.parse(String(init?.body));
     if (!body.selection) return new Response(null, { status: 204 });
@@ -51,44 +68,56 @@ globalThis.fetch = async (path, init) => {
 class Port {
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onmessageerror: (() => void) | null = null;
-  sent: unknown[] = [];
+  sent: Array<Record<string, unknown>> = [];
   closed = false;
   start() {}
   close() { this.closed = true; }
-  postMessage(value: unknown) { this.sent.push(value); }
+  postMessage(value: Record<string, unknown>) { this.sent.push(value); }
   receive(data: unknown) { this.onmessage?.({ data }); }
 }
 const rootNode = document.createElement("main"); document.body.append(rootNode);
 const root = createRoot(rootNode);
 const flush = () => React.act(async () => { await Promise.resolve(); });
 let setRoute!: (route: ScreenRoute) => void;
-let genericCalls = 0;
-function Harness() {
-  const [route, update] = React.useState<ScreenRoute>({ section: "studio", view: "list", record_id: null, segment_id: null });
+const genericCalls: string[] = [];
+function Harness({ projection }: { projection: ScreenPush }) {
+  const section = projection.install_id === "minutes" ? "all" : "studio";
+  const [route, update] = React.useState<ScreenRoute>({ section, view: "list", record_id: null, segment_id: null });
   setRoute = update;
   return React.createElement(LocaleProvider, null, React.createElement(ScreenOutlet, {
     projection, fallback: null, route,
     onRoute: patch => update(old => ({ ...old, ...patch })),
-    actions: { call: async () => { genericCalls++; return { ok: true as const, data: {} }; }, planner: async () => ({ code: "forbidden", text: "Unavailable" }) },
+    actions: { call: async (verb) => { genericCalls.push(verb); return { ok: true as const, data: {} }; }, planner: async () => ({ code: "forbidden", text: "Unavailable" }) },
   }));
 }
-async function main() {
-  await React.act(async () => { setTextAssistPreference(true); root.render(React.createElement(Harness)); });
+async function mount(projection: ScreenPush, accepts: string[]) {
+  await React.act(async () => root.render(React.createElement(Harness, { key: projection.install_id, projection })));
   await flush();
-  const frame = rootNode.querySelector("iframe"); if (!frame?.contentWindow) throw new Error("social frame mounted");
+  const frame = rootNode.querySelector("iframe");
+  if (!frame?.contentWindow) throw new Error(`${projection.install_id} editor did not mount`);
   frame.focus();
-  const port = new Port(); const event = new win.Event("message");
-  for (const [key, value] of Object.entries({ source: frame.contentWindow, origin: "null", ports: [port], data: { v: 1, op: "init", tag: "main", bridge_nonce: receipt.bridge_nonce, generation: 1 } })) Object.defineProperty(event, key, { value });
-  await React.act(async () => { win.dispatchEvent(event); port.receive({ v: 1, op: "ready", accepts: ["screen.v2", "screen-actions.v1", "screen-text-assist-route.v1"] }); });
+  const port = new Port();
+  const event = new win.Event("message");
+  const data = { v: 1, op: "init", tag: projection.tag, bridge_nonce: receipt.bridge_nonce, generation: receipt.generation };
+  for (const [key, value] of Object.entries({ source: frame.contentWindow, origin: "null", ports: [port], data })) Object.defineProperty(event, key, { value });
+  await React.act(async () => { win.dispatchEvent(event); port.receive({ v: 1, op: "ready", accepts }); });
+  assert(!port.closed && port.sent.some(message => message.op === "screen"), `${projection.install_id} negotiated its editor protocol`);
+  return port;
+}
+
+async function socialDraftRoute() {
+  const port = await mount(social, ["screen.v2", "screen-actions.v1", "screen-text-assist-route.v1"]);
   const request = (id: string, draftId: string, revision = 1) => port.receive({ v: 2, op: "call", id, verb: "screen.text-assist.v2", args: { op: "request", request_id: "9b7a75a1-0a5a-4fee-9dc7-88c6b7a882dd", draft: "Draft", context: { kind: "social_draft", draft_id: draftId, revision } } });
   await React.act(async () => request("none", a));
   assert(pending.length === 0 && assists.length === 0, "an unselected draft cannot nominate authority");
   await React.act(async () => setRoute({ section: "studio", view: "list", record_id: a, segment_id: null }));
   await React.act(async () => request("first", a));
-  assert(pending.length === 1 && pending[0].body.selection?.draft_id === a, "host nominates the committed route");
+  const first = pending[0]?.body.selection;
+  assert(pending.length === 1 && first?.kind === "social_draft" && first.draft_id === a, "host nominates the committed route");
   await React.act(async () => setRoute({ section: "studio", view: "list", record_id: b, segment_id: null }));
   await React.act(async () => request("replacement", b));
-  assert(pending.length === 2 && pending[1].body.selection?.draft_id === b && pending[1].body.selection_seq > pending[0].body.selection_seq, "replacement advances the selection fence");
+  const replacement = pending[1]?.body.selection;
+  assert(pending.length === 2 && replacement?.kind === "social_draft" && replacement.draft_id === b && pending[1].body.selection_seq > pending[0].body.selection_seq, "replacement advances the selection fence");
   await React.act(async () => pending[0].reply(Response.json({ selection_receipt: "old", revision: 1, expires_at: Date.now() / 1000 + 60 })));
   await flush(); assert(assists.length === 0, "late old receipt cannot trigger inference");
   await React.act(async () => pending[1].reply(Response.json({ selection_receipt: "new", revision: 2, expires_at: Date.now() / 1000 + 60 })));
@@ -96,11 +125,58 @@ async function main() {
   await React.act(async () => request("fresh", b, 2));
   assert(pending.length === 3, "a fresh request obtains a new receipt");
   await React.act(async () => pending[2].reply(Response.json({ selection_receipt: "fresh", revision: 2, expires_at: Date.now() / 1000 + 60 })));
-  await flush(); assert(assists.length === 1 && assists[0].selection_receipt === "fresh" && assists[0].context.draft_id === b, "only the fresh committed record reaches inference");
+  await flush();
+  const context = assists[0]?.context;
+  assert(assists.length === 1 && assists[0].selection_receipt === "fresh" && context?.kind === "social_draft" && context.draft_id === b, "only the fresh committed record reaches inference");
+  assert(genericCalls.length === 0 && recordsActions.length === 0, "a suggestion may not stage a publication or save a draft");
+  await React.act(async () => port.receive({ v: 2, op: "call", id: "save", verb: "social.drafts.update", args: { draft_id: b, expected_revision: 2, caption: "Draft suffix" } }));
+  assert(genericCalls.join() === "social.drafts.update", "explicit Save does not stage a publication");
+  await React.act(async () => port.receive({ v: 2, op: "call", id: "publish", verb: "social.drafts.publish.stage", args: { draft_id: b, revision: 3 } }));
+  assert(genericCalls.join() === "social.drafts.update,social.drafts.publish.stage", "only the separate Publish action stages a publication");
   await React.act(async () => port.receive({ v: 2, op: "call", id: "generic", verb: "read.run", args: {} }));
-  await flush(); assert(genericCalls === 1, "ordinary generic actions are unchanged");
-  await React.act(async () => { setTextAssistPreference(false); root.unmount(); });
-  await win.happyDOM.close();
+  assert(genericCalls.at(-1) === "read.run", "ordinary generic reads are unchanged");
+}
+
+async function meetingMinutesRoute() {
+  const port = await mount(minutes, ["screen.v2", "screen-records.v1", "screen-locale.v1", "screen-audio.v2"]);
+  const record = "meeting-fixture";
+  const requestId = "6de767c1-4fd7-469e-b3b4-18d736602266";
+  const request = (id: string, recordId: string) => port.receive({
+    v: 2, op: "call", id, verb: "screen.text-assist.v2",
+    args: { op: "request", request_id: requestId, draft: "Summary", context: { kind: "minutes_record", record_id: recordId, revision: 4 } },
+  });
+  const start = pending.length;
+  const before = assists.length;
+  await React.act(async () => request("no-route", record));
+  await React.act(async () => setRoute({ section: "all", view: "list", record_id: record, segment_id: null }));
+  await React.act(async () => request("wrong-record", "another-meeting"));
+  assert(pending.length === start && assists.length === before, "Minutes only assists the meeting selected by the board");
+  for (const id of ["no-route", "wrong-record"]) {
+    assert(port.sent.some(reply => reply.id === id && reply.ok === true && reply.data === null), "Minutes refuses an unmatched selection without closing the editor");
+  }
+  await React.act(async () => request("summary", record));
+  const selected = pending[start]?.body;
+  assert(selected?.action_token === minutesReceipt.action_token && selected.selection?.kind === "minutes_record" && selected.selection.record_id === record, "Minutes requests a receipt using the mounted records editor");
+  await React.act(async () => pending[start].reply(Response.json({ selection_receipt: "minutes-proof", revision: 4, expires_at: Date.now() / 1000 + 60 })));
+  const result = assists[before];
+  assert(assists.length === before + 1 && result.purpose === "summary" && result.draft === "Summary" && result.request_id === requestId && result.selection_receipt === "minutes-proof" && result.context.kind === "minutes_record" && result.context.record_id === record && result.context.revision === 4 && !("source" in result), "the summary request sends the selected record proof, not its transcript");
+  assert(port.sent.some(reply => reply.id === "summary" && (reply.data as { completion?: string } | null)?.completion === " suffix"), "the Minutes editor gets a suggestion");
+  assert(recordsActions.length === 0, "a returned summary suggestion does not write the meeting record");
+  const save = { record_id: record, expected_revision: 4, profile: { summary: "Summary suffix" }, consent_provenance: { method: "screen_form" } };
+  await React.act(async () => port.receive({ v: 2, op: "call", id: "save", verb: "records.update", args: save }));
+  assert(recordsActions.length === 1 && recordsActions[0].operation === "records.update" && JSON.stringify(recordsActions[0].args) === JSON.stringify(save), "only explicit Save updates the selected revision with the accepted text");
+}
+
+async function main() {
+  try {
+    await React.act(async () => setTextAssistPreference(true));
+    await socialDraftRoute();
+    await meetingMinutesRoute();
+  } finally {
+    await React.act(async () => { setTextAssistPreference(false); root.unmount(); });
+    await win.happyDOM.close();
+  }
+
   console.log("text assist selection acceptance passed");
 }
 void main().catch((error: unknown) => { console.error(error); process.exitCode = 1; });

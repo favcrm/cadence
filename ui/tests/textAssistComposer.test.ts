@@ -24,7 +24,7 @@ const { setTextAssistPreference } = require<typeof Assist>("../src/lib/textAssis
 const AssistantComposer = require<typeof AssistantComposerModule>("../src/features/app-shell/chat/AssistantComposer").default;
 
 async function main() {
-  const sent: unknown[] = [];
+  const sent: string[] = [];
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
   const timers = new Map<number, () => void>();
@@ -75,7 +75,7 @@ async function main() {
   const paint = () => host.querySelector(".text-assist-ghost")?.textContent ?? null;
   const mount = (scope: string) => React.act(async () => {
     root.render(React.createElement(LocaleProvider, null,
-      React.createElement(AssistantComposer, { key: scope, density: "compact", storeKey: scope, block: null, onSend: value => { sent.push(value); } })));
+      React.createElement(AssistantComposer, { key: scope, density: "compact", storeKey: scope, block: null, onSend: ({ body }) => { sent.push(body); } })));
   });
   await mount("cad2993-a");
   const textarea = host.querySelector("textarea")!;
@@ -98,6 +98,8 @@ async function main() {
   assert.equal(textarea.value, "Check the brief again tomorrow.");
   assert.equal(paint(), null);
   assert.deepEqual(sent, [], "inserting a suggestion never submits the composer");
+  assert.equal(await key(textarea, "Enter"), true);
+  assert.deepEqual(sent, ["Check the brief again tomorrow."], "only explicit Send submits the accepted text");
 
   await type(textarea, "Review the notes");
   await settle();
