@@ -26,14 +26,23 @@ interface Options {
 const atEnd = (editor: HTMLTextAreaElement, draft: string) =>
   editor.value === draft && editor.selectionStart === draft.length && editor.selectionEnd === draft.length;
 
-function ghostVisible(ghost: HTMLSpanElement | null): boolean {
+function ghostVisible(ghost: HTMLSpanElement | null, editor: HTMLTextAreaElement): boolean {
   const mirror = ghost?.parentElement;
   if (!ghost || !mirror) return false;
   const clip = mirror.getBoundingClientRect();
+  const doc = editor.ownerDocument;
   let hasText = false;
   for (const line of ghost.getClientRects()) {
     if (!line.width || !line.height) continue;
     if (line.left < clip.left || line.right > clip.right || line.top < clip.top || line.bottom > clip.bottom) return false;
+    // The mirror is pointer-transparent, so the textarea must be reachable at
+    // the text's corners. Hit-testing includes enclosing scrollports and clips.
+    const dx = Math.min(0.5, line.width / 2);
+    const dy = Math.min(0.5, line.height / 2);
+    if (doc.elementFromPoint(line.left + dx, line.top + dy) !== editor ||
+        doc.elementFromPoint(line.right - dx, line.top + dy) !== editor ||
+        doc.elementFromPoint(line.left + dx, line.bottom - dy) !== editor ||
+        doc.elementFromPoint(line.right - dx, line.bottom - dy) !== editor) return false;
     hasText = true;
   }
   return hasText;
@@ -116,7 +125,7 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
       }
       return visible;
     }
-    if (event.key !== "Tab" || !suffix || !atEnd(event.currentTarget, draft) || !ghostVisible(ghost.current)) return false;
+    if (event.key !== "Tab" || !suffix || !atEnd(event.currentTarget, draft) || !ghostVisible(ghost.current, event.currentTarget)) return false;
     event.preventDefault();
     const accepted = candidate!;
     const input = event.currentTarget;

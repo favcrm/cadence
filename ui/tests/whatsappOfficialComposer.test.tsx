@@ -303,6 +303,14 @@ async function main() {
     await React.act(async () => { textarea.dispatchEvent(clippedTab); });
     assert(!clippedTab.defaultPrevented && textarea.value === "", "partially clipped reply leaves Tab and the draft alone");
     measureGhost(26);
+    let cardBottom = 35;
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true, value: (_x: number, y: number) => y < cardBottom ? textarea : null,
+    });
+    const hiddenByCard = new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    await React.act(async () => { textarea.dispatchEvent(hiddenByCard); });
+    assert(!hiddenByCard.defaultPrevented && textarea.value === "", "the scrollable reply card clips the last line even when the mirror fits");
+    cardBottom = 50;
     await React.act(async () => { textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
     assert(String(textarea.value) === " We’re checking the sample.", "Tab copies the editable reply");
     assert(document.activeElement === textarea, "successful acceptance keeps focus in the editor");

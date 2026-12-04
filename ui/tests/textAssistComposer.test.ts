@@ -98,6 +98,7 @@ async function main() {
   let ghostRect = new win.DOMRect(10, 40, 70, 16);
   Object.defineProperty(ghost.parentElement!, "getBoundingClientRect", { value: () => new win.DOMRect(0, 0, 200, 50) });
   Object.defineProperty(ghost, "getClientRects", { value: () => [ghostRect] });
+  Object.defineProperty(document, "elementFromPoint", { value: () => textarea });
   assert.equal(await key(textarea, "Tab"), false, "a clipped suffix must not intercept native Tab");
   assert.equal(textarea.value, "Check the brief again");
   ghostRect = new win.DOMRect(10, 12, 70, 16);
