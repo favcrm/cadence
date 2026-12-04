@@ -4134,8 +4134,6 @@ Object.assign(zhTW, {
   "{s}s": "{s} 秒",
   "{m}m {s}s": "{m} 分 {s} 秒",
   "{h}h {m}m": "{h} 小時 {m} 分",
-  "Show raw calls": "顯示原始呼叫",
-  "Hide raw calls": "隱藏原始呼叫",
   "Run JavaScript": "執行 JavaScript",
   "Classify text": "分類文字",
   "Propose a reminder": "建議提醒",

@@ -25,6 +25,21 @@ export function elapsedSecs(fromMs: number | null, toMs: number | null): number 
   return secs < 1 ? null : secs;
 }
 
+/** Step timing helper: marks calls >= 1s as `slow` for row badges, and always
+ *  formats an exact/compact label for the detail drawer header when timestamps exist. */
+export function formatStepDuration(
+  fromMs: number | null,
+  toMs: number | null,
+  t: (english: string) => string = (e) => e,
+): { label: string; slow: boolean } | null {
+  if (fromMs === null || toMs === null || !Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs < fromMs) return null;
+  const ms = toMs - fromMs;
+  const secTpl = (val: string) => t("{s}s").replace("{s}", val);
+  if (ms < 1000) return { label: ms >= 100 ? secTpl((ms / 1000).toFixed(1)) : `<${secTpl("1")}`, slow: false };
+  if (ms < 10_000 && ms % 1000 !== 0) return { label: secTpl((ms / 1000).toFixed(1)), slow: true };
+  return { label: formatElapsed(Math.round(ms / 1000), t), slow: true };
+}
+
 /**
  * The hosted assistant's tools (agenticos-v2 `tenant-board`) by what they do
  * for the reader. English keys; the locale catalogue translates them. A tool

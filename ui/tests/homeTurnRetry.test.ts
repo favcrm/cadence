@@ -248,7 +248,7 @@ async function main() {
   await settle();
 
   assert(face.isConnected && rowEl?.isConnected === true, "the assistant face stays mounted when the first untagged step lands");
-  assert(host.querySelectorAll('[data-kind="typing"]').length === 1, "the first step does not paint a second typing bubble");
+  assert(host.querySelectorAll('[data-kind="typing"]').length === 0 && host.querySelectorAll('[data-kind="turn-trace"][data-running="true"]').length === 1, "once thinking lands, TurnTrace carries the single live indicator with no typing bubble");
   assert(host.querySelectorAll('[data-kind="turn"][data-turn-state="running"]').length === 1, "the first step does not paint a second assistant head");
   await React.act(async () => {
     resources.masterThread.write((state) => ({
@@ -261,13 +261,10 @@ async function main() {
   });
   await settle();
   assert(face.isConnected, "the assistant face stays mounted when the tool call lands");
-  const bubble = host.querySelector('[data-kind="typing"]');
-  assert(bubble !== null && bubble.textContent?.includes("Running bash") === true, "the typing bubble names the tool now running");
-  const trace = host.querySelector('[data-kind="turn-trace"]');
-  assert(
-    trace !== null && (bubble.compareDocumentPosition(trace) & Node.DOCUMENT_POSITION_PRECEDING) !== 0,
-    "the typing bubble follows the trace",
-  );
+  assert(host.querySelector('[data-kind="typing"]') === null, "no typing bubble overlaps a live tool trace");
+  const trace = host.querySelector('[data-kind="turn-trace"][data-running="true"]');
+  const liveStep = host.querySelector(".turntrace-live-step");
+  assert(trace !== null && liveStep !== null && liveStep.textContent?.includes("Running bash") === true, "the active trace rail names the tool now running");
   // Completion must not remount the turn either: the send identity comes
   // from the user row, not from the working state that just cleared.
   await React.act(async () => {
@@ -317,7 +314,11 @@ async function main() {
     }));
   });
   await settle();
-  assert(host.querySelector('[data-kind="typing"]')?.closest('[data-kind="turn"]') === queuedTurn, "the placeholder updates in place when the first step lands behind a queued send");
+  assert(
+    host.querySelector('[data-kind="turn-trace"][data-running="true"]')?.closest('[data-kind="turn"]') === queuedTurn &&
+      host.querySelectorAll('[data-kind="typing"]').length === 0,
+    "the placeholder updates in place to a single live TurnTrace when the first step lands behind a queued send",
+  );
   // A retained failed send stays visible for Retry but must not name the
   // working turn or steal its placeholder.
   await React.act(async () => {
@@ -347,7 +348,11 @@ async function main() {
     }));
   });
   await settle();
-  assert(host.querySelector('[data-kind="typing"]')?.closest('[data-kind="turn"]') === failedTurn, "a failed send does not steal the working placeholder");
+  assert(
+    host.querySelector('[data-kind="turn-trace"][data-running="true"]')?.closest('[data-kind="turn"]') === failedTurn &&
+      host.querySelectorAll('[data-kind="typing"]').length === 0,
+    "a failed send does not steal the working placeholder",
+  );
   // A fallback carried by a system row must still hoist into the stable
   // list, so the first step replaces it rather than remounting the head.
   await React.act(async () => {
@@ -379,7 +384,11 @@ async function main() {
     }));
   });
   await settle();
-  assert(host.querySelector('[data-kind="typing"]')?.closest('[data-kind="turn"]') === systemTurn, "the first step replaces the system-carried placeholder in place");
+  assert(
+    host.querySelector('[data-kind="turn-trace"][data-running="true"]')?.closest('[data-kind="turn"]') === systemTurn &&
+      host.querySelectorAll('[data-kind="typing"]').length === 0,
+    "the first step replaces the system-carried placeholder in place",
+  );
   // An answered run between the working send and its own steps must not hide
   // the running send: the adopted id is the evidence, not the helper alone.
   await React.act(async () => {
@@ -401,9 +410,13 @@ async function main() {
     resources.masterState.write(() => ({ alias: "master", identity: { name: null, tone: null, look: "robot", revision: "fixture" }, provider: "fixture", endpoint_kind: "fixture", live: true, turn: { state: "working", message: "ui-f", conversation: "home-thread" }, queue: [] }));
   });
   await settle();
-  const interleavedTyping = host.querySelector('[data-kind="typing"]')?.closest('[data-kind="turn"]') ?? null;
-  assert(interleavedTyping !== null, "the working send paints typing behind an earlier answered run");
-  assert(host.querySelectorAll('[data-kind="typing"]').length === 1, "one typing bubble for the interleaved send");
+  const interleavedRun = host.querySelector('[data-kind="turn-trace"][data-running="true"]')?.closest('[data-kind="turn"]') ?? null;
+  assert(interleavedRun !== null, "the working send paints live trace behind an earlier answered run");
+  assert(
+    host.querySelectorAll('[data-kind="turn-trace"][data-running="true"]').length === 1 &&
+      host.querySelectorAll('[data-kind="typing"]').length === 0,
+    "one live trace for the interleaved send without duplicate typing dots",
+  );
   assert(host.querySelectorAll('[data-chat-typing]').length === 0, "no standalone typing head behind an answered run");
   const eRun = host.querySelector('[data-item-key="e63"]')?.closest('[data-kind="turn"]') ?? null;
   assert(eRun !== null, "the answered run is painted");
@@ -467,7 +480,7 @@ async function main() {
   assert(host.querySelectorAll(".turn-head").length === 1, `a hosted working turn paints one head (got ${host.querySelectorAll(".turn-head").length})`);
   const hostedHead = host.querySelector(".turn-head");
   assert(host.querySelector('[data-kind="turn"]')?.getAttribute("data-turn-state") === "running", "the hosted run paints as running, not finished");
-  assert(host.querySelectorAll('[data-kind="typing"]').length === 1, "the hosted run has one typing row");
+  assert(host.querySelectorAll('[data-kind="typing"]').length === 0 && host.querySelector('[data-kind="turn-trace"][data-running="true"]') !== null, "once trace has steps, TurnTrace carries the single live indicator");
   assert(host.querySelector('[data-kind="answer"]') === null && !host.textContent?.includes("Earlier transcript"), "an interim note stays in the trace while the hosted turn runs");
   // The answer usually arrives a read before the working flag clears.
   hostedStateRead = hostedState(hostedTurn);
@@ -537,7 +550,7 @@ async function main() {
     }));
   });
   await settle();
-  assert(host.querySelectorAll('[data-kind="typing"]').length === 1, "a newer independent tool call restores one live indicator");
+  assert(host.querySelector('[data-kind="turn-trace"][data-running="true"]') !== null && host.querySelectorAll('[data-kind="typing"]').length === 0, "a newer independent tool call restores live TurnTrace without duplicate typing dots");
   assert(host.querySelector('[aria-label="Stop this turn"]') && host.querySelectorAll("[data-staged-review]").length === 1, "Stop returns without dropping the pending review");
   await React.act(async () => {
     const entries = stagedEntries.slice(0, -2);
@@ -551,7 +564,8 @@ async function main() {
     resources.masterThread.write((state) => ({ ...state!, entries }));
   });
   await settle();
-  assert(host.querySelectorAll('[data-kind="typing"]').length === 1 && !host.querySelector('[data-kind="typing"]')?.textContent?.includes("Execute tool"), "the open sibling, not the staged tool, keeps the live indicator");
+  const liveStepText = host.querySelector(".turntrace-live-step")?.textContent ?? "";
+  assert(host.querySelector('[data-kind="turn-trace"][data-running="true"]') !== null && host.querySelectorAll('[data-kind="typing"]').length === 0 && !liveStepText.includes("Execute tool"), "the open sibling, not the staged tool, keeps the live TurnTrace indicator");
   assert(host.querySelector('[aria-label="Stop this turn"]') && host.querySelectorAll("[data-staged-review]").length === 1, "a staged result does not close a slow sibling call");
   await React.act(async () => {
     resources.masterThread.write((state) => ({
@@ -560,7 +574,7 @@ async function main() {
     }));
   });
   await settle();
-  assert(!host.querySelector('[data-kind="typing"], [aria-label="Stop this turn"]') && host.querySelector("[data-staged-review]"), "only the pending decision remains once the sibling finishes");
+  assert(!host.querySelector('[data-kind="typing"], [data-kind="turn-trace"][data-running="true"], [aria-label="Stop this turn"]') && host.querySelector("[data-staged-review]"), "only the pending decision remains once the sibling finishes");
   // Wire example matches AgenticOS's decision-note-projection acceptance test.
   const marker: ThreadEntry = { seq: 90, role: "system", kind: "tool_approval_decision", message: `decision:${actionId}`, text: "Tool decision recorded." };
   await React.act(async () => {

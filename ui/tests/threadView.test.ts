@@ -337,15 +337,16 @@ for (const density of ["full", "compact"] as const) {
     ok(list.indexOf("Read the board, then the pending queue.") < list.indexOf("Board read; one pending action."), "trace: opening reasoning precedes worker note");
     ok(list.indexOf("Board read; one pending action.") < list.indexOf("Bash: cadence board read"), "trace: worker note precedes the subsequent tool call");
   }
-  ok(count(running, 'data-kind="typing"') === 1, "streaming: one typing row");
-  ok(running.indexOf('data-kind="turn-trace"') < running.indexOf('data-kind="typing"'), "streaming: the typing bubble follows the trace");
-  ok(running.includes("Running bash"), "streaming: the typing bubble names the latest step");
-  ok(count(running, "<i></i>") === 3, "streaming: exactly three dots");
+  ok(count(running, 'data-kind="typing"') === 0, "streaming with trace suppresses duplicate typing dots (Option A)");
+  ok(running.includes('data-kind="turn-trace"') && running.includes('data-running="true"'), "streaming with trace shows live TurnTrace");
+  ok(!running.includes('class="workdot live"'), "streaming with trace quiets clock pulse dot (Option A)");
+  ok(running.includes("turntrace-live-step") && running.includes("Bash"), "streaming: active step rail names the running tool");
   ok(!running.includes('data-kind="answer"'), "streaming: no answer body");
   ok(!running.toLowerCase().includes("skeleton"), "streaming: no skeleton");
   ok(!running.includes("data-assistant-activity") && !running.includes('class="chip'), "streaming: no status chip");
   const initialTyping = renderTurn([], true);
   ok(initialTyping.includes('data-turn-state="running"') && count(initialTyping, 'data-kind="typing"') === 1, "streaming: initial 0-step turn shows typing bubble immediately");
+  ok(count(initialTyping, "<i></i>") === 3, "streaming: 0-step typing bubble shows three dots");
   ok(!initialTyping.includes('data-kind="no-answer"') && !initialTyping.includes('data-kind="turn-trace"'), "streaming: initial 0-step turn has no trace or no-answer line");
   // The collapsed summary names the turn's tools while keeping note text and arguments out.
   const noteAfterTool = renderTurn(
@@ -551,13 +552,13 @@ for (const density of ["full", "compact"] as const) {
       });
       ok(host.querySelector('[data-kind="turn-trace"]')?.getAttribute("data-open") === "true", "cad3041: failed turn auto-opens trace");
 
-      // 3. Guard 10 secret redaction across title, Show raw calls, StepDetailDrawer, and live runningTool
+      // 3. Guard 10 secret redaction (no Show raw calls toggle, StepDetailDrawer, and live runningTool)
       const secretCall = 'app_call {"app":"payments","op":"transfer.init","confirm_token":"SECRET-CONFIRM-999","request_id":"SECRET-REQ-888"}';
       const secretRes = '{"request_id":"SECRET-REQ-888","status":"ok"}';
       const secretItems = threadItems(
         state([
-          agent(1, "tool_call", secretCall, { tool_use_id: "sec1" }),
-          agent(2, "tool_result", secretRes, { tool_use_id: "sec1" }),
+          { ...agent(1, "tool_call", secretCall, { tool_use_id: "sec1" }), created: "2026-10-02T10:00:00.000Z" },
+          { ...agent(2, "tool_result", secretRes, { tool_use_id: "sec1" }), created: "2026-10-02T10:00:02.300Z" },
           agent(3, "turn_result", "Done."),
         ]),
       );
@@ -567,21 +568,32 @@ for (const density of ["full", "compact"] as const) {
       const secTraceBtn = host.querySelector(".turntrace-head") as HTMLButtonElement;
       await React.act(async () => { secTraceBtn.click(); });
       ok(!host.innerHTML.includes("SECRET-CONFIRM-999") && !host.innerHTML.includes("SECRET-REQ-888"), "cad3041: secret tokens absent from row HTML and title attributes");
-      const rawToggle = host.querySelector(".turntrace-raw") as HTMLButtonElement | null;
-      ok(rawToggle !== null, "cad3041: Show raw calls toggle exists");
-      await React.act(async () => { rawToggle!.click(); });
-      ok(!host.innerHTML.includes("SECRET-CONFIRM-999") && !host.innerHTML.includes("SECRET-REQ-888"), "cad3041: secret tokens withheld even in Show raw calls mode");
+      ok(host.querySelector(".turntrace-raw") === null, "cad3045: redundant Show raw calls toggle is absent");
+      ok((host.querySelector(".step-dur")?.textContent ?? "").trim() === "2.3s", "cad3045: slow step (>=1s) shows muted duration on row");
       const secRowBtn = host.querySelector(".step-row-btn") as HTMLButtonElement;
       await React.act(async () => { secRowBtn.click(); });
       const secDetail = host.querySelector(".step-detail");
       ok(
         secDetail !== null &&
+          (secDetail.querySelector(".step-detail-title")?.textContent ?? "").includes("2.3s") &&
           (secDetail.textContent ?? "").includes("Details withheld — it contained a request token.") &&
           secDetail.querySelectorAll(".step-seg-btn, .step-copy-btn").length === 0 &&
           !host.innerHTML.includes("SECRET-CONFIRM-999") &&
           !host.innerHTML.includes("SECRET-REQ-888"),
-        "cad3041: secret detail drawer redacts call/result and hides Raw/Copy buttons",
+        "cad3041/cad3045: secret detail drawer redacts call/result, hides Raw/Copy buttons, and shows duration in title",
       );
+      const fastItems = threadItems(
+        state([
+          { ...agent(1, "tool_call", 'find_tools {"query":"reminder"}', { tool_use_id: "f-fast" }), created: "2026-10-02T10:00:00.000Z" },
+          { ...agent(2, "tool_result", '["cadence:reminder_propose"]', { tool_use_id: "f-fast" }), created: "2026-10-02T10:00:00.250Z" },
+          agent(3, "turn_result", "Done."),
+        ]),
+      );
+      await React.act(async () => { root.render(createElement(ThreadTurn, { items: fastItems, onOpenIssue: noop })); });
+      await React.act(async () => { (host.querySelector(".turntrace-head") as HTMLButtonElement).click(); });
+      ok(host.querySelector(".step-dur") === null, "cad3045: fast step (<1s) omits row duration badge");
+      await React.act(async () => { (host.querySelector(".step-row-btn") as HTMLButtonElement).click(); });
+      ok((host.querySelector(".step-detail-title")?.textContent ?? "").includes("0.3s"), "cad3045: fast step shows exact duration inside opened drawer header");
       const liveSecretItems = threadItems(state([agent(1, "tool_call", secretCall, { tool_use_id: "sec-live" })]));
       await React.act(async () => {
         root.render(createElement(ThreadTurn, { items: liveSecretItems, running: true, onOpenIssue: noop }));
