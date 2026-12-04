@@ -32,5 +32,5 @@
   "signed_in": true,
   "tab_signed_out": false,
   "tailnet_url": null,
-  "version": "qa-board-fixture"
+  "version": "hosted-board-edge.v1"
 }

@@ -46,12 +46,15 @@ const { resources } = require<typeof Resources>("../src/lib/resources");
 let updated = 100;
 let replySeq = 1;
 let homeReplySeq = 2;
+let appConversationReads = 0;
 let homeEntries: ThreadEntry[] = [{ seq: 2, role: "agent", kind: "turn_result", text: "An existing unseen Home reply" }];
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
 globalThis.fetch = async (input) => {
   const url = new URL(String(input), "http://localhost");
-  if (url.pathname.endsWith("/conversations"))
+  if (url.pathname.endsWith("/conversations")) {
+    appConversationReads += 1;
     return json({ conversations: [{ id: "general", is_general: true, updated, reply_seq: replySeq }] });
+  }
   if (url.pathname === "/api/threads/master") {
     // Model the bounded pages: a tail holds the newest `limit` entries, a
     // forward read the oldest entries after its cursor, an older read the
@@ -83,7 +86,7 @@ function Observe({ onHome }: { onHome: boolean }) {
     React.createElement("nav", null,
       React.createElement("a", { href: "/", "aria-label": unread.has("home") ? "Home new reply" : "Home" }, "Home"),
       React.createElement("a", { href: "/apps/crm", "aria-label": unread.has("install-crm") ? "CRM new reply" : "CRM" }, "CRM")),
-    React.createElement(AssistantUnreadProbes, { apps }));
+    React.createElement(AssistantUnreadProbes, { apps, boardVersion: "0.6.0" }));
 }
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -108,6 +111,19 @@ async function main() {
     });
     await settle();
   };
+  await React.act(async () => {
+    root.render(React.createElement(NotificationToastProvider, null,
+      React.createElement(AssistantUnreadProbes, {
+        apps: [...apps, { installId: "install-calendar" }],
+        boardVersion: "hosted-board-edge.v1",
+      })));
+  });
+  await settle();
+  assert(appConversationReads === 0, "an idle hosted shell does not fetch unopened app conversation lists");
+  await React.act(async () => { noteMasterChanged(); });
+  await settle();
+  assert(appConversationReads === 0, "hosted master updates do not wake unopened app lists");
+
   await render();
   assert(dots() === 2 && notices() === 2, "initial offscreen app/Home replies load and notify without waiting for a master event");
   await React.act(async () => { await writeSeen("install-crm", "general", 1); });

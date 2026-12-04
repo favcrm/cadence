@@ -18,20 +18,27 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+const noSubscribe = () => () => {};
+
 /** Resolve the actual queued predecessor, not whichever turn happens to run.
  * Late list reads can supply an app destination; an unknown owner has no link. */
 export function useConversationDestination(
   conversation: string | null,
   master: MasterState | null | undefined,
   homeConversation: string | undefined,
+  knownInstall?: string,
 ): string | null {
-  return useSyncExternalStore(subscribe, () => {
+  const origin = master?.turn?.app_origin;
+  const runningOwner = master?.turn?.conversation === conversation && origin?.conversation_id === conversation
+    ? origin.install_id
+    : undefined;
+  const knownOwner = runningOwner ?? knownInstall;
+  // An observed list refetches on master invalidation. Only watch ownership
+  // while there is a predecessor whose destination needs those lists.
+  const needsOwnership = conversation !== null && conversation !== homeConversation && knownOwner === undefined;
+  return useSyncExternalStore(needsOwnership ? subscribe : noSubscribe, () => {
     if (conversation === null || conversation === homeConversation) return "/";
-    const origin = master?.turn?.app_origin;
-    const runningOwner = master?.turn?.conversation === conversation && origin?.conversation_id === conversation
-      ? origin.install_id
-      : undefined;
-    const install = runningOwner ?? knownInstalls().find((id) =>
+    const install = knownOwner ?? knownInstalls().find((id) =>
       conversationList(id).get().data?.conversations.some((row) => row.id === conversation),
     );
     if (install === undefined) return null;

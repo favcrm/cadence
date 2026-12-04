@@ -1371,10 +1371,16 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
         ? (masterState.data?.turn?.message ?? null)
         : null,
   });
+  const aheadConversation = turnState.kind === "queued" ? turnState.aheadConversation : null;
+  const localAhead = aheadConversation !== null && active.state === "ready" &&
+    active.conversations.some((c) => c.id === aheadConversation)
+    ? aheadConversation
+    : null;
   const aheadHref = useConversationDestination(
-    turnState.kind === "queued" ? turnState.aheadConversation : null,
+    aheadConversation,
     masterState.data,
     homeThread.data?.conversation,
+    localAhead !== null ? installId : undefined,
   );
   // The bar retries the stored turn it displays with a fresh message id.
   // Unrelated transport failures retain their own same-id row Retry.
@@ -1450,8 +1456,8 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
     onView:
       turnState.kind !== "queued"
         ? undefined
-        : active.state === "ready" && active.conversations.some((c) => c.id === turnState.aheadConversation)
-          ? () => selectConversation(installId, turnState.aheadConversation!)
+        : localAhead !== null
+          ? () => selectConversation(installId, localAhead)
           : aheadHref !== null ? () => window.location.assign(aheadHref) : undefined,
     onReview: () => {
       const card = listRef.current?.parentElement?.querySelector<HTMLElement>(
