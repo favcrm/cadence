@@ -1533,7 +1533,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
 
         {unreadProbesMounted && (
           <>
-            <AssistantUnreadProbes apps={installed} observeReplies={hosted === false} />
+            <AssistantUnreadProbes apps={installed} boardVersion={meta?.version} />
             <WhatsAppUnreadProbes apps={installed} resolveHref={resolveAppPath} />
           </>
         )}

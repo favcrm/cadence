@@ -86,7 +86,7 @@ function Observe({ onHome }: { onHome: boolean }) {
     React.createElement("nav", null,
       React.createElement("a", { href: "/", "aria-label": unread.has("home") ? "Home new reply" : "Home" }, "Home"),
       React.createElement("a", { href: "/apps/crm", "aria-label": unread.has("install-crm") ? "CRM new reply" : "CRM" }, "CRM")),
-    React.createElement(AssistantUnreadProbes, { apps, observeReplies: true }));
+    React.createElement(AssistantUnreadProbes, { apps, boardVersion: "0.6.0" }));
 }
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -115,7 +115,7 @@ async function main() {
     root.render(React.createElement(NotificationToastProvider, null,
       React.createElement(AssistantUnreadProbes, {
         apps: [...apps, { installId: "install-calendar" }],
-        observeReplies: false,
+        boardVersion: "hosted-board-edge.v1",
       })));
   });
   await settle();

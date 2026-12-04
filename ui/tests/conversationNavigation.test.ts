@@ -6,6 +6,7 @@ import type * as Navigation from "../src/features/app-shell/chat/conversationNav
 import type * as Visibility from "../src/features/app-shell/chat/chatVisibility";
 import type * as Conversations from "../src/features/app-shell/conversationClient";
 import type * as Turns from "../src/features/app-shell/chat/turnBarState";
+import type * as Changes from "../src/lib/masterChanged";
 declare function require(name: string): unknown;
 // Runtime imports follow DOM installation; the namespace types retain module checking.
 const { Window } = require("happy-dom") as typeof HappyDOM;
@@ -19,8 +20,11 @@ const { useConversationDestination } = require("../src/features/app-shell/chat/c
 const { setKnownInstalls } = require("../src/features/app-shell/chat/chatVisibility") as typeof Visibility;
 const { conversationList } = require("../src/features/app-shell/conversationClient") as typeof Conversations;
 const { turnBarState } = require("../src/features/app-shell/chat/turnBarState") as typeof Turns;
+const { noteMasterChanged } = require("../src/lib/masterChanged") as typeof Changes;
+let listReads = 0;
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
 globalThis.fetch = (async (input: unknown) => {
+  listReads += 1;
   const path = new URL(String(input), "http://localhost").pathname;
   const id = path.includes("install-b") ? "conv-b" : "conv-a";
   return json({ conversations: [{ id, title: id, is_general: true, updated: 100, reply_seq: 0 }] });
@@ -31,8 +35,8 @@ const master = {
   turn: { state: "working" as const, message: "run-a", conversation: "conv-a", app_origin: { install_id: "install-a", context_id: "ctx-a", conversation_id: "conv-a" } },
   queue: [{ message: "queue-b", conversation: "conv-b" }, { message: "home-q", conversation: "home-thread" }],
 };
-function Destination({ conversation }: { conversation: string | null }) {
-  const href = useConversationDestination(conversation, master, "home-thread");
+function Destination({ conversation, knownInstall }: { conversation: string | null; knownInstall?: string }) {
+  const href = useConversationDestination(conversation, master, "home-thread", knownInstall);
   return React.createElement("a", { href: href ?? undefined }, "View");
 }
 function equal(actual: unknown, expected: unknown, why: string): void {
@@ -46,9 +50,16 @@ async function main() {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const render = async (conversation: string | null) => {
-    await React.act(async () => { root.render(React.createElement(Destination, { conversation })); });
+  const render = async (conversation: string | null, knownInstall?: string) => {
+    await React.act(async () => { root.render(React.createElement(Destination, { conversation, knownInstall })); });
   };
+  await render(null);
+  await React.act(async () => { noteMasterChanged(); });
+  equal(listReads, 1, "idle navigation does not refetch app lists when the master changes");
+  await render("conv-b", "install-b");
+  equal(host.querySelector("a")?.getAttribute("href"), "/app-installations/install-b?conversation=conv-b", "a predecessor in the already known app can be opened");
+  await React.act(async () => { noteMasterChanged(); });
+  equal(listReads, 1, "a scoped predecessor does not refetch other app lists");
   await render(state.aheadConversation);
   equal(host.querySelector("a")?.getAttribute("href"), null, "an unresolved predecessor never borrows running A's origin");
   await React.act(async () => { await conversationList("install-b").refresh(); });

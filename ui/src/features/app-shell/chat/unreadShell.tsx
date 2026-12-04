@@ -84,18 +84,18 @@ function UnreadProbe({ installId }: { installId: string }) {
   return null;
 }
 
-/** Hosted lists have no reply watermark. Keep destinations registered without
- * observing unopened lists; actual app panes still load their own list. */
+/** Edge board lists have no reply watermark; public daemon boards still do.
+ * Register destinations on both. Actual app panes load their own list. */
 export function AssistantUnreadProbes({
   apps,
-  observeReplies,
+  boardVersion,
 }: {
   apps: { installId: string }[] | null;
-  observeReplies: boolean;
+  boardVersion: string | undefined;
 }) {
   useEffect(() => {
     setKnownInstalls(apps === null ? [] : apps.map((app) => app.installId));
   }, [apps]);
-  if (!observeReplies || apps === null) return null;
+  if (apps === null || boardVersion === "hosted-board-edge.v1") return null;
   return <>{apps.map((app) => <UnreadProbe key={app.installId} installId={app.installId} />)}</>;
 }
