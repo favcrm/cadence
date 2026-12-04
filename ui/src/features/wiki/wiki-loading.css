@@ -1,0 +1,59 @@
+.wk-loading-fill {
+  display: block;
+  max-inline-size: 100%;
+  border-radius: 3px;
+  background: var(--color-ink-800);
+}
+
+.wk-home-record-placeholder .wk-home-record-icon { background: var(--color-ink-800); }
+.wk-loading-row-label { display: grid; min-inline-size: 0; gap: 5px; }
+.wk-loading-row-title { inline-size: 62%; max-inline-size: 14.5rem; block-size: 9px; }
+.wk-loading-row-path { inline-size: 36%; max-inline-size: 8.25rem; block-size: 6px; }
+li:nth-child(2) :is(.wk-home-record-placeholder, .wk-managed-record-placeholder) .wk-loading-row-title { inline-size: 74%; }
+li:nth-child(3) :is(.wk-home-record-placeholder, .wk-managed-record-placeholder) .wk-loading-row-title { inline-size: 45%; }
+.wk-loading-row-date { inline-size: 54px; block-size: 7px; }
+.wk-loading-row-badge { inline-size: 24px; block-size: 13px; }
+.wk-loading-row-arrow { inline-size: 5px; block-size: 5px; justify-self: center; }
+
+.wk-managed-record {
+  padding-block: 0.5rem;
+  border-block-end: 1px solid var(--color-ink-800);
+}
+.wk-managed-record-placeholder { display: flex; align-items: center; gap: 6px; min-block-size: 20px; }
+.wk-managed-record-placeholder .wk-loading-row-title { max-inline-size: 11rem; }
+.wk-loading-row-version { inline-size: 19px; block-size: 7px; flex: none; }
+
+.wk-loading-title-track { display: flex; align-items: center; min-block-size: 1.15em; }
+.wk-loading-title-track .wk-loading-fill { inline-size: min(52%, 216px); block-size: 14px; }
+.wk-loading-meta-track { min-block-size: 1.4rem; }
+.wk-loading-meta-track .wk-loading-fill { inline-size: 75px; block-size: 7px; }
+
+.wk-file-loading-stage {
+  display: grid;
+  min-block-size: 180px;
+  min-inline-size: 0;
+  align-content: center;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.wk-pstage.wk-file-loading-stage { background: var(--color-ink-875); }
+.wk-file-loading-stage p { margin: 0; color: var(--color-ink-300); font-size: var(--text-secondary); }
+.wk-loading-file-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 8px;
+  background: var(--color-ink-900);
+  color: var(--color-ink-400);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wk-loading-motion { animation: wk-loading-pulse 1200ms ease-in-out 160ms 2; }
+}
+@keyframes wk-loading-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.65; }
+}

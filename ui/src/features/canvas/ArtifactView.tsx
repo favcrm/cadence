@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslate } from "../../lib/locale";
 import Md, { CodeSurface } from "../../ui/Md";
 import { artifactBytes } from "./artifactClient";
@@ -188,6 +188,7 @@ export default function ArtifactView({
   aspect,
   onOpenInWorks,
   onJumpTimestamp,
+  pendingPreview,
 }: {
   kind: ArtifactKind;
   title: string;
@@ -202,6 +203,8 @@ export default function ArtifactView({
   onOpenInWorks?: () => void;
   /** CAD-2924: jump to `[MM:SS]` inside a linked meeting transcript Canvas tab. */
   onJumpTimestamp?: (offsetMs: number) => void;
+  /** Optional presentation for existing asynchronous preview preparation. */
+  pendingPreview?: ReactNode;
 }) {
   switch (kind) {
     case "md":
@@ -256,6 +259,7 @@ export default function ArtifactView({
         <PdfDocumentView
           title={title}
           bytes={data.bytes}
+          pendingPreview={pendingPreview}
           onOpenTab={() => openPdfInTab(data.bytes)}
           onDownload={() => saveBytes(data.bytes, data.mime, downloadName(title, kind, data.mime))}
           onOpenOverlay={() =>
@@ -277,7 +281,7 @@ export default function ArtifactView({
             data={data}
             onOpenInWorks={onOpenInWorks}
           />
-          <WorkbookPreview bytes={data.bytes} title={title} />
+          <WorkbookPreview bytes={data.bytes} title={title} pendingPreview={pendingPreview} />
         </div>
       );
     case "docx":
@@ -287,6 +291,7 @@ export default function ArtifactView({
           data={data}
           contentRef={contentRef}
           onOpenInWorks={onOpenInWorks}
+          pendingPreview={pendingPreview}
         />
       );
     case "pptx":
@@ -296,6 +301,7 @@ export default function ArtifactView({
           data={data}
           contentRef={contentRef}
           onOpenInWorks={onOpenInWorks}
+          pendingPreview={pendingPreview}
         />
       );
   }
@@ -381,11 +387,13 @@ function DocxInlineView({
   data,
   contentRef,
   onOpenInWorks,
+  pendingPreview,
 }: {
   title: string;
   data: Loaded;
   contentRef: React.RefObject<HTMLDivElement | null>;
   onOpenInWorks?: () => void;
+  pendingPreview?: ReactNode;
 }) {
   const t = useTranslate();
   const [state, setState] = useState<
@@ -406,7 +414,7 @@ function DocxInlineView({
     return (
       <div className="canvas-doc cv-office-preview" data-artifact-view="docx">
         <OfficePreviewBar title={title} kind="docx" data={data} onOpenInWorks={onOpenInWorks} />
-        <p className="text-micro text-ink-400 p-2" role="status">{t("Loading preview…")}</p>
+        {pendingPreview ?? <p className="text-micro text-ink-400 p-2" role="status">{t("Loading preview…")}</p>}
       </div>
     );
   }
@@ -468,11 +476,13 @@ function PptxInlineView({
   data,
   contentRef,
   onOpenInWorks,
+  pendingPreview,
 }: {
   title: string;
   data: Loaded;
   contentRef: React.RefObject<HTMLDivElement | null>;
   onOpenInWorks?: () => void;
+  pendingPreview?: ReactNode;
 }) {
   const t = useTranslate();
   const [state, setState] = useState<
@@ -493,7 +503,7 @@ function PptxInlineView({
     return (
       <div className="canvas-doc cv-office-preview" data-artifact-view="pptx">
         <OfficePreviewBar title={title} kind="pptx" data={data} onOpenInWorks={onOpenInWorks} />
-        <p className="text-micro text-ink-400 p-2" role="status">{t("Loading preview…")}</p>
+        {pendingPreview ?? <p className="text-micro text-ink-400 p-2" role="status">{t("Loading preview…")}</p>}
       </div>
     );
   }

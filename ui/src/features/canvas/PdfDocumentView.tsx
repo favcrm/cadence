@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslate } from "../../lib/locale";
 import type { LoadedPdfDocument } from "./pdfDocumentLoader";
 
@@ -14,6 +14,7 @@ export default function PdfDocumentView({
   compact = false,
   toolbarPlacement = "top",
   onPageCount,
+  pendingPreview,
 }: {
   title: string;
   bytes: ArrayBuffer;
@@ -23,6 +24,7 @@ export default function PdfDocumentView({
   compact?: boolean;
   toolbarPlacement?: "top" | "floating";
   onPageCount?: (count: number) => void;
+  pendingPreview?: ReactNode;
 }) {
   const t = useTranslate();
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
@@ -149,7 +151,7 @@ export default function PdfDocumentView({
       ) : null}
 
       {status === "loading" ? (
-        <p className="text-label text-ink-400 p-3">{t("Loading PDF preview…")}</p>
+        pendingPreview ?? <p className="text-label text-ink-400 p-3">{t("Loading PDF preview…")}</p>
       ) : null}
 
       {status === "failed" ? (

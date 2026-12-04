@@ -109,24 +109,27 @@ function Outline({ headings, activeHeading }: { headings: Heading[]; activeHeadi
 }
 
 /** A Wiki-only reader; the editor and other Markdown previews retain their own rendering. */
-export default function WikiReader({ text, path, managedTitle, header, empty }: {
-  text: string;
+export default function WikiReader({ text, path, managedTitle, header, fallback }: {
+  text: string | null;
   path?: string;
   managedTitle?: string;
   header: (title: string | undefined, id: string | undefined) => ReactNode;
-  empty?: ReactNode;
+  fallback?: ReactNode;
 }) {
   const t = useTranslate();
-  const { meta, body } = useMemo(() => path === undefined ? { meta: [], body: text } : splitFrontmatter(text), [path, text]);
-  const { result, remark, rehype } = useMemo(() => readerPlugins(managedTitle), [body, path, managedTitle]);
-  const [state, setState] = useState<{ source: typeof result; info: ReaderInfo } | null>(null);
+  const { meta, body } = useMemo(() => path === undefined || text === null ? { meta: [], body: text } : splitFrontmatter(text), [path, text]);
+  const plugins = useMemo(() => body === null ? null : readerPlugins(managedTitle), [body, path, managedTitle]);
+  const result = plugins?.result;
+  const [state, setState] = useState<{ source: ReturnType<typeof readerPlugins>["result"]; info: ReaderInfo } | null>(null);
   const [activeHeading, setActiveHeading] = useState<string>();
-  const info = state?.source === result ? state.info : EMPTY_INFO;
+  const info = state && state.source === result ? state.info : EMPTY_INFO;
   const collisions = info.footnotes?.collisions;
-  const rehypePlugins = useMemo(() => [rehype(collisions)], [rehype, collisions]);
+  const rehype = plugins?.rehype;
+  const rehypePlugins = useMemo(() => rehype && [rehype(collisions)], [rehype, collisions]);
   const root = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
+    if (!result) return;
     const issued = new Set<string>();
     const title = result.title === undefined ? undefined : { text: result.title, id: issueHeadingId(result.title, issued) };
     const headings: Heading[] = [];
@@ -204,10 +207,10 @@ export default function WikiReader({ text, path, managedTitle, header, empty }: 
       <Outline headings={info.headings} activeHeading={activeHeading} />
     </details>}
     <div className="wk-reader-layout">
-      <article ref={article} className="md issue-reader wk-reader-prose">
+      {body === null ? fallback : <article ref={article} className="md issue-reader wk-reader-prose">
         {meta.length > 0 && <dl className="wk-front">{meta.map(([key, value], index) => <div key={index}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>}
-        {body.trim() ? <Md text={body} wikiPage={path} remarkPlugins={remark} rehypePlugins={rehypePlugins} /> : empty}
-      </article>
+        {body.trim() ? <Md text={body} wikiPage={path} remarkPlugins={plugins?.remark} rehypePlugins={rehypePlugins} /> : fallback}
+      </article>}
       {outline && <aside className="wk-outline">
         <div className="wk-outline-label">{t("On this page")}</div>
         <Outline headings={info.headings} activeHeading={activeHeading} />

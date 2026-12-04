@@ -11,6 +11,7 @@ import { ARTIFACT_KINDS, type ArtifactKind } from "../canvas/canvasStore";
 import { approve, archive, restore } from "../documents/documentsClient";
 import { getManagedFile, listManagedFiles, type WikiManagedFile } from "./managedFiles";
 import WikiDocumentHeader from "./WikiDocumentHeader";
+import { WikiFileHeaderSkeleton, WikiFileLoadingStage, WikiListSkeleton } from "./WikiLoading";
 import WikiReader from "./WikiReader";
 
 export function managedRoute(row: WikiManagedFile): Route {
@@ -42,29 +43,45 @@ export function useManagedFiles({ path, archived, query, issue, protectedFiles }
 export function ManagedList({ navHref, empty, ...filter }: ManagedListFilter & { navHref: (route: Route) => string; empty?: ReactNode }) {
   const t = useTranslate();
   const { rows, error } = useManagedFiles(filter);
-  if (error) return <p role="alert" className="text-fail">{error}</p>;
-  if (!rows) return <p role="status" className="text-label text-ink-500">{t("Loading files…")}</p>;
-  if (!rows.length) return empty ?? (filter.archived ? <p className="text-secondary text-ink-400">{t("No archived files.")}</p> : null);
-  return <ManagedFileResults rows={rows} linked={filter.issue !== undefined} protectedFiles={filter.protectedFiles} navHref={navHref} />;
+  const linked = filter.issue !== undefined;
+  return <>
+    <p className="sr-only" role="status">{!rows && !error ? t("Loading files…") : null}</p>
+    {error ? <p role="alert" className="text-fail">{error}</p>
+      : !rows ? <ManagedFileListCard linked={linked} protectedFiles={filter.protectedFiles}>
+        <div aria-busy="true"><WikiListSkeleton variant="managed" /></div>
+      </ManagedFileListCard>
+      : rows.length ? <ManagedFileResults rows={rows} linked={linked} protectedFiles={filter.protectedFiles} navHref={navHref} />
+      : empty ?? (filter.archived ? <p className="text-secondary text-ink-400">{t("No archived files.")}</p> : null)}
+  </>;
 }
 
-export function ManagedFileResults({ rows, linked = false, protectedFiles = false, navHref }: { rows: WikiManagedFile[]; linked?: boolean; protectedFiles?: boolean; navHref: (route: Route) => string }) {
+function ManagedFileListCard({ linked, protectedFiles, children }: { linked: boolean; protectedFiles?: boolean; children: ReactNode }) {
   const t = useTranslate();
   return (
     <section className="card min-w-0 p-3">
       <h2 className="text-cardtitle font-semibold text-ink-100">{t(linked ? "Linked files" : protectedFiles ? "Restricted files" : "Workspace files")}</h2>
-      <ul className="list-none m-0 p-0">
-        {rows.map((row) => (
-          <li key={`${row.file.id}:${row.file.version}`} className="border-b border-ink-800 py-2">
-            <Link className="text-accent hover:underline" href={navHref(managedRoute(row))}>{row.file.title} · v{row.file.version}</Link>
-          </li>
-        ))}
-      </ul>
+      {children}
     </section>
   );
 }
 
+export function ManagedFileResults({ rows, linked = false, protectedFiles = false, navHref }: { rows: WikiManagedFile[]; linked?: boolean; protectedFiles?: boolean; navHref: (route: Route) => string }) {
+  return (
+    <ManagedFileListCard linked={linked} protectedFiles={protectedFiles}>
+      <ul className="list-none m-0 p-0">
+        {rows.map((row) => (
+          <li key={`${row.file.id}:${row.file.version}`} className="wk-managed-record">
+            <Link className="text-accent hover:underline" href={navHref(managedRoute(row))}>{row.file.title} · v{row.file.version}</Link>
+          </li>
+        ))}
+      </ul>
+    </ManagedFileListCard>
+  );
+}
+
 type FileAction = "approve" | "archive" | "restore";
+
+const preparingPreview = <WikiFileLoadingStage label="Preparing preview…" embedded />;
 
 function FileContent({ row, readOnly, choose }: { row: WikiManagedFile; readOnly: boolean; choose: (action: FileAction) => void }) {
   const t = useTranslate();
@@ -93,18 +110,18 @@ function FileContent({ row, readOnly, choose }: { row: WikiManagedFile; readOnly
       {canRestore && <Button onClick={() => choose("restore")}>{t("Restore")}</Button>}
     </> : null}
   />;
-  const state = <>
-    {content.status === "loading" && <p role="status">{t("Loading file…")}</p>}
-    {content.status === "failed" && <p role="alert" className="text-fail">{content.error}</p>}
-  </>;
-  if (kind === "md") return <>
-    <WikiReader text={data ? new TextDecoder("utf-8").decode(data.bytes) : ""} managedTitle={title} header={header} />
-    {state}
-  </>;
+  const state = content.status === "loading" ? <WikiFileLoadingStage label="Loading file contents…" />
+    : content.status === "failed" ? <p role="alert" className="text-fail">{content.error}</p> : null;
+  if (kind === "md") return <WikiReader
+    text={data ? new TextDecoder("utf-8").decode(data.bytes) : null}
+    managedTitle={title}
+    header={header}
+    fallback={state}
+  />;
   return <div className="wk-file-preview">
     {header()}
     {data && (kind ? <div className="card min-w-0 overflow-auto p-3">
-      <ArtifactView kind={kind} title={title} data={data} contentRef={ref} />
+      <ArtifactView kind={kind} title={title} data={data} contentRef={ref} pendingPreview={preparingPreview} />
     </div> : <p className="text-ink-500">{t("No inline preview")}</p>)}
     {state}
   </div>;
@@ -118,6 +135,7 @@ export function ManagedFilePane({ id, version, readOnly, navHref, onChange }: { 
   const [action, setAction] = useState<FileAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const pane = useRef<HTMLElement>(null);
   useEffect(() => {
     const controller = new AbortController();
     setRow(null); setError(null);
@@ -146,14 +164,20 @@ export function ManagedFilePane({ id, version, readOnly, navHref, onChange }: { 
   };
   const label = t(action === "archive" ? "Archive" : action === "restore" ? "Restore" : "Approve");
   return (
-    <section className={`grid min-w-0 gap-4${!row || row.file.kind === "md" ? " p-4" : ""}`}>
-      <Link className="text-accent hover:underline" href={navHref({ screen: "wiki", mode: "browse", path: null, query: null })}>← {t("Files")}</Link>
+    <section className="grid min-w-0 gap-4" ref={pane}>
+      <Link className="text-accent hover:underline" data-wk-file-return href={navHref({ screen: "wiki", mode: "browse", path: null, query: null })}>← {t("Files")}</Link>
       {error && (
         <p role="alert" className="text-fail">
-          {error} <button className="lnk" type="button" onClick={() => setAttempt((n) => n + 1)}>{t("Retry")}</button>
+          {error} <button className="lnk" type="button" onClick={() => {
+            pane.current?.querySelector<HTMLAnchorElement>("[data-wk-file-return]")?.focus({ preventScroll: true });
+            setAttempt((n) => n + 1);
+          }}>{t("Retry")}</button>
         </p>
       )}
-      {!row && !error && <p role="status">{t("Loading file…")}</p>}
+      {!row && !error && <div className="wk-file-preview">
+        <WikiFileHeaderSkeleton />
+        <WikiFileLoadingStage label="Opening…" />
+      </div>}
       {row && <FileContent row={row} readOnly={readOnly} choose={(next) => { setActionError(null); setAction(next); }} />}
       {action && row && <ConfirmDialog
         title={t(action === "approve" ? "Approve document?" : action === "archive" ? "Archive document?" : "Restore document?")}

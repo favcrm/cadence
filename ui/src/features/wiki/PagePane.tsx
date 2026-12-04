@@ -108,5 +108,5 @@ export default function PagePane({ page, navHref, readOnly, hosted, section, cit
     {page.text === undefined ? empty : page.text === "" ? <p className="text-ink-500">{t("This file is empty.")}</p> :
       <WikiSourcePreview key={JSON.stringify([page.path, page.rev, page.historical])} text={page.text} format={ext === "json" ? "json" : "text"} />}
   </div>;
-  return <WikiReader path={page.path} text={page.text ?? ""} header={header} empty={empty} />;
+  return <WikiReader path={page.path} text={page.text ?? ""} header={header} fallback={empty} />;
 }
