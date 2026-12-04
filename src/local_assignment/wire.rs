@@ -65,6 +65,7 @@ pub(super) fn report_body_kind(
 /// id both work, including characters that JSON must escape. Those
 /// escapes count toward the same 8,192-byte pretty body and 4,000-code-point
 /// caps. The note does not claim a local message already stores the text.
+#[cfg(test)]
 pub(super) fn bounded_report_text(
     identity: &ReportIdentity<'_>,
     state: &str,

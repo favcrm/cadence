@@ -1815,7 +1815,8 @@ impl<H: CoordHttp> Coordinator<H> {
         let Some(claim_id) = claimed.claim_id.as_deref() else {
             return Ok(false);
         };
-        let Ok(text) = wire::bounded_report_text(
+        let kind = claimed.is_pinned_review().then_some("review");
+        let Ok(text) = wire::bounded_report_text_kind(
             &wire::ReportIdentity {
                 organization_id: &claimed.organization_id,
                 claim_id,
@@ -1823,12 +1824,12 @@ impl<H: CoordHttp> Coordinator<H> {
             },
             "blocked",
             None,
+            kind,
             &claimed.assignment_id,
             text,
         ) else {
             return Ok(false);
         };
-        let kind = claimed.is_pinned_review().then_some("review");
         self.report_claimed_kind(
             &claimed.assignment_id,
             claim_id,

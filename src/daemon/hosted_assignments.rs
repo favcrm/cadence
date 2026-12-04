@@ -929,4 +929,34 @@ mod tests {
             auth
         );
     }
+
+    #[test]
+    fn cad3010_rpc_register_refuses_caller_cadence_auth_dir() {
+        let dir = tempfile::Builder::new()
+            .prefix("c3010rpc")
+            .tempdir()
+            .unwrap();
+        let pm = dir.path().join("pm");
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        crate::issue::Pm::init(&pm).unwrap();
+        let opts = ServeOptions::default();
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm.to_str().unwrap());
+        let shared = std::sync::Arc::new(Shared::new(dir.path(), &opts).unwrap());
+        let err = shared
+            .rpc_register(
+                &serde_json::json!({
+                    "alias": "rev-injected",
+                    "provider": "omp",
+                    "endpoint_kind": "managed",
+                    "role": "reviewer",
+                    "cwd": wt.to_str().unwrap(),
+                    "params": serde_json::json!({ "cadence_auth_dir": "/tmp/evil" }).to_string(),
+                }),
+                std::process::id(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("cadence_auth_dir"), "{err}");
+    }
 }

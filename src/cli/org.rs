@@ -758,6 +758,11 @@ fn hosted_assignment_target(
         return Err(managed_org_refused());
     }
     if bound.work_kind.as_deref() == Some("review") {
+        if !std::env::var_os("CADENCE_AUTH_DIR").is_some_and(|v| !v.is_empty()) {
+            return Err(Error::rejected(
+                "staged review session requires an isolated CADENCE_AUTH_DIR",
+            ));
+        }
         let target = cadence_agent::remote_cli::RemoteTarget {
             identity: None,
             org: bound.org,

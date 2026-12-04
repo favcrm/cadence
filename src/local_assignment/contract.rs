@@ -795,6 +795,13 @@ pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
     };
     let spawn = parse_spawn_spec(value.get("spawn"))?;
     let resume = parse_resume_spec(value.get("resume"))?;
+    if spawn.as_ref().is_some_and(|spec| spec.review_id.is_some())
+        && unsupported_kind.as_deref() != Some("review")
+    {
+        return Err(Error::rejected(
+            "assignment spawn review_id requires kind 'review'",
+        ));
+    }
     if (action == "resume") != resume.is_some() || (resume.is_some() && spawn.is_some()) {
         return Err(Error::rejected(
             "assignment action does not match its resume/spawn target",
