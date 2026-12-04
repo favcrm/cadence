@@ -163,6 +163,76 @@ const TWO_FACTOR_CODES: &[&str] = &[
     "two_factor_required",
 ];
 
+const SAFE_APP_AUTH_CODES: &[&str] = &[
+    "grant_forbidden",
+    "read_only_mode",
+    "owner_required",
+    "not_permitted",
+    "approval_authority_changed",
+];
+
+fn safe_month_token(v: Option<&str>) -> Option<&str> {
+    v.filter(|s| {
+        s.len() == 7
+            && s.as_bytes()[4] == b'-'
+            && s.bytes().enumerate().all(|(i, b)| i == 4 || b.is_ascii_digit())
+    })
+}
+
+fn safe_remediation_text(v: Option<&str>) -> Option<String> {
+    let trimmed = v?.trim();
+    if trimmed.is_empty() || trimmed.len() > 240 {
+        return None;
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+/// Extract bounded, sanitized remediation hints from a typed refusal envelope
+/// (`remediation`, `latest_closed`, `earliest_open_month`, `retry_after_seconds`)
+/// so arbitrary untrusted server prose never reaches the terminal raw.
+pub(super) fn refusal_remediation_suffix(body: Option<&Value>) -> Option<String> {
+    let body = body?;
+    let err = body.get("error");
+    let field_str = |key: &str| {
+        err.and_then(|e| e.get(key))
+            .or_else(|| err.and_then(|e| e.get("details")).and_then(|d| d.get(key)))
+            .or_else(|| body.get(key))
+            .and_then(Value::as_str)
+    };
+    let field_u64 = |key: &str| {
+        err.and_then(|e| e.get(key))
+            .or_else(|| err.and_then(|e| e.get("details")).and_then(|d| d.get(key)))
+            .or_else(|| body.get(key))
+            .and_then(Value::as_u64)
+    };
+    let latest_closed = safe_month_token(field_str("latest_closed"));
+    let earliest_open = safe_month_token(field_str("earliest_open_month"));
+    let retry_after = field_u64("retry_after_seconds");
+    let remediation = safe_remediation_text(field_str("remediation"));
+
+    let mut out = String::new();
+    let mut month_parts = Vec::new();
+    if let Some(lc) = latest_closed {
+        month_parts.push(format!("latest_closed: {lc}"));
+    }
+    if let Some(eo) = earliest_open {
+        month_parts.push(format!("earliest_open_month: {eo}"));
+    }
+    if !month_parts.is_empty() {
+        out.push_str(&format!(" [{}]", month_parts.join(", ")));
+    }
+    if let Some(secs) = retry_after {
+        out.push_str(&format!(" — retry after {secs}s"));
+    }
+    if let Some(rem) = remediation {
+        out.push_str(&format!(" — {rem}"));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// Read the safe `error.code` and `error.reason` (or legacy top-level `code`).
 /// Only lowercase, bounded tokens survive; anything else is dropped.
 pub(super) fn refusal_fields(body: Option<&Value>) -> (Option<&str>, Option<&str>) {
@@ -213,7 +283,7 @@ pub(super) fn decode_refusal(status: u16, body: Option<&Value>) -> (Refusal, Opt
         // A non-auth refusal keeps its safe code (for example `payload_too_large`
         // or a legacy `too_large`) so the caller sees what was refused. It is not
         // a login or availability claim.
-        400 | 409 | 413 | 422 => Refusal::Unknown,
+        400 | 404 | 409 | 413 | 422 | 429 => Refusal::Unknown,
         401 | 403 => match (code, known_reason) {
             // A policy outcome proven at a gate is authorization, whatever the code.
             (_, Some(r)) if POLICY_REASONS.contains(&r) => Refusal::Authorization,
@@ -225,6 +295,9 @@ pub(super) fn decode_refusal(status: u16, body: Option<&Value>) -> (Refusal, Opt
             (Some("forbidden"), None) => Refusal::Authorization,
             // The container's path/scope refusal: authorization on 403 only.
             (Some(CONTAINER_SCOPE_CODE), None) if status == 403 => Refusal::Authorization,
+            (Some(c), None) if status == 403 && SAFE_APP_AUTH_CODES.contains(&c) => {
+                Refusal::Authorization
+            }
             // A generic 403 with no safe code is still an access denial, never a
             // login or expiry claim.
             (None, None) if status == 403 => Refusal::Authorization,
@@ -237,8 +310,9 @@ pub(super) fn decode_refusal(status: u16, body: Option<&Value>) -> (Refusal, Opt
     // safe `error.code` on a non-auth refusal (a payload-size or validation code).
     // Auth-class codes are never shown as a free reason.
     let shown = match status {
-        400 | 409 | 413 | 422 => code.map(str::to_owned),
+        400 | 404 | 409 | 413 | 422 | 429 => code.map(str::to_owned),
         403 if code == Some(CONTAINER_SCOPE_CODE) => Some(CONTAINER_SCOPE_CODE.to_owned()),
+        403 if code.is_some_and(|c| SAFE_APP_AUTH_CODES.contains(&c)) => code.map(str::to_owned),
         403 if category == Refusal::Authentication
             && code.is_some_and(|c| TWO_FACTOR_CODES.contains(&c)) =>
         {
@@ -354,10 +428,27 @@ pub(super) fn refusal_error(status: u16, body: Option<&Value>) -> Error {
     if let Some(correlation) = refusal_correlation(body) {
         text.push_str(&correlation);
     }
+    if let Some(hint) = refusal_remediation_suffix(body) {
+        text.push_str(&hint);
+    }
     if refusal == Refusal::MutationUncertain {
         Error::unknown(text)
     } else {
         reject(text)
+    }
+}
+
+pub(super) fn attach_remediation(error: Error, body: Option<&Value>) -> Error {
+    let Some(hint) = refusal_remediation_suffix(body) else {
+        return error;
+    };
+    match error {
+        Error::Structured(mut structured) => {
+            structured.message.push_str(&hint);
+            Error::Structured(structured)
+        }
+        Error::OutcomeUnknown(msg) => Error::unknown(format!("{msg}{hint}")),
+        other => reject(format!("{other}{hint}")),
     }
 }
 
@@ -821,6 +912,67 @@ pub(super) fn message_family_refusal(
         ) => Some((
             "capability_unavailable",
             "app autonomy settings are currently unavailable on this workspace. Nothing was changed",
+        )),
+        (
+            "app_pending_approve" | "app_pending_reject",
+            Some("not_permitted" | "owner_required" | "approval_authority_changed"),
+        ) => Some((
+            "not_permitted",
+            "approving or rejecting staged app actions requires a verified live human workspace \
+             owner with `audit.approve` (`cadence login --audit-approve`). Nothing was changed",
+        )),
+        ("app_pending_approve", Some("consent_required")) => Some((
+            "consent_required",
+            "standing grant creation requires explicit consent (`--always` confirms standing \
+             auto-approval for matching safe actions). Nothing was changed",
+        )),
+        ("app_pending_approve" | "app_grants_create", Some("grant_forbidden")) => Some((
+            "grant_forbidden",
+            "standing approval grants cannot be created for ledger-mutating accounting operations \
+             (`journal.*`, `period.*`, `document.*`); approve the action once instead",
+        )),
+        ("app_pending_approve" | "app_pending_reject", Some("not_pending")) => Some((
+            "not_pending",
+            "this staged action is no longer pending (it was already approved, rejected, or \
+             expired). Inspect `cadence app pending --org <workspace>`",
+        )),
+        (
+            "app_grants_list" | "app_grants_create" | "app_grants_revoke",
+            Some("not_permitted" | "owner_required"),
+        ) => Some((
+            "owner_required",
+            "viewing or managing standing app grants requires a live human workspace owner; this \
+             login cannot manage standing grants",
+        )),
+        (
+            "app_pending_approve" | "app_pending_reject" | "app_grants_revoke",
+            Some("not_found"),
+        ) => Some((
+            "not_found",
+            "no matching staged action or standing grant id exists in this workspace. Nothing was \
+             changed",
+        )),
+        (
+            "app_pending_approve"
+            | "app_pending_reject"
+            | "app_grants_list"
+            | "app_grants_create"
+            | "app_grants_revoke",
+            Some("rate_limited" | "too_many_requests"),
+        ) => Some((
+            "rate_limited",
+            "too many requests were sent in a short window; wait briefly before retrying",
+        )),
+        (
+            "app_pending_approve"
+            | "app_pending_reject"
+            | "app_grants_list"
+            | "app_grants_create"
+            | "app_grants_revoke",
+            Some("payload_too_large" | "body_too_large"),
+        ) => Some((
+            "payload_too_large",
+            "the request payload exceeded the workspace size limit; reduce payload size and retry",
         )),
         _ => None,
     };

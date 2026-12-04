@@ -372,9 +372,10 @@ fn run_app(state_dir: &Path, action: AppAction) -> Result<i32> {
         | AppAction::Call { .. }
         | AppAction::Skill { .. }
         | AppAction::Pending { .. }
-        | AppAction::Autonomy { .. } => {
+        | AppAction::Autonomy { .. }
+        | AppAction::Approvals { .. } => {
             return Err(Error::usage(
-                "app describe/call/skill/pending/autonomy require a hosted workspace; pass --org <workspace>",
+                "app describe/call/skill/pending/autonomy/approvals require a hosted workspace; pass --org <workspace>",
             ));
         }
         AppAction::Binding { action } => {

@@ -432,6 +432,64 @@ function appAutonomyPolicy(value: unknown): AppAutonomyPolicy {
   };
 }
 
+export type AppStandingGrant = {
+  id: string;
+  app: string;
+  app_install_id: string;
+  app_digest: string;
+  operation: string;
+  target_table: string;
+  scope: Record<string, string | number | boolean>;
+  max_lines: number | null;
+  max_amount_minor: number | null;
+  expires_at: string;
+  created_at: string;
+  created_by: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  revoked_by: string | null;
+};
+
+function parseStandingGrant(value: unknown): AppStandingGrant | null {
+  if (typeof value !== "object" || value === null) return null;
+  const g = value as Record<string, unknown>;
+  if (
+    typeof g.id !== "string" || !g.id ||
+    typeof g.app !== "string" || !g.app ||
+    typeof g.operation !== "string" || !g.operation ||
+    typeof g.target_table !== "string" || !g.target_table ||
+    typeof g.expires_at !== "string" ||
+    typeof g.created_at !== "string"
+  ) {
+    return null;
+  }
+  const scope: Record<string, string | number | boolean> = {};
+  if (typeof g.scope === "object" && g.scope !== null) {
+    for (const [k, v] of Object.entries(g.scope as Record<string, unknown>)) {
+      if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+        scope[k] = v;
+      }
+    }
+  }
+  return {
+    id: g.id,
+    app: g.app,
+    app_install_id: typeof g.app_install_id === "string" ? g.app_install_id : "",
+    app_digest: typeof g.app_digest === "string" ? g.app_digest : "",
+    operation: g.operation,
+    target_table: g.target_table,
+    scope,
+    max_lines: typeof g.max_lines === "number" ? g.max_lines : null,
+    max_amount_minor: typeof g.max_amount_minor === "number" ? g.max_amount_minor : null,
+    expires_at: g.expires_at,
+    created_at: g.created_at,
+    created_by: typeof g.created_by === "string" ? g.created_by : "",
+    last_used_at: typeof g.last_used_at === "string" ? g.last_used_at : null,
+    revoked_at: typeof g.revoked_at === "string" ? g.revoked_at : null,
+    revoked_by: typeof g.revoked_by === "string" ? g.revoked_by : null,
+  };
+}
+
 /** One of the company's connected Instagram accounts or Facebook Pages (CAD-1290, CAD-1939). */
 export interface PublishDestination { destination_id: string; label: string; toolkit: string }
 export const workspaceApps = {
@@ -462,6 +520,25 @@ export const workspaceApps = {
       throw new ApiError("The app autonomy change could not be verified", 502);
     }
     return updated;
+  },
+  listAppGrants: async (app: string, signal?: AbortSignal): Promise<AppStandingGrant[]> => {
+    const value = await request<unknown>(`/api/apps/${encodeURIComponent(app)}/grants`, signal);
+    if (typeof value !== "object" || value === null || !("grants" in value) || !Array.isArray(value.grants)) {
+      throw new ApiError("The server returned an invalid standing grants response", 502);
+    }
+    return value.grants.map(parseStandingGrant).filter((item): item is AppStandingGrant => item !== null);
+  },
+  revokeAppGrant: async (app: string, grantId: string, signal?: AbortSignal): Promise<AppStandingGrant | null> => {
+    const value = await request<unknown>(
+      `/api/apps/${encodeURIComponent(app)}/grants/${encodeURIComponent(grantId)}/revoke`,
+      signal,
+      undefined,
+      true,
+    );
+    if (typeof value === "object" && value !== null && "grant" in value) {
+      return parseStandingGrant((value as { grant: unknown }).grant);
+    }
+    return null;
   },
   appAgent: async (id: string, signal?: AbortSignal) => {
     const value = await request<unknown>(`${installation(id)}/agent`, signal);

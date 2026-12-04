@@ -40,7 +40,7 @@ use super::protocol::{
     REMOTE_MASTER_STATUS_VERB, REMOTE_SETTINGS_VERB, REMOTE_VERBS,
 };
 use super::reply::{
-    ambiguous_mutation_error, board_gate_refused, classify, decode_refusal,
+    ambiguous_mutation_error, attach_remediation, board_gate_refused, classify, decode_refusal,
     explicit_mutation_uncertainty, is_object_body, message_family_refusal, post_forward_failure,
     refusal_correlation, refusal_error, refusal_fields, tracker_unavailable_before_verb,
     unusable_success_error, Refusal, Verdict,
@@ -1236,13 +1236,18 @@ pub(super) fn call_verb_until_retry(
                     .map_or(String::new(), |c| format!(", {c}"))
             )));
         }
+        let body_snapshot = body.clone();
         if platform_operation == Some("call")
             && matches!(
                 arguments.get("tool").and_then(Value::as_str),
                 Some("app_call" | "app_describe" | "app_skill" | "board_pending_actions")
             )
         {
-            if let Some(error) = app_action_refusal(status, refusal_code.as_deref()) {
+            if let Some(error) = app_action_refusal(
+                status,
+                refusal_code.as_deref(),
+                body_snapshot.as_ref(),
+            ) {
                 return Err(error);
             }
         }
@@ -1277,11 +1282,14 @@ pub(super) fn call_verb_until_retry(
                 ) {
                     return Err(error);
                 }
-                return Err(message_family_refusal(
-                    verb,
-                    status,
-                    refusal_code.as_deref(),
-                    e,
+                return Err(attach_remediation(
+                    message_family_refusal(
+                        verb,
+                        status,
+                        refusal_code.as_deref(),
+                        e,
+                    ),
+                    body_snapshot.as_ref(),
                 ));
             }
             Verdict::Done(result) => return result.map(RemoteAnswer::Ok),

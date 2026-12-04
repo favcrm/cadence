@@ -126,12 +126,15 @@ pub(crate) enum AppAction {
         /// Skill name from `app describe`.
         skill: String,
     },
-    /// List or inspect staged writes held in a hosted workspace conversation.
+    /// List, approve, or reject staged writes held in a hosted workspace conversation.
     Pending {
-        /// Filter by decision status.
+        /// Optional pending subcommand (`list`, `approve`, `reject`); omit to list staged writes.
+        #[command(subcommand)]
+        action: Option<PendingAction>,
+        /// Filter by decision status (when listing).
         #[arg(long, value_enum)]
         status: Option<PendingStatus>,
-        /// Inspect one staged action by id.
+        /// Inspect one staged action by id (when listing).
         #[arg(long)]
         id: Option<String>,
         /// Conversation id (defaults to your Home conversation; people only).
@@ -142,6 +145,11 @@ pub(crate) enum AppAction {
     Autonomy {
         #[command(subcommand)]
         action: AppAutonomyAction,
+    },
+    /// List or revoke standing auto-approval grants for hosted apps (owner only).
+    Approvals {
+        #[command(subcommand)]
+        action: ApprovalsAction,
     },
     /// Stable workspace installation IDs; execution and approval are separate.
     Catalog {
@@ -373,6 +381,73 @@ pub(crate) enum AppAutonomyAction {
     },
 }
 
+#[derive(Subcommand)]
+pub(crate) enum PendingAction {
+    /// List or inspect staged writes held in a hosted workspace conversation.
+    #[command(visible_alias = "ls")]
+    List {
+        /// Filter by decision status.
+        #[arg(long, value_enum)]
+        status: Option<PendingStatus>,
+        /// Inspect one staged action by id.
+        #[arg(long)]
+        id: Option<String>,
+        /// Conversation id (defaults to your Home conversation; people only).
+        #[arg(long)]
+        conversation: Option<String>,
+    },
+    /// Approve a staged write (owner + `--audit-approve` login required).
+    Approve {
+        /// Staged action id (`act_...`).
+        action_id: String,
+        /// Approve only this single action (default).
+        #[arg(long, conflicts_with = "always")]
+        once: bool,
+        /// Also create a bounded standing approval grant for matching safe actions.
+        #[arg(long, conflicts_with = "once")]
+        always: bool,
+        /// Standing grant lifetime in seconds (minimum 60; max 2592000 / 30 days).
+        #[arg(long, requires = "always", value_name = "SECONDS")]
+        ttl_seconds: Option<u64>,
+        /// Maximum batch line count covered by the standing grant.
+        #[arg(long, requires = "always", value_name = "LINES")]
+        max_lines: Option<u64>,
+        /// Maximum minor-unit amount covered by the standing grant.
+        #[arg(long, requires = "always", value_name = "MINOR")]
+        max_amount_minor: Option<i64>,
+        /// JSON object narrowing standing grant scope (for example `'{"bank_account_id":"ba_1"}'`).
+        #[arg(long = "scope-json", requires = "always", value_name = "JSON")]
+        scope_json: Option<String>,
+    },
+    /// Reject a staged write (owner + `--audit-approve` login required).
+    Reject {
+        /// Staged action id (`act_...`).
+        action_id: String,
+        /// Optional rejection reason stored in the audit record.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ApprovalsAction {
+    /// List standing auto-approval grants (active and revoked).
+    #[command(visible_alias = "ls")]
+    List {
+        /// Filter by hosted app key (for example `accounting`).
+        #[arg(long)]
+        app: Option<String>,
+    },
+    /// Revoke a standing auto-approval grant by id.
+    Revoke {
+        /// Standing grant id (`ag_...` / `grant_...`).
+        grant_id: String,
+        /// Optional hosted app key (validated if supplied).
+        #[arg(long)]
+        app: Option<String>,
+    },
+}
+
 impl AppAction {
     pub(crate) const fn is_hosted_action(&self) -> bool {
         matches!(
@@ -382,6 +457,7 @@ impl AppAction {
                 | Self::Skill { .. }
                 | Self::Pending { .. }
                 | Self::Autonomy { .. }
+                | Self::Approvals { .. }
         )
     }
 }

@@ -1518,11 +1518,24 @@ where
             Commands::App {
                 action:
                     AppAction::Pending {
+                        action: pending_sub,
                         status,
                         id,
                         conversation,
                     },
             } => {
+                let (status, id, conversation) = match pending_sub {
+                    Some(crate::cli::app::PendingAction::List {
+                        status: s2,
+                        id: i2,
+                        conversation: c2,
+                    }) => (
+                        s2.or(*status),
+                        i2.as_ref().or(id.as_ref()),
+                        c2.as_ref().or(conversation.as_ref()),
+                    ),
+                    _ => (*status, id.as_ref(), conversation.as_ref()),
+                };
                 let mut summary = format!("cadence app org={} operation=pending", target.org);
                 if let Some(status) = status {
                     write!(&mut summary, " status={}", status.as_str())
@@ -3045,6 +3058,144 @@ mod read_contract_tests {
     }
 
     #[test]
+    fn hosted_app_pending_decisions_and_approvals_map_to_hosted_verbs() {
+        use super::super::app::{ApprovalsAction, run as run_local_app};
+        use clap::Parser;
+
+        let list = Cli::try_parse_from(["cadence", "app", "pending", "list", "--status", "pending"])
+            .expect("app pending list parses");
+        let (verb, args) = outcome(&list.command).expect("pending list maps");
+        assert_eq!(verb, "platform_call");
+        assert_eq!(args["tool"], json!("board_pending_actions"));
+        assert_eq!(args["body"], json!({ "status": "pending" }));
+
+        let approve_once = Cli::try_parse_from([
+            "cadence",
+            "app",
+            "pending",
+            "approve",
+            "act_123",
+            "--once",
+        ])
+        .expect("app pending approve --once parses");
+        let (verb, args) = outcome(&approve_once.command).expect("approve --once maps");
+        assert_eq!(verb, "app_pending_approve");
+        assert_eq!(args, json!({ "action_id": "act_123" }));
+
+        let approve_always = Cli::try_parse_from([
+            "cadence",
+            "app",
+            "pending",
+            "approve",
+            "act_456",
+            "--always",
+            "--ttl-seconds",
+            "604800",
+            "--max-lines",
+            "200",
+            "--max-amount-minor",
+            "500000",
+            "--scope-json",
+            r#"{"bank_account_id":"ba_1"}"#,
+        ])
+        .expect("app pending approve --always parses");
+        let (verb, args) = outcome(&approve_always.command).expect("approve --always maps");
+        assert_eq!(verb, "app_pending_approve");
+        assert_eq!(
+            args,
+            json!({
+                "action_id": "act_456",
+                "always": true,
+                "consent_confirmed": true,
+                "ttl_seconds": 604800,
+                "max_lines": 200,
+                "max_amount_minor": 500000,
+                "scope": { "bank_account_id": "ba_1" }
+            })
+        );
+
+        assert!(
+            Cli::try_parse_from([
+                "cadence",
+                "app",
+                "pending",
+                "approve",
+                "act_456",
+                "--once",
+                "--always",
+            ])
+            .is_err(),
+            "--once and --always must be mutually exclusive"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "cadence",
+                "app",
+                "pending",
+                "approve",
+                "act_456",
+                "--ttl-seconds",
+                "3600",
+            ])
+            .is_err(),
+            "--ttl-seconds must require --always"
+        );
+
+        let reject = Cli::try_parse_from([
+            "cadence",
+            "app",
+            "pending",
+            "reject",
+            "act_789",
+            "--reason",
+            "duplicate upload",
+        ])
+        .expect("app pending reject parses");
+        let (verb, args) = outcome(&reject.command).expect("reject maps");
+        assert_eq!(verb, "app_pending_reject");
+        assert_eq!(
+            args,
+            json!({ "action_id": "act_789", "reason": "duplicate upload" })
+        );
+
+        let approvals_list = Cli::try_parse_from([
+            "cadence",
+            "app",
+            "approvals",
+            "list",
+            "--app",
+            "accounting",
+        ])
+        .expect("app approvals list parses");
+        let (verb, args) = outcome(&approvals_list.command).expect("approvals list maps");
+        assert_eq!(verb, "app_grants_list");
+        assert_eq!(args, json!({ "app": "accounting" }));
+
+        let approvals_revoke = Cli::try_parse_from([
+            "cadence",
+            "app",
+            "approvals",
+            "revoke",
+            "ag_123",
+            "--app",
+            "accounting",
+        ])
+        .expect("app approvals revoke parses");
+        let (verb, args) = outcome(&approvals_revoke.command).expect("approvals revoke maps");
+        assert_eq!(verb, "app_grants_revoke");
+        assert_eq!(args, json!({ "grant_id": "ag_123", "app": "accounting" }));
+
+        let approvals = AppAction::Approvals {
+            action: ApprovalsAction::List { app: None },
+        };
+        assert!(approvals.is_hosted_action());
+        let err =
+            run_local_app(PathBuf::from("/nonexistent-cadence-state-dir"), approvals).unwrap_err();
+        assert_eq!(err.kind(), "usage", "{err}");
+        assert!(err.to_string().contains("--org"), "{err}");
+    }
+
+    #[test]
     fn hosted_app_skill_and_pending_require_org_and_stay_off_local_daemon() {
         use super::super::app::{run as run_local_app, PendingStatus};
 
@@ -3053,6 +3204,7 @@ mod read_contract_tests {
             skill: "bookkeeping".into(),
         };
         let pending = AppAction::Pending {
+            action: None,
             status: Some(PendingStatus::Pending),
             id: None,
             conversation: None,

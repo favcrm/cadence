@@ -19,6 +19,14 @@ import type { ReminderInput } from "./stagedWrite";
 
 export type DecisionsPhase = "idle" | "loading" | "ready" | "error" | "unavailable";
 
+export type ApproveGrantInput = {
+  consent_confirmed: true;
+  scope?: Record<string, string | number | boolean>;
+  max_lines?: number;
+  max_amount_minor?: number;
+  ttl_seconds?: number;
+};
+
 /** What happened to one decision the owner just tried. */
 export type Attempt =
   | { phase: "busy"; verb: Verb; reminder?: ReminderInput }
@@ -327,7 +335,13 @@ export function createDecisionsStore(
   }
 
   /** Approve or deny one decision. Never retries; never submits twice. */
-  async function decide(id: string, verb: Verb, reason?: string, reminder?: ReminderInput): Promise<DecideResult> {
+  async function decide(
+    id: string,
+    verb: Verb,
+    reason?: string,
+    reminder?: ReminderInput,
+    grant?: ApproveGrantInput,
+  ): Promise<DecideResult> {
     const epoch = lifetime;
     const current = state.rows.find((r) => r.id === id);
     // One decision at a time: a second click while one is in flight is dropped.
@@ -337,9 +351,18 @@ export function createDecisionsStore(
     if (state.attempts.get(id)?.phase === "unconfirmed") return "unconfirmed";
     setAttempt(id, { phase: "busy", verb, ...(verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder: { ...reminder } } : {}) });
     const note = verb === "deny" && typeof reason === "string" ? reason.trim().slice(0, 500) : "";
-    const payload = JSON.stringify(note ? { reason: note } : verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder: "when" in reminder ? { text: reminder.text } : reminder } : {});
+    const payload = JSON.stringify(
+      note
+        ? { reason: note }
+        : verb === "approve" && current.kind === "reminder_propose" && reminder
+          ? { reminder: "when" in reminder ? { text: reminder.text } : reminder }
+          : verb === "approve" && grant
+            ? { grant }
+            : {},
+    );
     let status = 0;
     let reminderRefusal: unknown;
+    let errorCode: unknown;
     try {
       status = await withPrivateOperation(async (operation) => {
         const response = await operation.fetch(`/api/assist/actions/${encodeURIComponent(id)}/${verb}${selector}`, {
@@ -348,9 +371,14 @@ export function createDecisionsStore(
           headers: { accept: "application/json", "content-type": "application/json" },
           body: payload,
         });
-        if (current.kind === "reminder_propose" && verb === "approve" && response.status === 409) {
+        if (
+          verb === "approve" &&
+          ((current.kind === "reminder_propose" && response.status === 409) ||
+            (grant !== undefined && (response.status === 400 || response.status === 403)))
+        ) {
           const body = await response.json().catch(() => null);
           reminderRefusal = body?.error?.code;
+          errorCode = body?.error?.code;
         }
         return response.status;
       });
@@ -365,6 +393,16 @@ export function createDecisionsStore(
       // A reply without a visible list is not a confirmed outcome.
       setAttempt(id, { phase: "unconfirmed", verb });
       return "unconfirmed";
+    }
+    if (errorCode === "grant_forbidden" || errorCode === "consent_required") {
+      setAttempt(id, {
+        phase: "refused",
+        message:
+          errorCode === "grant_forbidden"
+            ? "Standing approval grants are not allowed for this operation."
+            : "Standing grant creation requires explicit confirmation.",
+      });
+      return "refused";
     }
     if (status === 403 || status === 401) {
       setAttempt(id, { phase: "access" });

@@ -246,6 +246,12 @@ pub const REMOTE_VERBS: &[&str] = &[
     "agent_enroll_list",
     "agent_enroll_approve",
     "agent_enroll_revoke",
+    // AOS-872: hosted app pending action decisions and standing approval grants.
+    "app_grants_list",
+    "app_grants_create",
+    "app_grants_revoke",
+    "app_pending_approve",
+    "app_pending_reject",
 ];
 
 /// Scope a cli authorize request asks for. Existing container verbs keep
@@ -286,7 +292,9 @@ pub(super) fn cli_requested_scopes(verb: &str) -> &'static [&'static str] {
         | "template_list"
         | "template_show"
         | "template_blob_read"
-        | "document_show" => &["cli.read"],
+        | "document_show"
+        | "app_grants_list" => &["cli.read"],
+        "app_grants_create" | "app_grants_revoke" => &["cli.write"],
         "agent_enroll_start" | "agent_enroll_status" => &["cli.read", "cli.write"],
         // The tenant requires `cli.write` for the review job surface, including
         // the read-only diff: the claim it reads through is a write capability.
@@ -330,7 +338,9 @@ pub(super) fn cli_requested_scopes(verb: &str) -> &'static [&'static str] {
         | "review_producer_attest"
         | "audit_revoke_project"
         | "audit_approve_scope_project"
-        | "audit_designate_project" => &["cli.write", "audit.approve"],
+        | "audit_designate_project"
+        | "app_pending_approve"
+        | "app_pending_reject" => &["cli.write", "audit.approve"],
         "team_invite" | "team_revoke_invite" | "team_set_role" | "team_remove" => &["cli.write"],
         // Asking for one scope makes a login without it a refusal at mint, which
         // can be named. Asking for both would mint a narrower envelope, and the
@@ -442,6 +452,8 @@ const RECONCILE_DOCUMENT_EXPORT: &str = "the document export may or may not have
 const RECONCILE_AGENT_ENROLL_START: &str = "the enrollment request may or may not have been created — run `cadence agent enroll status` before repeating it";
 const RECONCILE_AGENT_ENROLL_APPROVE: &str = "the enrollment approval may or may not have been recorded — run `cadence agent enroll list` before repeating it";
 const RECONCILE_AGENT_ENROLL_REVOKE: &str = "the enrollment revocation may or may not have been recorded — run `cadence agent enroll list` before repeating it";
+const RECONCILE_APP_GRANTS: &str = "the standing grant change may or may not have been recorded — run `cadence app approvals list` with the same explicit --org before repeating it";
+const RECONCILE_APP_PENDING_DECISION: &str = "the pending action decision may or may not have been recorded — run `cadence app pending` with the same explicit --org before repeating it";
 pub(super) const RECONCILE_UNKNOWN: &str =
     "the action may or may not have been applied — read the same resource before repeating it";
 
@@ -511,10 +523,13 @@ fn cli_effect(verb: &str) -> Effect {
         | "template_blob_read"
         | "document_show"
         | "agent_enroll_status"
-        | "agent_enroll_list" => Effect::Read,
+        | "agent_enroll_list"
+        | "app_grants_list" => Effect::Read,
         "agent_enroll_start" => mutation(RECONCILE_AGENT_ENROLL_START),
         "agent_enroll_approve" => mutation(RECONCILE_AGENT_ENROLL_APPROVE),
         "agent_enroll_revoke" => mutation(RECONCILE_AGENT_ENROLL_REVOKE),
+        "app_grants_create" | "app_grants_revoke" => mutation(RECONCILE_APP_GRANTS),
+        "app_pending_approve" | "app_pending_reject" => mutation(RECONCILE_APP_PENDING_DECISION),
         "template_create" | "template_revise" => mutation(RECONCILE_TEMPLATE_WRITE),
         "template_approve" => mutation(RECONCILE_TEMPLATE_APPROVE),
         "template_sample" | "template_intake" => mutation(RECONCILE_TEMPLATE_PREVIEW),
