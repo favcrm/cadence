@@ -5,6 +5,7 @@ import type * as ReactModule from "react";
 import type { Root } from "react-dom/client";
 import type * as AssistantComposerModule from "../src/features/app-shell/chat/AssistantComposer";
 import type * as AssistantModelStateModule from "../src/features/app-shell/chat/assistantModelState";
+import type * as FormModelModule from "../src/features/home/formModel";
 import type * as MemberChatModule from "../src/features/home/MemberChat";
 import type * as MemberThreadModule from "../src/features/home/memberThread";
 import type * as LocaleModule from "../src/lib/locale";
@@ -361,7 +362,6 @@ async function main(): Promise<void> {
   // 2. Mount MemberChat and verify attach + model select + effort pill render & work scoped to tc_member_home_1.
   const host: Element = win.document.createElement("div");
   win.document.body.appendChild(host);
-  const root = createRoot(host);
   const flush = async () => {
     await React.act(async () => {
       await new Promise((r) => setTimeout(r, 25));
@@ -381,32 +381,63 @@ async function main(): Promise<void> {
       dataModel: { name: "Alice" },
     } },
   };
-  historyEntries = [{ id: "csrid_form_1", role: "agent", kind: "surface", text: "Please answer", payload: formPayload }];
-  sendStatus = 400;
-  await React.act(async () => {
-    root.render(React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
-      scope: "sess_form_ui:user_member", readOnly: false, onOpenIssue: () => undefined,
-    })));
-  });
-  await flush();
-  await flush();
-  const answerButton = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Send answer");
-  assert(answerButton && !answerButton.disabled, "member sees an enabled inline form answer");
-  await React.act(async () => { answerButton.click(); });
-  await flush();
-  const uiFirst = requests.filter((r) => r.url === "/api/threads/master/messages").at(-1);
-  const firstBody = uiFirst?.body;
-  assert(firstBody && typeof firstBody === "object" && "refs" in firstBody &&
-    JSON.stringify(firstBody.refs) === JSON.stringify(formRefs), "inline answer sends the canonical surface ref");
-  assert(host.textContent?.includes("Not sent") || host.textContent?.includes("not sent"), "refused answer is shown as failed");
-  const retryButton = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Retry");
-  assert(retryButton, "failed form answer offers retry");
-  sendStatus = 200;
-  await React.act(async () => { retryButton.click(); });
-  await flush();
-  const uiRetry = requests.filter((r) => r.url === "/api/threads/master/messages").at(-1);
-  assert(JSON.stringify(uiRetry?.body) === JSON.stringify(firstBody), "inline retry preserves id, text, reference and conversation");
-  await React.act(async () => { root.unmount(); });
+  const breakdownItems = [{ label: "Infra", amount: 300 }, { label: "Inference", amount: 700 }];
+  const breakdownRef = { kind: "surface", id: "43", form: "e1234567-89ab-4def-8123-456789abcdee" };
+  const breakdownPayload = {
+    form: breakdownRef.form, form_seq: 43, form_state: "open",
+    a2ui: { version: "1.0", createSurface: {
+      surfaceId: "member-budget",
+      catalogId: "https://cadencecloud.app/catalogs/chat/v2.json",
+      components: [
+        { id: "root", component: "Column", children: ["breakdown", "submit", "label"] },
+        { id: "breakdown", component: "Breakdown", items: { "@path": "/items" }, currency: "USD" },
+        { id: "submit", component: "Button", child: "label", action: { event: { name: "save", context: { allocation: { "@path": "/items" } } } } },
+        { id: "label", component: "Text", text: "Save allocation" },
+      ],
+      dataModel: { items: breakdownItems },
+    } },
+  };
+  const { ACTION_MARK } = require<typeof FormModelModule>("../src/features/home/formModel");
+  const findButton = (label: string) =>
+    Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === label);
+  for (const { key, payload, label, ref, context } of [
+    { key: "form", payload: formPayload, label: "Send answer", ref: formRefs[0], context: { name: "Alice" } },
+    { key: "breakdown", payload: breakdownPayload, label: "Save allocation", ref: breakdownRef, context: { allocation: breakdownItems } },
+  ]) {
+    historyEntries = [{ id: `csrid_${key}_1`, role: "agent", kind: "surface", text: "Please answer", payload }];
+    sendStatus = 400;
+    const surfaceRoot = createRoot(host);
+    await React.act(async () => {
+      surfaceRoot.render(React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
+        scope: `sess_${key}_ui:user_member`, readOnly: false, onOpenIssue: () => undefined,
+      })));
+    });
+    const answerButton = findButton(label);
+    assert(answerButton && !answerButton.disabled, `member sees an enabled ${key} answer`);
+    const from = requests.length;
+    const sends = () => requests.slice(from).filter(({ method, url }) =>
+      method === "POST" && (url === "/api/threads/master/messages" || url === "/api/member-assistant/send"));
+    await React.act(async () => { answerButton.click(); });
+    const [first, extra] = sends();
+    assert(first?.url === "/api/threads/master/messages" && !extra, `${key} sends one conversation-scoped request`);
+    const body = first.body as { message?: string; text?: string; conversation?: string; refs?: unknown };
+    assert(body.message && body.text && body.conversation === conversationId &&
+      JSON.stringify(body.refs) === JSON.stringify([ref]), `${key} sends its bound reference in the member conversation`);
+    const actionAt = body.text.indexOf(ACTION_MARK);
+    assert(actionAt !== -1 && JSON.stringify(JSON.parse(body.text.slice(actionAt + ACTION_MARK.length)).action.context) === JSON.stringify(context),
+      `${key} sends its structured action context`);
+    assert(host.querySelector('[data-form-state="failed"]'), `refused ${key} answer is shown as failed`);
+    const retryButton = findButton("Retry");
+    assert(retryButton, `failed ${key} answer offers retry`);
+    sendStatus = 200;
+    await React.act(async () => { retryButton.click(); });
+    const afterRetry = sends();
+    assert(afterRetry.length === 2 && afterRetry[1].url === first.url &&
+      JSON.stringify(afterRetry[1].body) === JSON.stringify(body), `${key} retry sends a second request with the same id, text, reference and conversation`);
+    assert(host.querySelector('[data-pending="sent"]') && host.querySelector('[data-form-state="sending"]') && !findButton("Retry"),
+      `accepted ${key} retry is queued, not shown as answered before the thread confirms it`);
+    await React.act(async () => { surfaceRoot.unmount(); });
+  }
   historyEntries = [{ id: "csrid_no_ref", role: "agent", kind: "surface", text: "Readable fallback", payload: { a2ui: formPayload.a2ui } }];
   const noRefRoot = createRoot(host);
   await React.act(async () => {
