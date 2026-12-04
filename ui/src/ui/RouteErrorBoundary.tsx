@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { isChunkLoadError } from "../lib/chunkRecovery";
+import { isChunkLoadError, resetFailedLazyRoutes } from "../lib/chunkRecovery";
 import { useTranslate } from "../lib/locale";
 import Button from "./Button";
 import PageState from "./PageState";
@@ -13,6 +13,7 @@ interface RouteErrorBoundaryProps {
 
 interface RouteErrorBoundaryState {
   error: unknown;
+  resetKey: string;
 }
 
 function RouteErrorFallback({
@@ -61,15 +62,25 @@ export default class RouteErrorBoundary extends Component<
   RouteErrorBoundaryProps,
   RouteErrorBoundaryState
 > {
-  state: RouteErrorBoundaryState = { error: null };
+  state: RouteErrorBoundaryState = { error: null, resetKey: this.props.resetKey };
 
-  static getDerivedStateFromError(error: unknown): RouteErrorBoundaryState {
+  static getDerivedStateFromProps(
+    props: RouteErrorBoundaryProps,
+    state: RouteErrorBoundaryState,
+  ): Partial<RouteErrorBoundaryState> | null {
+    if (props.resetKey !== state.resetKey) {
+      return { error: null, resetKey: props.resetKey };
+    }
+    return null;
+  }
+
+  static getDerivedStateFromError(error: unknown): Partial<RouteErrorBoundaryState> {
     return { error };
   }
 
   componentDidUpdate(prevProps: RouteErrorBoundaryProps): void {
-    if (prevProps.resetKey !== this.props.resetKey && this.state.error !== null) {
-      this.setState({ error: null });
+    if (prevProps.resetKey !== this.props.resetKey) {
+      resetFailedLazyRoutes();
     }
   }
 
@@ -77,13 +88,18 @@ export default class RouteErrorBoundary extends Component<
     // Fallback UI handles recovery; nothing extra to side-effect here.
   }
 
+  private handleRetry = () => {
+    resetFailedLazyRoutes();
+    this.setState({ error: null });
+  };
+
   render(): ReactNode {
     if (this.state.error !== null) {
       return (
         <RouteErrorFallback
           error={this.state.error}
           onReload={this.props.onReload}
-          onRetry={() => this.setState({ error: null })}
+          onRetry={this.handleRetry}
         />
       );
     }

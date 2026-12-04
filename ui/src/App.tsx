@@ -2319,9 +2319,11 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       )}
 
       <Toast msg={toast} />
-      <Suspense fallback={null}>
-        <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady} />
-      </Suspense>
+      <RouteErrorBoundary resetKey={href} onReload={reload}>
+        <Suspense fallback={null}>
+          <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady} />
+        </Suspense>
+      </RouteErrorBoundary>
     </div>
     </MilestonesEnabled.Provider>
     </HireBlock.Provider>

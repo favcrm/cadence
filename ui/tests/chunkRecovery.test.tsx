@@ -146,15 +146,24 @@ async function main() {
       },
     };
     let recovered = 0;
+    let shouldRecover = true;
     const dispose = installChunkPreloadRecovery(target as unknown as Window, () => {
+      if (!shouldRecover) return false;
       recovered += 1;
       return true;
     });
     let prevented = false;
     const fakeEvent = { preventDefault: () => { prevented = true; } } as unknown as Event;
     for (const fn of listeners.get("vite:preloadError") ?? []) fn(fakeEvent);
-    equal(prevented, true, "preloadError calls preventDefault");
+    equal(prevented, true, "preloadError calls preventDefault when recovery fires");
     equal(recovered, 1, "preloadError invokes recovery");
+
+    shouldRecover = false;
+    let preventedWhenGuarded = false;
+    const guardedEvent = { preventDefault: () => { preventedWhenGuarded = true; } } as unknown as Event;
+    for (const fn of listeners.get("vite:preloadError") ?? []) fn(guardedEvent);
+    equal(preventedWhenGuarded, false, "preloadError leaves default unprevented when loop-guarded");
+
     dispose();
     equal(listeners.get("vite:preloadError")?.size ?? 0, 0, "cleanup removes listener");
   }
@@ -337,6 +346,46 @@ async function main() {
       setHardNavPredicate(null);
       Object.defineProperty(globalThis, "location", { value: origLocation, configurable: true, writable: true });
       Object.defineProperty(window, "location", { value: origLocation, configurable: true, writable: true });
+
+      // lazyRoute resets its inner React.lazy on chunk failure so Retry re-invokes loader().
+      const { lazyRoute, CHUNK_RELOAD_KEY } = require("../src/lib/chunkRecovery") as typeof import("../src/lib/chunkRecovery");
+      const sessStore = makeStorage();
+      sessStore.setItem(CHUNK_RELOAD_KEY, JSON.stringify({ at: Date.now(), href: "/wiki" }));
+      Object.defineProperty(win, "sessionStorage", { value: sessStore, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "sessionStorage", { value: sessStore, configurable: true, writable: true });
+
+      let attempts = 0;
+      let failLazy = true;
+      const LazyView = lazyRoute(async () => {
+        attempts += 1;
+        if (failLazy) {
+          throw new TypeError("Failed to fetch dynamically imported module: https://x/assets/Wiki-4c938f21.js");
+        }
+        return { default: () => React.createElement("div", { "data-lazy-ok": "1" }, "lazy loaded") };
+      });
+
+      await act(async () => {
+        root.render(
+          React.createElement(
+            RouteErrorBoundary,
+            { resetKey: "/wiki", onReload: () => {} },
+            React.createElement(React.Suspense, { fallback: null }, React.createElement(LazyView)),
+          ),
+        );
+        await flush();
+      });
+      equal(attempts, 1, "lazyRoute ran loader once");
+      ok(host.textContent?.includes("Couldn’t load this view"), "lazyRoute rejection shows chunk error fallback");
+
+      failLazy = false;
+      const lazyRetryBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Retry"));
+      ok(lazyRetryBtn, "Retry button present on lazyRoute fallback");
+      await act(async () => {
+        lazyRetryBtn.click();
+        await flush();
+      });
+      equal(attempts, 2, "Retry re-invokes lazyRoute loader after reset");
+      ok(host.querySelector("[data-lazy-ok='1']"), "Retry mounts recovered lazy component");
     } finally {
       console.error = origError;
       await act(async () => root.unmount());

@@ -79,7 +79,12 @@ export function navigate(href: string, opts: { replace?: boolean } = {}): void {
     try {
       const target = new URL(href, location.href);
       const draft = typeof document !== "undefined" ? composerField(document)?.value?.trim() : "";
-      if (!draft && target.origin === location.origin && target.pathname !== location.pathname) {
+      if (
+        !draft &&
+        (target.protocol === "http:" || target.protocol === "https:") &&
+        target.origin === location.origin &&
+        target.pathname !== location.pathname
+      ) {
         window.location.assign(target.href);
         return;
       }

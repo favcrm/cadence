@@ -1,4 +1,4 @@
-import { lazy } from "react";
+import { createElement, lazy, type ComponentProps, type ComponentType } from "react";
 import { composerField, sessionStore, stashDraft, type StorageLike } from "./draft";
 import { buildChanged, parseBuild } from "./sse";
 
@@ -81,17 +81,48 @@ export function tryRecoverChunkError(opts: ChunkRecoveryOptions = {}): boolean {
   return true;
 }
 
-/** `React.lazy` wrapper that recovers once from stale-chunk dynamic import failures. */
-export const lazyRoute: typeof lazy = (loader) =>
-  lazy(() =>
-    loader().catch((error: unknown) => {
-      if (isChunkLoadError(error) && tryRecoverChunkError()) {
-        // Keep Suspense mounted until the browser completes the triggered reload.
-        return new Promise<never>(() => {});
-      }
-      throw error;
-    }),
-  );
+const failedLazyResetters = new Set<() => void>();
+
+/** Reset failed `lazyRoute` wrappers before an explicit retry or navigation. */
+export function resetFailedLazyRoutes(): void {
+  for (const reset of failedLazyResetters) reset();
+  failedLazyResetters.clear();
+}
+
+/** `React.lazy` wrapper that recovers once from stale-chunk dynamic import failures
+ *  and resets on explicit retry or navigation so Retry re-invokes `loader()`. */
+// oxlint-disable-next-line typescript/no-explicit-any -- matches React.lazy's own ComponentType<any> constraint
+export function lazyRoute<T extends ComponentType<any>>(
+  loader: () => Promise<{ default: T }>,
+): ComponentType<ComponentProps<T>> {
+  const makeLazy = () =>
+    lazy<T>(() =>
+      loader().then(
+        (mod): { default: T } | Promise<{ default: T }> => {
+          // vite:preloadError prevented the rejection because a reload is already in flight.
+          if (!mod || typeof mod !== "object" || !("default" in mod)) {
+            return new Promise<never>(() => {});
+          }
+          return mod;
+        },
+        (error: unknown): Promise<{ default: T }> => {
+          if (isChunkLoadError(error) && tryRecoverChunkError()) {
+            // Keep Suspense mounted until the browser completes the triggered reload.
+            return new Promise<never>(() => {});
+          }
+          failedLazyResetters.add(reset);
+          throw error;
+        },
+      ),
+    );
+  let Current = makeLazy();
+  const reset = () => {
+    Current = makeLazy();
+  };
+  return function LazyRoute(props: ComponentProps<T>) {
+    return createElement(Current, props);
+  };
+}
 
 /** Intercept Vite preload failures before they become unhandled rejections. */
 export function installChunkPreloadRecovery(
@@ -102,8 +133,11 @@ export function installChunkPreloadRecovery(
 ): () => void {
   if (!target) return () => {};
   const onPreloadError = (event: Event) => {
-    event.preventDefault();
-    recover();
+    // Only prevent Vite from rethrowing when reload recovery actually fires;
+    // otherwise let the rejection reach lazyRoute -> RouteErrorBoundary.
+    if (recover()) {
+      event.preventDefault();
+    }
   };
   target.addEventListener("vite:preloadError", onPreloadError);
   return () => target.removeEventListener("vite:preloadError", onPreloadError);
