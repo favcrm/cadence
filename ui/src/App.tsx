@@ -386,7 +386,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     hostedBoard && meta.signed_in === true && meta.session?.origin === "public" &&
       sessionAdmissible(meta.session) && meta.session.user?.role === "operator" &&
       viewerSub !== null && !viewerSub.startsWith("operator-token:") && !privateAssistantView,
-    screen === "home" || screen === "apps",
   );
   const decisionsOn = ownerDecisionsOn(meta);
   const decisions = useDecisions(decisionsOn);
@@ -801,7 +800,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   // Bootstrap is owned by AuthBoundary. A private refresh first verifies
   // the current session; failed verification pauses this entire Activity.
   const healthRequest = useRef(0);
-  const runRefreshReads = useCallback((generation: number, forceDetail = true) => {
+  const runRefreshReads = useCallback((generation: number, force = true) => {
     if (!privateReadsAllowed() || generation !== privateSessionGeneration()) return;
     const healthProbe = ++healthRequest.current;
     api.health()
@@ -814,22 +813,23 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     void resources.projects.refresh();
     void resources.issues.refresh();
     void resources.agents.refresh();
-    if (overviewWantedRef.current) void resources.overview.refresh();
+    // A remounted boot effect can follow the route's settled Overview read.
+    if (overviewWantedRef.current) void (force ? resources.overview.refresh() : resources.overview.revalidate());
     if (personalWanted.current) void resources.myWork.refresh();
     // CAD-2286: a probe that failed recovers on the routine recheck; a
     // latched `unavailable` answers from the store without a request.
     if (documentsHosted) void documentsProbe.revalidate();
-    loadDetail(forceDetail);
+    loadDetail(force);
   }, [loadDetail, documentsHosted]);
-  const runRefresh = useCallback((verifySession: boolean, forceDetail = true) => {
+  const runRefresh = useCallback((verifySession: boolean, force = true) => {
     const generation = privateSessionGeneration();
     if (!verifySession) {
-      runRefreshReads(generation, forceDetail);
+      runRefreshReads(generation, force);
       return;
     }
     void recheck().then((verified) => {
       if (!verified) return;
-      runRefreshReads(generation, forceDetail);
+      runRefreshReads(generation, force);
     });
   }, [recheck, runRefreshReads]);
   const refresh = useCallback(() => {
@@ -980,7 +980,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           : "{issue} is ready for your approval.").replace("{issue}", first.issue));
     },
   );
-  const homeCount =
+  const knownHomeCount =
     useHomeCount(
       privateAssistantView ? undefined : overviewState.data?.needs_me,
       countNonLegacyRequests(decisions.pending, decisions.externalApprovalReceipts),
@@ -989,6 +989,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     ) +
     (!readOnly && documentFollowUps?.status === "ready" ? documentFollowUps.pending.length : 0) +
     (templateReviewCanApprove ? templatePendingCount : 0);
+  const homeCount = overviewState.assignmentRead ? undefined : knownHomeCount;
   // CAD-2103: the Browser tab's failures reach the person here.
   useEffect(() => onBrowserAlert((text) => say("err", t(text))), [say, t]);
 
@@ -1539,6 +1540,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             <NotificationInbox
               authEpoch={authEpoch}
               localAssignmentTodos={privateAssistantView ? undefined : overviewState.data?.local_assignment_todos}
+              assignmentStatus={overviewState.assignmentRead?.status}
               onOpenIssue={openHomeWork}
             />
           )}

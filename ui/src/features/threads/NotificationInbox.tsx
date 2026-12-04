@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import "./notifications.css";
 import Button from "../../ui/Button";
 import Select from "../../ui/Select";
@@ -9,6 +9,7 @@ import { navigate, useHref } from "../../lib/useLocation";
 import { useTranslate } from "../../lib/locale";
 import { ApiError } from "../../lib/api";
 import type { HostedLocalAssignmentTodo } from "../../lib/types";
+import type { AssignmentReadStatus } from "../../lib/useDeferredOverview";
 import { localAssignmentFingerprint } from "../home/todoLocal";
 import {
   humanNotifications,
@@ -216,10 +217,12 @@ export function activeRoom(): string | null {
 export default function NotificationInbox({
   authEpoch,
   localAssignmentTodos,
+  assignmentStatus,
   onOpenIssue,
 }: {
   authEpoch: string;
   localAssignmentTodos?: readonly HostedLocalAssignmentTodo[];
+  assignmentStatus?: AssignmentReadStatus;
   onOpenIssue?: (id: string) => void;
 }) {
   const t = useTranslate();
@@ -467,6 +470,11 @@ export default function NotificationInbox({
     if (!humanId) return;
     setReadAssignmentKeys(readAssignmentAlertKeys(humanId));
   }, [humanId]);
+
+  useLayoutEffect(() => {
+    if (localAssignmentTodos !== undefined) return;
+    for (const key of seenAssignmentKeys.current) toast.clear(`hla:${key}`);
+  }, [localAssignmentTodos, toast]);
 
   useEffect(() => {
     if (!inbox || localAssignmentTodos === undefined) return;
@@ -807,7 +815,12 @@ export default function NotificationInbox({
         </div>
         {notice !== null && <p className="settings-note" role="status">{t(notice)}</p>}
         <div className="notification-list">
-          {groups.length === 0 && visibleAssignmentAlerts.length === 0 && (
+          {assignmentStatus && (
+            <p className="settings-note" role="status">
+              {t(assignmentStatus === "loading" ? "Loading assignments…" : "Assignments unavailable")}
+            </p>
+          )}
+          {!assignmentStatus && groups.length === 0 && visibleAssignmentAlerts.length === 0 && (
             <div className="notification-empty">
               <span className="notification-empty-icon"><IconCheck size={18} /></span>
               <div>

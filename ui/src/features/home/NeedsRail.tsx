@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useWriteBlock } from "../auth/WriteGate";
-import type { ResourceState } from "../../lib/cache";
-import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssignmentTodo, ManagedDeliveryTarget, Overview } from "../../lib/types";
+import type { HomeOverview } from "../../lib/useDeferredOverview";
+import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssignmentTodo, ManagedDeliveryTarget } from "../../lib/types";
 import { activityTimeMs } from "../../lib/fmt";
 import { ageWords, kindSpec, stagedNeed, todoSplit, updateTitle, withStaged, type HomeNeed } from "./needs";
 import StagedWriteDetail, { noticeText } from "../decisions/StagedWriteDetail";
@@ -42,7 +42,6 @@ import {
   useTodoLocal,
 } from "./todoLocal";
 import { resources } from "../../lib/resources";
-import { useResource } from "../../lib/useResource";
 import type { HostedTemplateList, HostedTemplateRail } from "../templates/HostedTemplateReview";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import Link from "../../ui/Link";
@@ -99,7 +98,7 @@ export default function NeedsRail({
   onClearDeepLinkAction,
 }: {
   /** Only Master Home supplies the existing operator overview. */
-  overview?: ResourceState<Overview>;
+  overview?: HomeOverview;
   documentFollowUps?: DocumentFollowUpState;
   managedDelivery?: ManagedDeliveryActivity;
   readOnly: boolean;
@@ -140,11 +139,7 @@ export default function NeedsRail({
   const t = useTranslate();
   const privateHome = overview === undefined;
   const overviewData = overview?.data;
-  const deferredAssignments = useResource(resources.localAssignmentTodos);
-  const assignmentsPending = overviewData?.local_assignment_todos_deferred === true &&
-    overviewData.local_assignment_todos === undefined && deferredAssignments.status !== "failed";
-  const assignmentsFailed = overviewData?.local_assignment_todos_deferred === true &&
-    overviewData.local_assignment_todos === undefined && deferredAssignments.status === "failed";
+  const assignmentRead = overview?.assignmentRead;
   const deliveryCards = !readOnly ? managedDelivery?.cards ?? NO_DELIVERY_CARDS : NO_DELIVERY_CARDS;
   const deliveryLoading = !readOnly && managedDelivery?.loading === true;
   const activeDeliveryTarget = deliveryTarget && !readOnly && managedDelivery?.targets.some(
@@ -348,21 +343,15 @@ export default function NeedsRail({
     [rawLocalAssignments, local],
   );
 
+  const visibleTodoTarget = todoTarget?.kind === "local_assignment" &&
+    !localAssignmentTodos.some((item) => item.issue_id === todoTarget.item.issue_id &&
+      localAssignmentFingerprint(item) === localAssignmentFingerprint(todoTarget.item))
+    ? null
+    : todoTarget;
   useEffect(() => {
-    if (todoTarget?.kind === "need" && !cards.some((n) => n.key === todoTarget.key)) {
-      setTodoTarget(null);
-    }
-    if (
-      todoTarget?.kind === "local_assignment" &&
-      !localAssignmentTodos.some(
-        (item) =>
-          item.issue_id === todoTarget.item.issue_id &&
-          localAssignmentFingerprint(item) === localAssignmentFingerprint(todoTarget.item),
-      )
-    ) {
-      setTodoTarget(null);
-    }
-  }, [todoTarget, cards, localAssignmentTodos]);
+    if ((todoTarget?.kind === "need" && !cards.some((n) => n.key === todoTarget.key)) ||
+      (todoTarget !== null && visibleTodoTarget === null)) setTodoTarget(null);
+  }, [todoTarget, cards, visibleTodoTarget]);
 
   const pendingTemplates = useMemo(() => templateList?.pending ?? [], [templateList?.pending]);
   const approvedTemplates = useMemo(() => templateList?.approved ?? [], [templateList?.approved]);
@@ -438,6 +427,7 @@ export default function NeedsRail({
   const waitingReceipts = countNonLegacyRequests(pendingToolReceipts, staged.externalApprovalReceipts);
   const count = pending.length + waitingReceipts + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
   const countKnown =
+    !assignmentRead &&
     !deliveryLoading &&
     (Boolean(overviewData) ||
       (privateHome &&
@@ -737,7 +727,7 @@ export default function NeedsRail({
   const actionSourcesKnown =
     (!overview || (overviewData != null && (overview.status === "ok" || overview.status === "empty"))) &&
     !deliveryLoading &&
-    !assignmentsPending && !assignmentsFailed &&
+    !assignmentRead &&
     !stagedLoading && !stagedFailed &&
     (!documentFollowUps || documentFollowUps.status === "ready") &&
     (!templateList || (!templateList.loading && !templateList.error)) &&
@@ -785,13 +775,14 @@ export default function NeedsRail({
       {overview && !overviewData && overview.status !== "failed" && (
         <p className="rail-state-card">{t("Reading what needs you…")}</p>
       )}
-      {assignmentsPending && pending.length === 0 && (
-        <p className="rail-state-card">{t("Reading what needs you…")}</p>
+      {assignmentRead?.status === "loading" && pending.length === 0 && (
+        <p className="rail-state-card" role="status">{t("Loading assignments…")}</p>
       )}
-      {assignmentsFailed && (
-        <p className="rail-state-card fail" role="alert">
-          {t("The list couldn't be loaded. It will try again.")}{" "}
-          <button type="button" className="lnk" onClick={() => void resources.localAssignmentTodos.refresh()}>{t("Retry")}</button>
+      {assignmentRead?.status === "unavailable" && (
+        <p className="rail-state-card warn" role="status">
+          {t("Assignments unavailable")}{assignmentRead.retry && (
+            <>{" "}<button type="button" className="lnk" onClick={assignmentRead.retry}>{t("Retry")}</button></>
+          )}
         </p>
       )}
       {stagedLoading && pending.length === 0 && (!overview || overviewData) && (
@@ -1168,7 +1159,7 @@ export default function NeedsRail({
         />
       )}
       <RailTodoDrawer
-        target={todoTarget}
+        target={visibleTodoTarget}
         needs={cards}
         readOnly={readOnly}
         canLocalDispatch={canLocalDispatch}

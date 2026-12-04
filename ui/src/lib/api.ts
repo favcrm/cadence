@@ -882,7 +882,7 @@ export const api = {
   meta: (withOperator = false, signal?: AbortSignal) =>
     get<Meta>(withOperator ? "/api/meta?operator=1" : "/api/meta", signal),
   overview: () => get<Overview>("/api/overview?defer=local_assignment_todos"),
-  localAssignmentTodos: () => get<{ local_assignment_todos: NonNullable<Overview["local_assignment_todos"]> }>("/api/overview/local-assignment-todos"),
+  localAssignmentTodos: () => get<unknown>("/api/overview/local-assignment-todos"),
   myWork: (query: string, signal?: AbortSignal) => get<MyWorkPayload>(`/api/my-work?${query}`, signal),
   myWorkIssue: (id: string) => get<MyWorkMembership>(`/api/my-work/issues/${encodeURIComponent(id)}`),
   projects: () => get<{ projects: Project[] }>("/api/projects"),

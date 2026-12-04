@@ -4,11 +4,11 @@ import { AttachmentNamesContext, SkillDraftReviewContext, homeToolWrites } from 
 import { useHomeSkillReview } from "./HomeSkillReview";
 import { activityAfterStagedTool, attachmentNames, stagedActionId } from "./turnCards";
 import { api, ApiError } from "../../lib/api";
-import type { ResourceState } from "../../lib/cache";
+import type { HomeOverview } from "../../lib/useDeferredOverview";
 import { resources, threadReader } from "../../lib/resources";
 import { useQuery } from "../../lib/useResource";
 import { useTranslate } from "../../lib/locale";
-import type { Agent, MasterAppOrigin, MasterCommandResult, MasterState, Overview, ThreadRef } from "../../lib/types";
+import type { Agent, MasterAppOrigin, MasterCommandResult, MasterState, ThreadRef } from "../../lib/types";
 import Link from "../../ui/Link";
 import Md from "../../ui/Md";
 import { IconCaret } from "../../ui/icons";
@@ -815,7 +815,7 @@ export default function Home({
   /** The verified session's id — scopes the member-chat store so a
    *  re-login as another member never reads the previous chat. */
   sessionId?: string | null;
-  overview: ResourceState<Overview>;
+  overview: HomeOverview;
   managedDelivery?: ManagedDeliveryActivity;
   documentFollowUps?: DocumentFollowUpState;
   onOpenIssue: (id: string) => void;
@@ -968,7 +968,7 @@ function MasterHome({
   deepLinkActionId?: string | null;
   onClearDeepLinkAction?: () => void;
   operator?: boolean | null;
-  overview: ResourceState<Overview>;
+  overview: HomeOverview;
   managedDelivery?: ManagedDeliveryActivity;
   documentFollowUps?: DocumentFollowUpState;
   onOpenIssue: (id: string) => void;

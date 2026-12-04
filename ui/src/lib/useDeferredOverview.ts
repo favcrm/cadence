@@ -1,31 +1,51 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { ResourceState } from "./cache";
+import { privateReadsAllowed } from "./privateSession";
 import { resources } from "./resources";
 import type { Overview } from "./types";
 import { useResource } from "./useResource";
 
-/** Join the optional owner-only projection to the overview consumed by Home. */
-export function useDeferredOverview(overview: ResourceState<Overview>, enabled: boolean, wanted: boolean): ResourceState<Overview> {
-  const deferred = useResource(resources.localAssignmentTodos);
-  const lastRequested = useRef<Overview | null>(null);
+type AssignmentRead = { status: "loading" } | { status: "unavailable"; retry?: () => void };
+export type AssignmentReadStatus = AssignmentRead["status"];
+export type HomeOverview = ResourceState<Overview> & { assignmentRead?: AssignmentRead };
+
+const projection = resources.localAssignmentTodos;
+const loading = { status: "loading" } as const;
+const unavailable = { status: "unavailable" } as const;
+const retryable = { ...unavailable, retry: projection.refresh };
+
+/** One owner projection for every committed Overview, shared by the rail, nav and bell. */
+export function useDeferredOverview(overview: ResourceState<Overview>, enabled: boolean): HomeOverview {
+  const read = useResource(projection);
+  const requested = useRef<Overview | null>(null);
   const data = overview.data;
   const marked = data?.local_assignment_todos_deferred === true;
+  const expected = enabled && privateReadsAllowed() && marked;
+  const fresh = expected && (overview.status === "ok" || overview.status === "empty");
 
   useEffect(() => {
-    if (!enabled || (data && !marked)) {
-      lastRequested.current = null;
-      resources.localAssignmentTodos.reset();
+    if (!fresh) {
+      requested.current = null;
+      if (!read.discarded && (read.inFlight || read.status !== "loading")) projection.reset();
       return;
     }
-    if (wanted && data && marked && lastRequested.current !== data) {
-      lastRequested.current = data;
-      // A new overview may have overtaken an in-flight projection read.
-      void resources.localAssignmentTodos.invalidate();
-    }
-  }, [data, enabled, marked, wanted]);
+    // Let one request settle before taking the latest snapshot. A refusal
+    // latches in the private cache until the session is re-admitted.
+    if (read.discarded || read.inFlight || (requested.current === data && read.status !== "loading")) return;
+    requested.current = data;
+    projection.reset();
+    void projection.refresh();
+  }, [data, fresh, read.discarded, read.inFlight, read.status]);
 
+  const current = requested.current === data;
+  const rows = fresh && current ? read.data ?? undefined : undefined;
+  const assignmentRead = !expected || rows !== undefined ? undefined
+    : !fresh || read.discarded ? unavailable
+    : current && read.status === "failed" ? retryable
+    : loading;
   return useMemo(() => {
-    if (!data || !marked || !enabled || deferred.data === null) return overview;
-    return { ...overview, data: { ...data, local_assignment_todos: deferred.data } };
-  }, [overview, data, marked, enabled, deferred.data]);
+    if (!data || !marked) return overview;
+    const joined = rows === data.local_assignment_todos ? data : { ...data, local_assignment_todos: rows };
+    return joined === data && !assignmentRead ? overview : { ...overview, data: joined, assignmentRead };
+  }, [overview, data, marked, rows, assignmentRead]);
 }
