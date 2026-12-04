@@ -94,6 +94,7 @@ type Open =
   | { path: string; kind: "file"; page: WikiPage };
 
 type OpenError = { status: number; message: string; at?: string };
+const ROOT_CRUMB_LINK = ".wk-crumbs > a:first-child";
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -398,6 +399,7 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
               open={open}
               error={openError}
               path={current}
+              at={route.at}
               dir={dir}
               navHref={navHref}
               readOnly={readOnly}
@@ -475,6 +477,7 @@ function BrowsePane({
   open,
   error,
   path,
+  at,
   dir,
   navHref,
   readOnly,
@@ -498,6 +501,7 @@ function BrowsePane({
   open: Open | null;
   error: OpenError | null;
   path: string;
+  at?: string;
   dir: string;
   navHref: (route: Route) => string;
   readOnly: boolean;
@@ -521,28 +525,28 @@ function BrowsePane({
   const [busy, setBusy] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const [receipt, setReceipt] = useState<(DeleteReceipt & { folder: string }) | null>(null);
-  const openingRootFocus = useRef<string | null>(null);
+  const openingRootFocus = useRef<{ href: string; path: string; at: string | undefined } | null>(null);
   const rememberOpeningRoot = useCallback((shell: HTMLDivElement | null) => {
     if (!shell) return;
     return () => {
-      const focused = shell.ownerDocument.activeElement;
-      if (focused instanceof HTMLAnchorElement && shell.contains(focused)) {
-        openingRootFocus.current = focused.href;
+      const root = shell.querySelector<HTMLAnchorElement>(ROOT_CRUMB_LINK);
+      if (root && shell.ownerDocument.activeElement === root) {
+        openingRootFocus.current = { href: root.href, path, at };
       }
     };
-  }, []);
+  }, [path, at]);
   const opening = !open && !error;
   useLayoutEffect(() => {
-    if (opening) return;
-    // The final toolbar depends on the admitted kind; carry focus only from
-    // the temporary root link to the same navigation target.
-    const href = openingRootFocus.current;
+    // The final toolbar depends on the admitted kind. Carry focus only for
+    // this opening, and only to the same rendered navigation target.
+    const focus = openingRootFocus.current;
     openingRootFocus.current = null;
+    if (opening || !focus || focus.path !== path || focus.at !== at) return;
     const pane = paneRef.current;
-    if (!href || !pane || pane.ownerDocument.activeElement !== pane.ownerDocument.body) return;
-    const root = pane.querySelector<HTMLAnchorElement>(".wk-crumbs > a:first-child");
-    if (root?.href === href) root.focus({ preventScroll: true });
-  }, [opening, paneRef]);
+    if (!pane || pane.ownerDocument.activeElement !== pane.ownerDocument.body) return;
+    const root = pane.querySelector<HTMLAnchorElement>(ROOT_CRUMB_LINK);
+    if (root?.href === focus.href) root.focus({ preventScroll: true });
+  }, [opening, path, at, paneRef]);
   useEffect(() => { setReceipt(null); setAccessOpen(false); }, [path]);
   useEffect(() => onPrivateReadsPaused(() => setReceipt(null)), []);
   const createContext = async () => {
