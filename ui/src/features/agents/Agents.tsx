@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ResourceState } from "../../lib/cache";
 import { issueIndex } from "../../lib/scope";
 import { useTranslate } from "../../lib/locale";
@@ -74,6 +74,7 @@ export default function Agents({
   tab,
   routineAgent,
   recruit,
+  recruitRole,
   ask,
   onAsk,
   onOpenAgent: setOpen,
@@ -100,6 +101,7 @@ export default function Agents({
   tab: AgentTab;
   routineAgent?: typeof PERSONAL_ALIAS;
   recruit: boolean;
+  recruitRole?: string;
   ask: boolean;
   onAsk: () => void;
   /** `tab` lands on a section instead of the chat (the company Master has no chat yet). */
@@ -115,7 +117,19 @@ export default function Agents({
   const [creating, setCreating] = useState(false);
   const [picked, setPicked] = useState<AgentRole | null>(null);
   const [joined, setJoined] = useState<{ profile: HiredProfile; role: AgentRole } | null>(null);
+  const consumedRecruitRole = useRef<string | null>(null);
   const roles = useAgentRoles();
+  useEffect(() => {
+    if (!recruit || !recruitRole) {
+      consumedRecruitRole.current = null;
+      return;
+    }
+    if (!roles.data || picked || consumedRecruitRole.current === recruitRole) return;
+    const match = roles.data.roles.find((r) => r.id === recruitRole);
+    if (!match) return;
+    consumedRecruitRole.current = recruitRole;
+    setPicked(match);
+  }, [recruit, recruitRole, roles.data, picked]);
   const installed = useQuery(resources.apps);
   const boardBlock = useContext(WriteGate);
   const hireBlock = useContext(HireBlock);

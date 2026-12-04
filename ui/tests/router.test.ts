@@ -548,3 +548,38 @@ equal(readLocation("/projects/cadence", "?view=list").route, { screen: "projects
   equal(locationHref(goTo(staged, { screen: "workspaceAppKey", appKey: "crm" }), "?stage=in_review&keep=1", staged.route), "/apps/crm?keep=1", "leaving project Documents for an app drops stage");
   equal(locationHref(goTo(archived, { screen: "threads" }), "?archived=1&keep=1", archived.route), "/threads?keep=1", "leaving project Documents for threads drops archived");
 }
+
+// Marketplace handoff: /agents?recruit=1&role=<slug> pre-selects a catalogue role and cleans up on exit.
+{
+  const recruit = readLocation("/agents", "?recruit=1&role=quotation");
+  equal(
+    recruit.route,
+    { screen: "agents", alias: null, recruit: true, recruitRole: "quotation" },
+    "readLocation parses ?recruit=1&role=quotation",
+  );
+  equal(
+    locationHref(recruit, "?recruit=1&role=quotation"),
+    "/agents?recruit=1&role=quotation",
+    "/agents?recruit=1&role=quotation round-trips",
+  );
+  equal(
+    readLocation("/agents", "?recruit=1&role=BAD%20ROLE").route,
+    { screen: "agents", alias: null, recruit: true },
+    "malformed recruit role slug is ignored",
+  );
+  equal(
+    readLocation("/agents", "?role=quotation").route,
+    { screen: "agents", alias: null },
+    "role without recruit=1 is ignored",
+  );
+  equal(
+    locationHref(goTo(recruit, { screen: "agents", alias: null }), "?recruit=1&role=quotation", recruit.route),
+    "/agents",
+    "closing recruit drops both ?recruit= and ?role=",
+  );
+  equal(
+    locationHref(goTo(recruit, { screen: "threads" }), "?recruit=1&role=quotation&keep=1", recruit.route),
+    "/threads?keep=1",
+    "leaving /agents?recruit=1&role=quotation to /threads drops ?recruit= and ?role=",
+  );
+}

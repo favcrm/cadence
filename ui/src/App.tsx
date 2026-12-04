@@ -2032,6 +2032,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             tab={route.tab ?? "overview"}
             routineAgent={route.routineAgent}
             recruit={route.recruit === true}
+            recruitRole={route.recruitRole}
             ask={route.ask === true}
             onAsk={() =>
               update((c) => ({ ...c, route: { screen: "agents", alias: null, ask: true } }))
