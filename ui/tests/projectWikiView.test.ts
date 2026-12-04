@@ -364,8 +364,12 @@ async function run() {
   const folderIsEmpty = () => host.textContent?.includes("This folder is empty");
   const hasPendingStatus = () => Array.from(host.querySelectorAll("[role='status']"))
     .some((status) => status.textContent === "Loading workspace files…" && !status.classList.contains("sr-only"));
+  const paintStatus = () => React.act(async () => {
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())));
+  });
 
   await renderWikiFolder("projects");
+  await paintStatus();
   const readyLink = host.querySelector<HTMLAnchorElement>(".wk-pane .wk-frow a");
   assert(readyLink && hasPendingStatus() && !host.querySelector(".wk-pane h2"), "ready folder links remain usable beside a quiet status, not a placeholder Workspace files card");
   readyLink.focus();
@@ -373,6 +377,7 @@ async function run() {
   assert(document.activeElement === readyLink && !hasPendingStatus() && !folderIsEmpty(), "empty workspace results do not remount the active folder row or claim the folder is empty");
 
   await renderWikiFolder("projects/no-files");
+  await paintStatus();
   assert(hasPendingStatus() && !folderIsEmpty(), "a folder with no classic entries is not yet known empty");
   await settleManaged("projects/no-files", json({ files: [] }));
   assert(folderIsEmpty() && !hasPendingStatus(), "two successful empty reads render the folder empty state");

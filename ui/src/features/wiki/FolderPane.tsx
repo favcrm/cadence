@@ -91,9 +91,19 @@ export default function FolderPane({
   const managed = managedPath !== undefined;
   const { rows: managedRows, error: managedError } = useManagedFiles({ path: managedPath }, managed);
   const loadingFiles = managedRows === null && managedError === null;
+  const [statusReady, setStatusReady] = useState(false);
+  useEffect(() => {
+    if (!managed || !loadingFiles || statusReady) return;
+    // Let the empty live region paint before inserting its first message.
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => setStatusReady(true));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [managed, loadingFiles, statusReady]);
+  const filesStatus = loadingFiles && statusReady ? t("Loading workspace files…") : null;
   const workspaceFiles = managed && <>
-    <p role="status" className={loadingFiles ? "text-label text-ink-500" : "sr-only"}>
-      {loadingFiles ? t("Loading workspace files…") : null}
+    <p role="status" aria-atomic="true" className={filesStatus ? "text-label text-ink-500" : "sr-only"}>
+      {filesStatus}
     </p>
     {managedError ? <p role="alert" className="text-fail">{managedError}</p>
       : managedRows?.length ? <ManagedFileResults rows={managedRows} navHref={navHref} /> : null}
