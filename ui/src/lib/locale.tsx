@@ -3576,6 +3576,8 @@ Object.assign(zhTW, {
   "Uses its role instructions and connected app skills on demand.": "按角色指示與已連接的應用技能按需運作。",
   "Owner approval required before external sends": "對外傳送或發佈前須由擁有者審批",
   "Disabled tool groups: {groups}": "已停用工具群組：{groups}",
+  "Customize job & capabilities": "自訂職責與能力設定",
+  "Customize job, model & capabilities": "自訂職責、模型與能力",
   "Design": "設計",
   "Business": "商務",
   "Engineering": "工程",
