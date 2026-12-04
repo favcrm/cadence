@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslate } from "../../lib/locale";
 import { useWriteBlock } from "../auth/WriteGate";
 import { resources } from "../../lib/resources";
@@ -6,7 +6,7 @@ import { carriesSecret } from "../app-shell/chat/directive";
 import { DateCalendarInput } from "../../ui/DateCalendarInput";
 import { localTimeZoneShort, type DateCalendarMode } from "../../ui/dateCalendarModel";
 import { TurnCard, type CardDensity, type CardTone } from "../../ui/TurnCard";
-import { sendToMaster } from "./send";
+import { memberSurfaceRef, sendToMaster, SurfaceSenderContext } from "./send";
 import { newMessageId, type FormStatus, type ThreadEntry } from "./thread";
 import {
   ACTION_MARK,
@@ -35,14 +35,14 @@ import {
  * The answer is the operator's chat message citing the form (`refs` kind `surface`).
  */
 
-const DRAFT = (seq: number) => `cadence.form.${seq}`;
+const DRAFT = (key: string | number) => `cadence.form.${key}`;
 function clock(at: string | null): string {
   if (!at) return "";
   const d = new Date(at);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-function readDraft(seq: number): Data | null {
+function readDraft(seq: string | number): Data | null {
   try {
     const raw = window.localStorage.getItem(DRAFT(seq));
     const v: unknown = raw ? JSON.parse(raw) : null;
@@ -51,7 +51,7 @@ function readDraft(seq: number): Data | null {
     return null;
   }
 }
-function writeDraft(seq: number, data: Data | null): void {
+function writeDraft(seq: string | number, data: Data | null): void {
   try {
     if (data) window.localStorage.setItem(DRAFT(seq), JSON.stringify(data));
     else window.localStorage.removeItem(DRAFT(seq));
@@ -71,10 +71,13 @@ export default function AgentForm({
   density?: CardDensity;
 }) {
   const t = useTranslate();
+  const sender = useContext(SurfaceSenderContext);
+  const memberRef = sender ? memberSurfaceRef(entry) : null;
+  const draftKey = sender ? `${sender.draftScope}:${memberRef?.form ?? entry.seq}` : entry.seq;
   const block = useWriteBlock(false);
   const surface = useMemo(() => parse(entry), [entry]);
   const open = status.state === "open" || status.state === "failed";
-  const [local, setLocal] = useState<Data>(() => (surface ? { ...surface.data, ...(open ? readDraft(entry.seq) ?? {} : {}) } : {}));
+  const [local, setLocal] = useState<Data>(() => (surface ? { ...surface.data, ...(open ? readDraft(draftKey) ?? {} : {}) } : {}));
   const answer = status.state === "sent" ? status.answer : null;
   const answered = useMemo(
     () => (surface && answer !== null ? answeredData(walk(surface.comps), surface.data, answer) : null),
@@ -87,12 +90,12 @@ export default function AgentForm({
   const tzShort = useMemo(() => localTimeZoneShort(), []);
 
   useEffect(() => {
-    if (status.state === "sent" || status.state === "closed") writeDraft(entry.seq, null);
+    if (status.state === "sent" || status.state === "closed") writeDraft(draftKey, null);
     if (status.state === "open") sent.current = false;
-  }, [status.state, entry.seq]);
+  }, [status.state, draftKey]);
   const root = useRef<HTMLElement>(null);
 
-  if (!surface) {
+  if (!surface || (sender && !memberRef)) {
     return (
       <div className="agentform-fallback text-secondary text-ink-300 whitespace-pre-wrap break-words" data-kind="form-fallback">
         {entry.text}
@@ -109,13 +112,13 @@ export default function AgentForm({
       !buttons.some((button) => button.child === c.id),
   );
   const titleText = titleComp ? asText(resolve(titleComp.text, data)) : "";
-  const disabled = status.state !== "open" || block !== null;
+  const disabled = status.state !== "open" || block !== null || (sender !== null && !sender.canSend);
 
   const update = (path: string | null, value: unknown) => {
     if (path === null || disabled) return;
     const next = setAt(data, path, value);
     setLocal(next);
-    writeDraft(entry.seq, next);
+    writeDraft(draftKey, next);
     setErrors({});
   };
 
@@ -167,10 +170,13 @@ export default function AgentForm({
       return;
     }
     const text = [`Form answer (${surface.id}):`, ...lines].join("\n") + ACTION_MARK + json;
-    writeDraft(entry.seq, null);
+    writeDraft(draftKey, null);
     sent.current = true;
-    const conversation = resources.masterThread.get().data?.conversation;
-    void sendToMaster(text, message.current, [{ kind: "surface", id: String(entry.seq) }], undefined, conversation);
+    if (sender && memberRef) sender.send(text, message.current, memberRef);
+    else if (!sender) {
+      const conversation = resources.masterThread.get().data?.conversation;
+      void sendToMaster(text, message.current, [{ kind: "surface", id: String(entry.seq) }], undefined, conversation);
+    }
   };
 
   const onFormSubmit = (e: FormEvent) => {
@@ -377,7 +383,7 @@ export default function AgentForm({
       : status.state === "closed"
         ? { tone: "muted", text: t("Closed") }
         : status.state === "failed"
-          ? { tone: "fail", text: t("Not sent") }
+          ? { tone: "fail", text: t(status.pending.delivery === "unconfirmed" ? "Delivery unconfirmed" : "Not sent") }
           : status.state === "sending"
             ? { tone: "muted", text: t("Sending…") }
             : { tone: "accent", text: t("Waiting for you") };
@@ -419,7 +425,7 @@ export default function AgentForm({
         open && primaryButton ? (
           status.state === "failed" ? (
             <div className="agentform-foot">
-              <span className="text-micro text-fail" role="alert">{status.pending.error ?? t("Not sent")}</span>
+              <span className="text-micro text-fail" role="alert">{status.pending.delivery === "unconfirmed" ? t("Delivery unconfirmed") : status.pending.error ?? t("Not sent")}</span>
               <span className="text-micro text-ink-500">{t("Use Retry on your message below.")}</span>
             </div>
           ) : (

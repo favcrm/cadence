@@ -2,6 +2,7 @@ import { api, ApiError, type MemberAssistHistory, type MemberAssistSend } from "
 import { type Resource, type ResourceState } from "../../lib/cache";
 import { cache } from "../../lib/resources";
 import { usingPrivateOperation, type PrivateOperation } from "../../lib/privateSession";
+import type { ThreadRef } from "../../lib/types";
 import {
   addPending,
   asEntry,
@@ -460,6 +461,7 @@ export function sendToAssistant(
   message = newMessageId(),
   operation?: PrivateOperation,
   attachments?: PendingAttachment[],
+  surface?: { refs: ThreadRef[]; conversation: string },
 ): Promise<MemberSendReceipt> {
   const body = text.trim();
   if (!body) return Promise.resolve({ ok: false, error: "Nothing to send." });
@@ -467,6 +469,13 @@ export function sendToAssistant(
     ? attachments.map((attachment) => ({ id: attachment.id }))
     : undefined;
   const store = memberThreadStore(scope);
+  if (surface && (store.get().data?.conversation !== surface.conversation ||
+      surface.refs.length !== 1 || surface.refs[0].kind !== "surface" ||
+      !/^[1-9]\d*$/.test(surface.refs[0].id) ||
+      typeof surface.refs[0].form !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(surface.refs[0].form))) {
+    return Promise.resolve({ ok: false, error: "The form conversation is unavailable." });
+  }
   // The same-message pending row THIS scope already holds may carry an
   // earlier attempt's `delivery` observation (member-local; the shared
   // `addPending` would drop it when it replaces the row). Capture it
@@ -495,7 +504,7 @@ export function sendToAssistant(
     try {
       op.assertCurrent();
       memberWrite(store, (s) => {
-        const added = addPending(s, message, body, Date.now(), undefined, attachments) as MemberThreadState;
+        const added = addPending(s, message, body, Date.now(), surface?.refs, attachments, undefined, surface?.conversation) as MemberThreadState;
         return previousDelivery === undefined
           ? added
           : {
@@ -505,9 +514,18 @@ export function sendToAssistant(
               ),
             };
       });
-      const receipt: MemberAssistSend = await api.memberAssistSend(body, message, wireAttachments);
-      op.assertCurrent();
-      const receiptScope = receiptScopeOf(receipt, message);
+      let receiptScope: MemberSendReceipt;
+      if (surface) {
+        const receipt = await api.threadSend("master", body, message, surface.refs, undefined, surface.conversation, undefined, op);
+        op.assertCurrent();
+        receiptScope = receipt.ok === true && receipt.message === message
+          ? { ok: true, message }
+          : { ok: false, unconfirmed: true, error: "the send receipt was not usable" };
+      } else {
+        const receipt: MemberAssistSend = await api.memberAssistSend(body, message, wireAttachments);
+        op.assertCurrent();
+        receiptScope = receiptScopeOf(receipt, message);
+      }
       if (!receiptScope.ok) {
         // A 2xx that cannot bind to THIS send — missing/mismatched
         // message id or an empty/absent stored state — proves nothing

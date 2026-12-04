@@ -487,7 +487,7 @@ export function ThreadItemView({
             <OperatorText text={formAnswerText(item.entry.text, refs)} highlightSkillCommand={highlightSkillCommand} />
             <AttachmentRows files={files} sent />
           </div>
-          {isFormAnswer(refs) && <div className="text-micro text-ink-500 mt-1">{t("Answered with the form")}</div>}
+          {!item.formUnbound && isFormAnswer(refs) && <div className="text-micro text-ink-500 mt-1">{t("Answered with the form")}</div>}
           <RefChips refs={refs} onOpenIssue={onOpenIssue} />
         </Bubble>
       );

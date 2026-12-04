@@ -1254,6 +1254,7 @@ export interface MasterModels {
 export interface ThreadRef {
   kind: string;
   id: string;
+  form?: string;
 }
 
 /** CAD-2092: one bundled skill on a native agent detail payload. */
