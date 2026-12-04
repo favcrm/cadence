@@ -241,6 +241,11 @@ equal(
   'About artifact art-a (version 2) "Report", this passage:\n> Tuesday lunch is soft\n\nmake it softer',
   "body carries id, version and passage",
 );
+equal(
+  askBody("Can we ship without this?", [{ kind: "issue", id: "MOB-102" }]),
+  "Cited issue: MOB-102\n\nCan we ship without this?",
+  "a manual send gives the agent the confirmed issue without rewriting the user's words",
+);
 
 // Regression (worker transcript): grouping the RENDER must not change what
 // the canvas reads. The artifact card, the turn and the

@@ -69,6 +69,9 @@ async function main() {
   const { resources } = require("../src/lib/resources") as typeof import("../src/lib/resources");
   const {
     composerDraftState,
+    setComposerContent,
+    setComposerDraft,
+    setComposerRefs,
   } = require("../src/features/app-shell/chat/composerStore") as typeof import("../src/features/app-shell/chat/composerStore");
   const {
     extractIssueArtifactLinks,
@@ -400,6 +403,13 @@ async function main() {
 
     check(container.querySelector('[data-project-drill-sheet="MOB-101"]') !== null, "drill-in sheet renders MOB-101");
     equal(container.querySelector('[data-queue-pos]')?.textContent?.trim(), "1 / 2", "queue stepper shows 1 / 2");
+    const clickIssueAction = async (selector: string) => {
+      await act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+    };
+    await clickIssueAction("[data-issue-ask]");
+    equal(composerDraftState("comp1").text, "What needs to happen next on MOB-101?", "first issue suggests a question");
+    const unrelated = { kind: "topic", id: "Release" };
+    setComposerRefs("comp1", [...composerDraftState("comp1").refs, unrelated]);
 
     // Step forward via Next button.
     await act(async () => {
@@ -408,6 +418,41 @@ async function main() {
     await flush();
     check(container.querySelector('[data-project-drill-sheet="MOB-102"]') !== null, "Next steps to MOB-102");
     equal(container.querySelector('[data-queue-pos]')?.textContent?.trim(), "2 / 2", "queue stepper shows 2 / 2");
+    await clickIssueAction("[data-issue-ask]");
+    equal(
+      [composerDraftState("comp1").text, composerDraftState("comp1").refs],
+      ["What needs to happen next on MOB-102?", [unrelated, { kind: "issue", id: "MOB-102" }]],
+      "a different issue replaces an untouched question without losing unrelated refs",
+    );
+    const authored = "Can we ship without this?";
+    setComposerDraft("comp1", authored);
+    setComposerRefs("comp1", [{ kind: "issue", id: "MOB-102" }, unrelated]);
+    await clickIssueAction("[data-queue-prev]");
+    await act(async () => resources.issue("MOB-101").refresh());
+    await clickIssueAction("[data-issue-ask]");
+    equal(composerDraftState("comp1").refs[0]?.id, "MOB-102", "offering a new source keeps the old citation");
+    await clickIssueAction(".cv-issue-source-choice button:first-child");
+    equal(composerDraftState("comp1").refs[0]?.id, "MOB-102", "keeping the draft does not replace the citation");
+    await clickIssueAction("[data-issue-ask]");
+    setComposerDraft("comp1", `${authored} Please explain.`);
+    await clickIssueAction(".cv-issue-source-choice button:last-child");
+    equal(composerDraftState("comp1").refs[0]?.id, "MOB-102", "a stale decision cannot retarget a changed draft");
+    await clickIssueAction("[data-issue-ask]");
+    await clickIssueAction(".cv-issue-source-choice button:last-child");
+    equal(
+      [composerDraftState("comp1").text, composerDraftState("comp1").refs],
+      [`${authored} Please explain.`, [{ kind: "topic", id: "Release" }, { kind: "issue", id: "MOB-101" }]],
+      "confirmation changes only the issue source",
+    );
+    await clickIssueAction("[data-queue-next]");
+    await act(async () => resources.issue("MOB-102").refresh());
+    await clickIssueAction("[data-issue-ask]");
+    check(container.querySelector(".cv-issue-source-choice") !== null, "authored draft prompts on another issue");
+    setComposerContent("comp1", "", []);
+    await clickIssueAction("[data-issue-ask]");
+    equal(composerDraftState("comp1").text, "What needs to happen next on MOB-102?", "fresh Ask seeds the now empty draft");
+    check(container.querySelector(".cv-issue-source-choice") === null, "fresh Ask dismisses the superseded prompt");
+    setComposerContent("comp1", "", []);
 
     // Press Escape: peels off drill-in sheet while keeping Project Canvas open.
     await act(async () => {
@@ -543,6 +588,7 @@ async function main() {
         ),
       );
     });
+    check(container.querySelector<HTMLButtonElement>("[data-issue-ask]")?.disabled === true, "loading issue is not an actionable source");
     const loadingMatches = container.textContent?.match(/Loading issue/g) ?? [];
     equal(loadingMatches.length, 1, "unloaded issue shows single Loading issue indicator");
   } finally {
