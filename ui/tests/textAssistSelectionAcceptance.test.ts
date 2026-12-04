@@ -35,7 +35,7 @@ const minutes: ScreenPush = {
 };
 const minutesReceipt = {
   ...receipt, tag: "minutes", install_id: minutes.install_id, context_id: minutes.context_id, digest,
-  host_contract: "screen-records.v1", operations: ["records.update", "screen.route.patch"],
+  host_contract: "screen-records.v1", operations: ["records.list", "records.update", "screen.route.patch"],
   navigation: { section_query: "minutes", default_section: "all", sections: [{ id: "all", label: "All meetings" }] },
   display_scope_key: "e".repeat(64), display_session_key: "f".repeat(64), remote_images: [],
 };
@@ -46,6 +46,7 @@ type AssistRequest = { request_id: string; purpose: string; draft: string; selec
 const pending: Array<{ body: SelectionRequest; reply: (response: Response) => void }> = [];
 const assists: AssistRequest[] = [];
 const recordsActions: Array<{ operation: string; args: unknown }> = [];
+let nextRecordReply: Promise<Response> | null = null;
 let clearRequests = 0;
 let deferredClear: Promise<Response> | null = null;
 globalThis.fetch = async (path, init) => {
@@ -55,7 +56,9 @@ globalThis.fetch = async (path, init) => {
   if (String(path) === "/api/text-assist" && init?.method !== "POST") return Response.json({ purposes: ["content_draft", "summary"], context_version: 3 });
   if (String(path) === "/api/app-screen-services/call") {
     recordsActions.push(JSON.parse(String(init?.body)));
-    return Response.json({ status: "ok" });
+    const response = nextRecordReply;
+    nextRecordReply = null;
+    return response ?? Response.json({ status: "ok" });
   }
   if (String(path) === "/api/text-assist/selection") {
     const body: SelectionRequest = JSON.parse(String(init?.body));
@@ -170,6 +173,63 @@ async function meetingMinutesRoute() {
   const save = { record_id: record, expected_revision: 4, profile: { summary: "Summary suffix" }, consent_provenance: { method: "screen_form" } };
   await React.act(async () => port.receive({ v: 2, op: "call", id: "save", verb: "records.update", args: save }));
   assert(recordsActions.length === 1 && recordsActions[0].operation === "records.update" && JSON.stringify(recordsActions[0].args) === JSON.stringify(save), "only explicit Save updates the selected revision with the accepted text");
+
+  await meetingNavigationAuthority(port, record);
+}
+
+async function meetingNavigationAuthority(port: Port, initial: string) {
+  const frame = rootNode.querySelector("iframe")!;
+  const target = "next-meeting";
+  let activated = false;
+  const priorActivation = Object.getOwnPropertyDescriptor(navigator, "userActivation");
+  Object.defineProperty(navigator, "userActivation", { configurable: true, value: { get isActive() { return activated; } } });
+  const message = (id: string, verb: string, args: unknown) => port.receive({ v: 2, op: "call", id, verb, args });
+  const navigate = (id: string) => message(id, "screen.route.patch", { record_id: target });
+  const command = (record_id: string) => Response.json({ host_command: { operation: "screen.route.patch", args: { record_id } } });
+  const currentRecord = () => (port.sent.findLast(message => message.op === "screen")?.route as ScreenRoute | undefined)?.record_id;
+  const refused = (id: string, reason: string) => {
+    assert(port.sent.some(message => message.id === id && message.ok === false) && currentRecord() === initial && !port.closed, reason);
+  };
+  const prepare = async (id: string) => {
+    const recordCalls = recordsActions.length;
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    nextRecordReply = promise;
+    await React.act(async () => navigate(id));
+    assert(recordsActions.length === recordCalls + 1 && recordsActions.at(-1)?.operation === "screen.route.patch", "activated navigation reaches the record service");
+    return resolve;
+  };
+  try {
+    const before = recordsActions.length;
+    assert(document.activeElement === frame, "Minutes frame is focused before testing activation");
+    await React.act(async () => navigate("no-activation"));
+    refused("no-activation", "a focused frame cannot change meeting without user activation");
+    assert(recordsActions.length === before, "non-activated navigation does not reach the record service");
+
+    activated = true;
+    const mismatch = await prepare("wrong-target");
+    await React.act(async () => mismatch(command("unrequested-meeting")));
+    refused("wrong-target", "a service response cannot redirect navigation to another meeting");
+
+    const unfocused = await prepare("blurred-frame");
+    frame.blur();
+    assert(document.activeElement !== frame, "the iframe lost focus before the command arrived");
+    await React.act(async () => unfocused(command(target)));
+    refused("blurred-frame", "a matching navigation command still requires the editor to be focused");
+
+    frame.focus();
+    const allowed = await prepare("activated-route");
+    await React.act(async () => allowed(command(target)));
+    assert(port.sent.some(message => message.id === "activated-route" && message.ok === true) && currentRecord() === target, "the activated, focused request commits exactly its requested meeting");
+
+    await React.act(async () => setRoute({ section: "all", view: "list", record_id: initial, segment_id: null }));
+    nextRecordReply = Promise.resolve(command(target));
+    await React.act(async () => message("replayed-command", "records.list", {}));
+    refused("replayed-command", "a later unrelated record response cannot reuse the completed navigation");
+  } finally {
+    if (priorActivation) Object.defineProperty(navigator, "userActivation", priorActivation);
+    else Reflect.deleteProperty(navigator, "userActivation");
+    nextRecordReply = null;
+  }
 }
 
 async function cancelManualBrief() {
