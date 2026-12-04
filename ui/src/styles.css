@@ -5954,130 +5954,122 @@ button.turnsource:hover {
   }
 }
 
-/* CAD-3018: Scoped >_ Brand Pulse loading for screen first loads and full-view initial data gates.
-   Reveals after a 120ms anti-flash grace so fast cached reads never flicker. */
+/* CAD-3018 / CAD-3035: Frameless optical center-middle >_ Rifled Roll + Wake loading.
+   Opt-in motion keeps reduced-motion users static without flash; 120ms grace avoids flicker. */
 .screen-loading {
-  opacity: 0;
-  animation: screen-loading-reveal 160ms ease-out 120ms both;
+  opacity: 1;
 }
-.screen-loading--route {
+.screen-loading--route,
+.screen-loading--card {
+  flex: 1;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.85rem;
-  min-height: min(44vh, 22rem);
-  padding: 2.5rem 1.5rem;
+  gap: 0.75rem;
+  padding: 1.5rem 1.5rem 5vh;
   text-align: center;
-  border-radius: 0.75rem;
-  background: radial-gradient(
-    circle at 50% 45%,
-    color-mix(in srgb, var(--color-accent) 9%, transparent),
-    transparent 62%
-  );
+  background: transparent;
+  border: 0;
+}
+.screen-loading--route {
+  min-height: clamp(20rem, 64dvh, 42rem);
 }
 .screen-loading--card {
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 1rem 1.125rem;
-  border: 1px solid var(--color-ink-700);
-  background: var(--color-ink-875);
-}
-.screen-loading--card::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 2px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    transparent 30%,
-    var(--color-accent) 48%,
-    var(--color-info) 54%,
-    transparent 70%,
-    transparent 100%
-  );
-  background-size: 260% 100%;
-  animation: cad-card-sweep 2s ease-in-out infinite;
-  opacity: 0.55;
+  min-height: clamp(16rem, 52dvh, 34rem);
 }
 .screen-loading-label {
   font-size: var(--text-secondary);
   font-weight: 500;
-  color: var(--color-ink-300);
-}
-.screen-loading--card .screen-loading-label {
   color: var(--color-ink-400);
+  letter-spacing: -0.005em;
 }
-.brand-pulse-svg {
-  display: block;
+.brand-pulse-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  height: var(--brand-mark-size, 38px);
   flex: none;
 }
-.brand-pulse-ring {
-  fill: none;
-  stroke: color-mix(in srgb, var(--color-accent) 18%, transparent);
+.brand-pulse-stage {
+  position: relative;
+  display: block;
+  width: calc(var(--brand-mark-size, 38px) * 17 / 24);
+  height: var(--brand-mark-size, 38px);
+  perspective: 140px;
+  transform-style: preserve-3d;
 }
-.brand-pulse-arc {
-  fill: none;
-  stroke-linecap: round;
-  stroke-dasharray: 240 2600;
-  transform-origin: 512px 512px;
-  animation: cad-brand-orbit 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+.brand-pulse-chev,
+.brand-pulse-wake {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transform-origin: center center;
+  backface-visibility: visible;
 }
-.brand-pulse-chevron {
+.brand-pulse-wake {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+.brand-pulse-chev-path {
   fill: none;
+  stroke: var(--color-ink-200);
+  stroke-width: 3.6;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-dasharray: 585;
-  stroke-dashoffset: 0;
-  animation: cad-brand-chevron 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
-.brand-pulse-cursor {
-  transform-origin: 728px 696px;
-  animation: cad-brand-cursor 1.4s ease-in-out infinite;
+.brand-pulse-wake-path {
+  fill: none;
+  stroke: var(--color-ink-200);
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.brand-pulse-cur {
+  display: block;
+  width: calc(var(--brand-mark-size, 38px) * 11 / 24);
+  height: var(--brand-mark-size, 38px);
+  overflow: visible;
+  transform-origin: center center;
+}
+.brand-pulse-cur-rect {
+  fill: var(--color-ink-200);
 }
 @keyframes screen-loading-reveal {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-@keyframes cad-card-sweep {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+@keyframes cad-bullet-roll {
+  0%, 16% { transform: translateX(0px) rotateX(0deg); }
+  46% { transform: translateX(2.2px) rotateX(180deg); }
+  76%, 100% { transform: translateX(0px) rotateX(360deg); }
 }
-@keyframes cad-brand-orbit {
-  to { transform: rotate(360deg); }
+@keyframes cad-bullet-wake {
+  0%, 16% { transform: translateX(0px) scale(1); opacity: 0; }
+  36% { transform: translateX(-2.5px) scale(0.98); opacity: 0.24; }
+  72%, 100% { transform: translateX(-5.5px) scale(0.94); opacity: 0; }
 }
-@keyframes cad-brand-chevron {
-  0%, 100% { stroke-dashoffset: 0; opacity: 0.96; }
-  45% { stroke-dashoffset: 165; opacity: 0.65; }
-  55% { stroke-dashoffset: 165; opacity: 0.7; }
+@keyframes cad-bullet-cur {
+  0%, 16%, 80%, 100% { transform: scaleX(1); opacity: 0.94; }
+  46% { transform: scaleX(0.78); opacity: 0.44; }
 }
-@keyframes cad-brand-cursor {
-  0%, 100% { opacity: 0.35; transform: scaleX(0.84); }
-  45%, 55% { opacity: 1; transform: scaleX(1); }
-}
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: no-preference) {
   .screen-loading {
-    animation: none;
-    opacity: 1;
+    opacity: 0;
+    animation: screen-loading-reveal 160ms ease-out 120ms both;
   }
-  .screen-loading--card::after,
-  .brand-pulse-arc,
-  .brand-pulse-chevron,
-  .brand-pulse-cursor {
-    animation: none;
+  .brand-pulse-chev {
+    animation: cad-bullet-roll 1.5s cubic-bezier(0.65, 0, 0.35, 1) infinite;
   }
-  .brand-pulse-chevron {
-    stroke-dashoffset: 0;
-    opacity: 0.92;
+  .brand-pulse-wake {
+    animation: cad-bullet-wake 1.5s ease-out infinite;
   }
-  .brand-pulse-cursor {
-    opacity: 0.85;
-    transform: none;
+  .brand-pulse-cur {
+    animation: cad-bullet-cur 1.5s ease-in-out infinite;
   }
 }
