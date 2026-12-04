@@ -50,7 +50,7 @@ import { fileKind } from "./fileKind";
 import { AttachmentNamesContext, HomeTurnStagedCards, TurnSkillDraftCards, TurnSources, TurnStagedCards } from "./TurnRichCards";
 import { turnSources } from "./turnCards";
 import type { StagedSource } from "../../ui/StagedChip";
-import type { StagedWrite } from "../decisions/stagedWrite";
+import { failureReason, reasonText, type StagedWrite } from "../decisions/stagedWrite";
 
 /**
  * The one renderer for master-thread entries (CAD-1029). Home renders at
@@ -642,18 +642,100 @@ export function ThreadItemView({
       if (briefing || e.text.includes("\n") || e.text.length > 240) {
         return <SystemNote entry={e} briefing={briefing} onOpenIssue={onOpenIssue} />;
       }
+      if (e.kind === "tool_approval_decision") {
+        return <ToolDecisionDivider entry={e} />;
+      }
       return (
         <div className="flex items-center gap-2 text-micro text-ink-500 min-w-0" data-kind="system">
           <span className="h-px flex-1 bg-ink-700" />
           <span className="min-w-0 max-w-[85%] whitespace-pre-wrap break-words text-center">
             {typeof item.entry.payload?.from === "string" ? `${item.entry.payload.from}: ` : ""}
-            {e.kind === "tool_approval_decision" ? t("Tool decision recorded.") : e.text}
+            {e.text}
           </span>
           <span className="h-px flex-1 bg-ink-700" />
         </div>
       );
     }
   }
+}
+
+const DECISION_ERROR_CODES: ReadonlyMap<string, string> = new Map([
+  ["record_exists", "Already exists"],
+  ["period_closed", "Period closed"],
+  ["not_found", "Not found"],
+]);
+
+function formatDecisionErrorCode(code: string, t: (text: string) => string): string {
+  const mapped = DECISION_ERROR_CODES.get(code);
+  if (mapped) return t(mapped);
+  return code.replaceAll("_", " ");
+}
+
+/**
+ * Compact centered system pill for a server-proven tool approval continuation
+ * (`app_call`, `action_batch`, or legacy fallback when no write metadata is attached).
+ */
+export function ToolDecisionDivider({ entry, write }: { entry: ThreadEntry; write?: StagedWrite }) {
+  const t = useTranslate();
+  const payload = entry.payload ?? null;
+  const decidedWrite = write && write.status !== "pending" ? write : undefined;
+
+  let tone: "ok" | "fail" | "muted" = "muted";
+  let glyph = "•";
+  let label = t("Tool decision recorded.");
+  let subject: string | null = null;
+
+  if (decidedWrite) {
+    subject = decidedWrite.title.trim() || null;
+    if (decidedWrite.status === "denied") {
+      tone = "muted";
+      glyph = "×";
+      label = t("Rejected");
+    } else if (decidedWrite.result?.ok === false) {
+      tone = "fail";
+      glyph = "!";
+      const detail = reasonText(failureReason(decidedWrite), t).trim();
+      label = detail ? `${t("Approved — failed")} (${detail})` : t("Approved — failed");
+    } else {
+      tone = "ok";
+      glyph = "✓";
+      label = t("Approved");
+    }
+  } else if (payload?.decision === "rejected") {
+    tone = "muted";
+    glyph = "×";
+    label = t("Rejected");
+  } else if (payload?.decision === "approved") {
+    if (payload.outcome === "failed") {
+      tone = "fail";
+      glyph = "!";
+      const code = typeof payload.error_code === "string" && payload.error_code.trim() !== ""
+        ? formatDecisionErrorCode(payload.error_code.trim(), t)
+        : "";
+      label = code ? `${t("Approved — failed")} (${code})` : t("Approved — failed");
+    } else {
+      tone = "ok";
+      glyph = "✓";
+      label = t("Approved");
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-2 text-micro text-ink-500 min-w-0" data-kind="system">
+      <span className="h-px flex-1 bg-ink-700" />
+      <span className="decision-pill min-w-0 max-w-[85%] break-words" data-decision-pill={tone}>
+        <span className="decision-pill-glyph" aria-hidden="true">{glyph}</span>
+        <span>{label}</span>
+        {subject && (
+          <>
+            <span aria-hidden="true">·</span>
+            <bdi className="decision-pill-subject">{subject}</bdi>
+          </>
+        )}
+      </span>
+      <span className="h-px flex-1 bg-ink-700" />
+    </div>
+  );
 }
 
 /**

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseStagedRow, type StagedWrite } from "../src/features/decisions/stagedWrite";
 import type { DecisionsState } from "../src/features/decisions/useDecisions";
 import { HomeToolReceipt, HomeTurnStagedCards, SkillDraftReviewContext, TurnSkillDraftCards, TurnSources, TurnStagedCards, type SkillDraftLiveState, type SkillDraftReviewSource } from "../src/features/home/TurnRichCards";
+import { ToolDecisionDivider } from "../src/features/home/ThreadView";
 import type { ThreadEntry } from "../src/features/home/thread";
 import type { WorkspaceSkillSummary } from "../src/lib/types";
 import { turnSources } from "../src/features/home/turnCards";
@@ -403,6 +404,67 @@ check(
       targetedHtml.includes("bookkeeper") &&
       !/button[^>]*>\s*(Approve|Deny|Reject|Accept)\b/i.test(targetedHtml),
     `advisory target_profiles renders safely without inline approval controls: ${targetedHtml}`,
+  );
+}
+
+// CAD-3012: ToolDecisionDivider renders compact pills across approved, failed, rejected, and legacy markers.
+{
+  const aid = "4a81243af860a55843a318de4a86cf33";
+  const baseEntry: ThreadEntry = {
+    seq: 1,
+    role: "system",
+    kind: "tool_approval_decision",
+    message: `decision:${aid}`,
+    text: "Tool decision recorded.",
+  };
+  const writeApproved = parseStagedRow({
+    id: aid,
+    tool: "app_call",
+    title: "Add 40 records together",
+    status: "approved",
+    createdAt: 1,
+    decidedAt: 2,
+    changes: [],
+    result: { ok: true },
+    input: { app: "accounting", operation: "records.batch", args: {} },
+  })!;
+  const approvedHtml = renderToStaticMarkup(createElement(ToolDecisionDivider, { entry: baseEntry, write: writeApproved }));
+  check(
+    approvedHtml.includes('data-decision-pill="ok"') &&
+      approvedHtml.includes("Approved") &&
+      approvedHtml.includes("Add 40 records together") &&
+      !approvedHtml.includes("data-tool-decision-receipt"),
+    `approved app_call pill renders title without external receipt: ${approvedHtml}`,
+  );
+
+  const failedHtml = renderToStaticMarkup(
+    createElement(ToolDecisionDivider, {
+      entry: {
+        ...baseEntry,
+        payload: { decision: "approved", tool: "app_call", action_id: aid, outcome: "failed", error_code: "record_exists" },
+      },
+    }),
+  );
+  check(
+    failedHtml.includes('data-decision-pill="fail"') &&
+      failedHtml.includes("Approved — failed (Already exists)"),
+    `failed payload humanizes record_exists: ${failedHtml}`,
+  );
+
+  const rejectedHtml = renderToStaticMarkup(
+    createElement(ToolDecisionDivider, {
+      entry: { ...baseEntry, payload: { decision: "rejected", tool: "app_call", action_id: aid } },
+    }),
+  );
+  check(
+    rejectedHtml.includes('data-decision-pill="muted"') && rejectedHtml.includes("Rejected"),
+    `rejected payload renders muted pill: ${rejectedHtml}`,
+  );
+
+  const legacyHtml = renderToStaticMarkup(createElement(ToolDecisionDivider, { entry: baseEntry }));
+  check(
+    legacyHtml.includes('data-decision-pill="muted"') && legacyHtml.includes("Tool decision recorded."),
+    `legacy payload keeps neutral fallback text: ${legacyHtml}`,
   );
 }
 

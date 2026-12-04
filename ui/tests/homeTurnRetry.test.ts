@@ -629,6 +629,54 @@ async function main() {
   await settle();
   assert(host.querySelectorAll("[data-tool-decision-receipt]").length === 1, "on older backends an action has just one fallback receipt");
   assert(host.textContent?.includes(lookalike), "an operator message is preserved even when its id and text look like a decision");
+
+  // CAD-3012: app_call continuations hide while pending and render compact decision pills once decided.
+  const appCallId = "4a81243af860a55843a318de4a86cf33";
+  const failedCallId = "5037a7511d6fab2a87aa4da3f367520e";
+  const pendingAppAction = {
+    id: appCallId,
+    tool: "app_call",
+    title: "Add 40 records together",
+    status: "pending",
+    createdAt: Date.now(),
+    changes: [],
+    input: { app: "accounting", operation: "records.batch", args: {} },
+  };
+  const appMarker: ThreadEntry = {
+    seq: 92,
+    role: "system",
+    kind: "tool_approval_decision",
+    message: `decision:${appCallId}`,
+    text: "Tool decision recorded.",
+    payload: { decision: "approved", tool: "app_call", action_id: appCallId, outcome: "ok" },
+  };
+  const failedHistoryMarker: ThreadEntry = {
+    seq: 93,
+    role: "system",
+    kind: "tool_approval_decision",
+    message: `decision:${failedCallId}`,
+    text: "Tool decision recorded.",
+    payload: { decision: "approved", tool: "app_call", action_id: failedCallId, outcome: "failed", error_code: "record_exists" },
+  };
+  stagedActions = [pendingAppAction];
+  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  await React.act(async () => {
+    resources.masterThread.write((state) => ({ ...state!, entries: [...stagedEntries, appMarker] }));
+  });
+  await settle();
+  assert(!host.querySelector("[data-decision-pill]"), "a still-pending app_call marker stays hidden");
+  stagedActions = [{ ...pendingAppAction, status: "approved", decidedAt: Date.now(), result: { ok: true } }];
+  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  await React.act(async () => {
+    resources.masterThread.write((state) => ({ ...state!, entries: [...stagedEntries, appMarker, failedHistoryMarker] }));
+  });
+  await settle();
+  const okPill = host.querySelector('[data-decision-pill="ok"]');
+  const failPill = host.querySelector('[data-decision-pill="fail"]');
+  assert(okPill?.textContent?.includes("Approved") && okPill.textContent.includes("Add 40 records together"), "decided app_call renders compact pill with title");
+  assert(failPill?.textContent?.includes("Approved — failed (Already exists)"), "historical failed app_call marker highlights error code");
+  assert(!host.querySelector("[data-tool-decision-receipt]"), "app_call decision pill never renders an external tool receipt");
+  stagedActions = [];
   hostedStateRead = null;
 
 
