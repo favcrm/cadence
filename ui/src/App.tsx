@@ -87,6 +87,7 @@ import { AssistantUnreadProbes } from "./features/app-shell/chat/unreadShell";
 import { WhatsAppUnreadProbes } from "./features/app-shell/WhatsAppUnreadProbes";
 import { cache, onIssueUnavailable, resources, type MyWorkList } from "./lib/resources";
 import { useMaybeResource, useResource } from "./lib/useResource";
+import { useDeferredOverview } from "./lib/useDeferredOverview";
 
 const Home = lazyRoute(() => import("./features/home/Home"));
 const MyWork = lazyRoute(() => import("./features/home/MyWork"));
@@ -373,12 +374,19 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const issuesState = useResource(resources.issues);
   const projectsState = useResource(resources.projects);
   const agentsState = useResource(resources.agents);
-  const overviewState = useResource(resources.overview);
+  const rawOverviewState = useResource(resources.overview);
   const viewerSub = meta?.session?.user?.sub ?? null;
   const viewerIsMember = meta?.session?.user?.role === "member";
   const supportWorkspaceId = meta?.support_workspace_id;
   const privateAssistantView = Boolean(
     hostedBoard && viewerSub !== null && (viewerIsMember || (route.screen === "home" && route.privateChat === true)),
+  );
+  const overviewState = useDeferredOverview(
+    rawOverviewState,
+    hostedBoard && meta.signed_in === true && meta.session?.origin === "public" &&
+      sessionAdmissible(meta.session) && meta.session.user?.role === "operator" &&
+      viewerSub !== null && !viewerSub.startsWith("operator-token:") && !privateAssistantView,
+    screen === "home" || screen === "apps",
   );
   const decisionsOn = ownerDecisionsOn(meta);
   const decisions = useDecisions(decisionsOn);

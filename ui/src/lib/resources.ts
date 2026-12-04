@@ -203,6 +203,12 @@ function retirePersonalIssue(id: string): void {
 const masterThread: Resource<ThreadState> = cache.resource<ThreadState>("thread:master", () =>
   loadThread(threadReader("master"), masterThread.get().data),
 );
+const localAssignmentTodos = cache.resource<NonNullable<Overview["local_assignment_todos"]>>(
+  "localAssignmentTodos",
+  () => api.localAssignmentTodos().then((body) => body.local_assignment_todos),
+  { isEmpty: (rows) => rows.length === 0, discardOnError: unavailablePrivateRecord },
+);
+
 
 /**
  * The board's resources — one store each, shared by every screen. List
@@ -257,7 +263,12 @@ export const resources = {
    * while Home is on screen. Fresh for 30 s, so going back to Home repaints
    * the last payload instead of starting another slow request.
    */
-  overview: cache.resource<Overview>("overview", () => api.overview(), { freshMs: 30_000 }),
+  overview: cache.resource<Overview>("overview", () => api.overview(), {
+    freshMs: 30_000,
+    discardOnError: unavailablePrivateRecord,
+    onDiscard: () => localAssignmentTodos.reset(),
+  }),
+  localAssignmentTodos,
   masterThread,
   /**
    * `GET /api/master/state` — the master's provider session chips and

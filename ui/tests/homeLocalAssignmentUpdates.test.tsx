@@ -80,6 +80,7 @@ async function main() {
     pendingLocalAssignmentCount,
     resetTodoLocal,
     useTodoLocal,
+    useHomeCount,
   } = require("../src/features/home/todoLocal") as typeof import("../src/features/home/todoLocal");
   const { localAssignmentPresentation, sortUnifiedTodos } = require("../src/features/home/railModel") as typeof import("../src/features/home/railModel");
   const NeedsRail = (require("../src/features/home/NeedsRail") as typeof import("../src/features/home/NeedsRail")).default;
@@ -304,6 +305,79 @@ async function main() {
 
     React.act(() => bellRoot.unmount());
     bellHost.remove();
+    // Deferred owner projection: legacy, delayed load, refusal, and session retirement.
+    const { useDeferredOverview } = require("../src/lib/useDeferredOverview");
+    const { resources } = require("../src/lib/resources");
+    resetTodoLocal();
+    const deferredHost = document.createElement("div");
+    document.body.append(deferredHost);
+    const deferredRoot = createRoot(deferredHost);
+    let requests = 0;
+    const deferred = Promise as typeof Promise & {
+      withResolvers<T>(): { promise: Promise<T>; resolve: (value: T) => void };
+    };
+    let pendingRead = deferred.withResolvers<Response>();
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+      assert(url.pathname === "/api/overview/local-assignment-todos", `unexpected deferred request ${url}`);
+      requests++;
+      return pendingRead.promise;
+    };
+    function DeferredProbe({ snapshot, enabled = true }: { snapshot: ResourceState<Overview>; enabled?: boolean }) {
+      const joined = useDeferredOverview(snapshot, enabled, true);
+      const count = useHomeCount(joined.data?.needs_me, 0, joined.data);
+      return React.createElement(LocaleProvider, null,
+        React.createElement("span", { "data-count": true }, String(count)),
+        React.createElement(NeedsRail, { overview: joined, readOnly: false }),
+      );
+    }
+    async function renderDeferred(snapshot: ResourceState<Overview>, enabled = true) {
+      await React.act(async () => {
+        deferredRoot.render(React.createElement(DeferredProbe, { snapshot, enabled }));
+        await flush();
+      });
+    }
+    await renderDeferred(overview);
+    assert(Number(requests) === 0, "legacy inline overview does not request a deferred projection");
+    assert(deferredHost.querySelector("[data-count]")?.textContent === "2", "legacy sidebar counts inline assignments");
+    const lean: ResourceState<Overview> = {
+      ...overview,
+      data: { ...overview.data!, local_assignment_todos: undefined, local_assignment_todos_deferred: true },
+    };
+    await renderDeferred(lean);
+    assert(Number(requests) === 1, "one deferred read follows one marked overview");
+    assert(deferredHost.textContent?.includes("Reading what needs you"), "pending projection shows quiet loading");
+    await React.act(async () => {
+      pendingRead.resolve(new Response(JSON.stringify({ local_assignment_todos: fixtureTodos }), { status: 200 }));
+      await flush();
+    });
+    assert(deferredHost.querySelector("[data-count]")?.textContent === "2", "deferred assignments reach sidebar count");
+    assert(deferredHost.querySelector('[data-local-assignment-issue="DEMOCOMPANY-45"]'), "deferred assignments reach rail");
+    assert(Number(requests) === 1, "rerender after success does not duplicate the request");
+
+    pendingRead = deferred.withResolvers<Response>();
+    await renderDeferred({ ...lean, data: { ...lean.data!, generated_at: 2 } });
+    assert(Number(requests) === 2, "a new overview refreshes the projection");
+    await React.act(async () => {
+      pendingRead.resolve(new Response("forbidden", { status: 403 }));
+      await flush();
+    });
+    assert(!deferredHost.querySelector('[data-local-assignment-issue="DEMOCOMPANY-45"]'), "authority refusal discards old rail rows");
+    assert(deferredHost.querySelector("[data-count]")?.textContent === "0", "authority refusal discards old sidebar rows");
+
+    pendingRead = deferred.withResolvers<Response>();
+    await React.act(async () => {
+      void resources.localAssignmentTodos.refresh();
+      await flush();
+      resetPrivateSession();
+      pendingRead.resolve(new Response(JSON.stringify({ local_assignment_todos: fixtureTodos }), { status: 200 }));
+      await flush();
+    });
+    assert(resources.localAssignmentTodos.get().data === null, "late read cannot repopulate a retired session");
+    await renderDeferred(lean, false);
+    assert(!deferredHost.querySelector('[data-local-assignment-issue="DEMOCOMPANY-45"]'), "demoted view does not expose retired rows");
+    React.act(() => deferredRoot.unmount());
+    deferredHost.remove();
     resetPrivateSession();
     console.log("homeLocalAssignmentUpdates checks passed");
   } finally {

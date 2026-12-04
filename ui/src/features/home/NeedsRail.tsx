@@ -42,6 +42,7 @@ import {
   useTodoLocal,
 } from "./todoLocal";
 import { resources } from "../../lib/resources";
+import { useResource } from "../../lib/useResource";
 import type { HostedTemplateList, HostedTemplateRail } from "../templates/HostedTemplateReview";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import Link from "../../ui/Link";
@@ -139,6 +140,11 @@ export default function NeedsRail({
   const t = useTranslate();
   const privateHome = overview === undefined;
   const overviewData = overview?.data;
+  const deferredAssignments = useResource(resources.localAssignmentTodos);
+  const assignmentsPending = overviewData?.local_assignment_todos_deferred === true &&
+    overviewData.local_assignment_todos === undefined && deferredAssignments.status !== "failed";
+  const assignmentsFailed = overviewData?.local_assignment_todos_deferred === true &&
+    overviewData.local_assignment_todos === undefined && deferredAssignments.status === "failed";
   const deliveryCards = !readOnly ? managedDelivery?.cards ?? NO_DELIVERY_CARDS : NO_DELIVERY_CARDS;
   const deliveryLoading = !readOnly && managedDelivery?.loading === true;
   const activeDeliveryTarget = deliveryTarget && !readOnly && managedDelivery?.targets.some(
@@ -731,6 +737,7 @@ export default function NeedsRail({
   const actionSourcesKnown =
     (!overview || (overviewData != null && (overview.status === "ok" || overview.status === "empty"))) &&
     !deliveryLoading &&
+    !assignmentsPending && !assignmentsFailed &&
     !stagedLoading && !stagedFailed &&
     (!documentFollowUps || documentFollowUps.status === "ready") &&
     (!templateList || (!templateList.loading && !templateList.error)) &&
@@ -777,6 +784,15 @@ export default function NeedsRail({
       )}
       {overview && !overviewData && overview.status !== "failed" && (
         <p className="rail-state-card">{t("Reading what needs you…")}</p>
+      )}
+      {assignmentsPending && pending.length === 0 && (
+        <p className="rail-state-card">{t("Reading what needs you…")}</p>
+      )}
+      {assignmentsFailed && (
+        <p className="rail-state-card fail" role="alert">
+          {t("The list couldn't be loaded. It will try again.")}{" "}
+          <button type="button" className="lnk" onClick={() => void resources.localAssignmentTodos.refresh()}>{t("Retry")}</button>
+        </p>
       )}
       {stagedLoading && pending.length === 0 && (!overview || overviewData) && (
         <p className="rail-state-card">{t("Reading what needs you…")}</p>
