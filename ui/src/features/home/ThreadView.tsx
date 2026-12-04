@@ -163,7 +163,8 @@ function StepDetailDrawer({ step, id, durLabel }: { step: ToolStep; id: string; 
     <div className="step-detail" id={id}>
       <div className="step-detail-bar">
         <span className="step-detail-title num">
-          {detail.title}{durLabel !== null && <span className="step-detail-dur"> · {durLabel}</span>}
+          <span className="step-detail-name">{detail.title}</span>
+          {durLabel !== null && <span className="step-detail-dur">{"· "}{durLabel}</span>}
         </span>
         <div className="step-detail-actions">
           {hasRaw && (
