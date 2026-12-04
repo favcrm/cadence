@@ -515,12 +515,25 @@ pub(super) fn upload_template_in(
     getrandom::fill(&mut random).map_err(|_| reject("unable to create a request id"))?;
     let request_id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
     let managed_pane = agent.is_some();
+    let require_agent = agent.is_some_and(|s| s.require_agent);
     let mut on_agent = agent_credential::applies(agent, target, Surface::Cli, "template_upload");
+    if require_agent && on_agent.is_none() {
+        return Err(agent_credential::platform_agent_required());
+    }
     let mut reissued = false;
     loop {
         request_timeout(deadline, AUTH_TIMEOUT).map_err(|_| waking())?;
         let agent_pair = match on_agent {
-            Some(slot) => agent_credential::bearer(slot, target, dir, deadline, &note, true)?,
+            Some(slot) => {
+                match agent_credential::bearer(slot, target, dir, deadline, &note, !require_agent)?
+                {
+                    Some(pair) => Some(pair),
+                    None if require_agent => {
+                        return Err(agent_credential::platform_agent_required());
+                    }
+                    None => None,
+                }
+            }
             None => None,
         };
         let using_agent = agent_pair.is_some();
@@ -562,6 +575,12 @@ pub(super) fn upload_template_in(
                 _ => false,
             };
         if refused_agent {
+            if require_agent {
+                return Err(Error::invalid(
+                    agent_credential::HUMAN_SESSION_REQUIRED,
+                    "This platform action requires a person. The member login was not used for the action.",
+                ));
+            }
             if let Some(slot) = on_agent.take() {
                 slot.keep_login(&note, "this workspace has not been updated to accept it");
             }

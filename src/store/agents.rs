@@ -793,8 +793,6 @@ impl Store {
     /// Merge `patch` (a JSON object of string keys/values) into the
     /// agent's `params` — the endpoint-option bag (`auto_ready`,
     /// `upstream`, `session`). Existing keys not in the patch survive.
-    /// Record the model the provider reports it is running (claude's
-    /// stream `system/init`) — the `model` column, never a launch param.
     /// Persist a provider-minted native session/conversation id discovered
     /// after initial `open()` (e.g. Agy's `"init"`/`"result"` `conversation_id`),
     /// so later restarts resume on `--resume <id>`.
@@ -825,6 +823,8 @@ impl Store {
         })
     }
 
+    /// Record the model the provider reports it is running (claude's
+    /// stream `system/init`) — the `model` column, never a launch param.
     pub fn set_model_reported(&self, alias: &str, model: &str) -> Result<()> {
         self.write_tx(|conn| {
             conn.execute(

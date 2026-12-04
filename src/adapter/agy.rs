@@ -265,7 +265,7 @@ impl Shared {
                 self.flush_text(res.get("response").and_then(Value::as_str));
                 self.results.lock().unwrap().push_back(params.clone());
                 self.result_cv.notify_all();
-                self.emit_result_meta(res);
+                self.emit_result_meta(&params, res);
             }
             _ => {}
         }
@@ -335,9 +335,9 @@ impl Shared {
         self.emit("cadence/assistant_text", &json!({ "text": text }));
     }
 
-    fn emit_result_meta(&self, result: &Value) {
+    fn emit_result_meta(&self, params: &Value, result: &Value) {
         let meta = json!({
-            "conversation_id": result.get("conversation_id"),
+            "conversation_id": params.get("conversation_id").or_else(|| result.get("conversation_id")),
             "status": result.get("status"),
             "finished_reason": result.get("finished_reason").or_else(|| result.get("finish_reason")),
         });
@@ -479,8 +479,8 @@ impl ProviderAdapter for AgyAdapter {
                     "cadence/stale_result",
                     &json!({
                         "status": res.get("status"),
-                        "finished_reason": res.get("finished_reason"),
-                        "conversation_id": stale.get("conversation_id"),
+                        "finished_reason": res.get("finished_reason").or_else(|| res.get("finish_reason")),
+                        "conversation_id": stale.get("conversation_id").or_else(|| res.get("conversation_id")),
                     }),
                 );
             }
@@ -676,6 +676,13 @@ mod tests {
         }
     }
 
+    struct EnvRestore(&'static str);
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            std::env::remove_var(self.0);
+        }
+    }
+
     fn write_mock_agy(dir: &Path, script_body: &str) -> PathBuf {
         let path = dir.join("mock-agy.py");
         let full = format!("#!/usr/bin/env python3\n{script_body}");
@@ -780,6 +787,8 @@ for line in sys.stdin:
         env.set("CADENCE_AGY_COMMAND", script.to_str().unwrap());
         std::env::set_var("MOCK_CAPTURE", &capture_path);
         std::env::set_var("MOCK_CONV_ID", "conv-fresh-123");
+        let _restore_cap = EnvRestore("MOCK_CAPTURE");
+        let _restore_conv = EnvRestore("MOCK_CONV_ID");
 
         let events = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
         let events_cb = Arc::clone(&events);
@@ -861,6 +870,7 @@ for line in sys.stdin:
         let env = ProviderEnv::default();
         env.set("CADENCE_AGY_COMMAND", script.to_str().unwrap());
         std::env::set_var("MOCK_REV_CAP", &capture_path);
+        let _restore_rev = EnvRestore("MOCK_REV_CAP");
 
         let adapter = AgyAdapter::new(
             AdapterHooks {

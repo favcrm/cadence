@@ -382,6 +382,12 @@ pub(super) fn upload_file_in(
     wake_timeout: u64,
     note: impl Fn(&str),
 ) -> Result<Value> {
+    if super::agent_credential::bound_session().is_some_and(|s| s.require_agent) {
+        return Err(Error::invalid(
+            "reviewer_read_only",
+            "A managed review session cannot upload wiki files using the member login.",
+        ));
+    }
     // The sent bytes are fixed for the whole command. The digest is computed
     // lazily, once: a preflight, capability or deadline refusal before the
     // first dispatched upload never hashes them, and a wake retry reuses it.

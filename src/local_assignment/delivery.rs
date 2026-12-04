@@ -225,7 +225,7 @@ pub fn deliver_kickoff_with_adapter(
         } else {
             write_note(state, kickoff, &context)?
         };
-        let text = kickoff_line(kickoff, &note, &context, staged.as_ref())?;
+        let text = kickoff_line(kickoff, &target.org, &note, &context, staged.as_ref())?;
         crate::local_assignment::reporting::store_kickoff_binding(
             state,
             &target.org,
@@ -1114,6 +1114,21 @@ fn render_task_bundle_markdown(
                     .unwrap_or("");
                 let body = skill.get("body").and_then(Value::as_str).unwrap_or("");
                 let _ = writeln!(out, "### {name}\n{desc}\n{body}");
+                if let Some(refs) = skill.get("references").and_then(Value::as_array) {
+                    for reference in refs {
+                        let ref_path = reference
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .unwrap_or("reference");
+                        let content = reference
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        if !content.trim().is_empty() {
+                            let _ = writeln!(out, "#### {ref_path}\n{content}");
+                        }
+                    }
+                }
             }
         }
     }
@@ -1269,6 +1284,7 @@ fn review_kickoff_line(
 
 fn kickoff_line(
     kickoff: &Kickoff,
+    org: &str,
     note: &Path,
     context: &Value,
     staged: Option<&StagedPrivateAppPackage>,
@@ -1308,8 +1324,7 @@ fn kickoff_line(
         ));
         if kind == "reviewer" {
             line.push_str(&format!(
-                " Submit verdict with `cadence --org {} issue review submit <review_id> --decision <pass|revise|blocked> --text <markdown>`.",
-                bundle.get("organization_id").and_then(Value::as_str).unwrap_or("org")
+                " Submit verdict with `cadence --org {org} issue review submit <review_id> --decision <pass|revise|blocked> --text <markdown>`.",
             ));
         }
     }

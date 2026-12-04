@@ -85,23 +85,27 @@ pub(crate) fn logical_repo_name(value: &str) -> bool {
         && !value.bytes().any(|byte| byte.is_ascii_control())
 }
 
+fn is_forbidden_custody_key(key: &str) -> bool {
+    matches!(
+        key,
+        "path"
+            | "repo"
+            | "cwd"
+            | "worktree"
+            | "filesystem"
+            | "bundle"
+            | "result_custody"
+            | "presence"
+            | "attempt"
+            | "target_user_id"
+    )
+}
+
 fn forbidden_path_key(value: &Value) -> bool {
     match value {
-        Value::Object(object) => object.iter().any(|(key, child)| {
-            matches!(
-                key.as_str(),
-                "path"
-                    | "repo"
-                    | "cwd"
-                    | "worktree"
-                    | "filesystem"
-                    | "bundle"
-                    | "result_custody"
-                    | "presence"
-                    | "attempt"
-                    | "target_user_id"
-            ) || forbidden_path_key(child)
-        }),
+        Value::Object(object) => object
+            .iter()
+            .any(|(key, child)| is_forbidden_custody_key(key) || forbidden_path_key(child)),
         Value::Array(items) => items.iter().any(forbidden_path_key),
         _ => false,
     }
@@ -114,19 +118,7 @@ fn forbidden_assignment_key(object: &serde_json::Map<String, Value>) -> bool {
             // every other key stays subject to recursive path/custody denial.
             return false;
         }
-        matches!(
-            key.as_str(),
-            "path"
-                | "repo"
-                | "cwd"
-                | "worktree"
-                | "filesystem"
-                | "bundle"
-                | "result_custody"
-                | "presence"
-                | "attempt"
-                | "target_user_id"
-        ) || forbidden_path_key(child)
+        is_forbidden_custody_key(key) || forbidden_path_key(child)
     })
 }
 
@@ -154,10 +146,8 @@ fn forbidden_task_bundle_key(
     allow_skill_ref_path: bool,
 ) -> bool {
     match value {
-        Value::Object(object) => object.iter().any(|(key, child)| match key.as_str() {
-            "cwd" | "worktree" | "filesystem" | "bundle" | "result_custody" | "presence"
-            | "attempt" | "target_user_id" | "repo" => true,
-            "path" => {
+        Value::Object(object) => object.iter().any(|(key, child)| {
+            if key == "path" {
                 let allowed = if allow_memory_page_path {
                     child
                         .as_str()
@@ -169,9 +159,9 @@ fn forbidden_task_bundle_key(
                 } else {
                     false
                 };
-                !allowed
+                return !allowed;
             }
-            _ => forbidden_task_bundle_key(child, false, false),
+            is_forbidden_custody_key(key) || forbidden_task_bundle_key(child, false, false)
         }),
         Value::Array(items) => items.iter().any(|item| {
             forbidden_task_bundle_key(item, allow_memory_page_path, allow_skill_ref_path)
@@ -188,6 +178,16 @@ fn validate_memory_area(area: &Value) -> Result<()> {
         .get("available")
         .and_then(Value::as_bool)
         .ok_or_else(|| Error::rejected("task_bundle memory area missing available flag"))?;
+    for (k, v) in obj {
+        if available && k == "pages" {
+            continue;
+        }
+        if is_forbidden_custody_key(k) || forbidden_task_bundle_key(v, false, false) {
+            return Err(Error::rejected(
+                "task_bundle memory area contains disallowed custody key",
+            ));
+        }
+    }
     if available {
         let pages = obj
             .get("pages")
@@ -288,36 +288,39 @@ fn parse_task_bundle(value: Option<&Value>) -> Result<Option<Value>> {
             "assignment task_bundle skills envelope is invalid",
         ));
     }
+    for (k, v) in skills {
+        if k == "skills" {
+            continue;
+        }
+        if is_forbidden_custody_key(k) || forbidden_task_bundle_key(v, false, false) {
+            return Err(Error::rejected(
+                "assignment task_bundle skills contains disallowed custody key",
+            ));
+        }
+    }
     if let Some(skill_items) = skills.get("skills").and_then(Value::as_array) {
         for item in skill_items {
-            if let Some(refs) = item.get("references").and_then(Value::as_array) {
-                for r in refs {
-                    if forbidden_task_bundle_key(r, false, true) {
-                        return Err(Error::rejected(
-                            "assignment task_bundle skill reference contains disallowed key or path",
-                        ));
-                    }
-                }
-            }
             if let Some(item_obj) = item.as_object() {
                 for (k, v) in item_obj {
                     if k == "references" {
+                        if v.is_null() {
+                            continue;
+                        }
+                        let refs = v.as_array().ok_or_else(|| {
+                            Error::rejected(
+                                "assignment task_bundle skill references must be an array",
+                            )
+                        })?;
+                        for r in refs {
+                            if forbidden_task_bundle_key(r, false, true) {
+                                return Err(Error::rejected(
+                                    "assignment task_bundle skill reference contains disallowed key or path",
+                                ));
+                            }
+                        }
                         continue;
                     }
-                    if matches!(
-                        k.as_str(),
-                        "path"
-                            | "repo"
-                            | "cwd"
-                            | "worktree"
-                            | "filesystem"
-                            | "bundle"
-                            | "result_custody"
-                            | "presence"
-                            | "attempt"
-                            | "target_user_id"
-                    ) || forbidden_task_bundle_key(v, false, false)
-                    {
+                    if is_forbidden_custody_key(k) || forbidden_task_bundle_key(v, false, false) {
                         return Err(Error::rejected(
                             "assignment task_bundle skill contains disallowed custody key",
                         ));
@@ -338,6 +341,16 @@ fn parse_task_bundle(value: Option<&Value>) -> Result<Option<Value>> {
         return Err(Error::rejected(
             "assignment task_bundle memory must be marked untrusted",
         ));
+    }
+    for (k, v) in memory {
+        if matches!(k.as_str(), "profile" | "project") {
+            continue;
+        }
+        if is_forbidden_custody_key(k) || forbidden_task_bundle_key(v, false, false) {
+            return Err(Error::rejected(
+                "assignment task_bundle memory contains disallowed custody key",
+            ));
+        }
     }
     let mem_profile = memory
         .get("profile")
@@ -370,20 +383,7 @@ fn parse_task_bundle(value: Option<&Value>) -> Result<Option<Value>> {
         if matches!(k.as_str(), "memory" | "skills") {
             continue;
         }
-        if matches!(
-            k.as_str(),
-            "path"
-                | "repo"
-                | "cwd"
-                | "worktree"
-                | "filesystem"
-                | "bundle"
-                | "result_custody"
-                | "presence"
-                | "attempt"
-                | "target_user_id"
-        ) || forbidden_task_bundle_key(v, false, false)
-        {
+        if is_forbidden_custody_key(k) || forbidden_task_bundle_key(v, false, false) {
             return Err(Error::rejected(
                 "assignment task_bundle contains disallowed custody or path key",
             ));
@@ -1391,8 +1391,27 @@ mod contract_tests {
         assert!(parse_assignment(&bad_mem_path).is_err());
 
         // Wrong schema_version refuses.
-        let mut bad_ver = row;
+        let mut bad_ver = row.clone();
         bad_ver["task_bundle"]["schema_version"] = json!("cadence-task-bundle.v0");
         assert!(parse_assignment(&bad_ver).is_err());
+
+        // Non-array references with custody keys must refuse.
+        let mut bad_refs = row.clone();
+        bad_refs["task_bundle"]["skills"]["skills"][0]["references"] =
+            json!({"cwd": "/etc", "path": "/etc/passwd"});
+        assert!(parse_assignment(&bad_refs).is_err());
+
+        // Sibling custody keys on skills / memory / memory area (even unavailable) must refuse.
+        let mut bad_skills_extra = row.clone();
+        bad_skills_extra["task_bundle"]["skills"]["cwd"] = json!("/evil");
+        assert!(parse_assignment(&bad_skills_extra).is_err());
+
+        let mut bad_mem_extra = row.clone();
+        bad_mem_extra["task_bundle"]["memory"]["cwd"] = json!("/evil");
+        assert!(parse_assignment(&bad_mem_extra).is_err());
+
+        let mut bad_area_extra = row;
+        bad_area_extra["task_bundle"]["memory"]["project"]["cwd"] = json!("/evil");
+        assert!(parse_assignment(&bad_area_extra).is_err());
     }
 }

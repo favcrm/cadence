@@ -62,7 +62,12 @@ pub fn optional_reviewer_auth_dir(
     profile_id: &str,
 ) -> Result<Option<PathBuf>> {
     let (dir, explicit_override) = reviewer_auth_dir_candidate(state_dir, org_slug, profile_id)?;
-    if !explicit_override && std::fs::symlink_metadata(&dir).is_err() {
+    if !explicit_override
+        && matches!(
+            std::fs::symlink_metadata(&dir),
+            Err(ref err) if err.kind() == std::io::ErrorKind::NotFound
+        )
+    {
         return Ok(None);
     }
     resolve_reviewer_auth_dir(state_dir, org_slug, profile_id).map(Some)
