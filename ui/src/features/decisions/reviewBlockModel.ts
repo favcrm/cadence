@@ -348,7 +348,6 @@ function formatScalarField(key: string, value: unknown, fallbackCurrency: string
 }
 
 function buildAllFields(row: Record<string, unknown>): ReviewField[] {
-  const cur = typeof row.currency === "string" && row.currency.trim() !== "" ? visible(row.currency.trim()) : null;
   return Object.keys(row)
     .slice(0, MAX_FIELDS)
     .map((key) => {
@@ -360,7 +359,6 @@ function buildAllFields(row: Record<string, unknown>): ReviewField[] {
         value: text,
         kind: fieldKindFor(key, val),
         ...(key.endsWith("_minor") && typeof val === "number" && val < 0 ? { tone: "fail" as const } : {}),
-        ...(cur && key.endsWith("_minor") ? { before: undefined } : {}),
       };
     });
 }
@@ -582,8 +580,22 @@ function buildRecordTableBlock(
 function unwrapBatchItem(item: unknown): { table: string; record: Record<string, unknown> } | null {
   if (!isObj(item)) return null;
   const table = typeof item.table === "string" && item.table.trim() !== "" ? item.table.trim() : "records";
-  if (isObj(item.record)) {
-    return { table, record: item.record };
+  // Real `app_call` batches carry `{ table, record_id, profile }`; accept `record` and `data` wrappers as well.
+  const inner = isObj(item.profile)
+    ? item.profile
+    : isObj(item.record)
+      ? item.record
+      : isObj(item.data)
+        ? item.data
+        : null;
+  if (inner) {
+    const merged: Record<string, unknown> = { ...inner };
+    if (typeof item.record_id === "string" && item.record_id.trim() !== "" && !("record_id" in merged)) {
+      merged.record_id = item.record_id;
+    } else if (typeof item.id === "string" && item.id.trim() !== "" && !("id" in merged) && !("record_id" in merged)) {
+      merged.id = item.id;
+    }
+    return { table, record: merged };
   }
   const copy: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(item)) {

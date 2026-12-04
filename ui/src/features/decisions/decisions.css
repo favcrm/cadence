@@ -144,6 +144,7 @@
 .dx-rb-detail-v { color: var(--color-ink-200); overflow-wrap: anywhere; }
 .dx-rb-table tfoot td { padding: 0.48rem 0.6rem; border-top: 1px solid var(--color-ink-700); background: var(--board-surface-recessed); font-weight: 600; color: var(--color-ink-100); font-size: var(--text-label); }
 .dx-rb-code { font-family: var(--font-mono); color: var(--color-ink-300); }
+.dx-rb-table td .dx-rb-code, .dx-rb-table td .dx-domain-chip { white-space: nowrap; overflow-wrap: normal; }
 .dx-rb-tone-ok { color: var(--color-ok); }
 .dx-rb-tone-fail { color: var(--color-fail); }
 .dx-rb-tone-warn { color: var(--color-warn); }
@@ -154,5 +155,4 @@
 @media (max-width: 639px) {
   .dx-rb-detail-grid { grid-template-columns: minmax(0, 1fr); }
   .dx-rb-table th, .dx-rb-table td, .dx-rb-table tfoot td { padding: 0.4rem 0.42rem; font-size: 0.72rem; }
-  .dx-rb-table th { white-space: normal; line-height: 1.2; }
 }

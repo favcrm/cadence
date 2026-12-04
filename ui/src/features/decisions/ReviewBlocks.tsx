@@ -150,7 +150,7 @@ function RecordTableBlock({ block, t }: { block: Extract<ReviewBlock, { kind: "r
 
   const footerAmtIdx = cols.findIndex((c) => c.kind === "money" || c.key.endsWith("_minor"));
   const footerLabelSpan = footerAmtIdx >= 0 ? footerAmtIdx + 1 : cols.length;
-  const footerTrailingSpan = footerAmtIdx >= 0 ? cols.length - footerAmtIdx : 0;
+  const trailingEmptyCols = footerAmtIdx >= 0 ? cols.length - footerAmtIdx - 1 : 0;
 
   return (
     <section className="dx-rb-group" aria-label={block.heading}>
@@ -247,7 +247,7 @@ function RecordTableBlock({ block, t }: { block: Extract<ReviewBlock, { kind: "r
                   <td className={`is-num num ${toneClass(block.footer.tone)}`}>
                     <B>{block.footer.value}</B>
                   </td>
-                  {footerTrailingSpan > 1 && <td colSpan={footerTrailingSpan - 1} />}
+                  {trailingEmptyCols > 0 && <td colSpan={trailingEmptyCols} />}
                 </tr>
               </tfoot>
             )}

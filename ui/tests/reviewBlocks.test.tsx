@@ -81,8 +81,8 @@ async function main() {
     items: [
       {
         table: "journal_entries",
-        record: {
-          record_id: "je-demo-9f2a4c",
+        record_id: "je-demo-9f2a4c",
+        profile: {
           description: "Monthly bank movements (Demo)",
           entity_id: "default",
           entry_date: "2026-11-30",
@@ -94,8 +94,8 @@ async function main() {
       },
       {
         table: "journal_lines",
-        record: {
-          record_id: "je-demo-9f2a4c-001",
+        record_id: "je-demo-9f2a4c-001",
+        profile: {
           account_code: "4020",
           amount_minor: -4250000,
           base_minor: -4250000,
@@ -110,8 +110,8 @@ async function main() {
       },
       {
         table: "journal_lines",
-        record: {
-          record_id: "je-demo-9f2a4c-002",
+        record_id: "je-demo-9f2a4c-002",
+        profile: {
           account_code: "6100",
           amount_minor: rawTotal === 0 ? 4250000 : 4250000 + rawTotal,
           base_minor: rawTotal === 0 ? 4250000 : 4250000 + rawTotal,
@@ -186,6 +186,9 @@ async function main() {
     assert(text.includes("Shared"), "hoisted Shared context strip rendered");
     assert(text.includes("-42,500.00") && text.includes("42,500.00"), "minor amounts formatted cleanly in major units");
     assert(text.includes("Net total (2 rows)"), "table footer total rendered");
+    const headers = Array.from(drawer!.querySelectorAll(".dx-rb-table th")).map((th) => cleanText(th));
+    assert(headers.includes("Account Code") && headers.includes("Memo") && headers.includes("Amount (HKD)"), `compact signal columns rendered cleanly (${headers.join(", ")})`);
+    assert(!headers.includes("Profile"), "profile wrapper must be unwrapped rather than rendered as a Profile column");
     assert(!text.includes("Records for journal_entries"), "raw flat changes replaced for batch");
 
     // Expand first table row to inspect all raw fields (including null contact_id & base_minor)
