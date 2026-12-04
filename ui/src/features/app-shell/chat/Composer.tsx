@@ -978,7 +978,7 @@ export default function Composer({
             ),
           )}
           {draft.endsWith("\n") ? "\u200b" : null}
-          {assist.suffix && <span className="text-assist-ghost">{assist.suffix}</span>}
+          {assist.suffix && <span ref={assist.ghost} className="text-assist-ghost">{assist.suffix}</span>}
         </div>
       )}
       {assist.suffix && <span className="sr-only" role="status">

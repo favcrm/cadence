@@ -427,13 +427,13 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     let selectionExposed = false;
     let selectionPending: { id: string; promise: Promise<{ receipt: string; revision: number; expires: number } | null> } | null = null;
     let routePermit: { id: string; before: string | null } | null = null;
-    const selectionPost = async (selection: { kind: "minutes_record"; record_id: string } | { kind: "social_draft"; draft_id: string } | null, signal?: AbortSignal) => {
+    const selectionPost = async (selection: { kind: "minutes_record"; record_id: string } | { kind: "social_draft"; draft_id: string } | null) => {
       if (selection) selectionExposed = true;
       const seq = ++selectionSeq;
       const response = await privateFetch("/api/text-assist/selection", {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { ...sessionHeaders(), "Content-Type": "application/json", "X-Cadence-Board": "1" },
-        body: JSON.stringify({ action_token: actionToken, selection_seq: seq, selection }), signal,
+        body: JSON.stringify({ action_token: actionToken, selection_seq: seq, selection }),
       }, session);
       if (seq !== selectionSeq || !isCurrent()) return null;
       if (selection === null) { if (response.status === 204) cleared = true; return null; }
@@ -1066,7 +1066,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
                 if (!assistCurrent() || !textAssistMatchesSelection(purpose, input.context, selected)) return null;
                 let proof: string | undefined;
                 if (input.context.kind === "social_manual_brief") {
-                  if (!cleared) await selectionPost(null, signal);
+                  // Selection changes belong to the mount; canceling a suggestion must not retire it.
+                  if (!cleared) await selectionPost(null);
                   if (!cleared) return null;
                 } else {
                   const id = selected!;

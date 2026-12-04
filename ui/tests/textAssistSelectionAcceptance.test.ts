@@ -46,6 +46,8 @@ type AssistRequest = { request_id: string; purpose: string; draft: string; selec
 const pending: Array<{ body: SelectionRequest; reply: (response: Response) => void }> = [];
 const assists: AssistRequest[] = [];
 const recordsActions: Array<{ operation: string; args: unknown }> = [];
+let clearRequests = 0;
+let deferredClear: Promise<Response> | null = null;
 globalThis.fetch = async (path, init) => {
   if (String(path) === "/api/app-installations/social/screens/main/mount") return Response.json(receipt);
   if (String(path) === "/api/app-installations/minutes/screens/minutes/mount") return Response.json(minutesReceipt);
@@ -57,7 +59,10 @@ globalThis.fetch = async (path, init) => {
   }
   if (String(path) === "/api/text-assist/selection") {
     const body: SelectionRequest = JSON.parse(String(init?.body));
-    if (!body.selection) return new Response(null, { status: 204 });
+    if (!body.selection) {
+      clearRequests++;
+      return deferredClear ?? new Response(null, { status: 204 });
+    }
     const { promise, resolve } = Promise.withResolvers<Response>();
     pending.push({ body, reply: resolve });
     return promise;
@@ -167,11 +172,36 @@ async function meetingMinutesRoute() {
   assert(recordsActions.length === 1 && recordsActions[0].operation === "records.update" && JSON.stringify(recordsActions[0].args) === JSON.stringify(save), "only explicit Save updates the selected revision with the accepted text");
 }
 
+async function cancelManualBrief() {
+  const port = await mount(social, ["screen.v2", "screen-actions.v1", "screen-text-assist-route.v1"]);
+  const { promise, resolve } = Promise.withResolvers<Response>();
+  const requestId = "48a19085-a848-45fe-ac29-6e6b655573bd";
+  const request = (id: string) => port.receive({ v: 2, op: "call", id, verb: "screen.text-assist.v2", args: {
+    op: "request", request_id: requestId, draft: "Draft", context: { kind: "social_manual_brief", brief: "Write a tasting note." },
+  } });
+  const before = assists.length;
+  const clears = clearRequests;
+  deferredClear = promise;
+  try {
+    await React.act(async () => request("manual"));
+    assert(clearRequests === clears + 1, "a manual brief clears any saved selection before requesting text");
+    await React.act(async () => port.receive({ v: 2, op: "call", id: "cancel", verb: "screen.text-assist.v2", args: { op: "cancel", request_id: requestId } }));
+    await React.act(async () => resolve(new Response(null, { status: 204 })));
+    assert(assists.length === before, "a canceled brief does not request a completion after its clear reply");
+    await React.act(async () => request("retry"));
+    assert(assists.length === before + 1 && !port.closed, "canceling a brief leaves the same mounted Social editor usable");
+  } finally {
+    deferredClear = null;
+    resolve(new Response(null, { status: 204 }));
+  }
+}
+
 async function main() {
   try {
     await React.act(async () => setTextAssistPreference(true));
     await socialDraftRoute();
     await meetingMinutesRoute();
+    await cancelManualBrief();
   } finally {
     await React.act(async () => { setTextAssistPreference(false); root.unmount(); });
     await win.happyDOM.close();

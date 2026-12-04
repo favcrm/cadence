@@ -906,7 +906,7 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
           onClick={() => clearAttachment(true)}>×</button>}
       </div>}
       <div className="wa-reply-input-wrap" data-ghost={assist.suffix ? "" : undefined}>
-      {assist.suffix && <div ref={mirror} className="app-chat-box wa-reply-mirror" aria-hidden="true">{text}<span className="text-assist-ghost">{assist.suffix}</span></div>}
+      {assist.suffix && <div ref={mirror} className="app-chat-box wa-reply-mirror" aria-hidden="true">{text}<span ref={assist.ghost} className="text-assist-ghost">{assist.suffix}</span></div>}
       <textarea ref={input} className="app-chat-box" aria-label={zh ? "回覆" : "Reply"}
         placeholder={isAudio && text === ""
           ? (zh ? "音訊回覆不可包含說明文字" : "Audio replies can’t include a caption")

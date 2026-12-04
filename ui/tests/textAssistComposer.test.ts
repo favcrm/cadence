@@ -94,6 +94,13 @@ async function main() {
   assert.equal(textarea.value, "Check the brief again", "the visible suggestion is not part of the draft");
   assert.equal(await key(textarea, "Tab", { shiftKey: true }), false);
   assert.equal(await key(textarea, "Tab", { isComposing: true }), false);
+  const ghost = host.querySelector(".text-assist-ghost")!;
+  let ghostRect = new win.DOMRect(10, 40, 70, 16);
+  Object.defineProperty(ghost.parentElement!, "getBoundingClientRect", { value: () => new win.DOMRect(0, 0, 200, 50) });
+  Object.defineProperty(ghost, "getClientRects", { value: () => [ghostRect] });
+  assert.equal(await key(textarea, "Tab"), false, "a clipped suffix must not intercept native Tab");
+  assert.equal(textarea.value, "Check the brief again");
+  ghostRect = new win.DOMRect(10, 12, 70, 16);
   assert.equal(await key(textarea, "Tab"), true);
   assert.equal(textarea.value, "Check the brief again tomorrow.");
   assert.equal(paint(), null);

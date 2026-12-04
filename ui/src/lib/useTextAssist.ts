@@ -26,6 +26,19 @@ interface Options {
 const atEnd = (editor: HTMLTextAreaElement, draft: string) =>
   editor.value === draft && editor.selectionStart === draft.length && editor.selectionEnd === draft.length;
 
+function ghostVisible(ghost: HTMLSpanElement | null): boolean {
+  const mirror = ghost?.parentElement;
+  if (!ghost || !mirror) return false;
+  const clip = mirror.getBoundingClientRect();
+  let hasText = false;
+  for (const line of ghost.getClientRects()) {
+    if (!line.width || !line.height) continue;
+    if (line.left < clip.left || line.right > clip.right || line.top < clip.top || line.bottom > clip.bottom) return false;
+    hasText = true;
+  }
+  return hasText;
+}
+
 export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLength, getContext, invalidationKey }: Options) {
   const { locale } = useLocale();
   const canRequest = useCallback(() => textAssistAvailable(purpose), [purpose]);
@@ -35,6 +48,7 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
   const [editedDraft, setEditedDraft] = useState<{ draft: string; scope: string } | null>(null);
   const [candidate, setCandidate] = useState<{ draft: string; scope: string; text: string; signal: AbortSignal; invalidationKey: unknown; current?: (signal: AbortSignal) => Promise<boolean> } | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const ghost = useRef<HTMLSpanElement>(null);
   const contextRef = useRef(getContext);
   contextRef.current = getContext;
   const active = enabled && available && focused && !composing;
@@ -102,7 +116,7 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
       }
       return visible;
     }
-    if (event.key !== "Tab" || !suffix || !atEnd(event.currentTarget, draft)) return false;
+    if (event.key !== "Tab" || !suffix || !atEnd(event.currentTarget, draft) || !ghostVisible(ghost.current)) return false;
     event.preventDefault();
     const accepted = candidate!;
     const input = event.currentTarget;
@@ -128,7 +142,7 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
     return true;
   };
 
-  return { suffix, edited, onKey, inputProps: {
+  return { suffix, ghost, edited, onKey, inputProps: {
     onFocus: () => { setFocused(true); },
     onBlur: () => { invalidate(); setFocused(false); setEditedDraft(null); },
     onSelect: (event: { currentTarget: HTMLTextAreaElement }) => {

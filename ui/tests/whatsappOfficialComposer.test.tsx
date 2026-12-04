@@ -293,6 +293,16 @@ async function main() {
     await flush();
     assert(assistPosts.length === postCount, "unrelated unread activity never triggers another paid suggestion");
     assert(!!host.querySelector(".text-assist-ghost"), "unrelated unread activity preserves the suggestion");
+    function measureGhost(top: number) {
+      const ghost = host.querySelector(".text-assist-ghost")!;
+      Object.defineProperty(ghost.parentElement!, "getBoundingClientRect", { configurable: true, value: () => new win.DOMRect(0, 0, 200, 50) });
+      Object.defineProperty(ghost, "getClientRects", { configurable: true, value: () => [new win.DOMRect(10, 10, 30, 16), new win.DOMRect(10, top, 30, 16)] });
+    }
+    measureGhost(44);
+    const clippedTab = new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    await React.act(async () => { textarea.dispatchEvent(clippedTab); });
+    assert(!clippedTab.defaultPrevented && textarea.value === "", "partially clipped reply leaves Tab and the draft alone");
+    measureGhost(26);
     await React.act(async () => { textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
     assert(String(textarea.value) === " We’re checking the sample.", "Tab copies the editable reply");
     assert(document.activeElement === textarea, "successful acceptance keeps focus in the editor");
@@ -327,6 +337,7 @@ async function main() {
     await advanceAssist();
     await flush();
     assert(!!host.querySelector(".text-assist-ghost"), "typing after a thread update requests a fresh suggestion");
+    measureGhost(26);
     messageBody = "The sample was changed";
     await React.act(async () => { textarea.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
     await flush();
