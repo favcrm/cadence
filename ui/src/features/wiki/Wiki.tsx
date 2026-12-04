@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { fmtBytes } from "../../lib/fmt";
 import type { Route } from "../../lib/router";
 import { navigate } from "../../lib/useLocation";
@@ -392,6 +392,7 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
             <WikiHome navHref={navHref} managedFiles={managedFiles} trashHref={trashHref} onWikiSearch={onWikiSearch} />
           ) : (
             <BrowsePane
+              paneRef={pane}
               scope={scope}
               missingRoot={missingRoot}
               open={open}
@@ -468,6 +469,7 @@ function ManagedLibraryPane({ root, restricted, archived, navHref, fileHref }: {
 }
 
 function BrowsePane({
+  paneRef,
   scope,
   missingRoot,
   open,
@@ -490,6 +492,7 @@ function BrowsePane({
   onRetryOpen,
   onFail,
 }: {
+  paneRef: RefObject<HTMLDivElement | null>;
   scope?: WikiScope;
   missingRoot: boolean;
   open: Open | null;
@@ -518,6 +521,28 @@ function BrowsePane({
   const [busy, setBusy] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const [receipt, setReceipt] = useState<(DeleteReceipt & { folder: string }) | null>(null);
+  const openingRootFocus = useRef<string | null>(null);
+  const rememberOpeningRoot = useCallback((shell: HTMLDivElement | null) => {
+    if (!shell) return;
+    return () => {
+      const focused = shell.ownerDocument.activeElement;
+      if (focused instanceof HTMLAnchorElement && shell.contains(focused)) {
+        openingRootFocus.current = focused.href;
+      }
+    };
+  }, []);
+  const opening = !open && !error;
+  useLayoutEffect(() => {
+    if (opening) return;
+    // The final toolbar depends on the admitted kind; carry focus only from
+    // the temporary root link to the same navigation target.
+    const href = openingRootFocus.current;
+    openingRootFocus.current = null;
+    const pane = paneRef.current;
+    if (!href || !pane || pane.ownerDocument.activeElement !== pane.ownerDocument.body) return;
+    const root = pane.querySelector<HTMLAnchorElement>(".wk-crumbs > a:first-child");
+    if (root?.href === href) root.focus({ preventScroll: true });
+  }, [opening, paneRef]);
   useEffect(() => { setReceipt(null); setAccessOpen(false); }, [path]);
   useEffect(() => onPrivateReadsPaused(() => setReceipt(null)), []);
   const createContext = async () => {
@@ -577,7 +602,7 @@ function BrowsePane({
   if (!open) {
     const root = scope?.root ?? "";
     if (path === root) return <Loading what="loading the wiki…" />;
-    return <div className="wk-file-preview">
+    return <div className="wk-file-preview" ref={rememberOpeningRoot}>
       <WikiFileHeaderSkeleton breadcrumb={<Crumbs path={root} hrefFor={(target) => navHref({ screen: "wiki", mode: "browse", path: target || null, query: null })} />} />
       <WikiFileLoadingStage label="Opening…" />
     </div>;
