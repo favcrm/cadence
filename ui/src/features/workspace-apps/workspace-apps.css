@@ -288,17 +288,17 @@ button.wa-post-card:hover {
   padding: 0.875rem;
 }
 .wa-loading-bar {
-  position: relative;
-  overflow: hidden;
   display: block;
   flex: none;
   border-radius: 0.375rem;
   background: var(--color-ink-800);
 }
-.wa-loading-surface .wa-loading-bar.wa-skel-pulse {
+.wa-loading-surface--page .wa-loading-bar.wa-skel-pulse {
+  position: relative;
+  overflow: hidden;
   animation: none;
 }
-.wa-loading-surface .wa-loading-bar.wa-skel-pulse::after {
+.wa-loading-surface--page .wa-loading-bar.wa-skel-pulse::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -338,7 +338,7 @@ button.wa-post-card:hover {
     transition: none !important;
   }
   .wa-skel-pulse,
-  .wa-loading-surface .wa-loading-bar.wa-skel-pulse::after {
+  .wa-loading-surface--page .wa-loading-bar.wa-skel-pulse::after {
     animation: none;
   }
 }
