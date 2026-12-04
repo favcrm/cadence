@@ -84,11 +84,18 @@ function UnreadProbe({ installId }: { installId: string }) {
   return null;
 }
 
-/** One observed list per installed app; ownership reads also resolve queued View. */
-export function AssistantUnreadProbes({ apps }: { apps: { installId: string }[] | null }) {
+/** Hosted lists have no reply watermark. Keep destinations registered without
+ * observing unopened lists; actual app panes still load their own list. */
+export function AssistantUnreadProbes({
+  apps,
+  observeReplies,
+}: {
+  apps: { installId: string }[] | null;
+  observeReplies: boolean;
+}) {
   useEffect(() => {
     setKnownInstalls(apps === null ? [] : apps.map((app) => app.installId));
   }, [apps]);
-  if (apps === null) return null;
+  if (!observeReplies || apps === null) return null;
   return <>{apps.map((app) => <UnreadProbe key={app.installId} installId={app.installId} />)}</>;
 }
