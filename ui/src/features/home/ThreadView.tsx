@@ -672,10 +672,19 @@ function formatDecisionErrorCode(code: string, t: (text: string) => string): str
 }
 
 /**
- * Compact centered system pill for a server-proven tool approval continuation
+ * Compact user-side receipt chip for a server-proven tool approval continuation
  * (`app_call`, `action_batch`, or legacy fallback when no write metadata is attached).
+ * Clicking opens the write's detail drawer when an inspector callback is provided.
  */
-export function ToolDecisionDivider({ entry, write }: { entry: ThreadEntry; write?: StagedWrite }) {
+export function ToolDecisionDivider({
+  entry,
+  write,
+  onInspect,
+}: {
+  entry: ThreadEntry;
+  write?: StagedWrite;
+  onInspect?: (id: string, opener: HTMLElement) => void;
+}) {
   const t = useTranslate();
   const payload = entry.payload ?? null;
   const decidedWrite = write && write.status !== "pending" ? write : undefined;
@@ -684,6 +693,12 @@ export function ToolDecisionDivider({ entry, write }: { entry: ThreadEntry; writ
   let glyph = "•";
   let label = t("Tool decision recorded.");
   let subject: string | null = null;
+  const app = decidedWrite?.app?.trim() || null;
+  const decidedAt = decidedWrite?.decidedAt;
+  const at =
+    decidedAt !== null && decidedAt !== undefined && Number.isFinite(decidedAt)
+      ? new Date(decidedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+      : null;
 
   if (decidedWrite) {
     subject = decidedWrite.title.trim() || null;
@@ -720,20 +735,51 @@ export function ToolDecisionDivider({ entry, write }: { entry: ThreadEntry; writ
     }
   }
 
+  const body = (
+    <>
+      <span className="decision-pill-glyph" aria-hidden="true">{glyph}</span>
+      <span>{label}</span>
+      {app && (
+        <>
+          <span aria-hidden="true">·</span>
+          <bdi className="decision-pill-app">{app}</bdi>
+        </>
+      )}
+      {subject && (
+        <>
+          <span aria-hidden="true">·</span>
+          <bdi className="decision-pill-subject">{subject}</bdi>
+        </>
+      )}
+      {at && <time className="decision-pill-time num">{at}</time>}
+      {decidedWrite && onInspect && (
+        <span className="decision-pill-chevron" aria-hidden="true">›</span>
+      )}
+    </>
+  );
+
   return (
-    <div className="flex items-center gap-2 text-micro text-ink-500 min-w-0" data-kind="system">
-      <span className="h-px flex-1 bg-ink-700" />
-      <span className="decision-pill min-w-0 max-w-[85%] break-words" data-decision-pill={tone}>
-        <span className="decision-pill-glyph" aria-hidden="true">{glyph}</span>
-        <span>{label}</span>
-        {subject && (
-          <>
-            <span aria-hidden="true">·</span>
-            <bdi className="decision-pill-subject">{subject}</bdi>
-          </>
-        )}
-      </span>
-      <span className="h-px flex-1 bg-ink-700" />
+    <div
+      className="min-w-0 flex justify-end"
+      data-kind="system"
+      data-chat-message={decidedWrite ? "user" : undefined}
+    >
+      {decidedWrite && onInspect ? (
+        <button
+          type="button"
+          className="decision-pill decision-pill-btn min-w-0 max-w-[92%] break-words"
+          data-decision-pill={tone}
+          aria-label={[label, app, subject].filter(Boolean).join(" · ")}
+          title={t("View details")}
+          onClick={(event) => onInspect(decidedWrite.id, event.currentTarget)}
+        >
+          {body}
+        </button>
+      ) : (
+        <span className="decision-pill min-w-0 max-w-[92%] break-words" data-decision-pill={tone}>
+          {body}
+        </span>
+      )}
     </div>
   );
 }

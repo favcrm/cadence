@@ -407,7 +407,7 @@ check(
   );
 }
 
-// CAD-3012: ToolDecisionDivider renders compact pills across approved, failed, rejected, and legacy markers.
+// CAD-3012 / CAD-3016: ToolDecisionDivider renders right-aligned app-labeled receipt chips (button when inspectable, span otherwise).
 {
   const aid = "4a81243af860a55843a318de4a86cf33";
   const baseEntry: ThreadEntry = {
@@ -417,24 +417,44 @@ check(
     message: `decision:${aid}`,
     text: "Tool decision recorded.",
   };
+  const decidedAt = Date.UTC(2026, 11, 4, 18, 48);
+  const expectedTime = new Date(decidedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
   const writeApproved = parseStagedRow({
     id: aid,
     tool: "app_call",
+    app: "Accounting",
     title: "Add 40 records together",
     status: "approved",
-    createdAt: 1,
-    decidedAt: 2,
+    createdAt: decidedAt - 1000,
+    decidedAt,
     changes: [],
     result: { ok: true },
     input: { app: "accounting", operation: "records.batch", args: {} },
   })!;
-  const approvedHtml = renderToStaticMarkup(createElement(ToolDecisionDivider, { entry: baseEntry, write: writeApproved }));
+  const staticHtml = renderToStaticMarkup(createElement(ToolDecisionDivider, { entry: baseEntry, write: writeApproved }));
   check(
-    approvedHtml.includes('data-decision-pill="ok"') &&
-      approvedHtml.includes("Approved") &&
-      approvedHtml.includes("Add 40 records together") &&
-      !approvedHtml.includes("data-tool-decision-receipt"),
-    `approved app_call pill renders title without external receipt: ${approvedHtml}`,
+    staticHtml.includes("justify-end") &&
+      staticHtml.includes('data-chat-message="user"') &&
+      staticHtml.includes('data-decision-pill="ok"') &&
+      staticHtml.includes("Approved") &&
+      staticHtml.includes("Accounting") &&
+      staticHtml.includes("Add 40 records together") &&
+      staticHtml.includes(expectedTime) &&
+      staticHtml.includes("<span") &&
+      !staticHtml.includes("<button") &&
+      !staticHtml.includes("data-tool-decision-receipt"),
+    `non-inspectable app_call renders right-aligned span with app, title, and time: ${staticHtml}`,
+  );
+
+  const inspectableHtml = renderToStaticMarkup(
+    createElement(ToolDecisionDivider, { entry: baseEntry, write: writeApproved, onInspect: () => {} }),
+  );
+  check(
+    inspectableHtml.includes("<button") &&
+      inspectableHtml.includes('data-decision-pill="ok"') &&
+      inspectableHtml.includes('title="View details"') &&
+      inspectableHtml.includes("decision-pill-chevron"),
+    `inspectable app_call renders button with chevron and title: ${inspectableHtml}`,
   );
 
   const failedHtml = renderToStaticMarkup(
@@ -443,12 +463,14 @@ check(
         ...baseEntry,
         payload: { decision: "approved", tool: "app_call", action_id: aid, outcome: "failed", error_code: "record_exists" },
       },
+      onInspect: () => {},
     }),
   );
   check(
     failedHtml.includes('data-decision-pill="fail"') &&
-      failedHtml.includes("Approved — failed (Already exists)"),
-    `failed payload humanizes record_exists: ${failedHtml}`,
+      failedHtml.includes("Approved — failed (Already exists)") &&
+      !failedHtml.includes("<button"),
+    `failed payload humanizes record_exists as non-interactive span: ${failedHtml}`,
   );
 
   const rejectedHtml = renderToStaticMarkup(
@@ -463,8 +485,11 @@ check(
 
   const legacyHtml = renderToStaticMarkup(createElement(ToolDecisionDivider, { entry: baseEntry }));
   check(
-    legacyHtml.includes('data-decision-pill="muted"') && legacyHtml.includes("Tool decision recorded."),
-    `legacy payload keeps neutral fallback text: ${legacyHtml}`,
+    legacyHtml.includes('data-decision-pill="muted"') &&
+      legacyHtml.includes("Tool decision recorded.") &&
+      !legacyHtml.includes('data-chat-message="user"') &&
+      !legacyHtml.includes("<button"),
+    `legacy payload keeps right-aligned non-interactive fallback: ${legacyHtml}`,
   );
 }
 

@@ -491,7 +491,12 @@ export default function NeedsRail({
   openStaged.current = (id: string, opener: HTMLElement) => {
     const queue = stagedQueue(id);
     const at = queue.indexOf(id);
-    if (at >= 0) reviewStaged(queue, at, opener);
+    if (at >= 0) {
+      reviewStaged(queue, at, opener);
+      return;
+    }
+    const decidedMatch = staged.decided.find((w) => w.id === id);
+    if (decidedMatch) openFeedDetail({ kind: "staged_receipt", write: decidedMatch }, opener);
   };
   useEffect(() => {
     if (decisionsOn) return homeDecisions.onReviewRequest((id, opener) => openStaged.current(id, opener));
