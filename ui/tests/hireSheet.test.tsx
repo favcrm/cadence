@@ -198,7 +198,7 @@ async function main() {
   });
   assert(dialog.hasAttribute("data-closing"), "Escape marks DrawerShell modal closing");
   await React.act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    dialog.dispatchEvent(new Event("transitionend", { bubbles: true }));
   });
   assert(closedCount === 1, "Escape key completes onClose");
 

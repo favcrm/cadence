@@ -366,7 +366,7 @@ textarea.ap-doc-text { min-height: max(24rem, 55vh); font-family: var(--font-mon
   border-radius: 0.75rem;
   border: 1px solid var(--color-ink-700);
   background: var(--board-surface-1, var(--color-ink-850));
-  box-shadow: 0 24px 64px rgb(0 0 0 / 0.45);
+  box-shadow: 0 24px 60px var(--color-scrim);
   overflow: hidden;
   transition: opacity 0.16s ease-in, transform 0.16s ease-in;
 }
@@ -600,7 +600,7 @@ textarea.ap-doc-text { min-height: max(24rem, 55vh); font-family: var(--font-mon
     max-height: 92dvh;
     border-radius: 0.75rem;
     border: 1px solid var(--color-ink-700);
-    box-shadow: 0 24px 64px rgb(0 0 0 / 0.45);
+    box-shadow: 0 24px 60px var(--color-scrim);
   }
   .s-drawer.rc-hire-modal[data-scrim="board"][data-closing] {
     opacity: 0;
