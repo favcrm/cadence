@@ -5,7 +5,8 @@ import type { AgentTab } from "./features/agents/agentTabModel";
 import "./features/agents/recruit.css";
 import { installationAppHref } from "./features/apps/appViewModel";
 import type { ActiveInstallation, AppShellHeaderTargets } from "./features/app-shell/AppShell";
-import { Loading, Notice } from "./features/app-shell/shared/States";
+import { Notice } from "./features/app-shell/shared/States";
+import { ScreenLoading } from "./ui/ScreenLoading";
 import type { Viewer } from "./features/projects/work";
 import { buildAppNav, readLastApp, sectionFromSearch, writeLastApp, type LastApp, type VerifiedApp } from "./features/app-shell/appNav";
 import { useCanvasChrome } from "./features/canvas/canvasChrome";
@@ -240,6 +241,31 @@ function mergePersonalCard(previous: MyWorkList, card: IssueCard): MyWorkList {
   return { ...previous, issues };
 }
 
+function routeLoadingLabel(screen: Route["screen"]): string {
+  switch (screen) {
+    case "projects":
+    case "issue":
+      return "Loading projects…";
+    case "wiki":
+      return "Loading wiki…";
+    case "apps":
+    case "appsExplore":
+    case "appsCatalog":
+    case "appsManage":
+    case "workspaceApp":
+    case "workspaceAppKey":
+      return "Loading apps…";
+    case "agents":
+      return "Loading agents…";
+    case "threads":
+      return "Loading channels…";
+    case "settings":
+      return "Loading settings…";
+    default:
+      return "Loading…";
+  }
+}
+
 export default function App() {
   // CAD-1085: the trusted entry page is deliberately OUTSIDE AuthBoundary.
   // It holds no credential, renders its selector-only "continue on the
@@ -249,7 +275,7 @@ export default function App() {
   if (entry.screen === "credentialEntry") {
     return (
       <NavigationProvider adapter={hostNavigation}>
-        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>Loading…</Loading></div>}>
+        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label="Loading…" /></div>}>
           <CredentialEntry requestId={entry.requestId} />
         </Suspense>
       </NavigationProvider>
@@ -262,7 +288,7 @@ export default function App() {
       <NavigationProvider adapter={hostNavigation}>
         <AuthBoundary>
           {() => (
-            <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>Loading…</Loading></div>}>
+            <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label="Loading…" /></div>}>
               <PrintView search={window.location.search} />
             </Suspense>
           )}
@@ -1569,7 +1595,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           </MobileNavigation>
         )}
 
-        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>{t("Loading…")}</Loading></div>}>
+        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t(routeLoadingLabel(route.screen))} /></div>}>
         {route.screen === "myWork" && (
           myWorkOn ? (
             <MyWork
@@ -1734,7 +1760,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             <span>{t("Viewer access · Read-only")}</span>
           </div>
         )}
-        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>{t("Loading…")}</Loading></div>}>
+        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t(routeLoadingLabel(route.screen))} /></div>}>
         {route.screen === "projects" && route.section === "overview" && (
           <ProjectsOverview
             project={project}
@@ -2127,7 +2153,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               })),
             }))}
           >
-            <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>{t("Loading…")}</Loading></div>}>
+            <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t("Loading settings…")} /></div>}>
             {/* Mount nothing that's about to redirect: its failed read would flash first. */}
             {!settingsTarget && !(route.section === "models" && meta === null) && (<>
             {route.section === "memory" && (
@@ -2311,7 +2337,7 @@ function WorkspaceAppEntry({
             <span role="status">{t("Workspace waking or unreachable.")} {recheckFinished ? t("Retry when ready.") : t("Checking again for up to 60 seconds…")}</span>
             {recheckFinished && <button type="button" className="lnk ml-2" onClick={onRetryWorkspace}>{t("Retry workspace")}</button>}
           </Notice>
-        ) : <Loading>{t("Checking access…")}</Loading>}
+        ) : <ScreenLoading label={t("Checking access…")} />}
       </main>
     );
   }
@@ -2338,7 +2364,7 @@ function WorkspaceAppEntry({
   if (installations.list === null) {
     return (
       <main className="px-4 lg:px-8 pt-10 pb-9">
-        <p className="text-body text-ink-400" role="status">{t("Loading installed apps…")}</p>
+        <ScreenLoading label={t("Loading installed apps…")} />
       </main>
     );
   }
@@ -2419,7 +2445,7 @@ function WorkspaceAppEntry({
     return <LegacyAppRedirect href={canonicalPath + pinnedSearch + location.hash} />;
   }
   return (
-    <Suspense fallback={<div className="px-4 lg:px-8 py-6"><Loading>{t("Loading…")}</Loading></div>}>
+    <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t("Loading apps…")} /></div>}>
     <AppShell
       key={installation.install_id}
       installId={installation.install_id}

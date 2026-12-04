@@ -1,3 +1,5 @@
+import { BrandPulseMark } from "../../ui/ScreenLoading";
+
 export type AppLoadingVariant = "page" | "drawer" | "canvas";
 
 /**
@@ -29,6 +31,7 @@ export default function AppLoadingSurface({
     <div className={classes} role="status" aria-label={label}>
       <span className="sr-only">{label}</span>
       <div className="wa-loading-header" aria-hidden="true">
+        {variant === "page" && <BrandPulseMark size={24} />}
         {title && variant === "page" ? (
           <span className="wa-loading-title">{title}</span>
         ) : (
