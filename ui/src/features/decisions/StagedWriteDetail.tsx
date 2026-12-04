@@ -12,6 +12,8 @@ import { isBatchActive } from "./actionBatch";
 import ActionBatchDrawer from "./ActionBatchDrawer";
 import ShareRequestDrawer from "./ShareRequestDrawer";
 import CheckActionStatus from "./CheckActionStatus";
+import ReviewBlocks from "./ReviewBlocks";
+import { deriveReviewBlocks } from "./reviewBlockModel";
 import { withPrivateOperation } from "../../lib/privateSession";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { openIncomingDelivery } from "../canvas/canvasStore";
@@ -162,6 +164,7 @@ function ApprovalsTab({
   const effectHeading = t(legacyReview ? "What was requested" : "What will happen");
   // Read-only activity normally uses the compact summary; some operations keep their argument list.
   const showArguments = activity?.impact !== "Read only" || activity.showArguments === true;
+  const reviewBlocks = showArguments ? deriveReviewBlocks(write, { changes: shown, update }) : null;
   return (
     <div className="wi-panel dx-panel">
       {notice && (
@@ -252,33 +255,33 @@ function ApprovalsTab({
           {t("Summary")}: <B>{write.cli.summary}</B>
         </p>
       )}
-      {showArguments && (write.changes.length > 0 || write.changesComplete) && (
+      {showArguments && (reviewBlocks !== null || write.changes.length > 0 || write.changesComplete) && (
         <section aria-label={heading}>
           <h4 className="rv-h">{heading}</h4>
-          {write.changes.length > 0 ? (
-            <>
-              <dl className="dx-chg">
-                {shown.map((c, i) => (
-                  <ChangeRow key={`${i}:${c.kind}:${c.field}`} change={c} update={update} create={write.target === null} t={t} />
-                ))}
-              </dl>
-              {folded.length > 0 && (
-                <>
-                  <button type="button" className="rv-dlnk dx-rawbtn dx-defaults" aria-expanded={defaults} onClick={() => setDefaults((d) => !d)}>
-                    {(folded.length === 1 ? t("{n} default also set") : t("{n} defaults also set")).replace("{n}", String(folded.length))}
-                  </button>
-                  {defaults && (
-                    <dl className="dx-chg dx-folded">
-                      {folded.map((c) => (
-                        <ChangeRow key={`${c.kind}:${c.field}`} change={c} update={update} create={write.target === null} t={t} />
-                      ))}
-                    </dl>
-                  )}
-                </>
-              )}
-            </>
+          {reviewBlocks !== null ? (
+            <ReviewBlocks blocks={reviewBlocks} t={t} />
+          ) : write.changes.length > 0 ? (
+            <dl className="dx-chg">
+              {shown.map((c, i) => (
+                <ChangeRow key={`${i}:${c.kind}:${c.field}`} change={c} update={update} create={write.target === null} t={t} />
+              ))}
+            </dl>
           ) : (
             <p className="rv-note">{homeTool ? t("No arguments.") : t("No fields change.")}</p>
+          )}
+          {(reviewBlocks !== null || write.changes.length > 0) && folded.length > 0 && (
+            <>
+              <button type="button" className="rv-dlnk dx-rawbtn dx-defaults" aria-expanded={defaults} onClick={() => setDefaults((d) => !d)}>
+                {(folded.length === 1 ? t("{n} default also set") : t("{n} defaults also set")).replace("{n}", String(folded.length))}
+              </button>
+              {defaults && (
+                <dl className="dx-chg dx-folded">
+                  {folded.map((c) => (
+                    <ChangeRow key={`${c.kind}:${c.field}`} change={c} update={update} create={write.target === null} t={t} />
+                  ))}
+                </dl>
+              )}
+            </>
           )}
           {unchanged > 0 && (
             <p className="rv-note">

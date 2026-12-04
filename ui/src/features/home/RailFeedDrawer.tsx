@@ -9,6 +9,8 @@ import { displayName } from "../assistant/identity";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import { ageText, externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision, isUncertain, isolate, outcomeOf, reasonText, titleOf, type StagedWrite } from "../decisions/stagedWrite";
 import CheckActionStatus from "../decisions/CheckActionStatus";
+import ReviewBlocks from "../decisions/ReviewBlocks";
+import { deriveReviewBlocks } from "../decisions/reviewBlockModel";
 import { McpActivityAudit, McpActivityFields } from "../decisions/McpActivityDetail";
 import { mcpActivityTitle } from "../decisions/mcpActivity";
 import type { Attempt } from "../decisions/useDecisions";
@@ -390,24 +392,36 @@ export default function RailFeedDrawer({
                   </dl>
                 );
               })()}
-              {write && !mcp && write.changes.length > 0 && (
-                <section aria-label={t("Fields")}>
-                  <h4 className="rv-h">{t("Fields")}</h4>
-                  <dl className="dx-kv-card">
-                    {write.changes.map((c, i) => {
-                      const label = c.label.trim() === "" ? t("(unnamed field)") : c.label;
-                      const before = c.before === null || c.before === undefined ? null : isolate(c.before);
-                      const after = c.after === null || c.after === undefined ? "—" : isolate(c.after);
-                      return (
-                        <div className="dx-kv-line" key={`${i}:${c.kind}:${c.field}`}>
-                          <dt><bdi>{isolate(label)}</bdi></dt>
-                          <dd>{before !== null ? <><bdi>{before}</bdi> → <bdi>{after}</bdi></> : <bdi>{after}</bdi>}</dd>
-                        </div>
-                      );
-                    })}
-                  </dl>
-                </section>
-              )}
+              {write && !mcp && (() => {
+                const reviewBlocks = deriveReviewBlocks(write);
+                if (reviewBlocks !== null) {
+                  return (
+                    <section aria-label={t("Fields")}>
+                      <h4 className="rv-h">{t("Fields")}</h4>
+                      <ReviewBlocks blocks={reviewBlocks} t={t} />
+                    </section>
+                  );
+                }
+                if (write.changes.length === 0) return null;
+                return (
+                  <section aria-label={t("Fields")}>
+                    <h4 className="rv-h">{t("Fields")}</h4>
+                    <dl className="dx-kv-card">
+                      {write.changes.map((c, i) => {
+                        const label = c.label.trim() === "" ? t("(unnamed field)") : c.label;
+                        const before = c.before === null || c.before === undefined ? null : isolate(c.before);
+                        const after = c.after === null || c.after === undefined ? "—" : isolate(c.after);
+                        return (
+                          <div className="dx-kv-line" key={`${i}:${c.kind}:${c.field}`}>
+                            <dt><bdi>{isolate(label)}</bdi></dt>
+                            <dd>{before !== null ? <><bdi>{before}</bdi> → <bdi>{after}</bdi></> : <bdi>{after}</bdi>}</dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                  </section>
+                );
+              })()}
               {!resultText && write && (outcome === "failed" || (checkable && isUncertain(write))) && (
                 <p className="text-label text-ink-300">{reasonText(failureReason(write), t)}</p>
               )}
