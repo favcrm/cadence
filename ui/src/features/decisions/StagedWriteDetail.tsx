@@ -128,6 +128,11 @@ function ApprovalsTab({
   onToggleDenyOpen,
   denyReason,
   onDenyReasonChange,
+  alwaysOpen,
+  alwaysTtl,
+  onAlwaysTtlChange,
+  onConfirmAlways,
+  onCancelAlways,
   homeTool,
   legacyReview,
   t,
@@ -142,6 +147,11 @@ function ApprovalsTab({
   onToggleDenyOpen: () => void;
   denyReason: string;
   onDenyReasonChange: (next: string) => void;
+  alwaysOpen: boolean;
+  alwaysTtl: number;
+  onAlwaysTtlChange: (ttl: number) => void;
+  onConfirmAlways: () => void;
+  onCancelAlways: () => void;
   homeTool: boolean;
   legacyReview: boolean;
   t: Say;
@@ -170,6 +180,11 @@ function ApprovalsTab({
       {notice && (
         <p className={`issue-peek-note ${notice.outcome === "applied" || notice.outcome === "denied" ? "ok" : "warn"} m-0`} role="status">
           {noticeText(notice, t)}
+        </p>
+      )}
+      {write.result?.grantId && (
+        <p className="issue-peek-note ok m-0" role="status" data-auto-approved-grant={write.result.grantId}>
+          {t("Auto-approved by grant {id}").replace("{id}", () => write.result!.grantId!)}
         </p>
       )}
       {state}
@@ -317,6 +332,57 @@ function ApprovalsTab({
             </span>
           ))}
         </p>
+      )}
+      {pending && !off && alwaysOpen && write.canAlwaysGrant && write.grantSuggestion && (
+        <section className="dx-sec" aria-label={t("Standing approval scope")} data-standing-confirm>
+          <h4 className="rv-h">{t("Standing approval scope")}</h4>
+          <div className="dx-kv-card">
+            <dl className="dx-kv-list">
+              <div className="dx-kv-line">
+                <dt>{t("Action")}</dt>
+                <dd><B>{`${write.grantSuggestion.operation} · ${write.grantSuggestion.target_table}`}</B></dd>
+              </div>
+              {Object.entries(write.grantSuggestion.scope).map(([k, v]) => (
+                <div key={k} className="dx-kv-line">
+                  <dt><B>{k.replace(/_/g, " ")}</B></dt>
+                  <dd><B>{String(v)}</B></dd>
+                </div>
+              ))}
+              {write.grantSuggestion.max_lines !== undefined && (
+                <div className="dx-kv-line">
+                  <dt>{t("Max lines")}</dt>
+                  <dd><B>{String(write.grantSuggestion.max_lines)}</B></dd>
+                </div>
+              )}
+              {write.grantSuggestion.max_amount_minor !== undefined && (
+                <div className="dx-kv-line">
+                  <dt>{t("Max amount")}</dt>
+                  <dd><B>{String(write.grantSuggestion.max_amount_minor)}</B></dd>
+                </div>
+              )}
+            </dl>
+          </div>
+          <label className="wa-field">
+            <span>{t("Duration")}</span>
+            <select
+              data-standing-ttl
+              value={alwaysTtl}
+              onChange={(e) => onAlwaysTtlChange(Number(e.target.value))}
+            >
+              <option value={86_400}>{t("24 hours")}</option>
+              <option value={604_800}>{t("7 days")}</option>
+              <option value={2_592_000}>{t("30 days")}</option>
+            </select>
+          </label>
+          <div className="crm-drawer-actions">
+            <button type="button" className="btn btn-sm btn-primary" data-standing-confirm-btn onClick={onConfirmAlways}>
+              {t("Confirm standing approval")}
+            </button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onCancelAlways}>
+              {t("Cancel")}
+            </button>
+          </div>
+        </section>
       )}
       {pending && !off && (
         <div>
@@ -671,6 +737,8 @@ export default function StagedWriteDetail({
   const [tab, setTab] = useState<DetailTabId>("approvals");
   const [denyOpen, setDenyOpen] = useState(false);
   const [denyReason, setDenyReason] = useState("");
+  const [alwaysOpen, setAlwaysOpen] = useState(false);
+  const [alwaysTtl, setAlwaysTtl] = useState(86_400);
   const [decisionUnavailable, setDecisionUnavailable] = useState(false);
   const retainedReminder = attempt?.phase === "busy" || attempt?.phase === "unconfirmed" ? attempt.reminder : undefined;
   const [reminderDraft, setReminder] = useState<ReminderInput | undefined>(retainedReminder ?? write?.reminder);
@@ -703,6 +771,8 @@ export default function StagedWriteDetail({
     setTab("approvals");
     setDenyOpen(false);
     setDenyReason("");
+    setAlwaysOpen(false);
+    setAlwaysTtl(write?.grantSuggestion?.default_ttl_seconds ?? 86_400);
     setDecisionUnavailable(false);
     setReminder(retainedReminder ?? write?.reminder);
     setReminderError(false);
@@ -793,7 +863,27 @@ export default function StagedWriteDetail({
     }
     const reason = verb === "deny" && denyOpen ? denyReason : undefined;
     setDecisionUnavailable(false);
+    setAlwaysOpen(false);
     void run(() => store.decide(forId, verb, reason, verb === "approve" ? reminder : undefined), "decision");
+  };
+  const confirmAlways = () => {
+    if (!write || !write.canAlwaysGrant || !write.grantSuggestion) return;
+    if (block !== null || !pending || busy !== undefined || lost || uncertain || legacyExternal) return;
+    if (!approvable(write)) return;
+    const suggestion = write.grantSuggestion;
+    setDecisionUnavailable(false);
+    setAlwaysOpen(false);
+    void run(
+      () =>
+        store.decide(write.id, "approve", undefined, undefined, {
+          consent_confirmed: true,
+          scope: suggestion.scope,
+          ...(suggestion.max_lines !== undefined ? { max_lines: suggestion.max_lines } : {}),
+          ...(suggestion.max_amount_minor !== undefined ? { max_amount_minor: suggestion.max_amount_minor } : {}),
+          ttl_seconds: alwaysTtl,
+        }),
+      "decision",
+    );
   };
   const check = async () => {
     if (busy !== undefined) return;
@@ -995,6 +1085,11 @@ export default function StagedWriteDetail({
       onToggleDenyOpen={toggleDenyOpen}
       denyReason={denyReason}
       onDenyReasonChange={setDenyReason}
+      alwaysOpen={alwaysOpen}
+      alwaysTtl={alwaysTtl}
+      onAlwaysTtlChange={setAlwaysTtl}
+      onConfirmAlways={confirmAlways}
+      onCancelAlways={() => setAlwaysOpen(false)}
       homeTool={homeTool}
       legacyReview={legacyReview}
       t={t}
@@ -1167,6 +1262,18 @@ export default function StagedWriteDetail({
                     t(homeTool ? "Allow once" : "Approve")
                   )}
                 </button>
+                {write.canAlwaysGrant && write.grantSuggestion && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-always-grant
+                    aria-expanded={alwaysOpen}
+                    aria-disabled={off || arming || !approvable(write) || undefined}
+                    onClick={() => setAlwaysOpen((prev) => !prev)}
+                  >
+                    {t("Always…")}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-sm"

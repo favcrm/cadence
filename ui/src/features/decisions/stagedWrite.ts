@@ -54,6 +54,18 @@ export interface StagedResult {
   record?: { id?: string; revision?: number };
   /** `board_create_issue`: the ticket it made. */
   ticket?: string;
+  /** AOS-872: standing grant id when an approval created or auto-applied under a grant. */
+  grantId?: string;
+}
+
+export interface GrantSuggestion {
+  app: string;
+  operation: string;
+  target_table: string;
+  scope: Record<string, string | number | boolean>;
+  max_lines?: number;
+  max_amount_minor?: number;
+  default_ttl_seconds: number;
 }
 
 export interface StagedWhatsApp {
@@ -145,6 +157,10 @@ export interface StagedWrite {
   batch?: StagedBatch | null;
   /** Server-supplied or derived generic review blocks for rich payloads. */
   reviewBlocks?: ReviewBlock[];
+  /** AOS-872: whether the owner may approve this item with a standing "Always" grant. */
+  canAlwaysGrant?: boolean;
+  /** AOS-872: server-derived bounded grant suggestion previewed before confirmation. */
+  grantSuggestion?: GrantSuggestion;
 }
 
 /** A connected effect's display preview (AOS-647). Every value is untrusted text. */
@@ -245,6 +261,38 @@ function parseResult(v: unknown): StagedResult | null | "invalid" {
     ...(v.retry === true ? { retry: true } : {}),
     ...(record ? { record } : {}),
     ...(ticket ? { ticket } : {}),
+    ...(str(v.grant_id) ? { grantId: str(v.grant_id)! } : {}),
+  };
+}
+
+function parseGrantSuggestion(v: unknown): GrantSuggestion | undefined {
+  if (!isRecord(v)) return undefined;
+  const app = str(v.app);
+  const operation = str(v.operation);
+  const target_table = str(v.target_table);
+  if (!app || !operation || !target_table) return undefined;
+  const scope: Record<string, string | number | boolean> = {};
+  if (isRecord(v.scope)) {
+    for (const [k, val] of Object.entries(v.scope)) {
+      if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+        scope[k] = val;
+      }
+    }
+  }
+  const defaultTtl =
+    typeof v.default_ttl_seconds === "number" && Number.isFinite(v.default_ttl_seconds) && v.default_ttl_seconds >= 60
+      ? Math.floor(v.default_ttl_seconds)
+      : 86_400;
+  return {
+    app,
+    operation,
+    target_table,
+    scope,
+    ...(typeof v.max_lines === "number" && Number.isFinite(v.max_lines) ? { max_lines: Math.floor(v.max_lines) } : {}),
+    ...(typeof v.max_amount_minor === "number" && Number.isFinite(v.max_amount_minor)
+      ? { max_amount_minor: Math.floor(v.max_amount_minor) }
+      : {}),
+    default_ttl_seconds: defaultTtl,
   };
 }
 
@@ -357,6 +405,8 @@ function parseStagedWhatsApp(input: Record<string, unknown>, rawChanges: StagedC
 function parseAppCall(base: Pick<StagedWrite, "id" | "status" | "createdAt" | "decidedAt" | "decisionReason" | "proposer">, row: Record<string, unknown>, result: StagedResult | null): StagedWrite | null {
   const input = isRecord(row.input) ? row.input : {};
   const origin = parseOrigin(row.origin);
+  const canAlwaysGrant = row.can_always_grant === true || row.canAlwaysGrant === true;
+  const grantSuggestion = parseGrantSuggestion(row.grant_suggestion ?? row.grantSuggestion);
   const title = str(row.title);
   if (title === null) {
     // An API that predates the summary: the approver sentence and the raw call.
@@ -382,6 +432,8 @@ function parseAppCall(base: Pick<StagedWrite, "id" | "status" | "createdAt" | "d
       ...(whatsapp ? { whatsapp } : {}),
       connected: null,
       customMcp: null,
+      ...(canAlwaysGrant ? { canAlwaysGrant: true } : {}),
+      ...(grantSuggestion ? { grantSuggestion } : {}),
     };
   }
   if (!Array.isArray(row.changes)) return null;
@@ -425,6 +477,8 @@ function parseAppCall(base: Pick<StagedWrite, "id" | "status" | "createdAt" | "d
     connected: null,
     customMcp: null,
     ...(reviewBlocks ? { reviewBlocks } : {}),
+    ...(canAlwaysGrant ? { canAlwaysGrant: true } : {}),
+    ...(grantSuggestion ? { grantSuggestion } : {}),
   };
 }
 

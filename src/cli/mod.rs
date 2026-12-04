@@ -214,7 +214,9 @@ pub(crate) struct Cli {
     #[arg(long, value_name = "PROFILE_ID")]
     agent: Option<String>,
     /// CAD-2747: explicitly act with the human login credential on unmanaged
-    /// external harness CLI calls (requires a human-mode login).
+    /// external harness CLI calls (requires a human-mode login). Note: hosted
+    /// app writes still stage for approval unless auto-applied under an active
+    /// standing grant or safe-write policy.
     #[arg(long, global = true)]
     as_human: bool,
     /// The argument ids the command line itself typed, read at the CLI

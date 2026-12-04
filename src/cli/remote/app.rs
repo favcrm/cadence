@@ -3,8 +3,25 @@
 use cadence_agent::{Error, Result};
 use serde_json::{json, Map, Value};
 
+use super::super::app::{ApprovalsAction, PendingAction};
 use super::{platform_request_key, unavailable, AppAction, Built, Ctx};
 use crate::cli::app::AppAutonomyAction;
+
+fn parse_scope_json(raw: &str) -> Result<Value> {
+    let parsed: Value = serde_json::from_str(raw)
+        .map_err(|_| Error::usage("`--scope-json` must be valid JSON object text"))?;
+    let Some(map) = parsed.as_object() else {
+        return Err(Error::usage("`--scope-json` must be a JSON object"));
+    };
+    for (k, v) in map {
+        if !(v.is_string() || v.is_number() || v.is_boolean()) {
+            return Err(Error::usage(format!(
+                "`--scope-json` key `{k}` must map to a string, number, or boolean"
+            )));
+        }
+    }
+    Ok(parsed)
+}
 
 pub(super) fn build(action: &AppAction, ctx: &Ctx<'_>) -> Result<Built> {
     let mut args = Map::new();
@@ -60,10 +77,82 @@ pub(super) fn build(action: &AppAction, ctx: &Ctx<'_>) -> Result<Built> {
             "platform_call"
         }
         AppAction::Pending {
+            action:
+                Some(PendingAction::Approve {
+                    action_id,
+                    once: _,
+                    always,
+                    ttl_seconds,
+                    max_lines,
+                    max_amount_minor,
+                    scope_json,
+                }),
             status,
             id,
             conversation,
         } => {
+            if status.is_some() || id.is_some() || conversation.is_some() {
+                return Err(Error::usage(
+                    "`--status`, `--id`, and `--conversation` apply only when listing `app pending`, not with `approve`",
+                ));
+            }
+            args.insert("action_id".into(), json!(action_id));
+            if *always {
+                args.insert("always".into(), json!(true));
+                args.insert("consent_confirmed".into(), json!(true));
+                if let Some(ttl) = ttl_seconds {
+                    args.insert("ttl_seconds".into(), json!(ttl));
+                }
+                if let Some(lines) = max_lines {
+                    args.insert("max_lines".into(), json!(lines));
+                }
+                if let Some(amount) = max_amount_minor {
+                    args.insert("max_amount_minor".into(), json!(amount));
+                }
+                if let Some(raw_scope) = scope_json {
+                    args.insert("scope".into(), parse_scope_json(raw_scope)?);
+                }
+            }
+            "app_pending_approve"
+        }
+        AppAction::Pending {
+            action: Some(PendingAction::Reject { action_id, reason }),
+            status,
+            id,
+            conversation,
+        } => {
+            if status.is_some() || id.is_some() || conversation.is_some() {
+                return Err(Error::usage(
+                    "`--status`, `--id`, and `--conversation` apply only when listing `app pending`, not with `reject`",
+                ));
+            }
+            args.insert("action_id".into(), json!(action_id));
+            if let Some(reason) = reason {
+                args.insert("reason".into(), json!(reason));
+            }
+            "app_pending_reject"
+        }
+        AppAction::Pending {
+            action,
+            status,
+            id,
+            conversation,
+        } => {
+            let (status, id, conversation) = match action {
+                Some(PendingAction::List {
+                    status: s2,
+                    id: i2,
+                    conversation: c2,
+                }) => (
+                    s2.or(*status),
+                    i2.as_ref().or(id.as_ref()),
+                    c2.as_ref().or(conversation.as_ref()),
+                ),
+                None => (*status, id.as_ref(), conversation.as_ref()),
+                Some(PendingAction::Approve { .. } | PendingAction::Reject { .. }) => {
+                    unreachable!("handled above")
+                }
+            };
             let mut body = serde_json::Map::new();
             if let Some(status) = status {
                 body.insert("status".into(), json!(status.as_str()));
@@ -111,6 +200,23 @@ pub(super) fn build(action: &AppAction, ctx: &Ctx<'_>) -> Result<Built> {
                 "app_autonomy_set"
             }
         },
+        AppAction::Approvals {
+            action: ApprovalsAction::List { app },
+        } => {
+            if let Some(app) = app {
+                args.insert("app".into(), json!(app));
+            }
+            "app_grants_list"
+        }
+        AppAction::Approvals {
+            action: ApprovalsAction::Revoke { grant_id, app },
+        } => {
+            args.insert("grant_id".into(), json!(grant_id));
+            if let Some(app) = app {
+                args.insert("app".into(), json!(app));
+            }
+            "app_grants_revoke"
+        }
         _ => return Err(unavailable(ctx.command_path)),
     };
     Ok((verb, args))

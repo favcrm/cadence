@@ -5327,6 +5327,40 @@ for (const [key, value] of Object.entries(CAD2792_ZHTW)) {
   if (!(key in zhTW)) zhTW[key] = value;
 }
 
+const AOS872_ZHTW: Record<string, string> = {
+  "Always…": "永久允許…",
+  "Standing approval scope": "常設自動核准範圍",
+  "Confirm standing approval": "確認常設核准",
+  "Auto-approved by grant {id}": "已由授權 {id} 自動核准",
+  "24 hours": "24 小時",
+  "7 days": "7 天",
+  "30 days": "30 天",
+  "Max lines": "最多筆數",
+  "Max amount": "金額上限（最小單位）",
+  Duration: "有效期限",
+  "Standing approvals": "常設自動核准",
+  "Bounded auto-approval grants created via Always. Ledger postings, period close/reopen, and document voids never qualify.":
+    "透過「永久允許」建立的有限度自動核准授權。總帳過帳、結帳／重開期間及作廢單據永不適用。",
+  "Sign in again as workspace owner to manage standing approvals.":
+    "請以工作區擁有者身分重新登入以管理常設自動核准。",
+  "Standing approvals are unavailable on this board.": "此看板無法使用常設自動核准設定。",
+  "No active standing approvals.": "目前沒有啟用中的常設自動核准。",
+  "Standing approval revoked.": "已撤銷常設自動核准。",
+  "Standing approval could not be revoked. Check current grants before retrying.":
+    "無法撤銷常設自動核准，請先確認現有授權後再重試。",
+  "Standing approval grants are not allowed for this operation.": "此操作不允許建立常設自動核准。",
+  "Standing grant creation requires explicit confirmation.": "建立常設自動核准需要明確確認。",
+  Expires: "到期時間",
+  "Last used": "最後使用",
+  "Revoking…": "撤銷中…",
+  Revoke: "撤銷",
+  Scope: "範圍",
+  Action: "操作",
+};
+for (const [key, value] of Object.entries(AOS872_ZHTW)) {
+  if (!(key in zhTW)) zhTW[key] = value;
+}
+
 const CAD2838_ZHTW: Record<string, string> = {
   "Ticket proposal": "工作單提案",
   "Proposal ID": "提案編號",

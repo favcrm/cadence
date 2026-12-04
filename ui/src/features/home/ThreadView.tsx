@@ -714,7 +714,9 @@ export function ToolDecisionDivider({
     } else {
       tone = "ok";
       glyph = "✓";
-      label = t("Approved");
+      label = decidedWrite.result?.grantId
+        ? t("Auto-approved by grant {id}").replace("{id}", () => decidedWrite.result!.grantId!)
+        : t("Approved");
     }
   } else if (payload?.decision === "rejected") {
     tone = "muted";
@@ -731,7 +733,9 @@ export function ToolDecisionDivider({
     } else {
       tone = "ok";
       glyph = "✓";
-      label = t("Approved");
+      label = typeof (payload as { grant_id?: unknown }).grant_id === "string" && (payload as { grant_id: string }).grant_id
+        ? t("Auto-approved by grant {id}").replace("{id}", () => (payload as { grant_id: string }).grant_id)
+        : t("Approved");
     }
   }
 

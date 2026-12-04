@@ -11361,3 +11361,99 @@ fn cad3025_app_autonomy_verbs_scopes_effects_replies_and_agent_allowlist() {
     assert_eq!(conflict_body["error"]["code"], "revision_conflict");
     assert_eq!(hits(&conflict_requests, "/__platform/cli/call"), 1);
 }
+
+#[test]
+fn aos872_app_pending_and_grants_verbs_refused_in_agent_mode_and_decoded_with_remediation() {
+    use super::actor_credential::is_assistant_allowed_call;
+    use super::platform::app_action_refusal;
+    use super::reply::refusal_error;
+    use super::Surface;
+
+    for owner_only in [
+        "app_pending_approve",
+        "app_pending_reject",
+        "app_grants_list",
+        "app_grants_create",
+        "app_grants_revoke",
+    ] {
+        assert!(
+            !is_assistant_allowed_call(Surface::Cli, owner_only, None),
+            "{owner_only} must remain refused in agent CLI mode"
+        );
+    }
+
+    let rate_body = json!({
+        "ok": false,
+        "error": {
+            "code": "rate_limited",
+            "retry_after_seconds": 30,
+            "remediation": "Slow down batch submissions and retry after 30s."
+        }
+    });
+    let rate_err = app_action_refusal(429, Some("rate_limited"), Some(&rate_body))
+        .expect("429 rate_limited decodes");
+    assert_eq!(rate_err.code(), Some("rate_limited"));
+    let rate_msg = rate_err.to_string();
+    assert!(rate_msg.contains("retry after 30s"), "{rate_msg}");
+    assert!(
+        rate_msg.contains("Slow down batch submissions"),
+        "{rate_msg}"
+    );
+
+    let closed_body = json!({
+        "ok": false,
+        "error": {
+            "code": "period_closed",
+            "latest_closed": "2026-03",
+            "earliest_open_month": "2026-04",
+            "remediation": "Use period.reopen for 2026-03 or post into 2026-04."
+        }
+    });
+    let closed_err = app_action_refusal(409, Some("period_closed"), Some(&closed_body))
+        .expect("409 period_closed decodes");
+    assert_eq!(closed_err.code(), Some("period_closed"));
+    let closed_msg = closed_err.to_string();
+    assert!(
+        closed_msg.contains("latest_closed: 2026-03"),
+        "{closed_msg}"
+    );
+    assert!(
+        closed_msg.contains("earliest_open_month: 2026-04"),
+        "{closed_msg}"
+    );
+    assert!(closed_msg.contains("period.reopen"), "{closed_msg}");
+
+    let err_413 = app_action_refusal(
+        413,
+        Some("payload_too_large"),
+        Some(&json!({"ok": false, "error": {"code": "payload_too_large", "remediation": "Split batch to <= 200 lines."}})),
+    )
+    .expect("413 decodes");
+    assert_eq!(err_413.code(), Some("payload_too_large"));
+    assert!(err_413.to_string().contains("Split batch"), "{err_413}");
+
+    let grant_forbidden = app_action_refusal(403, Some("grant_forbidden"), None)
+        .expect("403 grant_forbidden decodes");
+    assert_eq!(grant_forbidden.code(), Some("grant_forbidden"));
+
+    let generic_429 = refusal_error(429, Some(&rate_body));
+    assert!(
+        generic_429.to_string().contains("rate_limited"),
+        "{generic_429}"
+    );
+    assert!(
+        generic_429.to_string().contains("retry after 30s"),
+        "{generic_429}"
+    );
+
+    let pending_denied = message_family_refusal(
+        "app_pending_approve",
+        403,
+        Some("not_permitted"),
+        reject("generic"),
+    );
+    assert!(
+        pending_denied.to_string().contains("--audit-approve"),
+        "{pending_denied}"
+    );
+}

@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::reply::refusal_fields;
+use super::reply::{refusal_fields, refusal_remediation_suffix};
 use crate::error::Error;
 
 /// CAD-2226: the hosted connection operations answer with the relay's own
@@ -407,8 +407,14 @@ pub(super) fn platform_error_details(body: Option<&Value>) -> String {
     out
 }
 
-/// Only fixed app refusal codes cross this boundary; provider text stays private.
-pub(super) fn app_action_refusal(status: u16, code: Option<&str>) -> Option<Error> {
+/// Only fixed app refusal codes cross this boundary; provider text stays private,
+/// and bounded typed remediation fields (`remediation`, `latest_closed`,
+/// `earliest_open_month`, `retry_after_seconds`) are sanitized before display.
+pub(super) fn app_action_refusal(
+    status: u16,
+    code: Option<&str>,
+    body: Option<&Value>,
+) -> Option<Error> {
     let (code, message) = match (status, code) {
         (400, Some("validation_failed")) => (
             "validation_failed",
@@ -422,6 +428,14 @@ pub(super) fn app_action_refusal(status: u16, code: Option<&str>) -> Option<Erro
             "approval_required",
             "This action is not available through app call. Use the app's own controls or ask the workspace owner.",
         ),
+        (403, Some("read_only_mode")) => (
+            "read_only_mode",
+            "This workspace or app is in read-only mode. Ask the workspace owner to lift the read-only switch before retrying.",
+        ),
+        (403, Some("grant_forbidden")) => (
+            "grant_forbidden",
+            "Standing approval grants cannot be created for ledger-mutating accounting operations (`journal.*`, `period.*`, `document.*`); approve the action once instead.",
+        ),
         (403, Some("conversation_required")) => (
             "conversation_required",
             "This action needs a board conversation. Open the app in the board.",
@@ -434,6 +448,30 @@ pub(super) fn app_action_refusal(status: u16, code: Option<&str>) -> Option<Erro
             "stale_revision",
             "The record changed. Read it again and use its current revision for a new request.",
         ),
+        (409, Some("period_closed")) => (
+            "period_closed",
+            "The target accounting period is closed. Reopen the period or post into an open month.",
+        ),
+        (409, Some("unbalanced_journal")) => (
+            "unbalanced_journal",
+            "The journal entry debits and credits do not balance. Correct the lines so debits equal credits and retry.",
+        ),
+        (409, Some("already_posted")) => (
+            "already_posted",
+            "This accounting record has already been posted.",
+        ),
+        (409, Some("already_reversed")) => (
+            "already_reversed",
+            "This journal entry has already been reversed.",
+        ),
+        (409, Some("already_voided")) => (
+            "already_voided",
+            "This document has already been voided.",
+        ),
+        (409, Some("not_pending")) => (
+            "not_pending",
+            "This staged action is no longer pending (it was already approved, rejected, or expired).",
+        ),
         (400, Some("request_id_reused")) => (
             "request_id_reused",
             "This request belongs to different action input. Use a new request only for a deliberate new action.",
@@ -442,7 +480,31 @@ pub(super) fn app_action_refusal(status: u16, code: Option<&str>) -> Option<Erro
             "unsupported_verb",
             "This app does not offer that action. Use `cadence --org <workspace> app describe` to list its actions.",
         ),
+        (413, Some("payload_too_large")) => (
+            "payload_too_large",
+            "The app action payload exceeds the workspace size limit. Split large batches into smaller chunks and retry.",
+        ),
+        (413, Some("body_too_large")) => (
+            "body_too_large",
+            "The app action payload exceeds the workspace size limit. Split large batches into smaller chunks and retry.",
+        ),
+        (413, Some("batch_too_large")) => (
+            "batch_too_large",
+            "The app action batch exceeds the maximum line count. Split the batch into smaller chunks and retry.",
+        ),
+        (429, Some("rate_limited")) => (
+            "rate_limited",
+            "Too many app actions were submitted in a short window. Wait briefly before retrying.",
+        ),
+        (429, Some("too_many_requests")) => (
+            "too_many_requests",
+            "Too many app actions were submitted in a short window. Wait briefly before retrying.",
+        ),
         _ => return None,
     };
-    Some(Error::invalid(code, message))
+    let mut full = message.to_owned();
+    if let Some(hint) = refusal_remediation_suffix(body) {
+        full.push_str(&hint);
+    }
+    Some(Error::invalid(code, full))
 }
