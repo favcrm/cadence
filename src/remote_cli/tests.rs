@@ -11279,3 +11279,85 @@ fn cad2927_assistant_cli_allowlist_refuses_workspace_skill_delete() {
         );
     }
 }
+
+#[test]
+fn cad3025_app_autonomy_verbs_scopes_effects_replies_and_agent_allowlist() {
+    use super::actor_credential::is_assistant_allowed_call;
+    use super::protocol::{cli_requested_scopes, mutating_cli_verb, mutation_reconcile};
+    use super::Surface;
+
+    assert!(REMOTE_VERBS.contains(&"app_autonomy_show"));
+    assert!(REMOTE_VERBS.contains(&"app_autonomy_set"));
+
+    assert_eq!(cli_requested_scopes("app_autonomy_show"), &["cli.read"]);
+    assert_eq!(cli_requested_scopes("app_autonomy_set"), &["cli.write"]);
+
+    assert!(!mutating_cli_verb("app_autonomy_show"));
+    assert!(mutating_cli_verb("app_autonomy_set"));
+    assert!(mutation_reconcile("app_autonomy_show").is_none());
+    assert!(mutation_reconcile("app_autonomy_set")
+        .expect("app_autonomy_set must define a reconciliation read")
+        .contains("app autonomy show"));
+
+    // Fail-closed acceptance check: managed/assistant CLI credentials must never execute
+    // either owner-only app autonomy verb.
+    assert!(
+        !is_assistant_allowed_call(Surface::Cli, "app_autonomy_show", None),
+        "app_autonomy_show must be refused in assistant/agent CLI mode"
+    );
+    assert!(
+        !is_assistant_allowed_call(Surface::Cli, "app_autonomy_set", None),
+        "app_autonomy_set must be refused in assistant/agent CLI mode"
+    );
+
+    let refusal = |code: &str| json!({"error": {"code": code, "message": "server-text /private"}});
+    for (verb, status, wire, expected_code) in [
+        (
+            "app_autonomy_show",
+            403u16,
+            "not_permitted",
+            "not_permitted",
+        ),
+        (
+            "app_autonomy_set",
+            403u16,
+            "owner_required",
+            "not_permitted",
+        ),
+        (
+            "app_autonomy_show",
+            400u16,
+            "validation_failed",
+            "invalid_request",
+        ),
+        (
+            "app_autonomy_show",
+            503u16,
+            "capability_unavailable",
+            "capability_unavailable",
+        ),
+    ] {
+        let (out, requests) = run(vec![(status, "", refusal(wire))], verb, Map::new(), 10);
+        let err = out.unwrap_err();
+        let shown = err.to_string();
+        assert_eq!(err.code(), Some(expected_code), "{verb} {status}: {shown}");
+        assert!(
+            !shown.contains("server-text") && !shown.contains("/private"),
+            "{shown}"
+        );
+        assert_eq!(hits(&requests, "/__platform/cli/call"), 1, "{verb} {wire}");
+    }
+
+    let (conflict_out, conflict_requests) = run(
+        vec![(409, "", refusal("revision_conflict"))],
+        "app_autonomy_set",
+        json!({"app": "crm", "read_only": false, "if_rev": 1})
+            .as_object()
+            .unwrap()
+            .clone(),
+        10,
+    );
+    let conflict_body = conflict_out.expect("a revision conflict is an answer, not an error");
+    assert_eq!(conflict_body["error"]["code"], "revision_conflict");
+    assert_eq!(hits(&conflict_requests, "/__platform/cli/call"), 1);
+}

@@ -794,13 +794,33 @@ pub(super) fn message_family_refusal(
             "the board refused the request: a value was not accepted, or this workspace predates \
              CLI enrollment commands. Nothing was changed",
         )),
-        (
-            "agent_enroll_status" | "agent_enroll_list",
-            Some("capability_unavailable"),
-        ) => Some((
+        ("agent_enroll_status" | "agent_enroll_list", Some("capability_unavailable")) => Some((
             "capability_unavailable",
             "CLI enrollment is currently unavailable on this workspace (approval page missing or \
              feature disabled). Nothing was changed",
+        )),
+        (
+            "app_autonomy_show" | "app_autonomy_set",
+            Some("not_permitted" | "owner_required"),
+        ) => Some((
+            "not_permitted",
+            "reading or changing app autonomy is a live human workspace owner's act; this login \
+             is not one. Nothing was changed",
+        )),
+        (
+            "app_autonomy_show" | "app_autonomy_set",
+            Some("invalid_request" | "validation_failed"),
+        ) => Some((
+            "invalid_request",
+            "the board refused the request: check the app name, flags, and revision, or verify \
+             that this workspace supports app autonomy controls. Nothing was changed",
+        )),
+        (
+            "app_autonomy_show" | "app_autonomy_set",
+            Some("capability_unavailable"),
+        ) => Some((
+            "capability_unavailable",
+            "app autonomy settings are currently unavailable on this workspace. Nothing was changed",
         )),
         _ => None,
     };

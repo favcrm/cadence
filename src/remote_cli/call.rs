@@ -457,6 +457,12 @@ pub(super) fn call_verb_until_retry(
             "hosted CLI enrollment verbs cannot run inside a managed daemon session — never sent",
         ));
     }
+    if agent.is_some() && matches!(verb, "app_autonomy_show" | "app_autonomy_set") {
+        return Err(Error::invalid(
+            "managed_caller_refused",
+            "app autonomy verbs cannot run inside a managed daemon session — never sent",
+        ));
+    }
     let managed_pane = agent.is_some();
     let mut reissued = false;
     loop {

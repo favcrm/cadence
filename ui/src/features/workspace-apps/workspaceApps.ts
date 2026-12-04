@@ -334,11 +334,17 @@ function appResponseError(response: Response, value: unknown): ApiError {
   return new ApiError(message, response.status, code ? { code } : undefined);
 }
 
-async function request<T>(path: string, signal?: AbortSignal, body?: object, postEmpty = false): Promise<T> {
+async function request<T>(
+  path: string,
+  signal?: AbortSignal,
+  body?: object,
+  postEmpty = false,
+  methodOverride?: "GET" | "POST" | "PUT",
+): Promise<T> {
   return withPrivateOperation(async (operation) => {
-    const read = body === undefined && !postEmpty;
+    const read = methodOverride ? methodOverride === "GET" : body === undefined && !postEmpty;
     const response = await privateFetch(path, {
-      method: read ? "GET" : "POST",
+      method: methodOverride ?? (read ? "GET" : "POST"),
       credentials: "same-origin", cache: "no-store",
       headers: read ? sessionHeaders() : {
         "Content-Type": "application/json", "X-Cadence-Board": "1", ...sessionHeaders(),
@@ -380,9 +386,83 @@ function appAgentSelection(value: unknown, installId: string, stale: boolean): A
   return { digest, revision, stale, agent: { id: agent.profile_id, name: agent.profile.name } };
 }
 
+export interface AppAutonomyPolicy {
+  state?: string;
+  app: string;
+  read_only: boolean;
+  tier1_auto_apply: boolean;
+  global_read_only: boolean;
+  effective_read_only: boolean;
+  effective_tier1_auto_apply: boolean;
+  revision: number;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+function appAutonomyPolicy(value: unknown): AppAutonomyPolicy {
+  const invalid = new ApiError("The server returned an invalid app autonomy policy", 502);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalid;
+  const row = value as Record<string, unknown>;
+  if (
+    typeof row.app !== "string" ||
+    typeof row.read_only !== "boolean" ||
+    typeof row.tier1_auto_apply !== "boolean" ||
+    typeof row.global_read_only !== "boolean" ||
+    typeof row.effective_read_only !== "boolean" ||
+    typeof row.effective_tier1_auto_apply !== "boolean" ||
+    typeof row.revision !== "number" ||
+    !Number.isSafeInteger(row.revision) ||
+    row.revision < 0 ||
+    (row.updated_by !== null && row.updated_by !== undefined && typeof row.updated_by !== "string") ||
+    (row.updated_at !== null && row.updated_at !== undefined && typeof row.updated_at !== "string")
+  ) {
+    throw invalid;
+  }
+  return {
+    ...(typeof row.state === "string" ? { state: row.state } : {}),
+    app: row.app,
+    read_only: row.read_only,
+    tier1_auto_apply: row.tier1_auto_apply,
+    global_read_only: row.global_read_only,
+    effective_read_only: row.effective_read_only,
+    effective_tier1_auto_apply: row.effective_tier1_auto_apply,
+    revision: row.revision,
+    updated_by: row.updated_by ?? null,
+    updated_at: row.updated_at ?? null,
+  };
+}
+
 /** One of the company's connected Instagram accounts or Facebook Pages (CAD-1290, CAD-1939). */
 export interface PublishDestination { destination_id: string; label: string; toolkit: string }
 export const workspaceApps = {
+  appAutonomy: async (app: string, signal?: AbortSignal): Promise<AppAutonomyPolicy> => {
+    const value = await request<unknown>(`/api/apps/${encodeURIComponent(app)}/autonomy`, signal);
+    return appAutonomyPolicy(value);
+  },
+  setAppAutonomy: async (
+    app: string,
+    body: { read_only?: boolean; tier1_auto_apply?: boolean; if_rev?: number },
+    signal?: AbortSignal,
+  ): Promise<AppAutonomyPolicy> => {
+    const updated = appAutonomyPolicy(
+      await request<unknown>(
+        `/api/apps/${encodeURIComponent(app)}/autonomy`,
+        signal,
+        body,
+        false,
+        "PUT",
+      ),
+    );
+    const expectedApp = app === "*" ? "_all" : app;
+    if (
+      updated.app !== expectedApp ||
+      (body.read_only !== undefined && updated.read_only !== body.read_only) ||
+      (body.tier1_auto_apply !== undefined && updated.tier1_auto_apply !== body.tier1_auto_apply)
+    ) {
+      throw new ApiError("The app autonomy change could not be verified", 502);
+    }
+    return updated;
+  },
   appAgent: async (id: string, signal?: AbortSignal) => {
     const value = await request<unknown>(`${installation(id)}/agent`, signal);
     if (typeof value !== "object" || value === null || !("stale" in value) || typeof value.stale !== "boolean")

@@ -4,6 +4,7 @@ use cadence_agent::{Error, Result};
 use serde_json::{json, Map, Value};
 
 use super::{platform_request_key, unavailable, AppAction, Built, Ctx};
+use crate::cli::app::AppAutonomyAction;
 
 pub(super) fn build(action: &AppAction, ctx: &Ctx<'_>) -> Result<Built> {
     let mut args = Map::new();
@@ -81,6 +82,35 @@ pub(super) fn build(action: &AppAction, ctx: &Ctx<'_>) -> Result<Built> {
             args.insert("body".into(), body);
             "platform_call"
         }
+        AppAction::Autonomy { action } => match action {
+            AppAutonomyAction::Show { app } => {
+                args.insert("app".into(), json!(app));
+                "app_autonomy_show"
+            }
+            AppAutonomyAction::Set {
+                app,
+                read_only,
+                tier1_auto_apply,
+                if_rev,
+            } => {
+                if read_only.is_none() && tier1_auto_apply.is_none() {
+                    return Err(Error::usage(
+                        "specify --read-only <true|false> and/or --tier1-auto-apply <true|false>",
+                    ));
+                }
+                args.insert("app".into(), json!(app));
+                if let Some(read_only) = read_only {
+                    args.insert("read_only".into(), json!(read_only));
+                }
+                if let Some(tier1_auto_apply) = tier1_auto_apply {
+                    args.insert("tier1_auto_apply".into(), json!(tier1_auto_apply));
+                }
+                if let Some(if_rev) = if_rev {
+                    args.insert("if_rev".into(), json!(if_rev));
+                }
+                "app_autonomy_set"
+            }
+        },
         _ => return Err(unavailable(ctx.command_path)),
     };
     Ok((verb, args))

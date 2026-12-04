@@ -88,6 +88,8 @@ pub const REMOTE_VERBS: &[&str] = &[
     "workspace_skill_list",
     "workspace_skill_show",
     "workspace_skill_check",
+    // AOS-707 / CAD-3025: per-app autonomy read (owner-only on tenant).
+    "app_autonomy_show",
     "issue_ls",
     "issue_show",
     "issue_history",
@@ -158,6 +160,8 @@ pub const REMOTE_VERBS: &[&str] = &[
     "workspace_skill_revoke",
     // agenticos-v2 #2147: owner-only, removes an unapproved skill.
     "workspace_skill_delete",
+    // AOS-707 / CAD-3025: per-app autonomy and read-only kill switch write (owner-only).
+    "app_autonomy_set",
     "message_send",
     "message_ack",
     "channel_post",
@@ -273,6 +277,7 @@ pub(super) fn cli_requested_scopes(verb: &str) -> &'static [&'static str] {
         | "workspace_skill_list"
         | "workspace_skill_show"
         | "workspace_skill_check"
+        | "app_autonomy_show"
         | "agent_roles"
         | "project_ls"
         | "project_timeline"
@@ -307,7 +312,8 @@ pub(super) fn cli_requested_scopes(verb: &str) -> &'static [&'static str] {
         "workspace_skill_draft"
         | "workspace_skill_approve"
         | "workspace_skill_revoke"
-        | "workspace_skill_delete" => &["cli.write"],
+        | "workspace_skill_delete"
+        | "app_autonomy_set" => &["cli.write"],
         // CAD-2001: attesting project eligibility or a principal's GitHub
         // identity decides whose verdicts count, so both writes need the same
         // `audit.approve` login as the merge approval — and the tenant admits
@@ -399,6 +405,8 @@ const RECONCILE_PROJECT_NEW: &str = "the project may or may not have been regist
 const RECONCILE_PROFILE_CREATE: &str = "the profile may or may not have been saved — read `agent profiles` with the same explicit --org before repeating it; the same alias is refused as taken if it landed";
 const RECONCILE_SKILL_DRAFT: &str = "the draft may or may not have been saved — read `workspace-skill show <name>` with the same explicit --org before repeating it; its latest revision says whether the draft landed";
 const RECONCILE_SKILL_DECISION: &str = "the decision may or may not have been recorded — read `workspace-skill show <name>` with the same explicit --org before repeating it; its approved revision and digest say whether it landed";
+const RECONCILE_APP_AUTONOMY: &str =
+    "run `cadence app autonomy show <app> --org <name>` to see whether the change landed";
 const RECONCILE_PROFILE_UPDATE: &str = "the edit may or may not have been applied — read `agent profile get <id>` with the same explicit --org before repeating it; the revision it shows says whether the edit landed";
 const RECONCILE_PLATFORM_CALL: &str = "the tool call may or may not have been recorded or charged — inspect `cadence --org <org> platform status` for the same `--request` key before repeating it; replaying `platform call` returns a recorded call's outcome, but will start and charge a new call if the original was unrecorded (`get_media_job` polls the existing job)";
 const RECONCILE_WHATSAPP_STATUS: &str = "check live WhatsApp connection state with `cadence --org <org> connection whatsapp status --provider <linked|official>` before repeating";
@@ -462,6 +470,7 @@ fn cli_effect(verb: &str) -> Effect {
         | "workspace_skill_list"
         | "workspace_skill_show"
         | "workspace_skill_check"
+        | "app_autonomy_show"
         | "issue_ls"
         | "issue_show"
         | "issue_history"
@@ -528,6 +537,7 @@ fn cli_effect(verb: &str) -> Effect {
         "workspace_skill_approve" | "workspace_skill_revoke" | "workspace_skill_delete" => {
             mutation(RECONCILE_SKILL_DECISION)
         }
+        "app_autonomy_set" => mutation(RECONCILE_APP_AUTONOMY),
         "platform_call" => mutation(RECONCILE_PLATFORM_CALL),
         "message_send" => mutation(RECONCILE_SEND),
         "message_ack" => mutation(RECONCILE_MESSAGE_ACK),
