@@ -463,7 +463,13 @@ function HomeList({
       <li key={rowPaintKey(item)} className={`min-w-0 space-y-2${live ? " msg-in" : ""}`}>
         {act?.kind === "row" && act.position === "before" && !hoist ? act.node : null}
         {toolNote ? <HomeToolReceipt write={toolNote} /> :
-          marker ? (!hideMarker && <ToolDecisionDivider entry={item.entry} write={decisionId !== null ? decidedById.get(decisionId) : undefined} />) :
+          marker ? (!hideMarker && (
+            <ToolDecisionDivider
+              entry={item.entry}
+              write={decisionId !== null ? decidedById.get(decisionId) : undefined}
+              onInspect={toolSource ? (id, opener) => toolSource.requestReview(id, opener) : undefined}
+            />
+          )) :
           <ThreadItemView item={item} readOnly={readOnly} highlightSkillCommand={highlightSkillCommand} onOpenIssue={onOpenIssue} onRetry={onRetry} onDiscard={onDiscard} activity={act?.kind === "header" ? act.node : undefined} />}
         {item.type === "answer" && <CorrectionReport question={visibleQuestion(items, items.indexOf(item))} answer={item.entry.text} />}
         {act?.kind === "row" && act.position === "after" && !hoist ? act.node : null}

@@ -373,10 +373,45 @@ export default function RailFeedDrawer({
                   )}
                 </dl>
               )}
+              {write && !mcp && (() => {
+                const appLabel = write.app?.trim() || null;
+                const targetLabel = write.target?.label?.trim() || null;
+                const resultRecord = write.result?.record?.id?.trim() || write.result?.ticket?.trim() || null;
+                const recordValue = targetLabel && resultRecord && targetLabel !== resultRecord
+                  ? `${targetLabel} (${resultRecord})`
+                  : targetLabel ?? resultRecord;
+                const reasonLabel = write.reason?.trim() || null;
+                if (!appLabel && !recordValue && !reasonLabel) return null;
+                return (
+                  <dl className="dx-kv-card">
+                    {appLabel && <div className="dx-kv-line"><dt>{t("App")}</dt><dd><bdi>{isolate(appLabel)}</bdi></dd></div>}
+                    {recordValue && <div className="dx-kv-line"><dt>{t("Record")}</dt><dd><bdi>{isolate(recordValue)}</bdi></dd></div>}
+                    {reasonLabel && <div className="dx-kv-line"><dt>{t("Reason")}</dt><dd><bdi>{isolate(reasonLabel)}</bdi></dd></div>}
+                  </dl>
+                );
+              })()}
+              {write && !mcp && write.changes.length > 0 && (
+                <section aria-label={t("Fields")}>
+                  <h4 className="rv-h">{t("Fields")}</h4>
+                  <dl className="dx-kv-card">
+                    {write.changes.map((c, i) => {
+                      const label = c.label.trim() === "" ? t("(unnamed field)") : c.label;
+                      const before = c.before === null || c.before === undefined ? null : isolate(c.before);
+                      const after = c.after === null || c.after === undefined ? "—" : isolate(c.after);
+                      return (
+                        <div className="dx-kv-line" key={`${i}:${c.kind}:${c.field}`}>
+                          <dt><bdi>{isolate(label)}</bdi></dt>
+                          <dd>{before !== null ? <><bdi>{before}</bdi> → <bdi>{after}</bdi></> : <bdi>{after}</bdi>}</dd>
+                        </div>
+                      );
+                    })}
+                  </dl>
+                </section>
+              )}
               {!resultText && write && (outcome === "failed" || (checkable && isUncertain(write))) && (
                 <p className="text-label text-ink-300">{reasonText(failureReason(write), t)}</p>
               )}
-              {write && (outcome === "failed" || external) && (
+              {write && (outcome === "failed" || external || write.raw.trim() !== "") && (
                 <div className="dx-why" ref={rawEvidenceRef}>
                   <button type="button" className="lnk dx-rawbtn" aria-expanded={showRaw} onClick={() => setRawState({ target: rawTarget ?? null, open: !showRaw })}>
                     {mcp ? t("Technical details & audit") : showRaw ? t("Hide raw") : t("Show raw")}

@@ -630,17 +630,20 @@ async function main() {
   assert(host.querySelectorAll("[data-tool-decision-receipt]").length === 1, "on older backends an action has just one fallback receipt");
   assert(host.textContent?.includes(lookalike), "an operator message is preserved even when its id and text look like a decision");
 
-  // CAD-3012: app_call continuations hide while pending and render compact decision pills once decided.
+  // CAD-3012 / CAD-3016: app_call continuations hide while pending and render right-aligned clickable decision receipts once decided.
   const appCallId = "4a81243af860a55843a318de4a86cf33";
   const failedCallId = "5037a7511d6fab2a87aa4da3f367520e";
   const pendingAppAction = {
     id: appCallId,
     tool: "app_call",
+    app: "Accounting",
     title: "Add 40 records together",
+    target: { kind: "journal_entry", label: "Journal Entry #40", id: "je_40" },
+    reason: "Record closing entry",
     status: "pending",
     createdAt: Date.now(),
-    changes: [],
-    input: { app: "accounting", operation: "records.batch", args: {} },
+    changes: [{ kind: "changed", field: "status", label: "Status", before: "draft", after: "posted" }],
+    input: { app: "accounting", operation: "records.batch", args: { batch_size: 40 } },
   };
   const appMarker: ThreadEntry = {
     seq: 92,
@@ -665,17 +668,84 @@ async function main() {
   });
   await settle();
   assert(!host.querySelector("[data-decision-pill]"), "a still-pending app_call marker stays hidden");
-  stagedActions = [{ ...pendingAppAction, status: "approved", decidedAt: Date.now(), result: { ok: true } }];
+  stagedActions = [{ ...pendingAppAction, status: "approved", decidedAt: Date.now(), result: { ok: true, record: { kind: "journal_entry", id: "je_40" } } }];
   await React.act(async () => { await homeDecisions.reloadDecisions(); });
   await React.act(async () => {
     resources.masterThread.write((state) => ({ ...state!, entries: [...stagedEntries, appMarker, failedHistoryMarker] }));
   });
   await settle();
-  const okPill = host.querySelector('[data-decision-pill="ok"]');
-  const failPill = host.querySelector('[data-decision-pill="fail"]');
-  assert(okPill?.textContent?.includes("Approved") && okPill.textContent.includes("Add 40 records together"), "decided app_call renders compact pill with title");
-  assert(failPill?.textContent?.includes("Approved — failed (Already exists)"), "historical failed app_call marker highlights error code");
-  assert(!host.querySelector("[data-tool-decision-receipt]"), "app_call decision pill never renders an external tool receipt");
+  const okPill = host.querySelector<HTMLElement>('[data-decision-pill="ok"]');
+  const failPill = host.querySelector<HTMLElement>('[data-decision-pill="fail"]');
+  assert(
+    okPill?.tagName === "BUTTON" &&
+      okPill.closest(".justify-end") !== null &&
+      okPill.textContent?.includes("Approved") &&
+      okPill.textContent.includes("Accounting") &&
+      okPill.textContent.includes("Add 40 records together"),
+    "decided app_call renders right-aligned button receipt with app and title",
+  );
+  const inspected: Array<{ id: string; opener: HTMLElement }> = [];
+  const stopInspect = homeDecisions.onReviewRequest((id, opener) => {
+    inspected.push({ id, opener });
+  });
+  await React.act(async () => {
+    okPill.click();
+  });
+  stopInspect();
+  assert(
+    inspected.length === 1 && inspected[0].id === appCallId && inspected[0].opener === okPill,
+    "clicking the decided receipt chip requests inspection with the opener",
+  );
+  assert(
+    failPill?.tagName === "SPAN" &&
+      failPill.textContent?.includes("Approved — failed (Already exists)"),
+    "historical failed app_call marker renders as non-interactive span with error code",
+  );
+  assert(!host.querySelector("[data-tool-decision-receipt]"), "app_call decision receipt never renders an external tool receipt");
+
+  // CAD-3016: RailFeedDrawer exposes App, Record, Reason, Fields, and Show raw for non-MCP staged receipts.
+  const { default: RailFeedDrawer } = require<typeof import("../src/features/home/RailFeedDrawer")>("../src/features/home/RailFeedDrawer");
+  const { parseStagedRow } = require<typeof import("../src/features/decisions/stagedWrite")>("../src/features/decisions/stagedWrite");
+  const decidedAppWrite = parseStagedRow(stagedActions[0])!;
+  const drawerHost = document.createElement("div");
+  document.body.appendChild(drawerHost);
+  const drawerRoot = createRoot(drawerHost);
+  await React.act(async () => {
+    drawerRoot.render(
+      React.createElement(LocaleProvider, null,
+        React.createElement(RailFeedDrawer, {
+          target: { kind: "staged_receipt", write: decidedAppWrite },
+          readOnly: false,
+          onCheckDecision: async () => {},
+          onReviewDecision: () => {},
+          onClose: () => {},
+        }),
+      ),
+    );
+  });
+  await settle();
+  const drawerEl = document.querySelector<HTMLElement>('[data-drawer="feed-detail"]');
+  const drawerText = drawerEl?.textContent ?? "";
+  assert(
+    drawerText.includes("Accounting") &&
+      drawerText.includes("Journal Entry #40") &&
+      drawerText.includes("Record closing entry") &&
+      drawerText.includes("Status") &&
+      drawerText.includes("draft") &&
+      drawerText.includes("posted"),
+    `RailFeedDrawer renders App, Record, Reason, and Fields: ${drawerText}`,
+  );
+  const rawBtn = [...(drawerEl?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((b) => b.textContent?.includes("Show raw"));
+  assert(rawBtn, "RailFeedDrawer offers Show raw for succeeded app_call write");
+  await React.act(async () => {
+    rawBtn.click();
+  });
+  await settle();
+  assert(drawerEl?.textContent?.includes('"batch_size": 40'), "clicking Show raw reveals the exact stored call args");
+  await React.act(async () => {
+    drawerRoot.unmount();
+  });
+  drawerHost.remove();
   stagedActions = [];
   hostedStateRead = null;
 

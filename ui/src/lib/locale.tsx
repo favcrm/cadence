@@ -1396,6 +1396,7 @@ Object.assign(zhTW, {
   "Approved — failed": "已核准 — 執行失敗",
   "Already exists": "記錄已存在",
   "Period closed": "會計期間已關閉",
+  "View details": "檢視詳情",
   "Approval scope": "核准範圍",
   "This request": "這項要求",
   "This request only": "僅限這項要求",
