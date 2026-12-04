@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "../../../lib/locale";
 import { onPrivateSessionReset } from "../../../lib/privateSession";
+import { useTextAssist } from "../../../lib/useTextAssist";
+import { useWhatsAppUnread } from "../../app-shell/whatsappUnread";
 import Button from "../../../ui/Button";
 import { formatMediaBytes, object, type LinkedStagedAttachment, type recordServices } from "./screenServices";
 import {
@@ -53,6 +55,7 @@ function classifyLocalAttachment(file: File): "image" | "other" | null {
 
 export interface WhatsAppReplySelection {
   conversationId: string;
+  actionToken?: string;
   provider?: WhatsAppComposeProvider;
   receiptScope: string;
   services: ReturnType<typeof recordServices>;
@@ -216,12 +219,12 @@ function settleReceipt(key: string, effectId: string, outcome: Outcome): void {
   if (replyRecovery.get(key) === effectId) replyRecovery.delete(key);
 }
 
-async function recipientFor(selection: WhatsAppReplySelection, ref = selection.conversationId): Promise<RecipientCheck> {
-  if (!selection.current()) return { recipient: null };
+async function recipientFor(selection: WhatsAppReplySelection, ref = selection.conversationId, signal?: AbortSignal): Promise<RecipientCheck> {
+  if (!selection.current() || signal?.aborted) return { recipient: null };
   const provider: WhatsAppComposeProvider = selection.provider ?? "linked";
-  const result = await selection.services.call("whatsapp.conversations.show", { provider, conversation_id: ref });
+  const result = await selection.services.call("whatsapp.conversations.show", { provider, conversation_id: ref }, { signal });
   if (!result.ok) return { recipient: null, retryable: result.refusal.code === "unavailable" };
-  if (!selection.current() || !object(result.data)) return { recipient: null };
+  if (signal?.aborted || !selection.current() || !object(result.data)) return { recipient: null };
   const data = result.data;
   const id = selection.conversationId;
   if (data.contract !== "agenticos.whatsapp-door.v1" || data.conversationId !== id || !object(data.contact)) {
@@ -303,6 +306,7 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
   const running = useRef(false);
   const pointer = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const dock = useRef<HTMLDivElement>(null);
   const size = useRef({ measured: -1, room: 0, seq: undefined as number | undefined });
@@ -363,6 +367,69 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
   const audioHasCaption = isAudio && text !== "";
   const textareaReadOnly = readOnly || (isAudio && text === "");
   const disabled = readOnly || staging || audioHasCaption || (!text.trim() && (isOfficial || !attachment));
+  const [assistExpiryTick, setAssistExpiryTick] = useState(0);
+  const freeformExpiry = recipient?.freeformUntil ? Date.parse(recipient.freeformUntil) : NaN;
+  useEffect(() => {
+    if (!isOfficial || !Number.isFinite(freeformExpiry)) return;
+    const remaining = freeformExpiry - Date.now();
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => setAssistExpiryTick(tick => tick + 1), Math.min(remaining, 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [isOfficial, freeformExpiry, assistExpiryTick]);
+  const assistEnabled = !hidden && !textareaReadOnly && !staging && !attachment && selection.current() &&
+    (!isOfficial || !Number.isFinite(freeformExpiry) || freeformExpiry > Date.now());
+  const assistState = useRef({ selection, recipient, enabled: assistEnabled });
+  const unreadSnapshot = useWhatsAppUnread().get(selection.draftScope ?? "");
+  const unreadRevision = useRef<{ scope: string; value: string | undefined }>({ scope: "", value: undefined });
+  const unreadScope = `${selection.draftScope ?? ""}\u0000${provider}\u0000${selection.conversationId}`;
+  if (unreadRevision.current.scope !== unreadScope) unreadRevision.current = { scope: unreadScope, value: undefined };
+  if (unreadSnapshot?.provider === provider && unreadSnapshot.latest?.conversationId === selection.conversationId) {
+    const latest = unreadSnapshot.latest;
+    unreadRevision.current.value = JSON.stringify([latest.lastInboundAt, latest.unreadCount, latest.preview, latest.mediaKind, latest.fileName, latest.ptt]);
+  }
+  assistState.current = { selection, recipient, enabled: assistEnabled };
+  const assist = useTextAssist({
+    editor: input,
+    purpose: "whatsapp_reply",
+    scope: `${selection.receiptScope}\u0000${provider}\u0000${selection.conversationId}`,
+    draft: text,
+    enabled: assistEnabled,
+    invalidationKey: unreadRevision.current.value,
+    maxLength: 4096,
+    getContext: async signal => {
+      const expected = recipient;
+      const current = () => !signal.aborted && selection.current() &&
+        assistState.current.selection === selection && assistState.current.enabled &&
+        !!expected && sameRecipient(assistState.current.recipient ?? null, expected);
+      if (!expected || !selection.actionToken || !current()) return null;
+      const readRevision = async (readSignal: AbortSignal): Promise<string | null> => {
+        const live = await recipientFor(selection, isOfficial ? selection.conversationId : expected.workRef, readSignal);
+        if (readSignal.aborted || !current() || live.windowClosed || !sameRecipient(live.recipient, expected)) return null;
+        const result = await selection.services.call("whatsapp.messages", {
+          provider, conversation_id: selection.conversationId, limit: 10,
+        }, { signal: readSignal });
+        if (readSignal.aborted || !current() || !result.ok || !object(result.data) ||
+            result.data.contract !== "agenticos.whatsapp-door.v1" || !Array.isArray(result.data.messages) ||
+            result.data.messages.length > 10 || result.data.messages.length === 0) return null;
+        const bytes = new TextEncoder().encode(JSON.stringify(result.data.messages));
+        const hash = await crypto.subtle.digest("SHA-256", bytes);
+        return current() && !readSignal.aborted ? Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("") : null;
+      };
+      const revision = await readRevision(signal);
+      if (!revision || !current()) return null;
+      return {
+        action_token: selection.actionToken,
+        context: { kind: "whatsapp_thread" as const, provider, conversation_id: selection.conversationId, message_revision: revision },
+        current: async (readSignal: AbortSignal) => await readRevision(readSignal) === revision,
+      };
+    },
+  });
+  useLayoutEffect(() => {
+    if (assist.suffix && mirror.current && input.current) {
+      mirror.current.scrollTop = input.current.scrollTop;
+      mirror.current.scrollLeft = input.current.scrollLeft;
+    }
+  }, [assist.suffix]);
 
   function replacePreview(next: string | null) {
     if (previewUrlRef.current && typeof URL.revokeObjectURL === "function") {
@@ -838,6 +905,8 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
         {!busy && !resolvingConfirm && !locked && <button type="button" className="wa-reply-att-remove" aria-label={zh ? "移除附件" : "Remove attachment"}
           onClick={() => clearAttachment(true)}>×</button>}
       </div>}
+      <div className="wa-reply-input-wrap" data-ghost={assist.suffix ? "" : undefined}>
+      {assist.suffix && <div ref={mirror} className="app-chat-box wa-reply-mirror" aria-hidden="true">{text}<span ref={assist.ghost} className="text-assist-ghost">{assist.suffix}</span></div>}
       <textarea ref={input} className="app-chat-box" aria-label={zh ? "回覆" : "Reply"}
         placeholder={isAudio && text === ""
           ? (zh ? "音訊回覆不可包含說明文字" : "Audio replies can’t include a caption")
@@ -849,13 +918,23 @@ export default function WhatsAppReplyComposer({ selection, bounds, inset }: { se
           ? verifyingLabel
           : (zh ? "輸入回覆…" : "Write a reply…")}
         value={text} rows={1} maxLength={4096} readOnly={textareaReadOnly}
+        {...assist.inputProps}
+        onScroll={e => {
+          if (mirror.current) {
+            mirror.current.scrollTop = e.currentTarget.scrollTop;
+            mirror.current.scrollLeft = e.currentTarget.scrollLeft;
+          }
+        }}
         onChange={e => {
+          assist.edited(e);
           setText(e.target.value);
         }} onKeyDown={e => {
+          if (assist.onKey(e, setText)) return;
           if (e.key !== "Enter" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
           e.preventDefault();
           if (e.nativeEvent.isTrusted && !e.repeat) void send();
         }} />
+      </div>
       {!isOfficial && <input ref={fileInput} type="file" hidden accept={ATTACH_ACCEPT}
         onChange={e => { void pickFile(e.target.files?.[0]); }} />}
       <div className="app-chat-composer-tools wa-reply-tools">

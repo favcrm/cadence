@@ -310,7 +310,7 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
   function resetCrmOpen(): void { crmRevision += 1; crmOpen = null; }
   const current = () => !retired && host.current();
   const permitted = (op: string) => current() && receipt.host_contract === "screen-records.v1" && receipt.operations?.includes(op) && receipt.action_token;
-  async function post(path: "call" | "slot-prepare" | "slot-confirm" | "status", body: ActionArgs, catalog = false): Promise<unknown> {
+  async function post(path: "call" | "slot-prepare" | "slot-confirm" | "status", body: ActionArgs, catalog = false, signal?: AbortSignal): Promise<unknown> {
     if (!current()) throw new ApiError("Mount retired", 403);
     const target = catalog
       ? `/api/app-screen-catalog/${path === "slot-prepare" ? "prepare" : path === "slot-confirm" ? "confirm" : path}`
@@ -319,6 +319,7 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json", "X-Cadence-Board": "1", ...sessionHeaders() },
       body: JSON.stringify({ action_token: receipt.action_token, ...body }),
+      signal,
     });
     if (!current()) throw new ApiError("Mount retired", 403);
     const text = await response.text();
@@ -483,8 +484,9 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
       } else if (previewId && operation === "screen.preview.clear" && latestShow?.id === previewId) latestShow = null;
       try {
         const raw = operation === "catalog.call" || operation === "catalog.status"
-          ? await post(operation === "catalog.status" ? "status" : "call", catalogArgs(args), true)
-          : await post("call", { operation, args });
+          ? await post(operation === "catalog.status" ? "status" : "call", catalogArgs(args), true, ui?.signal)
+          : await post("call", { operation, args }, false, ui?.signal);
+        if (ui?.signal?.aborted) return { ok: false, refusal: { code: "cancelled", text: "Request was cancelled." } };
         if (crmLinkage && object(raw) && Object.hasOwn(raw, "host_command")) {
           const hostCommand = raw.host_command;
           if (!object(hostCommand) || hostCommand.operation !== "crm.customer.open" ||
@@ -517,6 +519,7 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
         }
         return { ok: true, data };
       } catch (error) {
+        if (ui?.signal?.aborted) return { ok: false, refusal: { code: "cancelled", text: "Request was cancelled." } };
         if (crmLinkage && error instanceof ApiError && error.status === 409 && error.code === "record_access_unavailable")
           return { ok: false, refusal: { code: "record_access_unavailable", text: "Current CRM record access is unavailable." } };
         const refusal = failed(error, operation);

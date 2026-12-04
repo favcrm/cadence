@@ -174,6 +174,7 @@ export default function AppShell({
      *  `screen-surfaces.v1` request, which the shell mounts as its own
      *  fixed child overlay instead of promoting the primary. */
     onScreenDrawer?: (mode: "outlet" | "drawer", surface?: string, independent?: boolean, size?: "narrow" | "wide") => void;
+    onRoute?: (patch: RoutePatch, navigation: ScreenNavigation) => void;
     presentation: "outlet" | "drawer";
     /** The fixed overlay target the primary portals its child
      *  drawer frame into; null while the overlay is closed. */
@@ -1575,7 +1576,7 @@ export default function AppShell({
                 // Social keeps its legacy native workspace (and its
                 // `?screen=native` back door). Other apps mount the
                 // screen their package declares.
-                children(attachMediaReference, scope.contextId, { onScreenDrawer: canDriveScreen ? onScreenDrawer : undefined, presentation: canDriveScreen && screenDrawer !== null ? "drawer" : "outlet", drawerTarget: independentOpen ? drawerTarget : null, restoreDrawer: canDriveScreen && screenViewer ? returnDrawer : null, onRestoreDrawerConsumed: consumeReturnDrawer, onScreenClosed: closeScreenDrawer, initialScope, onScreenState: setScreenState, suppressLoadingOverlay: true })
+                children(attachMediaReference, scope.contextId, { onScreenDrawer: canDriveScreen ? onScreenDrawer : undefined, onRoute: canDriveScreen ? screenRoute : undefined, presentation: canDriveScreen && screenDrawer !== null ? "drawer" : "outlet", drawerTarget: independentOpen ? drawerTarget : null, restoreDrawer: canDriveScreen && screenViewer ? returnDrawer : null, onRestoreDrawerConsumed: consumeReturnDrawer, onScreenClosed: closeScreenDrawer, initialScope, onScreenState: setScreenState, suppressLoadingOverlay: true })
               ) : (
                 <CustomerChatLauncher.Provider value={customerChat}><CustomerHeaderActionsTarget.Provider value={customerActionsTarget}><InstalledScreenOutlet
                   key={installation.name === "waba" ? `waba-screen:${wabaScreenRevision}` : undefined}

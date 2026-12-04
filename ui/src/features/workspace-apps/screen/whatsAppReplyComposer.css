@@ -89,6 +89,35 @@
 
 .wa-reply-card textarea { box-sizing: border-box; }
 
+.wa-reply-input-wrap {
+  position: relative;
+  min-width: 0;
+}
+.wa-reply-input-wrap > textarea { display: block; }
+.wa-reply-input-wrap > .wa-reply-mirror {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  font-family: inherit;
+  letter-spacing: inherit;
+  pointer-events: none;
+  user-select: none;
+}
+.wa-reply-input-wrap[data-ghost] > textarea {
+  position: relative;
+  color: transparent;
+  caret-color: var(--color-ink-100);
+}
+.wa-reply-input-wrap[data-ghost] > textarea::selection {
+  color: transparent;
+  background: color-mix(in srgb, var(--color-accent) 28%, transparent);
+}
+
 .wa-reply-to, .wa-reply-status, .wa-reply-hint {
   margin-block: 0;
   color: var(--color-ink-400);

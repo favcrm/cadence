@@ -227,6 +227,7 @@ export default function WorkspaceApp({
   contextId,
   onMediaAttach,
   onScreenDrawer,
+  onRoute,
   presentation,
   onScreenClosed,
   drawerTarget,
@@ -251,6 +252,7 @@ export default function WorkspaceApp({
    *  negotiated `screen-surfaces.v1` open that the shell mounts as its own
    *  fixed child overlay. */
   onScreenDrawer?: (mode: "outlet" | "drawer", surface?: string, independent?: boolean, size?: "narrow" | "wide") => void;
+  onRoute?: React.ComponentProps<typeof ScreenHost>["onRoute"];
   presentation?: "outlet" | "drawer";
   /** CAD-1777 — the shell-owned fixed overlay target for the primary's
    *  child drawer frame; null while it is closed. */
@@ -1240,7 +1242,7 @@ export default function WorkspaceApp({
       onReinstall={data && reinstallSource ? reinstall(data.installation, reinstallSource) : undefined} />
   );
   const screen = (fallback: React.ReactNode) => projection
-    ? <><ScreenHost projection={projection} fallback={fallback} renderFailure={renderScreenFailure} loadAsset={screenExtras.loadAsset} onToolInvoked={screenExtras.reloadTools} actions={screenActions} onMediaAttach={onMediaAttach} onScreenDrawer={onScreenDrawer} presentation={presentation} drawerTarget={drawerTarget} restoreDrawer={restoreDrawer} onRestoreDrawerConsumed={onRestoreDrawerConsumed} socialSources={socialSources} socialVisit={scopeVisit.current.visit} suppressLoadingOverlay={suppressLoadingOverlay} onStateChange={onScreenState} onNavigation={(navigation) => { if (navigation === null) onScreenClosed?.(); }} /><Toast msg={connectToastMsg} /></> : <>{fallback}<Toast msg={connectToastMsg} /></>;
+    ? <><ScreenHost projection={projection} fallback={fallback} renderFailure={renderScreenFailure} loadAsset={screenExtras.loadAsset} onToolInvoked={screenExtras.reloadTools} actions={screenActions} onMediaAttach={onMediaAttach} onScreenDrawer={onScreenDrawer} onRoute={onRoute} presentation={presentation} drawerTarget={drawerTarget} restoreDrawer={restoreDrawer} onRestoreDrawerConsumed={onRestoreDrawerConsumed} socialSources={socialSources} socialVisit={scopeVisit.current.visit} suppressLoadingOverlay={suppressLoadingOverlay} onStateChange={onScreenState} onNavigation={(navigation) => { if (navigation === null) onScreenClosed?.(); }} /><Toast msg={connectToastMsg} /></> : <>{fallback}<Toast msg={connectToastMsg} /></>;
   if (data && !supportsSocialContentWorkspace(data.installation)) {
     return screen(<main className="workspace-app" aria-label="Workspace app">
       <header className="wa-header"><h1>{data.installation.title || data.installation.name}<AppVersion version={data.installation.version} /></h1><Button href="/apps">All apps</Button></header>

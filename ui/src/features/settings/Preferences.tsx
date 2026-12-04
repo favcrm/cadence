@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useLocale } from "../../lib/locale";
 import { setThemePref, type ThemePref } from "../../lib/theme";
+import { setTextAssistPreference, useTextAssistPreference } from "../../lib/textAssist";
 import Select from "../../ui/Select";
 import { setDisplayTimeZone, useTimeZones } from "../../lib/timeZone";
 import SettingsFieldRow from "./SettingsFieldRow";
@@ -8,7 +9,7 @@ import TimeZoneRow from "./TimeZoneRow";
 
 export default function Preferences({ organizationDefault = true }: { organizationDefault?: boolean }) {
   const id = useId();
-  const { userLocale, organizationLocale, isHostedUser, canSetOrganizationLocale, t, setPreference } = useLocale();
+  const { userLocale, organizationLocale, isHostedUser, canSetOrganizationLocale, locale, t, setPreference } = useLocale();
   const [theme, setTheme] = useState<ThemePref>(() => {
     const applied = document.documentElement.getAttribute("data-theme");
     return applied === "light" || applied === "dark" ? applied : "system";
@@ -17,6 +18,8 @@ export default function Preferences({ organizationDefault = true }: { organizati
   const [error, setError] = useState(false);
   const [saved, setSaved] = useState(false);
   const zones = useTimeZones();
+  const suggestions = useTextAssistPreference();
+  const zh = locale === "zh-TW";
 
   const saveLocale = async (scope: "user" | "organization", value: "en" | "zh-TW" | null) => {
     setBusy(true);
@@ -69,6 +72,16 @@ export default function Preferences({ organizationDefault = true }: { organizati
           followLabel={t("Company default")}
           onSave={setDisplayTimeZone}
         />
+      </section>}
+      {isHostedUser && <section className="border-t border-ink-700" aria-labelledby={`${id}-suggestions-heading`}>
+        <SettingsFieldRow headingId={`${id}-suggestions-heading`}
+          title={zh ? "文字建議" : "Text suggestions"}
+          hint={zh ? "只在今次登入期間啟用。暫停輸入時，會將草稿和已獲授權的相關內容交給模型。按 Tab 採用建議，按 Esc 關閉。"
+            : "For this session only. When you pause, the model receives your draft and any authorized context. Tab accepts a suggestion; Escape dismisses it."}>
+          <Select id={`${id}-suggestions`} aria-label={zh ? "文字建議" : "Text suggestions"}
+            full value={suggestions ? "on" : "off"} onChange={value => setTextAssistPreference(value === "on")}
+            options={[{ value: "off", label: zh ? "關閉" : "Off" }, { value: "on", label: zh ? "啟用" : "On" }]} />
+        </SettingsFieldRow>
       </section>}
       {organizationDefault && canSetOrganizationLocale && <section className="border-t border-ink-700" aria-labelledby={`${id}-org-heading`}>
         <SettingsFieldRow headingId={`${id}-org-heading`} title={t("Organization default")} hint={t("The default language for members who follow the organization.")}>

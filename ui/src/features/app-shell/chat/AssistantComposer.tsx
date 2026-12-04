@@ -4,7 +4,7 @@ import ComposerModelControls from "./ComposerModelControls";
 
 export type AssistantModelPickerProps = ComponentProps<typeof ComposerModelControls>;
 
-export interface AssistantComposerProps extends Omit<ComposerProps, "modelControls"> {
+export interface AssistantComposerProps extends Omit<ComposerProps, "modelControls" | "textAssist"> {
   /** Capability-driven model and thinking-effort picker configuration. */
   modelPicker?: AssistantModelPickerProps | null;
   /** Optional custom node override when callers construct model controls themselves. */
@@ -25,6 +25,7 @@ export default function AssistantComposer({
   return (
     <Composer
       {...composerProps}
+      textAssist
       modelControls={modelPicker ? <ComposerModelControls {...modelPicker} /> : modelControls}
     />
   );

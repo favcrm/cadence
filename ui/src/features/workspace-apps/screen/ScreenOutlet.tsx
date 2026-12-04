@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { createPortal } from "react-dom";
 import { sessionHeaders } from "../../../lib/sessionKey";
 import { beginPrivateOperation, onPrivateReadsPaused, privateFetch, privateReadsAllowed, privateSessionGeneration, type PrivateOperation } from "../../../lib/privateSession";
+import { requestTextAssist, textAssistAvailable } from "../../../lib/textAssist";
 import { admitsWhatsAppComposer, admitsWhatsAppMediaDownload, compareShellVersions, parseMount, ScreenChannel, shellVersion, type AssetLoader, type MediaChatAttach, type ScreenActions } from "./screenLifecycle";
 import type { ScreenFailure, ScreenPaneState } from "./screenFailure";
 import { invokeTool, revokeTool } from "./screenActions";
@@ -10,7 +11,7 @@ import ScreenSlotLayer from "./ScreenSlotLayer";
 import ScreenAudioModal from "./ScreenAudioModal";
 import CustomerSharing from "./CustomerSharing";
 import { createScreenAudioSession, type ScreenAudioSessionController } from "./screenAudioSession";
-import { parseDraftImageRef, parseUploadImageRef, SOCIAL_SOURCES_INVALIDATED, type ActionResult, type AudioSessionRequest, type ScreenAudioMode, type ScreenPush, type ScreenSurfaceRole } from "./screenProtocol";
+import { parseDraftImageRef, parseUploadImageRef, SOCIAL_SOURCES_INVALIDATED, textAssistMatchesSelection, type ActionResult, type AudioSessionRequest, type ScreenAudioMode, type ScreenPush, type ScreenSurfaceRole } from "./screenProtocol";
 import { DrawerRestorer } from "./drawerRestore";
 import { SourcesInvalidator } from "./sourcesInvalidation";
 import { workspaceApps } from "../workspaceApps";
@@ -52,6 +53,10 @@ import WhatsAppReplyComposer, {
   subscribeWhatsAppDrafts,
   type WhatsAppReplySelection,
 } from "./WhatsAppReplyComposer";
+
+const SOCIAL_NAVIGATION: ScreenNavigation = {
+  section_query: "social", default_section: "studio", sections: [{ id: "studio", label: "Studio" }],
+};
 
 /** The pane renderer: the outlet's typed failure and a retry that re-mounts
  *  this same projection without a reload. */
@@ -208,14 +213,23 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   const customerChat = useContext(CustomerChatLauncher);
   const presentationLocale = useRef(locale);
   presentationLocale.current = locale;
+  const assistSurface = useRef({ readOnly, surfaceRole, presentation });
+  assistSurface.current = { readOnly, surfaceRole, presentation };
   const href = useHref();
   const navigationCallbacks = useRef({ onMounted, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, href, route });
-  navigationCallbacks.current = { onMounted, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, href, route };
+  useLayoutEffect(() => {
+    navigationCallbacks.current = { onMounted, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, href, route };
+  }, [onMounted, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, href, route]);
   const mounted = useRef<MountReceipt | null>(null);
-  const decorate = (p: ScreenPush, receipt: MountReceipt): ScreenPush => receipt.host_contract === "screen-records.v1" ? withReadObservations({ ...p, presentation_locale: presentationLocale.current, route: frameRoute(receipt.navigation, receipt.tag, navigationCallbacks.current), actions: receipt.operations ?? [] }, receipt.display_scope_key!, receipt.operations ?? []) : { ...p, presentation_locale: presentationLocale.current };
+  const decorate = (p: ScreenPush, receipt: MountReceipt): ScreenPush => receipt.host_contract === "screen-records.v1" ? withReadObservations({ ...p, presentation_locale: presentationLocale.current, route: frameRoute(receipt.navigation, receipt.tag, navigationCallbacks.current), actions: receipt.operations ?? [] }, receipt.display_scope_key!, receipt.operations ?? []) : {
+    ...p, presentation_locale: presentationLocale.current,
+    ...(p.installation.name === "social-content" && primary && !readOnly && onRoute
+      ? { route: frameRoute(SOCIAL_NAVIGATION, receipt.tag, navigationCallbacks.current) } : {}),
+  };
   const container = useRef<HTMLDivElement>(null);
   const channel = useRef<ScreenChannel | null>(null);
   const latest = useRef(projection);
+  const retireSelection = useRef<() => void>(() => {});
   latest.current = projection;
   const loader = useRef(loadAsset);
   loader.current = loadAsset;
@@ -328,6 +342,10 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   useEffect(() => {
     channel.current?.surface(surfaceRole, primary && overlay !== null, primary ? undefined : drawerSurface);
   }, [surfaceRole, primary, overlay, state]);
+  useLayoutEffect(() => {
+    retireSelection.current();
+    channel.current?.cancelTextAssist();
+  }, [readOnly, surfaceRole, presentation]);
   // SOC-55 — the drawer child's own open context. It is host-local data,
   // never authority; a closed/reopened drawer gets a new mount and a fresh
   // value.
@@ -403,6 +421,40 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     // The live mount's action token, held host-side for invoke relay and
     // revoked on teardown so a stale mount's handle cannot be reused.
     let actionToken: string | null = null;
+    let selectionSeq = 0;
+    let selectedReceipt: { id: string; revision: number; receipt: string; expires: number } | null = null;
+    let cleared = false;
+    let selectionExposed = false;
+    let selectionPending: { id: string; promise: Promise<{ receipt: string; revision: number; expires: number } | null> } | null = null;
+    let routePermit: { id: string; before: string | null } | null = null;
+    const selectionPost = async (selection: { kind: "minutes_record"; record_id: string } | { kind: "social_draft"; draft_id: string } | null) => {
+      if (selection) selectionExposed = true;
+      const seq = ++selectionSeq;
+      const response = await privateFetch("/api/text-assist/selection", {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { ...sessionHeaders(), "Content-Type": "application/json", "X-Cadence-Board": "1" },
+        body: JSON.stringify({ action_token: actionToken, selection_seq: seq, selection }),
+      }, session);
+      if (seq !== selectionSeq || !isCurrent()) return null;
+      if (selection === null) { if (response.status === 204) cleared = true; return null; }
+      if (response.status !== 200) return null;
+      const body: unknown = await response.json();
+      if (seq !== selectionSeq || !isCurrent() || !object(body) || typeof body.selection_receipt !== "string" || !body.selection_receipt ||
+          !Number.isSafeInteger(body.revision) || typeof body.expires_at !== "number" || body.expires_at * 1000 <= Date.now()) return null;
+      return { receipt: body.selection_receipt, revision: body.revision as number, expires: body.expires_at };
+    };
+    const clearSelection = () => {
+      routePermit = null;
+      selectionPending = null;
+      selectedReceipt = null;
+      cleared = false;
+      owned?.cancelTextAssist();
+      const exposed = selectionExposed;
+      selectionExposed = false;
+      if (exposed && actionToken && isCurrent()) void selectionPost(null).catch(() => {});
+      else ++selectionSeq;
+    };
+    retireSelection.current = clearSelection;
     let inlineAudio: ScreenAudioSessionController | null = null;
     let services: ReturnType<typeof recordServices> | null = null;
     const isCurrent = () => !retired && !controller.signal.aborted && !session.signal.aborted && privateReadsAllowed() && generation === privateSessionGeneration() && latestScope.current === scope;
@@ -432,6 +484,13 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         const nav = mounted.current.navigation;
         const patch = nav ? parseRoutePatch(c.args, nav) : null;
         if (!nav || !patch || !navigationCallbacks.current.onRoute) throw new Error("Unsupported screen route");
+        if (latest.current.installation.name === "meeting-minutes" && patch.record_id && patch.record_id !== frameRoute(nav, mounted.current.tag, navigationCallbacks.current).record_id) {
+          const permit = routePermit;
+          routePermit = null;
+          const frame = container.current?.querySelector("iframe");
+          if (!permit || permit.id !== patch.record_id || permit.before !== frameRoute(nav, mounted.current.tag, navigationCallbacks.current).record_id ||
+              !frame || !document.hasFocus() || document.visibilityState !== "visible" || document.activeElement !== frame) throw new Error("Navigation requires user activation");
+        }
         navigationCallbacks.current.onRoute(patch, nav);
       } else if (c.operation === "screen.preview.show") {
         const a = c.args;
@@ -725,6 +784,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
             revision,
             selection: {
               conversationId: selected.conversationId,
+              actionToken: receipt.action_token!,
               provider: selected.provider,
               receiptScope: `${generation}:${scope}`,
               services: composeServices,
@@ -766,6 +826,9 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         const mountedTheme = appliedFrameTheme();
         const mountQuery = new URLSearchParams();
         mountQuery.set("inline", "1");
+        const socialRouteOffered = primary && !readOnly && current.installation.name === "social-content" &&
+          Boolean(receipt.action_token && navigationCallbacks.current.onRoute);
+        if (socialRouteOffered) mountQuery.set("text_assist_route", "1");
         if (mountedTheme) mountQuery.set("theme", mountedTheme);
         if (composeServices) {
           mountQuery.set("wa_compose_availability", "1");
@@ -792,6 +855,20 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         container.current.replaceChildren(frame);
         if (!frame.contentWindow) { pending = { kind: "frame_unavailable" }; throw new Error("Screen frame unavailable"); }
         activeFrameWindow = frame.contentWindow;
+        const assistCurrent = (requireFocus = true) => isCurrent() && channel.current === owned && mounted.current === receipt &&
+          !assistSurface.current.readOnly && assistSurface.current.surfaceRole === surfaceRole &&
+          assistSurface.current.surfaceRole !== "canvas" && assistSurface.current.presentation === presentation &&
+          document.visibilityState === "visible" && (!requireFocus || (document.hasFocus() && document.activeElement === frame));
+        const retireAssist = () => clearSelection();
+        frame.addEventListener("blur", retireAssist);
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState !== "visible") retireAssist();
+        }, { signal: controller.signal });
+        window.addEventListener("blur", () => {
+          queueMicrotask(() => { if (!assistCurrent()) retireAssist(); });
+        }, { signal: controller.signal });
+        controller.signal.addEventListener("abort", retireAssist, { once: true });
+        session.signal.addEventListener("abort", retireAssist, { once: true, signal: controller.signal });
         // CAD-1177: hold the mount's action token host-side. It is never
         // rendered into the frame and never crosses the MessagePort — a
         // `tool` op only carries alias/input/request_id, and the host
@@ -825,9 +902,22 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
           },
           services || (!readOnly && acting.current) ? {
             call: (verb, args, ui) => {
-              if (services) return (RECORD_CALL_VERBS as readonly string[]).includes(verb)
-                ? services.call(verb as RecordCallVerb, args, ui?.signal ? { signal: ui.signal } : undefined)
-                : Promise.resolve({ ok: false as const, refusal: { code: "forbidden", text: "This operation is unavailable." } });
+              if (services) {
+                if (!(RECORD_CALL_VERBS as readonly string[]).includes(verb)) return Promise.resolve({ ok: false as const, refusal: { code: "forbidden", text: "This operation is unavailable." } });
+                if (verb === "screen.route.patch" && current.installation.name === "meeting-minutes") {
+                  const nav = receipt.navigation;
+                  const patch = nav ? parseRoutePatch(args, nav) : null;
+                  const before = nav ? frameRoute(nav, receipt.tag, navigationCallbacks.current).record_id : null;
+                  routePermit = null;
+                  if (patch?.record_id && patch.record_id !== before) {
+                    if (!assistCurrent() || (navigator.userActivation && !navigator.userActivation.isActive)) return Promise.resolve({ ok: false as const, refusal: { code: "unavailable", text: "That navigation is unavailable." } });
+                    routePermit = { id: patch.record_id, before };
+                  }
+                  const permit = routePermit;
+                  return services.call(verb as RecordCallVerb, args, ui?.signal ? { signal: ui.signal } : undefined).finally(() => { if (routePermit === permit) routePermit = null; });
+                }
+                return services.call(verb as RecordCallVerb, args, ui?.signal ? { signal: ui.signal } : undefined);
+              }
               const attach = navigationCallbacks.current.onMediaAttach;
               return acting.current!.call(verb, args, {
                 ...ui,
@@ -953,6 +1043,56 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
                   navigationCallbacks.current.onScreenDrawer?.(mode, surface, false);
                 }
               : undefined,
+            ...(actionToken && !readOnly ? { textAssist: {
+              current: assistCurrent,
+              available: textAssistAvailable,
+              ...(socialRouteOffered ? {
+                route: (recordId: string | null) => {
+                  if (!assistCurrent(false) || !navigationCallbacks.current.onRoute) return false;
+                  const selected = frameRoute(SOCIAL_NAVIGATION, receipt.tag, navigationCallbacks.current).record_id;
+                  if (recordId && recordId !== selected && (!assistCurrent() || (navigator.userActivation && !navigator.userActivation.isActive))) return false;
+                  navigationCallbacks.current.onRoute({ section: "studio", record_id: recordId }, SOCIAL_NAVIGATION);
+                  return true;
+                },
+              } : {}),
+              currentContext: (purpose, context) => {
+                const nav = current.installation.name === "social-content" ? SOCIAL_NAVIGATION : receipt.navigation;
+                const selected = frameRoute(nav, receipt.tag, navigationCallbacks.current).record_id;
+                return primary && textAssistMatchesSelection(purpose, context, selected);
+              },
+              request: async (purpose, input, signal) => {
+                const nav = current.installation.name === "social-content" ? SOCIAL_NAVIGATION : receipt.navigation;
+                const selected = frameRoute(nav, receipt.tag, navigationCallbacks.current).record_id;
+                if (!assistCurrent() || !textAssistMatchesSelection(purpose, input.context, selected)) return null;
+                let proof: string | undefined;
+                if (input.context.kind === "social_manual_brief") {
+                  // Selection changes belong to the mount; canceling a suggestion must not retire it.
+                  if (!cleared) await selectionPost(null);
+                  if (!cleared) return null;
+                } else {
+                  const id = selected!;
+                  if (!selectedReceipt || selectedReceipt.id !== id || selectedReceipt.revision !== input.context.revision || selectedReceipt.expires * 1000 <= Date.now()) {
+                    selectedReceipt = null;
+                    const selection = input.context.kind === "minutes_record"
+                      ? { kind: "minutes_record" as const, record_id: id }
+                      : { kind: "social_draft" as const, draft_id: id };
+                    if (!selectionPending || selectionPending.id !== id) {
+                      const pending = { id, promise: selectionPost(selection) };
+                      selectionPending = pending;
+                      void pending.promise.finally(() => { if (selectionPending === pending) selectionPending = null; }).catch(() => {});
+                    }
+                    const result = await selectionPending.promise;
+                    if (signal.aborted || !assistCurrent() || frameRoute(nav, receipt.tag, navigationCallbacks.current).record_id !== id ||
+                        !result || result.revision !== input.context.revision) return null;
+                    selectedReceipt = { id, ...result };
+                    cleared = false;
+                  }
+                  proof = selectedReceipt.receipt;
+                }
+                if (signal.aborted || !assistCurrent() || frameRoute(nav, receipt.tag, navigationCallbacks.current).record_id !== selected) return null;
+                return requestTextAssist({ ...input, purpose, action_token: actionToken!, ...(proof ? { selection_receipt: proof } : {}), locale: presentationLocale.current === "zh-TW" ? "zh-HK" : "en" }, signal);
+              },
+            } } : {}),
             ...(actionToken && !readOnly ? { invoke: async (alias: string, input: Record<string, unknown>, requestId: string, scope?:import("./screenProtocol").GenerationScope) => {
               const result = await invokeTool(actionToken!, alias, input, requestId, scope);
               if (result.ok && isCurrent()) await toolInvoked.current?.();
@@ -1039,6 +1179,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
       }
     })();
     return () => {
+      retireSelection.current = () => {};
       retired = true;
       if (primary && latest.current.installation.name === "waba") {
         const cur = getActiveWhatsAppView();
@@ -1091,7 +1232,11 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     const frame = container.current?.querySelector("iframe");
     frame?.contentWindow?.postMessage({ type: "cadence-theme", theme: frameTheme ?? "system" }, "*");
   }, [frameTheme]);
-  useEffect(() => { if (mounted.current) channel.current?.update(decorate(projection, mounted.current)); }, [projection, href, locale, route]);
+  useLayoutEffect(() => {
+    retireSelection.current();
+    if (mounted.current) channel.current?.update(decorate(projection, mounted.current));
+  }, [href, route]);
+  useEffect(() => { if (mounted.current) channel.current?.update(decorate(projection, mounted.current)); }, [projection, locale]);
   useEffect(() => {
     if (!primary || readOnly || projection.installation.name !== "waba" || state !== "ready") return;
     const ch = channel.current;

@@ -4712,6 +4712,9 @@ button.refchip:hover {
   color: transparent;
   caret-color: var(--color-ink-100);
 }
+.text-assist-ghost {
+  color: var(--color-ink-400);
+}
 .composer-input-wrap[data-has-hl] > textarea::selection {
   background: color-mix(in srgb, var(--color-accent) 28%, transparent);
   color: transparent;

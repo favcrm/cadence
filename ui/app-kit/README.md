@@ -414,6 +414,29 @@ transition the bridge to `"error"`. Host `403` refusals for declared
 `keepAliveOnForbidden` calls reject the returned promise (`ScreenRefusalError`
 with `.status === 403`) while keeping the bridge mounted and interactive.
 
+## Optional Read Deadlines
+
+`bridge.call(scope, verb, args, { timeoutMs, keepAliveOnTimeout: true })`
+can bound an optional non-write call without retiring the bridge when its local
+deadline expires. `timeoutMs` must be positive. A custom `timeoutMs` or
+`keepAliveOnTimeout: true` is rejected with a 400 error for slots, declared
+`writeVerbs`, and verbs matching a `singleFlight` rule (including prefix
+rules). These operations retain their normal timeout and concurrency behavior:
+conflicting requests remain blocked until a reply, and an ordinary local timeout
+retires the bridge rather than allowing another operation while the host may
+still be working. This also applies to catalogue verbs explicitly covered by
+`singleFlight`: their timeout retires the bridge instead of leaving it
+available for status recovery. Catalogue timeouts without such a rule retain
+their existing behavior.
+
+For other calls, a non-fatal local deadline frees the local in-flight slot but
+does not cancel the host operation; late replies are validated and ignored.
+Do not use it for an operation with host-side concurrency restrictions that
+are not declared in `singleFlight`, or for mutations. Host timeout refusals,
+malformed replies, and access revocations retain their normal retirement
+behavior. Handle the rejected timeout promise. Existing callers using custom or
+non-fatal deadlines on newly restricted operations must remove those options.
+
 ## Tests
 
 ```sh

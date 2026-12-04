@@ -1,4 +1,4 @@
-import { ASSET_BYTES_MAX, ASSET_DATA_URL, MEDIA_ARTIFACT_MAX_BYTES, ORIGINAL_DOWNLOAD_VERB, parseActionRefusal, parseChild, parseInit, parseScreenAudioCapture, parseScreenAudioSessionSnapshot, pushedAssetRefs, shapeFor, shapeOf,
+import { ASSET_BYTES_MAX, ASSET_DATA_URL, MEDIA_ARTIFACT_MAX_BYTES, ORIGINAL_DOWNLOAD_VERB, SCREEN_TEXT_ASSIST, SCREEN_TEXT_ASSIST_ROUTE, parseActionRefusal, parseChild, parseInit, parseScreenAudioCapture, parseScreenAudioSessionSnapshot, pushedAssetRefs, shapeFor, shapeOf,
   wantsActions, wantsMedia, isMediaVerb, isScreenDrawerVerb, parseScreenDrawerCall, SCREEN_AUDIO_V1, SCREEN_AUDIO_V2, SCREEN_DRAWER_CHILD_VERBS, SCREEN_DRAWER_VERBS, SCREEN_MEDIA_V1, SCREEN_SURFACES_V1, SCREEN_CANVAS_V1, SCREEN_ROUTE_PARAMS_V1, TOOL_ALIAS, ASSET_REF, SCREEN_RECORDS_V1, SCREEN_LOCALE_V1, SCREEN_PRESENTATION_V1, SCREEN_V2, RECORD_OPERATIONS, RECORD_CALL_VERBS, RECORD_SLOT_VERBS, CALL_VERBS, SLOT_VERBS,
   type ScreenNavigation,
   type ScreenSection,
@@ -7,6 +7,7 @@ import { ASSET_BYTES_MAX, ASSET_DATA_URL, MEDIA_ARTIFACT_MAX_BYTES, ORIGINAL_DOW
   type ScreenDrawerVerb, type ScreenDrawerSize, type ScreenPresentation, type ScreenPresentationMode, type ScreenSurface, type ScreenSurfaceRole, type Shape, type SlotRequest, type ToolRequest } from "./screenProtocol";
 import { SCREEN_WHATSAPP_COMPOSE_V1, SCREEN_WHATSAPP_MEDIA_V1, SCREEN_WHATSAPP_PDF_PREVIEW_V1, SCREEN_WHATSAPP_REPLY_AVAILABILITY_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V2, SCREEN_WHATSAPP_UX_V1, WHATSAPP_REPLY_INSET_MAX, type WhatsAppComposeProvider, type WhatsAppDraftsMessage, type WhatsAppMediaReply, type WhatsAppMediaRequest, type WhatsAppOpenThreadMessage, type WhatsAppOutboundEchoMessage, type WhatsAppReplyAvailability, type WhatsAppReplyBounds } from "./screenProtocol";
 import type { WhatsAppMediaDownloadResult } from "./screenServices";
+import type { TextAssistContext } from "./screenProtocol";
 import { SlotController, type Planner, type SlotView } from "./screenSlot";
 import { isPlainJsonObject, parseLocaleEntries } from "../appLocale";
 
@@ -87,6 +88,13 @@ export interface ScreenActions {
   /** CAD-2281: dispatch a headless inline audio session command (`screen-audio.v2`). */
   audioSession?(request: AudioSessionRequest, ui: { actionToken: string; signal: AbortSignal }): Promise<ActionResult>;
   disposeAudioSession?(): void;
+  textAssist?: {
+    current(requireFocus?: boolean): boolean;
+    available(purpose: "summary" | "content_draft"): boolean;
+    currentContext(purpose: "summary" | "content_draft", context: TextAssistContext): boolean;
+    request(purpose: "summary" | "content_draft", input: { request_id: string; draft: string; context: TextAssistContext }, signal: AbortSignal): Promise<{ request_id: string; completion: string } | null>;
+    route?(recordId: string | null): boolean;
+  };
 }
 /** Most calls one frame may have outstanding; one more closes it. */
 export const CALL_QUEUE_MAX = 8;
@@ -258,6 +266,7 @@ export abstract class FrameChannel {
    *  and which of them. Only the screen channel can ever say yes; a
    *  primary admits both, a drawer frame only `close`. */
   protected drawerCapable(): boolean | readonly ScreenDrawerVerb[] { return false; }
+  protected textAssistCapable(): boolean { return false; }
   /** Opaque state is ignored unless this frame kind explicitly understands it. */
   protected state(_data: string): void {}
   /** screen.v2 unsaved-edit leave warning hint: a frame kind without it closes. */
@@ -285,7 +294,7 @@ export abstract class FrameChannel {
     this.port = event.ports[0];
     this.port.onmessage = event => {
       if (this.closed) return;
-      const child = parseChild(event.data, this.recordsRights(), this.drawerCapable());
+      const child = parseChild(event.data, this.recordsRights(), this.drawerCapable(), this.textAssistCapable());
       if (!child || child.op === "state" && !this.ready) {
         console.warn("screen frame closed: protocol violation (unparsable or early message)");
         this.close(true); return;
@@ -424,6 +433,7 @@ export class ScreenChannel extends FrameChannel {
   private wantsCanvas = false;
   /** CAD-2555 — the frame opted into `params` on its route (`screen-route-params.v1`). */
   private wantsRouteParams = false;
+  private wantsTextAssistRoute = false;
   private wantsWhatsAppCompose = false;
   private wantsReplyAvailability = false;
   private wantsReplyLayout = false;
@@ -453,6 +463,69 @@ export class ScreenChannel extends FrameChannel {
    *  `screen-canvas.v1`. */
   canvasReadOnly = false;
   private surfaceState: { role: ScreenSurfaceRole; modal: boolean } | null = null;
+  private assistPending: { id: string; controller: AbortController; finish(result: { request_id: string; completion: string } | null): void } | null = null;
+  cancelTextAssist(): void {
+    const pending = this.assistPending;
+    if (!pending) return;
+    pending.controller.abort();
+    pending.finish(null);
+  }
+  private assistPurpose(): "summary" | "content_draft" | null {
+    if (this.projection.installation.name === "meeting-minutes") return "summary";
+    if (this.projection.installation.name === "social-content") return "content_draft";
+    return null;
+  }
+  protected textAssistCapable(): boolean {
+    const writable = this.records
+      ? !!this.receipt.operations?.some(op => op === "records.update" || op === "content.save")
+      : !!this.projection.actions?.includes("social.drafts.update");
+    return this.shape === "v2" && !!this.assistPurpose() && !!this.actions?.textAssist &&
+      !!this.receipt.action_token && !this.canvasReadOnly && this.surfaceRole !== "canvas" && writable;
+  }
+  private assistCurrent(requireFocus = true): boolean {
+    return !this.closed && this.ready && this.textAssistCapable() &&
+      this.surfaceState?.role !== "canvas" && !this.surfaceState?.modal && !!this.actions?.textAssist?.current(requireFocus);
+  }
+  private assistCall(request: CallRequest): void {
+    const assist = this.actions!.textAssist!;
+    const purpose = this.assistPurpose()!;
+    const reply = (data: unknown) => {
+      if (!this.closed) this.port?.postMessage({ v: 2, op: "reply", id: request.id, ok: true, data });
+    };
+    if (request.args.op === "cancel") {
+      if (this.assistPending?.id === request.args.request_id) this.cancelTextAssist();
+      reply(null);
+      return;
+    }
+    if (request.args.op === "available") {
+      reply({ enabled: this.assistCurrent(false) && assist.available(purpose) });
+      return;
+    }
+    this.cancelTextAssist();
+    const context = request.args.context as TextAssistContext;
+    if (!this.assistCurrent() || !assist.available(purpose) || !assist.currentContext(purpose, context)) { reply(null); return; }
+    const id = request.args.request_id as string;
+    const controller = new AbortController();
+    let settled = false;
+    const finish = (result: { request_id: string; completion: string } | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const current = this.assistPending === pending && !controller.signal.aborted && this.assistCurrent() &&
+        assist.available(purpose) && assist.currentContext(purpose, context);
+      if (this.assistPending === pending) this.assistPending = null;
+      reply(current && result?.request_id === id ? result : null);
+    };
+    const pending = { id, controller, finish };
+    const timer = setTimeout(() => { controller.abort(); finish(null); }, 8000);
+    this.assistPending = pending;
+    try {
+      void assist.request(purpose, { request_id: id, draft: request.args.draft as string, context }, controller.signal)
+        .catch(() => null).then(finish);
+    } catch {
+      finish(null);
+    }
+  }
   private surfaceSent: string | null = null;
   /** CAD-1615 — tell the child which surface its frame is in (legacy). The
    *  host owns the geometry; the child draws its surface there. */
@@ -467,6 +540,7 @@ export class ScreenChannel extends FrameChannel {
    *  later change is posted once. */
   surface(role: ScreenSurfaceRole, modal: boolean, drawerSurface?: string): void {
     if (this.surfaceState?.role === role && this.surfaceState.modal === modal && this.drawerSurface === drawerSurface) return;
+    this.cancelTextAssist();
     this.surfaceState = { role, modal };
     this.drawerSurface = drawerSurface;
     this.postSurface();
@@ -630,6 +704,19 @@ export class ScreenChannel extends FrameChannel {
     // CAD-2555 — route params are the capability's alone: a frame that did not opt in never sends them.
     if (!this.wantsRouteParams && request.verb === "screen.route.patch" && Object.hasOwn(request.args, "params")) { this.close(true); return; }
     if (this.shape !== "v2" || !actions || this.calls >= CALL_QUEUE_MAX) { this.close(true); return; }
+    if (request.verb === SCREEN_TEXT_ASSIST) {
+      if (!this.textAssistCapable()) { this.close(true); return; }
+      this.assistCall(request);
+      return;
+    }
+    if (request.verb === SCREEN_TEXT_ASSIST_ROUTE) {
+      if (!this.socialRouteCapable()) { this.close(true); return; }
+      const ok = this.actions!.textAssist!.route!(request.args.record_id as string | null);
+      this.port?.postMessage(ok
+        ? { v: 2, op: "reply", id: request.id, ok: true, data: null }
+        : { v: 2, op: "reply", id: request.id, ok: false, refusal: { code: "unavailable", text: "That navigation is unavailable." } });
+      return;
+    }
     // CAD-1777 / CAD-1932 — a drawer request is host-local UI, never a
     // records operation or an app action: a capable frame (records or not)
     // is answered here and never reaches the services. A non-records
@@ -928,6 +1015,7 @@ export class ScreenChannel extends FrameChannel {
     if (!this.closed) this.slots?.cancel(token);
   }
   close(report = false): void {
+    this.cancelTextAssist();
     for (const retire of this.callRetire) retire.abort();
     this.callRetire = [];
     for (const retire of this.audioSessionRetire) retire.abort();
@@ -955,6 +1043,8 @@ export class ScreenChannel extends FrameChannel {
     // CAD-2555 — the route (and so its params) exists only on a records screen.
     const wantsRouteParams = accepts.includes(SCREEN_ROUTE_PARAMS_V1);
     if (wantsRouteParams && !records) return false;
+    this.wantsTextAssistRoute = accepts.includes("screen-text-assist-route.v1");
+    if (this.wantsTextAssistRoute && (shape !== "v2" || records || this.projection.installation.name !== "social-content")) return false;
     if ((wantsAudio || wantsAudioV2) && (shape !== "v2" || !accepts.includes(SCREEN_V2))) return false;
     if (records !== (this.receipt.host_contract === SCREEN_RECORDS_V1) || records && (shape !== "v2" || !accepts.includes(SCREEN_V2) || wantsActions(ready.accepts) || !this.receipt.action_token || !this.actions)) return false;
     const wantsWhatsAppCompose = accepts.includes(SCREEN_WHATSAPP_COMPOSE_V1);
@@ -1051,6 +1141,10 @@ export class ScreenChannel extends FrameChannel {
   private hasBaseActions(): boolean {
     return this.records ? Boolean(this.receipt.operations?.length) : Boolean(this.projection.actions?.length);
   }
+  private socialRouteCapable(): boolean {
+    return this.wantsTextAssistRoute && this.textAssistCapable() && this.projection.installation.name === "social-content" &&
+      this.surfaceRole === "primary" && !this.records && !!this.actions?.textAssist?.route;
+  }
   /** Send the negotiated shape, or close when it cannot be sent within bounds. */
   protected send(): void {
     // DSN-1: `run_receipts` is a host-derived marker, never forwarded. Any
@@ -1063,6 +1157,7 @@ export class ScreenChannel extends FrameChannel {
     // the released `screen-actions.v1` SDK rejects the unknown root field.
     const hasBaseActions = this.hasBaseActions();
     const projection: ScreenPush = this.records ? { ...this.projection, actions: [...(this.receipt.operations ?? [])] } : { ...this.projection };
+    if (!this.records && this.projection.installation.name === "social-content" && !this.socialRouteCapable()) delete projection.route;
     // CAD-1777 — the host-local presentation verbs are advertised beside
     // the receipt's records operations, and only to a frame that has both
     // the negotiated capability and the live shell drawer. A primary gets
@@ -1091,7 +1186,15 @@ export class ScreenChannel extends FrameChannel {
     if (this.shape === "v2" && this.mediaAdmits("media.read")) projection.media_previews = 1;
     if (this.shape === "v2" && this.mediaAdmits("media.chat.attach")) projection.media_chat_references = 1;
     if (this.shape === "v2" && ((this.wantsAudio && this.actions?.captureAudio) || (this.wantsAudioV2 && this.actions?.audioSession)) && this.receipt.action_token && hasBaseActions) projection.audio_capture = 1;
-    const push = shapeFor(this.records ? projection : this.withMediaVerbs(this.withToolAliases(projection)), this.shape);
+    const withVerbs = this.records ? projection : this.withMediaVerbs(this.withToolAliases(projection));
+    if (this.textAssistCapable() && (withVerbs.actions?.length ?? 0) < 256 && !withVerbs.actions?.includes(SCREEN_TEXT_ASSIST)) {
+      withVerbs.actions = [...(withVerbs.actions ?? []), SCREEN_TEXT_ASSIST];
+    }
+    if (this.socialRouteCapable() && (withVerbs.actions?.length ?? 0) < 256 && !withVerbs.actions?.includes(SCREEN_TEXT_ASSIST_ROUTE)) {
+      withVerbs.actions = [...(withVerbs.actions ?? []), SCREEN_TEXT_ASSIST_ROUTE];
+    }
+    if (!this.records && this.projection.installation.name === "social-content" && !withVerbs.actions?.includes(SCREEN_TEXT_ASSIST_ROUTE)) delete withVerbs.route;
+    const push = shapeFor(withVerbs, this.shape);
     if (!push) { this.close(true); return; }
     this.refs = this.shape === "v2" ? pushedAssetRefs(push) : new Set();
     if(this.shape==="v2") for(const ref of this.dynamicDraftRefs) this.refs.add(ref);
