@@ -112,13 +112,12 @@ function FileContent({ row, readOnly, choose }: { row: WikiManagedFile; readOnly
   />;
   const state = content.status === "loading" ? <WikiFileLoadingStage label="Loading file contents…" />
     : content.status === "failed" ? <p role="alert" className="text-fail">{content.error}</p> : null;
-  if (kind === "md") {
-    if (data) return <WikiReader text={new TextDecoder("utf-8").decode(data.bytes)} managedTitle={title} header={header} />;
-    return <div className="wk-reader">
-      {header()}
-      <div className="wk-reader-layout">{state}</div>
-    </div>;
-  }
+  if (kind === "md") return <WikiReader
+    text={data ? new TextDecoder("utf-8").decode(data.bytes) : null}
+    managedTitle={title}
+    header={header}
+    fallback={state}
+  />;
   return <div className="wk-file-preview">
     {header()}
     {data && (kind ? <div className="card min-w-0 overflow-auto p-3">
