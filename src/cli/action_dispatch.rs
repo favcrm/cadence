@@ -850,7 +850,7 @@ fn try_run_hosted_only_command(cli: Cli) -> Result<std::result::Result<i32, Cli>
         let target = resolve_remote_for_command(
             &cli,
             tracker_pin()?,
-            "app describe/call/skill/pending require a hosted workspace; pass --org <workspace>. Nothing was sent and no daemon was started",
+            "app describe/call/skill/pending/autonomy require a hosted workspace; pass --org <workspace>. Nothing was sent and no daemon was started",
         )?;
         return remote::run(
             target,

@@ -12,10 +12,13 @@ type NoticeKind = "saved" | "conflict" | "error" | null;
 /**
  * CAD-3025: Owner controls for `/api/apps/:app/autonomy` (`tier1_auto_apply`
  * and `read_only` kill switch). Degrades quietly on 404/501 for older boards
- * and fails closed on 401/403.
+ * and fails closed on 401/403 or private-read pause/reset.
  */
 export function AppAutonomySettings({ appName, busy }: { appName: string; busy: boolean }) {
   const t = useTranslate();
+  const inFlight = useRef<AbortController | null>(null);
+  const saveFlight = useRef<AbortController | null>(null);
+  const epoch = useRef(0);
   const [policy, setPolicy] = useState<AppAutonomyPolicy | null>(null);
   const [draftReadOnly, setDraftReadOnly] = useState<boolean | null>(null);
   const [draftTier1, setDraftTier1] = useState<boolean | null>(null);
@@ -25,55 +28,53 @@ export function AppAutonomySettings({ appName, busy }: { appName: string; busy: 
   const [failure, setFailure] = useState<FailureKind>(null);
   const [notice, setNotice] = useState<NoticeKind>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [paused, setPaused] = useState(false);
   const [reload, setReload] = useState(0);
-  const epoch = useRef(0);
-  const mounted = useRef(true);
 
   useEffect(() => {
-    mounted.current = true;
-    const stopPause = onPrivateReadsPaused(() => setPaused(true));
-    const stopReset = onPrivateSessionReset(() => {
+    const controller = new AbortController();
+    const currentEpoch = epoch.current;
+    inFlight.current = controller;
+    setLoading(true);
+    setFailure(null);
+    setUnavailable(false);
+
+    const clearPrivate = () => {
       epoch.current += 1;
-      setPaused(false);
+      inFlight.current?.abort();
+      inFlight.current = null;
+      saveFlight.current?.abort();
+      saveFlight.current = null;
       setPolicy(null);
       setDraftReadOnly(null);
       setDraftTier1(null);
       setNotice(null);
       setErrorText(null);
-      setFailure(null);
       setUnavailable(false);
+      setFailure("sign-in");
+      setLoading(false);
+      setSaving(false);
+    };
+    const stopPause = onPrivateReadsPaused(clearPrivate);
+    const stopReset = onPrivateSessionReset(() => {
+      clearPrivate();
+      setFailure(null);
       setLoading(true);
       setReload((count) => count + 1);
     });
-    return () => {
-      mounted.current = false;
-      stopPause();
-      stopReset();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (paused) return;
-    const controller = new AbortController();
-    const currentEpoch = epoch.current;
-    setLoading(true);
-    setFailure(null);
-    setUnavailable(false);
 
     void workspaceApps
       .appAutonomy(appName, controller.signal)
       .then((next) => {
-        if (!mounted.current || controller.signal.aborted || epoch.current !== currentEpoch) return;
+        if (controller.signal.aborted || epoch.current !== currentEpoch) return;
         setPolicy(next);
         setDraftReadOnly(null);
         setDraftTier1(null);
-        setLoading(false);
       })
       .catch((error: unknown) => {
-        if (!mounted.current || controller.signal.aborted || epoch.current !== currentEpoch) return;
-        setLoading(false);
+        if (controller.signal.aborted || epoch.current !== currentEpoch) return;
         setPolicy(null);
+        setNotice(null);
+        setErrorText(null);
         if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
           setUnavailable(true);
           return;
@@ -87,10 +88,26 @@ export function AppAutonomySettings({ appName, busy }: { appName: string; busy: 
           return;
         }
         setFailure("unavailable");
+      })
+      .finally(() => {
+        if (inFlight.current === controller) {
+          inFlight.current = null;
+          setLoading(false);
+        }
       });
 
-    return () => controller.abort();
-  }, [appName, paused, reload]);
+    return () => {
+      controller.abort();
+      if (inFlight.current === controller) inFlight.current = null;
+      stopPause();
+      stopReset();
+    };
+  }, [appName, reload]);
+
+  useEffect(() => () => {
+    saveFlight.current?.abort();
+    saveFlight.current = null;
+  }, []);
 
   if (unavailable) return null;
 
@@ -102,37 +119,49 @@ export function AppAutonomySettings({ appName, busy }: { appName: string; busy: 
   async function save() {
     if (!canSave || !policy) return;
     const currentEpoch = epoch.current;
+    saveFlight.current?.abort();
+    const controller = new AbortController();
+    saveFlight.current = controller;
     setSaving(true);
     setNotice(null);
     setErrorText(null);
     try {
-      const updated = await workspaceApps.setAppAutonomy(appName, {
-        read_only: readOnly,
-        tier1_auto_apply: tier1AutoApply,
-        if_rev: policy.revision,
-      });
-      if (!mounted.current || epoch.current !== currentEpoch) return;
+      const updated = await workspaceApps.setAppAutonomy(
+        appName,
+        {
+          read_only: readOnly,
+          tier1_auto_apply: tier1AutoApply,
+          if_rev: policy.revision,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted || epoch.current !== currentEpoch) return;
       setPolicy(updated);
       setDraftReadOnly(null);
       setDraftTier1(null);
       setNotice("saved");
     } catch (error: unknown) {
-      if (!mounted.current || epoch.current !== currentEpoch) return;
+      if (controller.signal.aborted || epoch.current !== currentEpoch) return;
       if (error instanceof ApiError && error.status === 409) {
         setNotice("conflict");
         setReload((count) => count + 1);
       } else if (error instanceof ApiError && error.status === 401) {
         setPolicy(null);
+        setNotice(null);
         setFailure("sign-in");
       } else if (error instanceof ApiError && error.status === 403) {
         setPolicy(null);
+        setNotice(null);
         setFailure("forbidden");
       } else {
         setNotice("error");
         setErrorText(error instanceof ApiError ? error.message : t("Autonomy update failed."));
       }
     } finally {
-      if (mounted.current && epoch.current === currentEpoch) setSaving(false);
+      if (saveFlight.current === controller) {
+        saveFlight.current = null;
+        setSaving(false);
+      }
     }
   }
 
@@ -187,7 +216,7 @@ export function AppAutonomySettings({ appName, busy }: { appName: string; busy: 
               {t("Workspace-wide read-only mode is active; agent writes for this app are paused.")}
             </p>
           )}
-          <div className="wa-row" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
+          <div className="swrow">
             <div className="min-w-0">
               <div className="text-label font-medium text-ink-100">{t("Auto-apply Tier-1 hygiene writes")}</div>
               <p className="wa-muted">
@@ -196,7 +225,7 @@ export function AppAutonomySettings({ appName, busy }: { appName: string; busy: 
             </div>
             <Switch
               checked={tier1AutoApply}
-              disabled={busy || saving}
+              disabled={busy || saving || loading}
               label={t("Auto-apply Tier-1 hygiene writes")}
               onToggle={() => {
                 setNotice(null);
@@ -204,7 +233,7 @@ export function AppAutonomySettings({ appName, busy }: { appName: string; busy: 
               }}
             />
           </div>
-          <div className="wa-row" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
+          <div className="swrow">
             <div className="min-w-0">
               <div className="text-label font-medium text-ink-100">{t("Read-only kill switch")}</div>
               <p className="wa-muted">
@@ -213,7 +242,7 @@ export function AppAutonomySettings({ appName, busy }: { appName: string; busy: 
             </div>
             <Switch
               checked={readOnly}
-              disabled={busy || saving}
+              disabled={busy || saving || loading}
               label={t("Read-only kill switch")}
               onToggle={() => {
                 setNotice(null);

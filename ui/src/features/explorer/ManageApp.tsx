@@ -572,7 +572,7 @@ export default function ManageApp({
         {hosted && isOp && appAgentSession && !removed && !off && inst.install_id === installId &&
           (inst.state === undefined || inst.state === "active") &&
           (inst.approved === true || inst.approval?.state === "approved") &&
-          <AppAutonomySettings key={`autonomy-${appAgentSession}`} appName={inst.name} busy={applying || removing || restoring} />}
+          <AppAutonomySettings key={`autonomy-${appAgentSession}:${inst.name}`} appName={inst.name} busy={applying || removing || restoring} />}
         {inst.source_kind === "private" && isOp && appAgentSession && !removed && !off && inst.install_id === installId &&
           (inst.state === undefined || inst.state === "active") &&
           (inst.approved === true || inst.approval?.state === "approved") &&

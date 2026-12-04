@@ -1392,6 +1392,12 @@ where
     if let Some(verb) = connection_owner_verb(&command) {
         refuse_managed(&target, verb)?;
     }
+    if let Commands::App {
+        action: AppAction::Autonomy { .. },
+    } = &command
+    {
+        refuse_managed(&target, "app autonomy")?;
+    }
     let non_human_actor = target.identity.is_some()
         || cadence_agent::remote_cli::cli_actor_is_non_human()
         || cadence_agent::remote_cli::saved_login_is_assistant_only(&target);
@@ -3118,6 +3124,56 @@ mod read_contract_tests {
             run_local_app(PathBuf::from("/nonexistent-cadence-state-dir"), action).unwrap_err();
         assert_eq!(local_err.kind(), "usage", "{local_err}");
         assert!(local_err.to_string().contains("--org"), "{local_err}");
+    }
+
+    #[test]
+    fn hosted_app_autonomy_is_refused_to_a_managed_caller_before_any_request() {
+        use super::super::app::AppAutonomyAction;
+        let _lock = crate::cli::org::tests::RESOLVE_ENV
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("CADENCE_ALIAS", "synthetic-worker");
+        let target = || cadence_agent::remote_cli::RemoteTarget {
+            org: "acme".into(),
+            endpoint: "https://127.0.0.1:1".into(),
+            org_id: "ws_synthetic".into(),
+            identity: None,
+        };
+        let out = [
+            run(
+                target(),
+                Commands::App {
+                    action: AppAction::Autonomy {
+                        action: AppAutonomyAction::Show { app: "crm".into() },
+                    },
+                },
+                1,
+                None,
+                Some("app autonomy show".into()),
+            ),
+            run(
+                target(),
+                Commands::App {
+                    action: AppAction::Autonomy {
+                        action: AppAutonomyAction::Set {
+                            app: "crm".into(),
+                            read_only: Some(false),
+                            tier1_auto_apply: Some(true),
+                            if_rev: Some(1),
+                        },
+                    },
+                },
+                1,
+                None,
+                Some("app autonomy set".into()),
+            ),
+        ];
+        std::env::remove_var("CADENCE_ALIAS");
+        for result in out {
+            let err = result.unwrap_err();
+            assert!(err.to_string().contains("managed caller"), "{err}");
+            assert!(err.to_string().contains("Nothing was sent"), "{err}");
+        }
     }
 
     struct AgentLs {

@@ -444,14 +444,24 @@ export const workspaceApps = {
     body: { read_only?: boolean; tier1_auto_apply?: boolean; if_rev?: number },
     signal?: AbortSignal,
   ): Promise<AppAutonomyPolicy> => {
-    const value = await request<unknown>(
-      `/api/apps/${encodeURIComponent(app)}/autonomy`,
-      signal,
-      body,
-      false,
-      "PUT",
+    const updated = appAutonomyPolicy(
+      await request<unknown>(
+        `/api/apps/${encodeURIComponent(app)}/autonomy`,
+        signal,
+        body,
+        false,
+        "PUT",
+      ),
     );
-    return appAutonomyPolicy(value);
+    const expectedApp = app === "*" ? "_all" : app;
+    if (
+      updated.app !== expectedApp ||
+      (body.read_only !== undefined && updated.read_only !== body.read_only) ||
+      (body.tier1_auto_apply !== undefined && updated.tier1_auto_apply !== body.tier1_auto_apply)
+    ) {
+      throw new ApiError("The app autonomy change could not be verified", 502);
+    }
+    return updated;
   },
   appAgent: async (id: string, signal?: AbortSignal) => {
     const value = await request<unknown>(`${installation(id)}/agent`, signal);

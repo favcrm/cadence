@@ -801,7 +801,7 @@ pub(super) fn message_family_refusal(
         )),
         (
             "app_autonomy_show" | "app_autonomy_set",
-            Some("not_permitted" | "unauthorized" | "owner_required"),
+            Some("not_permitted" | "owner_required"),
         ) => Some((
             "not_permitted",
             "reading or changing app autonomy is a live human workspace owner's act; this login \
