@@ -22,6 +22,23 @@ import { ManagedFileResults, useManagedFiles } from "./ManagedFileViews";
 
 export type DeleteReceipt = { name: string; trash: string };
 
+function FolderFilesStatus({ pending }: { pending: boolean }) {
+  const t = useTranslate();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!pending || ready) return;
+    // Let the empty live region paint before inserting its first message.
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => setReady(true));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pending, ready]);
+  const message = pending && ready ? t("Loading workspace files…") : null;
+  return <p role="status" aria-atomic="true" className={message ? "text-label text-ink-500" : "sr-only"}>
+    {message}
+  </p>;
+}
+
 export default function FolderPane({
   entries,
   managedPath,
@@ -90,21 +107,8 @@ export default function FolderPane({
   const rows = useMemo(() => [...entries].sort(entryOrder), [entries]);
   const managed = managedPath !== undefined;
   const { rows: managedRows, error: managedError } = useManagedFiles({ path: managedPath }, managed);
-  const loadingFiles = managedRows === null && managedError === null;
-  const [statusReady, setStatusReady] = useState(false);
-  useEffect(() => {
-    if (!managed || !loadingFiles || statusReady) return;
-    // Let the empty live region paint before inserting its first message.
-    let frame = window.requestAnimationFrame(() => {
-      frame = window.requestAnimationFrame(() => setStatusReady(true));
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [managed, loadingFiles, statusReady]);
-  const filesStatus = loadingFiles && statusReady ? t("Loading workspace files…") : null;
   const workspaceFiles = managed && <>
-    <p role="status" aria-atomic="true" className={filesStatus ? "text-label text-ink-500" : "sr-only"}>
-      {filesStatus}
-    </p>
+    <FolderFilesStatus pending={managedRows === null && managedError === null} />
     {managedError ? <p role="alert" className="text-fail">{managedError}</p>
       : managedRows?.length ? <ManagedFileResults rows={managedRows} navHref={navHref} /> : null}
   </>;

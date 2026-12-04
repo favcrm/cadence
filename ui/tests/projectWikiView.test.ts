@@ -376,6 +376,35 @@ async function run() {
   await settleManaged("projects", json({ files: [] }));
   assert(document.activeElement === readyLink && !hasPendingStatus() && !folderIsEmpty(), "empty workspace results do not remount the active folder row or claim the folder is empty");
 
+  const workspaceStatus = ".wk-pane [role='status'][aria-atomic='true']";
+  await renderWikiFolder("projects", false);
+  assert(!host.querySelector(workspaceStatus) && document.activeElement === readyLink, "turning managed files off removes only their status and keeps the focused row");
+  const scheduleFrame = window.requestAnimationFrame;
+  const cancelFrame = window.cancelAnimationFrame;
+  // Hold rendering at the mount boundary before advancing the actual status callback.
+  let nextFrame = 0;
+  const frames = new Map<number, FrameRequestCallback>();
+  window.requestAnimationFrame = (callback) => {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  };
+  window.cancelAnimationFrame = (id) => { frames.delete(id); };
+  const paint = () => {
+    for (const [id, callback] of Array.from(frames)) if (frames.delete(id)) callback(0);
+  };
+  try {
+    await renderWikiFolder("projects");
+    const liveRegion = host.querySelector(workspaceStatus);
+    assert(liveRegion && liveRegion.textContent?.trim() === "", "re-enabling workspace files first mounts an empty live region");
+    await React.act(() => { paint(); paint(); });
+    assert(host.querySelector(workspaceStatus) === liveRegion && hasPendingStatus() && document.activeElement === readyLink, "the same live region receives the loading text without replacing the focused row");
+    await settleManaged("projects", json({ files: [] }));
+    assert(liveRegion.textContent?.trim() === "", "the live region clears when the lookup settles");
+  } finally {
+    window.requestAnimationFrame = scheduleFrame;
+    window.cancelAnimationFrame = cancelFrame;
+  }
+
   await renderWikiFolder("projects/no-files");
   await paintStatus();
   assert(hasPendingStatus() && !folderIsEmpty(), "a folder with no classic entries is not yet known empty");
