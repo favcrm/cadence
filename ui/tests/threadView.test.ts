@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import PermissionCard from "../src/features/home/PermissionCard";
 import type * as ThreadViewModule from "../src/features/home/ThreadView";
 declare function require(name: string): any;
-declare const process: { cwd(): string };
+declare const process: { cwd(): string; exitCode?: number };
 import {
   threadItems,
   type ThreadEntry,
@@ -21,7 +21,7 @@ loader.prototype.require = function (this: unknown, id: string) {
   if (id === "@hugeicons/react") return { HugeiconsIcon: () => null };
   return originalRequire.apply(this, arguments);
 };
-const { entryRefs, StreamBanner, ThreadItemView, ThreadTurn } =
+const { entryRefs, StreamBanner, ThreadItemView, ThreadTurn, TraceRenderObserverContext } =
   require("../src/features/home/ThreadView") as typeof ThreadViewModule;
 loader.prototype.require = originalRequire;
 
@@ -290,7 +290,7 @@ for (const density of ["full", "compact"] as const) {
   ok(count(complete, 'data-kind="turn-trace"') === 1, "turn: one trace disclosure");
   ok(complete.includes('aria-expanded="false"'), "turn: trace starts collapsed");
   ok(complete.includes('inert=""') && complete.includes('aria-hidden="true"'), "turn: collapsed trace is inert");
-  ok(complete.includes("Thought for 4s"), "turn: the trace measures the turn");
+  ok(complete.includes("Worked for 4s"), "turn: the trace measures the turn");
   ok(complete.includes(">Reasoning<") && complete.includes(">Worker note<"), "turn: reasoning and the worker note are trace rows");
   ok(!complete.includes('data-kind="commentary"'), "turn: no standalone commentary row");
   ok(count(complete, 'data-kind="tools"') === 0, "turn: the tool run adds no second disclosure");
@@ -305,7 +305,7 @@ for (const density of ["full", "compact"] as const) {
     ok(answerAt >= 0 && complete.indexOf("turn-copy") < answerAt, "turn: Copy is in the head, not on the answer");
     ok(!complete.slice(answerAt).includes("turn-copy"), "turn: the answer bubble has no Copy control");
   }
-  ok(complete.includes(">Thought for 4s<") && !renderTurn(completeItems).includes(">Finished<"), "turn: a timed finish keeps its elapsed title");
+  ok(complete.includes(">Worked for 4s<") && !renderTurn(completeItems).includes(">Finished<"), "turn: a timed finish keeps its elapsed title");
   ok(count(complete, "answer-copy") === 0, "turn: no Answer kicker copy");
   ok(complete.includes("<table>") && complete.includes(">PILOT-1<"), "turn: answer Markdown table");
   ok(!complete.includes("| id | title |"), "turn: no literal Markdown pipes");
@@ -330,12 +330,12 @@ for (const density of ["full", "compact"] as const) {
     ok(!running.slice(summaryAt, listAt).includes("cadence board read"), "streaming: a tool's arguments stay out of the closed summary");
     ok(!running.slice(summaryAt, listAt).includes("Reading the board"), "streaming: the summary is not the first note");
     const list = running.slice(listAt);
-    ok(list.indexOf("Bash: cadence board read") < list.indexOf("Reading the board"), "streaming: the open trace leads with the latest step");
+    ok(list.indexOf("Reading the board") < list.indexOf("Bash: cadence board read"), "streaming: chronological trace opens with reasoning then tool call");
   }
   {
     const list = complete.slice(complete.indexOf("turntrace-list"));
-    ok(list.indexOf("Bash: cadence board read") < list.indexOf("Board read; one pending action."), "trace: the latest tool leads the open list");
-    ok(list.indexOf("Board read; one pending action.") < list.indexOf("Read the board, then the pending queue."), "trace: the opening note follows the later steps");
+    ok(list.indexOf("Read the board, then the pending queue.") < list.indexOf("Board read; one pending action."), "trace: opening reasoning precedes worker note");
+    ok(list.indexOf("Board read; one pending action.") < list.indexOf("Bash: cadence board read"), "trace: worker note precedes the subsequent tool call");
   }
   ok(count(running, 'data-kind="typing"') === 1, "streaming: one typing row");
   ok(running.indexOf('data-kind="turn-trace"') < running.indexOf('data-kind="typing"'), "streaming: the typing bubble follows the trace");
@@ -347,9 +347,7 @@ for (const density of ["full", "compact"] as const) {
   const initialTyping = renderTurn([], true);
   ok(initialTyping.includes('data-turn-state="running"') && count(initialTyping, 'data-kind="typing"') === 1, "streaming: initial 0-step turn shows typing bubble immediately");
   ok(!initialTyping.includes('data-kind="no-answer"') && !initialTyping.includes('data-kind="turn-trace"'), "streaming: initial 0-step turn has no trace or no-answer line");
-  // The collapsed summary follows the newest trace row, so a reasoning note
-  // that landed after a tool call wins over that tool's name (the open list
-  // already leads with it).
+  // The collapsed summary names the turn's tools while keeping note text and arguments out.
   const noteAfterTool = renderTurn(
     threadItems(state([
       agent(1, "tool_call", "Bash: cadence board read", { tool_use_id: "t9" }),
@@ -366,7 +364,7 @@ for (const density of ["full", "compact"] as const) {
     ok(noteAfterTool.slice(summaryAt, listAt).includes("Bash"), "newest note: the summary still names the tool");
     ok(!noteAfterTool.slice(summaryAt, listAt).includes("cadence board read"), "newest note: no tool argument in the closed summary");
     const list = noteAfterTool.slice(listAt);
-    ok(list.indexOf("Checking the ledger next.") < list.indexOf("cadence board read"), "newest note: the open trace leads with it");
+    ok(list.indexOf("cadence board read") < list.indexOf("Checking the ledger next."), "newest note: chronological list keeps tool call before following note");
   }
 
   // CAD-2013: the chip shows a friendly label, and the raw id stays in its tooltip.
@@ -394,7 +392,7 @@ for (const density of ["full", "compact"] as const) {
     const several = closed(renderTurn(ended(
       agent(1, "tool_call", "a_one: x"), agent(2, "assistant_text", "note"), agent(3, "tool_call", "b_two: y"), agent(4, "tool_call", "c_three: z"), agent(5, "tool_call", "d_four: w"), agent(6, "tool_call", "d_four: v"),
     )));
-    ok(several.includes("D four, C three, B two") && !several.includes("A one"), "summary: three distinct tools across the whole turn, newest first");
+    ok(several.includes("B two, C three, and D four") && !several.includes("A one"), "summary: up to three most recent distinct tools in natural-English order");
     const notesOnly = renderTurn(threadItems(state([agent(1, "assistant_text", "Only a note"), agent(90, "turn_result", "Done.")])));
     ok(!notesOnly.includes("turntrace-summary"), "summary: a trace of notes alone has none");
     ok(renderTurn(threadItems(state([agent(1, "tool_call", "Bash: ls"), agent(90, "turn_result", "Done.")]))).includes(">Finished<"), "title: an untimed turn with an answer finished");
@@ -457,4 +455,203 @@ for (const density of ["full", "compact"] as const) {
   ok(banner.includes('role="status"') && banner.includes("banner-spinner"), "reconnect: a status line with a spinner");
   ok(banner.includes("Reconnecting — showing the last saved turn") && banner.includes("Retry"), "reconnect: copy and Retry");
   ok(!banner.includes("border ") && !banner.includes("bg-warn"), "reconnect: no stale card styling");
+
+  // CAD-3041: consecutive folding, lazy per-step detail drawer, failed auto-open,
+  // and streaming render-isolation (TurnTrace never re-renders on preview deltas).
+  {
+    const { createRoot } = require("react-dom/client") as typeof import("react-dom/client");
+    const React = require("react") as typeof import("react");
+    const { Window } = require("happy-dom");
+    const { setConversationPreview } = require("../src/features/app-shell/chat/conversationPreview") as typeof import("../src/features/app-shell/chat/conversationPreview");
+
+    const win = new Window({ url: "https://example.test/" });
+    const prevWin = (globalThis as any).window;
+    const prevDoc = (globalThis as any).document;
+    const prevAct = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+    const prevRaf = (globalThis as any).requestAnimationFrame;
+    const prevCancelRaf = (globalThis as any).cancelAnimationFrame;
+    const rafQueue: FrameRequestCallback[] = [];
+    let rafTime = 0;
+    const stubRaf = (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+    const stubCancelRaf = () => undefined;
+    const flushRaf = async () => {
+      for (let i = 0; i < 64 && rafQueue.length > 0; i += 1) {
+        await React.act(async () => {
+          const batch = rafQueue.splice(0, rafQueue.length);
+          rafTime += 64;
+          for (const cb of batch) cb(rafTime);
+        });
+      }
+    };
+    (globalThis as any).window = win;
+    (globalThis as any).document = win.document;
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    (globalThis as any).requestAnimationFrame = stubRaf;
+    (globalThis as any).cancelAnimationFrame = stubCancelRaf;
+
+    const host = win.document.createElement("div");
+    win.document.body.append(host);
+    const root = createRoot(host);
+
+    const runInteractive = async () => {
+      // 1. Consecutive find_tools folding + lazy detail drawer + failed auto-open
+      const sampleItems = threadItems(
+        state([
+          agent(1, "tool_call", 'find_tools {"query":"reminder"}', { tool_use_id: "f1" }),
+          agent(2, "tool_result", '["cadence:reminder_propose"]', { tool_use_id: "f1" }),
+          agent(3, "tool_call", 'find_tools {"id":"cadence:reminder_propose"}', { tool_use_id: "f2" }),
+          agent(4, "tool_result", '{"ok":true}', { tool_use_id: "f2" }),
+          agent(5, "tool_call", 'use_tool {"id":"cadence:reminder_propose","args":{"when":{"issueId":"DEMOQA-6","kind":"ticket_status","toStatus":"review"},"text":"CHECK"}}', { tool_use_id: "u1" }),
+          agent(6, "tool_result", '{"id":"rem-1"}', { tool_use_id: "u1" }),
+          agent(7, "turn_result", "Staged reminder."),
+        ]),
+      );
+
+      await React.act(async () => {
+        root.render(createElement(ThreadTurn, { items: sampleItems, onOpenIssue: noop }));
+      });
+
+      const traceBtn = host.querySelector(".turntrace-head") as HTMLButtonElement | null;
+      ok(traceBtn !== null && traceBtn.getAttribute("aria-expanded") === "false", "cad3041: trace starts collapsed");
+      ok(host.querySelector(".step-detail") === null, "cad3041: detail drawer is lazy-mounted (absent while closed)");
+      ok((host.textContent ?? "").includes("Looked up 2 tools and Propose a reminder"), "cad3041: natural-English summary folds find_tools + unwrapped use_tool");
+
+      // Expand trace, expand group, open step detail drawer, toggle Raw JSON
+      await React.act(async () => { traceBtn!.click(); });
+      ok(traceBtn!.getAttribute("aria-expanded") === "true", "cad3041: trace expands on click");
+      const groupBtn = host.querySelector(".step-group-btn") as HTMLButtonElement | null;
+      ok(groupBtn !== null && groupBtn.getAttribute("aria-expanded") === "false", "cad3041: group starts collapsed");
+      await React.act(async () => { groupBtn!.click(); });
+      ok(host.querySelectorAll(".step-sublist .step-row-btn").length === 2, "cad3041: expanding group reveals both find_tools steps");
+
+      const rowBtns = Array.from(host.querySelectorAll(".step-row-btn")) as HTMLButtonElement[];
+      const proposeBtn = rowBtns.find((b) => (b.textContent ?? "").includes("Propose a reminder"));
+      ok(proposeBtn !== undefined, "cad3041: unwrapped step button exists");
+      await React.act(async () => { proposeBtn!.click(); });
+      const detail = host.querySelector(".step-detail");
+      ok(detail !== null && (detail.textContent ?? "").includes("cadence:reminder_propose"), "cad3041: clicking row mounts formatted detail drawer");
+      const rawSeg = detail!.querySelectorAll(".step-seg-btn")[1] as HTMLButtonElement | undefined;
+      ok(rawSeg !== undefined, "cad3041: Formatted / Raw JSON toggle exists");
+      await React.act(async () => { rawSeg!.click(); });
+      ok((detail!.textContent ?? "").includes('"toStatus": "review"'), "cad3041: Raw JSON toggle reveals pretty JSON");
+
+      // 2. Failed turn auto-opens
+      const failItems = threadItems(
+        state([
+          agent(1, "tool_call", 'run_js {"code":"return 1"}', { tool_use_id: "j1" }),
+          agent(2, "tool_result", "<harness>\n[error] boom\n</harness>", { tool_use_id: "j1", is_error: true }),
+          agent(3, "turn_result", "", { status: "failed", error: "boom" }),
+        ]),
+      );
+      await React.act(async () => {
+        root.render(createElement(ThreadTurn, { items: failItems, onOpenIssue: noop }));
+      });
+      ok(host.querySelector('[data-kind="turn-trace"]')?.getAttribute("data-open") === "true", "cad3041: failed turn auto-opens trace");
+
+      // 3. Guard 10 secret redaction across title, Show raw calls, StepDetailDrawer, and live runningTool
+      const secretCall = 'app_call {"app":"payments","op":"transfer.init","confirm_token":"SECRET-CONFIRM-999","request_id":"SECRET-REQ-888"}';
+      const secretRes = '{"request_id":"SECRET-REQ-888","status":"ok"}';
+      const secretItems = threadItems(
+        state([
+          agent(1, "tool_call", secretCall, { tool_use_id: "sec1" }),
+          agent(2, "tool_result", secretRes, { tool_use_id: "sec1" }),
+          agent(3, "turn_result", "Done."),
+        ]),
+      );
+      await React.act(async () => {
+        root.render(createElement(ThreadTurn, { items: secretItems, onOpenIssue: noop }));
+      });
+      const secTraceBtn = host.querySelector(".turntrace-head") as HTMLButtonElement;
+      await React.act(async () => { secTraceBtn.click(); });
+      ok(!host.innerHTML.includes("SECRET-CONFIRM-999") && !host.innerHTML.includes("SECRET-REQ-888"), "cad3041: secret tokens absent from row HTML and title attributes");
+      const rawToggle = host.querySelector(".turntrace-raw") as HTMLButtonElement | null;
+      ok(rawToggle !== null, "cad3041: Show raw calls toggle exists");
+      await React.act(async () => { rawToggle!.click(); });
+      ok(!host.innerHTML.includes("SECRET-CONFIRM-999") && !host.innerHTML.includes("SECRET-REQ-888"), "cad3041: secret tokens withheld even in Show raw calls mode");
+      const secRowBtn = host.querySelector(".step-row-btn") as HTMLButtonElement;
+      await React.act(async () => { secRowBtn.click(); });
+      const secDetail = host.querySelector(".step-detail");
+      ok(
+        secDetail !== null &&
+          (secDetail.textContent ?? "").includes("Details withheld — it contained a request token.") &&
+          secDetail.querySelectorAll(".step-seg-btn, .step-copy-btn").length === 0 &&
+          !host.innerHTML.includes("SECRET-CONFIRM-999") &&
+          !host.innerHTML.includes("SECRET-REQ-888"),
+        "cad3041: secret detail drawer redacts call/result and hides Raw/Copy buttons",
+      );
+      const liveSecretItems = threadItems(state([agent(1, "tool_call", secretCall, { tool_use_id: "sec-live" })]));
+      await React.act(async () => {
+        root.render(createElement(ThreadTurn, { items: liveSecretItems, running: true, onOpenIssue: noop }));
+      });
+      ok(!host.innerHTML.includes("transfer.init") && !host.innerHTML.includes("SECRET-CONFIRM-999"), "cad3041: live runningTool omits secret call arguments");
+
+      // 4. Streaming render isolation: deterministic RAF flush + direct TurnTrace render-count proof
+      const streamItems = threadItems(
+        state([
+          agent(1, "tool_call", 'run_js {"code":"return 42"}', { tool_use_id: "s1" }),
+          agent(2, "tool_result", '{"ok":true,"value":42}', { tool_use_id: "s1" }),
+        ]),
+      );
+      let traceRenders = 0;
+      const onTraceRender = () => {
+        traceRenders += 1;
+      };
+      const renderObservedTurn = async (items: ThreadItem[], after?: React.ReactNode) => {
+        await React.act(async () => {
+          root.render(
+            createElement(
+              TraceRenderObserverContext.Provider,
+              { value: onTraceRender },
+              createElement(ThreadTurn, { items, running: true, previewConversation: "conv-stream-iso", after, onOpenIssue: noop }),
+            ),
+          );
+        });
+      };
+      await renderObservedTurn(streamItems);
+      ok(traceRenders === 1, `cad3041: TurnTrace renders once on initial mount (got ${traceRenders})`);
+      setConversationPreview("conv-stream-iso", "Hello");
+      await flushRaf();
+      ok((host.querySelector('[data-kind="preview"]')?.textContent ?? "").includes("Hello"), "cad3041: live preview paints first token");
+      ok(host.querySelector('[data-kind="typing"]') === null, "cad3041: typing dots hide once preview streams and no tool is running");
+      ok(traceRenders === 1, `cad3041: first preview token does not re-render TurnTrace (got ${traceRenders})`);
+      setConversationPreview("conv-stream-iso", "Hello world, streaming tokens!");
+      await flushRaf();
+      setConversationPreview("conv-stream-iso", "Hello world, streaming tokens! More text here.");
+      await flushRaf();
+      ok((host.querySelector('[data-kind="preview"]')?.textContent ?? "").includes("More text here."), "cad3041: live preview updates with streamed bursts");
+      ok(traceRenders === 1, `cad3041: preview token bursts do not re-render TurnTrace (got ${traceRenders})`);
+      await renderObservedTurn(streamItems, createElement("span", null, "parent-rerender"));
+      ok(traceRenders === 1, `cad3041: React.memo keeps TurnTrace bailed out when parent re-renders (got ${traceRenders})`);
+      const moreStreamItems = threadItems(
+        state([
+          agent(1, "tool_call", 'run_js {"code":"return 42"}', { tool_use_id: "s1" }),
+          agent(2, "tool_result", '{"ok":true,"value":42}', { tool_use_id: "s1" }),
+          agent(3, "tool_call", 'decide {"options":["ship","wait"]}', { tool_use_id: "s2" }),
+        ]),
+      );
+      await renderObservedTurn(moreStreamItems);
+      ok(traceRenders === 2, `cad3041: TurnTrace re-renders when trace items change (got ${traceRenders})`);
+      setConversationPreview("conv-stream-iso", null);
+      await React.act(async () => { root.unmount(); });
+    };
+
+    runInteractive()
+      .then(() => {
+        console.log("threadView: ok");
+      })
+      .catch((err) => {
+        console.error(err);
+        process.exitCode = 1;
+      })
+      .finally(() => {
+        (globalThis as any).window = prevWin;
+        (globalThis as any).document = prevDoc;
+        (globalThis as any).IS_REACT_ACT_ENVIRONMENT = prevAct;
+        (globalThis as any).requestAnimationFrame = prevRaf;
+        (globalThis as any).cancelAnimationFrame = prevCancelRaf;
+      });
+  }
 }

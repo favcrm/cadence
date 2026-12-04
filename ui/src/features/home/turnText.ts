@@ -4,6 +4,7 @@
  * subject a step acted on, and long hex identifiers as short tokens. No
  * React, so the UI tests load it directly.
  */
+import { carriesSecret } from "../app-shell/chat/directive";
 
 /** `8s`, `1m 5s`, `1h 3m` — templates the locale catalogue translates
  *  (written Chinese: `8 秒`, `1 分 5 秒`, `1 小時 3 分`). */
@@ -59,6 +60,7 @@ const TOOL_LABELS: Record<string, string> = {
   connected_action: "Propose an account action",
   connected_read: "Read a connected account",
   chat_attachment_read: "Read an attachment",
+  decide: "Classify text",
   document_render: "Render a document",
   document_submit: "Submit for approval",
   document_type_propose: "Propose a document type",
@@ -71,6 +73,7 @@ const TOOL_LABELS: Record<string, string> = {
   mcp_list_tools: "List connector tools",
   media_generate: "Generate media",
   propose_ticket: "Propose a ticket",
+  run_js: "Run JavaScript",
   ticket_attach: "Attach to a ticket",
   ticket_comment: "Comment on a ticket",
   ticket_review: "Send a ticket to review",
@@ -95,54 +98,245 @@ export function toolLabel(summary: string): string | null {
   return TOOL_LABELS[toolKey(summary)] ?? null;
 }
 
-/** Argument fields that name what a call acted on, most specific first.
- *  Only these are ever shown: no other argument value reaches the row. */
 const SUBJECT_KEYS = ["title", "name", "q", "query", "url", "path", "label", "id"];
 const SUBJECT_MAX = 60;
+const DETAIL_MAX = 4000;
+const INNER_TOOL_LABELS: Record<string, string> = {
+  reminder_propose: "Propose a reminder",
+  reminder_list: "List reminders",
+  project_ls: "List projects",
+  issue_ls: "List tickets",
+  issue_show: "Read a ticket",
+  issue_new: "Create a ticket",
+  issue_comment: "Comment on a ticket",
+};
 
-/**
- * What a known tool call acted on, for the step row, read from the call's
- * full text (the stored summary is cut at 120 characters). A JSON argument
- * gives its first naming field (`{"q":"Gia"}` → `Gia`); `app_call` leads with
- * its operation (`contacts.search · Gia`); a plain argument is shown as is.
- * An argument that does not parse shows nothing rather than guessing.
- */
-export function toolSubject(text: string): string {
-  const firstLine = text.trim().split("\n", 1)[0];
-  const key = toolKey(firstLine);
-  const rest = text.trim().slice(key.length).replace(/^[\s:]+/, "").trim();
-  if (rest === "") return "";
-  let subject: string;
-  if (rest.startsWith("{")) {
-    let args: Record<string, unknown>;
-    try {
-      args = JSON.parse(rest) as Record<string, unknown>;
-    } catch {
-      return "";
-    }
-    if (!args || typeof args !== "object" || Array.isArray(args)) return "";
-    if (key === "agent_message") {
-      const strArg = (k: string) =>
-        typeof args[k] === "string" ? (args[k] as string).trim() : "";
-      const action = strArg("action");
-      const parts =
-        action === "read"
-          ? [action, strArg("message")]
-          : action === "inbox"
-            ? [action, strArg("alias")]
-            : [strArg("alias"), strArg("context_app")];
-      subject = parts.filter((part) => part !== "").join(" · ");
-    } else {
-      const field = SUBJECT_KEYS.find((k) => typeof args[k] === "string" && (args[k] as string).trim() !== "");
-      const named = field ? (args[field] as string) : "";
-      const op = key === "app_call" && typeof args.op === "string" ? args.op : "";
-      subject = [op, named].filter((part) => part !== "").join(" · ");
-    }
-  } else {
-    subject = rest.split("\n", 1)[0];
+const clipSubject = (text: string) => {
+  const cleaned = text.replace(/\s+/g, " ").trim();
+  return cleaned.length > SUBJECT_MAX ? `${cleaned.slice(0, SUBJECT_MAX - 1)}…` : cleaned;
+};
+
+function parseJsonObject(rest: string): Record<string, unknown> | null {
+  if (!rest.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(rest) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
   }
-  subject = subject.replace(/\s+/g, " ").trim();
-  return subject.length > SUBJECT_MAX ? `${subject.slice(0, SUBJECT_MAX - 1)}…` : subject;
+}
+
+function splitCallText(text: string): { key: string; rest: string } {
+  const trimmed = text.trim();
+  const key = toolKey(trimmed.split("\n", 1)[0]);
+  return { key, rest: trimmed.slice(key.length).replace(/^[\s:]+/, "").trim() };
+}
+
+/** Unwrap `use_tool` / `catalog_call` wrapper `{ id, args }` when valid JSON. */
+export function unwrapUseTool(text: string): { id: string; args: Record<string, unknown> | null } | null {
+  const { key, rest } = splitCallText(text);
+  if (key !== "use_tool" && key !== "catalog_call") return null;
+  const obj = parseJsonObject(rest);
+  if (!obj || typeof obj.id !== "string" || obj.id.trim() === "") return null;
+  const raw = obj.args;
+  return { id: obj.id.trim(), args: raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null };
+}
+
+const bareToolId = (id: string) => (id.includes(":") ? id.slice(id.indexOf(":") + 1) : id);
+
+function humanizeInnerId(id: string, t: (english: string) => string): string {
+  const bare = bareToolId(id).toLowerCase();
+  const mapped = INNER_TOOL_LABELS[bare] ?? TOOL_LABELS[bare];
+  if (mapped) return t(mapped);
+  const words = bare.replaceAll("_", " ").replace(/\s+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : t("Use a tool");
+}
+
+function innerToolSubject(id: string, args: Record<string, unknown> | null): string {
+  if (!args) return id;
+  const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string).trim() : "");
+  if (bareToolId(id).toLowerCase() === "reminder_propose") {
+    const when = args.when && typeof args.when === "object" && !Array.isArray(args.when) ? (args.when as Record<string, unknown>) : null;
+    const issueId = when && typeof when.issueId === "string" ? when.issueId.trim() : "";
+    const toStatus = when && typeof when.toStatus === "string" ? when.toStatus.trim() : "";
+    const trigger = issueId && toStatus ? `${issueId} → ${toStatus}` : issueId || str("at");
+    const joined = [trigger, str("text") ? `"${str("text")}"` : ""].filter(Boolean).join(" · ");
+    return joined ? clipSubject(joined) : id;
+  }
+  const field = [...SUBJECT_KEYS, "issueId", "project", "after", "text"].find((k) => typeof args[k] === "string" && (args[k] as string).trim() !== "");
+  return clipSubject(field ? (args[field] as string) : id);
+}
+
+/** What a known tool call acted on, read from the call's full text. */
+export function toolSubject(text: string): string {
+  const { key, rest } = splitCallText(text);
+  if (rest === "") return "";
+  if (!rest.startsWith("{")) return clipSubject(rest.split("\n", 1)[0]);
+  const args = parseJsonObject(rest);
+  if (!args) return "";
+  if (key === "use_tool" || key === "catalog_call") {
+    const inner = unwrapUseTool(text);
+    return inner ? innerToolSubject(inner.id, inner.args) : "";
+  }
+  if (key === "run_js") {
+    const firstLine = (typeof args.code === "string" ? args.code : "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+    return firstLine ? clipSubject(firstLine) : "";
+  }
+  if (key === "decide") {
+    const raw = Array.isArray(args.choose_one) ? args.choose_one : Array.isArray(args.labels) ? args.labels : null;
+    const labels = raw ? raw.filter((v): v is string => typeof v === "string" && v.trim() !== "") : [];
+    return labels.length > 0 ? clipSubject(labels.join(" / ")) : "";
+  }
+  if (key === "agent_message") {
+    const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string).trim() : "");
+    const action = str("action");
+    const parts = action === "read" ? [action, str("message")] : action === "inbox" ? [action, str("alias")] : [str("alias"), str("context_app")];
+    return clipSubject(parts.filter(Boolean).join(" · "));
+  }
+  const field = SUBJECT_KEYS.find((k) => typeof args[k] === "string" && (args[k] as string).trim() !== "");
+  const op = key === "app_call" && typeof args.op === "string" ? args.op : "";
+  return clipSubject([op, field ? (args[field] as string) : ""].filter(Boolean).join(" · "));
+}
+
+export type StepCategory = "search" | "code" | "form" | "decide" | "reminder" | "ticket" | "web" | "file" | "message" | "app" | "tool";
+
+export function stepCategory(callText: string, summary = callText): StepCategory {
+  const inner = unwrapUseTool(callText);
+  const id = (inner ? bareToolId(inner.id) : toolKey(summary)).toLowerCase();
+  if (["find_tools", "catalog_search", "wiki_search", "web_search", "artifact_find"].includes(id)) return "search";
+  if (id === "run_js") return "code";
+  if (id === "ask_form") return "form";
+  if (id === "decide") return "decide";
+  if (id.startsWith("reminder_")) return "reminder";
+  if (id.startsWith("issue_") || id.startsWith("board_") || id.startsWith("ticket_") || id === "propose_ticket" || id === "project_ls") return "ticket";
+  if (id === "web_read" || id === "browser_control") return "web";
+  if (id.startsWith("artifact_") || id.startsWith("document_") || id === "chat_attachment_read" || id === "wiki_read" || id === "wiki_list") return "file";
+  if (id === "agent_message" || id === "mail_list" || id === "mail_read") return "message";
+  if (id === "app_call" || id === "app_describe" || id.startsWith("mcp_") || id.startsWith("connected_")) return "app";
+  return "tool";
+}
+
+export function stepGroupKey(callText: string, summary = callText): string {
+  const inner = unwrapUseTool(callText);
+  if (inner) return `use:${inner.id.toLowerCase()}`;
+  const key = toolKey(summary);
+  return key === "find_tools" || key === "catalog_search" ? "find_tools" : key;
+}
+
+export interface StepDisplay { verb: string; subject: string; category: StepCategory; groupKey: string; known: boolean; innerId?: string; }
+
+export function stepDisplay(callText: string, summary: string, t: (english: string) => string, secret = false): StepDisplay {
+  if (secret) {
+    const key = toolKey(summary);
+    const label = TOOL_LABELS[key];
+    return { verb: label ? t(label) : key.charAt(0).toUpperCase() + key.slice(1).replaceAll("_", " "), subject: "", category: stepCategory("", summary), groupKey: key, known: label !== undefined };
+  }
+  const inner = unwrapUseTool(callText);
+  if (inner) return { verb: humanizeInnerId(inner.id, t), subject: innerToolSubject(inner.id, inner.args), category: stepCategory(callText, summary), groupKey: `use:${inner.id.toLowerCase()}`, known: true, innerId: inner.id };
+  const label = toolLabel(summary);
+  if (label !== null) return { verb: t(label), subject: toolSubject(callText), category: stepCategory(callText, summary), groupKey: stepGroupKey(callText, summary), known: true };
+  const rawName = summary.trim().split(/[\s:]/, 1)[0].replaceAll("_", " ").replace(/\s+/g, " ").trim();
+  return { verb: rawName ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : t("Use a tool"), subject: "", category: stepCategory(callText, summary), groupKey: stepGroupKey(callText, summary), known: false };
+}
+
+export function formatGroupLabel(groupKey: string, verb: string, count: number, t: (english: string) => string): string {
+  return groupKey === "find_tools" ? t("Looked up {n} tools").replace("{n}", String(count)) : `${verb} (${count})`;
+}
+
+const TRUNCATED_SECRET_RE = /"(?:confirm_token|request_id)"\s*:/;
+export function callCarriesSecret(text: string): boolean {
+  if (text === "") return false;
+  if (carriesSecret(text)) return true;
+  const { rest } = splitCallText(text);
+  return (rest !== "" && carriesSecret(rest)) || TRUNCATED_SECRET_RE.test(text);
+}
+
+export function stepCarriesSecret(step: { call: { text: string }; summary: string; result?: { text: string } }): boolean {
+  return callCarriesSecret(step.call.text) || callCarriesSecret(step.summary) || (step.result !== undefined && callCarriesSecret(step.result.text));
+}
+
+export function formatTraceSummary(items: { groupKey: string; verb: string }[], t: (english: string) => string): string {
+  let findCount = 0;
+  let findSlot = -1;
+  const order: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (item.verb === "") continue;
+    if (item.groupKey === "find_tools") {
+      findCount += 1;
+      if (findSlot < 0) { findSlot = order.length; order.push("__find__"); }
+      continue;
+    }
+    if (!seen.has(item.verb)) { seen.add(item.verb); order.push(item.verb); }
+  }
+  if (findSlot >= 0) order[findSlot] = findCount >= 2 ? t("Looked up {n} tools").replace("{n}", String(findCount)) : t("Looked up a tool");
+  const shown = order.length > 3 ? order.slice(-3) : order; // most recent 3 distinct chronological items
+  if (shown.length === 0) return "";
+  if (shown.length === 1) return shown[0]!;
+  if (shown.length === 2) return t("{a} and {b}").replace("{a}", shown[0]!).replace("{b}", shown[1]!);
+  return t("{a}, {b}, and {c}").replace("{a}", shown[0]!).replace("{b}", shown[1]!).replace("{c}", shown[2]!);
+}
+
+export interface StepDetailData { redacted: boolean; title: string; error: string | null; fields: { label: string; value: string; mono?: boolean }[]; code: string | null; output: string | null; rawInput: string; rawOutput: string; }
+
+const clipDetail = (text: string) => (text.length > DETAIL_MAX ? `${text.slice(0, DETAIL_MAX)}\n… truncated` : text);
+function prettyJson(value: unknown): string {
+  try { return clipDetail(JSON.stringify(value, null, 2)); } catch { return clipDetail(String(value)); }
+}
+function pushFields(out: { label: string; value: string; mono?: boolean }[], obj: Record<string, unknown>, skip?: Set<string>) {
+  for (const [k, v] of Object.entries(obj)) {
+    if ((skip && skip.has(k)) || v === undefined || v === null || v === "") continue;
+    out.push(typeof v === "string" ? { label: k, value: clipDetail(v) } : { label: k, value: typeof v === "number" || typeof v === "boolean" ? String(v) : prettyJson(v), mono: true });
+  }
+}
+
+/** Lazily parse a single step's input/output ONLY when the user opens its detail drawer. */
+export function parseStepDetail(callText: string, resultText: string | null, isError: boolean, secret: boolean, t: (english: string) => string = (e) => e): StepDetailData {
+  const { key, rest } = splitCallText(callText);
+  const inner = secret ? null : unwrapUseTool(callText);
+  const title = inner ? inner.id : key || "tool";
+  if (secret) {
+    return { redacted: true, title, error: null, fields: [{ label: t("Policy"), value: t("Details withheld — it contained a request token.") }], code: null, output: null, rawInput: "", rawOutput: "" };
+  }
+  const parsedInput = parseJsonObject(rest);
+  const rawInput = parsedInput ? prettyJson(parsedInput) : clipDetail(rest || callText);
+  const rawOutput = resultText ? clipDetail(resultText) : "";
+  const error = isError && resultText ? errorReason(resultText) ?? (unwrapHarnessText(resultText) || clipDetail(resultText)) : null;
+
+  if (key === "run_js" && parsedInput) {
+    const code = typeof parsedInput.code === "string" ? clipDetail(parsedInput.code) : null;
+    const parsedOut = !isError && resultText ? parseJsonObject(resultText.trim()) : null;
+    const output = isError || !resultText ? null : parsedOut && "value" in parsedOut ? (typeof parsedOut.value === "string" ? clipDetail(parsedOut.value) : prettyJson(parsedOut.value)) : rawOutput;
+    return { redacted: false, title, error, fields: [], code, output, rawInput, rawOutput };
+  }
+
+  const fields: { label: string; value: string; mono?: boolean }[] = [];
+  if (inner) {
+    fields.push({ label: t("Tool"), value: inner.id, mono: true });
+    if (inner.args) pushFields(fields, inner.args);
+  } else if (key === "app_call" && parsedInput) {
+    if (typeof parsedInput.app === "string" && parsedInput.app.trim() !== "") fields.push({ label: t("App"), value: parsedInput.app.trim(), mono: true });
+    if (typeof parsedInput.op === "string" && parsedInput.op.trim() !== "") fields.push({ label: t("Operation"), value: parsedInput.op.trim(), mono: true });
+    const appArgs = parsedInput.args && typeof parsedInput.args === "object" && !Array.isArray(parsedInput.args) ? (parsedInput.args as Record<string, unknown>) : null;
+    if (appArgs) pushFields(fields, appArgs);
+    pushFields(fields, parsedInput, new Set(appArgs ? ["app", "op", "args"] : ["app", "op"]));
+  } else if (parsedInput) {
+    pushFields(fields, parsedInput);
+  } else if (rest) {
+    fields.push({ label: t("Input"), value: clipDetail(rest), mono: true });
+  }
+
+  if (!isError && resultText) {
+    const count = /^\s*[{[]/.test(resultText) ? resultCount(resultText) : null;
+    if (count !== null) {
+      fields.push({ label: t("Result"), value: count === 1 ? t("1 result") : t("{n} results").replace("{n}", String(count)) });
+    } else if (resultText.trim() !== "") {
+      const trimmed = resultText.trim();
+      const parsedOut = parseJsonObject(trimmed);
+      fields.push({ label: t("Result"), value: parsedOut ? prettyJson(parsedOut) : clipDetail(trimmed), mono: Boolean(parsedOut) });
+    }
+  }
+  return { redacted: false, title, error, fields, code: null, output: null, rawInput, rawOutput };
 }
 
 /** Extract the primary diagnostic message from a `<harness>...</harness>` block,

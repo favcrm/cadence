@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslate } from "../../lib/locale";
 import { AssistantFace, useAssistantActor } from "../assistant/AssistantIdentity";
 import { displayName } from "../assistant/identity";
@@ -33,7 +33,22 @@ import { ShareRequestCard } from "./ShareRequestCard";
 import { ACTION_MARK } from "./formModel";
 import type { MentionBadgeStatus } from "../threads/mentionStatus";
 import { foldable, formReceipt, inlineTokens, lineCount, segments, type Inline } from "./operatorText";
-import { elapsedSecs, errorReason, formatElapsed, resultCount, toolKey, toolLabel, toolSubject } from "./turnText";
+import {
+  callCarriesSecret,
+  elapsedSecs,
+  errorReason,
+  formatElapsed,
+  formatGroupLabel,
+  formatTraceSummary,
+  parseStepDetail,
+  resultCount,
+  stepCarriesSecret,
+  stepDisplay,
+  stepGroupKey,
+  toolKey,
+  toolLabel,
+  type StepCategory,
+} from "./turnText";
 import {
   isArtifactPutCall,
   isCardItem,
@@ -42,9 +57,10 @@ import {
   type PendingAttachment,
   type ThreadEntry,
   type ThreadItem,
+  type ToolStep,
 } from "./thread";
 import { carriesSecret } from "../app-shell/chat/directive";
-import { useConversationPreview } from "../app-shell/chat/conversationPreview";
+import { useConversationPreview, useHasConversationPreview } from "../app-shell/chat/conversationPreview";
 import { useSmoothedPreview } from "../app-shell/chat/useSmoothedPreview";
 import { fileKind } from "./fileKind";
 import { AttachmentNamesContext, HomeTurnStagedCards, TurnSkillDraftCards, TurnSources, TurnStagedCards } from "./TurnRichCards";
@@ -71,75 +87,254 @@ export function time(created: string | null | undefined): string {
  * a call still running shows the pulse instead of a result. Opening and
  * closing animate through the grid-rows height trick (styles.css).
  */
-/** The tool rows themselves, with no disclosure of their own (CAD-1881):
- *  standalone groups own the `steps-head`, a turn's trace lists them flat
- *  under its single head. A turn trace asks for newest-first so the row
- *  under "Reasoning" is the latest call, not the one that opened the turn. */
-function ToolRows({ entries, newestFirst = false, raw = false }: { entries: ThreadEntry[]; newestFirst?: boolean; raw?: boolean }) {
+const STEP_ICON_SHAPES: Record<StepCategory, ReactNode> = {
+  search: <><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></>,
+  code: <path d="M5 4.5L2 8l3 3.5M11 4.5L14 8l-3 3.5M9 3l-2 10" />,
+  reminder: <><rect x="2.5" y="3" width="11" height="10.5" rx="1.5" /><path d="M5.5 1.5v3M10.5 1.5v3M2.5 6.5h11" /></>,
+  ticket: <path d="M3 4h10M3 8h10M3 12h6" />,
+  form: <><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M5.5 6h5M5.5 9.5h3" /></>,
+  decide: <path d="M3 4.5h4.5l2 3.5-2 3.5H3zM9.5 4.5h3.5M9.5 11.5h3.5" />,
+  web: <><circle cx="8" cy="8" r="5.5" /><path d="M2.5 8h11M8 2.5c1.8 2 1.8 9 0 11M8 2.5c-1.8 2-1.8 9 0 11" /></>,
+  file: <><path d="M4 2.5h5.5L12.5 5.5v8H4z" /><path d="M9.5 2.5v3h3" /></>,
+  message: <path d="M2.5 3.5h11v7.5H6l-3.5 2.5z" />,
+  app: <path d="M6 3.5v3M10 3.5v3M4.5 6.5h7v2a3.5 3.5 0 0 1-7 0zM8 12v2" />,
+  tool: <path d="M9.8 2.7a3.2 3.2 0 0 0-3.9 4.5L2.7 10.4a1.2 1.2 0 0 0 1.7 1.7l3.2-3.2a3.2 3.2 0 0 0 4.5-3.9l-1.8 1.8-1.9-.4-.4-1.9z" />,
+};
+
+function TraceSvg({ size, strokeWidth, className, children }: { size: number; strokeWidth: number; className?: string; children: ReactNode }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      {children}
+    </svg>
+  );
+}
+
+function StepCategoryIcon({ category, size = 13 }: { category: StepCategory; size?: number }) {
+  return <TraceSvg size={size} strokeWidth={1.6}>{STEP_ICON_SHAPES[category]}</TraceSvg>;
+}
+
+const TRACE_STATUS_SHAPES: Record<"ok" | "fail" | "wait" | "live", ReactNode> = {
+  live: <path d="M14 8a6 6 0 1 1-1.76-4.24" />,
+  wait: <path d="M5.5 8V3.5a1 1 0 0 1 2 0V8M7.5 7V2.5a1 1 0 0 1 2 0V8M9.5 7.5V3.5a1 1 0 0 1 2 0V9.5c0 2.5-1.5 4.5-4 4.5-2 0-3.5-1.2-4.2-3L2.5 8.5a1 1 0 0 1 1.8-.8l1.2 1.8" />,
+  fail: <><circle cx="8" cy="8" r="6" /><path d="M8 5v3.5M8 11h.01" /></>,
+  ok: <path d="M3.5 8.5l3 3 6-6.5" />,
+};
+
+function TraceStatusIcon({ state }: { state: "ok" | "fail" | "wait" | "live" }) {
+  return (
+    <span className={`turntrace-glyph is-${state}`} aria-hidden>
+      <TraceSvg size={13} strokeWidth={1.8} className={state === "live" ? "turntrace-spin" : undefined}>{TRACE_STATUS_SHAPES[state]}</TraceSvg>
+    </span>
+  );
+}
+
+function StepResultTag({ step, raw, secret, t }: { step: ToolStep; raw: boolean; secret: boolean; t: (s: string) => string }) {
+  if (secret || !step.result || step.call.kind !== "tool_call") return null;
+  const text = step.result.text;
+  if (callCarriesSecret(text)) return null;
+  const label = raw ? null : toolLabel(step.summary);
+  let shown: string | null;
+  if (!step.error && (isArtifactPutCall(step.call.text) || toolKey(step.summary) === "artifact_put")) shown = t("in the canvas");
+  else if (label === null) shown = stepSummary(text);
+  else if (step.error) shown = stepSummary(errorReason(text) ?? text);
+  else if (/^\s*[{[]/.test(text)) {
+    const count = resultCount(text);
+    shown = count === null ? null : count === 1 ? t("1 result") : t("{n} results").replace("{n}", String(count));
+  } else shown = stepSummary(text);
+  if (!shown) return null;
+  return <span className="step-result num truncate max-w-[36%] text-ink-500" title={text}>{shown}</span>;
+}
+
+/** Lazy per-step detail drawer: parses & formats ONLY when `open` is true. */
+function StepDetailDrawer({ step, id }: { step: ToolStep; id: string }) {
   const t = useTranslate();
-  const steps = useMemo(() => {
+  const [mode, setMode] = useState<"formatted" | "raw">("formatted");
+  const [copied, setCopied] = useState(false);
+  const secret = stepCarriesSecret(step);
+  const detail = useMemo(
+    () => parseStepDetail(step.call.text, step.result?.text ?? null, step.error, secret, t),
+    [step.call.text, step.result?.text, step.error, secret, t],
+  );
+  const hasRaw = !detail.redacted && (detail.rawInput !== "" || detail.rawOutput !== "");
+  const copySource = detail.rawInput || detail.rawOutput;
+
+  return (
+    <div className="step-detail" id={id}>
+      <div className="step-detail-bar">
+        <span className="step-detail-title num">{detail.title}</span>
+        <div className="step-detail-actions">
+          {hasRaw && (
+            <div className="step-seg" role="group" aria-label={t("Format")}>
+              <button type="button" className="step-seg-btn" aria-pressed={mode === "formatted"} onClick={() => setMode("formatted")}>{t("Formatted")}</button>
+              <button type="button" className="step-seg-btn" aria-pressed={mode === "raw"} onClick={() => setMode("raw")}>{t("Raw JSON")}</button>
+            </div>
+          )}
+          {copySource !== "" && (
+            <button
+              type="button"
+              className="step-copy-btn"
+              onClick={() => {
+                void navigator.clipboard?.writeText(copySource).then(() => {
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1400);
+                }).catch(() => undefined);
+              }}
+            >
+              {copied ? t("Copied") : t("Copy")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {mode === "formatted" || detail.redacted ? (
+        <div className="step-detail-body">
+          {detail.error && <div className="step-detail-error" role="alert">{detail.error}</div>}
+          {detail.code !== null && <><span className="step-detail-kicker num">{t("Code")}</span><pre className="step-detail-pre num">{detail.code}</pre></>}
+          {detail.output !== null && detail.output !== "" && <><span className="step-detail-kicker num">{t("Output")}</span><pre className="step-detail-pre num">{detail.output}</pre></>}
+          {detail.fields.length > 0 && (
+            <dl className="step-detail-kv">
+              {detail.fields.map((f, idx) => (
+                <div key={`${f.label}-${idx}`} className="step-detail-kv-row"><dt className="num">{f.label}</dt><dd className={f.mono ? "num" : undefined}>{f.value}</dd></div>
+              ))}
+            </dl>
+          )}
+          {!detail.error && detail.code === null && !detail.output && detail.fields.length === 0 && (
+            <span className="text-micro text-ink-500">{t("No details recorded.")}</span>
+          )}
+        </div>
+      ) : (
+        <div className="step-detail-body">
+          {detail.rawInput !== "" && <><span className="step-detail-kicker num">{t("Input")}</span><pre className="step-detail-pre num">{detail.rawInput}</pre></>}
+          {detail.rawOutput !== "" && <><span className="step-detail-kicker num">{t("Output")}</span><pre className="step-detail-pre num">{detail.rawOutput}</pre></>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StepRowItem({ step, raw }: { step: ToolStep; raw: boolean }) {
+  const t = useTranslate();
+  const [open, setOpen] = useState(false);
+  const detailId = useId();
+  const secret = stepCarriesSecret(step);
+  const info = stepDisplay(step.call.text, step.summary, t, secret);
+  const isResultOnly = step.call.kind === "tool_result";
+  const status = !step.done ? "running" : step.refused ? "refused" : step.error ? "error" : "done";
+  const markCls = !step.done ? "step-live" : step.refused ? "text-warn" : step.error ? "text-fail" : "text-ok";
+
+  return (
+    <li className="step-item" data-status={status}>
+      <button type="button" className="step-row step-row-btn" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((o) => !o)}>
+        <span aria-hidden className={`step-mark ${markCls}`}>
+          {isResultOnly ? "←" : !step.done ? "◌" : step.refused ? "⊘" : step.error ? "✕" : <StepCategoryIcon category={info.category} size={12} />}
+        </span>
+        {secret ? (
+          <span className="step-what min-w-0 flex-1 truncate">{info.verb}</span>
+        ) : raw || !info.known ? (
+          <span className="num min-w-0 flex-1 truncate" title={step.summary}>{step.summary}</span>
+        ) : (
+          <span className="step-what min-w-0 flex-1 truncate" title={step.summary}>
+            {info.verb}{info.subject !== "" && <span className="step-subject"> · {info.subject}</span>}
+          </span>
+        )}
+        {step.refused && <span className="step-tag text-warn shrink-0">{t("refused")}</span>}
+        {step.error && !step.refused && <span className="step-tag text-fail shrink-0">{t("error")}</span>}
+        <StepResultTag step={step} raw={raw} secret={secret} t={t} />
+        <span className="step-row-caret num shrink-0" aria-hidden>›</span>
+      </button>
+      {open && <StepDetailDrawer step={step} id={detailId} />}
+    </li>
+  );
+}
+
+function StepGroupItem({ groupKey, steps }: { groupKey: string; steps: ToolStep[] }) {
+  const t = useTranslate();
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const first = steps[0]!;
+  const secret = steps.some(stepCarriesSecret);
+  const info = stepDisplay(first.call.text, first.summary, t, secret);
+  const label = formatGroupLabel(groupKey, info.verb, steps.length, t);
+  const failed = steps.filter((s) => s.error).length;
+  const running = steps.some((s) => !s.done);
+  const targets = secret
+    ? ""
+    : [...new Set(steps.map((s) => stepDisplay(s.call.text, s.summary, t, false).subject).filter(Boolean))].slice(0, 3).join(" · ");
+
+  return (
+    <li className="step-item" data-status={running ? "running" : failed > 0 ? "error" : "done"}>
+      <button type="button" className="step-row step-row-btn step-group-btn" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)}>
+        <span aria-hidden className={`step-mark ${running ? "step-live" : failed > 0 ? "text-fail" : "text-ink-400"}`}>
+          {running ? "◌" : <StepCategoryIcon category={info.category} size={12} />}
+        </span>
+        <span className="step-what min-w-0 flex-1 truncate">{label}{targets !== "" && <span className="step-subject"> · {targets}</span>}</span>
+        {failed > 0 && <span className="step-tag text-fail shrink-0">{failed} {failed === 1 ? t("error") : t("errors")}</span>}
+        <span className="step-row-caret num shrink-0" aria-hidden>›</span>
+      </button>
+      {open && (
+        <ul className="step-sublist" id={listId}>
+          {steps.map((s, idx) => <StepRowItem key={s.id ?? `sg${s.call.seq}-${idx}`} step={s} raw={false} />)}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+type ToolRenderEntry =
+  | { kind: "single"; key: string; step: ToolStep }
+  | { kind: "group"; key: string; groupKey: string; steps: ToolStep[] };
+
+function groupToolSteps(steps: ToolStep[], raw: boolean): ToolRenderEntry[] {
+  if (raw) {
+    return steps.map((step, i) => ({ kind: "single", key: step.id ?? `s${step.call.seq}-${i}`, step }));
+  }
+  const out: ToolRenderEntry[] = [];
+  let run: ToolStep[] = [];
+  let runKey = "";
+  const flush = () => {
+    if (run.length === 1) {
+      const s = run[0]!;
+      out.push({ kind: "single", key: s.id ?? `s${s.call.seq}`, step: s });
+    } else if (run.length > 1) {
+      out.push({ kind: "group", key: `g-${run[0]!.id ?? run[0]!.call.seq}`, groupKey: runKey, steps: run });
+    }
+    run = [];
+    runKey = "";
+  };
+  for (const s of steps) {
+    if (s.call.kind !== "tool_call") {
+      flush();
+      out.push({ kind: "single", key: s.id ?? `s${s.call.seq}`, step: s });
+      continue;
+    }
+    const key = stepGroupKey(s.call.text, s.summary);
+    if (run.length > 0 && key !== runKey) flush();
+    runKey = key;
+    run.push(s);
+  }
+  flush();
+  return out;
+}
+
+/** The tool rows themselves, with no outer disclosure of their own (CAD-1881):
+ *  standalone groups own the `steps-head`, a turn's trace lists them flat
+ *  under its single head in chronological order, folding adjacent same-kind
+ *  calls unless raw mode is active. */
+function ToolRows({ entries, newestFirst = false, raw = false }: { entries: ThreadEntry[]; newestFirst?: boolean; raw?: boolean }) {
+  const grouped = useMemo(() => {
     const paired = toolSteps(entries);
-    return newestFirst ? paired.slice().reverse() : paired;
-  }, [entries, newestFirst]);
+    const ordered = newestFirst ? paired.slice().reverse() : paired;
+    return groupToolSteps(ordered, raw);
+  }, [entries, newestFirst, raw]);
   return (
     <ul className="steps-inner">
-      {steps.map((s, i) => (
-        <li key={s.id ?? `s${s.call.seq}-${i}`} className="step-row">
-          <span
-            aria-hidden
-            className={`step-mark ${
-              !s.done
-                ? "step-live"
-                : s.refused
-                  ? "text-warn"
-                  : s.error
-                    ? "text-fail"
-                    : "text-ok"
-            }`}
-          >
-            {s.call.kind === "tool_result" ? "←" : !s.done ? "◌" : s.refused ? "⊘" : s.error ? "✕" : "✓"}
-          </span>
-          {(() => {
-            // CAD-2363: a known hosted tool reads as what it did and what it
-            // acted on; the raw call stays one toggle (and the title) away.
-            const label = !raw && s.call.kind === "tool_call" && !carriesSecret(s.summary) ? toolLabel(s.summary) : null;
-            if (label === null) return <span className="num min-w-0 flex-1 truncate" title={s.summary}>{s.summary}</span>;
-            const subject = toolSubject(s.call.text);
-            return (
-              <span className="step-what min-w-0 flex-1 truncate" title={s.summary}>
-                {t(label)}
-                {subject !== "" && <span className="step-subject"> · {subject}</span>}
-              </span>
-            );
-          })()}
-          {s.refused && <span className="step-tag text-warn shrink-0">{t("refused")}</span>}
-          {s.error && !s.refused && <span className="step-tag text-fail shrink-0">{t("error")}</span>}
-          {(() => {
-            // CAD-2363: what a result reads as. A saved artifact (native
-            // `cadence artifact put`, or the hosted `artifact_put`) and the raw
-            // view or an unknown tool read exactly as before; a known tool's
-            // error shows its reason, and its JSON result a count (a record
-            // with no list shows nothing — its row says what it did).
-            if (!s.result || s.call.kind !== "tool_call") return null;
-            const text = s.result.text;
-            const label = raw ? null : toolLabel(s.summary);
-            let shown: string | null;
-            if (!s.error && (isArtifactPutCall(s.call.text) || toolKey(s.summary) === "artifact_put")) shown = t("in the canvas");
-            else if (label === null) shown = stepSummary(text);
-            else if (s.error) shown = stepSummary(errorReason(text) ?? text);
-            else if (/^\s*[{[]/.test(text)) {
-              const count = resultCount(text);
-              shown = count === null ? null : count === 1 ? t("1 result") : t("{n} results").replace("{n}", String(count));
-            } else shown = stepSummary(text);
-            if (shown === null) return null;
-            return (
-              <span className="num truncate max-w-[40%] text-ink-500" title={text}>
-                {shown}
-              </span>
-            );
-          })()}
-        </li>
-      ))}
+      {grouped.map((item) =>
+        item.kind === "group" ? (
+          <StepGroupItem key={item.key} groupKey={item.groupKey} steps={item.steps} />
+        ) : (
+          <StepRowItem key={item.key} step={item.step} raw={raw} />
+        ),
+      )}
     </ul>
   );
 }
@@ -176,8 +371,12 @@ function StepsGroup({ entries, density = "full" }: { entries: ThreadEntry[]; den
         {last && (
           <span className="num truncate min-w-0 text-ink-500">
             · {(() => {
-              const label = last.call.kind === "tool_call" && !carriesSecret(last.summary) ? toolLabel(last.summary) : null;
-              return label !== null ? t(label) : last.summary;
+              const secret = stepCarriesSecret(last);
+              return last.call.kind === "tool_call"
+                ? stepDisplay(last.call.text, last.summary, t, secret).verb
+                : secret
+                  ? t("Result withheld")
+                  : last.summary;
             })()}
           </span>
         )}
@@ -1103,43 +1302,24 @@ function stampMs(created: string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-/** A tool call's plain name for the closed trace: `catalog_search: website`
- *  reads as `Catalog search`. Only the first word is kept, so an argument
- *  cannot follow it in. Formats a known-shape string for reading; raw calls
- *  and their arguments stay in the open trace. */
-function toolName(summary: string): string {
-  if (carriesSecret(summary)) return "";
-  const name = summary.trim().split(/[\s:]/, 1)[0].replaceAll("_", " ").replace(/\s+/g, " ").trim();
-  return name.charAt(0).toUpperCase() + name.slice(1);
-}
-
-/** Plain names of a tool run's calls, newest first. A result whose call has
- *  been paged out is not named: its summary is the tool's output. */
-function toolNames(entries: ThreadEntry[], t: (english: string) => string): string[] {
-  const names: string[] = [];
-  for (const step of toolSteps(entries)) {
-    if (step.call.kind !== "tool_call") continue;
-    const label = carriesSecret(step.summary) ? null : toolLabel(step.summary);
-    const name = label !== null ? t(label) : toolName(step.summary);
-    if (name !== "") names.unshift(name);
-  }
-  return names;
-}
-
-/** The line after the trace title: up to three distinct tools the turn used,
- *  newest first. Never note text and never arguments: both stay in the open
- *  trace, because a closed summary is on screen for anyone to read. */
+/** The line after the trace title: natural-English summary of up to three
+ *  distinct tools the turn used (folding `find_tools` counts). Never note
+ *  text and never arguments: both stay in the open trace, because a closed
+ *  summary is on screen for anyone to read. */
 function traceDigest(trace: ThreadItem[], t: (english: string) => string): { summary: string; errors: number } {
   let errors = 0;
-  const names: string[] = [];
+  const items: { groupKey: string; verb: string }[] = [];
   for (const item of trace) {
     if (item.type !== "tools") continue;
     for (const step of toolSteps(item.entries)) {
       if (step.error) errors += 1;
+      if (step.call.kind !== "tool_call") continue;
+      const secret = stepCarriesSecret(step);
+      const info = stepDisplay(step.call.text, step.summary, t, secret);
+      if (info.verb !== "") items.push({ groupKey: info.groupKey, verb: info.verb });
     }
-    names.unshift(...toolNames(item.entries, t));
   }
-  return { summary: [...new Set(names)].slice(0, 3).join(", "), errors };
+  return { summary: formatTraceSummary(items, t), errors };
 }
 
 /** The tool the turn is on right now, when the newest trace row is a tool.
@@ -1150,13 +1330,12 @@ function runningTool(trace: ThreadItem[], t: (english: string) => string): strin
     const item = trace[i];
     if (item.type === "tools") {
       const newest = toolSteps(item.entries).findLast((step) => step.call.kind === "tool_call" && !step.done);
-      if (newest === undefined || carriesSecret(newest.summary)) return "";
-      // CAD-2363: a known tool reads as its own label ("Search the web…");
-      // any other keeps "Running bash".
-      const label = toolLabel(newest.summary);
-      if (label !== null) return `${t(label)}…`;
-      const name = toolName(newest.summary);
-      return name === "" ? "" : `${t("Running")} ${name.charAt(0).toLowerCase()}${name.slice(1)}`;
+      if (newest === undefined || stepCarriesSecret(newest)) return "";
+      const info = stepDisplay(newest.call.text, newest.summary, t, false);
+      if (info.known) {
+        return info.subject ? `${info.verb} · ${info.subject}…` : `${info.verb}…`;
+      }
+      return `${t("Running")} ${info.verb.charAt(0).toLowerCase()}${info.verb.slice(1)}`;
     }
     if (item.type === "thinking" || item.type === "commentary") return "";
   }
@@ -1213,92 +1392,73 @@ function TypingDots({ label }: { label: string }) {
   );
 }
 
-/** One disclosure for the turn's evidence. Tool runs keep their own
- *  StepsGroup inside it, so raw detail is still behind the existing
- *  disclosure rather than printed in the main flow. */
-function TurnTrace({
-  items,
-  steps,
-  running,
-  summary,
-  errors,
-  elapsed,
-  failed,
-  answered,
+export const TraceRenderObserverContext = createContext<(() => void) | null>(null);
+
+/** One disclosure for the turn's evidence: borderless trigger, chronological
+ *  1px vertical rail, grouped consecutive calls, and lazy per-step detail
+ *  drawers. Wrapped in `memo` so streamed preview tokens never re-render it. */
+const TurnTrace = memo(function TurnTrace({
+  items, steps, running, paused = false, summary, errors, elapsed, failed, answered, density = "full", activeStep = "",
 }: {
   items: ThreadItem[];
   steps: number;
   running: boolean;
+  paused?: boolean;
   summary: string;
   errors: number;
   elapsed: string | null;
-  /** The turn ended on a failure rather than an answer. */
   failed: boolean;
-  /** This segment holds the answer. An earlier segment of a split turn does
-   *  not, and may still be live, so it never claims to have finished. */
   answered: boolean;
+  density?: Density;
+  activeStep?: string;
 }) {
   const t = useTranslate();
-  const [open, setOpen] = useState(false);
+  useContext(TraceRenderObserverContext)?.();
+  const [open, setOpen] = useState(failed);
   const [raw, setRaw] = useState(false);
   const id = useId();
-  const hasTools = items.some((item) => item.type === "tools");
-  const title = running
-    ? t("Working")
-    : failed
-      ? t("Stopped")
-      : elapsed
-        ? `${t("Thought for")} ${elapsed}`
-        : answered
-          ? t("Finished")
-          : t("Reasoning");
+  useEffect(() => {
+    if (failed) setOpen(true);
+  }, [failed]);
+  const hasTools = useMemo(() => items.some((item) => item.type === "tools"), [items]);
+  const status: "ok" | "fail" | "wait" | "live" = paused ? "wait" : running ? "live" : failed || errors > 0 ? "fail" : "ok";
+  const title = paused ? t("Waiting for approval")
+    : running ? t("Working")
+      : failed ? t("Stopped")
+        : elapsed ? `${t("Worked for")} ${elapsed}`
+          : answered ? t("Finished") : t("Reasoning");
   return (
-    <div className="steps turntrace min-w-0" data-kind="turn-trace" data-open={open || undefined}>
-      <button
-        type="button"
-        className="steps-head turntrace-head"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <span className="steps-caret num shrink-0" aria-hidden>
-          ›
-        </span>
-        <span className="turntrace-title shrink-0">{title}</span>
-        {summary !== "" && (
-          <span className="turntrace-summary truncate min-w-0" title={summary}>
-            · {summary}
-          </span>
-        )}
+    <div className="steps turntrace min-w-0" data-kind="turn-trace" data-density={density} data-open={open || undefined} data-running={running || undefined}>
+      <button type="button" className="steps-head turntrace-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
+        <TraceStatusIcon state={status} />
+        <span className={`turntrace-title shrink-0 ${running && !paused ? "turntrace-shimmer" : ""}`}>{title}</span>
+        {summary !== "" && <span className="turntrace-summary truncate min-w-0" title={summary}>· {summary}</span>}
         <span className="turntrace-count num shrink-0" data-warn={errors > 0 || undefined}>
-          {steps} {steps === 1 ? t("step") : t("steps")}
-          {errors > 0 ? ` · ${errors} ${errors === 1 ? t("error") : t("errors")}` : ""}
+          {steps} {steps === 1 ? t("step") : t("steps")}{errors > 0 ? ` · ${errors} ${errors === 1 ? t("error") : t("errors")}` : ""}
         </span>
+        <span className="steps-caret num shrink-0" aria-hidden>›</span>
       </button>
+      {running && !open && activeStep !== "" && (
+        <div className="turntrace-live-step" data-waiting={paused || undefined}><span className="truncate">{activeStep}</span></div>
+      )}
       <div className="steps-body" id={id} inert={!open} aria-hidden={!open}>
         <div className="turntrace-wrap">
           <ol className="turntrace-list">
-            {/* Newest first. A long run used to open on the first call, so
-                the steps actually in progress sat below the fold. */}
-            {[...items].reverse().map((item) => {
+            {items.map((item) => {
               if (item.type === "tools") {
-                return (
-                  <li key={item.key} className="turntrace-item" data-item-key={item.key}>
-                    <ToolRows entries={item.entries} newestFirst raw={raw} />
-                  </li>
-                );
+                return <li key={item.key} className="turntrace-item" data-item-key={item.key}><ToolRows entries={item.entries} raw={raw} /></li>;
               }
               if (item.type !== "thinking" && item.type !== "commentary") return null;
               const withheld = item.type === "thinking" && carriesSecret(item.entry.text);
               return (
                 <li key={item.key} className="turntrace-item" data-item-key={item.key}>
-                  <div className="turntrace-kicker num">
-                    {item.type === "thinking" ? t("Reasoning") : t("Worker note")}
+                  <div className="turntrace-note">
+                    <div className="turntrace-kicker num">{item.type === "thinking" ? t("Reasoning") : t("Worker note")}</div>
+                    <p className="turntrace-text">
+                      {/* CAD-2436: a note's inline Markdown is rendered, as in the operator's bubble. */}
+                      {withheld ? t("Reasoning withheld — it contained a request token.") : <OperatorInline text={item.entry.text} />}
+                    </p>
                   </div>
-                  <p className="turntrace-text">
-                    {/* CAD-2436: a note's inline Markdown is rendered, as in the operator's bubble. */}
-                    {withheld ? t("Reasoning withheld — it contained a request token.") : <OperatorInline text={item.entry.text} />}
-                  </p>
                 </li>
               );
             })}
@@ -1311,6 +1471,69 @@ function TurnTrace({
         </div>
       </div>
     </div>
+  );
+});
+
+/** Isolated live preview subscriber so token-delta frames never re-render
+ *  `ThreadTurn` or `TurnTrace`. */
+function LiveTurnPreview({
+  previewConversation,
+  previewTransform,
+  streaming,
+  stagedPending,
+  continuing,
+  density,
+  onOpenIssue,
+  interimText,
+  runningToolLabel,
+  fallbackLabel,
+}: {
+  previewConversation: string | null;
+  previewTransform?: (text: string) => string;
+  streaming: boolean;
+  stagedPending: boolean;
+  continuing: boolean;
+  density: Density;
+  onOpenIssue?: (id: string) => void;
+  interimText: string | null;
+  runningToolLabel: string;
+  fallbackLabel: string;
+}) {
+  const preview = useConversationPreview(previewConversation, streaming);
+  const generating = streaming && (!stagedPending || continuing || preview !== null);
+  const previewText =
+    preview === null || previewTransform === undefined ? preview : previewTransform(preview);
+  const displayedPreview = useSmoothedPreview(previewText, generating);
+  const shownPreviewText = displayedPreview ?? previewText;
+  const hasPreview = previewText !== null && previewText.trim() !== "";
+  const hasVisiblePreview = shownPreviewText !== null && shownPreviewText.trim() !== "";
+  const showInterim = generating && !hasPreview && interimText !== null;
+
+  return (
+    <>
+      {hasVisiblePreview && shownPreviewText !== null && (
+        <div
+          className="answer"
+          data-kind="preview"
+          data-streaming={generating ? "true" : undefined}
+          aria-live="off"
+        >
+          <div className={`answer-body issue-reader ${density === "compact" ? "text-secondary" : "text-body"}`}>
+            <Md text={healStreamingMarkdown(shownPreviewText)} onOpen={onOpenIssue} idTokens />
+          </div>
+        </div>
+      )}
+      {showInterim && interimText !== null && (
+        <div className="answer turn-interim" data-kind="interim" aria-live="off">
+          <div className={`answer-body issue-reader ${density === "compact" ? "text-secondary" : "text-body"}`}>
+            <Md text={interimText} onOpen={onOpenIssue} idTokens />
+          </div>
+        </div>
+      )}
+      {generating && (!hasPreview || runningToolLabel !== "") && (
+        <TypingDots label={runningToolLabel !== "" ? runningToolLabel : fallbackLabel} />
+      )}
+    </>
   );
 }
 
@@ -1503,29 +1726,38 @@ export function ThreadTurn({
 }) {
   const t = useTranslate();
   const actor = useAssistantActor();
-  const traceItems = items.filter(
-    (item) => item.type === "thinking" || item.type === "commentary" || item.type === "tools",
-  );
-  const answer = items.find((item) => item.type === "answer");
-  const artifacts = items.filter(isCardItem);
-  // A transcript from before `turn_result` has no answer item: its last
-  // worker note IS what the operator read as the reply. Only the LAST
-  // non-artifact item can be that note — a note followed by tools is a
-  // tool-turn step, not a reply, and must stay in the trace.
-  const lastNote = [...items].reverse().find((item) => !isCardItem(item));
-  const legacy =
-    allowLegacy && !answer && !running && lastNote?.type === "commentary" ? lastNote : null;
-  const trace = legacy ? traceItems.filter((item) => item.key !== legacy.key) : traceItems;
-  const toolEntries = trace.flatMap((item) => (item.type === "tools" ? item.entries : []));
+  const { trace, toolEntries, shown, legacy, artifacts } = useMemo(() => {
+    const traceItems = items.filter(
+      (item) => item.type === "thinking" || item.type === "commentary" || item.type === "tools",
+    );
+    const answer = items.find((item) => item.type === "answer");
+    const cards = items.filter(isCardItem);
+    // A transcript from before `turn_result` has no answer item: its last
+    // worker note IS what the operator read as the reply. Only the LAST
+    // non-artifact item can be that note — a note followed by tools is a
+    // tool-turn step, not a reply, and must stay in the trace.
+    const lastNote = [...items].reverse().find((item) => !isCardItem(item));
+    const legacyNote =
+      allowLegacy && !answer && !running && lastNote?.type === "commentary" ? lastNote : null;
+    const filteredTrace = legacyNote ? traceItems.filter((item) => item.key !== legacyNote.key) : traceItems;
+    const entries = filteredTrace.flatMap((item) => (item.type === "tools" ? item.entries : []));
+    return {
+      trace: filteredTrace,
+      toolEntries: entries,
+      shown: answer ?? legacyNote,
+      legacy: legacyNote,
+      artifacts: cards,
+    };
+  }, [items, allowLegacy, running]);
+
   const stagedTools = homeTools?.all;
-  const shown = answer ?? legacy;
   // Streaming is a turn the host says is running AND that has no answer yet:
   // a turn whose answer already landed keeps its finished look.
   const streaming = running && shown === null;
-  const preview = useConversationPreview(previewConversation, streaming);
+  const hasPreview = useHasConversationPreview(previewConversation, streaming);
   // Staging pauses that tool. A newer trace step or live preview can prove
   // that independent work has started while the review card is still pending.
-  const generating = streaming && (!stagedTools?.length || homeTools?.continuing || preview !== null);
+  const generating = streaming && (!stagedTools?.length || homeTools?.continuing || hasPreview);
   const paused = !generating && (stagedTools?.some((write) => write.status === "pending") ?? false);
   // CAD-2548 / CAD-2838: data cards (record, view, connect, artifact, ticket) wait for the
   // answer like TurnSources and TurnStagedCards. Image and video job cards
@@ -1544,15 +1776,6 @@ export function ThreadTurn({
   const sawStreaming = useRef(false);
   if (streaming) sawStreaming.current = true;
   const fade = sawStreaming.current;
-  // The assistant's actual in-flight words (CAD-2228), replaced frame by
-  // frame. It paints only while this turn is still generating and has no
-  // committed answer, and it is never presented as a stored reply.
-  const previewText =
-    preview === null || previewTransform === undefined ? preview : previewTransform(preview);
-  const displayedPreview = useSmoothedPreview(previewText, generating);
-  const shownPreviewText = displayedPreview ?? previewText;
-  const hasPreview = previewText !== null && previewText.trim() !== "";
-  const hasVisiblePreview = shownPreviewText !== null && shownPreviewText.trim() !== "";
   // CAD-2411: a step's words commit as a note and fold into the trace when
   // its tool call starts. Until the next step has live text, the latest note
   // stays where the preview was, so the words do not vanish between steps.
@@ -1563,20 +1786,28 @@ export function ThreadTurn({
   const interimText =
     interim && !carriesSecret(interim.entry.text) ? interimLine(interim.entry.text) : null;
   const attachmentNames = useContext(AttachmentNamesContext);
-  const steps = trace.reduce(
-    (count, item) => count + (item.type === "tools" ? toolSteps(item.entries).length : 1),
-    0,
-  );
-  const intro = trace.find((item) => item.type === "thinking") ?? trace[0];
-  const introEntry =
-    intro === undefined ? undefined : intro.type === "tools" ? intro.entries[0] : intro.entry;
-  const digest = traceDigest(trace, t);
-  const startMs = startedAt ?? stampMs(introEntry?.created);
-  const elapsedFor = streaming ? null : elapsedSecs(startMs, stampMs(shown?.entry.created));
-  const elapsed = elapsedFor === null ? null : formatElapsed(elapsedFor, t);
-  const headAt = shown?.entry.created ?? lastCreated(items);
-  const tool = generating ? runningTool(trace, t) : "";
-  const typingLabel = tool !== "" ? tool : t("Thinking…");
+  const { steps, digest, elapsed, headAt, startMs, tool } = useMemo(() => {
+    const stepCount = trace.reduce(
+      (count, item) => count + (item.type === "tools" ? toolSteps(item.entries).length : 1),
+      0,
+    );
+    const intro = trace.find((item) => item.type === "thinking") ?? trace[0];
+    const introEntry =
+      intro === undefined ? undefined : intro.type === "tools" ? intro.entries[0] : intro.entry;
+    const d = traceDigest(trace, t);
+    const sMs = startedAt ?? stampMs(introEntry?.created);
+    const elapsedFor = streaming ? null : elapsedSecs(sMs, stampMs(shown?.entry.created));
+    return {
+      steps: stepCount,
+      digest: d,
+      elapsed: elapsedFor === null ? null : formatElapsed(elapsedFor, t),
+      headAt: shown?.entry.created ?? lastCreated(items),
+      startMs: sMs,
+      tool: generating ? runningTool(trace, t) : "",
+    };
+  }, [trace, t, startedAt, streaming, shown, items, generating]);
+  const fallbackLabel = t("Thinking…");
+  const failed = shown != null && turnFailure(shown.entry, t) !== null;
   return (
     <div className="turn min-w-0" data-kind="turn" data-turn-state={paused ? "awaiting-approval" : generating ? "running" : "complete"} data-turn-continued={continued || undefined}>
       {head && (
@@ -1596,39 +1827,33 @@ export function ThreadTurn({
           items={trace}
           steps={steps}
           running={generating}
+          paused={paused}
           summary={digest.summary}
           errors={digest.errors}
           elapsed={elapsed}
-          failed={shown != null && turnFailure(shown.entry, t) !== null}
+          failed={failed}
           answered={shown != null}
+          density={density}
+          activeStep={tool}
         />
       )}
       {/* Its name row and trace say the turn is live; this is the only
           place its own words appear before the committed answer replaces
           them. No timestamp, no copy, no stored row. */}
-      {hasVisiblePreview && shownPreviewText !== null && (
-        <div
-          className="answer"
-          data-kind="preview"
-          data-streaming={generating ? "true" : undefined}
-          aria-live="off"
-        >
-          <div className={`answer-body issue-reader ${density === "compact" ? "text-secondary" : "text-body"}`}>
-            <Md text={healStreamingMarkdown(shownPreviewText)} onOpen={onOpenIssue} idTokens />
-          </div>
-        </div>
+      {streaming && (
+        <LiveTurnPreview
+          previewConversation={previewConversation}
+          previewTransform={previewTransform}
+          streaming={streaming}
+          stagedPending={Boolean(stagedTools?.length)}
+          continuing={Boolean(homeTools?.continuing)}
+          density={density}
+          onOpenIssue={onOpenIssue}
+          interimText={interimText}
+          runningToolLabel={tool}
+          fallbackLabel={fallbackLabel}
+        />
       )}
-      {interimText !== null && (
-        <div className="answer turn-interim" data-kind="interim" aria-live="off">
-          <div className={`answer-body issue-reader ${density === "compact" ? "text-secondary" : "text-body"}`}>
-            <Md text={interimText} onOpen={onOpenIssue} idTokens />
-          </div>
-        </div>
-      )}
-      {/* Dots, then the current step. Under the trace once steps exist,
-          so the disclosure names the turn and the bubble names what is
-          running now. */}
-      {generating && (!hasPreview || tool !== "") && <TypingDots label={typingLabel} />}
       {shown && (
         <div data-item-key={shown.key}>
           <AnswerSurface entry={shown.entry} density={density} onOpenIssue={onOpenIssue} earlier={legacy !== null} />
