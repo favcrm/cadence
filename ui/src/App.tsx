@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type WriteResp } from "./lib/api";
 import { useLocale } from "./lib/locale";
 import type { AgentTab } from "./features/agents/agentTabModel";
@@ -50,6 +50,7 @@ import VersionLine from "./ui/VersionLine";
 import ThemeToggle from "./ui/ThemeToggle";
 import LocalLanguage from "./ui/LocalLanguage";
 import BuildUpdateNotice from "./ui/BuildUpdateNotice";
+import RouteErrorBoundary from "./ui/RouteErrorBoundary";
 import HeaderSearch, { type HeaderSearchHandle } from "./ui/HeaderSearch";
 import NotificationInbox from "./features/threads/NotificationInbox";
 import { NotificationToastProvider } from "./features/threads/NotificationToast";
@@ -67,6 +68,7 @@ import {
 import { HireBlock, WriteGate } from "./features/auth/WriteGate";
 import { sessionHeaders } from "./lib/sessionKey";
 import { onPrivateSessionReset, privateReadsAllowed, privateSessionGeneration, withPrivateOperation } from "./lib/privateSession";
+import { lazyRoute, watchUiBuild } from "./lib/chunkRecovery";
 import { useBoardLiveUpdates } from "./lib/useBoardLiveUpdates";
 import { UI_BUILD } from "./lib/sse";
 import { runningRelease } from "./lib/fmt";
@@ -86,55 +88,59 @@ import { WhatsAppUnreadProbes } from "./features/app-shell/WhatsAppUnreadProbes"
 import { cache, onIssueUnavailable, resources, type MyWorkList } from "./lib/resources";
 import { useMaybeResource, useResource } from "./lib/useResource";
 
-const Home = lazy(() => import("./features/home/Home"));
-const MyWork = lazy(() => import("./features/home/MyWork"));
-const Agents = lazy(() => import("./features/agents/Agents"));
-const Apps = lazy(() => import("./features/apps/Apps"));
-const AppDetail = lazy(() => import("./features/apps/AppDetail"));
-const Explorer = lazy(() => import("./features/explorer/Explorer"));
-const CatalogDetail = lazy(() => import("./features/explorer/CatalogDetail"));
-const ManageApp = lazy(() => import("./features/explorer/ManageApp"));
-const AppShell = lazy(() => import("./features/app-shell/AppShell"));
-const WorkspaceApp = lazy(() => import("./features/workspace-apps/WorkspaceApp"));
-const Board = lazy(() => import("./features/projects/Board"));
-const WorkItemDetail = lazy(() => import("./features/work-items/WorkItemDetail"));
-const ProjectSettings = lazy(() => import("./features/projects/ProjectSettings"));
-const ProjectFinancials = lazy(() => import("./features/projects/ProjectFinancials"));
-const ProjectsOverview = lazy(() => import("./features/projects/ProjectsOverview"));
-const IssuePage = lazy(() => import("./features/issues/IssuePage"));
-const Epics = lazy(() => import("./features/projects/Epics"));
-const Milestones = lazy(() => import("./features/projects/Milestones"));
-const Plan = lazy(() => import("./features/projects/Plan"));
-const Timeline = lazy(() => import("./features/projects/Timeline"));
-const MasterPermissions = lazy(() => import("./features/settings/MasterPermissions"));
-const CanvasDrawer = lazy(() => import("./features/canvas/CanvasDrawer"));
-const Memory = lazy(() => import("./features/settings/Memory"));
-const Members = lazy(() => import("./features/settings/Members"));
-const DocumentTypes = lazy(() => import("./features/settings/DocumentTypes"));
-const DocumentsScreen = lazy(() => import("./features/documents/DocumentsScreen"));
-const ModelDefaults = lazy(() => import("./features/settings/ModelDefaults"));
-const PlatformAccount = lazy(() => import("./features/settings/PlatformAccount"));
-const Connections = lazy(() => import("./features/settings/Connections"));
-const CredentialEntry = lazy(() => import("./features/connections/CredentialEntry"));
-const CredentialAuthorize = lazy(() => import("./features/connections/CredentialAuthorize"));
-const EmailSending = lazy(() => import("./features/settings/EmailSending"));
-const EmailAccount = lazy(() => import("./features/settings/EmailSending").then((m) => ({ default: m.EmailAccount })));
-const SettingsLayout = lazy(() => import("./features/settings/SettingsLayout"));
-const General = lazy(() => import("./features/settings/General"));
-const HostedStatus = lazy(() => import("./features/settings/HostedStatus"));
-const Daemons = lazy(() => import("./features/settings/Daemons"));
-const AdvancedCustody = lazy(() => import("./features/settings/AdvancedCustody"));
-const Preferences = lazy(() => import("./features/settings/Preferences"));
-const Security = lazy(() => import("./features/settings/Security"));
-const TechnicalSupport = lazy(() => import("./features/settings/TechnicalSupport"));
-const Templates = lazy(() => import("./features/templates/Templates"));
-const Update = lazy(() => import("./features/settings/Update"));
-const Outbox = lazy(() => import("./features/outbox/Outbox"));
-const ThreadsPage = lazy(() => import("./features/threads/ThreadsPage"));
-const Context = lazy(() => import("./features/projects/Context"));
-const Wiki = lazy(() => import("./features/wiki/Wiki"));
-const Setup = lazy(() => import("./features/setup/Setup"));
-const PrintView = lazy(() => import("./features/print/PrintView"));
+const Home = lazyRoute(() => import("./features/home/Home"));
+const MyWork = lazyRoute(() => import("./features/home/MyWork"));
+const Agents = lazyRoute(() => import("./features/agents/Agents"));
+const Apps = lazyRoute(() => import("./features/apps/Apps"));
+const AppDetail = lazyRoute(() => import("./features/apps/AppDetail"));
+const Explorer = lazyRoute(() => import("./features/explorer/Explorer"));
+const CatalogDetail = lazyRoute(() => import("./features/explorer/CatalogDetail"));
+const ManageApp = lazyRoute(() => import("./features/explorer/ManageApp"));
+const AppShell = lazyRoute(() => import("./features/app-shell/AppShell"));
+const WorkspaceApp = lazyRoute(() => import("./features/workspace-apps/WorkspaceApp"));
+const Board = lazyRoute(() => import("./features/projects/Board"));
+const WorkItemDetail = lazyRoute(() => import("./features/work-items/WorkItemDetail"));
+const ProjectSettings = lazyRoute(() => import("./features/projects/ProjectSettings"));
+const ProjectFinancials = lazyRoute(() => import("./features/projects/ProjectFinancials"));
+const ProjectsOverview = lazyRoute(() => import("./features/projects/ProjectsOverview"));
+const IssuePage = lazyRoute(() => import("./features/issues/IssuePage"));
+const Epics = lazyRoute(() => import("./features/projects/Epics"));
+const Milestones = lazyRoute(() => import("./features/projects/Milestones"));
+const Plan = lazyRoute(() => import("./features/projects/Plan"));
+const Timeline = lazyRoute(() => import("./features/projects/Timeline"));
+const MasterPermissions = lazyRoute(() => import("./features/settings/MasterPermissions"));
+const CanvasDrawer = lazyRoute(() => import("./features/canvas/CanvasDrawer"));
+const Memory = lazyRoute(() => import("./features/settings/Memory"));
+const Members = lazyRoute(() => import("./features/settings/Members"));
+const DocumentTypes = lazyRoute(() => import("./features/settings/DocumentTypes"));
+const DocumentsScreen = lazyRoute(() => import("./features/documents/DocumentsScreen"));
+const ModelDefaults = lazyRoute(() => import("./features/settings/ModelDefaults"));
+const PlatformAccount = lazyRoute(() => import("./features/settings/PlatformAccount"));
+const Connections = lazyRoute(() => import("./features/settings/Connections"));
+const CredentialEntry = lazyRoute(() => import("./features/connections/CredentialEntry"));
+const CredentialAuthorize = lazyRoute(() => import("./features/connections/CredentialAuthorize"));
+const EmailSending = lazyRoute(() => import("./features/settings/EmailSending"));
+const EmailAccount = lazyRoute(() =>
+  import("./features/settings/EmailSending").then((m) =>
+    m ? { default: m.EmailAccount } : (undefined as never),
+  ),
+);
+const SettingsLayout = lazyRoute(() => import("./features/settings/SettingsLayout"));
+const General = lazyRoute(() => import("./features/settings/General"));
+const HostedStatus = lazyRoute(() => import("./features/settings/HostedStatus"));
+const Daemons = lazyRoute(() => import("./features/settings/Daemons"));
+const AdvancedCustody = lazyRoute(() => import("./features/settings/AdvancedCustody"));
+const Preferences = lazyRoute(() => import("./features/settings/Preferences"));
+const Security = lazyRoute(() => import("./features/settings/Security"));
+const TechnicalSupport = lazyRoute(() => import("./features/settings/TechnicalSupport"));
+const Templates = lazyRoute(() => import("./features/templates/Templates"));
+const Update = lazyRoute(() => import("./features/settings/Update"));
+const Outbox = lazyRoute(() => import("./features/outbox/Outbox"));
+const ThreadsPage = lazyRoute(() => import("./features/threads/ThreadsPage"));
+const Context = lazyRoute(() => import("./features/projects/Context"));
+const Wiki = lazyRoute(() => import("./features/wiki/Wiki"));
+const Setup = lazyRoute(() => import("./features/setup/Setup"));
+const PrintView = lazyRoute(() => import("./features/print/PrintView"));
 import {
   appNavigationSearch,
   goTo,
@@ -151,7 +157,7 @@ import {
   type SectionQueryInput,
 } from "./lib/router";
 import { humanThreadsAvailable } from "./lib/humanThreads";
-import { navigate, useHref } from "./lib/useLocation";
+import { navigate, setHardNavPredicate, useHref } from "./lib/useLocation";
 import { NavigationProvider } from "../screen-ui/src/navigation";
 import { hostNavigation } from "./ui/hostNavigation";
 import {
@@ -266,6 +272,12 @@ function routeLoadingLabel(screen: Route["screen"]): string {
   }
 }
 
+function reloadWithDraft(): void {
+  const storage = sessionStore();
+  if (storage) stashDraft(storage, composerField(document)?.value);
+  location.reload();
+}
+
 export default function App() {
   // CAD-1085: the trusted entry page is deliberately OUTSIDE AuthBoundary.
   // It holds no credential, renders its selector-only "continue on the
@@ -275,9 +287,11 @@ export default function App() {
   if (entry.screen === "credentialEntry") {
     return (
       <NavigationProvider adapter={hostNavigation}>
-        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label="Loading…" /></div>}>
-          <CredentialEntry requestId={entry.requestId} />
-        </Suspense>
+        <RouteErrorBoundary resetKey={entry.requestId} onReload={reloadWithDraft}>
+          <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label="Loading…" /></div>}>
+            <CredentialEntry requestId={entry.requestId} />
+          </Suspense>
+        </RouteErrorBoundary>
       </NavigationProvider>
     );
   }
@@ -288,9 +302,11 @@ export default function App() {
       <NavigationProvider adapter={hostNavigation}>
         <AuthBoundary>
           {() => (
-            <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label="Loading…" /></div>}>
-              <PrintView search={window.location.search} />
-            </Suspense>
+            <RouteErrorBoundary resetKey={window.location.search} onReload={reloadWithDraft}>
+              <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label="Loading…" /></div>}>
+                <PrintView search={window.location.search} />
+              </Suspense>
+            </RouteErrorBoundary>
           )}
         </AuthBoundary>
       </NavigationProvider>
@@ -460,8 +476,10 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   };
   const [accountOpen, setAccountOpen] = useState(false);
   // The serving build when it differs from this bundle's — drives the
-  // reload banner (CAD-573).
+  // reload banner (CAD-573) and UI-only build drift checks (CAD-3026).
   const [staleBuild, setStaleBuild] = useState<string | null>(null);
+  const [uiStaleBuild, setUiStaleBuild] = useState<string | null>(null);
+  const pendingBuild = staleBuild ?? uiStaleBuild;
   const [dismissedBuild, setDismissedBuild] = useState<string | null>(null);
   const toastTimer = useRef<number>(0);
 
@@ -872,11 +890,18 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
 
   // Reload is explicit — never automatic. The composer draft is
   // stashed first so one click costs no text (CAD-573).
-  const reload = useCallback(() => {
-    const storage = sessionStore();
-    if (storage) stashDraft(storage, composerField(document)?.value);
-    location.reload();
-  }, []);
+  const reload = useCallback(reloadWithDraft, []);
+
+  // Detect UI-only deploys lazily on tab focus and upgrade cleanly on the
+  // next navigation when no composer draft is active (CAD-3026).
+  useEffect(() => watchUiBuild({
+    localBuild: UI_BUILD,
+    onStale: (build) => setUiStaleBuild(build),
+  }), []);
+  useEffect(() => {
+    setHardNavPredicate(() => pendingBuild !== null);
+    return () => setHardNavPredicate(null);
+  }, [pendingBuild]);
 
   // After that reload the draft waits in storage; write it back once
   // the composer mounts — the reload may land on any route.
@@ -1385,7 +1410,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       release={runningRelease(meta)}
       build={UI_BUILD}
       href={hrefFor({ screen: "settings", section: "update" })}
-      updatePending={updateBanner !== null || staleBuild !== null}
+      updatePending={updateBanner !== null || pendingBuild !== null}
     />
   );
 
@@ -1438,8 +1463,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             <button type="button" onClick={refresh} className="header-icon text-ink-400" aria-label={t("Refresh board")} title={t("Refresh board")}>
               <IconRefresh size={14} />
             </button>
-            {staleBuild !== null && staleBuild !== dismissedBuild && (
-              <BuildUpdateNotice onReload={reload} onDismiss={() => setDismissedBuild(staleBuild)} />
+            {pendingBuild !== null && pendingBuild !== dismissedBuild && (
+              <BuildUpdateNotice onReload={reload} onDismiss={() => setDismissedBuild(pendingBuild)} />
             )}
           </div>
         }
@@ -1576,8 +1601,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
                 onRefresh={refresh}
               >
                 <SignIn meta={meta} onChange={refresh} access={viewer.access} recheckFinished={recheckFinished} onRetryWorkspace={reload} />
-                {staleBuild !== null && staleBuild !== dismissedBuild && (
-                  <BuildUpdateNotice onReload={reload} onDismiss={() => setDismissedBuild(staleBuild)} />
+                {pendingBuild !== null && pendingBuild !== dismissedBuild && (
+                  <BuildUpdateNotice onReload={reload} onDismiss={() => setDismissedBuild(pendingBuild)} />
                 )}
               </StatusChips>
             </div>
@@ -1595,6 +1620,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           </MobileNavigation>
         )}
 
+        <RouteErrorBoundary resetKey={href} onReload={reload}>
         <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t(routeLoadingLabel(route.screen))} /></div>}>
         {route.screen === "myWork" && (
           myWorkOn ? (
@@ -1653,6 +1679,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           />
         )}
         </Suspense>
+        </RouteErrorBoundary>
         {(route.screen === "issue" || (route.screen === "projects" && route.slug)) && (
           <SectionTabs
             label={route.screen === "issue" ? route.project : route.slug!}
@@ -1760,6 +1787,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             <span>{t("Viewer access · Read-only")}</span>
           </div>
         )}
+        <RouteErrorBoundary resetKey={href} onReload={reload}>
         <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t(routeLoadingLabel(route.screen))} /></div>}>
         {route.screen === "projects" && route.section === "overview" && (
           <ProjectsOverview
@@ -2153,6 +2181,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               })),
             }))}
           >
+            <RouteErrorBoundary resetKey={href} onReload={reload}>
             <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t("Loading settings…")} /></div>}>
             {/* Mount nothing that's about to redirect: its failed read would flash first. */}
             {!settingsTarget && !(route.section === "models" && meta === null) && (<>
@@ -2211,9 +2240,11 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             {route.section === "permissions" && <MasterPermissions viewer={{ ...viewer, boardReadOnly, signedIn: meta?.signed_in === true, sessionId: meta?.session?.id ?? null }} />}
             </>)}
             </Suspense>
+            </RouteErrorBoundary>
           </SettingsLayout>
         )}
         </Suspense>
+        </RouteErrorBoundary>
         {screen === "notFound" && (
           <main className="px-4 lg:px-8 pt-10 pb-9">
             <h1 className="text-section font-semibold text-ink-100">{t("Nothing lives here")}</h1>
@@ -2228,6 +2259,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       </div>
 
       {openId && route.screen !== "issue" && (
+        <RouteErrorBoundary resetKey={`${href}:${openId}`} onReload={reload}>
         <Suspense fallback={null}>
         <WorkItemDetail
           key={`${openId}:${decision?.need.key ?? ""}`}
@@ -2287,12 +2319,15 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           onClose={closeWorkItem}
         />
         </Suspense>
+        </RouteErrorBoundary>
       )}
 
       <Toast msg={toast} />
-      <Suspense fallback={null}>
-        <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady} />
-      </Suspense>
+      <RouteErrorBoundary resetKey={href} onReload={reload}>
+        <Suspense fallback={null}>
+          <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady} />
+        </Suspense>
+      </RouteErrorBoundary>
     </div>
     </MilestonesEnabled.Provider>
     </HireBlock.Provider>
@@ -2445,6 +2480,7 @@ function WorkspaceAppEntry({
     return <LegacyAppRedirect href={canonicalPath + pinnedSearch + location.hash} />;
   }
   return (
+    <RouteErrorBoundary resetKey={`${installation.install_id}:${appKey}:${search}`} onReload={reloadWithDraft}>
     <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t("Loading apps…")} /></div>}>
     <AppShell
       key={installation.install_id}
@@ -2476,6 +2512,7 @@ function WorkspaceAppEntry({
       )}
     </AppShell>
     </Suspense>
+    </RouteErrorBoundary>
   );
 }
 

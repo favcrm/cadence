@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { followClientNav } from "./clientNav";
+import { composerField } from "./draft";
 import { scopeRedirect } from "./router";
 import { browserStoredProjectView } from "./urlState";
 
@@ -12,12 +13,18 @@ import { browserStoredProjectView } from "./urlState";
 
 const listeners = new Set<() => void>();
 let navigationGuard: (() => boolean) | null = null;
+let hardNavPredicate: (() => boolean) | null = null;
 
 /** Host-owned synchronous leave check. An older owner cannot remove its replacement. */
 export function registerNavigationGuard(guard: () => boolean): () => void {
   const owned = () => guard();
   navigationGuard = owned;
   return () => { if (navigationGuard === owned) navigationGuard = null; };
+}
+
+/** When true, clean pathname-changing navigations perform a full document load. */
+export function setHardNavPredicate(predicate: (() => boolean) | null): void {
+  hardNavPredicate = predicate;
 }
 
 function notify(): void {
@@ -68,6 +75,23 @@ export function navigate(href: string, opts: { replace?: boolean } = {}): void {
   }
   if (href === snapshot()) return;
   if (navigationGuard && !navigationGuard()) return;
+  if (!opts.replace && hardNavPredicate?.()) {
+    try {
+      const target = new URL(href, location.href);
+      const draft = typeof document !== "undefined" ? composerField(document)?.value?.trim() : "";
+      if (
+        !draft &&
+        (target.protocol === "http:" || target.protocol === "https:") &&
+        target.origin === location.origin &&
+        target.pathname !== location.pathname
+      ) {
+        window.location.assign(target.href);
+        return;
+      }
+    } catch {
+      // Fall through to SPA history navigation.
+    }
+  }
   if (opts.replace) history.replaceState(null, "", href);
   else history.pushState(null, "", href);
   notify();

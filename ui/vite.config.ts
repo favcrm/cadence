@@ -138,48 +138,77 @@ function pdfPageAssets(): Plugin {
   };
 }
 
+function uiBuildMetadata(buildId: string): Plugin {
+  const payload = `${JSON.stringify({ build: buildId })}\n`;
+  return {
+    name: "cadence-ui-build-metadata",
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const http = request as typeof request & { url?: string; method?: string };
+        const path = http.url?.slice(1).split("?", 1)[0];
+        if (path !== "assets/ui-build.json" || (http.method !== "GET" && http.method !== "HEAD")) {
+          return next();
+        }
+        response.setHeader("Content-Type", "application/json; charset=utf-8");
+        response.setHeader("Cache-Control", "no-store");
+        if (http.method === "HEAD") {
+          response.end();
+          return;
+        }
+        response.end(payload);
+      });
+    },
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "assets/ui-build.json", source: payload });
+    },
+  };
+}
+
 // Build emits fixed asset names — index.js/index.css plus the latin
 // woff2 files — so the Rust binary can embed them behind `--features ui`.
-export default defineConfig(({ command, isPreview }) => ({
-  plugins: [react(), tailwindcss(), pdfPageAssets(), precompress()],
-  define: {
-    __CADENCE_BUILD__: JSON.stringify(uiBuild()),
-    __SHELL_VERSION__: JSON.stringify(shellVersion()),
-  },
-  server:
-    command === "serve" && !isPreview
-      ? { proxy: { "/api": `http://127.0.0.1:${devBoardPort()}` } }
-      : undefined,
-  worker: {
-    rollupOptions: {
-      output: {
-        hashCharacters: "hex",
-      },
+export default defineConfig(({ command, isPreview }) => {
+  const buildId = uiBuild();
+  return {
+    plugins: [react(), tailwindcss(), pdfPageAssets(), uiBuildMetadata(buildId), precompress()],
+    define: {
+      __CADENCE_BUILD__: JSON.stringify(buildId),
+      __SHELL_VERSION__: JSON.stringify(shellVersion()),
     },
-  },
-  build: {
-    assetsInlineLimit: 0,
-    cssCodeSplit: false,
-    rollupOptions: {
-      output: {
-        entryFileNames: "assets/index.js",
-        chunkFileNames: "assets/[name]-[hash].js",
-        hashCharacters: "hex",
-        codeSplitting: {
-          groups: [
-            {
-              name: "core",
-              test: (id) =>
-                /[\\/]src[\\/](lib|ui)[\\/]/.test(id) &&
-                !/[\\/]src[\\/]ui[\\/](Md|TurnCard)\.tsx$/.test(id),
-            },
-          ],
+    server:
+      command === "serve" && !isPreview
+        ? { proxy: { "/api": `http://127.0.0.1:${devBoardPort()}` } }
+        : undefined,
+    worker: {
+      rollupOptions: {
+        output: {
+          hashCharacters: "hex",
         },
-        assetFileNames: (asset) =>
-          asset.names?.some((n) => n.endsWith(".css"))
-            ? "assets/index.css"
-            : "assets/[name].[ext]",
       },
     },
-  },
-}));
+    build: {
+      assetsInlineLimit: 0,
+      cssCodeSplit: false,
+      rollupOptions: {
+        output: {
+          entryFileNames: "assets/index.js",
+          chunkFileNames: "assets/[name]-[hash].js",
+          hashCharacters: "hex",
+          codeSplitting: {
+            groups: [
+              {
+                name: "core",
+                test: (id) =>
+                  /[\\/]src[\\/](lib|ui)[\\/]/.test(id) &&
+                  !/[\\/]src[\\/]ui[\\/](Md|TurnCard)\.tsx$/.test(id),
+              },
+            ],
+          },
+          assetFileNames: (asset) =>
+            asset.names?.some((n) => n.endsWith(".css"))
+              ? "assets/index.css"
+              : "assets/[name].[ext]",
+        },
+      },
+    },
+  };
+});
