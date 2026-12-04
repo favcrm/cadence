@@ -1,62 +1,38 @@
-import { useId, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 export type ScreenLoadingVariant = "route" | "card";
 
 /**
- * Animated Cadence `>_` Brand Pulse mark for screen first loads and
- * full-view initial data gates. Uses the same chevron + cursor geometry
- * as `Logo` with CSS-only motion and `prefers-reduced-motion` fallback.
+ * Monochrome Cadence `>_` Rifled Roll + Wake mark for screen first loads
+ * and full-view initial data gates. Uses compositor-only CSS transforms
+ * with opt-in `prefers-reduced-motion` animation.
  */
-export function BrandPulseMark({ size = 44, className }: { size?: number; className?: string }) {
-  const gradientId = useId();
+export function BrandPulseMark({ size = 38, className }: { size?: number; className?: string }) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 1024 1024"
-      fill="none"
-      className={["brand-pulse-svg", className ?? ""].filter(Boolean).join(" ")}
+    <span
+      className={["brand-pulse-mark", className ?? ""].filter(Boolean).join(" ")}
+      style={{ "--brand-mark-size": `${size}px` } as CSSProperties}
       aria-hidden="true"
-      focusable="false"
     >
-      <defs>
-        <linearGradient id={gradientId} x1="0" y1="0" x2="0.65" y2="0.85">
-          <stop offset="0%" stopColor="var(--color-accent)" />
-          <stop offset="100%" stopColor="var(--color-info)" />
-        </linearGradient>
-      </defs>
-      <circle className="brand-pulse-ring" cx="512" cy="512" r="440" strokeWidth="56" />
-      <circle
-        className="brand-pulse-arc"
-        cx="512"
-        cy="512"
-        r="440"
-        stroke={`url(#${gradientId})`}
-        strokeWidth="56"
-      />
-      <path
-        className="brand-pulse-chevron"
-        d="M 296 346 L 516 512 L 296 678"
-        stroke={`url(#${gradientId})`}
-        strokeWidth="132"
-      />
-      <rect
-        className="brand-pulse-cursor"
-        x="592"
-        y="628"
-        width="176"
-        height="82"
-        rx="41"
-        fill={`url(#${gradientId})`}
-      />
-    </svg>
+      <span className="brand-pulse-stage">
+        <svg className="brand-pulse-wake" viewBox="0 0 17 24" aria-hidden="true" focusable="false">
+          <path className="brand-pulse-wake-path" d="M 4 5.5 L 13 12 L 4 18.5" />
+        </svg>
+        <svg className="brand-pulse-chev" viewBox="0 0 17 24" aria-hidden="true" focusable="false">
+          <path className="brand-pulse-chev-path" d="M 4 5.5 L 13 12 L 4 18.5" />
+        </svg>
+      </span>
+      <svg className="brand-pulse-cur" viewBox="0 0 11 24" aria-hidden="true" focusable="false">
+        <rect className="brand-pulse-cur-rect" x="0.6" y="17.2" width="7.6" height="2.9" rx="1.45" />
+      </svg>
+    </span>
   );
 }
 
 /**
- * Scoped screen-level and full-view empty-gate loading surface.
- * Reveals gently after 120ms so fast responses stay invisible while
- * keeping `role="status"` mounted for assistive technologies.
+ * Frameless optical center-middle loading surface for route and full-view
+ * initial data gates. Reveals after 120ms so fast responses stay invisible
+ * while keeping `role="status"` mounted for assistive technologies.
  */
 export function ScreenLoading({
   label,
@@ -68,7 +44,6 @@ export function ScreenLoading({
   className?: string;
 }) {
   const classes = [
-    variant === "card" ? "card" : "",
     "screen-loading",
     `screen-loading--${variant}`,
     className ?? "",
@@ -78,7 +53,7 @@ export function ScreenLoading({
 
   return (
     <div className={classes} role="status" aria-live="polite">
-      <BrandPulseMark size={variant === "route" ? 44 : 26} />
+      <BrandPulseMark size={38} />
       <span className="screen-loading-label">{label}</span>
     </div>
   );
