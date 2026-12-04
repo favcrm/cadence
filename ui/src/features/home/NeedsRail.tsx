@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useWriteBlock } from "../auth/WriteGate";
-import type { ResourceState } from "../../lib/cache";
-import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssignmentTodo, ManagedDeliveryTarget, Overview } from "../../lib/types";
+import type { HomeOverview } from "../../lib/useDeferredOverview";
+import type { AgentFeedItem, AgentsPayload, DocumentFollowUps, HostedLocalAssignmentTodo, ManagedDeliveryTarget } from "../../lib/types";
 import { activityTimeMs } from "../../lib/fmt";
 import { ageWords, kindSpec, stagedNeed, todoSplit, updateTitle, withStaged, type HomeNeed } from "./needs";
 import StagedWriteDetail, { noticeText } from "../decisions/StagedWriteDetail";
@@ -57,6 +57,7 @@ const RAIL_WIDTH = 1100;
 type ActivityFilter = FeedCategory | "tickets" | "workspace";
 type DeliveryCard = ManagedDeliveryActivity["cards"][number];
 const NO_DELIVERY_CARDS: readonly DeliveryCard[] = [];
+const LOADING_ASSIGNMENT_TARGET = { kind: "local_assignment_loading" } as const;
 type FeedOpenTarget = Exclude<RailFeedTarget, { kind: "missing_receipt" }>;
 type FeedSelection = Exclude<FeedOpenTarget, { kind: "staged_receipt" }>
   | { kind: "staged_receipt"; id: string; checkable: boolean };
@@ -98,7 +99,7 @@ export default function NeedsRail({
   onClearDeepLinkAction,
 }: {
   /** Only Master Home supplies the existing operator overview. */
-  overview?: ResourceState<Overview>;
+  overview?: HomeOverview;
   documentFollowUps?: DocumentFollowUpState;
   managedDelivery?: ManagedDeliveryActivity;
   readOnly: boolean;
@@ -139,6 +140,7 @@ export default function NeedsRail({
   const t = useTranslate();
   const privateHome = overview === undefined;
   const overviewData = overview?.data;
+  const assignmentRead = overview?.assignmentRead;
   const deliveryCards = !readOnly ? managedDelivery?.cards ?? NO_DELIVERY_CARDS : NO_DELIVERY_CARDS;
   const deliveryLoading = !readOnly && managedDelivery?.loading === true;
   const activeDeliveryTarget = deliveryTarget && !readOnly && managedDelivery?.targets.some(
@@ -342,21 +344,18 @@ export default function NeedsRail({
     [rawLocalAssignments, local],
   );
 
+  const visibleTodoTarget = useMemo(() => {
+    if (todoTarget?.kind !== "local_assignment") return todoTarget;
+    if (assignmentRead?.status === "loading") return LOADING_ASSIGNMENT_TARGET;
+    const fingerprint = localAssignmentFingerprint(todoTarget.item);
+    const item = localAssignmentTodos.find((row) =>
+      row.issue_id === todoTarget.item.issue_id && localAssignmentFingerprint(row) === fingerprint);
+    return item ? (item === todoTarget.item ? todoTarget : { ...todoTarget, item }) : null;
+  }, [todoTarget, assignmentRead?.status, localAssignmentTodos]);
   useEffect(() => {
-    if (todoTarget?.kind === "need" && !cards.some((n) => n.key === todoTarget.key)) {
-      setTodoTarget(null);
-    }
-    if (
-      todoTarget?.kind === "local_assignment" &&
-      !localAssignmentTodos.some(
-        (item) =>
-          item.issue_id === todoTarget.item.issue_id &&
-          localAssignmentFingerprint(item) === localAssignmentFingerprint(todoTarget.item),
-      )
-    ) {
-      setTodoTarget(null);
-    }
-  }, [todoTarget, cards, localAssignmentTodos]);
+    if ((todoTarget?.kind === "need" && !cards.some((n) => n.key === todoTarget.key)) ||
+      (todoTarget !== null && visibleTodoTarget === null)) setTodoTarget(null);
+  }, [todoTarget, cards, visibleTodoTarget]);
 
   const pendingTemplates = useMemo(() => templateList?.pending ?? [], [templateList?.pending]);
   const approvedTemplates = useMemo(() => templateList?.approved ?? [], [templateList?.approved]);
@@ -431,7 +430,9 @@ export default function NeedsRail({
 
   const waitingReceipts = countNonLegacyRequests(pendingToolReceipts, staged.externalApprovalReceipts);
   const count = pending.length + waitingReceipts + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
+  const countLabel = count > 0 ? `${count}${assignmentRead ? "+" : ""}` : null;
   const countKnown =
+    !assignmentRead &&
     !deliveryLoading &&
     (Boolean(overviewData) ||
       (privateHome &&
@@ -731,6 +732,7 @@ export default function NeedsRail({
   const actionSourcesKnown =
     (!overview || (overviewData != null && (overview.status === "ok" || overview.status === "empty"))) &&
     !deliveryLoading &&
+    !assignmentRead &&
     !stagedLoading && !stagedFailed &&
     (!documentFollowUps || documentFollowUps.status === "ready") &&
     (!templateList || (!templateList.loading && !templateList.error)) &&
@@ -777,6 +779,16 @@ export default function NeedsRail({
       )}
       {overview && !overviewData && overview.status !== "failed" && (
         <p className="rail-state-card">{t("Reading what needs you…")}</p>
+      )}
+      {assignmentRead?.status === "loading" && pending.length === 0 && (
+        <p className="rail-state-card" role="status">{t("Loading assignments…")}</p>
+      )}
+      {assignmentRead?.status === "unavailable" && (
+        <p className="rail-state-card warn" role="status">
+          {t("Assignments unavailable")}{assignmentRead.retry && (
+            <>{" "}<button type="button" className="lnk" onClick={assignmentRead.retry}>{t("Retry")}</button></>
+          )}
+        </p>
       )}
       {stagedLoading && pending.length === 0 && (!overview || overviewData) && (
         <p className="rail-state-card">{t("Reading what needs you…")}</p>
@@ -1130,13 +1142,13 @@ export default function NeedsRail({
         ref={needBtn}
         onClick={openDrawer}
         aria-expanded={drawer}
-        aria-label={count > 0
-          ? t("Activity — {count} waiting").replace("{count}", String(count))
+        aria-label={countLabel !== null
+          ? t("Activity — {count} waiting").replace("{count}", countLabel)
           : t("Open Activity")}
       >
         {t("Activity")}
         {(!countKnown || count > 0) && (
-          <span className="chip bg-warn/15 text-warn">{count > 0 ? count : "…"}</span>
+          <span className="chip bg-warn/15 text-warn">{countLabel ?? "…"}</span>
         )}
       </button>
       {review !== null && (
@@ -1152,7 +1164,7 @@ export default function NeedsRail({
         />
       )}
       <RailTodoDrawer
-        target={todoTarget}
+        target={visibleTodoTarget}
         needs={cards}
         readOnly={readOnly}
         canLocalDispatch={canLocalDispatch}

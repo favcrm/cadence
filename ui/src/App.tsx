@@ -87,6 +87,7 @@ import { AssistantUnreadProbes } from "./features/app-shell/chat/unreadShell";
 import { WhatsAppUnreadProbes } from "./features/app-shell/WhatsAppUnreadProbes";
 import { cache, onIssueUnavailable, resources, type MyWorkList } from "./lib/resources";
 import { useMaybeResource, useResource } from "./lib/useResource";
+import { useDeferredOverview } from "./lib/useDeferredOverview";
 
 const Home = lazyRoute(() => import("./features/home/Home"));
 const MyWork = lazyRoute(() => import("./features/home/MyWork"));
@@ -373,12 +374,18 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const issuesState = useResource(resources.issues);
   const projectsState = useResource(resources.projects);
   const agentsState = useResource(resources.agents);
-  const overviewState = useResource(resources.overview);
+  const rawOverviewState = useResource(resources.overview);
   const viewerSub = meta?.session?.user?.sub ?? null;
   const viewerIsMember = meta?.session?.user?.role === "member";
   const supportWorkspaceId = meta?.support_workspace_id;
   const privateAssistantView = Boolean(
     hostedBoard && viewerSub !== null && (viewerIsMember || (route.screen === "home" && route.privateChat === true)),
+  );
+  const overviewState = useDeferredOverview(
+    rawOverviewState,
+    hostedBoard && meta.signed_in === true && meta.session?.origin === "public" &&
+      sessionAdmissible(meta.session) && meta.session.user?.role === "operator" &&
+      viewerSub !== null && !viewerSub.startsWith("operator-token:") && !privateAssistantView,
   );
   const decisionsOn = ownerDecisionsOn(meta);
   const decisions = useDecisions(decisionsOn);
@@ -793,7 +800,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   // Bootstrap is owned by AuthBoundary. A private refresh first verifies
   // the current session; failed verification pauses this entire Activity.
   const healthRequest = useRef(0);
-  const runRefreshReads = useCallback((generation: number, forceDetail = true) => {
+  const runRefreshReads = useCallback((generation: number, force = true) => {
     if (!privateReadsAllowed() || generation !== privateSessionGeneration()) return;
     const healthProbe = ++healthRequest.current;
     api.health()
@@ -806,22 +813,23 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     void resources.projects.refresh();
     void resources.issues.refresh();
     void resources.agents.refresh();
-    if (overviewWantedRef.current) void resources.overview.refresh();
+    // A remounted boot effect can follow the route's settled Overview read.
+    if (overviewWantedRef.current) void (force ? resources.overview.refresh() : resources.overview.revalidate());
     if (personalWanted.current) void resources.myWork.refresh();
     // CAD-2286: a probe that failed recovers on the routine recheck; a
     // latched `unavailable` answers from the store without a request.
     if (documentsHosted) void documentsProbe.revalidate();
-    loadDetail(forceDetail);
+    loadDetail(force);
   }, [loadDetail, documentsHosted]);
-  const runRefresh = useCallback((verifySession: boolean, forceDetail = true) => {
+  const runRefresh = useCallback((verifySession: boolean, force = true) => {
     const generation = privateSessionGeneration();
     if (!verifySession) {
-      runRefreshReads(generation, forceDetail);
+      runRefreshReads(generation, force);
       return;
     }
     void recheck().then((verified) => {
       if (!verified) return;
-      runRefreshReads(generation, forceDetail);
+      runRefreshReads(generation, force);
     });
   }, [recheck, runRefreshReads]);
   const refresh = useCallback(() => {
@@ -981,6 +989,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     ) +
     (!readOnly && documentFollowUps?.status === "ready" ? documentFollowUps.pending.length : 0) +
     (templateReviewCanApprove ? templatePendingCount : 0);
+  const homeCountPartial = overviewState.assignmentRead !== undefined;
   // CAD-2103: the Browser tab's failures reach the person here.
   useEffect(() => onBrowserAlert((text) => say("err", t(text))), [say, t]);
 
@@ -1452,6 +1461,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         navHref={hrefFor}
         appMenu={appMenu}
         homeCount={homeCount}
+        homeCountPartial={homeCountPartial}
         project={navProject}
         projectHref={projectHref}
         projects={projects}
@@ -1531,6 +1541,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             <NotificationInbox
               authEpoch={authEpoch}
               localAssignmentTodos={privateAssistantView ? undefined : overviewState.data?.local_assignment_todos}
+              assignmentStatus={overviewState.assignmentRead?.status}
               onOpenIssue={openHomeWork}
             />
           )}
@@ -1580,6 +1591,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               navHref={hrefFor}
               appMenu={appMenu}
               homeCount={homeCount}
+              homeCountPartial={homeCountPartial}
               label={t("Workspace")}
               onNavigate={closeMenu}
             />

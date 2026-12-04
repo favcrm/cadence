@@ -24,6 +24,7 @@ import type {
   Connection,
   ConnectionProvider,
   ConnectionsPayload,
+  HostedLocalAssignmentTodo,
   IssueCard,
   IssueDetail,
   IssueHistoryEntry,
@@ -203,6 +204,54 @@ function retirePersonalIssue(id: string): void {
 const masterThread: Resource<ThreadState> = cache.resource<ThreadState>("thread:master", () =>
   loadThread(threadReader("master"), masterThread.get().data),
 );
+const assignmentTextFields = ["assignment_id", "client_agent_id", "reported_head_sha", "target_agent_id", "text", "updated_at"] as const;
+const assignmentRunnerFields = ["runner_id", "model", "effort", "lane_alias"] as const;
+
+function wireObject(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+const optionalText = (value: unknown) => value == null || typeof value === "string";
+
+function isAssignmentTodo(value: unknown): value is HostedLocalAssignmentTodo {
+  const row = wireObject(value);
+  if (!row || typeof row.issue_id !== "string" || typeof row.issue_title !== "string" ||
+    typeof row.project !== "string" || (row.category !== "blocked" && row.category !== "reviews") ||
+    !optionalText(row.runner_label)) return false;
+  const assignment = wireObject(row.assignment);
+  if (!assignment ||
+    (row.category === "reviews" ? assignment.state !== "result" : assignment.state !== "blocked" && assignment.state !== "failed") ||
+    (assignment.issue_id !== undefined && assignment.issue_id !== row.issue_id) ||
+    !assignmentTextFields.every((key) => optionalText(assignment[key])) ||
+    (assignment.generation !== undefined && !Number.isSafeInteger(assignment.generation))) return false;
+  if (assignment.deliverable != null) {
+    const deliverable = wireObject(assignment.deliverable);
+    if (!deliverable || typeof deliverable.type !== "string" || typeof deliverable.ref !== "string") return false;
+  }
+  for (const key of ["spawn", "resume"] as const) {
+    if (assignment[key] == null) continue;
+    const runner = wireObject(assignment[key]);
+    if (!runner || !assignmentRunnerFields.every((field) => optionalText(runner[field]))) return false;
+  }
+  return true;
+}
+
+const localAssignmentTodos = cache.resource<HostedLocalAssignmentTodo[]>(
+  "localAssignmentTodos",
+  async () => {
+    const rows = wireObject(await api.localAssignmentTodos())?.local_assignment_todos;
+    if (!Array.isArray(rows) || !rows.every(isAssignmentTodo)) {
+      throw new Error("Invalid assignment updates response");
+    }
+    return rows;
+  },
+  {
+    isEmpty: (rows) => rows.length === 0,
+    discardOnError: unavailablePrivateRecord,
+  },
+);
 
 /**
  * The board's resources — one store each, shared by every screen. List
@@ -257,7 +306,11 @@ export const resources = {
    * while Home is on screen. Fresh for 30 s, so going back to Home repaints
    * the last payload instead of starting another slow request.
    */
-  overview: cache.resource<Overview>("overview", () => api.overview(), { freshMs: 30_000 }),
+  overview: cache.resource<Overview>("overview", () => api.overview(), {
+    freshMs: 30_000,
+    discardOnError: unavailablePrivateRecord,
+  }),
+  localAssignmentTodos,
   masterThread,
   /**
    * `GET /api/master/state` — the master's provider session chips and

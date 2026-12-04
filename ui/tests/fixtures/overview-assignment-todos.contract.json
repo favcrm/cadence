@@ -1,0 +1,6 @@
+{
+  "summaryRequest": "/api/overview?defer=local_assignment_todos",
+  "todosRequest": "/api/overview/local-assignment-todos",
+  "summaryMarker": { "local_assignment_todos_deferred": true },
+  "emptyTodos": { "local_assignment_todos": [] }
+}

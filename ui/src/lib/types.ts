@@ -828,6 +828,7 @@ export interface Overview {
   document_follow_ups?: DocumentFollowUps;
   /** AOS-764 / CAD-2806: owner-only latest blocked/failed/result local assignments per issue. */
   local_assignment_todos?: HostedLocalAssignmentTodo[];
+  local_assignment_todos_deferred?: true;
   managed_delivery_targets?: ManagedDeliveryTarget[];
   drift: Drift;
   projects: OverviewProject[];

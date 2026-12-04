@@ -77,6 +77,7 @@ interface NavListProps {
   onNavigate?: () => void;
   /** Pending To do items for the Home row's badge (CAD-1216); hidden at 0 or unknown. */
   homeCount?: number;
+  homeCountPartial?: boolean;
   /** The board does not serve the wiki (see wikiAvailable); do not advertise it there. */
   noWiki?: boolean;
   /** Additional nav screens unsupported on this board (see boardSupports). */
@@ -87,7 +88,7 @@ interface NavListProps {
 
 /** The one nav row list: the desktop sidebar and the phone menu both
  *  render it, so there is a single row style. */
-export function NavList({ screen, projectOpen = false, navHref, appMenu = null, label = "Primary", onNavigate, homeCount = 0, noWiki = false, hiddenScreens, rail = false }: NavListProps) {
+export function NavList({ screen, projectOpen = false, navHref, appMenu = null, label = "Primary", onNavigate, homeCount = 0, homeCountPartial = false, noWiki = false, hiddenScreens, rail = false }: NavListProps) {
   const { t } = useLocale();
   const items = navItems(noWiki, hiddenScreens);
   const prefs = useSidebarPrefs();
@@ -102,12 +103,13 @@ export function NavList({ screen, projectOpen = false, navHref, appMenu = null, 
     const entry = whatsappUnread.get(app.installId);
     return sum + (entry?.available ? entry.totalUnread : 0);
   }, 0);
+  const homeBadge = homeCount > 0 ? `${homeCount}${homeCountPartial ? "+" : ""}` : null;
   return (
     <nav className="grid gap-[2px]" aria-label={t(label)}>
       {items.map((item) => {
         const here = navMatches(screen, item.screen) && !(item.screen === "projects" && projectOpen && !rail);
         const railLabel = item.screen === "home"
-          ? [t(item.label), homeCount > 0 ? `${homeCount} ${t("waiting for you")}` : "", assistantUnread.has("home") ? t("New assistant reply") : ""].filter(Boolean).join(" · ")
+          ? [t(item.label), homeBadge !== null ? `${homeBadge} ${t("waiting for you")}` : "", assistantUnread.has("home") ? t("New assistant reply") : ""].filter(Boolean).join(" · ")
           : item.screen === "threads"
             ? [t(item.label), channelsUnread > 0 ? `${channelsUnread} ${t("Unread channel messages")}` : ""].filter(Boolean).join(" · ")
             : t(item.label);
@@ -124,9 +126,9 @@ export function NavList({ screen, projectOpen = false, navHref, appMenu = null, 
               >
                 {NAV_ICONS[item.screen]}
                 <span className="navlabel">{t(item.label)}</span>
-                {item.screen === "home" && homeCount > 0 && (
-                  <span className="navbadge num" title={`${homeCount} ${t("waiting for you")}`}>
-                    {homeCount}
+                {item.screen === "home" && homeBadge !== null && (
+                  <span className="navbadge num" title={`${homeBadge} ${t("waiting for you")}`}>
+                    {homeBadge}
                   </span>
                 )}
                 {item.screen === "home" && assistantUnread.has("home") && (
