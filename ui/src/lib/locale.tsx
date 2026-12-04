@@ -6088,4 +6088,13 @@ Object.assign(zhTW, {
   "Batch · {n}": "批次 · {n}",
   "Operation": "操作",
   "Arming…": "準備中…",
+  "Task override": "任務覆寫",
+  "Project default": "專案預設",
+  "Project-type preset": "專案類型預設",
+  "Extra reviewers": "額外審查者",
+  "Sub-tasks": "子任務",
+  "Sub-task status": "子任務狀態",
+  "Depends on": "相依於",
+  "Output": "輸出",
+  "todo": "待辦",
 });

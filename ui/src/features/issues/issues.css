@@ -19,6 +19,9 @@
 .issue-field {
   align-items: center;
 }
+.issue-field-top {
+  align-items: start;
+}
 .issue-field > span {
   color: var(--color-ink-400);
   font-size: var(--text-label);

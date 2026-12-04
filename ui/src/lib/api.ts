@@ -66,6 +66,7 @@ import type {
   IssueCard,
   IssueDetail,
   IssueHistoryEntry,
+  TicketSubTask,
   MasterCommandResult,
   MasterIdentity,
   MasterModels,
@@ -1151,6 +1152,7 @@ export const api = {
       work_type?: string;
       milestone?: string;
       custom_fields?: Record<string, string>;
+      sub_tasks?: TicketSubTask[] | null;
     },
     ifRev?: string,
   ) => write("PATCH", `/api/issues/${id}`, { ...patch, if_rev: ifRev }),

@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
-import type { AgentProfile } from "../../lib/generated/board-api";
-import type { IssueCard, IssueDetail } from "../../lib/types";
+import type { IssueCard, IssueDetail, OwnerSource } from "../../lib/types";
 import Select from "../../ui/Select";
 import { noDragReason } from "../projects/Card";
 import { presetPresentation, type CustomFieldSpec } from "../projects/presetModel";
@@ -9,10 +8,16 @@ import type { HumanPerson } from "../threads/humanThreadsClient";
 import { useLocale } from "../../lib/locale";
 import { selectCloudSpecialists } from "./hostedDispatchModel";
 import { type IssuePageProps as Props } from "./issuePageProps";
-import { buildOwnerSelectOptions } from "./ownerFormat";
+import { buildOwnerSelectOptions, formatProfileName, type ProfileLookup } from "./ownerFormat";
 
 const STATUSES = ["backlog", "ready", "doing", "review", "done", "dropped"];
 const PRIORITIES = ["P0", "P1", "P2", "P3"];
+
+const OWNER_SOURCE_META: Record<OwnerSource, { label: string; chipClass: string }> = {
+  task: { label: "Task override", chipClass: "bg-accent/15 text-accent" },
+  project: { label: "Project default", chipClass: "bg-info/10 text-info" },
+  project_type: { label: "Project-type preset", chipClass: "bg-ink-800 text-ink-300" },
+};
 
 type SavingField =
   | "status"
@@ -58,12 +63,13 @@ export function Fields({
   readOnly: boolean;
   hosted?: boolean;
   people?: readonly HumanPerson[];
-  profiles?: readonly AgentProfile[] | null;
+  profiles?: readonly ProfileLookup[] | null;
   onWrite: Props["onWrite"];
   onError: Props["onError"];
   onPatch: (body: Parameters<typeof api.patch>[1], verb: string) => Promise<void> | void;
 }) {
   const { t } = useLocale();
+  const ownerId = useId();
   const locked = noDragReason(detail);
   const [owner, setOwner] = useState(detail.owner ?? "");
   const [customDraft, setCustomDraft] = useState<Record<string, string>>(
@@ -146,6 +152,49 @@ export function Fields({
         setSavingField((current) => (current === "epic" ? null : current));
       });
   };
+  const ownerSourceMeta =
+    detail.owner && detail.owner_source ? OWNER_SOURCE_META[detail.owner_source] ?? null : null;
+  const extraReviewers = useMemo(
+    () =>
+      (detail.extra_reviewers ?? [])
+        .map((id) => id.trim())
+        .filter((id, index, arr) => id.length > 0 && arr.indexOf(id) === index),
+    [detail.extra_reviewers],
+  );
+  const ownerControl = usePicker ? (
+    <Select
+      id={ownerSourceMeta ? ownerId : undefined}
+      full
+      searchable
+      value={detail.owner ?? ""}
+      disabled={readOnly}
+      aria-label={t("Owner")}
+      options={ownerOptions}
+      onChange={(next) => {
+        if ((detail.owner ?? "") !== next) {
+          runPatch("owner", { owner: next }, `${detail.id} owner`);
+        }
+      }}
+    />
+  ) : (
+    <input
+      id={ownerSourceMeta ? ownerId : undefined}
+      className="field w-full"
+      value={owner}
+      disabled={readOnly}
+      aria-label={t("Owner")}
+      onChange={(e) => setOwner(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commitOwner();
+          e.currentTarget.blur();
+        }
+      }}
+      onBlur={commitOwner}
+    />
+  );
+
   return (
     <section className="issue-fields grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={t("Fields")}>
       <div className="flex items-center justify-between gap-2">
@@ -191,40 +240,44 @@ export function Fields({
           }
         />
       </label>
-      <label className="issue-field">
-        <span>{t("Owner")}</span>
-        {usePicker ? (
-          <Select
-            full
-            searchable
-            value={detail.owner ?? ""}
-            disabled={readOnly}
-            aria-label={t("Owner")}
-            options={ownerOptions}
-            onChange={(next) => {
-              if ((detail.owner ?? "") !== next) {
-                runPatch("owner", { owner: next }, `${detail.id} owner`);
-              }
-            }}
-          />
-        ) : (
-          <input
-            className="field w-full"
-            value={owner}
-            disabled={readOnly}
-            aria-label={t("Owner")}
-            onChange={(e) => setOwner(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitOwner();
-                e.currentTarget.blur();
-              }
-            }}
-            onBlur={commitOwner}
-          />
-        )}
-      </label>
+      {ownerSourceMeta && detail.owner_source ? (
+        <div className="grid gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <label htmlFor={ownerId} className="text-label text-ink-400">
+              {t("Owner")}
+            </label>
+            <span
+              className={`chip ${ownerSourceMeta.chipClass}`}
+              data-owner-source={detail.owner_source}
+            >
+              {t(ownerSourceMeta.label)}
+            </span>
+          </div>
+          {ownerControl}
+        </div>
+      ) : (
+        <label className="issue-field">
+          <span>{t("Owner")}</span>
+          {ownerControl}
+        </label>
+      )}
+      {extraReviewers.length > 0 && (
+        <div className="issue-field issue-field-top" data-testid="extra-reviewers">
+          <span className="pt-0.5">{t("Extra reviewers")}</span>
+          <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+            {extraReviewers.map((reviewerId) => (
+              <span
+                key={reviewerId}
+                className="chip bg-ink-800 text-ink-200"
+                data-extra-reviewer={reviewerId}
+                title={reviewerId}
+              >
+                {formatProfileName(reviewerId, profiles)}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       <label className="issue-field">
         <span>{t("Epic")}</span>
         <Select

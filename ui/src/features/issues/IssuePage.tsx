@@ -29,6 +29,7 @@ import { PrPanel } from "./PrPanel";
 import { Evidence } from "./Evidence";
 import { Fields } from "./Fields";
 import { PRIORITY_CHIP, STATUS_CHIP } from "./chips";
+import { SubTasksSection } from "./SubTasksSection";
 import { WorkResult } from "./WorkResult";
 import DeliverableCard from "./DeliverableCard";
 import { Links } from "./Links";
@@ -542,6 +543,12 @@ function PageBody({
                 </>
               )}
             </WorkResult>
+              <SubTasksSection
+                detail={detail}
+                profiles={agents?.profiles}
+                readOnly={readOnly}
+                onPatch={patch}
+              />
             </>
           )}
           {activeTab === "activity" && (

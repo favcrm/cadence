@@ -4,6 +4,21 @@ import { slugifyHandle } from "../mentions/mentions";
 import type { HumanPerson } from "../threads/humanThreadsClient";
 import { selectCloudSpecialists } from "./hostedDispatchModel";
 
+export type ProfileLookup = AgentProfile & { name?: string | null };
+
+/** Resolve an `ap_*` profile ID to its display name (`name` or `alias`), falling back to raw ID. */
+export function formatProfileName(
+  profileId: string | null | undefined,
+  profiles?: readonly ProfileLookup[] | null,
+): string | null {
+  if (!profileId) return null;
+  const trimmed = profileId.trim();
+  if (!trimmed) return null;
+  const profile = profiles?.find((p) => p.id === trimmed);
+  const label = profile?.name?.trim() || profile?.alias?.trim();
+  return label || trimmed;
+}
+
 /** Format stored ticket owners (`agents/<id>` -> `@alias` when known, `usr_<id>` -> human label). */
 export function formatTicketOwner(
   owner: string | null | undefined,
