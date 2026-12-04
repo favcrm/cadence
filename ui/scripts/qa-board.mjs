@@ -185,13 +185,13 @@ async function up(opts) {
     const version = await ready(`http://127.0.0.1:${sandboxPort}/api/version`);
     const sandboxMeta = await fetchJson(`http://127.0.0.1:${sandboxPort}/api/meta`);
 
-    // The payloads exactly as served: the fixtures, with the sandbox's build
-    // identity in /api/meta (it is the backend serving every native route).
+    // Copy the sandbox's build identity for native routes. The fixture keeps
+    // its edge protocol version because it answers /api/meta itself.
     const served = path.join(root, "served");
     fs.mkdirSync(served);
     for (const file of fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".json"))) {
       const payload = readJson(path.join(FIXTURES, file));
-      if (file === "meta.json") for (const key of ["build_commit", "build_time", "version", "daemon"]) payload[key] = sandboxMeta[key] ?? null;
+      if (file === "meta.json") for (const key of ["build_commit", "build_time", "daemon"]) payload[key] = sandboxMeta[key] ?? null;
       writeJson(path.join(served, file), payload);
     }
     const viewUrl = `https://127.0.0.1:${viewerPort}/live`;
