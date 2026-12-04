@@ -1575,7 +1575,8 @@
 :is(.wk-reader, .wk-file-preview) .wk-document-header { gap: 8px; margin-bottom: 0; padding-bottom: 16px; border-bottom: 1px solid var(--color-ink-700); }
 :is(.wk-reader, .wk-file-preview) .wk-document-header .wk-crumbs > a:first-child { padding-inline-start: 0; }
 :is(.wk-reader, .wk-file-preview) .wk-document-title { font-size: clamp(1.75rem, 1.48rem + .8vw, 2.125rem); line-height: 1.15; letter-spacing: -.032em; }
-:is(.wk-reader, .wk-file-preview) .wk-document-actions .btn { min-height: 44px; }
+:is(.wk-reader, .wk-file-preview) .wk-document-actions .btn,
+.wk-file-preview .wk-pstage > .btn { min-height: 44px; }
 .wk-file-preview > .wk-document-header { margin-bottom: 16px; }
 .wk-file-preview .wk-document-meta { align-items: center; overflow-wrap: anywhere; }
 .wk-reader-layout { margin-top: 20px; }
@@ -1619,7 +1620,8 @@
   :is(.wk-reader, .wk-file-preview) .wk-document-header:has(> .wk-document-actions) > .wk-document-title { grid-area: title; }
   :is(.wk-reader, .wk-file-preview) .wk-document-header:has(> .wk-document-actions) > .wk-document-meta { grid-area: meta; }
   :is(.wk-reader, .wk-file-preview) .wk-document-actions { grid-area: actions; justify-content: flex-end; }
-  :is(.wk-reader, .wk-file-preview) .wk-document-actions .btn { min-height: 36px; }
+  :is(.wk-reader, .wk-file-preview) .wk-document-actions .btn,
+  .wk-file-preview .wk-pstage > .btn { min-height: 36px; }
   :is(.wk-reader, .wk-file-preview) .wk-document-menu { inset-inline-start: auto; inset-inline-end: 0; }
 }
 @container wiki-reader (min-width: 760px) {

@@ -7,7 +7,7 @@ const MAX_LINES = 2000;
 const MAX_TOKENS = 4096;
 // An incomplete quoted string consumes the rest of its displayed line. This
 // keeps malformed input readable without retrying the quoted scan at each escape.
-const JSON_TOKEN = /"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\b(?:true|false|null)\b/g;
+const JSON_TOKEN = /"(?:[^"\\]|\\[\s\S])*(?:(")|\\?$)|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\b(?:true|false|null)\b/g;
 
 function previewLines(text: string) {
   let end = Math.min(text.length, MAX_UNITS);
@@ -27,9 +27,19 @@ function previewLines(text: string) {
 }
 
 function tintJson(lines: string[]): ReactNode[] {
-  const colon = /\s*:/y;
+  const nextSymbol = /\s*(\S)?/y;
+  const isKey = (row: number, end: number) => {
+    // A colon may follow on a later line. Only a final token can scan
+    // past its row, and it stops at the first non-blank character.
+    for (let i = row; i < lines.length; i++) {
+      nextSymbol.lastIndex = i === row ? end : 0;
+      const symbol = nextSymbol.exec(lines[i])?.[1];
+      if (symbol !== undefined) return symbol === ":";
+    }
+    return false;
+  };
   let budget = MAX_TOKENS;
-  return lines.map((line) => {
+  return lines.map((line, row) => {
     if (!budget) return line;
     const parts: ReactNode[] = [];
     let start = 0;
@@ -38,8 +48,7 @@ function tintJson(lines: string[]): ReactNode[] {
       const index = match.index;
       if (index > start) parts.push(line.slice(start, index));
       start = index + token.length;
-      colon.lastIndex = start;
-      const kind = token[0] !== '"' ? "value" : colon.test(line) ? "key" : "string";
+      const kind = token[0] !== '"' ? "value" : match[1] && isKey(row, start) ? "key" : "string";
       parts.push(<span key={index} className={`wk-source-${kind}`}>{token}</span>);
       if (--budget === 0) break;
     }

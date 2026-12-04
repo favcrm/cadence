@@ -64,6 +64,10 @@ async function main() {
     expect(host.querySelector('[role="status"]')?.textContent?.includes("Could not copy"), "clipboard denial is reported, not success");
     denied = false;
 
+    await render({ ...page, text: '{\n  "name"\r\n \n  : "Ada"\n}' });
+    expect(region()?.querySelector(".wk-source-key")?.textContent === '"name"', "a key is highlighted even when its colon is on a later line");
+    expect(region()?.querySelector(".wk-source-string")?.textContent === '"Ada"', "the value keeps string highlighting");
+
     const long = "a".repeat(131071) + "🚀" + " never rendered";
     await render({ ...page, rev: "b".repeat(64), text: long });
     expect(region()?.querySelector("code")?.textContent === "a".repeat(131071), "preview does not split a surrogate pair");

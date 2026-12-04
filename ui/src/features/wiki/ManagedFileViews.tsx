@@ -146,7 +146,7 @@ export function ManagedFilePane({ id, version, readOnly, navHref, onChange }: { 
   };
   const label = t(action === "archive" ? "Archive" : action === "restore" ? "Restore" : "Approve");
   return (
-    <section className="grid min-w-0 gap-4 p-4">
+    <section className={`grid min-w-0 gap-4${!row || row.file.kind === "md" ? " p-4" : ""}`}>
       <Link className="text-accent hover:underline" href={navHref({ screen: "wiki", mode: "browse", path: null, query: null })}>← {t("Files")}</Link>
       {error && (
         <p role="alert" className="text-fail">
