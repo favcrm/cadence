@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Route } from "../../lib/router";
 import Link from "../../ui/Link";
 import { IconFolder, IconGrid, IconList, IconMore, IconTrash } from "../../ui/icons";
@@ -13,6 +13,7 @@ import { KindIcon, Loading, Note, WikiImage, useWikiScope } from "./shared";
 import { useTranslate } from "../../lib/locale";
 import { onPrivateReadsPaused, privateReadsAllowed, privateSessionGeneration } from "../../lib/privateSession";
 import { sessionKey } from "../../lib/sessionKey";
+import { ManagedFileResults, useManagedFiles } from "./ManagedFileViews";
 
 /**
  * The folder view (CAD-581): grid or list, image thumbnails, a per-item
@@ -23,6 +24,7 @@ export type DeleteReceipt = { name: string; trash: string };
 
 export default function FolderPane({
   entries,
+  managedPath,
   receipt,
   onReceipt,
   navHref,
@@ -33,6 +35,8 @@ export default function FolderPane({
   onFail,
 }: {
   entries: WikiEntry[];
+  /** Undefined for a classic-only folder; "" is the workspace root. */
+  managedPath?: string;
   navHref: (route: Route) => string;
   readOnly: boolean;
   /** The operator's Trash screen; absent for a non-operator, who gets no
@@ -83,7 +87,17 @@ export default function FolderPane({
   }, [menu]);
 
 
-  const rows = [...entries].sort(entryOrder);
+  const rows = useMemo(() => [...entries].sort(entryOrder), [entries]);
+  const managed = managedPath !== undefined;
+  const { rows: managedRows, error: managedError } = useManagedFiles({ path: managedPath }, managed);
+  const loadingFiles = managedRows === null && managedError === null;
+  const workspaceFiles = managed && <>
+    <p role="status" className={loadingFiles ? "text-label text-ink-500" : "sr-only"}>
+      {loadingFiles ? t("Loading workspace files…") : null}
+    </p>
+    {managedError ? <p role="alert" className="text-fail">{managedError}</p>
+      : managedRows?.length ? <ManagedFileResults rows={managedRows} navHref={navHref} /> : null}
+  </>;
   const openHref = (entry: WikiEntry) =>
     navHref({ screen: "wiki", mode: "browse", path: entry.path, query: null });
   const closeDialog = () => {
@@ -194,13 +208,14 @@ export default function FolderPane({
     return (
       <>
         {receiptNote}
-        <div className="wk-empty card">
+        {(!managed || managedRows?.length === 0) && <div className="wk-empty card">
           <IconFolder size={34} />
           <div className="wk-etitle">{t("This folder is empty")}</div>
           <div className="wk-ebody">
             {readOnly ? t("nothing here yet — you can read this folder, but not add to it.") : t("start with New page, or drop files to upload.")}
           </div>
-        </div>
+        </div>}
+        {workspaceFiles}
       </>
     );
   }
@@ -386,6 +401,7 @@ export default function FolderPane({
           ))}
         </div>
       )}
+      {workspaceFiles}
     </>
   );
 }
