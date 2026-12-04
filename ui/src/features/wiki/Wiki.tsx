@@ -731,6 +731,7 @@ function BrowsePane({
         {!missingRoot && isCollectionRoot(path) && <CollectionPane path={path} navHref={navHref} readOnly={readOnly} />}
         {!missingRoot && <FolderPane
           entries={open.listing.entries ?? []}
+          managedPath={managedFiles ? path : undefined}
           receipt={receipt?.folder === path ? receipt : null}
           onReceipt={(next) => setReceipt({ ...next, folder: path })}
           navHref={navHref}
@@ -740,7 +741,6 @@ function BrowsePane({
           onToast={onToast}
           onFail={onFail}
         />}
-        {managedFiles && !missingRoot && <ManagedList path={path} navHref={navHref} />}
       </>
     );
   }

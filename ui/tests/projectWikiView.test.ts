@@ -27,6 +27,8 @@ const { navigate } = require("../src/lib/useLocation") as typeof import("../src/
 const { wiki, WikiError } = require("../src/features/wiki/api") as typeof import("../src/features/wiki/api");
 const { draftKey, stashDraft } = require("../src/features/wiki/editor") as typeof import("../src/features/wiki/editor");
 const requests: string[] = [];
+const pendingManaged = new Map<string, (response: Response) => void>();
+const emptyFolders: Record<string, true> = { "projects/no-files": true, "projects/managed-only": true, "projects/unavailable": true, "projects/classic-only": true };
 const imageFetchRequests: { path: string; headers: HeadersInit }[] = [];
 const writes: { path?: string; from?: string; to?: string; text?: string; if_rev?: string }[] = [];
 let conflict = false;
@@ -49,9 +51,14 @@ globalThis.fetch = async (input, init) => {
     return json({ path: body.path, rev: "saved-rev", committed: true });
   }
   if (unavailable) return json({ error: "This board needs a session" }, 403);
+  if (url.pathname === "/api/wiki/managed-files") {
+    // This test harness targets ES2023, before Promise.withResolvers.
+    return new Promise<Response>((resolve) => { pendingManaged.set(path, resolve); });
+  }
   if (url.pathname.endsWith("/ls")) {
     if (path.endsWith(".md") || path.endsWith(".png")) return json({ error: "a file, not a directory" }, 400);
     if (missing) return json({ error: `wiki ls '${path}': no such directory` }, 400);
+    if (Object.hasOwn(emptyFolders, path)) return json({ path, entries: [] });
     return json({ path, entries: [{ path: `${path}/README.md`, name: "README.md", kind: "text" }, { path: `${path}/research`, name: "research", kind: "dir" }, { path: `${path}/logo.png`, name: "logo.png", kind: "blob", mime: "image/png" }] });
   }
   if (url.pathname.endsWith("/file") && path.endsWith(".png")) {
@@ -341,6 +348,82 @@ async function run() {
   assert(writes.length === beforeMove && folderErrors.some((error) => error.includes("inside this project")), "Move cannot leave the selected project's context");
   await renderFolder(true);
   assert(host.querySelector<HTMLButtonElement>("button[type='submit']")?.disabled && destination.disabled, "an open file form becomes disabled when the board is read-only");
+
+  const renderWikiFolder = async (path: string, managedFiles = true) => {
+    await React.act(async () => renderWithNavigation(React.createElement(Wiki, {
+      route: { screen: "wiki", mode: "browse", path, query: null },
+      managedFiles, readOnly: false, actor: "master", onToast: () => {}, navHref: () => "/wiki",
+    })));
+  };
+  const settleManaged = async (path: string, response: Response) => {
+    const resolve = pendingManaged.get(path);
+    assert(resolve, `Workspace files were requested for ${path}`);
+    pendingManaged.delete(path);
+    await React.act(async () => resolve(response));
+  };
+  const folderIsEmpty = () => host.textContent?.includes("This folder is empty");
+  const hasPendingStatus = () => Array.from(host.querySelectorAll("[role='status']"))
+    .some((status) => status.textContent === "Loading workspace files…" && !status.classList.contains("sr-only"));
+  const paintStatus = () => React.act(async () => {
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())));
+  });
+
+  await renderWikiFolder("projects");
+  await paintStatus();
+  const readyLink = host.querySelector<HTMLAnchorElement>(".wk-pane .wk-frow a");
+  assert(readyLink && hasPendingStatus() && !host.querySelector(".wk-pane h2"), "ready folder links remain usable beside a quiet status, not a placeholder Workspace files card");
+  readyLink.focus();
+  await settleManaged("projects", json({ files: [] }));
+  assert(document.activeElement === readyLink && !hasPendingStatus() && !folderIsEmpty(), "empty workspace results do not remount the active folder row or claim the folder is empty");
+
+  const workspaceStatus = ".wk-pane [role='status'][aria-atomic='true']";
+  await renderWikiFolder("projects", false);
+  assert(!host.querySelector(workspaceStatus) && document.activeElement === readyLink, "turning managed files off removes only their status and keeps the focused row");
+  const scheduleFrame = window.requestAnimationFrame;
+  const cancelFrame = window.cancelAnimationFrame;
+  // Hold rendering at the mount boundary before advancing the actual status callback.
+  let nextFrame = 0;
+  const frames = new Map<number, FrameRequestCallback>();
+  window.requestAnimationFrame = (callback) => {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  };
+  window.cancelAnimationFrame = (id) => { frames.delete(id); };
+  const paint = () => {
+    for (const [id, callback] of Array.from(frames)) if (frames.delete(id)) callback(0);
+  };
+  try {
+    await renderWikiFolder("projects");
+    const liveRegion = host.querySelector(workspaceStatus);
+    assert(liveRegion && liveRegion.textContent?.trim() === "", "re-enabling workspace files first mounts an empty live region");
+    await React.act(() => { paint(); paint(); });
+    assert(host.querySelector(workspaceStatus) === liveRegion && hasPendingStatus() && document.activeElement === readyLink, "the same live region receives the loading text without replacing the focused row");
+    await settleManaged("projects", json({ files: [] }));
+    assert(liveRegion.textContent?.trim() === "", "the live region clears when the lookup settles");
+  } finally {
+    window.requestAnimationFrame = scheduleFrame;
+    window.cancelAnimationFrame = cancelFrame;
+  }
+
+  await renderWikiFolder("projects/no-files");
+  await paintStatus();
+  assert(hasPendingStatus() && !folderIsEmpty(), "a folder with no classic entries is not yet known empty");
+  await settleManaged("projects/no-files", json({ files: [] }));
+  assert(folderIsEmpty() && !hasPendingStatus(), "two successful empty reads render the folder empty state");
+
+  await renderWikiFolder("projects/managed-only");
+  await settleManaged("projects/managed-only", json({ files: [{
+    file: { id: "fixture-managed", version: 2, title: "Managed project document" },
+    actions: { approve: false, archive: false, restore: false },
+  }] }));
+  assert(Array.from(host.querySelectorAll(".wk-pane a")).some((link) => link.textContent === "Managed project document · v2") && !folderIsEmpty(), "managed-only content is reachable without a contradictory empty message");
+
+  await renderWikiFolder("projects/unavailable");
+  await settleManaged("projects/unavailable", json({ error: "Workspace files unavailable" }, 503));
+  assert(host.querySelector(".wk-pane [role='alert']")?.textContent === "Workspace files unavailable" && !folderIsEmpty() && !hasPendingStatus(), "a failed read reports its error without claiming the folder is empty");
+
+  await renderWikiFolder("projects/classic-only", false);
+  assert(folderIsEmpty() && !pendingManaged.has("projects/classic-only"), "classic-only folders are empty without waiting for or requesting workspace files");
   await React.act(() => view.unmount());
   console.log("project Wiki interaction checks passed");
 }
