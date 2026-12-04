@@ -15,6 +15,9 @@ import { parseAccessInput, type AccessInput } from "../home/accessRequest";
 import { parseShareInput, type ShareInput } from "../home/shareRequest";
 import { parseBatchSummary, type StagedBatch } from "./actionBatch";
 import { describeMcpActivity, type McpActivity } from "./mcpActivity";
+import { parseReviewBlocks, visible, type ReviewBlock } from "./reviewBlockModel";
+
+export { visible, type ReviewBlock };
 
 export type StagedStatus = "pending" | "approved" | "denied";
 /** What the owner sees: a failed apply is `approved` with `result.ok === false`. */
@@ -140,6 +143,8 @@ export interface StagedWrite {
   } | null;
   /** AOS-779 `action_batch`: grouped staged items sharing one approval card. */
   batch?: StagedBatch | null;
+  /** Server-supplied or derived generic review blocks for rich payloads. */
+  reviewBlocks?: ReviewBlock[];
 }
 
 /** A connected effect's display preview (AOS-647). Every value is untrusted text. */
@@ -398,6 +403,7 @@ function parseAppCall(base: Pick<StagedWrite, "id" | "status" | "createdAt" | "d
   const unchanged = typeof row.unchanged_count === "number" && row.unchanged_count > 0 ? Math.floor(row.unchanged_count) : 0;
   const rawReason = str(row.reason);
   const safeResult = whatsapp && result?.code !== undefined ? { ...result, code: visible(result.code) } : result;
+  const reviewBlocks = parseReviewBlocks(row.review_blocks);
   return {
     ...base,
     kind: "app_call",
@@ -418,6 +424,7 @@ function parseAppCall(base: Pick<StagedWrite, "id" | "status" | "createdAt" | "d
     ...(whatsapp ? { whatsapp } : {}),
     connected: null,
     customMcp: null,
+    ...(reviewBlocks ? { reviewBlocks } : {}),
   };
 }
 
@@ -568,14 +575,7 @@ function parseCustomMcpEffect(
   };
 }
 
-/**
- * Bidi controls, zero-width and other invisible or control characters, shown
- * as `[U+202E]` so a staged value cannot read differently from what it is.
- * Newlines and tabs stay; display only, never applied to what runs.
- */
-const HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]|\u034F|[\uFE00-\uFE0F]/gu;
-export const visible = (text: string): string =>
-  text.replace(HIDDEN, (c) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
+/* `visible` is defined in ./reviewBlockModel so modules share one invisible-char guard without cycles. */
 
 /**
  * A staged Cadence CLI write (AOS-679). `changes` is the API's full list, one
