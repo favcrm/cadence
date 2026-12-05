@@ -6,6 +6,7 @@ import {
   legacyRedirect,
   locationHref,
   matchRoute,
+  NAV,
   openProject,
   projectScope,
   readLocation,
@@ -581,5 +582,29 @@ equal(readLocation("/projects/cadence", "?view=list").route, { screen: "projects
     locationHref(goTo(recruit, { screen: "threads" }), "?recruit=1&role=quotation&keep=1", recruit.route),
     "/threads?keep=1",
     "leaving /agents?recruit=1&role=quotation to /threads drops ?recruit= and ?role=",
+  );
+}
+
+// CAD-3054: /activity Job History route (reached from Home Activity links, no sidebar entry).
+{
+  equal(
+    NAV.some((item) => item.screen === "activity"),
+    false,
+    "sidebar NAV does not include /activity",
+  );
+  equal(matchRoute("/activity"), { screen: "activity" }, "match /activity");
+  equal(routePath({ screen: "activity" }), "/activity", "print /activity");
+  for (const filter of ["in_progress", "stalled", "finished"] as const) {
+    const loc = readLocation("/activity", `?state=${filter}`);
+    equal(loc.route, { screen: "activity", state: filter }, `/activity?state=${filter} parses`);
+    equal(locationHref(loc, `?state=${filter}`), `/activity?state=${filter}`, `/activity?state=${filter} round-trips`);
+  }
+  equal(readLocation("/activity", "?state=bogus").route, { screen: "activity" }, "invalid ?state= falls back to bare /activity");
+  const fromStalled = readLocation("/activity", "?state=stalled&keep=1");
+  equal(locationHref(goTo(fromStalled, { screen: "home" }), "?state=stalled&keep=1", fromStalled.route), "/?keep=1", "leaving /activity drops ?state=");
+  equal(
+    locationHref(goTo(fromStalled, { screen: "workspaceAppKey", appKey: "crm" }), "?state=stalled&keep=1", fromStalled.route),
+    "/apps/crm?keep=1",
+    "leaving /activity for an app drops ?state=",
   );
 }

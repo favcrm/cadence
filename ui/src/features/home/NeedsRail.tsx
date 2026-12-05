@@ -13,9 +13,16 @@ import { useTranslate } from "../../lib/locale";
 import { READ_ONLY_COPY } from "./AnswerForm";
 import TodoCard from "./TodoCard";
 import { RailCard } from "./RailCard";
+import { LiveJobCard } from "./LiveJobCard";
 import RailTodoDrawer, { type RailTodoTarget } from "./RailTodoDrawer";
 import RailFeedDrawer, { canCheckActivityReceipt, type RailFeedTarget } from "./RailFeedDrawer";
-import { feedBucketForState, feedCategoriesForItem, feedToneForState, isLiveFeedState } from "./feedRailModel";
+import {
+  feedBucketForState,
+  feedCategoriesForItem,
+  feedToneForState,
+  isLiveFeedState,
+  sortLiveFeedItems,
+} from "./feedRailModel";
 import {
   decidedWriteStatusLabel,
   FEED_CATEGORY_ORDER,
@@ -53,6 +60,7 @@ export { NeedMenu } from "./NeedMenu";
 export type DocumentFollowUpState = DocumentFollowUps | { status: "loading" };
 
 const APPROVAL_PREVIEW = 3;
+const LIVE_PREVIEW = 3;
 const RAIL_WIDTH = 1100;
 type ActivityFilter = FeedCategory | "tickets" | "workspace";
 type DeliveryCard = ManagedDeliveryActivity["cards"][number];
@@ -88,6 +96,7 @@ export default function NeedsRail({
   onAsk,
   onOpenDecision,
   onAskFeedItem,
+  onSteerFeedItem,
   onSent,
   decisions: decisionsOn = false,
   templateRail,
@@ -114,6 +123,8 @@ export default function NeedsRail({
   /** Open a reading item in the shared detail (App owns the one mount). */
   onOpenDecision?: (open: HomeDecisionOpen) => void;
   onAskFeedItem?: (item: AgentFeedItem) => void;
+  /** Seed the Home composer with an inline steer note for a live feed item. */
+  onSteerFeedItem?: (item: AgentFeedItem, note: string) => void;
   /** A "Fix it" reached Master: Home pins the chat to the sent message. */
   onSent?: () => void;
   /** CAD-2186: also read the owner's staged decisions (`/api/assist/actions`) and
@@ -131,6 +142,8 @@ export default function NeedsRail({
   onClearDeepLinkAction?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [liveExpanded, setLiveExpanded] = useState(false);
+  const [inlineOpenId, setInlineOpenId] = useState<string | null>(null);
   const [feedFilter, setFeedFilter] = useState<ActivityFilter>("all");
   const [todoTarget, setTodoTarget] = useState<RailTodoTarget | null>(null);
   const [feedTarget, setFeedTarget] = useState<FeedSelection | null>(null);
@@ -848,6 +861,7 @@ export default function NeedsRail({
   const renderPanel = (items: readonly AgentFeedItem[], agentNotices: ReactNode, loading: boolean, agentKnown: boolean) => {
     const recent: ActivityEntry[] = [];
     const needsAttention: ReactNode[] = [];
+    const liveFeedItemsRaw: AgentFeedItem[] = [];
     for (const card of deliveryCards) {
       if (card.placement === "recent")
         recent.push({
@@ -862,6 +876,10 @@ export default function NeedsRail({
       const head = action?.head_sha ?? item.head_sha;
       if (!readOnly && item.state === "action_required" && action?.kind === "delivery_enqueue" &&
           managedDelivery?.replaces(item.ticket_id, item.pr_ref, head)) continue;
+      if (!item.operator_action && feedBucketForState(item.state) === "live") {
+        liveFeedItemsRaw.push(item);
+        continue;
+      }
       const at = activityTimeMs(item.updated_at);
       const row = (
         <li key={`agent:${item.id}`} className="needrow" data-feed-item={item.id} data-feed-state={item.state}>
@@ -880,6 +898,9 @@ export default function NeedsRail({
       if (item.operator_action || feedBucketForState(item.state) === "attention") needsAttention.push(row);
       else recent.push({ at, categories: feedCategoriesForItem(item), scope: item.ticket_id ? "tickets" : "workspace", row });
     }
+    const liveFeedItems = sortLiveFeedItems(liveFeedItemsRaw);
+    const stalledCount = liveFeedItems.filter((item) => item.state === "unverifiable").length;
+    const visibleLive = liveExpanded ? liveFeedItems : liveFeedItems.slice(0, LIVE_PREVIEW);
     for (const doc of recentDocuments) {
       recent.push({
         at: doc.at,
@@ -1046,8 +1067,58 @@ export default function NeedsRail({
               </ul>
             </section>
           )}
-          {count === 0 && !hasAttention && agentKnown && actionSourcesKnown && (
+          {count === 0 && !hasAttention && liveFeedItems.length === 0 && agentKnown && actionSourcesKnown && (
             <p className="activity-empty">{t("No approvals or follow-ups pending.")}</p>
+          )}
+          {liveFeedItems.length > 0 && (
+            <section className="activity-section" aria-label={t("In progress")}>
+              <div className="activity-section-head">
+                <h3>
+                  <Link href="/activity?state=in_progress" className="activity-head-link" onClick={closeDrawerImmediate}>
+                    <span>{t("In progress")}</span>
+                    <span className="todo-count live">{liveFeedItems.length}</span>
+                    <span className="activity-head-chev" aria-hidden="true">›</span>
+                  </Link>
+                  {stalledCount > 0 && (
+                    <Link href="/activity?state=stalled" className="stalled-chip num" onClick={closeDrawerImmediate}>
+                      {t("{count} stalled").replace("{count}", String(stalledCount))}
+                    </Link>
+                  )}
+                </h3>
+                {liveFeedItems.length > LIVE_PREVIEW && (
+                  <button
+                    type="button"
+                    className="activity-expand"
+                    aria-expanded={liveExpanded}
+                    onClick={() => setLiveExpanded((open) => !open)}
+                  >
+                    {liveExpanded
+                      ? t("Show fewer")
+                      : t("Show {count} more").replace("{count}", String(liveFeedItems.length - LIVE_PREVIEW))}
+                  </button>
+                )}
+              </div>
+              <ul className="rail-cards">
+                {visibleLive.map((item) => (
+                  <li key={`agent:${item.id}`} className="needrow" data-feed-item={item.id} data-feed-state={item.state}>
+                    <LiveJobCard
+                      item={item}
+                      inlineOpen={inlineOpenId === item.id}
+                      readOnly={readOnly}
+                      onToggleInline={() => setInlineOpenId((cur) => (cur === item.id ? null : item.id))}
+                      onOpen={(opener) => openFeedDetail({ kind: "feed_item", item }, opener)}
+                      onSteer={onSteerFeedItem}
+                      onCheckStatus={() => {
+                        void resources.agents.revalidate();
+                        onToast?.(t("Checked daemon status"));
+                      }}
+                      onOpenIssue={onOpenIssue ? openIssue : undefined}
+                      onAsk={onAskFeedItem}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
           <section className="activity-section" aria-label={t("Recent activity")}>
             <div className="activity-section-head">
@@ -1076,6 +1147,13 @@ export default function NeedsRail({
               <p className="activity-empty">{t("No activity in this category yet.")}</p>
             )}
             {feedFilter === "all" && permissionHistory}
+            {(items.length > 0 || recentRows.length > 0) && (
+              <div className="recent-history-foot">
+                <Link href="/activity" className="activity-view-all" onClick={closeDrawerImmediate}>
+                  {t("View all")} →
+                </Link>
+              </div>
+            )}
           </section>
         </div>
       </div>

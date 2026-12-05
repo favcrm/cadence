@@ -1780,6 +1780,10 @@ function MasterHome({
             text: `Check in with ${item.alias}${item.ticket_id ? ` on ${item.ticket_id}` : ""}. Latest update (${item.state_label}): ${item.latest_action}. What is the current progress, and does anything need my input?`,
             refs: [], n: s.n + 1,
           })) : undefined}
+          onSteerFeedItem={!effectiveReadOnly ? (item, note) => setSeed((s) => ({
+            text: `Steer ${item.alias}${item.ticket_id ? ` on ${item.ticket_id}` : ""}: ${note}`,
+            refs: [], n: s.n + 1,
+          })) : undefined}
           onSent={engage}
         />
       </aside>

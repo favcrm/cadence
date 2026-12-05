@@ -70,6 +70,9 @@ export type WikiMode = "browse" | "edit" | "history" | "search" | "upload" | "tr
 export type DocumentStageFilter = Exclude<DocumentStage, "archived">;
 const DOCUMENT_STAGE_FILTERS: readonly DocumentStageFilter[] = ["draft", "in_review", "approved", "delivered"];
 
+export type ActivityStateFilter = "in_progress" | "stalled" | "finished";
+const ACTIVITY_STATE_FILTERS: readonly ActivityStateFilter[] = ["in_progress", "stalled", "finished"];
+
 export const EMAIL_CONNECTIONS_HREF = "/settings/connections/email";
 export const EMAIL_SENDING_HREF = "/settings/connections/email/senders";
 
@@ -104,6 +107,7 @@ export type Route =
   | { screen: "myWork"; view?: MyWorkView }
   | { screen: "wiki"; mode: WikiMode; path: string | null; query: string | null; at?: string; section?: string; page?: number; file?: string; version?: number; archived?: boolean; protectedFiles?: boolean }
   | { screen: "outbox" }
+  | { screen: "activity"; state?: ActivityStateFilter }
   /** CAD-2286: hosted only. The tab and the Active tab's stage filter, from
    *  the query (`?archived=1`, `?stage=in_review`). */
   | { screen: "documents"; archived: boolean; stage?: DocumentStageFilter }
@@ -319,6 +323,7 @@ export function matchRoute(pathname: string): Route {
     if (head === "login" && !a) return { screen: "login" };
     // `?item=<effect_id>` deep-links one published item (CAD-546).
     if (head === "outbox" && !a) return { screen: "outbox" };
+    if (head === "activity" && !a) return { screen: "activity" };
     if (head === "my-work" && !a) return { screen: "myWork" };
     if (head === "documents" && !a) return { screen: "documents", archived: false };
     // `!b` keeps the original one-segment shape; the connections
@@ -434,6 +439,8 @@ export function routePath(route: Route): string {
       return "/login";
     case "outbox":
       return "/outbox";
+    case "activity":
+      return "/activity";
     case "myWork":
       return "/my-work";
     case "documents":
@@ -561,6 +568,10 @@ export function readLocation(pathname: string, search: string, storedView?: Proj
     const stage = DOCUMENT_STAGE_FILTERS.find((value) => value === q.get("stage"));
     route = { screen: "documents", archived, ...(!archived && stage ? { stage } : {}) };
   }
+  if (route.screen === "activity") {
+    const state = ACTIVITY_STATE_FILTERS.find((value) => value === q.get("state"));
+    route = { screen: "activity", ...(state ? { state } : {}) };
+  }
   const onProjects = route.screen === "projects";
   const queried = q.get("project");
   return {
@@ -623,7 +634,7 @@ const HOST_QUERY_KEYS = new Set<string>([
   "tab", "view", "project", "issue", "run", "new", "screen", "at", "section", "page",
   "recruit", "role", "ask", "h", "dm", "chat", "action", "file", "mode", "q",
   "c", "kind", "agent", "system",
-  "item", "outbox_q", "outbox_project",
+  "item", "outbox_q", "outbox_project", "state",
   ...MY_WORK_URL_KEYS,
 ]);
 
@@ -706,6 +717,7 @@ export function locationHref(loc: AppLocation, search = "", from: Route | null =
     }
   }
   if (!isAppRoute(route) || from?.screen === "wiki") q.delete("wiki_scope");
+  if (!isAppRoute(route) || from?.screen === "activity") q.delete("state");
   // CAD-1068: the mounted app routes (`workspaceAppKey`, and the retired
   // `workspaceApp` compat route) own these; they stay on the app's own
   // route and never follow the user to /settings, /threads, or another app.
@@ -757,6 +769,9 @@ export function locationHref(loc: AppLocation, search = "", from: Route | null =
   if (route.screen === "documents") {
     if (route.archived) q.set("archived", "1");
     else if (route.stage) q.set("stage", route.stage);
+  }
+  if (route.screen === "activity" && route.state) {
+    q.set("state", route.state);
   }
   if (route.screen === "wiki") {
     if (route.at !== undefined) q.set("at", route.at);
