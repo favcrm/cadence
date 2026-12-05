@@ -547,6 +547,9 @@ pub enum IssueAction {
     Bundle {
         /// Issue id (CAD-16).
         id: String,
+        /// Optional hosted profile id (ap_…) to resolve instead of ticket owner.
+        #[arg(long)]
+        profile: Option<String>,
         #[arg(long)]
         json: bool,
     },

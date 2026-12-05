@@ -42,8 +42,27 @@ pub(super) fn build(action: &IssueAction, ctx: &Ctx<'_>) -> Result<Built> {
             args.insert("id".into(), json!(id));
             "issue_show"
         }
-        IssueAction::Bundle { id, json: _ } => {
+        IssueAction::Bundle {
+            id,
+            profile,
+            json: _,
+        } => {
             args.insert("id".into(), json!(id));
+            if let Some(profile) = profile {
+                let trimmed = profile.trim();
+                if !trimmed.starts_with("ap_")
+                    || trimmed.len() <= 3
+                    || trimmed.len() > 128
+                    || trimmed
+                        .bytes()
+                        .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+                {
+                    return Err(Error::rejected(
+                        "--profile must be a hosted profile id (ap_…)",
+                    ));
+                }
+                args.insert("profile_id".into(), json!(trimmed));
+            }
             "issue_bundle"
         }
         IssueAction::Log { id, limit } => {

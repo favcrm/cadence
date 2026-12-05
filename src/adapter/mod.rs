@@ -66,7 +66,7 @@ pub(super) fn ensure_private_dir(dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) use role_env::{is_reviewer_role, reviewer_gh_env, RoleEnv};
+pub(crate) use role_env::{is_reviewer_role, reviewer_auth_env, reviewer_gh_env, RoleEnv};
 
 /// The daemon's own tracker and profile. Every agent it launches must
 /// share them, so a sandbox worker's `cadence issue …` reaches the

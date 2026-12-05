@@ -178,6 +178,9 @@ pub fn deliver_kickoff_with_adapter(
         (text, context_note_path(state, kickoff))
     } else if let Some(review) = kickoff.review.as_ref() {
         let note_path = if let Some(bundle) = kickoff.task_bundle.as_ref() {
+            validate_note_message_id(kickoff.message_id)?;
+            let target_note = context_note_path(state, kickoff);
+            let (_, sidecars) = write_task_bundle_skills_sidecar(&target_note, bundle)?;
             let rendered = render_task_bundle_markdown(
                 bundle,
                 Some(review),
@@ -185,6 +188,7 @@ pub fn deliver_kickoff_with_adapter(
                 &target.org,
                 kickoff.message_id,
                 None,
+                Some(&sidecars),
             );
             Some(write_note_text(state, kickoff, rendered)?)
         } else {
@@ -213,6 +217,9 @@ pub fn deliver_kickoff_with_adapter(
         let staged =
             prepare_private_app_kickoff(&target, kickoff, wake_timeout, adapter, &mut context)?;
         let note = if let Some(bundle) = kickoff.task_bundle.as_ref() {
+            validate_note_message_id(kickoff.message_id)?;
+            let target_note = context_note_path(state, kickoff);
+            let (_, sidecars) = write_task_bundle_skills_sidecar(&target_note, bundle)?;
             let rendered = render_task_bundle_markdown(
                 bundle,
                 None,
@@ -220,6 +227,7 @@ pub fn deliver_kickoff_with_adapter(
                 &target.org,
                 kickoff.message_id,
                 staged.as_ref(),
+                Some(&sidecars),
             );
             write_note_text(state, kickoff, rendered)?
         } else {
@@ -874,37 +882,26 @@ pub fn write_note(dir: &Path, kickoff: &Kickoff, context: &Value) -> Result<Path
     write_note_text(dir, kickoff, serialized)
 }
 
-fn write_note_text(dir: &Path, kickoff: &Kickoff, raw_text: String) -> Result<PathBuf> {
-    let message = kickoff.message_id;
+fn validate_note_message_id(message: &str) -> Result<()> {
     if message.is_empty()
         || message.contains('/')
         || message.contains('\\')
+        || message.contains("..")
         || message.contains('\0')
     {
         return Err(Error::rejected(
             "message id cannot name a local note; the actor was not messaged",
         ));
     }
+    Ok(())
+}
+
+fn write_note_text(dir: &Path, kickoff: &Kickoff, raw_text: String) -> Result<PathBuf> {
+    validate_note_message_id(kickoff.message_id)?;
     let folder = dir.join("hosted-assignments");
-    fs::create_dir_all(&folder)?;
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+    ensure_private_folder(&folder)?;
     let path = context_note_path(dir, kickoff);
-    if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return Err(Error::rejected(
-            "assignment note path is a symlink; the actor was not messaged",
-        ));
-    }
-    let body = redact_secrets(raw_text);
-    {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)?;
-        file.write_all(body.as_bytes())?;
-        file.sync_all()?;
-    }
+    write_private_file_atomic(&path, &raw_text)?;
     Ok(path)
 }
 
@@ -945,10 +942,216 @@ fn artifact_target_name(target: &str) -> Option<String> {
     crate::issue::model::valid_artifact_name(short).then(|| format!("hosted:{short}"))
 }
 
+#[derive(Clone, Debug)]
+struct SkillManifestEntry {
+    sidecar_path: Option<PathBuf>,
+}
+
+pub(crate) struct SessionTaskBundleFiles {
+    pub path: PathBuf,
+    pub skills_dir: Option<PathBuf>,
+    pub summary: Value,
+}
+
+fn sanitize_skill_slug(raw: &str, seen: &mut std::collections::HashSet<String>) -> String {
+    let mut base: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while base.contains("--") {
+        base = base.replace("--", "-");
+    }
+    let trimmed = base.trim_matches('-');
+    let root = if trimmed.is_empty() {
+        "skill".to_string()
+    } else {
+        trimmed.chars().take(64).collect::<String>()
+    };
+    if seen.insert(root.clone()) {
+        return root;
+    }
+    let mut n = 2usize;
+    loop {
+        let candidate = format!("{root}-{n}");
+        if seen.insert(candidate.clone()) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+fn ensure_private_folder(dir: &Path) -> Result<()> {
+    if fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(Error::rejected(
+            "task bundle directory is a symlink; refusing write",
+        ));
+    }
+    fs::create_dir_all(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+fn write_private_file_atomic(path: &Path, body: &str) -> Result<()> {
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(Error::rejected(
+            "task bundle file path is a symlink; refusing write",
+        ));
+    }
+    let tmp = path.with_file_name(format!(
+        ".{}.tmp",
+        path.file_name().and_then(|s| s.to_str()).unwrap_or("note")
+    ));
+    if fs::symlink_metadata(&tmp).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(Error::rejected(
+            "task bundle staging path is a symlink; refusing write",
+        ));
+    }
+    let redacted = redact_secrets(body.to_string());
+    {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&tmp)?;
+        file.write_all(redacted.as_bytes())?;
+        file.sync_all()?;
+    }
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn skills_sidecar_dir(note_path: &Path) -> Option<PathBuf> {
+    let parent = note_path.parent()?;
+    let stem = note_path.file_stem()?.to_str()?;
+    Some(parent.join(format!("{stem}-skills")))
+}
+
+fn write_task_bundle_skills_sidecar(
+    note_path: &Path,
+    bundle: &Value,
+) -> Result<(Option<PathBuf>, Vec<SkillManifestEntry>)> {
+    let Some(items) = bundle
+        .pointer("/skills/skills")
+        .and_then(Value::as_array)
+        .filter(|items| !items.is_empty())
+    else {
+        return Ok((None, Vec::new()));
+    };
+    let folder = note_path
+        .parent()
+        .ok_or_else(|| Error::rejected("task bundle note path has no parent directory"))?;
+    ensure_private_folder(folder)?;
+    let skills_dir = skills_sidecar_dir(note_path)
+        .ok_or_else(|| Error::rejected("task bundle note path has no valid file stem"))?;
+    ensure_private_folder(&skills_dir)?;
+
+    let mut seen = std::collections::HashSet::new();
+    let mut entries = Vec::with_capacity(items.len());
+    for skill in items {
+        let name = skill.get("name").and_then(Value::as_str).unwrap_or("skill");
+        let desc = skill
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let body = skill.get("body").and_then(Value::as_str).unwrap_or("");
+        let slug = sanitize_skill_slug(name, &mut seen);
+        let file_path = skills_dir.join(format!("{slug}.md"));
+
+        use std::fmt::Write as _;
+        let mut content = String::new();
+        let _ = writeln!(content, "# {name}");
+        if !desc.trim().is_empty() {
+            let _ = writeln!(content, "\n{}", desc.trim());
+        }
+        if !body.trim().is_empty() {
+            let _ = writeln!(content, "\n{body}");
+        }
+        if let Some(refs) = skill.get("references").and_then(Value::as_array) {
+            for reference in refs {
+                let ref_path = reference
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("reference");
+                let ref_body = reference
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !ref_body.trim().is_empty() {
+                    let _ = writeln!(content, "\n## {ref_path}\n{ref_body}");
+                }
+            }
+        }
+        write_private_file_atomic(&file_path, &content)?;
+        entries.push(SkillManifestEntry {
+            sidecar_path: Some(file_path),
+        });
+    }
+    Ok((Some(skills_dir), entries))
+}
+
+pub(crate) fn write_session_task_bundle(
+    dir: &Path,
+    org: &str,
+    assignment_id: &str,
+    bundle: &Value,
+) -> Result<SessionTaskBundleFiles> {
+    if assignment_id.is_empty()
+        || assignment_id.contains('/')
+        || assignment_id.contains('\\')
+        || assignment_id.contains("..")
+        || assignment_id.contains('\0')
+    {
+        return Err(Error::rejected(
+            "assignment id cannot name a session task bundle file",
+        ));
+    }
+    let folder = dir.join("session-task-bundles");
+    ensure_private_folder(&folder)?;
+    let note_path = folder.join(format!("{assignment_id}.md"));
+    let (skills_dir, sidecars) = write_task_bundle_skills_sidecar(&note_path, bundle)?;
+    let rendered =
+        render_task_bundle_markdown_inner(bundle, None, None, org, None, None, Some(&sidecars));
+    write_private_file_atomic(&note_path, &rendered)?;
+    let skill_names: Vec<&str> = bundle
+        .pointer("/skills/skills")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("name").and_then(Value::as_str))
+                .collect()
+        })
+        .unwrap_or_default();
+    let summary = json!({
+        "profile_id": bundle.pointer("/profile/id").cloned().unwrap_or(Value::Null),
+        "profile_name": bundle.pointer("/profile/name").cloned().unwrap_or(Value::Null),
+        "role": bundle.pointer("/profile/role").cloned().unwrap_or(Value::Null),
+        "tools": bundle.get("tools").cloned().unwrap_or(Value::Null),
+        "skills": skill_names,
+        "memory_available": {
+            "profile": bundle.pointer("/memory/profile/available").and_then(Value::as_bool).unwrap_or(false),
+            "project": bundle.pointer("/memory/project/available").and_then(Value::as_bool).unwrap_or(false),
+        },
+    });
+    Ok(SessionTaskBundleFiles {
+        path: note_path,
+        skills_dir,
+        summary,
+    })
+}
+
 /// Render a standalone pulled `cadence-task-bundle.v1` JSON payload (`issue bundle`)
 /// as clean Markdown for terminal/agent consumption.
 pub fn render_pull_task_bundle_markdown(bundle: &Value, org: &str) -> String {
-    render_task_bundle_markdown_inner(bundle, None, None, org, None, None)
+    render_task_bundle_markdown_inner(bundle, None, None, org, None, None, None)
 }
 
 fn render_task_bundle_markdown(
@@ -958,6 +1161,7 @@ fn render_task_bundle_markdown(
     org: &str,
     message_id: &str,
     staged: Option<&StagedPrivateAppPackage>,
+    sidecars: Option<&[SkillManifestEntry]>,
 ) -> String {
     render_task_bundle_markdown_inner(
         bundle,
@@ -966,6 +1170,7 @@ fn render_task_bundle_markdown(
         org,
         (!message_id.trim().is_empty()).then_some(message_id),
         staged,
+        sidecars,
     )
 }
 
@@ -976,6 +1181,7 @@ fn render_task_bundle_markdown_inner(
     org: &str,
     message_id: Option<&str>,
     staged: Option<&StagedPrivateAppPackage>,
+    sidecars: Option<&[SkillManifestEntry]>,
 ) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
@@ -1165,31 +1371,58 @@ fn render_task_bundle_markdown_inner(
             .get("truncated")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let _ = writeln!(out, "- untrusted: true (truncated: {truncated})");
-        if let Some(items) = skills_obj.get("skills").and_then(Value::as_array) {
-            for skill in items {
+        let items = skills_obj
+            .get("skills")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let _ = writeln!(
+            out,
+            "- untrusted: true (truncated: {truncated}, count: {})",
+            items.len()
+        );
+        if !items.is_empty() {
+            let _ = writeln!(
+                out,
+                "- Progressive disclosure: load a skill only when needed by reading its local file or running `cadence --org {org} workspace-skill show <name>`."
+            );
+            for (idx, skill) in items.iter().enumerate() {
                 let name = skill.get("name").and_then(Value::as_str).unwrap_or("skill");
-                let desc = skill
+                let raw_desc = skill
                     .get("description")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                let body = skill.get("body").and_then(Value::as_str).unwrap_or("");
-                let _ = writeln!(out, "### {name}\n{desc}\n{body}");
-                if let Some(refs) = skill.get("references").and_then(Value::as_array) {
-                    for reference in refs {
-                        let ref_path = reference
-                            .get("path")
-                            .and_then(Value::as_str)
-                            .unwrap_or("reference");
-                        let content = reference
-                            .get("content")
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
-                        if !content.trim().is_empty() {
-                            let _ = writeln!(out, "#### {ref_path}\n{content}");
-                        }
-                    }
+                let compact_desc: String = raw_desc
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(180)
+                    .collect();
+                let ref_paths: Vec<&str> = skill
+                    .get("references")
+                    .and_then(Value::as_array)
+                    .map(|refs| {
+                        refs.iter()
+                            .filter_map(|r| r.get("path").and_then(Value::as_str))
+                            .filter(|p| !p.trim().is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let sidecar = sidecars
+                    .and_then(|list| list.get(idx))
+                    .and_then(|entry| entry.sidecar_path.as_ref());
+                let _ = write!(out, "- **{name}**");
+                if !compact_desc.is_empty() {
+                    let _ = write!(out, " — {compact_desc}");
                 }
+                if !ref_paths.is_empty() {
+                    let _ = write!(out, " (refs: {})", ref_paths.join(", "));
+                }
+                if let Some(path) = sidecar {
+                    let _ = write!(out, " -> `{}`", path.display());
+                }
+                let _ = writeln!(out);
             }
         }
     }
@@ -2264,5 +2497,86 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
         drop(handle);
+    }
+
+    #[test]
+    fn task_bundle_skills_use_compact_manifest_and_confined_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let huge_body = format!("HUGE_SKILL_BODY_MARKER\n{}", "x".repeat(14 * 1024));
+        let bundle = json!({
+            "schema_version": "cadence-task-bundle.v1",
+            "assignment_kind": "reviewer",
+            "assignment_id": "hla_compact1",
+            "organization_id": "org_1",
+            "project": "cadence",
+            "issue_id": "CAD-3030",
+            "profile": { "id": "ap_rev", "revision": 1, "name": "Spec", "role": "reviewer", "model": "inherit", "skills": ["cadence", "../../etc/passwd"] },
+            "context": {
+                "project": { "key": "cadence", "name": "Cadence", "preset": "software", "goal": "Ship" },
+                "ticket": { "id": "CAD-3030", "title": "Compact manifest", "status": "review", "acceptance": { "done": 0, "total": 1 } },
+                "company": { "available": false },
+                "prior_reviews": []
+            },
+            "skills": {
+                "untrusted": true,
+                "truncated": false,
+                "skills": [
+                    {
+                        "name": "cadence",
+                        "description": "Use cadence CLI safely\nsecond line trimmed",
+                        "body": huge_body,
+                        "references": [{ "path": "references/rules.md", "content": "HUGE_REF_CONTENT" }]
+                    },
+                    {
+                        "name": "../../etc/passwd",
+                        "description": "Traversal probe",
+                        "body": "SAFE_SIDE_BODY",
+                        "references": []
+                    }
+                ]
+            },
+            "memory": { "untrusted": true, "profile": { "available": false }, "project": { "available": false } },
+            "subagent_policy": { "allowed": false, "mode": "disabled", "max_depth": 0 }
+        });
+
+        let saved =
+            write_session_task_bundle(dir.path(), "demo-org", "hla_compact1", &bundle).unwrap();
+        let note_md = fs::read_to_string(&saved.path).unwrap();
+        assert!(
+            note_md.len() < 3500,
+            "expected compact Task Bundle (< 3500 bytes), got {}",
+            note_md.len()
+        );
+        assert!(
+            !note_md.contains("HUGE_SKILL_BODY_MARKER"),
+            "full skill body must not be inlined in bundle markdown"
+        );
+        assert!(
+            !note_md.contains("HUGE_REF_CONTENT"),
+            "full reference content must not be inlined in bundle markdown"
+        );
+        assert!(note_md.contains("count: 2"), "{note_md}");
+        assert!(
+            note_md.contains("cadence --org demo-org workspace-skill show <name>"),
+            "{note_md}"
+        );
+        assert!(note_md.contains("(refs: references/rules.md)"), "{note_md}");
+
+        let skills_dir = saved.skills_dir.expect("skills dir materialized");
+        let cadence_sidecar = skills_dir.join("cadence.md");
+        let cadence_md = fs::read_to_string(&cadence_sidecar).unwrap();
+        assert!(cadence_md.contains("HUGE_SKILL_BODY_MARKER"));
+        assert!(cadence_md.contains("HUGE_REF_CONTENT"));
+
+        let escaped = skills_dir.join("etc-passwd.md");
+        assert!(
+            escaped.exists(),
+            "expected sanitized file inside skills dir"
+        );
+        assert_eq!(escaped.parent(), Some(skills_dir.as_path()));
+        assert!(fs::read_to_string(&escaped)
+            .unwrap()
+            .contains("SAFE_SIDE_BODY"));
+        assert!(note_md.contains(&cadence_sidecar.display().to_string()));
     }
 }

@@ -460,8 +460,13 @@ fn verify_artifact(
     Ok(())
 }
 
-pub(super) fn dispatch(target: &RemoteTarget, issue: &str, to: &str) -> Result<i32> {
-    finish(&coordinator(target)?.dispatch(issue, Some(to))?)
+pub(super) fn dispatch(
+    target: &RemoteTarget,
+    issue: &str,
+    to: &str,
+    profile: Option<&str>,
+) -> Result<i32> {
+    finish(&coordinator(target)?.dispatch(issue, Some(to), profile)?)
 }
 
 #[allow(clippy::too_many_arguments)]

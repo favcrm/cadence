@@ -54,6 +54,7 @@ pub(super) fn dispatch(state_dir: PathBuf, command: Commands) -> Result<i32> {
         Commands::Dispatch {
             issue,
             to,
+            profile,
             note,
             name,
             base,
@@ -65,10 +66,17 @@ pub(super) fn dispatch(state_dir: PathBuf, command: Commands) -> Result<i32> {
             no_lessons,
             force,
             take_over,
-        } => dispatch::run(
-            state_dir, issue, to, note, name, base, repo, reply_to, summary, job, spec, no_lessons,
-            force, take_over,
-        ),
+        } => {
+            if profile.is_some() {
+                return Err(Error::usage(
+                    "dispatch --profile requires a hosted workspace (--org)",
+                ));
+            }
+            dispatch::run(
+                state_dir, issue, to, note, name, base, repo, reply_to, summary, job, spec,
+                no_lessons, force, take_over,
+            )
+        }
         Commands::Join {
             group,
             provider,

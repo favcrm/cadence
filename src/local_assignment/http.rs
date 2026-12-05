@@ -114,11 +114,14 @@ impl BoardHttp {
 
     pub fn into_coordinator(self) -> Result<Coordinator<Self>> {
         let org_id = self.org_id.clone();
+        let org_slug = self.saved_target.as_ref().map(|t| t.org.clone());
         let ledger = self.ledger.clone();
         let subject_id = self.subject_id.clone();
         let issuer = self.issuer.clone();
         let audience = self.endpoint.clone();
-        Coordinator::open(self, org_id, ledger, subject_id, issuer, audience)
+        let mut coord = Coordinator::open(self, org_id, ledger, subject_id, issuer, audience)?;
+        coord.org_slug = org_slug;
+        Ok(coord)
     }
     pub(super) fn set_request_guard(
         &mut self,

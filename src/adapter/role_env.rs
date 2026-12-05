@@ -7,10 +7,12 @@
 //! compile. `StdioAdapter::launch_protected` is the one exception: it clears
 //! the environment and passes no tokens, so there is nothing to pin.
 
+use std::path::Path;
 use std::process::Command;
 
 use super::ProviderEnv;
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::store::Agent;
 
 /// A role that reads as a review. One predicate for the `gh` pin and for the
 /// reviewer-pane refusal, so they never disagree.
@@ -81,4 +83,37 @@ pub(crate) fn reviewer_gh_env(
         pairs.push((name.to_string(), String::new()));
     }
     Ok(RoleEnv(pairs))
+}
+
+/// Fail-closed `CADENCE_AUTH_DIR` isolation for reviewer roles: uses a valid
+/// explicit `cadence_auth_dir` param or creates a private 0700 `empty-auth`
+/// directory under `agent_dir` so reviewers never read the operator's saved login.
+pub(crate) fn reviewer_auth_env(agent: &Agent, agent_dir: &Path) -> Result<Vec<(String, String)>> {
+    if !is_reviewer_role(&agent.role) {
+        return Ok(Vec::new());
+    }
+    let dir = match agent
+        .params
+        .as_ref()
+        .and_then(|p| p.get("cadence_auth_dir"))
+    {
+        Some(val) => {
+            let raw = val
+                .as_str()
+                .filter(|v| !v.is_empty() && Path::new(v).is_absolute())
+                .ok_or_else(|| {
+                    Error::invalid(
+                        "reviewer_auth_missing",
+                        "reviewer cadence_auth_dir must be a non-empty absolute path",
+                    )
+                })?;
+            raw.to_string()
+        }
+        None => {
+            let empty_auth = agent_dir.join("empty-auth");
+            super::ensure_private_dir(&empty_auth)?;
+            empty_auth.to_string_lossy().to_string()
+        }
+    };
+    Ok(vec![("CADENCE_AUTH_DIR".to_string(), dir)])
 }

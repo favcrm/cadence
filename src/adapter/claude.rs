@@ -256,10 +256,14 @@ fn build_command_for(
         cmd.extend([
             "--mcp-config".to_string(),
             config.to_string_lossy().to_string(),
-            "--strict-mcp-config".to_string(),
-            "--permission-prompt-tool".to_string(),
-            "mcp__cadence__approve".to_string(),
         ]);
+        if brokered(agent) {
+            cmd.extend([
+                "--strict-mcp-config".to_string(),
+                "--permission-prompt-tool".to_string(),
+                "mcp__cadence__approve".to_string(),
+            ]);
+        }
     }
     Ok(cmd)
 }
@@ -279,6 +283,24 @@ fn mcp_permission_command(env: &ProviderEnv) -> Vec<String> {
         })
         .unwrap_or_else(|| "cadence".to_string());
     vec![exe, "mcp-permission".to_string()]
+}
+
+fn mcp_agent_command(env: &ProviderEnv, state_dir: &Path) -> Vec<String> {
+    let exe = env
+        .var("CADENCE_MCP_AGENT_COMMAND")
+        .filter(|c| !c.trim().is_empty())
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|p| p.to_string_lossy().to_string())
+        })
+        .unwrap_or_else(|| "cadence".to_string());
+    vec![
+        exe,
+        "--state-dir".to_string(),
+        state_dir.to_string_lossy().to_string(),
+        "mcp-agent".to_string(),
+    ]
 }
 
 /// The full launch argv: [`build_command`], and for the master that
@@ -547,32 +569,66 @@ impl ClaudeAdapter {
         )
     }
 
-    /// The `--mcp-config` file a brokered agent launches with:
-    /// `agents/<alias>.mcp.json` under the state dir, naming the
-    /// `cadence mcp-permission` stdio server. Identity env is explicit
-    /// in the config rather than inherited through the provider — the
-    /// server must find its agent and socket no matter how the CLI
-    /// filters the environment it hands to MCP children.
-    fn write_mcp_config(&self, agent: &Agent) -> Result<PathBuf> {
-        let path = self
-            .state_dir
-            .join("agents")
-            .join(format!("{}.mcp.json", agent.alias));
-        let cmd = mcp_permission_command(&self.env);
-        let timeout = agent
-            .params
-            .as_ref()
-            .and_then(|p| p.get("permission_timeout_secs"))
-            .and_then(Value::as_u64)
-            .unwrap_or(900);
-        let config = json!({"mcpServers": {"cadence": {
-        "command": cmd[0],
-        "args": cmd[1..],
-        "env": {
-            "CADENCE_ALIAS": agent.alias,
-            "CADENCE_STATE_DIR": self.state_dir.to_string_lossy(),
-            "CADENCE_PERMISSION_TIMEOUT_SECS": timeout.to_string(),
-        }}}});
+    /// The `--mcp-config` file a non-master agent launches with:
+    /// `agents/<alias>.mcp.json` under the state dir, mounting the
+    /// assignment-scoped `cadence mcp-agent` stdio server (and `cadence
+    /// mcp-permission` when `params.broker_approvals` is set). Identity and
+    /// reviewer isolation env vars are explicit in the config so MCP children
+    /// keep their exact boundary regardless of provider env filtering.
+    fn write_mcp_config(
+        &self,
+        agent: &Agent,
+        include_permission: bool,
+        extra_env: &[(String, String)],
+    ) -> Result<PathBuf> {
+        let agents_dir = self.state_dir.join("agents");
+        super::ensure_private_dir(&agents_dir)?;
+        let path = agents_dir.join(format!("{}.mcp.json", agent.alias));
+        let mut agent_env = serde_json::Map::new();
+        agent_env.insert("CADENCE_ALIAS".into(), json!(agent.alias));
+        agent_env.insert(
+            "CADENCE_STATE_DIR".into(),
+            json!(self.state_dir.to_string_lossy()),
+        );
+        for (key, value) in super::daemon_context_env(&self.env) {
+            agent_env.insert(key, json!(value));
+        }
+        for (key, value) in extra_env {
+            agent_env.insert(key.clone(), json!(value));
+        }
+
+        let agent_cmd = mcp_agent_command(&self.env, &self.state_dir);
+        let mut servers = serde_json::Map::new();
+        servers.insert(
+            "cadence-agent".into(),
+            json!({
+                "command": agent_cmd[0],
+                "args": agent_cmd[1..],
+                "env": agent_env,
+            }),
+        );
+        if include_permission {
+            let cmd = mcp_permission_command(&self.env);
+            let timeout = agent
+                .params
+                .as_ref()
+                .and_then(|p| p.get("permission_timeout_secs"))
+                .and_then(Value::as_u64)
+                .unwrap_or(900);
+            servers.insert(
+                "cadence".into(),
+                json!({
+                    "command": cmd[0],
+                    "args": cmd[1..],
+                    "env": {
+                        "CADENCE_ALIAS": agent.alias,
+                        "CADENCE_STATE_DIR": self.state_dir.to_string_lossy(),
+                        "CADENCE_PERMISSION_TIMEOUT_SECS": timeout.to_string(),
+                    }
+                }),
+            );
+        }
+        let config = json!({"mcpServers": servers});
         // Temp + rename — a relaunch never leaves a torn config behind.
         let tmp = path.with_file_name(format!(
             "{}.tmp",
@@ -850,11 +906,19 @@ impl ProviderAdapter for ClaudeAdapter {
         // `mcp-permission` server needs explicitly (independent of the
         // provider's own env propagation).
         let master = crate::master::is_master(&agent.alias);
-        // The master never brokers prompts: it runs `dontAsk`.
-        let mcp_config = if brokered(agent) && !master {
-            Some(self.write_mcp_config(agent)?)
-        } else {
+        let agent_dir = self.state_dir.join("agents").join(&agent.alias);
+        // CAD-844: a reviewer must not use the operator's saved `gh` or remote login.
+        let role_env = super::reviewer_gh_env(&self.env, &agent.role, &agent_dir)?;
+        let reviewer_auth = super::reviewer_auth_env(agent, &agent_dir)?;
+        let mut mcp_extra_env = reviewer_auth.clone();
+        mcp_extra_env.extend(role_env.pairs().iter().cloned());
+        // The master stays stripped (--restricted --strict-mcp-config).
+        // Every non-master Claude agent gets `cadence-agent` MCP, plus `cadence`
+        // (`mcp-permission`) when `broker_approvals` is set.
+        let mcp_config = if master {
             None
+        } else {
+            Some(self.write_mcp_config(agent, brokered(agent), &mcp_extra_env)?)
         };
         let profile = *self.profile.lock().unwrap();
         let (command, confinement) = launch_command_for(
@@ -883,6 +947,7 @@ impl ProviderAdapter for ClaudeAdapter {
         ];
         env.extend(super::daemon_context_env(&self.env));
         env.extend(super::daemon_bin_path_env(&self.env));
+        env.extend(reviewer_auth);
         if master {
             // Its cwd is not the tracker: name the tracker explicitly
             // when the daemon's context does not already.
@@ -906,12 +971,6 @@ impl ProviderAdapter for ClaudeAdapter {
                 ));
             }
         }
-        // CAD-844: a reviewer must not use the operator's saved `gh` login.
-        let role_env = super::reviewer_gh_env(
-            &self.env,
-            &agent.role,
-            &self.state_dir.join("agents").join(&agent.alias),
-        )?;
         let params = agent.params.clone().unwrap_or(Value::Null);
         let idle_secs = params
             .get("turn_idle_secs")
@@ -1709,5 +1768,73 @@ mod tests {
             build_command_for(&env, &bad, "s", false, None, crate::master::Profile::Home).is_err(),
             "invalid disabled_tools must fail closed rather than launching with tools enabled"
         );
+    }
+
+    #[test]
+    fn non_master_claude_mounts_cadence_agent_mcp_with_reviewer_isolation() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let env = ProviderEnv::default();
+        env.set("CADENCE_MCP_AGENT_COMMAND", "/opt/cadence/bin/cadence");
+        env.set("CADENCE_MCP_PERMISSION_COMMAND", "/opt/cadence/bin/cadence");
+        let hooks = AdapterHooks {
+            on_event: Box::new(|_, _| {}),
+            on_request: Box::new(|_| {}),
+        };
+        let adapter = ClaudeAdapter::new(hooks, &state.join("agents/w.log"), &env);
+
+        // 1. Plain non-master worker gets `cadence-agent` via `--mcp-config`, without `--strict-mcp-config`
+        let worker = agent("w-mcp", json!({}));
+        let worker_cfg = adapter.write_mcp_config(&worker, false, &[]).unwrap();
+        let worker_json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&worker_cfg).unwrap()).unwrap();
+        assert!(worker_json["mcpServers"]["cadence-agent"].is_object());
+        assert!(worker_json["mcpServers"]["cadence"].is_null());
+        let worker_cmd = build_command(&env, &worker, "s", false, Some(&worker_cfg));
+        assert!(worker_cmd
+            .windows(2)
+            .any(|w| w == ["--mcp-config", worker_cfg.to_str().unwrap()]));
+        assert!(!worker_cmd.iter().any(|a| a == "--strict-mcp-config"));
+        assert!(!worker_cmd.iter().any(|a| a == "--permission-prompt-tool"));
+
+        // 2. Brokered worker gets BOTH `cadence` and `cadence-agent` + strict/permission flags
+        let broker_worker = agent("w-broker", json!({"broker_approvals": true}));
+        let broker_cfg = adapter.write_mcp_config(&broker_worker, true, &[]).unwrap();
+        let broker_json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&broker_cfg).unwrap()).unwrap();
+        assert!(broker_json["mcpServers"]["cadence-agent"].is_object());
+        assert!(broker_json["mcpServers"]["cadence"].is_object());
+        let broker_cmd = build_command(&env, &broker_worker, "s", false, Some(&broker_cfg));
+        assert!(broker_cmd.iter().any(|a| a == "--strict-mcp-config"));
+        assert!(broker_cmd
+            .windows(2)
+            .any(|w| w == ["--permission-prompt-tool", "mcp__cadence__approve"]));
+
+        // 3. Reviewer gets isolated `CADENCE_AUTH_DIR` (empty-auth) & `reviewer_gh_env` pinned into MCP env,
+        // and relative `cadence_auth_dir` fails closed.
+        let mut reviewer = agent("rev-mcp", json!({}));
+        reviewer.role = "reviewer".into();
+        let rev_dir = state.join("agents").join(&reviewer.alias);
+        let role_env = crate::adapter::reviewer_gh_env(&env, &reviewer.role, &rev_dir).unwrap();
+        let auth_env = crate::adapter::reviewer_auth_env(&reviewer, &rev_dir).unwrap();
+        let mut extra = auth_env;
+        extra.extend(role_env.pairs().iter().cloned());
+        let rev_cfg = adapter.write_mcp_config(&reviewer, false, &extra).unwrap();
+        let rev_json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&rev_cfg).unwrap()).unwrap();
+        let mcp_env = &rev_json["mcpServers"]["cadence-agent"]["env"];
+        assert!(mcp_env["CADENCE_AUTH_DIR"]
+            .as_str()
+            .unwrap()
+            .ends_with("/empty-auth"));
+        assert!(mcp_env["GH_CONFIG_DIR"]
+            .as_str()
+            .unwrap()
+            .contains("gh-review"));
+        assert_eq!(mcp_env["GITHUB_TOKEN"].as_str(), Some(""));
+
+        reviewer.params = Some(json!({"cadence_auth_dir": "relative/bad"}));
+        let err = crate::adapter::reviewer_auth_env(&reviewer, &rev_dir).unwrap_err();
+        assert_eq!(err.code(), Some("reviewer_auth_missing"));
     }
 }

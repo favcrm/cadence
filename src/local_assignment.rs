@@ -600,6 +600,7 @@ fn normalize_assignment_rows(ledger: &mut Ledger, assignment: &str) -> Result<()
 pub struct Coordinator<H> {
     http: H,
     org_id: String,
+    org_slug: Option<String>,
     ledger: PathBuf,
     subject_id: Option<String>,
     issuer: Option<String>,
@@ -812,6 +813,7 @@ impl<H: CoordHttp> Coordinator<H> {
         Ok(Self {
             http,
             org_id,
+            org_slug: None,
             ledger,
             subject_id,
             issuer,
@@ -971,7 +973,7 @@ impl<H: CoordHttp> Coordinator<H> {
                 "an unresolved repo-free creation exists for this issue; reconcile it first",
             ));
         }
-        self.queue_kind(issue, action, target, None, false)
+        self.queue_kind_profile(issue, action, target, None, None, false)
     }
 
     fn queue_kind(
@@ -982,6 +984,25 @@ impl<H: CoordHttp> Coordinator<H> {
         kind: Option<&str>,
         first_create: bool,
     ) -> Result<Assignment> {
+        self.queue_kind_profile(issue, action, target, kind, None, first_create)
+    }
+
+    fn queue_kind_profile(
+        &mut self,
+        issue: &str,
+        action: &str,
+        target: Option<&str>,
+        kind: Option<&str>,
+        profile: Option<&str>,
+        first_create: bool,
+    ) -> Result<Assignment> {
+        if let Some(profile) = profile {
+            if !prefixed_id(profile, "ap_") {
+                return Err(Error::rejected(
+                    "--profile must be a hosted profile id (ap_…)",
+                ));
+            }
+        }
         let body = self.with_ledger(|ledger| {
             if !hosted_id(issue) {
                 return Err(Error::rejected("issue id is not a hosted id"));
@@ -1112,6 +1133,9 @@ impl<H: CoordHttp> Coordinator<H> {
             }
             if let Some(kind) = kind {
                 body["work_kind"] = json!(kind);
+            }
+            if let Some(profile) = profile {
+                body["profile_id"] = json!(profile);
             }
             Ok(body)
         })?;
@@ -2768,12 +2792,34 @@ impl<H: CoordHttp> Coordinator<H> {
         }
     }
 
-    pub fn dispatch(&mut self, issue: &str, target: Option<&str>) -> Result<Value> {
+    pub fn dispatch(
+        &mut self,
+        issue: &str,
+        target: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<Value> {
+        if let Some(profile) = profile {
+            if !prefixed_id(profile, "ap_") {
+                return Err(Error::rejected(
+                    "--profile must be a hosted profile id (ap_…)",
+                ));
+            }
+        }
         let target = match target {
             Some(target) => Some(target.to_string()),
             None => self.default_target()?,
         };
-        let assignment = self.queue(issue, "dispatch", target.as_deref())?;
+        if !hosted_id(issue) {
+            return Err(Error::rejected("issue id is not a hosted id"));
+        }
+        let _issue_lock = self.assignment_lock(issue)?;
+        if self.repo_free_pending(issue)? {
+            return Err(Error::rejected(
+                "an unresolved repo-free creation exists for this issue; reconcile it first",
+            ));
+        }
+        let assignment =
+            self.queue_kind_profile(issue, "dispatch", target.as_deref(), None, profile, false)?;
         let mut value = assignment.to_json();
         if assignment.state == "waiting" {
             value["guidance"] = json!({
@@ -3186,6 +3232,20 @@ impl<H: CoordHttp> Coordinator<H> {
         });
         if let Some(base) = base_ref {
             receipt["base"] = json!(base);
+        }
+        if let Some(bundle) = claimed.task_bundle.as_ref() {
+            let org_label = self.org_slug.as_deref().unwrap_or(&self.org_id);
+            let saved = delivery::write_session_task_bundle(
+                &self.ledger,
+                org_label,
+                &claimed.assignment_id,
+                bundle,
+            )?;
+            receipt["task_bundle_path"] = json!(saved.path);
+            if let Some(skills_dir) = saved.skills_dir {
+                receipt["task_bundle_skills_dir"] = json!(skills_dir);
+            }
+            receipt["task_bundle_summary"] = saved.summary;
         }
         Ok(receipt)
     }
@@ -5370,6 +5430,250 @@ mod cad2009_assignment_acceptance {
             outcome.unwrap_err().kind(),
             "rejected",
             "read-only refusal is not an uncertain mutation"
+        );
+    }
+
+    #[test]
+    fn dispatch_with_profile_sends_profile_id_and_rejects_malformed_profile() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        #[derive(Default)]
+        struct NoHttp;
+        impl CoordHttp for NoHttp {
+            fn send(&mut self, _method: &str, _path: &str, _body: Option<&Value>) -> Result<Reply> {
+                panic!("malformed profile must fail before HTTP")
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger");
+        fs::create_dir_all(&ledger).unwrap();
+        fs::set_permissions(&ledger, PermissionsExt::from_mode(0o700)).unwrap();
+        let mut no_calls = Coordinator::new(NoHttp, "ws_dispatch".into(), ledger.clone()).unwrap();
+        let err = no_calls
+            .dispatch("CAD-1", Some("user_1"), Some("not_a_profile"))
+            .unwrap_err();
+        assert_eq!(err.kind(), "rejected");
+
+        struct CaptureCreate {
+            seen_profile: Rc<RefCell<Option<String>>>,
+        }
+        impl CoordHttp for CaptureCreate {
+            fn send(&mut self, method: &str, _path: &str, body: Option<&Value>) -> Result<Reply> {
+                assert_eq!(method, "POST");
+                let req = body.unwrap();
+                *self.seen_profile.borrow_mut() = req
+                    .get("profile_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                Ok(Reply {
+                    status: 201,
+                    body: json!({
+                        "version": VERSION,
+                        "assignment_id": "hla_00000000-0000-4000-8000-000000000091",
+                        "organization_id": "ws_dispatch",
+                        "issue_id": "CAD-1",
+                        "action": "dispatch",
+                        "execution": "local",
+                        "state": "queued",
+                        "generation": 1,
+                        "claim_id": null,
+                        "target": "user_1",
+                        "created_by_subject_id": "user_owner",
+                        "client_agent_id": null,
+                        "profile_id": "ap_00000000-0000-4000-8000-000000000001",
+                        "guidance": null,
+                        "reported_head_sha": null,
+                        "text": null,
+                    }),
+                })
+            }
+        }
+        let seen = Rc::new(RefCell::new(None));
+        let mut coord = Coordinator::open(
+            CaptureCreate {
+                seen_profile: Rc::clone(&seen),
+            },
+            "ws_dispatch".into(),
+            ledger,
+            Some("user_owner".into()),
+            Some("https://board.test".into()),
+            "https://board.test".into(),
+        )
+        .unwrap();
+        let out = coord
+            .dispatch(
+                "CAD-1",
+                Some("user_1"),
+                Some("ap_00000000-0000-4000-8000-000000000001"),
+            )
+            .unwrap();
+        assert_eq!(
+            seen.borrow().as_deref(),
+            Some("ap_00000000-0000-4000-8000-000000000001")
+        );
+        assert_eq!(
+            out.get("profile_id").and_then(Value::as_str),
+            Some("ap_00000000-0000-4000-8000-000000000001")
+        );
+    }
+
+    #[test]
+    fn start_session_writes_task_bundle_outside_worktree_and_returns_summary() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        let ledger = temp.path().join("ledger");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&ledger).unwrap();
+        fs::set_permissions(&ledger, PermissionsExt::from_mode(0o700)).unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(["-C", repo.to_str().unwrap()])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.com"]);
+        fs::write(repo.join("README.md"), "hello\n").unwrap();
+        fs::write(repo.join(".gitignore"), ".env\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "init"]);
+
+        let profile_id = "ap_00000000-0000-4000-8000-000000000077";
+        let assignment_id = "hla_00000000-0000-4000-8000-000000000078";
+        struct SessionBundleHttp {
+            profile_id: String,
+            assignment_id: String,
+        }
+        impl CoordHttp for SessionBundleHttp {
+            fn send(&mut self, method: &str, path: &str, _body: Option<&Value>) -> Result<Reply> {
+                if method == "GET" {
+                    return Ok(Reply {
+                        status: 200,
+                        body: json!({
+                            "version": VERSION,
+                            "assignments": [{
+                                "version": VERSION,
+                                "assignment_id": self.assignment_id,
+                                "organization_id": "ws_sess",
+                                "issue_id": "CAD-77",
+                                "action": "start",
+                                "execution": "local",
+                                "state": "queued",
+                                "generation": 1,
+                                "claim_id": null,
+                                "target": "user_1",
+                                "created_by_subject_id": "user_1",
+                                "client_agent_id": null,
+                                "guidance": null,
+                                "reported_head_sha": null,
+                                "text": null
+                            }]
+                        }),
+                    });
+                }
+                if method == "POST" && path.ends_with("/claim") {
+                    return Ok(Reply {
+                        status: 200,
+                        body: json!({
+                            "version": VERSION,
+                            "assignment_id": self.assignment_id,
+                            "organization_id": "ws_sess",
+                            "issue_id": "CAD-77",
+                            "action": "start",
+                            "execution": "local",
+                            "state": "running",
+                            "generation": 1,
+                            "claim_id": "hlc_00000000-0000-4000-8000-000000000079",
+                            "target": "user_1",
+                            "created_by_subject_id": "user_1",
+                            "client_agent_id": session_client_agent_id(&self.profile_id),
+                            "profile_id": self.profile_id,
+                            "guidance": null,
+                            "reported_head_sha": null,
+                            "text": null,
+                            "references": { "issue_id": "CAD-77" },
+                            "task_bundle": {
+                                "schema_version": "cadence-task-bundle.v1",
+                                "assignment_kind": "worker",
+                                "assignment_id": self.assignment_id,
+                                "organization_id": "ws_sess",
+                                "project": "cadence",
+                                "issue_id": "CAD-77",
+                                "profile": {
+                                    "id": self.profile_id,
+                                    "revision": 1,
+                                    "name": "Dev",
+                                    "role": "developer",
+                                    "model": "inherit",
+                                    "skills": ["cadence"]
+                                },
+                                "tools": {
+                                    "allowed_apps": ["github"],
+                                    "enabled_tools": ["cadence_writes"],
+                                    "disabled_tools": []
+                                },
+                                "context": {
+                                    "project": { "key": "cadence", "name": "Cadence", "preset": "software", "goal": "Ship" },
+                                    "ticket": { "id": "CAD-77", "title": "Hydrate session", "status": "in_progress", "acceptance": { "done": 0, "total": 1 } },
+                                    "company": { "available": false },
+                                    "prior_reviews": []
+                                },
+                                "skills": {
+                                    "untrusted": true,
+                                    "truncated": false,
+                                    "skills": [{ "name": "cadence", "description": "Use cadence", "body": "Full skill body", "references": [] }]
+                                },
+                                "memory": { "untrusted": true, "profile": { "available": true, "pages": [] }, "project": { "available": false, "reason": "none" } },
+                                "subagent_policy": { "allowed": true, "mode": "native_read_write", "max_depth": 1, "notes": "Worker notes" }
+                            }
+                        }),
+                    });
+                }
+                panic!("unexpected HTTP {method} {path}");
+            }
+        }
+
+        let mut coord = Coordinator::open(
+            SessionBundleHttp {
+                profile_id: profile_id.into(),
+                assignment_id: assignment_id.into(),
+            },
+            "ws_sess".into(),
+            ledger.clone(),
+            Some("user_1".into()),
+            Some("https://board.test".into()),
+            "https://board.test".into(),
+        )
+        .unwrap();
+        let receipt = coord
+            .start_session("CAD-77", &repo, None, profile_id, None)
+            .unwrap();
+        let bundle_path = PathBuf::from(receipt["task_bundle_path"].as_str().unwrap());
+        let skills_dir = PathBuf::from(receipt["task_bundle_skills_dir"].as_str().unwrap());
+        let worktree_path = PathBuf::from(receipt["worktree"].as_str().unwrap());
+        assert!(bundle_path.exists());
+        assert!(skills_dir.join("cadence.md").exists());
+        assert!(!bundle_path.starts_with(&worktree_path));
+        assert!(!skills_dir.starts_with(&worktree_path));
+        assert_eq!(receipt["task_bundle_summary"]["profile_id"], profile_id);
+        assert_eq!(receipt["task_bundle_summary"]["skills"], json!(["cadence"]));
+        assert_eq!(
+            receipt["task_bundle_summary"]["memory_available"]["profile"],
+            json!(true)
+        );
+        let status_out = Command::new("git")
+            .args(["-C", worktree_path.to_str().unwrap(), "status", "--short"])
+            .output()
+            .unwrap();
+        assert!(
+            status_out.stdout.is_empty(),
+            "worktree must stay clean: {}",
+            String::from_utf8_lossy(&status_out.stdout)
         );
     }
 }

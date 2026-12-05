@@ -1221,7 +1221,14 @@ where
             local_state,
         );
     }
-    if let Commands::Dispatch { issue, to, job, .. } = &command {
+    if let Commands::Dispatch {
+        issue,
+        to,
+        job,
+        profile,
+        ..
+    } = &command
+    {
         if *job {
             return Err(Error::usage(
                 "hosted dispatch does not open a job. Nothing was sent.",
@@ -1230,7 +1237,7 @@ where
         let Some(to) = to.as_deref() else {
             return Err(Error::usage("hosted dispatch requires --to <alias>"));
         };
-        return local_agent::dispatch(&target, issue, to);
+        return local_agent::dispatch(&target, issue, to, profile.as_deref());
     }
     if let Commands::Issue {
         action:
@@ -3941,12 +3948,24 @@ mod read_contract_tests {
         let (verb, args) = outcome(&Commands::Issue {
             action: IssueAction::Bundle {
                 id: "CAD-1".into(),
+                profile: None,
                 json: false,
             },
         })
         .unwrap();
         assert_eq!(verb, "issue_bundle");
         assert_eq!(args, json!({"id": "CAD-1"}));
+
+        let (verb, args) = outcome(&Commands::Issue {
+            action: IssueAction::Bundle {
+                id: "CAD-1".into(),
+                profile: Some("ap_test_1".into()),
+                json: false,
+            },
+        })
+        .unwrap();
+        assert_eq!(verb, "issue_bundle");
+        assert_eq!(args, json!({"id": "CAD-1", "profile_id": "ap_test_1"}));
 
         let (verb, args) = outcome(&Commands::Issue {
             action: IssueAction::Log {

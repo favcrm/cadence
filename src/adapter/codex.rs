@@ -36,7 +36,7 @@ use crate::store::Agent;
 /// Codex's command sandbox cannot open the daemon's Unix socket on this
 /// Linux host. A thread-scoped local MCP server runs beside the provider,
 /// retaining its enrolled process ancestry for Cadence caller checks.
-fn agent_mcp_config(agent: &Agent, log_path: &Path) -> Result<Value> {
+fn agent_mcp_config(env: &ProviderEnv, agent: &Agent, log_path: &Path) -> Result<Value> {
     let state_dir = log_path
         .parent()
         .and_then(Path::parent)
@@ -70,10 +70,23 @@ fn agent_mcp_config(agent: &Agent, log_path: &Path) -> Result<Value> {
         enabled.push(name.clone());
         approvals.insert(name.clone(), json!({"approval_mode": "approve"}));
     }
+    let mut mcp_env = serde_json::Map::new();
+    mcp_env.insert("CADENCE_ALIAS".into(), json!(agent.alias));
+    mcp_env.insert("CADENCE_STATE_DIR".into(), json!(state_dir));
+    if super::is_reviewer_role(&agent.role) {
+        let agent_dir = state_dir.join("agents").join(&agent.alias);
+        for (key, value) in super::reviewer_auth_env(agent, &agent_dir)? {
+            mcp_env.insert(key, json!(value));
+        }
+        let gh_env = super::reviewer_gh_env(env, &agent.role, &agent_dir)?;
+        for (key, value) in gh_env.pairs() {
+            mcp_env.insert(key.clone(), json!(value));
+        }
+    }
     Ok(json!({
         "command": binary,
         "args": ["--state-dir", state_dir, "mcp-agent"],
-        "env": {"CADENCE_ALIAS": agent.alias, "CADENCE_STATE_DIR": state_dir},
+        "env": mcp_env,
         "startup_timeout_sec": 10,
         "enabled_tools": enabled,
         "default_tools_approval_mode": "prompt",
@@ -1122,7 +1135,7 @@ impl ProviderAdapter for CodexAdapter {
             // mutate the operator's global Codex configuration or grant
             // command execution general network access.
             params["config"] = json!({"mcp_servers": {
-                "cadence": agent_mcp_config(agent, &self.log_path)?
+                "cadence": agent_mcp_config(&self.env, agent, &self.log_path)?
             }});
             if let Some(effort) = configured_effort.as_deref() {
                 params["config"]["model_reasoning_effort"] = json!(effort);
@@ -1786,7 +1799,7 @@ mod tests {
         let logs = dir.path().join("logs");
         std::fs::create_dir_all(&logs).unwrap();
         let log_path = logs.join("stderr.log");
-        let config = agent_mcp_config(&agent, &log_path).unwrap();
+        let config = agent_mcp_config(&ProviderEnv::default(), &agent, &log_path).unwrap();
         let enabled: Vec<&str> = config["enabled_tools"]
             .as_array()
             .unwrap()
