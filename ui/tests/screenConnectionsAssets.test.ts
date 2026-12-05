@@ -296,7 +296,17 @@ async function run(): Promise<void> {
     }
     receive(value: unknown): void { this.onmessage?.({ data: value }); }
     // The test compiler targets ES2023, before Promise.withResolvers.
-    reply(): Promise<unknown> { return new Promise(resolve => { this.resolveReply = resolve; }); }
+    reply(): Promise<unknown> {
+      let timer!: ReturnType<typeof setTimeout>;
+      const promise = new Promise<unknown>((resolve, reject) => {
+        this.resolveReply = resolve;
+        timer = setTimeout(() => reject(new Error("Timed out waiting for the frame reply")), 1000);
+      });
+      return promise.finally(() => {
+        clearTimeout(timer);
+        this.resolveReply = null;
+      });
+    }
   }
   function reportFrame(mount: MountReceipt, role: "primary" | "drawer" = "primary"): ReportPort {
     const framePort = new ReportPort();
