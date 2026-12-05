@@ -150,6 +150,7 @@
   white-space: normal;
 }
 .account-usage-table {
+  position: relative;
   overflow-x: auto;
 }
 .account-usage-table table {
