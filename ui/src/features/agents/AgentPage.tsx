@@ -61,7 +61,6 @@ export default function AgentPage({
   roles,
   profiles,
   selectedProfile,
-  emailHref,
   tab,
   routineAgent,
   onTab,
@@ -86,7 +85,6 @@ export default function AgentPage({
   roles: RolesState;
   profiles: HiredProfile[];
   selectedProfile?: HiredProfile;
-  emailHref?: string;
   tab: AgentTab;
   routineAgent?: "assistant";
   onTab: (tab: AgentTab) => void;
@@ -435,13 +433,8 @@ export default function AgentPage({
             <span>{manageSubline}</span>
           </div>
         </div>
-        {(emailHref || showHomeCta || showChannelsCta || (!isCloud && !mailbox)) && (
+        {(showHomeCta || showChannelsCta || (!isCloud && !mailbox)) && (
           <div className="ap-acts">
-            {emailHref && (
-              <Button size="sm" href={emailHref}>
-                {t("Emails")}
-              </Button>
-            )}
             {showHomeCta && (
               <Button variant="primary" size="sm" href="/">
                 {t("Open in Home")}

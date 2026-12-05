@@ -118,7 +118,6 @@ export default function MyAssistantPage({
   operator = false,
   hostedBoard = true,
   scopedRoster = false,
-  agentEmailHref,
   onBack,
   onToast,
   rosterStale = false,
@@ -129,7 +128,6 @@ export default function MyAssistantPage({
   operator?: boolean;
   hostedBoard?: boolean;
   scopedRoster?: boolean;
-  agentEmailHref?: (agentId: string) => string | undefined;
   onBack: () => void;
   onToast: (kind: ToastMsg["kind"], text: string) => void;
   /** The roster shows its last answer because the board isn't answering now. */
@@ -159,7 +157,6 @@ export default function MyAssistantPage({
   const [assistantId, setAssistantId] = useState<string | null>(null);
   const [assistantRead, setAssistantRead] = useState<"reading" | "ready" | "failed">("reading");
   const [assistantAttempt, setAssistantAttempt] = useState(0);
-  const emailHref = assistantRead === "ready" && assistantId ? agentEmailHref?.(assistantId) : undefined;
 
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -557,7 +554,6 @@ export default function MyAssistantPage({
             </div>
           </div>
           <div className="ap-acts">
-            {emailHref && <Button href={emailHref}>{t("Emails")}</Button>}
             <Button href="/?chat=assistant">{t("Open Home")}</Button>
           </div>
         </header>

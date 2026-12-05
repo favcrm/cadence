@@ -120,9 +120,9 @@ async function main() {
   await go(`${folder}/2026-11-02/`);
   await settle(() => host.textContent?.includes("No visible emails on this date"), "another Wiki date loads");
   assert(!drawer(), "the open Home Canvas remains hidden on another date");
+  assert(requests.filter((request) => request.startsWith("/api/artifacts/")).length === readsBeforeWiki, "email routes do not fetch the retained Home artifact");
   await go("/wiki/projects/notes.md/");
-  assert(!drawer(), "the open Home Canvas is hidden on ordinary Wiki");
-  assert(requests.filter((request) => request.startsWith("/api/artifacts/")).length === readsBeforeWiki, "Wiki navigation does not fetch the recent Home artifact");
+  await settle(() => drawer()?.textContent?.includes(artifact.title), "ordinary Wiki keeps the retained chat drawer available");
   await go("/");
   await settle(() => drawer()?.textContent?.includes(artifact.title), "the already-open Home artifact is restored on return");
   await click(drawer()?.querySelector('[aria-label="Close canvas"]') ?? null, "Home Canvas has a close control");

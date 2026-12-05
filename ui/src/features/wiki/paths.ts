@@ -74,7 +74,7 @@ export function wikiAgentEmailRoute(route: Route) {
     : null;
 }
 
-/** The chat drawer belongs to chat, not to the hosted Wiki or its breadcrumbs. */
+/** Only the mailbox owns its own Canvas; other Wiki routes keep the chat drawer. */
 export function wikiHidesChatCanvas(route: Route, agentEmail: boolean): boolean {
-  return agentEmail && route.screen === "wiki";
+  return agentEmail && wikiAgentEmailRoute(route) !== null;
 }
