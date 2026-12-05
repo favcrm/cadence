@@ -869,20 +869,25 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    - **Hosted assigned reviews (autonomous dispatch):** on a hosted org with
      assigned review slots, opening a same-repo, non-draft, non-bot PR,
      marking a draft PR ready (`ready_for_review`), pushing a new head
-     (`synchronize`), or publishing via `managed-publish` automatically
-     dispatches the required review runs (`standards`, `spec`, etc.) via the
+     (`synchronize`), or publishing via managed branch publication automatically
+     dispatches the configured review slots (e.g. `standards`, `spec`) via the
      tenant webhook. Independence is enforced at the profile level (excluding
      the ticket author's profile and any recorded producer profiles) without
-     requiring a manual `audit producer --attest` step on normal PRs. If an
-     already-open PR needs its assigned reviews dispatched or retried (for
+     requiring manual `audit producer --source` attestation on normal PRs. If
+     an already-open PR needs its assigned reviews dispatched or retried (for
      example, after a fleet rollout or transient failure), the **agent**
-     triggers them directly in assistant mode via
-     `cadence --org <org> issue request-review <ID> --project <p> --repo <owner/name> --pr <n> --head <full-sha>`
-     (or MCP tool `issue_request_review`, dispatch/retry only — never
-     `--as-human` and never `--add`/`--remove` slot overrides), or by toggling
-     draft → ready on the same head to re-fire `ready_for_review`. Never ask
-     the operator to run `audit producer --attest --as-human` or
-     `issue request-review --as-human` to start reviews.
+     triggers dispatch via `cadence --org <org> issue request-review <ID>
+     --project <p> --repo <owner/name> --pr <n> --head <full-sha>` or retries a
+     refused/cancelled attempt via `cadence --org <org> issue retry-review <ID>
+     --project <p> --repo <owner/name> --pr <n> --head <full-sha>
+     --assignment-id <id> --generation <n>` (slot overrides remain
+     operator-only; agents never pass `--as-human`, and assistant-mode
+     `issue request-review` / `issue retry-review` or MCP
+     `issue_request_review` requires a CLI build carrying that allowlist —
+     otherwise toggle draft → ready on the same head to re-fire
+     `ready_for_review` or use `issue review request`). Never ask the operator to
+     run `audit producer --source ... --as-human`, `issue request-review
+     --as-human`, or `issue retry-review --as-human` to start reviews.
    - **Attested reviewer:** a non-author principal with an owner-attested
      GitHub login and project eligibility files their own `audit verdict`.
      Two sessions under one principal do not fill two required reviewer slots.
