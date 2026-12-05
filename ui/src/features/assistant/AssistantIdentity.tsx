@@ -24,7 +24,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, ApiError } from "../../lib/api";
-import { useTranslate } from "../../lib/locale";
+import { useLocaleTag, useTranslate } from "../../lib/locale";
 import { sessionKey } from "../../lib/sessionKey";
 import { privateSessionGeneration } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
@@ -360,10 +360,12 @@ export const LOOK_LABEL: Record<AvatarLook, string> = {
 export function AssistantAboutButton({
   className = "",
   profileHref,
+  contextUsage,
   children,
 }: {
   className?: string;
   profileHref?: string;
+  contextUsage?: MasterState["context"];
   children?: ReactNode;
 }) {
   const t = useTranslate();
@@ -383,7 +385,7 @@ export function AssistantAboutButton({
       >
         {children ?? <IconInfo size={14} />}
       </button>
-      {open && <AssistantAboutDialog actor={actor} profileHref={profileHref} onClose={() => setOpen(false)} />}
+      {open && <AssistantAboutDialog actor={actor} profileHref={profileHref} contextUsage={contextUsage} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -391,14 +393,17 @@ export function AssistantAboutButton({
 function AssistantAboutDialog({
   actor,
   profileHref,
+  contextUsage,
   onClose,
 }: {
   actor: AssistantActorValue;
   profileHref?: string;
+  contextUsage?: MasterState["context"];
   onClose: () => void;
 }) {
   const model = actor.model;
   const t = useTranslate();
+  const locale = useLocaleTag();
   const read = actor.read;
   const identity = read.state === "ready" ? read.identity : null;
   const title = actor.scope === null ? t("About the assistant") : actor.scope === "workspace" ? t("About the workspace assistant") : t("About your assistant");
@@ -454,6 +459,16 @@ function AssistantAboutDialog({
             <div data-assistant-model>
               <dt>{t("Model")}</dt>
               <dd className="break-words">{model}</dd>
+            </div>
+          )}
+          {contextUsage?.percent != null && (
+            <div>
+              <dt>{t("Context usage")}</dt>
+              <dd>
+                {Math.round(contextUsage.percent)}%
+                {contextUsage.tokens != null && contextUsage.window != null &&
+                  ` · ${contextUsage.tokens.toLocaleString(locale)} ${t("of")} ${contextUsage.window.toLocaleString(locale)} ${t("tokens of context")}`}
+              </dd>
             </div>
           )}
         </dl>

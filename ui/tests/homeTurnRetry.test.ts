@@ -147,7 +147,7 @@ async function main() {
   await settle();
   assert(commands.at(-1)?.command === "stop" && commands.at(-1)?.message === "turn-b", "the composer's Stop posts the stop for the running turn's own message");
 
-  // The assistant name opens About without a separate settings doorway.
+  // The assistant name opens About with the live context readout.
   await React.act(async () => {
     resources.masterState.write(() => ({ alias: "master", identity: { name: null, tone: null, look: "robot", revision: "fixture" }, provider: "fixture", endpoint_kind: "fixture", live: true,
       model: "claude-sonnet", model_label: "Claude Sonnet", effort: "medium", context: { tokens: 10, window: 200000, percent: 1 },
@@ -160,7 +160,16 @@ async function main() {
   await React.act(async () => { about.click(); });
   const dialog = document.querySelector(`[role="dialog"][aria-label="${about.getAttribute("aria-label")}"]`);
   const close = dialog?.querySelector<HTMLButtonElement>('[aria-label="Close assistant details"]');
-  assert(close, "the name opens the About dialog");
+  assert(dialog && close, "the name opens the About dialog");
+  const usageLabel = Array.from(dialog.querySelectorAll("dt")).find((term) => term.textContent === "Context usage");
+  assert(usageLabel?.nextElementSibling?.textContent === "1% · 10 of 200,000 tokens of context", "About shows the context percentage and token counts");
+  await React.act(async () => {
+    resources.masterState.write((state) => {
+      assert(state, "master state is available before removing context usage");
+      return { ...state, context: null };
+    });
+  });
+  assert(!usageLabel.isConnected, "About omits the context row when usage is unavailable");
   await React.act(async () => { close.click(); });
 
   await render(true);

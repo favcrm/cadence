@@ -1706,7 +1706,7 @@ function MasterHome({
             <div className="assistant-heading-text">
               <div className="assistant-heading-name">
                 <h1 className="text-section font-semibold text-ink-100" data-assistant-name>
-                  <AssistantAboutButton className="assistant-identity-trigger" profileHref={profileHref}>
+                  <AssistantAboutButton className="assistant-identity-trigger" profileHref={profileHref} contextUsage={master.data?.context}>
                     <AssistantFace size={30} active={status.kind === "running"} />
                     <span className="assistant-identity-name">{displayName(actor.read, actor.scope, t)}</span>
                     <IconCaret size={11} className="assistant-identity-chevron" />

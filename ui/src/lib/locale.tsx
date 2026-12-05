@@ -2836,6 +2836,7 @@ Object.assign(zhTW, {
   "Display name": "顯示名稱",
   "Personality": "個性與溝通風格",
   "Belongs to": "屬於",
+  "Context usage": "脈絡用量",
   "This workspace": "此工作區",
   "Not named yet": "尚未命名",
   "Neutral, clear and practical": "中性、清楚且務實",
