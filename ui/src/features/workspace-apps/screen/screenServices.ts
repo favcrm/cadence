@@ -203,6 +203,10 @@ function classifyConnectionRefusal(error: unknown, operation?: RecordCallVerb | 
 }
 function refusal(error: unknown, operation?: RecordCallVerb | RecordSlotVerb): ActionRefusal {
   const status = error instanceof ApiError ? error.status : 0;
+  // A lost answer does not prove a metered report did not run.
+  if (operation === "connections.ads.report.read" && (status === 0 || status >= 500)) {
+    return { code: "report_outcome_unknown", text: "The report outcome could not be verified." };
+  }
   if (operation === "ads.investigation.start") {
     if (status === 0 || status >= 500) return { code: "unavailable", text: "The investigation outcome is unknown." };
     if (status === 409 && error instanceof ApiError) {
