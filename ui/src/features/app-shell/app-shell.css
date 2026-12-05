@@ -277,6 +277,106 @@
   padding: 0.75rem 1rem;
 }
 
+.app-chat-stack,
+.app-chat-activity-host {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.app-chat-stack > *,
+.app-chat-activity-host > * {
+  grid-area: 1 / 1;
+}
+.app-chat-stack > .app-chat[inert],
+.app-chat-activity-view[inert] {
+  visibility: hidden;
+}
+.app-chat-activity-host[hidden] {
+  display: none;
+}
+.app-chat-activity-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.75rem 1rem 0;
+  gap: 0.5rem;
+}
+.app-chat-activity-view > header {
+  flex: none;
+  justify-content: flex-start;
+}
+.app-chat-activity-view h2,
+.app-chat-activity-view h3,
+.app-chat-activity-view p {
+  margin: 0;
+}
+.app-chat-activity-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-block: 0.5rem 0.75rem;
+}
+.app-chat-activity-body > * + * {
+  margin-block-start: 1rem;
+}
+.app-chat-activity-trigger,
+.app-chat-answer-copy,
+.app-id-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.app-chat-answer-copy > svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+}
+.app-chat-activity-trigger > span {
+  padding-inline: 0.3rem;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--color-warn) 12%, transparent);
+  color: var(--color-warn);
+}
+.app-chat-activity-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.app-chat-activity-list > li {
+  padding-block: 0.6rem;
+  border-block-start: 1px solid var(--color-ink-800);
+}
+.app-chat-batch-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+.app-chat-batch-row > button {
+  flex-shrink: 0;
+}
+.app-chat-receipt-actions {
+  width: max-content;
+  margin-block-start: 0.25rem;
+}
+.app-chat-receipt-actions > summary {
+  display: list-item;
+  list-style: none;
+  cursor: pointer;
+}
+.app-chat-receipt-actions > .idtok {
+  margin-inline-start: 0.5rem;
+}
+.app-id-disclosure {
+  vertical-align: baseline;
+}
+
 .app-chat-label {
   margin: 0;
   color: var(--color-ink-500);

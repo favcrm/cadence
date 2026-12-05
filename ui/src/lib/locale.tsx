@@ -6053,6 +6053,8 @@ Object.assign(zhTW, {
   "Retrying…": "正在重試…",
   "Retry Failed Only ({n})": "僅重試失敗項目 ({n})",
   "Batch decision": "批次決定",
+  "Batches": "批次",
+  "Paused batches": "已暫停的批次",
   "1 item": "1 個項目",
   "{n} items": "{n} 個項目",
   "Canvas preview artifact": "畫布預覽產出物",

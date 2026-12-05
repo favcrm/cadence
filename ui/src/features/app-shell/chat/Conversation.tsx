@@ -117,7 +117,7 @@ import AssistantOperations, { matchesPrepareReceipt, notifyAssistantOperationWri
 import ConversationDecisions from "./ConversationDecisions";
 import type { StagedWrite } from "../../decisions/stagedWrite";
 import { conversationDecisions, type DecisionsStore } from "../../decisions/useDecisions";
-import { StagedSourceContext } from "../../../ui/StagedChip";
+import { AppActivityTranscriptContext, StagedSourceContext } from "../../../ui/StagedChip";
 import {
   AssistantActorProvider,
   AssistantFace,
@@ -659,15 +659,14 @@ function restoreAnchor(el: HTMLElement, anchor: { key: string; top: number } | n
   if (now !== anchor.top) el.scrollTop += now - anchor.top;
 }
 
-/** The pane header's copy action: the newest answer's Markdown source, with
- *  a one-shot confirmation in the same icon slot. */
-function CopyAnswerButton({ text, label, copiedLabel }: { text: string; label: string; copiedLabel: string }) {
+/** Copy the already-projected answer, never the raw transcript entry. */
+function CopyAnswerButton({ text, label, copiedLabel, inlineLabel }: { text: string; label: string; copiedLabel: string; inlineLabel?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
       type="button"
-      className="app-chat-iconbtn"
-      data-chat-header-copy
+      className={inlineLabel ? "lnk text-micro app-chat-answer-copy" : "app-chat-iconbtn"}
+      data-chat-header-copy={inlineLabel ? undefined : true}
       aria-label={copied ? copiedLabel : label}
       title={copied ? copiedLabel : label}
       onClick={() => {
@@ -690,6 +689,7 @@ function CopyAnswerButton({ text, label, copiedLabel }: { text: string; label: s
           <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
         </svg>
       )}
+      {inlineLabel && (copied ? copiedLabel : inlineLabel)}
     </button>
   );
 }
@@ -897,6 +897,21 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
   const loaded = thread.data !== null;
   const draftSubject = active.draftSubject;
   const composerKey = `app|${installId}|${convId ?? draftSubject ?? ""}`;
+  const [activityView, setActivityView] = useState<{ key: string; scrollTop: number } | null>(null);
+  const [activityTriggerHost, setActivityTriggerHost] = useState<HTMLDivElement | null>(null);
+  const [activityPaneHost, setActivityPaneHost] = useState<HTMLDivElement | null>(null);
+  const activityOpen = decisionStore !== null && activityView?.key === composerKey;
+  useLayoutEffect(() => {
+    setActivityView((current) => current?.key === composerKey ? current : null);
+  }, [composerKey]);
+  const setActivityOpen = (open: boolean) => {
+    if (open && !activityOpen) {
+      setActivityView({ key: composerKey, scrollTop: listRef.current?.scrollTop ?? 0 });
+    } else if (!open) {
+      if (activityView?.key === composerKey && listRef.current) listRef.current.scrollTop = activityView.scrollTop;
+      setActivityView(null);
+    }
+  };
   // CAD-1279: text typed while the conversation was still resolving lives
   // under the empty-identity key; carry it to the resolved key.
   const prevComposerKey = useRef(composerKey);
@@ -1034,12 +1049,10 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
 
   const items = threadItems(thread.data);
   const { shown, hidden } = visibleWindow(items, limit);
-  // CAD-1865: Home copies an answer from its turn head. The pane renders flat
-  // rows instead, and a per-row button would collide with the CAD-1108
-  // acceptance check (a plain answer row must carry no actionable control), so
-  // the pane's one copy action lives in its header and targets the newest
-  // answer in this conversation.
+  // Native app panes keep their legacy header action. Hosted decision panes
+  // put Copy beside the projected answer and reserve the header for Activity.
   const lastAnswer = useMemo(() => {
+    if (decisionsOn) return null;
     for (let i = items.length - 1; i >= 0; i--) {
       const item = items[i];
       if (item.type !== "answer" || item.entry.text.trim() === "") continue;
@@ -1050,7 +1063,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       return hideIds(item.entry.text);
     }
     return null;
-  }, [items, descriptor]);
+  }, [items, descriptor, decisionsOn]);
   // A prepend (widened window or a fetched page) keeps the reader's row
   // at the same viewport offset, measured after the DOM updated.
   useLayoutEffect(() => {
@@ -2108,7 +2121,8 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
     <PdfPageTarget.Provider value={hosted && canAttach && attachDestination
       ? { key: composerKey, destination: attachDestination, isCurrent: isCurrentUploadOrigin }
       : null}>
-    <div ref={paneRef} className="app-chat" data-chat-pane data-collapsed={collapsed || undefined}>
+    <div className="app-chat-stack">
+    <div ref={paneRef} className="app-chat" data-chat-pane data-collapsed={collapsed || undefined} inert={activityOpen || undefined}>
       <div className="app-chat-head">
         <div
           className="app-chat-title min-w-0"
@@ -2136,6 +2150,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
           </div>
         </div>
         <div className="app-chat-head-tools">
+          {decisionsOn && <div ref={setActivityTriggerHost} />}
           {lastAnswer !== null && (
             <CopyAnswerButton text={lastAnswer} label={t("Copy last answer")} copiedLabel={t("Copied")} />
           )}
@@ -2205,6 +2220,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
         </div>
       )}
       <StagedSourceContext.Provider value={decisionStore}>
+      <AppActivityTranscriptContext.Provider value={decisionStore !== null}>
       <AttachmentNamesContext.Provider value={paneAttachmentNames}>
       <ViewScopeContext.Provider value={viewScope}>
       <ol className="app-chat-list" ref={listRef} onScroll={onListScroll} role="log" aria-live="polite" aria-relevant="additions" aria-label={t("Conversation messages")}>
@@ -2259,6 +2275,8 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
           const safe = view.run.items.filter((item) => !view.cards.includes(item)).map(hideItem);
           const hiddenAnswer = view.answerItem ? hideItem(view.answerItem) : null;
           const answerText = hiddenAnswer?.type === "answer" ? hiddenAnswer.entry.text : null;
+          const canCopyAnswer = decisionsOn && answerText !== null && answerText.trim() !== "" &&
+            view.answerItem?.type === "answer" && !carriesSecret(view.answerItem.entry.text);
           pushRow(
             <li
               className="text-secondary text-ink-300 break-words"
@@ -2279,6 +2297,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
                 previewTransform={redactPreview}
                 after={
                   <>
+                    {canCopyAnswer && <CopyAnswerButton text={answerText} label={t("Copy answer")} copiedLabel={t("Copied")} inlineLabel={t("Copy")} />}
                     {view.cards.map((item) => (
                       <div key={item.key} data-chat-card-row data-item-key={item.key}>
                         {row(item, shown.indexOf(item))}
@@ -2356,11 +2375,14 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       </ol>
       </ViewScopeContext.Provider>
       </AttachmentNamesContext.Provider>
+      </AppActivityTranscriptContext.Provider>
       </StagedSourceContext.Provider>
       <AssistantOperations key={operationScope} installId={installId} contextId={mode.contextId} appPath={mode.appPath ?? null} screenTag={mode.screenTag ?? null} appLabel={mode.appLabel ?? null} canDecide={viewer.operator === true && !viewer.readOnly} connectionRevision={streamRevision} onPendingChange={onOperationState} onPrepareChange={onPrepareState} />
       {decisionsOn && convId !== null && decisionStore !== null && (
         // Members may always-allow their own personal custom MCP writes; shared/non-MCP gates remain enforced server-side.
-        <ConversationDecisions key={`${installId}\u0000${convId}`} canAlwaysAllow={!viewer.readOnly} conversation={convId} store={decisionStore} revision={streamRevision} onPendingChange={onStagedState} onReview={() => onCollapsed(false)} />
+        <ConversationDecisions key={`${installId}\u0000${convId}`} canAlwaysAllow={!viewer.readOnly} conversation={convId} store={decisionStore} revision={streamRevision} onPendingChange={onStagedState} onReview={() => onCollapsed(false)}
+          appActivity={{ triggerHost: activityTriggerHost, paneHost: activityPaneHost, open: activityOpen, onOpenChange: setActivityOpen }}
+        />
       )}
       {unseen > 0 && (
         <button type="button" className="lnk text-label app-chat-jump" onClick={jumpToLatest} data-jump-to-latest>
@@ -2546,6 +2568,8 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
           readOnly: !canSend || binding.error !== null,
         }}
       />
+    </div>
+    {decisionsOn && <div ref={setActivityPaneHost} className="app-chat-activity-host" hidden={!activityOpen} />}
     </div>
     </PdfPageTarget.Provider>
     </ImageConversation.Provider>

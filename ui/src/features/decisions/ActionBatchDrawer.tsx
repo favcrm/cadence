@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
@@ -128,6 +128,46 @@ function BatchItemRow({ item, t }: { item: StagedBatchItem; t: Say }) {
   );
 }
 
+export function BatchDetailPane({ title, subtitle, pills, foot, busy, onClose, children }: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  pills?: ReactNode;
+  foot: ReactNode;
+  busy: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const t = useTranslate();
+  const titleId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    titleRef.current?.focus();
+  }, []);
+  return (
+    <section
+      className="dx-batch-pane"
+      aria-labelledby={titleId}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busy) onClose();
+      }}
+    >
+      <header className="dx-batch-pane-head">
+        <div className="dx-batch-pane-heading">
+          <h3 id={titleId} ref={titleRef} tabIndex={-1}>{title}</h3>
+          {subtitle}
+          {pills && <div className="dx-batch-pane-pills">{pills}</div>}
+        </div>
+        <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={onClose}>{t("Close")}</button>
+      </header>
+      <div className="dx-batch-pane-body">{children}</div>
+      <footer className="dx-batch-pane-foot">{foot}</footer>
+    </section>
+  );
+}
+
 /**
  * AOS-779 (CAD-2894): Owner's slide-over drawer for a grouped ActionBatch write:
  * 5-row sample preview + Canvas artifact link, 1-click Approve Batch / Deny Batch,
@@ -153,6 +193,7 @@ export default function ActionBatchDrawer({
   onContinue,
   onSkip,
   onClose,
+  inPane = false,
 }: {
   write: StagedWrite;
   conversation: string | null;
@@ -173,6 +214,7 @@ export default function ActionBatchDrawer({
   onContinue: () => void;
   onSkip: () => void;
   onClose: () => void;
+  inPane?: boolean;
 }) {
   const t = useTranslate();
   const batch = write.batch!;
@@ -285,7 +327,7 @@ export default function ActionBatchDrawer({
     <>
       <div className="crm-drawer-actions">
         {elsewhere || attempt?.phase === "elsewhere" ? (
-          <button type="button" className="btn btn-sm btn-primary" onClick={onContinue}>
+          <button type="button" className="btn btn-sm btn-primary" aria-disabled={inPane && busy || undefined} onClick={() => { if (!inPane || !busy) onContinue(); }}>
             {t("Continue")}
           </button>
         ) : uncertain ? (
@@ -306,7 +348,7 @@ export default function ActionBatchDrawer({
               aria-disabled={!canApproveOrDeny || undefined}
               aria-busy={approving || undefined}
               title={block !== null ? t(READ_ONLY_COPY) : undefined}
-              onClick={(e) => onApprove(e.detail)}
+              onClick={(e) => { if (!inPane || canApproveOrDeny) onApprove(e.detail); }}
             >
               {approving ? (
                 <>
@@ -324,7 +366,7 @@ export default function ActionBatchDrawer({
               aria-disabled={!canApproveOrDeny || undefined}
               aria-busy={denying || undefined}
               title={block !== null ? t(READ_ONLY_COPY) : undefined}
-              onClick={(e) => onDeny(denyOpen ? denyReason : undefined, e.detail)}
+              onClick={(e) => { if (!inPane || canApproveOrDeny) onDeny(denyOpen ? denyReason : undefined, e.detail); }}
             >
               {denying ? (
                 <>
@@ -344,7 +386,7 @@ export default function ActionBatchDrawer({
             aria-disabled={!canRetryFailed || undefined}
             aria-busy={approving || undefined}
             title={block !== null ? t(READ_ONLY_COPY) : undefined}
-            onClick={(e) => onRetryFailed(e.detail)}
+            onClick={(e) => { if (!inPane || canRetryFailed) onRetryFailed(e.detail); }}
           >
             {approving ? (
               <>
@@ -365,56 +407,46 @@ export default function ActionBatchDrawer({
             {t("Refresh")}
           </button>
         ) : (
-          <button type="button" className="btn btn-sm btn-primary" onClick={onContinue}>
+          <button type="button" className="btn btn-sm btn-primary" aria-disabled={inPane && busy || undefined} onClick={() => { if (!inPane || !busy) onContinue(); }}>
             {t("Continue")}
           </button>
         )}
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost"
-          aria-disabled={busy || undefined}
-          onClick={batch.status === "pending" ? onSkip : onClose}
-        >
-          {batch.status === "pending" ? t("Not now") : t("Close")}
-        </button>
+        {!inPane && (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-disabled={busy || undefined}
+            onClick={batch.status === "pending" ? onSkip : onClose}
+          >
+            {batch.status === "pending" ? t("Not now") : t("Close")}
+          </button>
+        )}
       </div>
-      <span className="crm-drawer-note" aria-live="polite">
+      {!inPane && <span className="crm-drawer-note" aria-live="polite">
         {t("{n} of {m}").replace("{n}", String(at + 1)).replace("{m}", String(total))}
-      </span>
+      </span>}
     </>
   );
 
-  return (
-    <DrawerShell
-      kind="staged"
-      modal
-      trapFocus
-      scrim="board"
-      size="md"
-      preventClose={busy}
-      label={t("Batch decision")}
-      title={<B>{batch.title}</B>}
-      subtitle={
-        <div className="dx-asked">
-          {t("Asked by")} <B>{askedBy(write, t) ?? t("the assistant")}</B>, <B>{via}</B> ·{" "}
-          {ageText(write.createdAt, t)}
-        </div>
-      }
-      pills={
-        <>
-          <span className="s-status-pill" data-tone={statusMeta.tone === "muted" ? undefined : statusMeta.tone} data-batch-status={batch.status}>
-            {statusMeta.label}
-          </span>
-          <span className="dx-domain-chip num">
-            {batch.totalCount === 1
-              ? t("1 item")
-              : t("{n} items").replace("{n}", String(batch.totalCount))}
-          </span>
-        </>
-      }
-      foot={foot}
-      onClose={onClose}
-    >
+  const subtitle = (
+    <div className="dx-asked">
+      {t("Asked by")} <B>{askedBy(write, t) ?? t("the assistant")}</B>, <B>{via}</B> ·{" "}
+      {ageText(write.createdAt, t)}
+    </div>
+  );
+  const pills = (
+    <>
+      <span className="s-status-pill" data-tone={statusMeta.tone === "muted" ? undefined : statusMeta.tone} data-batch-status={batch.status}>
+        {statusMeta.label}
+      </span>
+      <span className="dx-domain-chip num">
+        {batch.totalCount === 1
+          ? t("1 item")
+          : t("{n} items").replace("{n}", String(batch.totalCount))}
+      </span>
+    </>
+  );
+  const body = (
       <div className="wi-panel dx-panel" data-batch-drawer>
         {notice && batch.status !== "running" && (
           <p className={`issue-peek-note ${notice.outcome === "applied" || notice.outcome === "denied" ? "ok" : "warn"} m-0`} role="status">
@@ -624,6 +656,27 @@ export default function ActionBatchDrawer({
           </div>
         )}
       </div>
+  );
+
+  if (inPane) {
+    return <BatchDetailPane title={<B>{batch.title}</B>} subtitle={subtitle} pills={pills} foot={foot} busy={busy} onClose={onClose}>{body}</BatchDetailPane>;
+  }
+  return (
+    <DrawerShell
+      kind="staged"
+      modal
+      trapFocus
+      scrim="board"
+      size="md"
+      preventClose={busy}
+      label={t("Batch decision")}
+      title={<B>{batch.title}</B>}
+      subtitle={subtitle}
+      pills={pills}
+      foot={foot}
+      onClose={onClose}
+    >
+      {body}
     </DrawerShell>
   );
 }
