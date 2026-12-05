@@ -440,6 +440,13 @@ pub(super) fn upload_file_in(
                          Pass --overwrite only to replace it deliberately",
                     ));
                 }
+                (409, Some("path_conflict")) => {
+                    return Err(Error::conflict_coded(
+                        "path_conflict",
+                        "A folder or file already occupies the Wiki upload destination; \
+                         nothing was overwritten. Choose a different path",
+                    ));
+                }
                 _ => {}
             }
         }

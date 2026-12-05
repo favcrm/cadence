@@ -4989,6 +4989,7 @@ fn run_conditional_upload_contract(
     reply: Option<(u16, Value)>,
 ) -> Result<Value> {
     use base64::Engine as _;
+    use std::os::fd::AsRawFd as _;
     let request = &fixture["request"];
     let fields = request["fields"].as_object().unwrap();
     let file = &request["file"];
@@ -5008,6 +5009,14 @@ fn run_conditional_upload_contract(
         let server = scope.spawn(|| {
             let mut paths = Vec::new();
             loop {
+                let mut pending = libc::pollfd {
+                    fd: listener.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: the listener owns the fd and `pending` is one valid pollfd.
+                let ready = unsafe { libc::poll(&mut pending, 1, 5000) };
+                assert_eq!(ready, 1, "waiting for upload request or fixture shutdown");
                 let (socket, _) = listener.accept().unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(5)))
@@ -5043,12 +5052,19 @@ fn run_conditional_upload_contract(
                 paths.push(route);
             }
         });
-        let result = upload_file_in(&dir, &target, path, name, &bytes, overwrite, 3, |_| {});
-        drop(std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap());
-        assert_eq!(
-            server.join().unwrap(),
-            ["/__platform/wiki/authorize", endpoint]
+        let result = std::panic::catch_unwind(|| {
+            upload_file_in(&dir, &target, path, name, &bytes, overwrite, 3, |_| {})
+        });
+        drop(
+            std::net::TcpStream::connect_timeout(
+                &listener.local_addr().unwrap(),
+                Duration::from_secs(2),
+            )
+            .unwrap(),
         );
+        let paths = server.join();
+        let result = result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        assert_eq!(paths.unwrap(), ["/__platform/wiki/authorize", endpoint]);
         result
     })
 }
@@ -5087,6 +5103,28 @@ fn cad3038_upload_create_conflict_is_definite_and_never_retried() {
     assert_eq!(error.kind(), "conflict");
     assert_eq!(error.code(), Some("conflict"));
     assert!(error.to_string().contains("nothing was overwritten"));
+}
+
+#[test]
+fn cad3038_upload_occupied_path_does_not_offer_overwrite() {
+    let fixture = conditional_upload_contract();
+    let error = run_conditional_upload_contract(
+        &fixture,
+        false,
+        Some((
+            409,
+            json!({
+                "code":"path_conflict",
+                "error":"a folder or file already uses that path",
+                "message":"a folder or file already uses that path",
+            }),
+        )),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), "conflict");
+    assert_eq!(error.code(), Some("path_conflict"));
+    assert!(error.to_string().contains("Choose a different path"));
+    assert!(!error.to_string().contains("--overwrite"));
 }
 
 #[test]
@@ -5193,12 +5231,20 @@ fn read_raw_request(socket: std::net::TcpStream) -> (std::net::TcpStream, String
         .unwrap();
     let mut reader = BufReader::new(socket.try_clone().unwrap());
     let mut line = String::new();
-    reader.read_line(&mut line).unwrap();
+    assert_ne!(
+        reader.read_line(&mut line).unwrap(),
+        0,
+        "missing request line"
+    );
     let path = line.split(' ').nth(1).unwrap().to_string();
     let mut length = 0_usize;
     loop {
         line.clear();
-        reader.read_line(&mut line).unwrap();
+        assert_ne!(
+            reader.read_line(&mut line).unwrap(),
+            0,
+            "connection closed before the end of the request headers"
+        );
         if line == "\r\n" {
             break;
         }
