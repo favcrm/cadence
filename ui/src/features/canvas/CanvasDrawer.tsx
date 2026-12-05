@@ -542,10 +542,12 @@ export default function CanvasDrawer({
   hosted = false,
   templateReviewEnabled = false,
   milestonesEnabled = true,
+  hidden = false,
 }: {
   hosted?: boolean;
   templateReviewEnabled?: boolean;
   milestonesEnabled?: boolean;
+  hidden?: boolean;
 }) {
   const t = useTranslate();
   const canvas = useCanvas();
@@ -577,7 +579,7 @@ export default function CanvasDrawer({
   // on its own and shares the strip, but canvasStore never models it.
   const hasBrowser = tabVisible(browser);
   const conversation = canvas.conversation ?? browser.conversation;
-  const open = conversation !== null && ((canvas.open && canvas.tabs.length > 0) || (browser.open && hasBrowser));
+  const open = !hidden && conversation !== null && ((canvas.open && canvas.tabs.length > 0) || (browser.open && hasBrowser));
   const tab = canvas.tabs.find((x) => x.id === canvas.active) ?? canvas.tabs[0] ?? null;
   const showBrowser = isBrowserPanelShown(canvas, browser);
   const rootRef = useRef<HTMLElement | null>(null);
