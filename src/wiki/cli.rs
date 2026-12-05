@@ -69,13 +69,14 @@ pub enum WikiAction {
     },
     /// CAD-913: upload a local file as a wiki blob (remote org only). The
     /// file is read and size-checked locally before any request; a symlink
-    /// is refused. Without `--overwrite` an existing name is refused.
+    /// is refused. Create-only by default; older hosts without support refuse
+    /// rather than overwrite.
     Upload {
         /// The local file (a regular file, not a symlink).
         file: PathBuf,
         /// The logical wiki path to write, e.g. `sources/report.pdf`.
         path: String,
-        /// Replace an existing file at `path`.
+        /// Explicitly allow replacement at `path` on the legacy upload route.
         #[arg(long)]
         overwrite: bool,
     },

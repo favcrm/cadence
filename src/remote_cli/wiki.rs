@@ -5,18 +5,18 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::call::{authorize, call_verb_until};
+use super::call::authorize;
 use super::http::request_timeout;
 use super::protocol::{Surface, AUTH_TIMEOUT, CALL_TIMEOUT, MAX_BODY, WIKI_VERSION};
 use super::reply::{
     classify, explicit_mutation_uncertainty, is_object_body, post_forward_failure, refusal_error,
-    Verdict,
+    refusal_fields, Verdict,
 };
 use super::session::{renewed_credential, Credential};
-use super::{reject, RemoteAnswer, RemoteTarget};
+use super::{reject, RemoteTarget};
 use crate::error::{Error, Result};
 use crate::remote_auth::auth_dir;
 
@@ -251,11 +251,10 @@ fn upload_outcome_unknown(detail: &str) -> Error {
     ))
 }
 
-/// CAD-913: one `POST /__platform/wiki/upload` multipart request — the same
-/// bearer and a fresh `wiki.write` envelope as `call_once`. The envelope rides
-/// in the `X-Cadence-Wiki-Envelope` header (never logged); the body carries
-/// `version`, `action=write_blob` and `path` as form fields and the bytes in
-/// one `file` part. Returns `(status, retry_after, body)` like `post`, so the
+/// One multipart upload with the same bearer and fresh `wiki.write` envelope
+/// as a Wiki call. Only explicit overwrite uses the legacy endpoint. A host
+/// that predates the conditional route cannot ignore `if_rev` and write.
+/// Returns `(status, retry_after, body)` like `post`, so the
 /// caller applies the same `classify` verdicts (wake, conflict, refusal). The
 /// refusal path never surfaces the raw body.
 fn upload_once(
@@ -265,6 +264,7 @@ fn upload_once(
     file_name: &str,
     bytes: &[u8],
     deadline: Instant,
+    overwrite: bool,
 ) -> Result<(u16, Option<u64>, Option<Value>)> {
     let envelope = authorize(
         target,
@@ -281,8 +281,14 @@ fn upload_once(
         ("version", WIKI_VERSION),
         ("action", "write_blob"),
         ("path", logical_path),
+        ("if_rev", "none"),
     ];
-    let body = crate::wiki::upload::build_multipart(&boundary, &fields, file_name, bytes);
+    let (route, fields) = if overwrite {
+        ("/__platform/wiki/upload", &fields[..3])
+    } else {
+        ("/__platform/wiki/upload-conditional", fields.as_slice())
+    };
+    let body = crate::wiki::upload::build_multipart(&boundary, fields, file_name, bytes);
     let timeout = request_timeout(deadline, CALL_TIMEOUT)?;
     let builder = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
@@ -290,7 +296,7 @@ fn upload_once(
         .max_redirects(0)
         .proxy(None);
     let response = crate::issuer_transport::agent(builder)
-        .post(format!("{}/__platform/wiki/upload", target.endpoint))
+        .post(format!("{}{route}", target.endpoint))
         .header("Authorization", format!("Bearer {}", cred.access_token))
         .header("X-Cadence-Wiki-Envelope", envelope.as_str())
         .header(
@@ -320,13 +326,9 @@ fn upload_once(
 
 /// CAD-913 `wiki upload`: send one local file (already read and size-checked
 /// by `wiki::upload::read_local_file`) to the remote wiki at `logical_path`.
-/// Without `overwrite`, the parent is listed first and an existing name is
-/// refused before any upload. The wake loop and verdicts match `call_verb`.
-/// The bearer and the envelope are never printed.
-///
-/// The overwrite check is advisory, not atomic: a file created between the
-/// listing and the upload is replaced. Closing that needs a server-side
-/// create-only precondition, which the upload route does not send yet.
+/// The tenant enforces create-only at publication unless `overwrite` is
+/// explicit. There is no fallback to the legacy upload route. The bearer
+/// and the envelope are never printed.
 pub fn upload_file(
     target: &RemoteTarget,
     logical_path: &str,
@@ -351,24 +353,6 @@ pub fn upload_file(
     )
 }
 
-/// CAD-913: does the parent listing show `name`? Fails closed on an allowlist:
-/// the listing is complete only when it is an object whose keys are exactly
-/// `path` and `entries`, with `entries` an array. Any other key (a paging or
-/// truncation field such as `next_token`, which a denylist would miss), a
-/// missing `entries`, or a non-object body means the listing may be partial,
-/// so a name absent from it proves nothing. The error never includes the
-/// listing contents.
-pub(super) fn listing_taken(body: &Value, name: &str) -> std::result::Result<bool, &'static str> {
-    const KNOWN: &[&str] = &["path", "entries"];
-    const INCOMPLETE: &str = "the listing may be incomplete";
-    let object = body.as_object().ok_or(INCOMPLETE)?;
-    if object.len() != KNOWN.len() || object.keys().any(|k| !KNOWN.contains(&k.as_str())) {
-        return Err(INCOMPLETE);
-    }
-    let items = object["entries"].as_array().ok_or(INCOMPLETE)?;
-    Ok(items.iter().any(|e| e["name"].as_str() == Some(name)))
-}
-
 /// `upload_file` with the credential dir injectable, so the test points it at
 /// a fixture and never touches the real config dir.
 #[allow(clippy::too_many_arguments)]
@@ -388,9 +372,8 @@ pub(super) fn upload_file_in(
             "A managed review session cannot upload wiki files using the member login.",
         ));
     }
-    // The sent bytes are fixed for the whole command. The digest is computed
-    // lazily, once: a preflight, capability or deadline refusal before the
-    // first dispatched upload never hashes them, and a wake retry reuses it.
+    // The sent bytes are fixed for the whole command. Hash them just once
+    // across any pre-forward wake retries.
     let mut expected = None;
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(wake_timeout))
@@ -404,36 +387,6 @@ pub(super) fn upload_file_in(
                 target.org, wake_timeout
             ),
         ));
-    }
-    if !overwrite {
-        let (parent, name) = crate::wiki::upload::split_logical(logical_path);
-        let mut args = Map::new();
-        args.insert("path".into(), json!(parent));
-        let listing = call_verb_until(
-            target,
-            "enumerate",
-            args,
-            deadline,
-            wake_timeout,
-            dir,
-            &note,
-            std::thread::sleep,
-        )?;
-        let RemoteAnswer::Ok(body) = listing else {
-            return Err(reject("remote listing answered a conflict"));
-        };
-        let taken = listing_taken(&body, &name).map_err(|why| {
-            reject(format!(
-                "wiki upload refused: cannot prove '{logical_path}' is free ({why}); \
-                 pass --overwrite to replace it. Nothing was sent"
-            ))
-        })?;
-        if taken {
-            return Err(reject(format!(
-                "wiki upload refused: '{logical_path}' already exists; pass --overwrite \
-                 to replace it. Nothing was sent"
-            )));
-        }
     }
     loop {
         request_timeout(deadline, AUTH_TIMEOUT)?;
@@ -455,12 +408,47 @@ pub(super) fn upload_file_in(
         // retry.
         let (expected_sha256, expected_size) =
             expected.get_or_insert_with(|| (Sha256::digest(bytes), bytes.len() as u64));
-        let (status, retry_after, body) =
-            upload_once(target, &cred, logical_path, file_name, bytes, deadline)?;
+        let (status, retry_after, body) = upload_once(
+            target,
+            &cred,
+            logical_path,
+            file_name,
+            bytes,
+            deadline,
+            overwrite,
+        )?;
         if let Some(code) = explicit_mutation_uncertainty(body.as_ref()) {
             return Err(upload_outcome_unknown(&format!(
                 "the relay reported {code}"
             )));
+        }
+        if !overwrite {
+            match (status, refusal_fields(body.as_ref()).0) {
+                (501, Some("not_implemented")) => {
+                    return Err(Error::invalid(
+                        "not_implemented",
+                        "this workspace does not support create-only Wiki uploads; upgrade the host \
+                         before using the default upload. No legacy upload was attempted",
+                    ));
+                }
+                (409, Some("conflict"))
+                    if body.as_ref().and_then(|b| b["conflict"].as_str()) == Some("if_rev") =>
+                {
+                    return Err(Error::conflict_coded(
+                        "conflict",
+                        "Wiki upload destination already exists; nothing was overwritten. \
+                         Pass --overwrite only to replace it deliberately",
+                    ));
+                }
+                (409, Some("path_conflict")) => {
+                    return Err(Error::conflict_coded(
+                        "path_conflict",
+                        "A folder or file already occupies the Wiki upload destination; \
+                         nothing was overwritten. Choose a different path",
+                    ));
+                }
+                _ => {}
+            }
         }
         // A refusal names the status and the contract's error code only: the
         // raw body could carry anything, so it is never echoed.

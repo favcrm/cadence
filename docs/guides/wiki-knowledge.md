@@ -171,9 +171,16 @@ nothing uploads automatically, and chat attachments never use this path (they
 stay in the user's thread workspace). Limits: 15 MiB per file, regular files
 only (symlinks and FIFOs are refused), no chunking yet.
 
-Without `--overwrite`, the parent folder is listed first and an existing name is
-refused. That check is not atomic: a file created between the listing and the
-upload can still be replaced. Use `--overwrite` only for files you control.
+Without `--overwrite`, the host publishes the file only if the destination is
+free at that moment. If another writer creates it first, the upload returns
+a conflict and leaves the existing file intact.
+
+The default requires a host with conditional upload support (AOS-877).
+Older hosts refuse the upload; the CLI never falls back to an unconditional
+write. Upgrade the host before using the default. Use `--overwrite` only
+when you intend to replace a file you control; it keeps the existing upload
+route and permissions. If an upload response is lost, check the destination
+before trying again. The CLI does not repeat an uncertain write.
 
 ### Recursive copy (`wiki cp`)
 

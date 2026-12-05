@@ -312,6 +312,7 @@ pub(super) fn call_verb_in(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn call_verb_until(
     target: &RemoteTarget,
