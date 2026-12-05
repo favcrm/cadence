@@ -1,6 +1,8 @@
 import { parseChild, recordArgsLimit, RECORD_CALL_VERBS, RECORD_SLOT_VERBS, type ScreenPush } from "../src/features/workspace-apps/screen/screenProtocol";
 import { parseMount, ScreenChannel, type MountReceipt } from "../src/features/workspace-apps/screen/screenLifecycle";
 import { recordServices } from "../src/features/workspace-apps/screen/screenServices";
+import { displayEpoch } from "../src/features/workspace-apps/screen/screenDisplayCache";
+import { readOnlyReceipt } from "../src/features/workspace-apps/screen/screenReadOnly";
 
 // CAD-2263: a screen declaring `records.batch` and `records.aggregate` must
 // mount, and the board must forward both calls to the hosted worker instead of
@@ -131,6 +133,32 @@ async function run(): Promise<void> {
   assert.equal(requests[2]?.action_token, TOKEN, "merge uses the current mount's token");
   assert.equal(JSON.stringify(requests[2]?.args), JSON.stringify(MERGE_ARGS), "merge preserves both revision guards");
   assert.equal(refused, 0, "the mount is not retired");
+
+  const review = "minutes.review";
+  const reviewReceipt = { ...receipt, operations: ["records.show", review] };
+  assert.ok(parseMount(reviewReceipt, "app"), "the mounted host admits the declared review verb");
+  assert.equal(readOnlyReceipt(reviewReceipt).operations?.includes(review), false, "read-only frames cannot draft or approve minutes");
+  assert.equal(recordArgsLimit(review), 49152, "review keeps the normal record-write size limit");
+  const draftArgs = { op: "draft", record_id: "mtg_demo", expected_revision: 4, request_id: "49d47b31-26ff-4d68-8280-a36bb4bae717", locale: "en" };
+  assert.equal(parseChild({ v: 2, op: "call", id: "minutes", verb: review, args: draftArgs }, ["records.show"]), null, "an ungranted review is not parsed");
+  const parsed = parseChild({ v: 2, op: "call", id: "minutes", verb: review, args: draftArgs }, [review]);
+  assert.ok(parsed?.op === "call" && parsed.verb === review, "review parses as an admitted call");
+  const domain = "meeting-review";
+  const reviewServices = recordServices(reviewReceipt, domain, { current: () => true, refused: () => { refused += 1; }, command: () => {} });
+  const startEpoch = displayEpoch(domain);
+  assert.ok((await reviewServices.call(review, draftArgs)).ok, "draft requests use the record-services relay");
+  assert.equal(JSON.stringify(requests.at(-1)?.args), JSON.stringify(draftArgs), "the review request retains the exact base revision");
+  assert.equal(requests.at(-1)?.action_token, TOKEN, "review is scoped to the live mount token");
+  assert.equal(displayEpoch(domain), startEpoch, "a draft does not invalidate saved record reads");
+  globalThis.fetch = (() => Promise.resolve(new Response(JSON.stringify({ error: "revision_conflict" }), { status: 409 }))) as typeof fetch;
+  const stale = await reviewServices.call(review, draftArgs);
+  assert.ok(!stale.ok && stale.refusal.code === "conflict", "stale revisions reach the editor as a conflict");
+  globalThis.fetch = (() => Promise.resolve(new Response(JSON.stringify({ code: "uncertain", error: "Draft generation not confirmed." }), { status: 409 }))) as typeof fetch;
+  const uncertain = await reviewServices.call(review, draftArgs);
+  assert.ok(!uncertain.ok && uncertain.refusal.code === "uncertain", "unconfirmed generation is not confused with a changed revision");
+  globalThis.fetch = (() => Promise.resolve(new Response(JSON.stringify({ state: "applied", record: { revision: 5 } })))) as typeof fetch;
+  assert.ok((await reviewServices.call(review, { op: "decision", record_id: "mtg_demo", proposal_id: "proposal-1", decision: "approve" })).ok);
+  assert.ok(displayEpoch(domain) > startEpoch, "confirmed writes invalidate saved record reads");
 }
 
 run().catch(error => { throw error; });

@@ -256,6 +256,16 @@ function refusal(error: unknown, operation?: RecordCallVerb | RecordSlotVerb): A
   // conflict, so collapsing it would strand the panel in an unusable state.
   if (operation?.startsWith("campaign-work.") && status === 409 && error instanceof ApiError && error.code === "stale_revision")
     return { code: "stale_revision", text: "These campaign work details changed. Reload them before saving again." };
+  if (operation === "minutes.review" && status === 409 && error instanceof ApiError) {
+    switch (error.code) {
+      case "uncertain": return { code: error.code, text: "Draft generation is unconfirmed. Retry the same request to check its outcome." };
+      case "write_applied_access_changed":
+      case "write_applied_receipt_unavailable":
+        return { code: error.code, text: "This approval was saved, but its updated record is unavailable. Reload the meeting." };
+      case "review_pending": return { code: error.code, text: "A review is already awaiting approval. Reload the meeting." };
+      case "review_closed": return { code: error.code, text: "That review has already been decided. Reload the meeting." };
+    }
+  }
   if (operation === "sends.approve" && error instanceof ApiError && error.code === "no_recipients") return { code: "no_recipients", text: "No one in this audience can be emailed." };
   const connRefusal = classifyConnectionRefusal(error, operation);
   if (connRefusal) return connRefusal;
@@ -514,7 +524,10 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
         // CRM observations belong to the current thread and current CRM ACL;
         // never put them in WABA's display cache or its next frame's PUSH.
         if (!crmLinkage) {
-          if (WRITES.has(operation)) invalidateDisplay(domain);
+          if (operation === "minutes.review") {
+            // Drafts and approval receipts are private responses, not display observations.
+            if (object(data) && data.state === "applied") invalidateDisplay(domain);
+          } else if (WRITES.has(operation)) invalidateDisplay(domain);
           else if (operation !== "catalog.status" && operation !== "connections.connect" && operation !== "connections.ads.campaigns" && receipt.display_scope_key) observeRead(receipt.display_scope_key, receipt.display_session_key!, domain, operation, args, data, epoch);
         }
         return { ok: true, data };
