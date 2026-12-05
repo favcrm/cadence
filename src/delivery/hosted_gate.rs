@@ -2793,7 +2793,7 @@ pub fn approval_request_create(
     approval_request_create_answer(&body, project, issue, repo, pr, head)
 }
 
-pub(crate) fn approval_request_create_answer(
+pub fn approval_request_create_answer(
     body: &Value,
     project: &str,
     issue: &str,
@@ -2811,11 +2811,11 @@ pub(crate) fn approval_request_create_answer(
             .filter(|v| v.is_object())
             .ok_or_else(|| refuse(format!("`{verb}` receipt has no request object")))?;
         let id = row_text(req, "id", verb)?;
-        if !id.starts_with("apr_") {
+        if !id.starts_with("apr_") || id.len() <= 4 {
             return Err(refuse(format!("`{verb}` receipt has malformed id '{id}'")));
         }
         let short_code = row_text(req, "short_code", verb)?;
-        if !short_code.starts_with("APR-") {
+        if !short_code.starts_with("APR-") || short_code.len() <= 4 {
             return Err(refuse(format!(
                 "`{verb}` receipt has malformed short_code '{short_code}'"
             )));
@@ -2848,7 +2848,11 @@ pub fn approval_request_read(target: &RemoteTarget, wake_timeout: u64, id: &str)
         "approval_request_read",
         args(&[("id", json!(id))]),
     )?;
-    if body["ok"].as_bool() != Some(true) || !body["request"].is_object() {
+    if body["ok"].as_bool() != Some(true)
+        || !body["request"]["id"]
+            .as_str()
+            .is_some_and(|req_id| req_id.starts_with("apr_") && req_id.len() > 4)
+    {
         return Err(refuse(format!(
             "`approval_request_read` returned malformed reply: {}",
             short(&body)

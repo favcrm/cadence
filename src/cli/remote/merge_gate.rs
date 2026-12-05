@@ -669,6 +669,17 @@ pub(super) fn merge_gate(
                     "`delivery request-enqueue --wait` requires `--timeout` between 1 and 86400 seconds; nothing was sent",
                 ));
             }
+            if let Some(raw_summary) = summary {
+                let trimmed = raw_summary.trim();
+                if trimmed.is_empty()
+                    || trimmed.len() > 280
+                    || raw_summary.bytes().any(|b| b < 0x20 || b == 0x7f)
+                {
+                    return Err(Error::usage(
+                        "`--summary` must be 1..=280 printable non-control characters; nothing was sent",
+                    ));
+                }
+            }
             let repo = repo_or_origin(repo)?;
             let head = full_head(head)?;
             let binding = GateBinding::new(project, &repo, issue, *pr, &head)?;
@@ -682,10 +693,15 @@ pub(super) fn merge_gate(
             actions.push("enqueue");
             let summary_text = summary
                 .clone()
-                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string())
                 .unwrap_or_else(|| {
+                    let prefix = if *no_approve {
+                        "Enqueue"
+                    } else {
+                        "Approve & enqueue"
+                    };
                     format!(
-                        "Approve & enqueue {}#{} ({}) for {}",
+                        "{prefix} {}#{} ({}) for {}",
                         binding.repo,
                         binding.pr,
                         &binding.head[..12],
@@ -707,10 +723,13 @@ pub(super) fn merge_gate(
             let id = req["id"].as_str().unwrap_or_default().to_string();
             let short_code = req["short_code"].as_str().unwrap_or_default().to_string();
             let url = req["url"].as_str().unwrap_or_default().to_string();
+            let clean_short_code = sanitize_terminal_line(&short_code);
+            let clean_id = sanitize_terminal_line(&id);
+            let clean_url = sanitize_terminal_line(&url);
             if *wait && req["state"].as_str() == Some("pending") {
                 if !*json {
                     eprintln!(
-                        "Waiting for operator decision on {short_code} ({id})\n  Board: {url}\n  CLI:   cadence --org {} approve {short_code}",
+                        "Waiting for operator decision on {clean_short_code} ({clean_id})\n  Board: {clean_url}\n  CLI:   cadence --org {} approve {clean_short_code}",
                         target.org
                     );
                 }
@@ -718,20 +737,36 @@ pub(super) fn merge_gate(
                     .checked_add(Duration::from_secs(*timeout))
                     .ok_or_else(|| Error::rejected("invalid `--timeout` duration"))?;
                 loop {
-                    if Instant::now() >= deadline {
+                    let now = Instant::now();
+                    if now >= deadline {
                         return Err(Error::rejected(format!(
-                            "timed out after {timeout}s waiting for operator approval on {short_code} ({id})"
+                            "timed out after {timeout}s waiting for operator approval on {clean_short_code} ({clean_id})"
                         )));
                     }
-                    std::thread::sleep(Duration::from_secs(3));
+                    std::thread::sleep(
+                        deadline
+                            .saturating_duration_since(now)
+                            .min(Duration::from_secs(3)),
+                    );
                     let current = hosted_gate::approval_request_read(target, wake_timeout, &id)?;
+                    if current["request"]["id"].as_str() != Some(id.as_str())
+                        || !current["request"]["head"]
+                            .as_str()
+                            .is_some_and(|h| h.eq_ignore_ascii_case(&binding.head))
+                    {
+                        return Err(Error::rejected(format!(
+                            "`approval_request_read` receipt no longer matches {clean_id} at {}",
+                            binding.head
+                        )));
+                    }
                     if current["request"]["state"].as_str() != Some("pending") {
                         doc = current;
                         break;
                     }
                 }
             }
-            let final_state = doc["request"]["state"].as_str().unwrap_or("pending");
+            let final_state =
+                sanitize_terminal_line(doc["request"]["state"].as_str().unwrap_or("pending"));
             let exit_code = if *wait && final_state != "approved" {
                 1
             } else {
@@ -741,7 +776,7 @@ pub(super) fn merge_gate(
                 return Ok(printed((doc, exit_code)));
             }
             println!(
-                "Approval request {short_code} ({id}): {final_state}\n  Project/Issue: {} / {}\n  PR/Head:       {}#{} @ {}\n  Actions:       {}\n  Board URL:     {url}\n  Approve CLI:   cadence --org {} approve {short_code}",
+                "Approval request {clean_short_code} ({clean_id}): {final_state}\n  Project/Issue: {} / {}\n  PR/Head:       {}#{} @ {}\n  Actions:       {}\n  Board URL:     {clean_url}\n  Approve CLI:   cadence --org {} approve {clean_short_code}",
                 binding.project,
                 binding.issue,
                 binding.repo,
@@ -765,6 +800,10 @@ pub(super) fn merge_gate(
                 return Err(Error::usage(
                     "`--pending` lists open requests and cannot be combined with `<ID_OR_CODE>`, `--reject`, `--yes`, or `--source`",
                 ));
+            } else if id.is_some() && project.is_some() {
+                return Err(Error::usage(
+                    "`--project` only filters `--pending` lists and cannot be combined with `<ID_OR_CODE>`",
+                ));
             } else if !*pending && id.is_none() && (*reject || *yes || source.is_some()) {
                 return Err(Error::usage(
                     "pass `<ID_OR_CODE>` with `--reject`, `--yes`, or `--source`, or pass `--pending` to list requests",
@@ -785,15 +824,17 @@ pub(super) fn merge_gate(
                     println!("No pending approval requests on org `{}`.", target.org);
                 } else {
                     for row in rows {
-                        let code = row["short_code"].as_str().unwrap_or("-");
-                        let rid = row["id"].as_str().unwrap_or("-");
-                        let rproj = row["project"].as_str().unwrap_or("-");
-                        let rissue = row["issue"].as_str().unwrap_or("-");
-                        let rrepo = row["repo"].as_str().unwrap_or("-");
+                        let code =
+                            sanitize_terminal_line(row["short_code"].as_str().unwrap_or("-"));
+                        let rid = sanitize_terminal_line(row["id"].as_str().unwrap_or("-"));
+                        let rproj = sanitize_terminal_line(row["project"].as_str().unwrap_or("-"));
+                        let rissue = sanitize_terminal_line(row["issue"].as_str().unwrap_or("-"));
+                        let rrepo = sanitize_terminal_line(row["repo"].as_str().unwrap_or("-"));
                         let rpr = row["pr"].as_u64().unwrap_or(0);
-                        let rhead = row["head"].as_str().unwrap_or("-");
-                        let rhead_short = rhead.get(..12).unwrap_or(rhead);
-                        let rsummary = row["summary"].as_str().unwrap_or("");
+                        let rhead = sanitize_terminal_line(row["head"].as_str().unwrap_or("-"));
+                        let rhead_short = rhead.get(..12).unwrap_or(&rhead);
+                        let rsummary =
+                            sanitize_terminal_line(row["summary"].as_str().unwrap_or(""));
                         println!(
                             "{code} ({rid})  {rproj}/{rissue}  {rrepo}#{rpr}@{rhead_short}  {rsummary}"
                         );
@@ -809,30 +850,34 @@ pub(super) fn merge_gate(
             }
             let read = hosted_gate::approval_request_read(target, wake_timeout, target_id)?;
             let req = &read["request"];
-            let state = req["state"].as_str().unwrap_or("unknown");
-            let canon_id = req["id"].as_str().unwrap_or(target_id);
-            let short_code = req["short_code"].as_str().unwrap_or(target_id);
+            let state = sanitize_terminal_line(req["state"].as_str().unwrap_or("unknown"));
+            let raw_canon_id = req["id"].as_str().unwrap_or(target_id);
+            let canon_id = sanitize_terminal_line(raw_canon_id);
+            let short_code =
+                sanitize_terminal_line(req["short_code"].as_str().unwrap_or(target_id));
             if state != "pending" {
                 return Err(Error::rejected(format!(
                     "approval request {short_code} ({canon_id}) is already `{state}`; nothing was sent"
                 )));
             }
-            let rproj = req["project"].as_str().unwrap_or("-");
-            let rissue = req["issue"].as_str().unwrap_or("-");
-            let rrepo = req["repo"].as_str().unwrap_or("-");
+            let rproj = sanitize_terminal_line(req["project"].as_str().unwrap_or("-"));
+            let rissue = sanitize_terminal_line(req["issue"].as_str().unwrap_or("-"));
+            let rrepo = sanitize_terminal_line(req["repo"].as_str().unwrap_or("-"));
             let rpr = req["pr"].as_u64().unwrap_or(0);
-            let rhead = req["head"].as_str().unwrap_or("-");
-            let rsummary = req["summary"].as_str().unwrap_or("");
-            let rurl = req["url"].as_str().unwrap_or("");
-            let ractions = req["actions"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default();
+            let rhead = sanitize_terminal_line(req["head"].as_str().unwrap_or("-"));
+            let rsummary = sanitize_terminal_line(req["summary"].as_str().unwrap_or(""));
+            let rurl = sanitize_terminal_line(req["url"].as_str().unwrap_or(""));
+            let ractions = sanitize_terminal_line(
+                &req["actions"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default(),
+            );
             println!(
                 "Request:   {short_code} ({canon_id})\nProject:   {rproj} / {rissue}\nTarget:    {rrepo}#{rpr} @ {rhead}\nActions:   {ractions}\nSummary:   {rsummary}\nBoard URL: {rurl}"
             );
@@ -863,7 +908,7 @@ pub(super) fn merge_gate(
             let decided = hosted_gate::approval_request_decide(
                 target,
                 wake_timeout,
-                canon_id,
+                raw_canon_id,
                 decision,
                 source.as_deref(),
             )
@@ -875,7 +920,8 @@ pub(super) fn merge_gate(
                     "cadence login --audit-approve",
                 )
             })?;
-            let outcome_state = decided["state"].as_str().unwrap_or(decision);
+            let outcome_state =
+                sanitize_terminal_line(decided["state"].as_str().unwrap_or(decision));
             println!("Decision recorded for {short_code} ({canon_id}): {outcome_state}");
             Some(0)
         }
@@ -887,6 +933,13 @@ pub(super) fn merge_gate(
 /// would act as the owner (the CAD-1586 rule in [`super::run`]). It covers the merge
 /// approval, the project eligibility map and the workspace identity
 /// attestation: each decides whose verdicts count.
+pub(super) fn sanitize_terminal_line(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 pub(super) fn refuse_managed(target: &RemoteTarget, command: &str) -> Result<()> {
     if target.identity.is_some()
         || env::var_os("CADENCE_ALIAS").is_some()
