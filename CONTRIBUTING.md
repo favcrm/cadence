@@ -23,9 +23,9 @@ briefing; an external session must not borrow a native alias or turn token.
 
 ## Fast feedback
 
-Use a stable Rust toolchain with rustfmt/clippy, Python 3.11+ for script checks
-(the recipe validator uses standard-library `tomllib`), and
-Node 22 with Bun 1.4.4, as declared in [ui/package.json](ui/package.json).
+Use the checkout’s [pinned Rust toolchain](rust-toolchain.toml) with
+rustfmt/clippy, and Python 3.11+ for script checks. For the board, use Node 22
+and the Bun version pinned in [ui/package.json](ui/package.json).
 Install UI dependencies with `bun install --cwd ui --frozen-lockfile`.
 The [nextest installer](scripts/install-cadence-nextest) and
 [runner](scripts/cadence-nextest) pin and verify the test executable.
@@ -43,11 +43,12 @@ For UI changes, run `bun run --cwd ui typecheck`, `bun run --cwd ui test:url-sta
 frontend test directory. Use `bun run --cwd ui test` when that alias is available in
 the checked-out package scripts.
 
-Select the affected Rust test binary and a meaningful filter, and run it on
-Boat:
+Select the affected Rust target and a meaningful filter, and run it on Boat.
+Use the daemon library for daemon tests and `suite` for CLI integration:
 
 ```bash
-scripts/boat-build -- cargo test --locked --features test-seam --test daemon <FILTER> -- --test-threads 1
+scripts/boat-build -- cargo test --locked --features test-seam -p cadence-daemon --lib <FILTER> -- --test-threads 1
+scripts/boat-build -- cargo test --locked --features test-seam -p cadence-cli --test suite <FILTER> -- --test-threads 1
 ```
 
 `scripts/boat-build` keeps one sandbox for this worktree. The first run sends a
@@ -181,11 +182,12 @@ Choose tests by the changed contract:
 
 - Pure state/decision tests give quick feedback without process startup or waits.
 - Focused integration tests prove process, socket, HTTP and persistence wiring.
-- CI checks the full test inventory and runs the required suite with `test-seam`.
-  Default-feature checks retain real caller-identity coverage; the debug-only
-  seam must never appear in release builds. The `ui` feature embeds a previously
-  built SPA, so avoid `--all-features`; the retired `e2e` journey tier used to
-  add its own release/Node/browser prerequisites.
+- [Changed-tests](.github/workflows/changed-tests.yml) runs the affected daemon
+  and CLI integration tests on a PR. The [suite workflow](.github/workflows/tests.yml)
+  runs on a schedule and on demand. Default-feature checks retain real
+  caller-identity coverage; `test-seam` must not appear in release builds.
+  The `ui` feature embeds a built SPA, so do not use `--all-features` as a
+  substitute for selecting the right test features.
 
 Retain real timing budgets and operator-lineage proofs. A new or changed
 enforced rule ships with one independent acceptance check proving the bad

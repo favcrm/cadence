@@ -27,6 +27,40 @@ default-members = [
 ]
 resolver = "2"
 
+[workspace.dependencies]
+aho-corasick = "1"
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+clap = { version = "4.5", features = ["derive"] }
+getrandom = "0.3"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+jsonschema = { version = "=0.56.0", default-features = false }
+libc = "0.2"
+p256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+regex = "1"
+ring = { version = "0.17", default-features = false }
+rusqlite = { version = "0.32", features = ["bundled", "backup", "hooks"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls-pemfile = { version = "2" }
+serde = { version = "1", features = ["derive"] }
+# Frozen app/agent identity receipts must survive production JSON reads.
+# Dev-only jsonschema also enables this feature, masking release drift.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_yaml = "0.9"
+sha2 = "0.10"
+shlex = "2.0.1"
+signal-hook = "0.3"
+tempfile = "3"
+tiny_http = "0.12"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+unicode-normalization = "0.1"
+ureq = { version = "3.4.2", default-features = false, features = ["json", "rustls"] }
+uuid = { version = "1", features = ["v4", "v5"] }
+
 [lib]
 name = "cadence_agent"
 path = "src/lib.rs"
@@ -88,67 +122,56 @@ native-fixture-admission = []
 # against real AOS test handlers; never part of ordinary `cargo test`.
 cli-runtime-test = ["test-seam"]
 
-# CAD-1727: the one integration-test binary; the remaining `tests/*.rs`
-# files are its modules. cad1703 keeps its `#![cfg(feature = "test-seam")]`
-# gate as a module attribute, so no required-features entry is needed.
-
-# CAD-1727: these checks re-exec `current_exe()` with `--exact <fn>`; the
-# child filter only matches an unprefixed test name, which a module of
-# `suite` no longer has. Keep each as its own declared target instead of
-# editing acceptance checks written by reviewers.
-
 [dependencies]
 cadence-core = { path = "crates/cadence-core", features = ["custody-crypto"] }
 cadence-git = { path = "crates/cadence-git" }
-clap = { version = "4.5", features = ["derive"] }
-serde = { version = "1", features = ["derive"] }
-# Frozen app/agent identity receipts must survive production JSON reads.
-# Dev-only jsonschema also enables this feature, masking release drift.
-serde_json = { version = "1", features = ["float_roundtrip"] }
-serde_yaml = "0.9"
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
 # `backup`: the SQLite online backup API for `cadence backup`/`export` (CAD-314).
-rusqlite = { version = "0.32", features = ["bundled", "backup", "hooks"] }
-uuid = { version = "1", features = ["v4", "v5"] }
-sha2 = "0.10"
-libc = "0.2"
+rusqlite.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+libc.workspace = true
 # Kernel CSPRNG, portable across linux/macos/*bsd — `libc::getrandom`
 # itself does not exist on macOS.
-getrandom = "0.3"
-signal-hook = "0.3"
-tiny_http = "0.12"
+getrandom.workspace = true
+signal-hook.workspace = true
+tiny_http.workspace = true
 # Pure-Rust QR for `ui tailscale status` — no image/svg renderers.
 qrcode = { version = "0.14.1", default-features = false }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
-tempfile = "3"
-toml = "0.8"
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tungstenite.workspace = true
+tempfile.workspace = true
+toml.workspace = true
 # CAD-109 secret scan: the vendored gitleaks rule pack is RE2 syntax, which
 # the regex crate accepts as-is (no lookarounds or backreferences).
-regex = "1"
+regex.workspace = true
 # CAD-580: wiki paths are NFC-normalized before they hit the filesystem.
-unicode-normalization = "0.1"
+unicode-normalization.workspace = true
 # CAD-396: redact every turn token/generation from an export in one pass.
-aho-corasick = "1"
-ureq = { version = "3.4.2", default-features = false, features = ["json", "rustls"] }
+aho-corasick.workspace = true
+ureq.workspace = true
 # CAD-526: the platform's board-identity assertions are compact Ed25519
 # JWSs — `ring` verifies them (the same 0.17.14 rustls already compiles;
 # verify-only, so no default features); `base64` decodes the JWS parts and
 # JWKS `x` keys (the single 0.23.1 ureq already uses; `alloc` suffices).
-ring = { version = "0.17", default-features = false }
-base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+ring.workspace = true
+base64.workspace = true
 # CAD-785: host-custodied SMTP submission — direct TLS (465) and
 # mandatory STARTTLS (587) with webpki-root certificate verification.
 # No plaintext fallback exists anywhere in the send path.
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls.workspace = true
 webpki-roots = { version = "1" }
 # Decode retained CDN bytes before issuing an image asset receipt.
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+image.workspace = true
 ammonia = "4"
-chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz.workspace = true
+chrono.workspace = true
 # CAD-1423: P-256 point check for push subscription keys (already in the lock).
-p256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+p256.workspace = true
 # CAD-1128: dedicated encrypted-SQLite custody — XChaCha20-Poly1305
 # envelope (RustCrypto AEAD, alloc-only) over zeroized key handling.
 # `ring` above stays the JWS verifier; no second crypto stack is
@@ -157,16 +180,13 @@ chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 roxmltree = "=0.21.2"
 
-# CAD-1073: the legacy e2e target was retired with the suite; the
-# safety-floor binary in tests/ is autodiscovered and needs no entry.
-
 [dev-dependencies]
 zeroize = { version = "=1.9.0", default-features = false, features = ["alloc"] }
-jsonschema = { version = "=0.56.0", default-features = false }
-shlex = "2.0.1"
+jsonschema.workspace = true
+shlex.workspace = true
 # CAD-785: the isolated synthetic SMTP tests terminate test-only TLS in
 # test code (the fake server side). Production sends never touch this.
-rustls-pemfile = { version = "2" }
+rustls-pemfile.workspace = true
 
 # Lanes build privately (CAD-174: a shared target let one lane overwrite
 # another's `libcadence_agent` mid-run), so every lane pays for its own
