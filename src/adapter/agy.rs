@@ -115,13 +115,15 @@ fn build_command(
     }
     let is_reviewer = super::is_reviewer_role(&agent.role);
     // `--mode plan` prepends `/plan` in `agy`, which stalls `cadence issue claim`
-    // and `submit` behind a planning turn past `LOCAL_REVIEW_CLAIM_TIMEOUT_MS`.
-    // Use `--mode auto` with `--sandbox` so reviewers execute CLI verification
-    // immediately under terminal sandbox restrictions while preserving
+    // and `submit` behind a planning turn past `LOCAL_REVIEW_CLAIM_TIMEOUT_MS`,
+    // and `--mode auto` fails on Linux hosts with `kernel.apparmor_restrict_unprivileged_userns = 1`
+    // (printing a warning and falling back to plan mode). Use `--mode accept-edits`
+    // with `--sandbox` so reviewers execute CLI verification immediately while
     // daemon-enforced read-only isolation (`reviewer_gh_env`, `empty-auth`,
-    // assignment-scoped `reviewer_read_only` 403 gate, read-only worktree).
+    // assignment-scoped `reviewer_read_only` 403 gate, read-only worktree, `--sandbox`)
+    // preserves confinement.
     let mode = if is_reviewer {
-        "auto"
+        "accept-edits"
     } else {
         match params.get("permission_mode") {
             None | Some(Value::Null) => "auto",
@@ -740,18 +742,18 @@ mod tests {
             "{plain_cmd:?}"
         );
 
-        // Reviewer role ALWAYS forces --mode auto --sandbox (once), ignoring params.permission_mode and sandbox: false.
+        // Reviewer role ALWAYS forces --mode accept-edits --sandbox (once), ignoring params.permission_mode and sandbox: false.
         let mut reviewer = test_agent(
             "rev-1",
             "reviewer",
             cwd,
-            json!({"permission_mode": "accept-edits", "sandbox": false}),
+            json!({"permission_mode": "auto", "sandbox": false}),
         );
         reviewer.thread_id = Some("conv-existing-99".to_string());
         let rev_cmd =
             build_command(&env, &reviewer, stored_session_id(&reviewer).as_deref()).unwrap();
         assert!(
-            rev_cmd.windows(2).any(|w| w == ["--mode", "auto"]),
+            rev_cmd.windows(2).any(|w| w == ["--mode", "accept-edits"]),
             "{rev_cmd:?}"
         );
         assert_eq!(
@@ -880,7 +882,7 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn reviewer_forces_auto_sandbox_mode_and_pins_gh_and_empty_auth_and_mismatch_fences() {
+    fn reviewer_forces_accept_edits_sandbox_mode_and_pins_gh_and_empty_auth_and_mismatch_fences() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
         std::fs::create_dir_all(state.join("agents")).unwrap();
@@ -937,7 +939,10 @@ for line in sys.stdin:
             .iter()
             .filter_map(|v| v.as_str().map(str::to_string))
             .collect();
-        assert!(argv.windows(2).any(|w| w == ["--mode", "auto"]), "{argv:?}");
+        assert!(
+            argv.windows(2).any(|w| w == ["--mode", "accept-edits"]),
+            "{argv:?}"
+        );
         assert!(argv.iter().any(|a| a == "--sandbox"), "{argv:?}");
         assert!(cap["gh_config"].as_str().unwrap().contains("gh-review"));
         assert_eq!(cap["gh_token"].as_str(), Some(""));

@@ -157,22 +157,39 @@ pub(super) fn dispatch(state_dir: PathBuf, command: Commands) -> Result<i32> {
                 print_json(&self_inbox_payload(&show, kind));
                 return Ok(0);
             }
-            let payload = self_actor_payload(&alias, &show);
-            // CAD-375: the daemon shows a running turn's token only to
-            // the agent's own pane or endpoint. A `null` here means this
-            // process is not in it — say so rather than print a report
-            // instruction that cannot work.
-            if payload["running"]
-                .as_array()
-                .is_some_and(|ms| ms.iter().any(|m| m["turn_id"].is_null()))
-            {
-                return Err(Error::rejected(format!(
+            // CAD-375 / CAD-3032: read running hosted/unbound turns through
+            // `agent_identity` (peer_pid-verified), because `agent_show` is
+            // scoped by local PM projects and withholds `issue: None` turns.
+            let not_in_pane = || {
+                Error::rejected(format!(
                     "turn tokens for '{alias}' are shown only to that agent's own pane \
                      or managed endpoint, and this process does not descend from it — \
                      run `cadence self` inside the agent's pane (CAD-375)"
-                )));
+                ))
+            };
+            let identity = match client::rpc(&state_dir, "agent_identity", json!({})) {
+                Ok(value) => value,
+                Err(Error::Rejected(_)) => return Err(not_in_pane()),
+                Err(error) => return Err(error),
+            };
+            if identity["alias"].as_str() != Some(alias.as_str()) {
+                return Err(not_in_pane());
             }
-            print_json(&payload);
+            let running = identity["running"]
+                .as_array()
+                .map(|ms| {
+                    ms.iter()
+                        .map(|m| {
+                            json!({
+                                "id": m["id"],
+                                "turn_id": m["turn_id"],
+                                "task": m.get("task").cloned().unwrap_or(Value::Null),
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            print_json(&json!({"alias": alias, "running": running}));
             Ok(0)
         }
         Commands::Done {

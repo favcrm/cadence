@@ -427,6 +427,7 @@ pub(super) fn self_inbox_payload(show: &Value, kind: &str) -> Value {
 /// The `cadence self` payload for an actor: only the running turns
 /// (CAD-879), never history. Extracted for the same reason as
 /// [`self_inbox_payload`].
+#[cfg(test)]
 pub(super) fn self_actor_payload(alias: &str, show: &Value) -> Value {
     let running = show["messages"]
         .as_array()

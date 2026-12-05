@@ -722,22 +722,19 @@ fn tracker_pin_conflicts(tracker: Option<&Path>) -> bool {
 }
 
 /// The one executing message, or `None` when there is not exactly one
-/// `running` row with an id. Queued, terminal, and unresolved rows do
-/// not qualify; a second running row is ambiguous.
-fn single_running_message(show: &Value) -> Option<String> {
-    let messages = show.get("messages")?.as_array()?;
-    let mut found = None;
-    for message in messages {
-        if message.get("state").and_then(Value::as_str) != Some("running") {
-            continue;
-        }
-        let id = message.get("id").and_then(Value::as_str)?;
-        if found.is_some() {
-            return None;
-        }
-        found = Some(id.to_string());
+/// The one running hosted turn on `agent_identity`: exactly one
+/// `running` row with a non-empty `id`. Zero or multiple running rows
+/// do not qualify.
+fn single_running_identity_message(identity: &Value) -> Option<String> {
+    let running = identity.get("running")?.as_array()?;
+    if running.len() != 1 {
+        return None;
     }
-    found
+    running[0]
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(ToString::to_string)
 }
 
 fn hosted_assignment_target(
@@ -745,8 +742,11 @@ fn hosted_assignment_target(
     alias: &str,
     selector: &str,
 ) -> Result<cadence_agent::remote_cli::RemoteTarget> {
-    let show = cadence_agent::client::rpc(state_dir, "agent_show", json!({"alias": alias}))?;
-    let Some(message_id) = single_running_message(&show) else {
+    let identity = cadence_agent::client::rpc(state_dir, "agent_identity", json!({}))?;
+    if identity.get("alias").and_then(Value::as_str) != Some(alias) {
+        return Err(managed_org_refused());
+    }
+    let Some(message_id) = single_running_identity_message(&identity) else {
         return Err(managed_org_refused());
     };
     let bound =
@@ -2255,10 +2255,16 @@ pub(super) mod tests {
         std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
     }
 
-    fn serve_show(dir: &Path, messages: Value, wait_ms: i32) -> std::thread::JoinHandle<()> {
+    fn serve_identity(
+        dir: &Path,
+        alias: &str,
+        messages: Value,
+        wait_ms: i32,
+    ) -> std::thread::JoinHandle<()> {
         use std::io::{BufRead, Write};
         use std::os::unix::io::AsRawFd;
         use std::os::unix::net::UnixListener;
+        let alias = alias.to_string();
         let socket = dir.join("cadence.sock");
         let _ = std::fs::remove_file(&socket);
         let listener = UnixListener::bind(&socket).unwrap();
@@ -2280,18 +2286,35 @@ pub(super) mod tests {
             let accepted = serde_json::from_str::<Value>(&request)
                 .ok()
                 .is_some_and(|frame| {
-                    frame["method"] == "agent_show" && frame["params"]["alias"] == "worker-1"
+                    frame["method"] == "agent_identity"
+                        && frame["params"]
+                            .as_object()
+                            .is_some_and(serde_json::Map::is_empty)
                 });
+            let running: Vec<Value> = messages
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter(|item| item["state"].as_str() == Some("running"))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
             let reply = if accepted {
                 cadence_agent::proto::ok(json!({
-                    "agent": {"alias": "worker-1"},
-                    "messages": messages,
+                    "alias": alias,
+                    "running": running,
                 }))
             } else {
-                json!({"ok": false, "error": {"kind": "rejected", "message": "unexpected agent_show"}})
+                json!({"ok": false, "error": {"kind": "rejected", "message": "unexpected agent_identity"}})
             };
             let _ = writeln!(stream, "{reply}");
         })
+    }
+
+    fn serve_show(dir: &Path, messages: Value, wait_ms: i32) -> std::thread::JoinHandle<()> {
+        serve_identity(dir, "worker-1", messages, wait_ms)
     }
 
     fn assert_refused(dir: &Path, messages: Value, org: &str) {
@@ -2760,5 +2783,29 @@ pub(super) mod tests {
         );
         std::env::remove_var("CADENCE_AUTH_DIR");
         cadence_agent::remote_cli::unbind_managed_session();
+    }
+
+    #[test]
+    fn managed_org_refuses_when_agent_identity_alias_differs_from_caller() {
+        let _lock = RESOLVE_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let env = EnvGuard::bare();
+        let dir = managed_state(&env);
+        write_login(&env, "user_claimant", "https://issuer.example/original");
+        bind_hosted(&dir, "msg-live");
+        let server = serve_identity(
+            &dir,
+            "worker-2",
+            json!([hosted_message("msg-live", "running")]),
+            3_000,
+        );
+        let err = resolve(Some("acme"), None, None).unwrap_err();
+        server.join().unwrap();
+        let _ = std::fs::remove_file(dir.join("cadence.sock"));
+        assert_eq!(err.kind(), "rejected", "{err}");
+        assert!(
+            err.to_string()
+                .contains("managed callers cannot override their destination with --org"),
+            "{err}"
+        );
     }
 }

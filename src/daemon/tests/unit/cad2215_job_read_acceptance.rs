@@ -1130,6 +1130,65 @@ fn agent_identity_hides_unreadable_task_binding_but_preserves_own_turn_credentia
 }
 
 #[test]
+fn agent_identity_exposes_hosted_unbound_running_turn_only_to_its_own_agent() {
+    let temp = tempfile::tempdir().unwrap();
+    let pm_dir = temp.path().join("tracker");
+    crate::issue::Pm::init(&pm_dir).unwrap();
+    let opts = ServeOptions::default();
+    opts.provider_env
+        .set("CADENCE_PM_DIR", pm_dir.to_str().unwrap());
+    let shared = Shared::new(temp.path(), &opts).unwrap();
+    register(&shared, temp.path(), "reviewer-a");
+    register(&shared, temp.path(), "other");
+
+    shared
+        .store
+        .enqueue("reviewer-a", "hosted review", None, "hosted-msg-1", "user")
+        .unwrap();
+    shared
+        .store
+        .mark_running("hosted-msg-1", "hosted-token-9001")
+        .unwrap();
+
+    let pid = std::process::id();
+    // Scoped `agent_show` hides unbound messages (`issue: None, task_id: None`).
+    let show = scoped(Asserted::Agent("reviewer-a".to_string()), || {
+        shared.dispatch("agent_show", &json!({"alias": "reviewer-a", "active_only": true}), pid)
+    })
+    .unwrap();
+    assert_eq!(show["messages"].as_array().unwrap().len(), 0, "{show}");
+
+    // `agent_identity` exposes the caller's own running turn directly.
+    let self_id = scoped(Asserted::Agent("reviewer-a".to_string()), || {
+        shared.dispatch("agent_identity", &json!({}), pid)
+    })
+    .unwrap();
+    assert_eq!(self_id["alias"], "reviewer-a");
+    let running = self_id["running"].as_array().unwrap();
+    assert_eq!(running.len(), 1, "{self_id}");
+    assert_eq!(running[0]["id"], "hosted-msg-1");
+    assert_eq!(running[0]["turn_id"], "hosted-token-9001");
+
+    // Operator without an agent identity is refused; another agent sees only its own empty queue.
+    let op_err = scoped(Asserted::Operator, || {
+        shared.dispatch("agent_identity", &json!({}), pid)
+    })
+    .unwrap_err();
+    assert!(
+        op_err
+            .to_string()
+            .contains("agent identity requires a verified agent endpoint"),
+        "{op_err}"
+    );
+    let other_id = scoped(Asserted::Agent("other".to_string()), || {
+        shared.dispatch("agent_identity", &json!({}), pid)
+    })
+    .unwrap();
+    assert_eq!(other_id["alias"], "other");
+    assert_eq!(other_id["running"].as_array().unwrap().len(), 0, "{other_id}");
+}
+
+#[test]
 fn unnamed_agent_wait_skips_hidden_completions_and_scans_beyond_first_page() {
     let temp = tempfile::tempdir().unwrap();
     let pm_dir = temp.path().join("tracker");
