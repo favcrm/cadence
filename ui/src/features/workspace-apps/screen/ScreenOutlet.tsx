@@ -308,6 +308,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   const hadDrawerTarget = useRef(false);
   // A drawer outlet is the child of a primary mount; it never opens another.
   const primary = surfaceRole === "primary";
+  const videoExportAllowed = useRef(false);
+  videoExportAllowed.current = primary && !readOnly && projection.installation.name === "video-studio";
   // The one place the two overlay verbs act. Kept in a ref so the mount
   // effect (scoped to the frame identity) always calls the current
   // callbacks without restarting the frame.
@@ -559,8 +561,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     };
     let videoExportReady = false;
     const videoExportMessage = createScreenVideoExport(controller.signal, () =>
-      isCurrent() && videoExportReady && primary && !readOnly &&
-      projection.installation.name === "video-studio" &&
+      isCurrent() && videoExportReady && videoExportAllowed.current &&
       mounted.current?.host_contract === "screen-records.v1" &&
       !!mounted.current.action_token, triggerFileSave,
     );

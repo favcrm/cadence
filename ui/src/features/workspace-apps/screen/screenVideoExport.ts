@@ -5,17 +5,17 @@ const MESSAGE = "cadence-video-export.v1";
 const RESULT = "cadence-video-export-result.v1";
 const MAX_BYTES = 15 * 1024 * 1024; // Existing hosted Wiki binary upload limit.
 const ID = /^[a-zA-Z0-9._-]{1,128}$/u;
-const PROJECT = /^[a-z0-9_-]{3,40}$/u;
+const PROJECT = /^[a-z0-9_-]{3,64}$/u;
 const SHA = /^[a-f0-9]{64}$/u;
 const SUBJECT = /^usr_[a-zA-Z0-9-]{1,64}$/u;
 const MIME = "video/mp4";
 
-type Common = { requestId: string; projectKey: string; snapshotKey: string };
-type Request = Common & (
+type Common = { projectKey: string; snapshotKey: string; owner: string };
+type Request = { op: "scope" } | (Common & (
   | { op: "lookup" }
   | { op: "store"; bytes: ArrayBuffer }
   | { op: "download"; sha256: string }
-);
+));
 type Receipt = { path: string; sha256: string; size: number; mime: typeof MIME };
 type ErrorCode = "denied" | "invalid" | "busy" | "unavailable" | "conflict";
 
@@ -27,19 +27,21 @@ const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
 function parse(data: Record<string, unknown>): Request | null {
-  const { requestId, projectKey, snapshotKey, op } = data;
-  if (
-    typeof requestId !== "string" || !ID.test(requestId) ||
-    typeof projectKey !== "string" || !PROJECT.test(projectKey) ||
-    typeof snapshotKey !== "string" || !SHA.test(snapshotKey)
-  ) return null;
+  const { requestId, projectKey, snapshotKey, owner, op } = data;
+  if (typeof requestId !== "string" || !ID.test(requestId)) return null;
   const fields = Object.keys(data).length;
-  const common = { requestId, projectKey, snapshotKey };
-  if (op === "lookup" && fields === 5) return { ...common, op };
-  if (op === "store" && fields === 6 && data.bytes instanceof ArrayBuffer && isMp4(data.bytes)) {
+  if (op === "scope" && fields === 3) return { op };
+  if (
+    typeof projectKey !== "string" || !PROJECT.test(projectKey) ||
+    typeof snapshotKey !== "string" || !SHA.test(snapshotKey) ||
+    typeof owner !== "string" || !SUBJECT.test(owner)
+  ) return null;
+  const common = { projectKey, snapshotKey, owner };
+  if (op === "lookup" && fields === 6) return { ...common, op };
+  if (op === "store" && fields === 7 && data.bytes instanceof ArrayBuffer && isMp4(data.bytes)) {
     return { ...common, op, bytes: data.bytes };
   }
-  if (op === "download" && fields === 6 && typeof data.sha256 === "string" && SHA.test(data.sha256)) {
+  if (op === "download" && fields === 7 && typeof data.sha256 === "string" && SHA.test(data.sha256)) {
     return { ...common, op, sha256: data.sha256 };
   }
   return null;
@@ -121,9 +123,10 @@ async function fetchPrivateMp4(path: string, operation: PrivateOperation): Promi
   return bytes;
 }
 
-async function storePrivateMp4(path: string, bytes: ArrayBuffer, operation: PrivateOperation): Promise<Receipt> {
+async function storePrivateMp4(path: string, bytes: ArrayBuffer, operation: PrivateOperation, allow: () => boolean): Promise<Receipt> {
   const digest = await sha256(bytes);
   operation.assertCurrent();
+  if (!allow()) throw new ExportFailure("denied");
   const body = new FormData();
   body.append("path", path);
   body.append("if_rev", "none");
@@ -168,8 +171,11 @@ export function createScreenVideoExport(signal: AbortSignal, allow: () => boolea
     void withPrivateOperation(async operation => {
       const subject = await verifiedOwner(operation);
       if (!allow()) throw new ExportFailure("denied");
+      if (request.op === "scope") return { owner: subject, receipt: null };
+      if (request.owner !== subject) throw new ExportFailure("denied");
       const path = `users/${subject}/video-exports/${request.projectKey}/${request.snapshotKey}.mp4`;
-      const result = request.op === "store" ? await storePrivateMp4(path, request.bytes, operation) : await (async () => {
+      if (path.length > 200) throw new ExportFailure("invalid");
+      const result = request.op === "store" ? await storePrivateMp4(path, request.bytes, operation, allow) : await (async () => {
         const bytes = await fetchPrivateMp4(path, operation);
         if (bytes === null) {
           if (request.op === "lookup") return null;
@@ -186,10 +192,10 @@ export function createScreenVideoExport(signal: AbortSignal, allow: () => boolea
       if (request.op !== "download" && (!allow() || await verifiedOwner(operation) !== subject || !allow())) {
         throw new ExportFailure("denied");
       }
-      return result;
-    }, signal).then(receipt => {
+      return { owner: subject, receipt: result };
+    }, signal).then(result => {
       active = false;
-      if (allow()) answer({ ok: true, receipt });
+      if (allow()) answer({ ok: true, ...result });
     }).catch(error => {
       active = false;
       if (allow()) answer({ ok: false, code: error instanceof ExportFailure ? error.code : "unavailable" });

@@ -11,7 +11,8 @@ const assert = {
 
 const snapshotKey = "a".repeat(64);
 const projectKey = "vid_test";
-const path = `users/usr_test-owner/video-exports/${projectKey}/${snapshotKey}.mp4`;
+const subject = "usr_test-owner";
+const path = `users/${subject}/video-exports/${projectKey}/${snapshotKey}.mp4`;
 const type = "cadence-video-export.v1";
 
 // Minimal bounded ISO media container to test the transport, not codec output.
@@ -32,6 +33,8 @@ async function main() {
   let fetches = 0;
   let replaceOnRead = false;
   let owner = true;
+  let currentSubject = subject;
+  let wikiRequests = 0;
   let allow = true;
   const submittedFiles: string[] = [];
   const controller = new AbortController();
@@ -45,7 +48,8 @@ async function main() {
   function dispatch(op: string, extra: object = {}) {
     return new Promise<unknown>((resolve) => {
       reply = resolve;
-      assert.equal(send({ origin: "null", source: frame, data: { type, requestId: "qa-1", op, projectKey, snapshotKey, ...extra } }, frame), true);
+      const data = { type, requestId: "qa-1", op, ...(op === "scope" ? {} : { projectKey, snapshotKey, owner: subject }), ...extra };
+      assert.equal(send({ origin: "null", source: frame, data }, frame), true);
     });
   }
   globalThis.fetch = async (input, init) => {
@@ -53,8 +57,9 @@ async function main() {
     const url = String(input);
     if (url === "/api/meta?operator=1") {
       return Response.json({ hosted: true, wiki: true, operator: owner, read_only: false,
-        session: { user: { role: owner ? "operator" : "member", sub: "usr_test-owner" } } });
+        session: { user: { role: owner ? "operator" : "member", sub: currentSubject } } });
     }
+    wikiRequests++;
     if (url === "/api/wiki/upload") {
       assert.equal(init?.method, "POST");
       const form = init?.body;
@@ -85,13 +90,20 @@ async function main() {
     allow = true;
     assert.deepEqual(await dispatch("store", { bytes: new ArrayBuffer(40) }), { ...result, ok: false, code: "invalid" });
     assert.equal(fetches, 0);
-    assert.deepEqual(await dispatch("lookup"), { ...result, ok: true, receipt: null });
-    assert.deepEqual(await dispatch("store", { bytes }), { ...result, ok: true, receipt });
-    assert.deepEqual(await dispatch("lookup"), { ...result, ok: true, receipt });
-    assert.deepEqual(await dispatch("download", { sha256 }), { ...result, ok: true, receipt });
+    assert.deepEqual(await dispatch("scope"), { ...result, ok: true, owner: subject, receipt: null });
+    assert.deepEqual(await dispatch("lookup"), { ...result, ok: true, owner: subject, receipt: null });
+    assert.deepEqual(await dispatch("store", { bytes }), { ...result, ok: true, owner: subject, receipt });
+    assert.deepEqual(await dispatch("lookup"), { ...result, ok: true, owner: subject, receipt });
+    assert.deepEqual(await dispatch("download", { sha256 }), { ...result, ok: true, owner: subject, receipt });
     assert.deepEqual(submittedFiles, [`${projectKey}.mp4`]);
     replaceOnRead = true;
     assert.deepEqual(await dispatch("download", { sha256 }), { ...result, ok: false, code: "conflict" });
+    currentSubject = "usr_second-owner";
+    const before = wikiRequests;
+    assert.deepEqual(await dispatch("scope"), { ...result, ok: true, owner: currentSubject, receipt: null });
+    assert.deepEqual(await dispatch("store", { bytes }), { ...result, ok: false, code: "denied" });
+    assert.deepEqual(await dispatch("download", { sha256 }), { ...result, ok: false, code: "denied" });
+    assert.equal(wikiRequests, before);
     owner = false;
     assert.deepEqual(await dispatch("lookup"), { ...result, ok: false, code: "denied" });
     assert.equal(submittedFiles.length, 1);
