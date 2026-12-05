@@ -11580,3 +11580,155 @@ fn cad3030_issue_bundle_is_read_only_with_cli_read_scope() {
         None
     ));
 }
+
+#[test]
+fn cad3047_in_chat_otp_refusals_decode_and_unlisted_codes_stay_redacted() {
+    use super::platform::app_action_refusal;
+    use super::protocol::call_effect;
+    use super::reply::{decode_refusal, refusal_error, Refusal};
+    use super::Surface;
+
+    for (status, code, needle) in [
+        (403, "otp_invalid", "Invalid approval code"),
+        (403, "challenge_expired", "Approval code expired"),
+        (
+            403,
+            "challenge_invalid",
+            "No matching approval code challenge",
+        ),
+        (403, "authority_changed", "authority changed"),
+        (403, "not_permitted", "cli.write"),
+        (404, "not_found", "app pending"),
+        (409, "action_already_decided", "already approved or denied"),
+        (409, "action_denied", "was denied"),
+        (409, "action_conflict", "conflicted"),
+        (409, "approval_authority_changed", "authority changed"),
+        (429, "too_many_attempts", "Too many invalid approval code"),
+        (
+            503,
+            "email_delivery_unavailable",
+            "email delivery is temporarily unavailable",
+        ),
+    ] {
+        let err = app_action_refusal(status, Some(code), None)
+            .unwrap_or_else(|| panic!("expected coded refusal for ({status}, {code})"));
+        assert_eq!(err.code(), Some(code));
+        assert!(
+            err.to_string().contains(needle),
+            "({status}, {code}): {err}"
+        );
+    }
+
+    // Security check: unlisted 403 error codes and arbitrary server prose stay redacted fail-closed.
+    let unlisted_body = json!({
+        "ok": false,
+        "error": {
+            "code": "internal_secret_leak",
+            "message": "sensitive database token should never reach terminal"
+        }
+    });
+    assert!(app_action_refusal(403, Some("internal_secret_leak"), Some(&unlisted_body)).is_none());
+    assert_eq!(
+        decode_refusal(403, Some(&unlisted_body)),
+        (Refusal::Unknown, None)
+    );
+    let generic_403 = refusal_error(403, Some(&unlisted_body)).to_string();
+    assert!(
+        !generic_403.contains("internal_secret_leak"),
+        "{generic_403}"
+    );
+    assert!(
+        !generic_403.contains("sensitive database token"),
+        "{generic_403}"
+    );
+
+    // Reconciliation check: OTP tools use app reconciliation, not paid-job platform status.
+    for tool in ["board_request_approval_code", "board_confirm_action_code"] {
+        let args = json!({
+            "operation": "call",
+            "tool": tool,
+            "body": {"action_id": "act_123"}
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let effect = call_effect(Surface::Cli, "platform_call", &args);
+        assert!(effect.is_mutation(), "{tool} must be treated as mutation");
+        let rec = effect.reconciliation().unwrap_or_default();
+        assert!(rec.contains("app's records"), "{tool}: {rec}");
+    }
+
+    // Loopback call_verb wiring for board_confirm_action_code: 403/409 decode, generic 503 stays unknown.
+    let confirm_args = json!({
+        "operation": "call",
+        "tool": "board_confirm_action_code",
+        "key": "cad3047-confirm-1",
+        "body": {"action_id": "act_123", "code": "000000"}
+    })
+    .as_object()
+    .cloned()
+    .unwrap();
+
+    let (bad_otp, _) = run(
+        vec![(
+            403,
+            "",
+            json!({"ok": false, "error": {"code": "otp_invalid", "message": "raw"}}),
+        )],
+        "platform_call",
+        confirm_args.clone(),
+        10,
+    );
+    let bad_err = bad_otp.expect_err("403 otp_invalid must fail");
+    assert_eq!(bad_err.code(), Some("otp_invalid"));
+
+    let (replayed, _) = run(
+        vec![(
+            409,
+            "",
+            json!({"ok": false, "error": {"code": "action_already_decided"}}),
+        )],
+        "platform_call",
+        confirm_args.clone(),
+        10,
+    );
+    assert_eq!(
+        replayed.expect_err("409 replay must fail").code(),
+        Some("action_already_decided")
+    );
+
+    let (confirm_503, _) = run(
+        vec![(
+            503,
+            "",
+            json!({"ok": false, "error": {"code": "capability_unavailable"}}),
+        )],
+        "platform_call",
+        confirm_args,
+        10,
+    );
+    let unknown_err = confirm_503.expect_err("503 on mutating confirm must stay unknown");
+    assert_eq!(unknown_err.kind(), "unknown", "{unknown_err}");
+
+    let request_args = json!({
+        "operation": "call",
+        "tool": "board_request_approval_code",
+        "key": "cad3047-request-1",
+        "body": {"action_id": "act_123"}
+    })
+    .as_object()
+    .cloned()
+    .unwrap();
+    let (mail_503, _) = run(
+        vec![(
+            503,
+            "",
+            json!({"ok": false, "error": {"code": "email_delivery_unavailable"}}),
+        )],
+        "platform_call",
+        request_args,
+        10,
+    );
+    let mail_err = mail_503.expect_err("503 email_delivery_unavailable decodes cleanly");
+    assert_eq!(mail_err.code(), Some("email_delivery_unavailable"));
+}

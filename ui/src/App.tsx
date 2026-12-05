@@ -23,6 +23,7 @@ import { isProjectViewer, readPolicy } from "./features/projects/policyContract"
 import { issuePath, refreshIssueIds } from "./features/issues/model";
 import { openIssueView } from "./features/canvas/canvasStore";
 import { onBrowserAlert } from "./features/canvas/browserStore";
+import { wikiHidesChatCanvas } from "./features/wiki/paths";
 import { documentsNavHidden, documentsProbe } from "./features/documents/documentsProbe";
 import { documentsViewer } from "./features/documents/documentsAccess";
 import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
@@ -430,6 +431,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const documentsHosted = meta?.hosted === true;
   const managedFiles = documentsHosted && meta?.wiki_managed_files === true && wikiAvailable(meta);
   const wikiDiscovery = documentsHosted && meta?.signed_in === true && meta.wiki_discovery === true && wikiAvailable(meta);
+  const wikiAgentEmail = documentsHosted && meta.wiki_agent_email === true && wikiAvailable(meta);
   const documentsProbeState = useMaybeResource(documentsHosted ? documentsProbe : null);
   const hiddenScreens: Screen[] = [
     ...(!myWorkOn ? ["myWork" as const] : []),
@@ -482,11 +484,11 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     requestAnimationFrame(() => sidebarCollapseRef.current?.focus());
   };
   const [accountOpen, setAccountOpen] = useState(false);
-  // The serving build when it differs from this bundle's — drives the
-  // reload banner (CAD-573) and UI-only build drift checks (CAD-3026).
-  const [staleBuild, setStaleBuild] = useState<string | null>(null);
+  // Hosted Worker builds do not identify the UI. Only the UI manifest can
+  // confirm a hosted update; native boards can also use the stream stamp.
+  const [nativeStaleBuild, setNativeStaleBuild] = useState<string | null>(null);
   const [uiStaleBuild, setUiStaleBuild] = useState<string | null>(null);
-  const pendingBuild = staleBuild ?? uiStaleBuild;
+  const pendingBuild = (hostedBoard ? null : nativeStaleBuild) ?? uiStaleBuild;
   const [dismissedBuild, setDismissedBuild] = useState<string | null>(null);
   const toastTimer = useRef<number>(0);
 
@@ -893,7 +895,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   }, [refresh, runRefresh, invalidatePersonal]);
 
   const liveUpdates = useBoardLiveUpdates(
-    reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStreamHealthy, setStaleBuild,
+    reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStreamHealthy,
+    hostedBoard ? undefined : setNativeStaleBuild,
   );
 
   // Reload is explicit — never automatic. The composer draft is
@@ -2139,6 +2142,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               managedFiles={managedFiles}
               wikiDiscovery={wikiDiscovery}
               onWikiSearch={(trigger) => headerSearch.current?.openWiki(trigger)}
+              agentEmail={wikiAgentEmail}
               onManagedChange={() => void resources.overview.refresh()}
               onToast={say}
             />
@@ -2337,7 +2341,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       <Toast msg={toast} />
       <RouteErrorBoundary resetKey={href} onReload={reload}>
         <Suspense fallback={null}>
-          <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady} />
+          <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady}
+            hidden={wikiHidesChatCanvas(route, wikiAgentEmail)} />
         </Suspense>
       </RouteErrorBoundary>
     </div>

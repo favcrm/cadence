@@ -10,6 +10,7 @@ export interface IncomingDelivery {
   outcome: "pending" | "admitted" | "held" | "refused" | "unconfirmed";
   auth_withheld: boolean;
   created_at: number;
+  received_at?: number;
   routine_id: string | null;
   run_id: string | null;
   run_status: string | null;
@@ -35,10 +36,12 @@ export function parseIncomingDelivery(value: unknown): IncomingDelivery | null {
       typeof d.sender !== "string" || !nullableString(d.subject) ||
       typeof d.outcome !== "string" || !["pending", "admitted", "held", "refused", "unconfirmed"].includes(d.outcome) ||
       typeof d.auth_withheld !== "boolean" || typeof d.created_at !== "number" || !Number.isFinite(d.created_at) ||
+      (d.received_at !== undefined && (typeof d.received_at !== "number" || !Number.isFinite(d.received_at))) ||
       !nullableString(d.routine_id) || !nullableString(d.run_id) || !nullableString(d.run_status)) return null;
   return { id: d.id, endpoint_id: d.endpoint_id, event_id: d.event_id, kind: d.kind,
     endpoint_slug: d.endpoint_slug, target_kind: d.target_kind, sender: d.sender, subject: d.subject,
     outcome: d.outcome as IncomingDelivery["outcome"], auth_withheld: d.auth_withheld, created_at: d.created_at,
+    ...(d.received_at === undefined ? {} : { received_at: d.received_at }),
     routine_id: d.routine_id, run_id: d.run_id, run_status: d.run_status };
 }
 

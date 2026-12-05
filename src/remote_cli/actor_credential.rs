@@ -1359,4 +1359,39 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn cad2747_owner_required_and_no_decider_explain_assistant_cli_mode() {
+        use super::super::platform::app_action_refusal;
+
+        let _guard = EnvGuard::clear_harness();
+        unbind_cli_actor();
+
+        for code in ["owner_required", "no_decider"] {
+            let err = app_action_refusal(403, Some(code), None).expect("human error decodes");
+            assert_eq!(err.code(), Some(code));
+            assert!(
+                !err.to_string().contains("External-harness CLI mode"),
+                "{code}: {err}"
+            );
+        }
+
+        bind_cli_actor(Some(CliActor {
+            mode: CliActorMode::Assistant,
+            implicit_harness: true,
+        }));
+        for code in ["owner_required", "no_decider"] {
+            let err = app_action_refusal(403, Some(code), None).expect("assistant error decodes");
+            let text = err.to_string();
+            assert_eq!(err.code(), Some(code));
+            assert!(
+                text.to_ascii_lowercase()
+                    .contains("external-harness cli mode"),
+                "{code}: {text}"
+            );
+            assert!(text.contains("CAD-2747"), "{code}: {text}");
+            assert!(text.contains("--as-human"), "{code}: {text}");
+            assert!(text.contains("Workspace MCP"), "{code}: {text}");
+        }
+    }
 }

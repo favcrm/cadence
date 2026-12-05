@@ -1407,6 +1407,7 @@ export type Meta = Api.MetaResponse & {
   /** Hosted recent pages and Wiki name lookup use /api/wiki/discovery. */
   wiki_discovery?: true;
   wiki_managed_files?: true;
+  wiki_agent_email?: true;
   /** Optional capability flags advertised by a hosted board's /api/meta. */
   my_work?: boolean;
   milestones?: boolean;

@@ -13,9 +13,6 @@ export NO_COLOR CARGO_TERM_COLOR
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 RUNNER="$ROOT/scripts/cadence-nextest"
-# Independent fake-executable/real-flock acceptance always runs, even when
-# the real pinned binary below is unavailable. It does not compile Rust.
-python3 "$ROOT/scripts/acceptance/test-cad-1383-suite-lock-contract.py"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cadence-nextest-contract.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 

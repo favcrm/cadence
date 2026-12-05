@@ -103,7 +103,10 @@ pub(crate) enum AppAction {
         /// Installed app name; omit to list apps.
         app: Option<String>,
     },
-    /// Call a hosted app action using its declared arguments.
+    /// Call a hosted app action using its declared arguments. Staged pending
+    /// writes are held until the owner approves on the board, via
+    /// `cadence app pending approve`, or in-chat via Email OTP
+    /// (`board_request_approval_code` -> `board_confirm_action_code`).
     Call {
         /// Installed app name.
         app: String,
@@ -126,7 +129,10 @@ pub(crate) enum AppAction {
         /// Skill name from `app describe`.
         skill: String,
     },
-    /// List, approve, or reject staged writes held in a hosted workspace conversation.
+    /// List, approve, or reject staged writes held in a hosted workspace
+    /// conversation. Owners can also approve staged writes in-chat via Email
+    /// OTP (`cadence platform call board_request_approval_code` ->
+    /// `board_confirm_action_code`).
     Pending {
         /// Optional pending subcommand (`list`, `approve`, `reject`); omit to list staged writes.
         #[command(subcommand)]

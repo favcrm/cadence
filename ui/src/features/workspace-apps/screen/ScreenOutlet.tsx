@@ -663,7 +663,11 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         const current = latest.current;
         const response = await privateFetch(`/api/app-installations/${encodeURIComponent(current.install_id)}/screens/${encodeURIComponent(current.tag)}/mount`, {
           method: "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
-          headers: { "Content-Type": "application/json", "X-Cadence-Board": "1", ...sessionHeaders() },
+          headers: {
+            "Content-Type": "application/json", "X-Cadence-Board": "1", ...sessionHeaders(),
+            // Older shells cannot parse a receipt containing this hosted verb.
+            ...(current.installation.name === "meeting-minutes" ? { "X-Cadence-Minutes-Review": "1" } : {}),
+          },
           // The mount body is closed (`{context_id?, parent_action_token?}`)
           // on every host — the native board refuses an unknown field, so the
           // pick never rides here; it travels on the frame URL and in the live

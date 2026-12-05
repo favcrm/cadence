@@ -34,9 +34,9 @@ function DeliveryProposalReview({ endpointId, deliveryId, id, open, onOpen, onCl
     readOnly={false} onAt={() => {}} onClose={onClose} />;
 }
 
-export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand, onExpand, onClose, onPaneClose }: {
-  view: IncomingDelivery; sheet: boolean; expanded: boolean; canExpand: boolean;
-  onExpand: () => void; onClose: () => void; onPaneClose?: () => void;
+export default function IncomingDeliveryBody({ view, timeZone, receiptOnly = false, sheet = false, expanded = false, canExpand = false, onExpand, onClose, onPaneClose }: {
+  view: IncomingDelivery; timeZone?: string; receiptOnly?: boolean; sheet?: boolean; expanded?: boolean; canExpand?: boolean;
+  onExpand?: () => void; onClose: () => void; onPaneClose?: () => void;
 }) {
   const t = useTranslate();
   const [state, setState] = useState<ReadState>({ status: "loading" });
@@ -67,7 +67,7 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
       .catch(() => { if (!controller.signal.aborted) setState({ status: "unavailable" }); });
     return () => { controller.abort(); unsubscribe(); };
   }, [view.endpoint_id, view.id, attempt]);
-  const pending = state.status === "ready" ? state.value.proposals : undefined;
+  const pending = !receiptOnly && state.status === "ready" ? state.value.proposals : undefined;
   const mayReview = pending !== undefined;
   const retained = mayReview ? deliveryDecisionAttemptIds(view.endpoint_id, view.id) : [];
   const selection = proposal?.endpointId === view.endpoint_id && proposal.deliveryId === view.id ? proposal : null;
@@ -77,9 +77,12 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
 
   const d = state.status === "ready" ? state.value.delivery : null;
   const evidence = state.status === "ready" ? state.value.evidence : null;
+  const receivedAt = d ? new Date(d.received_at ?? d.created_at) : null;
   const rows: [string, string | null][] = d ? [
     [t("From"), d.sender], [t("Endpoint"), d.endpoint_slug], [t("Endpoint ID"), d.endpoint_id], [t("Delivery target"), d.target_kind && t(d.target_kind)],
-    [t("Received"), Number.isFinite(new Date(d.created_at).getTime()) ? new Date(d.created_at).toLocaleString() : null],
+    [t("Received"), receivedAt && Number.isFinite(receivedAt.getTime())
+      ? receivedAt.toLocaleString(undefined, timeZone ? { timeZone, timeZoneName: "short" } : undefined)
+      : null],
     [t("Delivery"), t(d.outcome === "unconfirmed" ? "Delivery unconfirmed" : d.outcome)],
     [t("Event ID"), d.event_id], [t("Delivery ID"), d.id], [t("Routine ID"), d.routine_id],
     [t("Run ID"), d.run_id], [t("Run status"), d.run_status && t(d.run_status)],
@@ -89,7 +92,7 @@ export default function IncomingDeliveryBody({ view, sheet, expanded, canExpand,
     <header className="cv-head">
       {sheet && <button type="button" className="cv-iconbtn cv-back" onClick={onClose} aria-label={t("Back to chat")}>←</button>}
       <span className="cv-title"><b>{t("Incoming delivery")}</b><span className="cv-appview-sub">{t("read-only")}</span></span>
-      {!sheet && <><button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")}>⛶</button><button type="button" className="cv-iconbtn" onClick={onPaneClose ?? onClose} aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}><IconClose size={12} /></button></>}
+      {!sheet && <>{onExpand && <button type="button" className="cv-iconbtn" onClick={onExpand} disabled={!canExpand} aria-pressed={expanded} aria-label={t("Expand canvas")}>⛶</button>}<button type="button" className="cv-iconbtn" onClick={onPaneClose ?? onClose} aria-label={t(onPaneClose ? "Close pane" : "Close canvas")}><IconClose size={12} /></button></>}
     </header>
     <div className="cv-body cv-record-body" data-canvas-body data-incoming-delivery>
       {selection && (mayReview || state.status === "loading") && <DeliveryProposalReview

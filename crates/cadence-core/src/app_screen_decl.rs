@@ -203,6 +203,9 @@ pub enum ScreenOperation {
     // The hosted CRM merge is a write CALL; native execution refuses it.
     #[serde(rename = "records.merge")]
     RecordsMerge,
+    // Hosted Meeting Minutes drafts and owner decisions. Native does not execute this call.
+    #[serde(rename = "minutes.review")]
+    MinutesReview,
     // Hosted platform catalogue access; native execution remains unavailable.
     #[serde(rename = "catalog.call")]
     CatalogCall,
@@ -560,6 +563,7 @@ impl ScreenOperation {
             Self::RecordsCreate
             | Self::RecordsUpdate
             | Self::RecordsBatch
+            | Self::MinutesReview
             | Self::ContentSave
             | Self::ScreenPreviewShow
             | Self::WhatsappReplyPrepare
@@ -2242,6 +2246,16 @@ mod tests {
         let unknown = records_declaration(BODY, &[MAY_RECORDS_CALL], &["records.truncate"]);
         assert!(validate_map(&unknown, &bodies).is_err());
         assert!(validate_facts(&unknown, &facts(BODY)).is_err());
+    }
+
+    #[test]
+    fn minutes_review_is_a_hosted_call_and_never_a_read_only_operation() {
+        let call = records_declaration(BODY, &[MAY_RECORDS_CALL], &["minutes.review"]);
+        let checked = validate_facts(&call, &facts(BODY)).expect("review is declared as a call");
+        assert_eq!(checked.operations(), &[ScreenOperation::MinutesReview]);
+        assert!(!ScreenOperation::MinutesReview.is_slot());
+        assert!(!ScreenOperation::MinutesReview.is_screen_read());
+        assert_eq!(ScreenOperation::MinutesReview.args_limit(), 49_152);
     }
 
     #[test]
