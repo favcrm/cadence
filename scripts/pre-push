@@ -12,7 +12,7 @@ Steps run in order and stop at the first failure:
   2. split-map    scripts/split-map-sync --check             (if legacy inventory exists)
      doctor split scripts/split-doctor-host --check          (live source inventory)
   3. clippy       cargo clippy --all-targets --locked -- -D warnings, and again with
-                  --features test-seam                       (Rust changed)
+                  --features test-seam                       (Rust or clippy.toml changed)
      release seam sh scripts/check-release-test-seam          (Rust/check changed or --tests)
   4. ui typecheck bun run --cwd ui typecheck                 (ui/ changed)
      ui lint     bun run --cwd ui lint                      (ui/ changed)
@@ -139,7 +139,8 @@ def plan(root, changed, with_tests):
          else "tests/split-map.toml retired"),
     ]
     steps.append(("doctor split", ["scripts/split-doctor-host", "--check"], None))
-    why = None if rs else "no Rust changes"
+    lint_changed = rs or (changed is not None and "clippy.toml" in changed)
+    why = None if lint_changed else "no Rust or Clippy policy changes"
     steps.append(("clippy", ["cargo", "clippy", "--all-targets", "--locked", "--", "-D", "warnings"], why))
     steps.append(("clippy test-seam", ["cargo", "clippy", "--all-targets", "--locked",
                                       "--features", "test-seam", "--", "-D", "warnings"], why))
