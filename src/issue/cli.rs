@@ -542,6 +542,17 @@ pub enum IssueAction {
         #[arg(long)]
         json: bool,
     },
+    /// Show the unified Task Bundle (ticket, resolved profile, tools, skills,
+    /// memory, company context, subagent policy) for one hosted issue.
+    Bundle {
+        /// Issue id (CAD-16).
+        id: String,
+        /// Optional hosted profile id (ap_…) to resolve instead of ticket owner.
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Replace the level-two Acceptance checklist from a file. The file
     /// must contain at least one explicit checked or unchecked item.
     Acceptance {
@@ -1237,6 +1248,7 @@ pub fn run(action: &IssueAction, state_dir: &std::path::Path) -> Result<i32> {
         | IssueAction::Trailer { .. }
         | IssueAction::Retro { .. }
         | IssueAction::Show { .. }
+        | IssueAction::Bundle { .. }
         | IssueAction::Acceptance { .. }
         | IssueAction::Set { .. }
         | IssueAction::Tag { .. } => board_actions::run(action, state_dir),

@@ -66,7 +66,7 @@ pub(super) fn ensure_private_dir(dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) use role_env::{is_reviewer_role, reviewer_gh_env, RoleEnv};
+pub(crate) use role_env::{is_reviewer_role, reviewer_auth_env, reviewer_gh_env, RoleEnv};
 
 /// The daemon's own tracker and profile. Every agent it launches must
 /// share them, so a sandbox worker's `cadence issue …` reaches the
@@ -86,6 +86,41 @@ pub fn daemon_context_env(env: &ProviderEnv) -> Vec<(String, String)> {
                 .map(|v| (name.to_string(), v))
         })
         .collect()
+}
+
+/// Prepend `dir` ahead of any existing entries in `PATH`, keeping order and
+/// avoiding duplicate `dir` entries when already present.
+pub fn prepend_bin_dir_to_path(dir: &std::path::Path, existing: Option<&str>) -> String {
+    let mut entries = vec![dir.to_path_buf()];
+    if let Some(raw) = existing.filter(|v| !v.is_empty()) {
+        for part in std::env::split_paths(raw) {
+            if part != dir {
+                entries.push(part);
+            }
+        }
+    }
+    std::env::join_paths(&entries)
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|_| match existing.filter(|v| !v.is_empty()) {
+            Some(raw) => format!("{}:{raw}", dir.display()),
+            None => dir.display().to_string(),
+        })
+}
+
+/// Prepend the daemon's own executable directory to spawned agents' `PATH` so
+/// bare `cadence` invocations resolve to this daemon binary rather than an
+/// older copy on the user's login `PATH`.
+pub fn daemon_bin_path_env(env: &ProviderEnv) -> Option<(String, String)> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    if dir.as_os_str().is_empty() {
+        return None;
+    }
+    let existing = env.var("PATH");
+    Some((
+        "PATH".to_string(),
+        prepend_bin_dir_to_path(dir, existing.as_deref()),
+    ))
 }
 /// CAD-1249: one provider log per agent is capped to this many bytes.
 /// Opening a log first keeps only its newest `PROVIDER_LOG_MAX_BYTES`, so
@@ -1611,6 +1646,23 @@ mod tests {
             daemon_context_env(&env),
             vec![("CADENCE_PM_DIR".to_string(), "/sbx/pm".to_string())]
         );
+    }
+
+    #[test]
+    fn prepend_bin_dir_to_path_puts_daemon_dir_first_without_duplicates() {
+        let dir = std::path::Path::new("/opt/cadence/bin");
+        assert_eq!(
+            prepend_bin_dir_to_path(dir, Some("/home/user/.local/bin:/usr/bin")),
+            "/opt/cadence/bin:/home/user/.local/bin:/usr/bin"
+        );
+        assert_eq!(
+            prepend_bin_dir_to_path(
+                dir,
+                Some("/opt/cadence/bin:/home/user/.local/bin:/opt/cadence/bin")
+            ),
+            "/opt/cadence/bin:/home/user/.local/bin"
+        );
+        assert_eq!(prepend_bin_dir_to_path(dir, None), "/opt/cadence/bin");
     }
 
     #[test]

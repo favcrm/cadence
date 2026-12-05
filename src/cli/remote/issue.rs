@@ -42,6 +42,22 @@ pub(super) fn build(action: &IssueAction, ctx: &Ctx<'_>) -> Result<Built> {
             args.insert("id".into(), json!(id));
             "issue_show"
         }
+        IssueAction::Bundle {
+            id,
+            profile,
+            json: _,
+        } => {
+            args.insert("id".into(), json!(id));
+            if let Some(profile) = profile {
+                if !cadence_agent::remote_cli::valid_profile_id(profile) {
+                    return Err(Error::rejected(
+                        "--profile must be a hosted profile id (ap_…)",
+                    ));
+                }
+                args.insert("profile_id".into(), json!(profile));
+            }
+            "issue_bundle"
+        }
         IssueAction::Log { id, limit } => {
             args.insert("id".into(), json!(id));
             if *limit != 50 {

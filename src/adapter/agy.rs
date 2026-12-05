@@ -113,11 +113,20 @@ fn build_command(
     if let Some(session_id) = resume_session.map(str::trim).filter(|s| !s.is_empty()) {
         cmd.extend(["--resume".to_string(), session_id.to_string()]);
     }
-    let mode = if super::is_reviewer_role(&agent.role) {
-        "plan"
+    let is_reviewer = super::is_reviewer_role(&agent.role);
+    // `--mode plan` prepends `/plan` in `agy`, which stalls `cadence issue claim`
+    // and `submit` behind a planning turn past `LOCAL_REVIEW_CLAIM_TIMEOUT_MS`,
+    // and `--mode auto` fails on Linux hosts with `kernel.apparmor_restrict_unprivileged_userns = 1`
+    // (printing a warning and falling back to plan mode for both workers and reviewers).
+    // Default both reviewers and unconfigured workers to `--mode accept-edits`,
+    // with `--sandbox` forced for reviewers so daemon-enforced isolation
+    // (`reviewer_gh_env`, `empty-auth`, assignment-scoped `reviewer_read_only` 403 gate,
+    // `--sandbox`) preserves confinement while honoring explicit worker `permission_mode`.
+    let mode = if is_reviewer {
+        "accept-edits"
     } else {
         match params.get("permission_mode") {
-            None | Some(Value::Null) => "auto",
+            None | Some(Value::Null) => "accept-edits",
             Some(Value::String(m)) => {
                 registry::agy_permission_mode(m)?;
                 m.as_str()
@@ -157,7 +166,7 @@ fn build_command(
     {
         cmd.extend(["--settings".to_string(), settings.to_string()]);
     }
-    if params.get("sandbox").and_then(Value::as_bool) == Some(true) {
+    if is_reviewer || params.get("sandbox").and_then(Value::as_bool) == Some(true) {
         cmd.push("--sandbox".to_string());
     }
     Ok(cmd)
@@ -383,37 +392,11 @@ impl ProviderAdapter for AgyAdapter {
             ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
         ];
         env.extend(super::daemon_context_env(&self.env));
+        env.extend(super::daemon_bin_path_env(&self.env));
 
         let agent_dir = self.state_dir.join("agents").join(&agent.alias);
         let role_env = super::reviewer_gh_env(&self.env, &agent.role, &agent_dir)?;
-        if super::is_reviewer_role(&agent.role) {
-            match agent
-                .params
-                .as_ref()
-                .and_then(|p| p.get("cadence_auth_dir"))
-            {
-                Some(val) => {
-                    let raw = val
-                        .as_str()
-                        .filter(|v| !v.is_empty() && Path::new(v).is_absolute())
-                        .ok_or_else(|| {
-                            Error::invalid(
-                                "reviewer_auth_missing",
-                                "reviewer cadence_auth_dir must be a non-empty absolute path",
-                            )
-                        })?;
-                    env.push(("CADENCE_AUTH_DIR".to_string(), raw.to_string()));
-                }
-                None => {
-                    let empty_auth = agent_dir.join("empty-auth");
-                    super::ensure_private_dir(&empty_auth)?;
-                    env.push((
-                        "CADENCE_AUTH_DIR".to_string(),
-                        empty_auth.to_string_lossy().to_string(),
-                    ));
-                }
-            }
-        }
+        env.extend(super::reviewer_auth_env(agent, &agent_dir)?);
 
         let params = agent.params.clone().unwrap_or(Value::Null);
         let idle_secs = params
@@ -692,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn build_command_never_passes_bare_dash_p_and_enforces_reviewer_plan_mode() {
+    fn build_command_never_passes_bare_dash_p_and_enforces_reviewer_sandbox_mode() {
         let env = ProviderEnv::default();
         let cwd = Path::new("/tmp");
         let worker = test_agent(
@@ -724,14 +707,51 @@ mod tests {
         assert!(cmd.iter().any(|a| a == "--sandbox"));
         assert!(!cmd.iter().any(|a| a == "--resume"));
 
-        // Reviewer role ALWAYS forces --mode plan, ignoring params.permission_mode.
-        let mut reviewer = test_agent("rev-1", "reviewer", cwd, json!({"permission_mode": "auto"}));
+        // Worker without sandbox opt-in defaults to --mode accept-edits and does NOT pass --sandbox;
+        // explicit permission_mode is still respected for non-reviewers.
+        let plain_worker = test_agent("w2", "worker", cwd, json!({}));
+        let plain_cmd = build_command(&env, &plain_worker, None).unwrap();
+        assert!(
+            plain_cmd
+                .windows(2)
+                .any(|w| w == ["--mode", "accept-edits"]),
+            "{plain_cmd:?}"
+        );
+        assert!(!plain_cmd.iter().any(|a| a == "--sandbox"), "{plain_cmd:?}");
+
+        let auto_worker = test_agent("w3", "worker", cwd, json!({"permission_mode": "auto"}));
+        let auto_cmd = build_command(&env, &auto_worker, None).unwrap();
+        assert!(
+            auto_cmd.windows(2).any(|w| w == ["--mode", "auto"]),
+            "{auto_cmd:?}"
+        );
+
+        // Reviewer role ALWAYS forces --mode accept-edits --sandbox (once), ignoring params.permission_mode and sandbox: false.
+        let mut reviewer = test_agent(
+            "rev-1",
+            "reviewer",
+            cwd,
+            json!({"permission_mode": "auto", "sandbox": false}),
+        );
         reviewer.thread_id = Some("conv-existing-99".to_string());
         let rev_cmd =
             build_command(&env, &reviewer, stored_session_id(&reviewer).as_deref()).unwrap();
         assert!(
-            rev_cmd.windows(2).any(|w| w == ["--mode", "plan"]),
+            rev_cmd.windows(2).any(|w| w == ["--mode", "accept-edits"]),
             "{rev_cmd:?}"
+        );
+        assert_eq!(
+            rev_cmd.iter().filter(|a| *a == "--sandbox").count(),
+            1,
+            "{rev_cmd:?}"
+        );
+
+        let rev_dup = test_agent("rev-2", "reviewer", cwd, json!({"sandbox": true}));
+        let rev_dup_cmd = build_command(&env, &rev_dup, None).unwrap();
+        assert_eq!(
+            rev_dup_cmd.iter().filter(|a| *a == "--sandbox").count(),
+            1,
+            "{rev_dup_cmd:?}"
         );
         assert!(
             rev_cmd
@@ -846,7 +866,7 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn reviewer_forces_plan_mode_and_pins_gh_and_empty_auth_and_mismatch_fences() {
+    fn reviewer_forces_accept_edits_sandbox_mode_and_pins_gh_and_empty_auth_and_mismatch_fences() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
         std::fs::create_dir_all(state.join("agents")).unwrap();
@@ -903,7 +923,11 @@ for line in sys.stdin:
             .iter()
             .filter_map(|v| v.as_str().map(str::to_string))
             .collect();
-        assert!(argv.windows(2).any(|w| w == ["--mode", "plan"]), "{argv:?}");
+        assert!(
+            argv.windows(2).any(|w| w == ["--mode", "accept-edits"]),
+            "{argv:?}"
+        );
+        assert!(argv.iter().any(|a| a == "--sandbox"), "{argv:?}");
         assert!(cap["gh_config"].as_str().unwrap().contains("gh-review"));
         assert_eq!(cap["gh_token"].as_str(), Some(""));
         assert_eq!(cap["github_token"].as_str(), Some(""));
