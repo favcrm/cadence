@@ -1,6 +1,6 @@
 import { agentOn } from "../../lib/agentOn";
 import { activityTimeMs } from "../../lib/fmt";
-import type { Agent, AgentFeedItem, AgentFeedState } from "../../lib/types";
+import type { Agent, AgentFeedItem, AgentFeedState, AgentFeedStep } from "../../lib/types";
 import { activeTasks } from "../agents/AgentBlocks";
 import type { AgentUpdate } from "./agentUpdateModel";
 import type { FeedCategory, FeedCategoryKey, RailTone } from "./railModel";
@@ -72,6 +72,53 @@ export function sortFeedItems(items: readonly AgentFeedItem[]): AgentFeedItem[] 
     if (rankDiff !== 0) return rankDiff;
     return (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0);
   });
+}
+
+export type DispatchedJobState = "in_progress" | "stalled" | "finished";
+
+const LIVE_STATE_RANK: Record<AgentFeedState, number> = {
+  unverifiable: 0,
+  working: 1,
+  monitoring: 2,
+  action_required: 3,
+  blocked: 4,
+  failed: 5,
+  completed: 6,
+};
+
+export function jobLifecycleState(item: Pick<AgentFeedItem, "state">): DispatchedJobState {
+  if (item.state === "unverifiable") return "stalled";
+  if (item.state === "working" || item.state === "monitoring") return "in_progress";
+  return "finished";
+}
+
+export function sortLiveFeedItems(items: readonly AgentFeedItem[]): AgentFeedItem[] {
+  return [...items].sort((a, b) => {
+    const rankDiff = LIVE_STATE_RANK[a.state] - LIVE_STATE_RANK[b.state];
+    if (rankDiff !== 0) return rankDiff;
+    return (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0);
+  });
+}
+
+export function feedStepProgress(
+  steps?: readonly AgentFeedStep[],
+): { current: number; total: number } | null {
+  if (!steps || steps.length === 0) return null;
+  const done = steps.filter((s) => s.status === "done").length;
+  const activeIdx = steps.findIndex((s) => s.status === "active" || s.status === "fail");
+  return {
+    current: activeIdx >= 0 ? activeIdx + 1 : done,
+    total: steps.length,
+  };
+}
+
+export function liveElapsedSeconds(
+  item: Pick<AgentFeedItem, "started_at" | "updated_at">,
+  nowMs = Date.now(),
+): number | null {
+  const anchorMs = Date.parse(item.started_at ?? item.updated_at);
+  if (!Number.isFinite(anchorMs)) return null;
+  return Math.max(0, Math.floor((nowMs - anchorMs) / 1000));
 }
 
 function summarizeNote(text: string): string {
@@ -197,6 +244,7 @@ export function buildFallbackFeedItems(input: {
 export function mergeFeedItems(
   serverItems: readonly AgentFeedItem[] | undefined,
   fallbackItems: readonly AgentFeedItem[],
+  limit = 20,
 ): AgentFeedItem[] {
   const base = [...(serverItems ?? [])];
   const seenKeys = new Set(
@@ -209,5 +257,5 @@ export function mergeFeedItems(
       seenKeys.add(key);
     }
   }
-  return sortFeedItems(base).slice(0, 20);
+  return sortFeedItems(base).slice(0, limit);
 }

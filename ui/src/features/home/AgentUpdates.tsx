@@ -144,9 +144,11 @@ function FallbackAgentHistoryReader({
 
 export default function AgentUpdates({
   includeMasterReports = true,
+  maxItems = 20,
   children,
 }: {
   includeMasterReports?: boolean;
+  maxItems?: number;
   children: (activity: { items: readonly AgentFeedItem[]; notices: ReactNode; loading: boolean; known: boolean }) => ReactNode;
 }) {
   const t = useTranslate();
@@ -209,8 +211,8 @@ export default function AgentUpdates({
   );
 
   const feedItems = useMemo(
-    () => mergeFeedItems(serverItems, fallbackItems),
-    [serverItems, fallbackItems],
+    () => mergeFeedItems(serverItems, fallbackItems, maxItems),
+    [serverItems, fallbackItems, maxItems],
   );
 
   const notices = updatesNotices({
