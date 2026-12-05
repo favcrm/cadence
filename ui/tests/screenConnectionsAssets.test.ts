@@ -254,6 +254,125 @@ async function run(): Promise<void> {
         }),
       )) as typeof fetch;
   };
+
+  // CAD-3051: exercise the real frame parser and service transport together.
+  const reportCases = [
+    {
+      verb: "connections.ads.report.accounts",
+      args: {},
+      data: { accounts: [{ connection_id: "conn_1", account_id: "act_123", name: "Shop", currency: "HKD", timezone: "Asia/Hong_Kong", is_default: true }], incomplete: false },
+    },
+    {
+      verb: "connections.ads.report.read",
+      args: { connection_id: "conn_1", account_id: "act_123", days: 7, request_id: "123e4567-e89b-42d3-a456-426614174000" },
+      data: { connection_id: "conn_1", account_id: "act_123", days: 7, start_date: "2026-11-25", end_date: "2026-12-01", report: { rows: [] } },
+    },
+  ];
+  const reportReceipt: MountReceipt = { ...receipt, operations: ["records.list", ...reportCases.map(c => c.verb)] };
+  assert.ok(parseMount(reportReceipt, "ads-studio"), "the declared report operations parse in a mount receipt");
+  const narrowedReceipt = readOnlyReceipt(reportReceipt);
+  assert.equal(JSON.stringify(narrowedReceipt.operations), JSON.stringify(["records.list"]), "canvas removes both report operations");
+
+  const reportRequests: unknown[] = [];
+  globalThis.fetch = ((url: string, init?: RequestInit) => {
+    assert.equal(url, "/api/app-screen-services/call", "report calls use the screen-service endpoint");
+    assert.equal(init?.method, "POST", "report calls use POST");
+    const body = JSON.parse(String(init?.body));
+    reportRequests.push(body);
+    const match = reportCases.find(c => c.verb === body.operation);
+    if (!match) throw new Error("unexpected report operation");
+    return Promise.resolve(new Response(JSON.stringify(match.data), { status: 200, headers: { "Content-Type": "application/json" } }));
+  }) as typeof fetch;
+
+  class ReportPort {
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onmessageerror: (() => void) | null = null;
+    closed = false;
+    private resolveReply: ((message: unknown) => void) | null = null;
+    start(): void {}
+    close(): void { this.closed = true; }
+    postMessage(message: unknown): void {
+      if (message && typeof message === "object" && "op" in message && message.op === "reply") this.resolveReply?.(message);
+    }
+    receive(value: unknown): void { this.onmessage?.({ data: value }); }
+    // The test compiler targets ES2023, before Promise.withResolvers.
+    reply(): Promise<unknown> {
+      let timer!: ReturnType<typeof setTimeout>;
+      const promise = new Promise<unknown>((resolve, reject) => {
+        this.resolveReply = resolve;
+        timer = setTimeout(() => reject(new Error("Timed out waiting for the frame reply")), 1000);
+      });
+      return promise.finally(() => {
+        clearTimeout(timer);
+        this.resolveReply = null;
+      });
+    }
+  }
+  function reportFrame(mount: MountReceipt, role: "primary" | "drawer" = "primary"): ReportPort {
+    const framePort = new ReportPort();
+    const frameServices = recordServices(mount, "report-domain", {
+      current: () => true, refused: () => { refused += 1; }, command: () => {},
+    });
+    const frame = new ScreenChannel(source, mount, projection, () => {}, () => {}, () => {}, async () => null, {
+      call: (verb, args, ui) => frameServices.call(verb as Parameters<typeof frameServices.call>[0], args, ui),
+      planner: async () => ({ code: "forbidden", text: "not a slot" }),
+      onSlot: () => {}, onLink: () => {},
+    });
+    frame.surfaceRole = role;
+    frame.receive({
+      source, origin: "null",
+      data: { v: 1, op: "init", tag: "ads-studio", bridge_nonce: mount.bridge_nonce, generation: mount.generation },
+      ports: [framePort as unknown as MessagePort],
+    });
+    framePort.receive({ v: 1, op: "ready", accepts: ["screen.v2", "screen-records.v1"] });
+    return framePort;
+  }
+
+  const ownerFrame = reportFrame(reportReceipt);
+  for (const [index, c] of reportCases.entries()) {
+    const id = `report-${index}`;
+    const replyPromise = ownerFrame.reply();
+    ownerFrame.receive({ v: 2, op: "call", id, verb: c.verb, args: c.args });
+    assert.equal(ownerFrame.closed, false, `${c.verb} is admitted by the owner frame`);
+    const reportReply = await replyPromise;
+    assert.equal(JSON.stringify(reportReply), JSON.stringify({ v: 2, op: "reply", id, ok: true, data: c.data }), `${c.verb} returns the service response to the frame`);
+    assert.equal(JSON.stringify(reportRequests[index]), JSON.stringify({ action_token: TOKEN, operation: c.verb, args: c.args }), `${c.verb} forwards the exact operation and arguments`);
+
+    const canvasFrame = reportFrame(narrowedReceipt);
+    canvasFrame.receive({ v: 2, op: "call", id, verb: c.verb, args: c.args });
+    assert.equal(canvasFrame.closed, true, `${c.verb} is refused by the read-only host parser`);
+    assert.equal(reportRequests.length, index + 1, `${c.verb} never reaches transport from canvas`);
+
+    const drawerFrame = reportFrame(reportReceipt, "drawer");
+    const drawerReply = drawerFrame.reply();
+    drawerFrame.receive({ v: 2, op: "call", id, verb: c.verb, args: c.args });
+    assert.equal(drawerFrame.closed, false, `${c.verb} receives a drawer refusal`);
+    const result = await drawerReply;
+    assert.ok(result && typeof result === "object" && "ok" in result && result.ok === false &&
+      "refusal" in result && result.refusal && typeof result.refusal === "object" &&
+      "code" in result.refusal && result.refusal.code === "forbidden", `${c.verb} is forbidden in a drawer even with a grant`);
+    assert.equal(reportRequests.length, index + 1, `${c.verb} never reaches transport from a drawer`);
+  }
+  assert.equal(ownerFrame.closed, false, "declared owner report calls keep the frame open");
+
+  globalThis.fetch = ((url: string, init?: RequestInit) => {
+    assert.equal(url, "/api/app-screen-services/call", "report error comes from the screen-service endpoint");
+    const body = JSON.parse(String(init?.body));
+    assert.equal(JSON.stringify(body), JSON.stringify({ action_token: TOKEN, operation: reportCases[1].verb, args: reportCases[1].args }), "failed report read forwards the selected account and request");
+    return Promise.resolve(new Response(JSON.stringify({
+      code: "report_outcome_unknown", error: "The report outcome could not be verified.",
+    }), { status: 503, headers: { "Content-Type": "application/json" } }));
+  }) as typeof fetch;
+  const unknownReply = ownerFrame.reply();
+  ownerFrame.receive({ v: 2, op: "call", id: "report-unknown", verb: reportCases[1].verb, args: reportCases[1].args });
+  assert.equal(ownerFrame.closed, false, "the report error request is admitted");
+  assert.equal(JSON.stringify(await unknownReply), JSON.stringify({
+    v: 2, op: "reply", id: "report-unknown", ok: false,
+    refusal: { code: "report_outcome_unknown", text: "The report outcome could not be verified." },
+  }), "the frame receives the exact report outcome refusal");
+  assert.equal(ownerFrame.closed, false, "the report service error keeps the frame open");
+  assert.equal(refused, 0, "the report service error does not retire the mount");
+
   const nonFatalCases: Array<{ status: number; code: string; message: string }> = [
     { status: 503, code: "upstream_unavailable", message: "The ad platform is temporarily unavailable." },
     { status: 502, code: "upstream_rejected", message: "The ad platform rejected the campaign read request." },
