@@ -11713,3 +11713,42 @@ fn cad3047_in_chat_otp_refusals_decode_and_unlisted_codes_stay_redacted() {
     let mail_err = mail_503.expect_err("503 email_delivery_unavailable decodes cleanly");
     assert_eq!(mail_err.code(), Some("email_delivery_unavailable"));
 }
+
+#[test]
+fn assistant_allowlist_permits_review_request_dispatch_and_retry_only() {
+    use super::actor_credential::is_assistant_allowed_call;
+    use super::Surface;
+
+    assert!(is_assistant_allowed_call(
+        Surface::Cli,
+        "review_assignments",
+        None
+    ));
+    assert!(is_assistant_allowed_call(
+        Surface::Cli,
+        "review_assignments_write",
+        Some("dispatch")
+    ));
+    assert!(is_assistant_allowed_call(
+        Surface::Cli,
+        "review_assignments_write",
+        Some("retry")
+    ));
+    for refused in [Some("override"), Some("unknown"), None] {
+        assert!(
+            !is_assistant_allowed_call(Surface::Cli, "review_assignments_write", refused),
+            "expected review_assignments_write action {refused:?} to be refused in assistant mode"
+        );
+    }
+    for owner_only in [
+        "audit_approve_project",
+        "delivery_enqueue",
+        "delivery_ship",
+        "review_producer_attest",
+    ] {
+        assert!(
+            !is_assistant_allowed_call(Surface::Cli, owner_only, None),
+            "expected owner-only verb {owner_only} to remain refused in assistant mode"
+        );
+    }
+}
