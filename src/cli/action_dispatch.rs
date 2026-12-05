@@ -425,18 +425,19 @@ pub(super) fn self_inbox_payload(show: &Value, kind: &str) -> Value {
 }
 
 /// The `cadence self` payload for an actor: only the running turns
-/// (CAD-879), never history. Extracted for the same reason as
+/// (CAD-879 / CAD-3032), never history. Extracted for the same reason as
 /// [`self_inbox_payload`].
-#[cfg(test)]
-pub(super) fn self_actor_payload(alias: &str, show: &Value) -> Value {
-    let running = show["messages"]
+pub(super) fn self_actor_payload(alias: &str, identity: &Value) -> Value {
+    let running = identity["running"]
         .as_array()
         .map(|ms| {
             ms.iter()
-                .filter(|m| m["state"].as_str() == Some("running"))
                 .map(|m| {
-                    json!({"id": m["id"], "turn_id": m["turn_id"],
-                           "task": m["task_id"]})
+                    json!({
+                        "id": m["id"],
+                        "turn_id": m["turn_id"],
+                        "task": m.get("task").cloned().unwrap_or(Value::Null),
+                    })
                 })
                 .collect::<Vec<_>>()
         })

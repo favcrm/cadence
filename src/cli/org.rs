@@ -721,7 +721,6 @@ fn tracker_pin_conflicts(tracker: Option<&Path>) -> bool {
     )
 }
 
-/// The one executing message, or `None` when there is not exactly one
 /// The one running hosted turn on `agent_identity`: exactly one
 /// `running` row with a non-empty `id`. Zero or multiple running rows
 /// do not qualify.

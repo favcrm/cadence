@@ -175,21 +175,7 @@ pub(super) fn dispatch(state_dir: PathBuf, command: Commands) -> Result<i32> {
             if identity["alias"].as_str() != Some(alias.as_str()) {
                 return Err(not_in_pane());
             }
-            let running = identity["running"]
-                .as_array()
-                .map(|ms| {
-                    ms.iter()
-                        .map(|m| {
-                            json!({
-                                "id": m["id"],
-                                "turn_id": m["turn_id"],
-                                "task": m.get("task").cloned().unwrap_or(Value::Null),
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            print_json(&json!({"alias": alias, "running": running}));
+            print_json(&self_actor_payload(&alias, &identity));
             Ok(0)
         }
         Commands::Done {
