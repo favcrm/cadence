@@ -4,19 +4,20 @@ import { collectionRoot } from "./knowledge";
 import type { CorrectionCitation } from "./knowledge";
 import { splitPath } from "./paths";
 
-const REVISION = /^(?:fnv1a:[0-9a-f]{16}|[0-9a-f]{40})$/;
-const PATH = /^(?:global|projects)(?:\/[A-Za-z0-9._~-]+)+$/;
+const REVISION = /^(?:fnv1a:[0-9a-f]{16}|[0-9a-f]{40}|[0-9a-f]{64})$/;
+const WIKI_ROOT = /^(?:global|projects|agents|users)\//;
 
 export function safeWikiPath(path: string): string | null {
-  if (!PATH.test(path)) return null;
-  if (path.split("/").some((part) => part === "." || part === "..")) return null;
+  // Hosted reads may return spaces or Unicode in a canonical path. Reject
+  // unsafe route segments without rewriting the identity returned by the store.
+  if (!WIKI_ROOT.test(path) || /[\\%\u0000-\u001f\u007f-\u009f\u202e\uD800-\uDFFF]/u.test(path)) return null;
+  if (path.split("/").some((part) => !part || part === "." || part === "..")) return null;
   return path;
 }
 
 export function safeRevision(revision: string): string | null {
-  const value = revision.trim();
-  if (!REVISION.test(value)) return null;
-  return value.startsWith("fnv1a:") ? value.toLowerCase() : value.toLowerCase();
+  const value = revision.trim().toLowerCase();
+  return REVISION.test(value) ? value : null;
 }
 
 /** Real router href for one historical wiki path. `at` is always present. */
@@ -53,7 +54,7 @@ interface FoundCitation {
   label: string;
 }
 
-const CITE = /((?:global|projects)\/[A-Za-z0-9._~/-]+)\s+@\s+(fnv1a:[0-9a-fA-F]{16}|[0-9a-fA-F]{40})/g;
+const CITE = /((?:global|projects|agents|users)\/[\p{L}\p{N}\p{M}._~/-]+)\s+@\s+(?:rev\s+)?((?:fnv1a:)?[0-9a-f]+)(?![\p{L}\p{N}_])/giu;
 
 function cleanSection(value: string | undefined): string | undefined {
   const cut = value?.split(/\.\s/)[0]?.trim().replace(/[.,;:]+$/, "").trim();
@@ -71,11 +72,12 @@ export function citationsIn(text: string): FoundCitation[] {
     let end = match.index + match[0].length;
     const rest = text.slice(end);
     const sectionMatch = /^[ \t]+#([^\n]+)/.exec(rest);
-    const section = cleanSection(sectionMatch?.[1].replace(/\s+page\s+\d{1,6}\s*$/, ""));
-    if (sectionMatch) end += sectionMatch[0].length;
-    const pageMatch = /^[ \t]+page[ \t]+(\d{1,6})/.exec(text.slice(end));
+    const pageMatch = sectionMatch
+      ? /[ \t]+page[ \t]+(\d{1,6})[.,;:]?[ \t]*$/.exec(sectionMatch[1])
+      : /^[ \t]+page[ \t]+(\d{1,6})\b/.exec(rest);
+    const section = cleanSection(sectionMatch?.[1].slice(0, pageMatch?.index));
     const page = pageMatch ? Number(pageMatch[1]) : undefined;
-    if (pageMatch) end += pageMatch[0].length;
+    end += (sectionMatch?.[0] ?? pageMatch?.[0] ?? "").length;
     if (page !== undefined && (page < 1 || page > 999999)) continue;
     found.push({
       start: match.index,

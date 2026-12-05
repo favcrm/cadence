@@ -5,21 +5,23 @@
  * source or a write. No React, so the UI tests load it directly.
  */
 import type { StagedOutcome, StagedWrite } from "../decisions/stagedWrite";
+import { safeRevision, safeWikiPath } from "../wiki/citations";
 import { toolApprovalDecisionId, toolSteps, type ThreadEntry } from "./thread";
 
 export type TurnSourceKind = "wiki" | "project" | "issue" | "attachment" | "artifact" | "web" | "app";
 
-export interface TurnSource {
-  kind: TurnSourceKind;
+/** A Wiki source always names the revision the read actually returned. */
+export type TurnSource = {
   /** Stable identity for deduplication. */
   key: string;
   /** What the chip names: a path, an id, a host or an app. */
   label: string;
   /** The board identity the chip opens (for an app record, the record id). */
   target: string;
-  /** An app record's app key. */
-  app?: string;
-}
+} & (
+  | { kind: "wiki"; revision: string }
+  | { kind: Exclude<TurnSourceKind, "wiki">; app?: string }
+);
 
 /** At most this many chips; the rest are "+N more". */
 export const SOURCES_SHOWN = 8;
@@ -80,11 +82,6 @@ function callArgs(value: unknown): Record<string, unknown> {
 
 function sourceOf(name: string, args: Record<string, unknown>, summary?: string): TurnSource | null {
   switch (name) {
-    case "wiki_read": {
-      // A summary's detail is the path (tool_summary's `path` field).
-      const path = str(args.path) ?? (summary !== undefined ? str(summary) : null);
-      return path ? { kind: "wiki", key: `wiki:${path}`, label: path, target: path } : null;
-    }
     case "board_read_issue": {
       const id = str(args.issueId) ?? str(args.id) ?? str(args.issue);
       return id ? { kind: "issue", key: `issue:${id}`, label: id, target: id } : null;
@@ -140,18 +137,41 @@ function sourceOf(name: string, args: Record<string, unknown>, summary?: string)
   }
 }
 
+/** AgenticOS projects `use_tool home:wiki_read` as `wiki_read`. Only its
+ * ID-matched successful result supplies evidence; never use the call's path. */
+function wikiSource(id: string | undefined, result: ThreadEntry | undefined): TurnSource | null {
+  if (!id || result?.payload?.tool_use_id !== id || result.text.length > 50 * 1024) return null;
+  let receipt: unknown;
+  try {
+    receipt = JSON.parse(result.text);
+  } catch {
+    return null;
+  }
+  if (!receipt || typeof receipt !== "object") return null;
+  const { kind, path, rev } = receipt as Record<string, unknown>;
+  if (kind !== "text" && kind !== "blob") return null;
+  const target = typeof path === "string" && path.length <= 200 ? safeWikiPath(path) : null;
+  const revision = typeof rev === "string" ? safeRevision(rev) : null;
+  return target && revision
+    ? { kind: "wiki", key: `wiki:${target}@${revision}`, label: target, target, revision }
+    : null;
+}
+
 /**
  * The sources a turn read, in the order it first read them, one chip per
- * source. Only recorded `tool_call` entries count.
+ * source. Wiki evidence requires a successful read receipt; other source
+ * kinds keep their existing call-based identities.
  */
 export function turnSources(entries: readonly ThreadEntry[], names: ReadonlyMap<string, string> = new Map()): TurnSource[] {
   const seen = new Set<string>();
   const out: TurnSource[] = [];
-  for (const entry of entries) {
-    if (entry.kind !== "tool_call") continue;
-    const call = parseToolCall(entry.text ?? "");
+  for (const step of toolSteps(entries)) {
+    if (step.call.kind !== "tool_call") continue;
+    const call = parseToolCall(step.call.text ?? "");
     if (!call) continue;
-    const source = sourceOf(call.name, call.args, call.summary);
+    const source = call.name === "wiki_read"
+      ? (step.error || step.refused ? null : wikiSource(step.id, step.result))
+      : sourceOf(call.name, call.args, call.summary);
     if (!source || seen.has(source.key)) continue;
     seen.add(source.key);
     out.push(source);

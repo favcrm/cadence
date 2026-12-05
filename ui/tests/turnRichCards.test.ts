@@ -31,15 +31,15 @@ const result = (text: string): ThreadEntry => ({ seq: ++seq, role: "agent", kind
 
 // The row: 8 chips, then "+N more"; nothing when the turn read nothing.
 {
-  const entries = Array.from({ length: 11 }, (_, i) => call(`wiki_read {"path":"notes/page-${i}"}`));
+  const entries = Array.from({ length: 11 }, (_, i) => call(`board_read_issue {"id":"CAD-${100 + i}"}`));
   const sources = turnSources(entries);
   check(sources.length === 11, "eleven distinct sources");
   const html = sourcesHtml({ sources, artifacts: [] });
   check(count(html, 'class="turnsource"') === 8, `8 chips shown, got ${count(html, 'class="turnsource"')}`);
   check(html.includes("+3"), "the rest are +3 more");
   check(html.includes('aria-label="Sources · 11"'), "the row names the full count");
-  check(html.includes('href="/wiki/notes/page-0"'), "a wiki chip links to its page");
-  check(!html.includes("page-8"), "the ninth source is behind +more");
+  check(html.includes("CAD-100"), "the first source is shown");
+  check(!html.includes("CAD-108"), "the ninth source is behind +more");
   check(sourcesHtml({ sources: [], artifacts: [] }) === "", "no row when nothing was read");
 }
 
