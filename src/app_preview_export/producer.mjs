@@ -184,6 +184,7 @@ var RECORD_CALL_VERBS = [
 	"records.batch",
 	"records.aggregate",
 	"records.merge",
+	"minutes.review",
 	"segments.list",
 	"segments.show",
 	"segments.save",
