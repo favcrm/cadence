@@ -43,6 +43,9 @@ pub(super) fn dispatch(state_dir: PathBuf, command: Commands) -> Result<i32> {
         Commands::MyWork => Err(Error::usage(
             "my-work requires a hosted org; run cadence login, then cadence --org <org> my-work",
         )),
+        Commands::Approve { .. } => Err(Error::rejected(
+            "`cadence approve` requires a hosted org; pass `--org <org>` or select a hosted org. Nothing was sent",
+        )),
         Commands::Review {
             action,
             pr,

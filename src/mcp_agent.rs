@@ -36,10 +36,12 @@ pub fn run(state_dir: &Path) -> Result<i32> {
     // answered: the managed client allows ten seconds to start the server,
     // and a stalled daemon must not cost it even the static tools.
     let mut discovered: Option<Vec<PlatformTool>> = None;
+    let mut elicitation_url_supported = false;
+    let mut next_server_rpc_id: u64 = 1;
     let stdin = std::io::stdin();
+    let mut lines = stdin.lock().lines();
     let mut stdout = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
+    while let Some(Ok(line)) = lines.next() {
         let Ok(request) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -47,12 +49,15 @@ pub fn run(state_dir: &Path) -> Result<i32> {
             continue;
         };
         let response = match request["method"].as_str() {
-            Some("initialize") => json!({"jsonrpc":"2.0","id":id,"result":{
-                "protocolVersion":request.pointer("/params/protocolVersion")
-                    .and_then(Value::as_str).unwrap_or("2025-11-25"),
-                "capabilities":{"tools":{}},
-                "serverInfo":{"name":"cadence-agent","version":cadence_agent::HOST_VERSION}
-            }}),
+            Some("initialize") => {
+                elicitation_url_supported = supports_url_elicitation(&request);
+                json!({"jsonrpc":"2.0","id":id,"result":{
+                    "protocolVersion":request.pointer("/params/protocolVersion")
+                        .and_then(Value::as_str).unwrap_or("2025-11-25"),
+                    "capabilities":{"tools":{}},
+                    "serverInfo":{"name":"cadence-agent","version":cadence_agent::HOST_VERSION}
+                }})
+            }
             Some("tools/list") => {
                 let list = discovered.get_or_insert_with(|| platform_tools(state_dir));
                 json!({"jsonrpc":"2.0","id":id,"result":{"tools":tools(&*list)}})
@@ -66,7 +71,17 @@ pub fn run(state_dir: &Path) -> Result<i32> {
                     .pointer("/params/arguments")
                     .cloned()
                     .unwrap_or(json!({}));
-                let result = if is_private_app_tool(name) {
+                let result = if name == "delivery_request_enqueue" {
+                    execute_delivery_request_enqueue(
+                        state_dir,
+                        &alias,
+                        &args,
+                        elicitation_url_supported,
+                        &mut next_server_rpc_id,
+                        &mut stdout,
+                        &mut lines,
+                    )
+                } else if is_private_app_tool(name) {
                     parse_private_app_call(name, &args)
                         .and_then(|call| execute_private_app_call(state_dir, &alias, call))
                 } else if is_hosted_app_tool(name) {
@@ -132,6 +147,16 @@ fn tools(platform_tools: &[PlatformTool]) -> Value {
              "pr":{"type":"integer","minimum":1,"description":"Pull request number."},
              "head":{"type":"string","description":"Full 40-character lowercase hex commit SHA."}},
              "required":["id","project","repo","pr","head"],"additionalProperties":false}},
+        {"name":"delivery_request_enqueue","description":"Stage an exact-head operator approval request (apr_*) when checks and reviews pass, and prompt the operator via MCP URL elicitation (if supported) or CLI command. Never approves or merges on its own.",
+         "inputSchema":{"type":"object","properties":{
+             "project":{"type":"string","description":"Lowercase project key (for example cadence)."},
+             "issue":{"type":"string","description":"Issue id (for example CAD-3060)."},
+             "repo":{"type":"string","description":"Repository slug owner/name."},
+             "pr":{"type":"integer","minimum":1,"description":"Pull request number."},
+             "head":{"type":"string","description":"Full 40-character lowercase hex commit SHA."},
+             "actions":{"type":"array","items":{"type":"string","enum":["accept-revise","approve","enqueue"]},"description":"Operator actions requested on this exact head (defaults to [\"approve\",\"enqueue\"])."},
+             "summary":{"type":"string","description":"Short human-facing summary shown on the approval prompt (max 280 chars)."}},
+             "required":["project","issue","repo","pr","head"],"additionalProperties":false}},
         {"name":"memory_match","description":MEMORY_MATCH_DESCRIPTION,
          "inputSchema":{"type":"object","properties":{
              "paths":{"type":"array","items":{"type":"string"},"description":"Repo-relative paths or globs you are now working on (src/adapter/**). Optional."},
@@ -528,90 +553,22 @@ fn command_args(name: &str, args: &Value, platform_tools: &[PlatformTool]) -> Re
             Ok(vec!["issue".into(), "show".into(), id.into()])
         }
         "issue_request_review" => {
-            let object = args
-                .as_object()
-                .ok_or_else(|| Error::rejected("tool arguments must be an object"))?;
-            let allowed = ["id", "project", "repo", "pr", "head"];
-            if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
-                return Err(Error::rejected(format!("unexpected tool argument '{key}'")));
-            }
-            let req_str = |key: &str| -> Result<&str> {
-                object
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| {
-                        Error::rejected(format!("required string argument '{key}' is missing"))
-                    })
-            };
-            let id = req_str("id")?;
-            if !cadence_core::issue::valid_id(id) {
-                return Err(Error::rejected("issue id must match <PREFIX>-<number>"));
-            }
-            let project = req_str("project")?;
-            if project.is_empty()
-                || project.len() > 64
-                || project.starts_with('-')
-                || project.ends_with('-')
-                || !project
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            {
-                return Err(Error::rejected(
-                    "project must be a lowercase project key without leading or trailing hyphens",
-                ));
-            }
-            let repo = req_str("repo")?;
-            let valid_repo = repo
-                .split_once('/')
-                .filter(|(owner, name)| {
-                    !owner.is_empty()
-                        && !name.is_empty()
-                        && !name.contains('/')
-                        && !owner.starts_with('-')
-                        && !name.starts_with('-')
-                        && !owner.contains("..")
-                        && !name.contains("..")
-                        && owner
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-                        && name
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-                })
-                .is_some();
-            if !valid_repo {
-                return Err(Error::rejected("repo must be owner/name"));
-            }
-            let pr = object
-                .get("pr")
-                .and_then(Value::as_u64)
-                .filter(|pr| (1..=9_007_199_254_740_991).contains(pr))
-                .ok_or_else(|| Error::rejected("pr must be a positive integer"))?;
-            let head = req_str("head")?;
-            if head.len() != 40
-                || !head
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            {
-                return Err(Error::rejected(
-                    "head must be a 40-character lowercase hex SHA",
-                ));
-            }
+            let (id, project, repo, pr, head) = parse_pr_binding_args(args, "id")?;
             Ok(vec![
                 "issue".into(),
                 "request-review".into(),
-                id.into(),
+                id,
                 "--project".into(),
-                project.into(),
+                project,
                 "--repo".into(),
-                repo.into(),
+                repo,
                 "--pr".into(),
                 pr.to_string(),
                 "--head".into(),
-                head.into(),
+                head,
             ])
         }
+        "delivery_request_enqueue" => delivery_request_enqueue_args(args),
         "app_run_artifact" => {
             let args = fields(
                 args,
@@ -986,6 +943,305 @@ fn wiki_read_args(args: &Value) -> Result<Vec<String>> {
         argv.push("--meta".into());
     }
     Ok(argv)
+}
+
+fn parse_pr_binding_args(
+    args: &Value,
+    issue_key: &str,
+) -> Result<(String, String, String, u64, String)> {
+    let object = args
+        .as_object()
+        .ok_or_else(|| Error::rejected("tool arguments must be an object"))?;
+    let allowed = [issue_key, "project", "repo", "pr", "head"];
+    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(Error::rejected(format!("unexpected tool argument '{key}'")));
+    }
+    parse_pr_binding_fields(object, issue_key)
+}
+
+fn parse_pr_binding_fields(
+    object: &Map<String, Value>,
+    issue_key: &str,
+) -> Result<(String, String, String, u64, String)> {
+    let req_str = |key: &str| -> Result<&str> {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| Error::rejected(format!("required string argument '{key}' is missing")))
+    };
+    let issue = req_str(issue_key)?;
+    if !cadence_core::issue::valid_id(issue) {
+        return Err(Error::rejected("issue id must match <PREFIX>-<number>"));
+    }
+    let project = req_str("project")?;
+    if project.is_empty()
+        || project.len() > 64
+        || project.starts_with('-')
+        || project.ends_with('-')
+        || !project
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(Error::rejected(
+            "project must be a lowercase project key without leading or trailing hyphens",
+        ));
+    }
+    let repo = req_str("repo")?;
+    let valid_repo = repo
+        .split_once('/')
+        .filter(|(owner, name)| {
+            !owner.is_empty()
+                && !name.is_empty()
+                && !name.contains('/')
+                && !owner.starts_with('-')
+                && !name.starts_with('-')
+                && !owner.contains("..")
+                && !name.contains("..")
+                && owner
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+        .is_some();
+    if !valid_repo {
+        return Err(Error::rejected("repo must be owner/name"));
+    }
+    let pr = object
+        .get("pr")
+        .and_then(Value::as_u64)
+        .filter(|pr| (1..=9_007_199_254_740_991).contains(pr))
+        .ok_or_else(|| Error::rejected("pr must be a positive integer"))?;
+    let head = req_str("head")?;
+    if head.len() != 40
+        || !head
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(Error::rejected(
+            "head must be a 40-character lowercase hex SHA",
+        ));
+    }
+    Ok((
+        issue.to_string(),
+        project.to_string(),
+        repo.to_string(),
+        pr,
+        head.to_string(),
+    ))
+}
+
+fn delivery_request_enqueue_args(args: &Value) -> Result<Vec<String>> {
+    let object = args
+        .as_object()
+        .ok_or_else(|| Error::rejected("tool arguments must be an object"))?;
+    let allowed = [
+        "project", "issue", "repo", "pr", "head", "actions", "summary",
+    ];
+    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(Error::rejected(format!("unexpected tool argument '{key}'")));
+    }
+    let (issue, project, repo, pr, head) = parse_pr_binding_fields(object, "issue")?;
+    let mut actions: Vec<&str> = Vec::new();
+    match object.get("actions") {
+        None => actions.extend(["approve", "enqueue"]),
+        Some(Value::Array(items)) if !items.is_empty() && items.len() <= 3 => {
+            for item in items {
+                let Some(act) = item.as_str() else {
+                    return Err(Error::rejected("actions items must be strings"));
+                };
+                if !matches!(act, "accept-revise" | "approve" | "enqueue") {
+                    return Err(Error::rejected(format!(
+                        "unsupported approval action '{act}'"
+                    )));
+                }
+                if actions.contains(&act) {
+                    return Err(Error::rejected(format!(
+                        "duplicate approval action '{act}'"
+                    )));
+                }
+                actions.push(act);
+            }
+            if !actions.contains(&"enqueue") {
+                return Err(Error::rejected(
+                    "delivery_request_enqueue actions must include 'enqueue'",
+                ));
+            }
+        }
+        Some(_) => {
+            return Err(Error::rejected(
+                "tool argument 'actions' must be a non-empty array of valid actions",
+            ))
+        }
+    }
+    let summary = match object.get("summary") {
+        None => None,
+        Some(Value::String(s)) => Some(positional(s).and_then(|v| {
+            let trimmed = v.trim();
+            if trimmed.is_empty() || trimmed.len() > 280 {
+                Err(Error::rejected(
+                    "tool argument 'summary' must be 1..=280 non-control characters",
+                ))
+            } else {
+                Ok(v)
+            }
+        })?),
+        Some(_) => return Err(Error::rejected("tool argument 'summary' must be a string")),
+    };
+
+    let mut argv = vec![
+        "delivery".into(),
+        "request-enqueue".into(),
+        "--project".into(),
+        project,
+        "--issue".into(),
+        issue,
+        "--repo".into(),
+        repo,
+        "--pr".into(),
+        pr.to_string(),
+        "--head".into(),
+        head,
+        "--json".into(),
+    ];
+    if actions.contains(&"accept-revise") {
+        argv.push("--accept-revise".into());
+    }
+    if !actions.contains(&"approve") {
+        argv.push("--no-approve".into());
+    }
+    if let Some(s) = summary {
+        argv.push("--summary".into());
+        argv.push(s);
+    }
+    Ok(argv)
+}
+
+fn supports_url_elicitation(request: &Value) -> bool {
+    matches!(
+        request.pointer("/params/capabilities/elicitation/url"),
+        Some(Value::Object(_)) | Some(Value::Bool(true))
+    )
+}
+
+fn build_url_elicitation_request(rpc_id: Value, request: &Value) -> Result<Value> {
+    let id = request
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| Error::rejected("approval request receipt missing id"))?;
+    let short_code = request
+        .get("short_code")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| Error::rejected("approval request receipt missing short_code"))?;
+    let url = request
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|v| v.starts_with("https://"))
+        .ok_or_else(|| Error::rejected("approval request receipt missing https url"))?;
+    let repo = request
+        .get("repo")
+        .and_then(Value::as_str)
+        .unwrap_or("repo");
+    let pr = request.get("pr").and_then(Value::as_u64).unwrap_or(0);
+    let head = request.get("head").and_then(Value::as_str).unwrap_or("");
+    let head_short = head.get(..12).unwrap_or(head);
+    Ok(json!({
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "method": "elicitation/create",
+        "params": {
+            "mode": "url",
+            "elicitationId": id,
+            "url": url,
+            "message": format!(
+                "Approve exact-head request {short_code} for {repo}#{pr} @ {head_short}. CLI fallback: cadence approve {short_code}"
+            )
+        }
+    }))
+}
+
+fn execute_delivery_request_enqueue(
+    state_dir: &Path,
+    alias: &str,
+    args: &Value,
+    elicitation_url_supported: bool,
+    next_server_rpc_id: &mut u64,
+    stdout: &mut impl Write,
+    lines: &mut impl Iterator<Item = std::io::Result<String>>,
+) -> Result<String> {
+    let argv = delivery_request_enqueue_args(args)?;
+    let raw = invoke(state_dir, alias, &argv)?;
+    let created: Value = serde_json::from_str(&raw)
+        .map_err(|e| Error::rejected(format!("invalid approval request JSON reply: {e}")))?;
+    let req = created
+        .get("request")
+        .filter(|v| v.is_object())
+        .ok_or_else(|| Error::rejected("approval request JSON reply missing request"))?;
+    let short_code = req
+        .get("short_code")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let approve_command = format!("cadence approve {short_code}");
+
+    if !elicitation_url_supported {
+        return Ok(json!({
+            "ok": true,
+            "elicitation_mode": "fallback_cli",
+            "approve_command": approve_command,
+            "request": req,
+        })
+        .to_string());
+    }
+
+    let rpc_id = json!(format!("elicit_{}", *next_server_rpc_id));
+    *next_server_rpc_id += 1;
+    let elicit_req = build_url_elicitation_request(rpc_id.clone(), req)?;
+    if writeln!(stdout, "{elicit_req}")
+        .and_then(|()| stdout.flush())
+        .is_err()
+    {
+        return Ok(json!({
+            "ok": true,
+            "elicitation_mode": "fallback_cli",
+            "approve_command": approve_command,
+            "request": req,
+        })
+        .to_string());
+    }
+
+    let mut elicitation_action = "unknown".to_string();
+    while let Some(Ok(reply_line)) = lines.next() {
+        let Ok(msg) = serde_json::from_str::<Value>(&reply_line) else {
+            continue;
+        };
+        if msg.get("id") == Some(&rpc_id) {
+            if let Some(action) = msg.pointer("/result/action").and_then(Value::as_str) {
+                elicitation_action = action.to_string();
+            } else if msg.get("error").is_some() {
+                elicitation_action = "error".to_string();
+            }
+            break;
+        }
+        if msg.get("method").and_then(Value::as_str) == Some("ping") {
+            if let Some(ping_id) = msg.get("id") {
+                let pong = json!({"jsonrpc": "2.0", "id": ping_id, "result": {}});
+                let _ = writeln!(stdout, "{pong}").and_then(|()| stdout.flush());
+            }
+        }
+    }
+
+    Ok(json!({
+        "ok": true,
+        "elicitation_mode": "url",
+        "elicitation_action": elicitation_action,
+        "approve_command": approve_command,
+        "request": req,
+    })
+    .to_string())
 }
 
 fn invoke(state_dir: &Path, alias: &str, argv: &[String]) -> Result<String> {
@@ -2872,20 +3128,94 @@ mod tests {
                 &head,
             ]
         );
+        assert!(command_args("delivery_request_enqueue", &json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": "A".repeat(40)}), &[]).is_err());
+    }
+
+    #[test]
+    fn delivery_request_enqueue_validates_schema_elicitation_and_url_mode_only() {
+        assert!(static_tool_names().contains(&"delivery_request_enqueue"));
+        let tools_json = tools(&[]);
+        let entry = tools_json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["name"] == "delivery_request_enqueue")
+            .expect("delivery_request_enqueue tool registered");
+        assert_eq!(entry["inputSchema"]["additionalProperties"], json!(false));
+
+        let head = "b".repeat(40);
+        let argv = delivery_request_enqueue_args(&json!({
+            "project": "cadence",
+            "issue": "CAD-3060",
+            "repo": "favcrm/cadence",
+            "pr": 42,
+            "head": head,
+            "actions": ["accept-revise", "enqueue"],
+            "summary": "Review & merge #42"
+        }))
+        .unwrap();
+        assert_eq!(
+            argv,
+            vec![
+                "delivery",
+                "request-enqueue",
+                "--project",
+                "cadence",
+                "--issue",
+                "CAD-3060",
+                "--repo",
+                "favcrm/cadence",
+                "--pr",
+                "42",
+                "--head",
+                &head,
+                "--json",
+                "--accept-revise",
+                "--no-approve",
+                "--summary",
+                "Review & merge #42",
+            ]
+        );
+
         for bad in [
-            json!({"id": "bad", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40)}),
-            json!({"id": "CAD-42", "project": "-cadence", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40)}),
-            json!({"id": "CAD-42", "project": "CADENCE", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40)}),
-            json!({"id": "CAD-42", "project": "cadence", "repo": "bad/repo/extra", "pr": 1, "head": "a".repeat(40)}),
-            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/..", "pr": 1, "head": "a".repeat(40)}),
-            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 0, "head": "a".repeat(40)}),
-            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "not-sha"}),
-            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "A".repeat(40)}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "extra": true}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "actions": []}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "actions": ["approve"]}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "actions": ["approve", "approve", "enqueue"]}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": ""}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": "-bad"}),
         ] {
             assert!(
-                command_args("issue_request_review", &bad, &[]).is_err(),
-                "expected refusal for {bad}"
+                delivery_request_enqueue_args(&bad).is_err(),
+                "expected error for {bad}"
             );
         }
+
+        assert!(supports_url_elicitation(
+            &json!({"params": {"capabilities": {"elicitation": {"url": {}}}}})
+        ));
+        assert!(!supports_url_elicitation(
+            &json!({"params": {"capabilities": {"elicitation": {"form": {}}}}})
+        ));
+        assert!(!supports_url_elicitation(
+            &json!({"params": {"capabilities": {}}})
+        ));
+
+        let elicit = build_url_elicitation_request(
+            json!("elicit_1"),
+            &json!({
+                "id": "apr_1234",
+                "short_code": "APR-ABCD1234",
+                "repo": "favcrm/cadence",
+                "pr": 42,
+                "head": head,
+                "url": "https://fav-limited.cadencecloud.app/projects/cadence/issues/CAD-3060?approval=apr_1234"
+            }),
+        )
+        .unwrap();
+        assert_eq!(elicit["method"], "elicitation/create");
+        assert_eq!(elicit["params"]["mode"], "url");
+        assert_ne!(elicit["params"]["mode"], "form");
+        assert_eq!(elicit["params"]["elicitationId"], "apr_1234");
     }
 }

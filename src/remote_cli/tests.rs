@@ -11745,10 +11745,21 @@ fn assistant_allowlist_permits_review_request_dispatch_and_retry_only() {
         "delivery_enqueue",
         "delivery_ship",
         "review_producer_attest",
+        "approval_request_decide",
     ] {
         assert!(
             !is_assistant_allowed_call(Surface::Cli, owner_only, None),
             "expected owner-only verb {owner_only} to remain refused in assistant mode"
+        );
+    }
+    for assistant_allowed in [
+        "approval_request_create",
+        "approval_request_read",
+        "approval_request_list",
+    ] {
+        assert!(
+            is_assistant_allowed_call(Surface::Cli, assistant_allowed, None),
+            "expected {assistant_allowed} to be allowed in assistant mode"
         );
     }
 }
