@@ -664,8 +664,14 @@ pub(super) fn merge_gate(
                     json,
                 },
         } => {
+            if *wait && (*timeout == 0 || *timeout > 86_400) {
+                return Err(Error::usage(
+                    "`delivery request-enqueue --wait` requires `--timeout` between 1 and 86400 seconds; nothing was sent",
+                ));
+            }
             let repo = repo_or_origin(repo)?;
             let head = full_head(head)?;
+            let binding = GateBinding::new(project, &repo, issue, *pr, &head)?;
             let mut actions: Vec<&str> = Vec::new();
             if *accept_revise {
                 actions.push("accept-revise");
@@ -680,20 +686,20 @@ pub(super) fn merge_gate(
                 .unwrap_or_else(|| {
                     format!(
                         "Approve & enqueue {}#{} ({}) for {}",
-                        repo,
-                        pr,
-                        &head[..12],
-                        issue
+                        binding.repo,
+                        binding.pr,
+                        &binding.head[..12],
+                        binding.issue
                     )
                 });
             let mut doc = hosted_gate::approval_request_create(
                 target,
                 wake_timeout,
-                project,
-                issue,
-                &repo,
-                *pr,
-                &head,
+                &binding.project,
+                &binding.issue,
+                &binding.repo,
+                binding.pr,
+                &binding.head,
                 &actions,
                 &summary_text,
             )?;
@@ -708,7 +714,9 @@ pub(super) fn merge_gate(
                         target.org
                     );
                 }
-                let deadline = Instant::now() + Duration::from_secs(*timeout);
+                let deadline = Instant::now()
+                    .checked_add(Duration::from_secs(*timeout))
+                    .ok_or_else(|| Error::rejected("invalid `--timeout` duration"))?;
                 loop {
                     if Instant::now() >= deadline {
                         return Err(Error::rejected(format!(
@@ -733,7 +741,12 @@ pub(super) fn merge_gate(
                 return Ok(printed((doc, exit_code)));
             }
             println!(
-                "Approval request {short_code} ({id}): {final_state}\n  Project/Issue: {project} / {issue}\n  PR/Head:       {repo}#{pr} @ {head}\n  Actions:       {}\n  Board URL:     {url}\n  Approve CLI:   cadence --org {} approve {short_code}",
+                "Approval request {short_code} ({id}): {final_state}\n  Project/Issue: {} / {}\n  PR/Head:       {}#{} @ {}\n  Actions:       {}\n  Board URL:     {url}\n  Approve CLI:   cadence --org {} approve {short_code}",
+                binding.project,
+                binding.issue,
+                binding.repo,
+                binding.pr,
+                binding.head,
                 actions.join(", "),
                 target.org
             );
@@ -748,6 +761,15 @@ pub(super) fn merge_gate(
             yes,
         } => {
             refuse_managed(target, "approve")?;
+            if *pending && (id.is_some() || *reject || *yes || source.is_some()) {
+                return Err(Error::usage(
+                    "`--pending` lists open requests and cannot be combined with `<ID_OR_CODE>`, `--reject`, `--yes`, or `--source`",
+                ));
+            } else if !*pending && id.is_none() && (*reject || *yes || source.is_some()) {
+                return Err(Error::usage(
+                    "pass `<ID_OR_CODE>` with `--reject`, `--yes`, or `--source`, or pass `--pending` to list requests",
+                ));
+            }
             if *pending || id.is_none() {
                 let list = hosted_gate::approval_request_list(
                     target,
@@ -844,7 +866,15 @@ pub(super) fn merge_gate(
                 canon_id,
                 decision,
                 source.as_deref(),
-            )?;
+            )
+            .map_err(|error| {
+                scope_hint(
+                    error,
+                    &saved_capabilities(target),
+                    "audit.approve",
+                    "cadence login --audit-approve",
+                )
+            })?;
             let outcome_state = decided["state"].as_str().unwrap_or(decision);
             println!("Decision recorded for {short_code} ({canon_id}): {outcome_state}");
             Some(0)

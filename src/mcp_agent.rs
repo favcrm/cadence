@@ -12,9 +12,11 @@
 //! own running turn's conversation (CAD-2663). The other tools still run the Cadence
 //! CLI as children of this process, which keeps the same enrolled ancestry.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::Command;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
@@ -26,6 +28,8 @@ use crate::private_app_update::{
 };
 
 const TOOL_DEADLINE: Duration = Duration::from_secs(35);
+const ELICIT_WAIT_DEADLINE: Duration = Duration::from_secs(120);
+const MAX_ELICIT_BUFFERED_LINES: usize = 32;
 const PRIVATE_APP_WAKE_TIMEOUT_SECS: u64 = 60;
 const OUTPUT_LIMIT: usize = 512 * 1024;
 
@@ -38,10 +42,19 @@ pub fn run(state_dir: &Path) -> Result<i32> {
     let mut discovered: Option<Vec<PlatformTool>> = None;
     let mut elicitation_url_supported = false;
     let mut next_server_rpc_id: u64 = 1;
-    let stdin = std::io::stdin();
-    let mut lines = stdin.lock().lines();
+    let (tx_line, rx_line) = mpsc::sync_channel::<String>(64);
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            let Ok(line) = line else { break };
+            if tx_line.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut pending_inbound: VecDeque<String> = VecDeque::new();
     let mut stdout = std::io::stdout().lock();
-    while let Some(Ok(line)) = lines.next() {
+    while let Some(line) = next_inbound_line(&mut pending_inbound, &rx_line) {
         let Ok(request) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -79,7 +92,8 @@ pub fn run(state_dir: &Path) -> Result<i32> {
                         elicitation_url_supported,
                         &mut next_server_rpc_id,
                         &mut stdout,
-                        &mut lines,
+                        &mut pending_inbound,
+                        &rx_line,
                     )
                 } else if is_private_app_tool(name) {
                     parse_private_app_call(name, &args)
@@ -1080,9 +1094,10 @@ fn delivery_request_enqueue_args(args: &Value) -> Result<Vec<String>> {
         None => None,
         Some(Value::String(s)) => Some(positional(s).and_then(|v| {
             let trimmed = v.trim();
-            if trimmed.is_empty() || trimmed.len() > 280 {
+            if trimmed.is_empty() || trimmed.len() > 280 || v.bytes().any(|b| b < 0x20 || b == 0x7f)
+            {
                 Err(Error::rejected(
-                    "tool argument 'summary' must be 1..=280 non-control characters",
+                    "tool argument 'summary' must be 1..=280 printable non-control characters",
                 ))
             } else {
                 Ok(v)
@@ -1130,13 +1145,13 @@ fn build_url_elicitation_request(rpc_id: Value, request: &Value) -> Result<Value
     let id = request
         .get("id")
         .and_then(Value::as_str)
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| Error::rejected("approval request receipt missing id"))?;
+        .filter(|v| v.starts_with("apr_") && v.len() > 4)
+        .ok_or_else(|| Error::rejected("approval request receipt missing apr_* id"))?;
     let short_code = request
         .get("short_code")
         .and_then(Value::as_str)
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| Error::rejected("approval request receipt missing short_code"))?;
+        .filter(|v| v.starts_with("APR-") && v.len() > 4)
+        .ok_or_else(|| Error::rejected("approval request receipt missing APR-* short_code"))?;
     let url = request
         .get("url")
         .and_then(Value::as_str)
@@ -1164,6 +1179,63 @@ fn build_url_elicitation_request(rpc_id: Value, request: &Value) -> Result<Value
     }))
 }
 
+fn next_inbound_line(
+    pending_inbound: &mut VecDeque<String>,
+    rx_line: &mpsc::Receiver<String>,
+) -> Option<String> {
+    pending_inbound.pop_front().or_else(|| rx_line.recv().ok())
+}
+
+fn await_elicitation_reply(
+    rpc_id: &Value,
+    stdout: &mut impl Write,
+    pending_inbound: &mut VecDeque<String>,
+    rx_line: &mpsc::Receiver<String>,
+    deadline: Duration,
+) -> (String, usize) {
+    let cutoff = Instant::now() + deadline;
+    let mut buffered = 0usize;
+    loop {
+        let now = Instant::now();
+        if now >= cutoff {
+            return ("timeout".to_string(), buffered);
+        }
+        let line = match rx_line.recv_timeout(cutoff - now) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Timeout) => return ("timeout".to_string(), buffered),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return ("disconnected".to_string(), buffered)
+            }
+        };
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if msg.get("id") == Some(rpc_id) {
+            let action = if let Some(act) = msg.pointer("/result/action").and_then(Value::as_str) {
+                act.to_string()
+            } else if msg.get("error").is_some() {
+                "error".to_string()
+            } else {
+                "unknown".to_string()
+            };
+            return (action, buffered);
+        }
+        if msg.get("method").and_then(Value::as_str) == Some("ping") {
+            if let Some(ping_id) = msg.get("id") {
+                let pong = json!({"jsonrpc": "2.0", "id": ping_id, "result": {}});
+                let _ = writeln!(stdout, "{pong}").and_then(|()| stdout.flush());
+            }
+            continue;
+        }
+        if pending_inbound.len() >= MAX_ELICIT_BUFFERED_LINES {
+            return ("interrupted".to_string(), buffered);
+        }
+        pending_inbound.push_back(line);
+        buffered += 1;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn execute_delivery_request_enqueue(
     state_dir: &Path,
     alias: &str,
@@ -1171,7 +1243,8 @@ fn execute_delivery_request_enqueue(
     elicitation_url_supported: bool,
     next_server_rpc_id: &mut u64,
     stdout: &mut impl Write,
-    lines: &mut impl Iterator<Item = std::io::Result<String>>,
+    pending_inbound: &mut VecDeque<String>,
+    rx_line: &mpsc::Receiver<String>,
 ) -> Result<String> {
     let argv = delivery_request_enqueue_args(args)?;
     let raw = invoke(state_dir, alias, &argv)?;
@@ -1213,31 +1286,19 @@ fn execute_delivery_request_enqueue(
         .to_string());
     }
 
-    let mut elicitation_action = "unknown".to_string();
-    while let Some(Ok(reply_line)) = lines.next() {
-        let Ok(msg) = serde_json::from_str::<Value>(&reply_line) else {
-            continue;
-        };
-        if msg.get("id") == Some(&rpc_id) {
-            if let Some(action) = msg.pointer("/result/action").and_then(Value::as_str) {
-                elicitation_action = action.to_string();
-            } else if msg.get("error").is_some() {
-                elicitation_action = "error".to_string();
-            }
-            break;
-        }
-        if msg.get("method").and_then(Value::as_str) == Some("ping") {
-            if let Some(ping_id) = msg.get("id") {
-                let pong = json!({"jsonrpc": "2.0", "id": ping_id, "result": {}});
-                let _ = writeln!(stdout, "{pong}").and_then(|()| stdout.flush());
-            }
-        }
-    }
+    let (elicitation_action, queued_inbound) = await_elicitation_reply(
+        &rpc_id,
+        stdout,
+        pending_inbound,
+        rx_line,
+        ELICIT_WAIT_DEADLINE,
+    );
 
     Ok(json!({
         "ok": true,
         "elicitation_mode": "url",
         "elicitation_action": elicitation_action,
+        "queued_inbound": queued_inbound,
         "approve_command": approve_command,
         "request": req,
     })
@@ -3128,6 +3189,22 @@ mod tests {
                 &head,
             ]
         );
+        for bad in [
+            json!({"id": "bad", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "-cadence", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "CADENCE", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "bad/repo/extra", "pr": 1, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/..", "pr": 1, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 0, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "not-sha"}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "A".repeat(40)}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40), "extra": true}),
+        ] {
+            assert!(
+                command_args("issue_request_review", &bad, &[]).is_err(),
+                "expected refusal for {bad}"
+            );
+        }
         assert!(command_args("delivery_request_enqueue", &json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": "A".repeat(40)}), &[]).is_err());
     }
 
@@ -3178,12 +3255,14 @@ mod tests {
         );
 
         for bad in [
+            json!({"project": "cadence", "issue": "bad", "repo": "favcrm/cadence", "pr": 1, "head": head}),
             json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "extra": true}),
             json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "actions": []}),
             json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "actions": ["approve"]}),
             json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "actions": ["approve", "approve", "enqueue"]}),
             json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": ""}),
             json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": "-bad"}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": "line1\nline2"}),
         ] {
             assert!(
                 delivery_request_enqueue_args(&bad).is_err(),
@@ -3217,5 +3296,21 @@ mod tests {
         assert_eq!(elicit["params"]["mode"], "url");
         assert_ne!(elicit["params"]["mode"], "form");
         assert_eq!(elicit["params"]["elicitationId"], "apr_1234");
+
+        let (tx, rx) = mpsc::sync_channel::<String>(8);
+        let mut pending = VecDeque::new();
+        let mut out: Vec<u8> = Vec::new();
+        tx.send(json!({"jsonrpc":"2.0","id":99,"method":"tools/list"}).to_string())
+            .unwrap();
+        let (timed_out, buffered) = await_elicitation_reply(
+            &json!("elicit_1"),
+            &mut out,
+            &mut pending,
+            &rx,
+            Duration::from_millis(20),
+        );
+        assert_eq!(timed_out, "timeout");
+        assert_eq!(buffered, 1);
+        assert_eq!(pending.len(), 1);
     }
 }
