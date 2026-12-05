@@ -147,6 +147,9 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
             Ok(0)
         }
         IssueAction::Show { id, json } => run_show(id, *json, state_dir),
+        IssueAction::Bundle { .. } => Err(Error::usage(
+            "issue bundle is hosted-only — select a hosted org with --org <slug>",
+        )),
         IssueAction::Acceptance { id, from, if_rev } => {
             if if_rev.is_some() {
                 return Err(Error::usage("issue acceptance --if-rev is hosted-only"));

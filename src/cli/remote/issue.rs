@@ -42,6 +42,10 @@ pub(super) fn build(action: &IssueAction, ctx: &Ctx<'_>) -> Result<Built> {
             args.insert("id".into(), json!(id));
             "issue_show"
         }
+        IssueAction::Bundle { id, json: _ } => {
+            args.insert("id".into(), json!(id));
+            "issue_bundle"
+        }
         IssueAction::Log { id, limit } => {
             args.insert("id".into(), json!(id));
             if *limit != 50 {

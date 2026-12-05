@@ -1749,6 +1749,7 @@ impl PiAdapter {
                 ),
             ];
             env.extend(super::daemon_context_env(&self.env));
+            env.extend(super::daemon_bin_path_env(&self.env));
             if master {
                 let pm = self
                     .env

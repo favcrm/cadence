@@ -11561,3 +11561,16 @@ fn aos872_app_pending_and_grants_verbs_refused_in_agent_mode_and_decoded_with_re
         "{pending_denied}"
     );
 }
+
+#[test]
+fn cad3030_issue_bundle_is_read_only_with_cli_read_scope() {
+    use super::actor_credential::is_assistant_allowed_call;
+    use super::protocol::{cli_requested_scopes, mutating_cli_verb, mutation_reconcile, REMOTE_VERBS};
+    use super::Surface;
+
+    assert!(REMOTE_VERBS.contains(&"issue_bundle"));
+    assert_eq!(cli_requested_scopes("issue_bundle"), &["cli.read"]);
+    assert!(!mutating_cli_verb("issue_bundle"));
+    assert!(mutation_reconcile("issue_bundle").is_none());
+    assert!(is_assistant_allowed_call(Surface::Cli, "issue_bundle", None));
+}

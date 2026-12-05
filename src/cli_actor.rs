@@ -65,6 +65,7 @@ pub enum Verb {
     AgentShow,
     IssueLs,
     IssueShow,
+    IssueBundle,
     IssueHistory,
     MessageRead,
     MessageInbox,
@@ -112,6 +113,7 @@ impl Verb {
             "agent_show" => Verb::AgentShow,
             "issue_ls" => Verb::IssueLs,
             "issue_show" => Verb::IssueShow,
+            "issue_bundle" => Verb::IssueBundle,
             "issue_history" => Verb::IssueHistory,
             "message_read" => Verb::MessageRead,
             "message_inbox" => Verb::MessageInbox,
@@ -135,6 +137,7 @@ impl Verb {
             | Verb::AgentShow
             | Verb::IssueLs
             | Verb::IssueShow
+            | Verb::IssueBundle
             | Verb::IssueHistory
             | Verb::MessageRead
             | Verb::MessageInbox

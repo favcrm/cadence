@@ -92,6 +92,7 @@ pub const REMOTE_VERBS: &[&str] = &[
     "app_autonomy_show",
     "issue_ls",
     "issue_show",
+    "issue_bundle",
     "issue_history",
     "issue_messages",
     "issue_artifact",
@@ -293,6 +294,7 @@ pub(super) fn cli_requested_scopes(verb: &str) -> &'static [&'static str] {
         | "template_show"
         | "template_blob_read"
         | "document_show"
+        | "issue_bundle"
         | "app_grants_list" => &["cli.read"],
         "app_grants_create" | "app_grants_revoke" => &["cli.write"],
         "agent_enroll_start" | "agent_enroll_status" => &["cli.read", "cli.write"],
@@ -485,6 +487,7 @@ fn cli_effect(verb: &str) -> Effect {
         | "app_autonomy_show"
         | "issue_ls"
         | "issue_show"
+        | "issue_bundle"
         | "issue_history"
         | "issue_messages"
         | "issue_artifact"

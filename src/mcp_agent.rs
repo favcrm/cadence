@@ -124,6 +124,9 @@ fn tools(platform_tools: &[PlatformTool]) -> Value {
         {"name":"issue_show","description":"Read one Cadence issue by ID.",
          "inputSchema":{"type":"object","properties":{"id":{"type":"string"}},
              "required":["id"],"additionalProperties":false}},
+        {"name":"issue_bundle","description":"Read the unified cadence-task-bundle.v1 payload (ticket, resolved agent profile, tools, approved skills, bounded memory, company context, subagent policy) for one Cadence issue by ID.",
+         "inputSchema":{"type":"object","properties":{"id":{"type":"string"}},
+             "required":["id"],"additionalProperties":false}},
         {"name":"memory_match","description":MEMORY_MATCH_DESCRIPTION,
          "inputSchema":{"type":"object","properties":{
              "paths":{"type":"array","items":{"type":"string"},"description":"Repo-relative paths or globs you are now working on (src/adapter/**). Optional."},
@@ -518,6 +521,14 @@ fn command_args(name: &str, args: &Value, platform_tools: &[PlatformTool]) -> Re
                 return Err(Error::rejected("issue id must match <PREFIX>-<number>"));
             }
             Ok(vec!["issue".into(), "show".into(), id.into()])
+        }
+        "issue_bundle" => {
+            let args = fields(args, &["id"], &["id"])?;
+            let id = args["id"].as_str().unwrap();
+            if !cadence_core::issue::valid_id(id) {
+                return Err(Error::rejected("issue id must match <PREFIX>-<number>"));
+            }
+            Ok(vec!["issue".into(), "bundle".into(), id.into(), "--json".into()])
         }
         "app_run_artifact" => {
             let args = fields(
@@ -1878,6 +1889,7 @@ mod tests {
             ("wiki_search", json!({"q":"needle","alias":"operator"})),
             ("wiki_search", json!({"q":"needle","as":"operator"})),
             ("issue_show", json!({"id":"--state-dir"})),
+            ("issue_bundle", json!({"id":"--state-dir"})),
             (
                 "app_run_artifact",
                 json!({"artifact_id":"artifact-1","message":"m1","token":"t1","alias":"other"}),

@@ -882,6 +882,7 @@ impl ProviderAdapter for ClaudeAdapter {
             ),
         ];
         env.extend(super::daemon_context_env(&self.env));
+        env.extend(super::daemon_bin_path_env(&self.env));
         if master {
             // Its cwd is not the tracker: name the tracker explicitly
             // when the daemon's context does not already.

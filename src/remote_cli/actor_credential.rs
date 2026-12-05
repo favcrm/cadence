@@ -259,6 +259,7 @@ pub(super) fn is_assistant_allowed_call(
             | "workspace_skill_draft"
             | "issue_ls"
             | "issue_show"
+            | "issue_bundle"
             | "issue_history"
             | "issue_messages"
             | "issue_artifact"
