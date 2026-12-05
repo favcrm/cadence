@@ -11713,3 +11713,137 @@ fn cad3047_in_chat_otp_refusals_decode_and_unlisted_codes_stay_redacted() {
     let mail_err = mail_503.expect_err("503 email_delivery_unavailable decodes cleanly");
     assert_eq!(mail_err.code(), Some("email_delivery_unavailable"));
 }
+
+#[test]
+fn cad2713_project_scoped_403_refusals_decode_as_authorization_with_next_action() {
+    use super::reply::{
+        classify, decode_refusal, message_family_refusal, refusal_error, refusal_message, Refusal,
+        Verdict,
+    };
+
+    let cases = [
+        (
+            "reviewer_not_bound",
+            "cadence audit reviewers set --project <key>",
+        ),
+        ("identity_unattested", "audit identities set"),
+        ("project_not_authorized", "archived"),
+        ("project_mismatch", "archived"),
+        ("not_selected", "GitHub settings"),
+        ("reviewer_read_only", "tracker writes"),
+    ];
+
+    for (code, needle) in cases {
+        let body = json!({
+            "ok": false,
+            "error": {
+                "code": code,
+                "message": "raw server text do-not-print"
+            }
+        });
+
+        let (refusal, reason) = decode_refusal(403, Some(&body));
+        assert_eq!(refusal, Refusal::Authorization, "{code}");
+        assert_eq!(reason.as_deref(), Some(code), "{code}");
+
+        assert!(
+            matches!(
+                classify(403, None, Some(body.clone())),
+                Verdict::Done(Err(_))
+            ),
+            "{code}: 403 must not trigger retry/waking"
+        );
+
+        let err = refusal_error(403, Some(&body));
+        assert_eq!(err.kind(), "rejected", "{code}: {err}");
+        let msg = err.to_string();
+        assert!(msg.contains("authorization"), "{code}: {msg}");
+        assert!(msg.contains("HTTP 403"), "{code}: {msg}");
+        assert!(msg.contains(code), "{code}: {msg}");
+        assert!(msg.contains(needle), "{code}: {msg}");
+        assert!(msg.contains("Nothing was retried"), "{code}: {msg}");
+        for forbidden in [
+            "cadence login",
+            "re-login",
+            "expired",
+            "retry later",
+            "unknown",
+            "do-not-print",
+        ] {
+            assert!(!msg.contains(forbidden), "{code} ({forbidden}): {msg}");
+        }
+
+        if code == "reviewer_read_only" {
+            assert!(msg.contains("not a login problem"), "{msg}");
+            let channel_err = message_family_refusal(
+                "channel_post",
+                403,
+                Some(code),
+                refusal_error(403, Some(&body)),
+            );
+            assert_eq!(channel_err.code(), Some("reviewer_read_only"));
+            assert!(
+                channel_err.to_string().contains("cannot post to channels"),
+                "{channel_err}"
+            );
+            let issue_err = message_family_refusal("issue_set", 403, Some(code), err);
+            assert!(
+                issue_err.to_string().contains("tracker writes"),
+                "{issue_err}"
+            );
+        }
+
+        // Non-403 statuses must NEVER classify as these 403 project-scoped codes.
+        assert_eq!(
+            decode_refusal(401, Some(&body)),
+            (Refusal::Unknown, None),
+            "{code} on 401"
+        );
+        let msg_401 = refusal_error(401, Some(&body)).to_string();
+        assert!(!msg_401.contains(code), "{code} leaked on 401: {msg_401}");
+        assert!(
+            !msg_401.contains(needle),
+            "{code} next step on 401: {msg_401}"
+        );
+
+        assert_eq!(
+            decode_refusal(500, Some(&body)),
+            (Refusal::Availability, None),
+            "{code} on 500"
+        );
+        let msg_500 = refusal_error(500, Some(&body)).to_string();
+        assert!(!msg_500.contains(code), "{code} leaked on 500: {msg_500}");
+        assert!(
+            !msg_500.contains(needle),
+            "{code} next step on 500: {msg_500}"
+        );
+
+        let direct_401 = refusal_message(Refusal::Authorization, Some(code), 401);
+        assert!(
+            !direct_401.contains(needle),
+            "{code} direct 401 should use generic guidance: {direct_401}"
+        );
+    }
+
+    // Unlisted 403 codes stay hidden as Refusal::Unknown with no raw server text.
+    let unlisted = json!({
+        "ok": false,
+        "error": {
+            "code": "unlisted_project_secret",
+            "message": "raw server prose do-not-print"
+        }
+    });
+    assert_eq!(
+        decode_refusal(403, Some(&unlisted)),
+        (Refusal::Unknown, None)
+    );
+    let unlisted_msg = refusal_error(403, Some(&unlisted)).to_string();
+    assert!(unlisted_msg.contains("unknown"), "{unlisted_msg}");
+    assert!(unlisted_msg.contains("HTTP 403"), "{unlisted_msg}");
+    assert!(
+        !unlisted_msg.contains("unlisted_project_secret"),
+        "{unlisted_msg}"
+    );
+    assert!(!unlisted_msg.contains("raw server prose"), "{unlisted_msg}");
+    assert!(!unlisted_msg.contains("do-not-print"), "{unlisted_msg}");
+}
