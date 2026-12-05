@@ -866,6 +866,32 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    checks and limits on the PR or ticket. Use `deliverable-qa` for Browser QA.
    Fresh-session reviews (including OMP) are not hosted verdicts by themselves.
    For the hosted gate use one of its trusted routes:
+   - **Hosted assigned reviews (autonomous agent dispatch):**
+     - On hosted projects configured with staged PR `review_workflow`
+       (`enqueue_pr`), the **agent** triggers hosted agent-profile reviews
+       directly in assistant mode via `cadence --org <org> issue review
+       request <ID> --target 'pr:<owner/repo>#<n>@<full-sha>'` (no
+       `--as-human`, no manual `audit producer --source` attestation).
+     - On hosted projects configured with workflow-backed `assigned_reviews`,
+       opening a same-repo, non-draft, non-bot PR, marking a draft PR ready
+       (`ready_for_review`), pushing a new head (`synchronize`), or publishing
+       via managed branch publication automatically dispatches the configured
+       slots via webhook with profile-level independence (excluding the ticket
+       author's profile and any recorded producer profiles) without requiring
+       manual `audit producer --source` attestation on normal PRs. When an
+       already-open PR needs dispatch or retry, the **agent** runs `cadence
+       --org <org> issue request-review <ID> --project <p> --repo <owner/name>
+       --pr <n> --head <full-sha>` or `cadence --org <org> issue retry-review
+       <ID> --project <p> --repo <owner/name> --pr <n> --head <full-sha>
+       --assignment-id <id> --generation <n>` (slot overrides remain
+       operator-only; assistant-mode `issue request-review` / `issue
+       retry-review` and MCP `issue_request_review` require a CLI build
+       carrying that CAD-3030 allowlist — otherwise toggle draft → ready on the
+       same head to re-fire `ready_for_review` or use `issue review request`).
+     - Agents never pass `--as-human` and **never ask the operator to run
+       `audit producer --source ... --as-human`, `issue review request
+       --as-human`, `issue request-review --as-human`, or `issue retry-review
+       --as-human` to start reviews**.
    - **Attested reviewer:** a non-author principal with an owner-attested
      GitHub login and project eligibility files their own `audit verdict`.
      Two sessions under one principal do not fill two required reviewer slots.
@@ -884,13 +910,16 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    findings in the existing PR; a new head needs new evidence. Ask the
    operator to accept a REVISE only when the finding is wrong and explain
    why. Missing review, CI or Browser QA is not an approval request.
-4. **Hand off through the CLI.** When only the operator step remains, put the
-   ticket in Review. Post one comment with PR, full head, CI and review links,
-   Browser QA when required, and the remaining decision or approval ID. Name
-   any release triggered by the merge and get its required authorization.
-   If approval is needed, prefer the supported combined command. Give the
-   operator a paste-ready block with literal selectors and a truthful
-   approval source (who decided and where), not shell variable names:
+4. **Hand off through the CLI.** Complete CI and hosted assigned review
+   dispatch (and any required fresh-session reviews or Browser QA) autonomously
+   first. Only when CI, required hosted reviews, and Browser QA are green and
+   just the operator step remains, put the ticket in Review. Post one comment
+   with PR, full head, CI and review links, Browser QA when required, and the
+   remaining decision or approval ID. Name any release triggered by the merge
+   and get its required authorization. If approval is needed, prefer the
+   supported combined command for a 1-touch handoff. Give the operator a
+   paste-ready block with literal selectors and a truthful approval source (who
+   decided and where), not shell variable names:
 
    ```bash
    cadence --org "$org" delivery enqueue --project "$project" --issue "$issue" \
