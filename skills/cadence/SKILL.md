@@ -866,6 +866,23 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    checks and limits on the PR or ticket. Use `deliverable-qa` for Browser QA.
    Fresh-session reviews (including OMP) are not hosted verdicts by themselves.
    For the hosted gate use one of its trusted routes:
+   - **Hosted assigned reviews (autonomous dispatch):** on a hosted org with
+     assigned review slots, opening a same-repo, non-draft, non-bot PR,
+     marking a draft PR ready (`ready_for_review`), pushing a new head
+     (`synchronize`), or publishing via `managed-publish` automatically
+     dispatches the required review runs (`standards`, `spec`, etc.) via the
+     tenant webhook. Independence is enforced at the profile level (excluding
+     the ticket author's profile and any recorded producer profiles) without
+     requiring a manual `audit producer --attest` step on normal PRs. If an
+     already-open PR needs its assigned reviews dispatched or retried (for
+     example, after a fleet rollout or transient failure), the **agent**
+     triggers them directly in assistant mode via
+     `cadence --org <org> issue request-review <ID> --project <p> --repo <owner/name> --pr <n> --head <full-sha>`
+     (or MCP tool `issue_request_review`, dispatch/retry only — never
+     `--as-human` and never `--add`/`--remove` slot overrides), or by toggling
+     draft → ready on the same head to re-fire `ready_for_review`. Never ask
+     the operator to run `audit producer --attest --as-human` or
+     `issue request-review --as-human` to start reviews.
    - **Attested reviewer:** a non-author principal with an owner-attested
      GitHub login and project eligibility files their own `audit verdict`.
      Two sessions under one principal do not fill two required reviewer slots.
@@ -884,13 +901,16 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    findings in the existing PR; a new head needs new evidence. Ask the
    operator to accept a REVISE only when the finding is wrong and explain
    why. Missing review, CI or Browser QA is not an approval request.
-4. **Hand off through the CLI.** When only the operator step remains, put the
-   ticket in Review. Post one comment with PR, full head, CI and review links,
-   Browser QA when required, and the remaining decision or approval ID. Name
-   any release triggered by the merge and get its required authorization.
-   If approval is needed, prefer the supported combined command. Give the
-   operator a paste-ready block with literal selectors and a truthful
-   approval source (who decided and where), not shell variable names:
+4. **Hand off through the CLI.** Complete CI and hosted assigned review
+   dispatch (and any required fresh-session reviews or Browser QA) autonomously
+   first. Only when CI, required hosted reviews, and Browser QA are green and
+   just the operator step remains, put the ticket in Review. Post one comment
+   with PR, full head, CI and review links, Browser QA when required, and the
+   remaining decision or approval ID. Name any release triggered by the merge
+   and get its required authorization. If approval is needed, prefer the
+   supported combined command for a 1-touch handoff. Give the operator a
+   paste-ready block with literal selectors and a truthful approval source (who
+   decided and where), not shell variable names:
 
    ```bash
    cadence --org "$org" delivery enqueue --project "$project" --issue "$issue" \

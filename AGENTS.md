@@ -180,27 +180,45 @@ Review changes to this policy under the rules already on protected `main`.
 **The hosted route** is this repository's supported delivery route.
 
 1. **Author.** Work in the lane, run the checks, and open the PR targeting
-   `main`. No GitHub Actions review workflow runs automatically on PR open,
-   ready-for-review, or push. When ready for review, explicitly request staged
-   project reviews for the exact full head:
+   `main` (open as draft while iterating, then mark ready when ready for
+   review). No GitHub Actions review workflow runs automatically; instead, a
+   non-draft, non-bot same-repository PR targeting `main` automatically
+   dispatches the hosted board's assigned review slots (`standards` and
+   `spec`) via webhook on `opened`, `ready_for_review`, and `synchronize` (and
+   on `managed-publish`), enforcing profile-level independence against the
+   ticket author and any recorded producer profile without requiring a manual
+   `audit producer --attest` step.
+
+2. **Hosted assigned reviews.** The hosted board resolves the live PR, base,
+   and merge base itself and runs the project's configured assigned review
+   slots (`standards` and `spec`; no GitHub Actions review workflow is
+   required). If an already-open PR needs its assigned reviews dispatched or
+   retried (for example after a fleet rollout or transient failure), the **agent**
+   triggers them directly in assistant mode (dispatch/retry only — never
+   `--as-human` and never `--add`/`--remove` slot overrides):
 
    ```bash
-   cadence --org fav-limited issue review request <ID> \
-     --target 'pr:favcrm/cadence#<n>@<full-sha>'
+   cadence --org fav-limited issue request-review <ID> \
+     --project cadence \
+     --repo favcrm/cadence \
+     --pr <n> \
+     --head <full-sha>
    ```
 
-2. **Staged project reviews (`review_workflow`).** The hosted board resolves the
-   live PR, base, and merge base itself and runs the project's configured
-   review stages and slots (for `fav-limited` `project: cadence`, hosted agent
-   profiles for `standards` and `spec`; no GitHub Actions workflow is
-   required). Passing verdicts are recorded as `assigned-review` evidence pinned
-   to that exact head, and any profile-backed review requires the operator's
-   approval before enqueue. On `revise`, fix the finding, push a new commit,
-   and re-run `issue review request` for the new head. Legacy manual
-   `workflow_dispatch` runs of `review-standards.yml` / `review-spec.yml` still
-   count only under `docs/roles/review-workflow-principals.toml` at `main`'s
-   live tip (`docs/roles/workflow-auto-paths.toml` applies only to those
-   `workflow-oidc` rows).
+   (Or use MCP `issue_request_review`, or toggle draft → ready on the same head
+   to re-fire `ready_for_review`; staged workflow runs can also be requested
+   with `issue review request <ID> --target 'pr:favcrm/cadence#<n>@<full-sha>'`.)
+   Never ask the operator to run `audit producer --attest --as-human` or
+   `issue request-review --as-human` to start reviews. Passing verdicts are
+   recorded as `assigned-review` evidence pinned to that exact head, and any
+   profile-backed review requires the operator's approval before enqueue. On
+   `revise`, fix the finding, push a new commit (which auto-dispatches for the
+   new head on a ready PR), or re-trigger `issue request-review` if needed.
+   Legacy manual `workflow_dispatch` runs of `review-standards.yml` /
+   `review-spec.yml` still count only under
+   `docs/roles/review-workflow-principals.toml` at `main`'s live tip
+   (`docs/roles/workflow-auto-paths.toml` applies only to those `workflow-oidc`
+   rows).
 3. **Browser QA for `ui/**`.** A fresh QA session at desktop and narrow widths
    reports to the dispatcher. The dispatcher posts the full report, then, only on
    a pass, a separate unedited PR comment of exactly `Browser QA: pass` and
@@ -213,15 +231,18 @@ Review changes to this policy under the rules already on protected `main`.
    operator posts the non-author pass personally as `favcrm-dev` after reading the
    report. An agent never switches credentials or impersonates the operator.
 4. **Check before requesting approval.** Resolve the owning ticket and current
-   full PR head. Run `cadence --org fav-limited delivery check --project cadence
-   --issue <ID> --repo favcrm/cadence --pr <n> --head <full-sha>`. Read
-   `audit verdicts --body` with the same selectors on REVISE. Clear missing CI,
-   review and Browser QA evidence before requesting approval. When a matching
-   author-posted Browser QA pass waits on the operator's approval, link the
-   full report for that decision. Leave the issue in Review and post one
-   handoff comment with the full head, evidence links, exact remaining refusal
-   or approval ID, and the operator command(s). A new head needs new evidence;
-   do not reuse approval or request it for a stale head.
+   full PR head, and ensure CI plus all required hosted assigned reviews
+   (`standards` and `spec`, plus Browser QA when `ui/**` changes) are already
+   complete before asking the operator for approval/enqueue. Run
+   `cadence --org fav-limited delivery check --project cadence --issue <ID>
+   --repo favcrm/cadence --pr <n> --head <full-sha>`. Read `audit verdicts
+   --body` with the same selectors on REVISE. Clear missing CI, review and
+   Browser QA evidence before requesting approval. When a matching author-posted
+   Browser QA pass waits on the operator's approval, link the full report for
+   that decision. Leave the issue in Review and post one handoff comment with
+   the full head, evidence links, exact remaining refusal or approval ID, and
+   the operator command(s). A new head needs new evidence; do not reuse approval
+   or request it for a stale head.
 5. **Operator: CLI first.** Supply a paste-ready command block with literal
    issue, PR, full head and a truthful approval source (who decided and where).
    The operator reviews the evidence, then runs the commands from their own
