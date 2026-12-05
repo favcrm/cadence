@@ -484,11 +484,11 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     requestAnimationFrame(() => sidebarCollapseRef.current?.focus());
   };
   const [accountOpen, setAccountOpen] = useState(false);
-  // The serving build when it differs from this bundle's — drives the
-  // reload banner (CAD-573) and UI-only build drift checks (CAD-3026).
-  const [staleBuild, setStaleBuild] = useState<string | null>(null);
+  // Hosted Worker builds do not identify the UI. Only the UI manifest can
+  // confirm a hosted update; native boards can also use the stream stamp.
+  const [nativeStaleBuild, setNativeStaleBuild] = useState<string | null>(null);
   const [uiStaleBuild, setUiStaleBuild] = useState<string | null>(null);
-  const pendingBuild = staleBuild ?? uiStaleBuild;
+  const pendingBuild = (hostedBoard ? null : nativeStaleBuild) ?? uiStaleBuild;
   const [dismissedBuild, setDismissedBuild] = useState<string | null>(null);
   const toastTimer = useRef<number>(0);
 
@@ -895,7 +895,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   }, [refresh, runRefresh, invalidatePersonal]);
 
   const liveUpdates = useBoardLiveUpdates(
-    reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStreamHealthy, setStaleBuild,
+    reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStreamHealthy,
+    hostedBoard ? undefined : setNativeStaleBuild,
   );
 
   // Reload is explicit — never automatic. The composer draft is
