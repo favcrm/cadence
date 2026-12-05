@@ -3,7 +3,8 @@
 #
 # Usage (after human approval installs the pinned binary):
 #   scripts/cadence-nextest --all-targets          # the whole suite
-#   scripts/cadence-nextest --test daemon          # one area binary
+#   scripts/cadence-nextest --features test-seam -p cadence-daemon --lib   # daemon
+#   scripts/cadence-nextest --features test-seam -p cadence-cli --test suite  # CLI
 #
 # Direct invocations take the canonical outer host lock. `cadence review`
 # already owns that lock in src/review.rs; it clears the child lock path and
