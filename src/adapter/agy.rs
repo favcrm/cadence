@@ -117,16 +117,16 @@ fn build_command(
     // `--mode plan` prepends `/plan` in `agy`, which stalls `cadence issue claim`
     // and `submit` behind a planning turn past `LOCAL_REVIEW_CLAIM_TIMEOUT_MS`,
     // and `--mode auto` fails on Linux hosts with `kernel.apparmor_restrict_unprivileged_userns = 1`
-    // (printing a warning and falling back to plan mode). Use `--mode accept-edits`
-    // with `--sandbox` so reviewers execute CLI verification immediately while
-    // daemon-enforced read-only isolation (`reviewer_gh_env`, `empty-auth`,
-    // assignment-scoped `reviewer_read_only` 403 gate, read-only worktree, `--sandbox`)
-    // preserves confinement.
+    // (printing a warning and falling back to plan mode for both workers and reviewers).
+    // Default both reviewers and unconfigured workers to `--mode accept-edits`,
+    // with `--sandbox` forced for reviewers so daemon-enforced isolation
+    // (`reviewer_gh_env`, `empty-auth`, assignment-scoped `reviewer_read_only` 403 gate,
+    // `--sandbox`) preserves confinement while honoring explicit worker `permission_mode`.
     let mode = if is_reviewer {
         "accept-edits"
     } else {
         match params.get("permission_mode") {
-            None | Some(Value::Null) => "auto",
+            None | Some(Value::Null) => "accept-edits",
             Some(Value::String(m)) => {
                 registry::agy_permission_mode(m)?;
                 m.as_str()
@@ -734,10 +734,24 @@ mod tests {
         assert!(cmd.iter().any(|a| a == "--sandbox"));
         assert!(!cmd.iter().any(|a| a == "--resume"));
 
-        // Worker without sandbox opt-in does NOT pass --sandbox.
+        // Worker without sandbox opt-in defaults to --mode accept-edits and does NOT pass --sandbox;
+        // explicit permission_mode is still respected for non-reviewers.
         let plain_worker = test_agent("w2", "worker", cwd, json!({}));
         let plain_cmd = build_command(&env, &plain_worker, None).unwrap();
+        assert!(
+            plain_cmd
+                .windows(2)
+                .any(|w| w == ["--mode", "accept-edits"]),
+            "{plain_cmd:?}"
+        );
         assert!(!plain_cmd.iter().any(|a| a == "--sandbox"), "{plain_cmd:?}");
+
+        let auto_worker = test_agent("w3", "worker", cwd, json!({"permission_mode": "auto"}));
+        let auto_cmd = build_command(&env, &auto_worker, None).unwrap();
+        assert!(
+            auto_cmd.windows(2).any(|w| w == ["--mode", "auto"]),
+            "{auto_cmd:?}"
+        );
 
         // Reviewer role ALWAYS forces --mode accept-edits --sandbox (once), ignoring params.permission_mode and sandbox: false.
         let mut reviewer = test_agent(
