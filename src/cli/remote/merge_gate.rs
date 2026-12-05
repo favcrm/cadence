@@ -671,12 +671,9 @@ pub(super) fn merge_gate(
             }
             if let Some(raw_summary) = summary {
                 let trimmed = raw_summary.trim();
-                if trimmed.is_empty()
-                    || trimmed.len() > 280
-                    || raw_summary.bytes().any(|b| b < 0x20 || b == 0x7f)
-                {
+                if !hosted_gate::valid_delivery_text(trimmed) {
                     return Err(Error::usage(
-                        "`--summary` must be 1..=280 printable non-control characters; nothing was sent",
+                        "`--summary` must be 1..=200 UTF-8 bytes with no control characters and not `user` or `daemon`; nothing was sent",
                     ));
                 }
             }
@@ -700,12 +697,15 @@ pub(super) fn merge_gate(
                     } else {
                         "Approve & enqueue"
                     };
-                    format!(
-                        "{prefix} {}#{} ({}) for {}",
-                        binding.repo,
-                        binding.pr,
-                        &binding.head[..12],
-                        binding.issue
+                    hosted_gate::truncate_utf8_bytes(
+                        &format!(
+                            "{prefix} {}#{} ({}) for {}",
+                            binding.repo,
+                            binding.pr,
+                            &binding.head[..12],
+                            binding.issue
+                        ),
+                        200,
                     )
                 });
             let mut doc = hosted_gate::approval_request_create(
@@ -809,6 +809,13 @@ pub(super) fn merge_gate(
                     "pass `<ID_OR_CODE>` with `--reject`, `--yes`, or `--source`, or pass `--pending` to list requests",
                 ));
             }
+            if let Some(raw_source) = source {
+                if !hosted_gate::valid_delivery_text(raw_source.trim()) {
+                    return Err(Error::usage(
+                        "`--source` must be 1..=200 UTF-8 bytes with no control characters and not `user` or `daemon`; nothing was sent",
+                    ));
+                }
+            }
             if *pending || id.is_none() {
                 let list = hosted_gate::approval_request_list(
                     target,
@@ -905,12 +912,20 @@ pub(super) fn merge_gate(
                 }
             }
             let decision = if *reject { "reject" } else { "approve" };
+            let effective_source = match source.as_deref() {
+                Some(raw) => Some(raw.trim().to_string()),
+                None if decision == "approve" => Some(hosted_gate::truncate_utf8_bytes(
+                    &format!("operator approved {short_code} ({canon_id}) via cadence approve"),
+                    200,
+                )),
+                None => None,
+            };
             let decided = hosted_gate::approval_request_decide(
                 target,
                 wake_timeout,
                 raw_canon_id,
                 decision,
-                source.as_deref(),
+                effective_source.as_deref(),
             )
             .map_err(|error| {
                 scope_hint(
@@ -933,13 +948,6 @@ pub(super) fn merge_gate(
 /// would act as the owner (the CAD-1586 rule in [`super::run`]). It covers the merge
 /// approval, the project eligibility map and the workspace identity
 /// attestation: each decides whose verdicts count.
-pub(super) fn sanitize_terminal_line(value: &str) -> String {
-    value
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
-}
-
 pub(super) fn refuse_managed(target: &RemoteTarget, command: &str) -> Result<()> {
     if target.identity.is_some()
         || env::var_os("CADENCE_ALIAS").is_some()
@@ -953,4 +961,11 @@ pub(super) fn refuse_managed(target: &RemoteTarget, command: &str) -> Result<()>
     }
     cadence_agent::remote_cli::refuse_non_human_actor(Some(target), command)?;
     Ok(())
+}
+
+pub(super) fn sanitize_terminal_line(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
