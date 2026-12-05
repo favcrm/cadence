@@ -49,19 +49,12 @@ pub(super) fn build(action: &IssueAction, ctx: &Ctx<'_>) -> Result<Built> {
         } => {
             args.insert("id".into(), json!(id));
             if let Some(profile) = profile {
-                let trimmed = profile.trim();
-                if !trimmed.starts_with("ap_")
-                    || trimmed.len() <= 3
-                    || trimmed.len() > 128
-                    || trimmed
-                        .bytes()
-                        .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
-                {
+                if !cadence_agent::remote_cli::valid_profile_id(profile) {
                     return Err(Error::rejected(
                         "--profile must be a hosted profile id (ap_…)",
                     ));
                 }
-                args.insert("profile_id".into(), json!(trimmed));
+                args.insert("profile_id".into(), json!(profile));
             }
             "issue_bundle"
         }

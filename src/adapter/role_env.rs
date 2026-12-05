@@ -37,6 +37,12 @@ impl RoleEnv {
             command.env(key, value);
         }
     }
+
+    /// Extend a sealed `RoleEnv` with fail-closed `CADENCE_AUTH_DIR` isolation for reviewers.
+    pub(crate) fn with_reviewer_auth(mut self, agent: &Agent, agent_dir: &Path) -> Result<Self> {
+        self.0.extend(reviewer_auth_env(agent, agent_dir)?);
+        Ok(self)
+    }
 }
 
 /// A reviewer agent's `gh` environment (CAD-844).

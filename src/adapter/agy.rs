@@ -396,34 +396,7 @@ impl ProviderAdapter for AgyAdapter {
 
         let agent_dir = self.state_dir.join("agents").join(&agent.alias);
         let role_env = super::reviewer_gh_env(&self.env, &agent.role, &agent_dir)?;
-        if super::is_reviewer_role(&agent.role) {
-            match agent
-                .params
-                .as_ref()
-                .and_then(|p| p.get("cadence_auth_dir"))
-            {
-                Some(val) => {
-                    let raw = val
-                        .as_str()
-                        .filter(|v| !v.is_empty() && Path::new(v).is_absolute())
-                        .ok_or_else(|| {
-                            Error::invalid(
-                                "reviewer_auth_missing",
-                                "reviewer cadence_auth_dir must be a non-empty absolute path",
-                            )
-                        })?;
-                    env.push(("CADENCE_AUTH_DIR".to_string(), raw.to_string()));
-                }
-                None => {
-                    let empty_auth = agent_dir.join("empty-auth");
-                    super::ensure_private_dir(&empty_auth)?;
-                    env.push((
-                        "CADENCE_AUTH_DIR".to_string(),
-                        empty_auth.to_string_lossy().to_string(),
-                    ));
-                }
-            }
-        }
+        env.extend(super::reviewer_auth_env(agent, &agent_dir)?);
 
         let params = agent.params.clone().unwrap_or(Value::Null);
         let idle_secs = params

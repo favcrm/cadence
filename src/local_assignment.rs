@@ -963,6 +963,16 @@ impl<H: CoordHttp> Coordinator<H> {
     }
 
     fn queue(&mut self, issue: &str, action: &str, target: Option<&str>) -> Result<Assignment> {
+        self.queue_profile(issue, action, target, None)
+    }
+
+    fn queue_profile(
+        &mut self,
+        issue: &str,
+        action: &str,
+        target: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<Assignment> {
         if !hosted_id(issue) {
             return Err(Error::rejected("issue id is not a hosted id"));
         }
@@ -973,7 +983,7 @@ impl<H: CoordHttp> Coordinator<H> {
                 "an unresolved repo-free creation exists for this issue; reconcile it first",
             ));
         }
-        self.queue_kind_profile(issue, action, target, None, None, false)
+        self.queue_kind_profile(issue, action, target, None, profile, false)
     }
 
     fn queue_kind(
@@ -2798,28 +2808,11 @@ impl<H: CoordHttp> Coordinator<H> {
         target: Option<&str>,
         profile: Option<&str>,
     ) -> Result<Value> {
-        if let Some(profile) = profile {
-            if !prefixed_id(profile, "ap_") {
-                return Err(Error::rejected(
-                    "--profile must be a hosted profile id (ap_…)",
-                ));
-            }
-        }
         let target = match target {
             Some(target) => Some(target.to_string()),
             None => self.default_target()?,
         };
-        if !hosted_id(issue) {
-            return Err(Error::rejected("issue id is not a hosted id"));
-        }
-        let _issue_lock = self.assignment_lock(issue)?;
-        if self.repo_free_pending(issue)? {
-            return Err(Error::rejected(
-                "an unresolved repo-free creation exists for this issue; reconcile it first",
-            ));
-        }
-        let assignment =
-            self.queue_kind_profile(issue, "dispatch", target.as_deref(), None, profile, false)?;
+        let assignment = self.queue_profile(issue, "dispatch", target.as_deref(), profile)?;
         let mut value = assignment.to_json();
         if assignment.state == "waiting" {
             value["guidance"] = json!({

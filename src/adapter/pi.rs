@@ -1872,33 +1872,8 @@ impl PiAdapter {
         let role_env =
             pi_launch::reviewer_gh_env(&self.env, &agent.role, &self.state_dir, &agent.alias)?;
         if super::is_reviewer_role(&agent.role) {
-            match agent
-                .params
-                .as_ref()
-                .and_then(|p| p.get("cadence_auth_dir"))
-            {
-                Some(val) => {
-                    let raw = val
-                        .as_str()
-                        .filter(|v| !v.is_empty() && Path::new(v).is_absolute())
-                        .ok_or_else(|| {
-                            Error::invalid(
-                                "reviewer_auth_missing",
-                                "reviewer cadence_auth_dir must be a non-empty absolute path",
-                            )
-                        })?;
-                    env.push(("CADENCE_AUTH_DIR".to_string(), raw.to_string()));
-                }
-                None => {
-                    let empty_auth =
-                        pi_worker_dir(&self.state_dir, &agent.alias)?.join("empty-auth");
-                    ensure_private_dir(&empty_auth)?;
-                    env.push((
-                        "CADENCE_AUTH_DIR".to_string(),
-                        empty_auth.to_string_lossy().to_string(),
-                    ));
-                }
-            }
+            let worker_dir = pi_worker_dir(&self.state_dir, &agent.alias)?;
+            env.extend(super::reviewer_auth_env(agent, &worker_dir)?);
         }
         if has_confinement {
             // CAD-556: under Landlock the daemon's TMPDIR may be a

@@ -882,18 +882,23 @@ pub fn write_note(dir: &Path, kickoff: &Kickoff, context: &Value) -> Result<Path
     write_note_text(dir, kickoff, serialized)
 }
 
-fn validate_note_message_id(message: &str) -> Result<()> {
-    if message.is_empty()
-        || message.contains('/')
-        || message.contains('\\')
-        || message.contains("..")
-        || message.contains('\0')
+fn validate_safe_filename_id(id: &str, err_msg: &str) -> Result<()> {
+    if id.is_empty()
+        || id.contains('/')
+        || id.contains('\\')
+        || id.contains("..")
+        || id.contains('\0')
     {
-        return Err(Error::rejected(
-            "message id cannot name a local note; the actor was not messaged",
-        ));
+        return Err(Error::rejected(err_msg));
     }
     Ok(())
+}
+
+fn validate_note_message_id(message: &str) -> Result<()> {
+    validate_safe_filename_id(
+        message,
+        "message id cannot name a local note; the actor was not messaged",
+    )
 }
 
 fn write_note_text(dir: &Path, kickoff: &Kickoff, raw_text: String) -> Result<PathBuf> {
@@ -998,33 +1003,39 @@ fn ensure_private_folder(dir: &Path) -> Result<()> {
 }
 
 fn write_private_file_atomic(path: &Path, body: &str) -> Result<()> {
+    static TMP_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return Err(Error::rejected(
             "task bundle file path is a symlink; refusing write",
         ));
     }
+    let nonce = TMP_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_file_name(format!(
-        ".{}.tmp",
-        path.file_name().and_then(|s| s.to_str()).unwrap_or("note")
+        ".{}.tmp.{}.{}",
+        path.file_name().and_then(|s| s.to_str()).unwrap_or("note"),
+        std::process::id(),
+        nonce
     ));
-    if fs::symlink_metadata(&tmp).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return Err(Error::rejected(
-            "task bundle staging path is a symlink; refusing write",
-        ));
-    }
     let redacted = redact_secrets(body.to_string());
-    {
+    let write_res = (|| -> Result<()> {
         let mut file = OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&tmp)?;
         file.write_all(redacted.as_bytes())?;
         file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
     }
-    fs::rename(&tmp, path)?;
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
     Ok(())
 }
 
@@ -1103,16 +1114,10 @@ pub(crate) fn write_session_task_bundle(
     assignment_id: &str,
     bundle: &Value,
 ) -> Result<SessionTaskBundleFiles> {
-    if assignment_id.is_empty()
-        || assignment_id.contains('/')
-        || assignment_id.contains('\\')
-        || assignment_id.contains("..")
-        || assignment_id.contains('\0')
-    {
-        return Err(Error::rejected(
-            "assignment id cannot name a session task bundle file",
-        ));
-    }
+    validate_safe_filename_id(
+        assignment_id,
+        "assignment id cannot name a session task bundle file",
+    )?;
     let folder = dir.join("session-task-bundles");
     ensure_private_folder(&folder)?;
     let note_path = folder.join(format!("{assignment_id}.md"));

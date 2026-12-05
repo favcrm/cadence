@@ -536,19 +536,12 @@ fn command_args(name: &str, args: &Value, platform_tools: &[PlatformTool]) -> Re
             }
             let mut out = vec!["issue".into(), "bundle".into(), id.into()];
             if let Some(pid) = args.get("profile_id").and_then(Value::as_str) {
-                let trimmed = pid.trim();
-                if !trimmed.starts_with("ap_")
-                    || trimmed.len() <= 3
-                    || trimmed.len() > 128
-                    || trimmed
-                        .bytes()
-                        .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
-                {
+                if !crate::remote_cli::valid_profile_id(pid) {
                     return Err(Error::rejected(
                         "profile_id must be a hosted profile id (ap_…)",
                     ));
                 }
-                out.extend(["--profile".into(), positional(trimmed)?]);
+                out.extend(["--profile".into(), positional(pid)?]);
             }
             out.push("--json".into());
             Ok(out)
@@ -951,11 +944,62 @@ fn wiki_read_args(args: &Value) -> Result<Vec<String>> {
     Ok(argv)
 }
 
-fn hosted_binding_org(state_dir: &Path, alias: &str) -> Option<String> {
-    let message_id = resolve_running_message_id(state_dir, alias).ok()?;
-    let binding = crate::local_assignment::reporting::hosted_binding_target(state_dir, &message_id)
-        .ok()??;
-    (!binding.org.trim().is_empty()).then_some(binding.org)
+fn hosted_binding_org(state_dir: &Path, alias: &str) -> Result<Option<String>> {
+    let identity = crate::client::rpc(state_dir, "agent_identity", json!({}))?;
+    if identity["alias"].as_str() != Some(alias) {
+        return Err(Error::rejected(
+            "Cadence MCP identity differs from endpoint",
+        ));
+    }
+    let running = identity["running"]
+        .as_array()
+        .ok_or_else(|| Error::rejected("Cadence MCP identity did not report running turns"))?;
+    if running.is_empty() {
+        return Ok(None);
+    }
+    if running.len() > 1 {
+        return Err(Error::rejected(
+            "hosted tool routing requires at most one active held turn on this endpoint",
+        ));
+    }
+    let message_id = running[0]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::rejected("running turn identity is missing message id"))?;
+    let Some(binding) =
+        crate::local_assignment::reporting::hosted_binding_target(state_dir, message_id)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(validated_hosted_org(&binding.org)?))
+}
+
+fn validated_hosted_org(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Error::rejected("hosted org binding cannot be empty"));
+    }
+    positional(trimmed)
+}
+
+fn build_invoke_args(
+    state_dir: &Path,
+    hosted_org: Option<&str>,
+    argv: &[String],
+) -> Result<Vec<std::ffi::OsString>> {
+    let mut out = Vec::with_capacity(argv.len() + 2);
+    if let Some(org) = hosted_org {
+        // Never combine `--org` with `--state-dir`: `org::settle_managed` treats
+        // `cli.state_dir.is_some()` as an explicit local-instance pin conflict.
+        // `CADENCE_STATE_DIR` in child env still supplies the state directory.
+        out.push("--org".into());
+        out.push(validated_hosted_org(org)?.into());
+    } else {
+        out.push("--state-dir".into());
+        out.push(state_dir.as_os_str().to_os_string());
+    }
+    out.extend(argv.iter().map(Into::into));
+    Ok(out)
 }
 
 fn invoke(state_dir: &Path, alias: &str, argv: &[String]) -> Result<String> {
@@ -986,19 +1030,19 @@ fn invoke(state_dir: &Path, alias: &str, argv: &[String]) -> Result<String> {
         )?;
         return Ok(artifact.to_string());
     }
-    let binary = std::env::current_exe()?;
-    let mut command = Command::new(binary);
-    command.arg("--state-dir").arg(state_dir);
     let is_hosted_cli = matches!(
         argv.first().map(String::as_str),
         Some("wiki" | "issue" | "workspace-skill")
     );
-    if is_hosted_cli {
-        if let Some(org) = hosted_binding_org(state_dir, alias) {
-            command.arg("--org").arg(org);
-        }
-    }
-    command.args(argv);
+    let hosted_org = if is_hosted_cli {
+        hosted_binding_org(state_dir, alias)?
+    } else {
+        None
+    };
+    let invoke_args = build_invoke_args(state_dir, hosted_org.as_deref(), argv)?;
+    let binary = std::env::current_exe()?;
+    let mut command = Command::new(binary);
+    command.args(&invoke_args);
     command
         .env("CADENCE_STATE_DIR", state_dir)
         .env("CADENCE_ALIAS", alias);
@@ -2847,12 +2891,55 @@ mod tests {
                 "--json"
             ]
         );
-        assert!(command_args(
-            "issue_bundle",
-            &json!({"id": "CAD-42", "profile_id": "bad_id"}),
-            &[]
-        )
-        .is_err());
+        for bad in [
+            "bad_id",
+            "ap_../etc/passwd",
+            "ap_foo/bar",
+            " ap_worker_1 ",
+            "-ap_worker_1",
+        ] {
+            assert!(
+                command_args(
+                    "issue_bundle",
+                    &json!({"id": "CAD-42", "profile_id": bad}),
+                    &[]
+                )
+                .is_err(),
+                "expected refusal for {bad:?}"
+            );
+        }
+
+        let state = std::path::Path::new("/tmp/cadence-state");
+        let argv = vec![
+            "issue".into(),
+            "bundle".into(),
+            "CAD-42".into(),
+            "--json".into(),
+        ];
+        assert_eq!(
+            build_invoke_args(state, Some("demo-company"), &argv).unwrap(),
+            vec![
+                std::ffi::OsString::from("--org"),
+                std::ffi::OsString::from("demo-company"),
+                "issue".into(),
+                "bundle".into(),
+                "CAD-42".into(),
+                "--json".into(),
+            ]
+        );
+        assert_eq!(
+            build_invoke_args(state, None, &argv).unwrap(),
+            vec![
+                std::ffi::OsString::from("--state-dir"),
+                std::ffi::OsString::from("/tmp/cadence-state"),
+                "issue".into(),
+                "bundle".into(),
+                "CAD-42".into(),
+                "--json".into(),
+            ]
+        );
+        assert!(build_invoke_args(state, Some("-bad"), &argv).is_err());
+        assert!(build_invoke_args(state, Some(""), &argv).is_err());
 
         assert_eq!(
             command_args("workspace_skill_show", &json!({"name": "cadence"}), &[]).unwrap(),

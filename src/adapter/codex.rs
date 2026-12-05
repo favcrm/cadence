@@ -1074,12 +1074,10 @@ impl ProviderAdapter for CodexAdapter {
         // doing it before launch means a bad row spawns nothing.
         registry::codex_sandbox(&agent.sandbox)?;
         sandbox_probe(&self.sandbox_command, &agent.cwd, &agent.sandbox)?;
-        // CAD-844: a reviewer must not use the operator's saved `gh` login.
-        let reviewer_env = super::reviewer_gh_env(
-            &self.env,
-            &agent.role,
-            &self.state_dir.join("agents").join(&agent.alias),
-        )?;
+        // CAD-844: a reviewer must not use the operator's saved `gh` or remote login.
+        let agent_dir = self.state_dir.join("agents").join(&agent.alias);
+        let reviewer_env = super::reviewer_gh_env(&self.env, &agent.role, &agent_dir)?
+            .with_reviewer_auth(agent, &agent_dir)?;
         let launched = self
             .transport
             .launch(&agent.cwd, &self.log_path, &reviewer_env)?;
@@ -1823,5 +1821,51 @@ mod tests {
         assert!(enabled.contains(&"private_app_reconcile"));
         assert!(!enabled.contains(&"private_app_review_authorize"));
         assert!(!enabled.contains(&"private_app_update_policy"));
+    }
+
+    #[test]
+    fn agent_mcp_config_pins_reviewer_auth_and_gh_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let log_path = logs.join("stderr.log");
+        let agent = Agent {
+            alias: "codex-rev".into(),
+            uid: "uid-codex-rev".into(),
+            provider: "codex".into(),
+            endpoint_kind: "exec".into(),
+            role: "reviewer".into(),
+            team_role: None,
+            cwd: "/tmp".into(),
+            sandbox: "read-only".into(),
+            instructions: None,
+            thread_id: None,
+            session_id: None,
+            model: None,
+            effort: None,
+            pid: None,
+            pid_start: None,
+            endpoint: None,
+            params: None,
+            model_selection: None,
+            quota: None,
+            generation: None,
+            state: "idle".into(),
+            enabled: true,
+            gc_keep: false,
+            archived_at: None,
+            archived_by: None,
+            archive_reason: None,
+            lifecycle_rev: 0,
+            error: None,
+            created: 0.0,
+            updated: 0.0,
+        };
+        let config = agent_mcp_config(&ProviderEnv::default(), &agent, &log_path).unwrap();
+        let auth_dir = config["env"]["CADENCE_AUTH_DIR"].as_str().unwrap();
+        let gh_dir = config["env"]["GH_CONFIG_DIR"].as_str().unwrap();
+        assert!(auth_dir.ends_with("agents/codex-rev/empty-auth"));
+        assert!(gh_dir.ends_with("agents/codex-rev/gh-review"));
+        assert_eq!(config["env"]["GH_TOKEN"].as_str(), Some(""));
     }
 }
