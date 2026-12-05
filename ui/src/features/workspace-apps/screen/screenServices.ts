@@ -528,7 +528,7 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
             // Drafts and approval receipts are private responses, not display observations.
             if (object(data) && data.state === "applied") invalidateDisplay(domain);
           } else if (WRITES.has(operation)) invalidateDisplay(domain);
-          else if (operation !== "catalog.status" && operation !== "connections.connect" && operation !== "connections.ads.campaigns" && receipt.display_scope_key) observeRead(receipt.display_scope_key, receipt.display_session_key!, domain, operation, args, data, epoch);
+          else if (operation !== "catalog.status" && operation !== "connections.connect" && operation !== "connections.ads.campaigns" && operation !== "connections.ads.report.accounts" && operation !== "connections.ads.report.read" && receipt.display_scope_key) observeRead(receipt.display_scope_key, receipt.display_session_key!, domain, operation, args, data, epoch);
         }
         return { ok: true, data };
       } catch (error) {

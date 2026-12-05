@@ -420,6 +420,11 @@ pub enum ScreenOperation {
     // verified connected ad account; native execution stays unavailable.
     #[serde(rename = "connections.ads.campaigns")]
     ConnectionsAdsCampaigns,
+    // Owner-only hosted live ad account discovery and reporting.
+    #[serde(rename = "connections.ads.report.accounts")]
+    ConnectionsAdsReportAccounts,
+    #[serde(rename = "connections.ads.report.read")]
+    ConnectionsAdsReportRead,
     // Hosted read-only investigation handoff; native execution remains unavailable.
     #[serde(rename = "ads.investigation.start")]
     AdsInvestigationStart,
