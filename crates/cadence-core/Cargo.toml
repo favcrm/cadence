@@ -18,14 +18,14 @@ custody-crypto = ["dep:chacha20poly1305"]
 
 [dependencies]
 schemars = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
-serde_yaml = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
 # The trusted-base lists (`risk-paths.toml`, `one-review-paths.toml`) are TOML.
-toml = "0.8"
+toml.workspace = true
 # SHA-256 for the one canonical material/ledger digest (already locked by the
 # root crate; the algorithm is extracted from src/store/app_runs.rs).
-sha2 = "0.10"
+sha2.workspace = true
 # The secret-bearing projection buffers are zeroized on drop in every build.
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 # CAD-1128's RustCrypto AEAD, alloc-only: the same primitive native custody
