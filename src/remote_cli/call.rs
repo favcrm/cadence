@@ -1238,11 +1238,20 @@ pub(super) fn call_verb_until_retry(
             )));
         }
         let body_snapshot = body.clone();
+        let tool_name = arguments.get("tool").and_then(Value::as_str);
         if platform_operation == Some("call")
             && matches!(
-                arguments.get("tool").and_then(Value::as_str),
-                Some("app_call" | "app_describe" | "app_skill" | "board_pending_actions")
+                tool_name,
+                Some(
+                    "app_call"
+                        | "app_describe"
+                        | "app_skill"
+                        | "board_pending_actions"
+                        | "board_request_approval_code"
+                        | "board_confirm_action_code"
+                )
             )
+            && !(status == 503 && tool_name != Some("board_request_approval_code"))
         {
             if let Some(error) =
                 app_action_refusal(status, refusal_code.as_deref(), body_snapshot.as_ref())

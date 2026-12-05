@@ -167,8 +167,13 @@ const SAFE_APP_AUTH_CODES: &[&str] = &[
     "grant_forbidden",
     "read_only_mode",
     "owner_required",
+    "no_decider",
     "not_permitted",
     "approval_authority_changed",
+    "authority_changed",
+    "otp_invalid",
+    "challenge_expired",
+    "challenge_invalid",
 ];
 
 fn safe_month_token(v: Option<&str>) -> Option<&str> {

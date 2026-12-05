@@ -415,6 +415,7 @@ pub(super) fn app_action_refusal(
     code: Option<&str>,
     body: Option<&Value>,
 ) -> Option<Error> {
+    let non_human = super::actor_credential::cli_actor_is_non_human();
     let (code, message) = match (status, code) {
         (400, Some("validation_failed")) => (
             "validation_failed",
@@ -422,7 +423,23 @@ pub(super) fn app_action_refusal(
         ),
         (403, Some("owner_required")) => (
             "owner_required",
-            "This app action requires the workspace owner. Ask the owner to perform it.",
+            if non_human {
+                "This app action requires the workspace owner. External-harness CLI mode runs as a non-owner assistant (CAD-2747); ask the workspace owner to perform it from the board, an owner-connected Workspace MCP session, or an authorized human shell with `--as-human`."
+            } else {
+                "This app action requires the workspace owner. Ask the owner to perform it."
+            },
+        ),
+        (403, Some("no_decider")) => (
+            "no_decider",
+            if non_human {
+                "No owner decider is available for this call because external-harness CLI mode runs as a non-owner assistant (CAD-2747). Ask the workspace owner to perform it from the board, an owner-connected Workspace MCP session, or an authorized human shell with `--as-human`."
+            } else {
+                "No one can decide this write yet: only an owner's own writes, or their agent's, can be staged from the CLI. Ask an owner to make the change."
+            },
+        ),
+        (403, Some("not_permitted")) => (
+            "not_permitted",
+            "This login lacks the required permission (`cli.write`) or owner authority for this action.",
         ),
         (403, Some("approval_required")) => (
             "approval_required",
@@ -440,9 +457,33 @@ pub(super) fn app_action_refusal(
             "conversation_required",
             "This action needs a board conversation. Open the app in the board.",
         ),
+        (403, Some("otp_invalid")) => (
+            "otp_invalid",
+            "Invalid approval code. Check the 6-digit code from the workspace owner's email and retry.",
+        ),
+        (403, Some("challenge_expired")) => (
+            "challenge_expired",
+            "Approval code expired. Request a new code with `board_request_approval_code` and ask the workspace owner for the fresh 6-digit code.",
+        ),
+        (403, Some("challenge_invalid")) => (
+            "challenge_invalid",
+            "No matching approval code challenge for this action. Request a fresh code with `board_request_approval_code`.",
+        ),
+        (403, Some("authority_changed")) => (
+            "authority_changed",
+            "The connection or workspace authority changed before this action could complete; verify access and retry.",
+        ),
+        (403 | 409, Some("approval_authority_changed")) => (
+            "approval_authority_changed",
+            "Workspace owner approval authority changed before the decision could complete; verify membership and retry.",
+        ),
         (404, Some("app_unavailable")) => (
             "app_unavailable",
             "The app is unavailable in this workspace. Use `cadence --org <workspace> app describe` to list available apps.",
+        ),
+        (404, Some("not_found")) => (
+            "not_found",
+            "No matching staged action was found in this workspace. Inspect `cadence --org <workspace> app pending`.",
         ),
         (409, Some("stale_revision")) => (
             "stale_revision",
@@ -472,6 +513,18 @@ pub(super) fn app_action_refusal(
             "not_pending",
             "This staged action is no longer pending (it was already approved, rejected, or expired).",
         ),
+        (409, Some("action_already_decided")) => (
+            "action_already_decided",
+            "This staged action was already approved or denied.",
+        ),
+        (409, Some("action_denied")) => (
+            "action_denied",
+            "This staged action was denied and did not run.",
+        ),
+        (409, Some("action_conflict")) => (
+            "action_conflict",
+            "This staged action could not be applied because the underlying record changed or conflicted.",
+        ),
         (400, Some("request_id_reused")) => (
             "request_id_reused",
             "This request belongs to different action input. Use a new request only for a deliberate new action.",
@@ -499,6 +552,14 @@ pub(super) fn app_action_refusal(
         (429, Some("too_many_requests")) => (
             "too_many_requests",
             "Too many app actions were submitted in a short window. Wait briefly before retrying.",
+        ),
+        (429, Some("too_many_attempts")) => (
+            "too_many_attempts",
+            "Too many invalid approval code attempts; request a new code with `board_request_approval_code`.",
+        ),
+        (503, Some("email_delivery_unavailable")) => (
+            "email_delivery_unavailable",
+            "Approval code email delivery is temporarily unavailable; nothing was confirmed. Retry later or approve on the board.",
         ),
         _ => return None,
     };

@@ -80,6 +80,33 @@ claim rather than starting another. If the required placement or a hosted
 operation is unavailable, report the refusal to the PM or operator; do not
 switch to a local tracker or connect a runner to claim unrelated work.
 
+## Hosted apps and staged approvals (Email OTP)
+
+Discover and call hosted workspace app actions with:
+
+```bash
+cadence --org <org> app describe [app]
+cadence --org <org> app skill <app> <skill>
+cadence --org <org> app call <app> <operation> --args '{"...": "..."}'
+cadence --org <org> app pending [approve <action-id> | reject <action-id>]
+```
+
+- **External-harness CLI mode (CAD-2747):** Unmanaged external coding harnesses
+  run as a non-owner assistant by default; owner-only app writes and OTP
+  confirmations refuse with `owner_required` or `no_decider`. Never bypass or
+  impersonate the human with `--as-human`; report the refusal and let the
+  workspace owner act from the board, their human shell (`--as-human`), or an
+  owner-connected Workspace MCP session.
+- **In-chat Email OTP flow:** When a pending staged action returns `action_id`
+  with `in_chat_approval.delivery == "email_otp"`:
+  1. Request a 6-digit approval email for the workspace owner:
+     `cadence --org <org> platform call board_request_approval_code --input '{"action_id":"<id>"}'`
+  2. Ask the workspace owner in chat for the 6-digit code sent to their email
+     (never guess or fabricate a code).
+  3. Confirm or deny the action with the owner's code:
+     `cadence --org <org> platform call board_confirm_action_code --input '{"action_id":"<id>","challenge_id":"<challenge_id>","code":"<6-digit>","decision":"approve"}'`
+     (use `"decision":"deny"` with optional `"reason"` to reject).
+
 ## Who am I
 
 This section and the next apply to native managed turns. A direct hosted
