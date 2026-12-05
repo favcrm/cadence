@@ -138,6 +138,7 @@ const TechnicalSupport = lazyRoute(() => import("./features/settings/TechnicalSu
 const Templates = lazyRoute(() => import("./features/templates/Templates"));
 const Update = lazyRoute(() => import("./features/settings/Update"));
 const Outbox = lazyRoute(() => import("./features/outbox/Outbox"));
+const JobHistory = lazyRoute(() => import("./features/home/JobHistory"));
 const ThreadsPage = lazyRoute(() => import("./features/threads/ThreadsPage"));
 const Context = lazyRoute(() => import("./features/projects/Context"));
 const Wiki = lazyRoute(() => import("./features/wiki/Wiki"));
@@ -215,6 +216,7 @@ const SCREEN_LABEL: Record<Screen, string> = {
   wiki: "wiki",
   documents: "documents",
   outbox: "outbox",
+  activity: "job history",
   setup: "setup",
   settings: "settings",
   credentialEntry: "secure form",
@@ -267,6 +269,8 @@ function routeLoadingLabel(screen: Route["screen"]): string {
       return "Loading agents…";
     case "threads":
       return "Loading channels…";
+    case "activity":
+      return "Loading job history…";
     case "settings":
       return "Loading settings…";
     default:
@@ -2170,6 +2174,31 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           <CredentialAuthorize key={route.requestId} requestId={route.requestId} />
         )}
         {screen === "outbox" && <Outbox operator={meta?.operator === true} onOpenIssue={openIssue} />}
+        {route.screen === "activity" && (
+          <JobHistory
+            stateFilter={route.state ?? "all"}
+            onStateFilter={(next) =>
+              update(
+                (c) => ({
+                  ...c,
+                  route: { screen: "activity", ...(next !== "all" ? { state: next } : {}) },
+                }),
+                { replace: true },
+              )
+            }
+            readOnly={readOnly}
+            homeHref={hrefFor({ screen: "home" })}
+            onOpenIssue={openIssue}
+            onAskFeedItem={
+              !readOnly
+                ? (item) => {
+                    goRoute({ screen: "home" });
+                    say("ok", t("Open Home to follow up on {alias}").replace("{alias}", item.alias));
+                  }
+                : undefined
+            }
+          />
+        )}
         {/* CAD-2286: hosted only. A native board, or a hosted one whose probe is
             not available, gets the screen's unavailable state, never a blank body. */}
         {route.screen === "documents" && !managedFiles && (
