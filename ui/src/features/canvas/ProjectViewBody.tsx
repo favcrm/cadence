@@ -418,7 +418,7 @@ export default function ProjectViewBody({
               expanded={expanded}
               canExpand={false}
               onExpand={onExpand}
-              onClose={() => closeProjectDrillInIssue(tabId)}
+              onClose={onClose}
               embedded={{
                 projectTitle: displayTitle,
                 onBack: () => closeProjectDrillInIssue(tabId),

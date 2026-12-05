@@ -10,6 +10,7 @@
  * more than 240 characters in an id, so the passage lives here, not in it.
  */
 import type { ThreadRef } from "../../lib/types";
+import { ISSUE_REF_ID } from "../home/chatCards";
 
 export const ASK_KIND = "artifact";
 export const TRANSCRIPT_REF_KIND = "transcript";
@@ -83,12 +84,15 @@ export function citesArtifact(refs: readonly ThreadRef[]): boolean {
 }
 
 /**
- * The body the master receives: one header per artifact or transcript reference
- * with the quoted passage, then the operator's own words.
+ * The agent-facing body: citation context followed by the user's own words.
  */
 export function askBody(body: string, refs: readonly ThreadRef[]): string {
   const blocks: string[] = [];
   for (const ref of refs) {
+    if (ref.kind === "issue" && ISSUE_REF_ID.test(ref.id)) {
+      blocks.push(`Cited issue: ${ref.id}`);
+      continue;
+    }
     const transcript = parseTranscriptRef(ref);
     if (transcript) {
       const info = knownTranscripts.get(ref.id);

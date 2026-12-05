@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { fmtBytes, fmtTime } from "../../lib/fmt";
 import { useLocale } from "../../lib/locale";
 import { resources } from "../../lib/resources";
@@ -6,9 +6,13 @@ import { useQuery } from "../../lib/useResource";
 import { IconClose } from "../../ui/icons";
 import Link from "../../ui/Link";
 import Md from "../../ui/Md";
-import { composerDraftState, requestComposerFocus, setComposerDraft, setComposerRefs } from "../app-shell/chat/composerStore";
+import {
+  confirmComposerIssueFollowup,
+  prepareComposerIssueFollowup,
+  requestComposerFocus,
+  type ComposerIssueSourceChoice,
+} from "../app-shell/chat/composerStore";
 import type { IssueRefTab } from "../home/chatCards";
-import { appendComposerDraft } from "../home/composerFill";
 import { PRIORITY_CHIP, STATUS_CHIP } from "../issues/chips";
 import { Evidence } from "../issues/Evidence";
 import { acceptanceItems, issuePath, prRef, timelineRows } from "../issues/model";
@@ -69,9 +73,22 @@ export default function IssueViewBody({
   embedded?: EmbeddedProjectContext;
 }) {
   const { t, formatRelativeTime } = useLocale();
-  const issueState = useQuery(resources.issue(view.issue));
+  const issueResource = resources.issue(view.issue);
+  const issueState = useQuery(issueResource);
   const { detail, access, restricted } = resolveIssueAccess(view.issue, issueState);
 
+  const [sourceChoice, setSourceChoice] = useState<(ComposerIssueSourceChoice & { key: string }) | null>(null);
+  const [sourceChoiceExpired, setSourceChoiceExpired] = useState(false);
+  const choice = sourceChoice?.issue === view.issue && sourceChoice.key === composerKey ? sourceChoice : null;
+  const choiceLabel = useId();
+  const keepDraft = useRef<HTMLButtonElement>(null);
+  const askButton = useRef<HTMLButtonElement>(null);
+  const canCiteIssue = (state: typeof issueState) =>
+    state.status === "ok" && !state.inFlight && !state.discarded && state.data?.id === view.issue;
+  const canCite = canCiteIssue(issueState);
+  useEffect(() => {
+    if (choice) keepDraft.current?.focus();
+  }, [choice]);
   // Embedded mode keeps tab state local so it does not mutate standalone issue tabs.
   const [localTab, setLocalTab] = useState<IssueRefTab>(view.tab);
 
@@ -126,16 +143,29 @@ export default function IssueViewBody({
     });
   };
 
-  const askAboutIssue = () => {
-    if (!composerKey || restricted) return;
-    setComposerRefs(composerKey, [{ kind: "issue", id: view.issue }]);
-    const lead = `Regarding ${view.issue}: `;
-    const cur = composerDraftState(composerKey).text;
-    if (!cur.includes(view.issue)) {
-      setComposerDraft(composerKey, appendComposerDraft(cur, lead));
-    }
-    requestComposerFocus(composerKey);
+  const returnToComposer = (key: string) => {
     if (sheet) onClose();
+    requestComposerFocus(key);
+  };
+
+  const askAboutIssue = () => {
+    if (!composerKey || !canCiteIssue(issueResource.get())) return;
+    setSourceChoiceExpired(false);
+    const question = t("What needs to happen next on {issue}?").replace("{issue}", view.issue);
+    const next = prepareComposerIssueFollowup(composerKey, view.issue, question);
+    setSourceChoice(next ? { ...next, key: composerKey } : null);
+    if (!next) returnToComposer(composerKey);
+  };
+
+  const finishSourceChoice = (accept: boolean) => {
+    if (!choice) return;
+    setSourceChoice(null);
+    if (accept && (!canCiteIssue(issueResource.get()) || !confirmComposerIssueFollowup(choice.key, choice))) {
+      setSourceChoiceExpired(true);
+      askButton.current?.focus();
+      return;
+    }
+    returnToComposer(choice.key);
   };
 
   const drillSheetBar = embedded ? (
@@ -194,7 +224,8 @@ export default function IssueViewBody({
         <button
           type="button"
           className="btn btn-ghost"
-          disabled={!composerKey}
+          ref={askButton}
+          disabled={!composerKey || !canCite}
           onClick={askAboutIssue}
           data-issue-ask
         >
@@ -313,6 +344,26 @@ export default function IssueViewBody({
         </div>
         {docControls}
       </div>
+      {choice ? (
+        <section className="cv-issue-source-choice" aria-labelledby={choiceLabel}>
+          <p className="m-0 text-label text-ink-300" id={choiceLabel}>
+            {t("Use {issue} as the source for your draft?").replace("{issue}", view.issue)}
+          </p>
+          <div className="flex flex-wrap justify-end gap-1">
+            <button type="button" className="btn btn-ghost" ref={keepDraft} onClick={() => finishSourceChoice(false)}>
+              {t("Keep draft as is")}
+            </button>
+            <button type="button" className="btn btn-ghost" disabled={!canCite} onClick={() => finishSourceChoice(true)}>
+              {t(choice.replacing ? "Replace issue source" : "Add issue source")}
+            </button>
+          </div>
+        </section>
+      ) : null}
+      {sourceChoiceExpired ? (
+        <p className="m-0 text-label text-ink-400" role="status">
+          {t("The source or draft changed. Choose Ask about this to try again.")}
+        </p>
+      ) : null}
 
       <h1 className="cv-doc-title" title={title}>
         {title}
