@@ -15,7 +15,7 @@ export function useBoardLiveUpdates(
   mergePersonalCard: (previous: MyWorkList, card: IssueCard) => MyWorkList,
   setPartialUpdates: (partial: boolean) => void,
   setStreamHealthy: (healthy: boolean) => void,
-  setStaleBuild: (build: string | null) => void,
+  setNativeStaleBuild?: (build: string | null) => void,
 ): RefObject<{ healthy: () => boolean } | null> {
   const liveUpdates = useRef<LiveUpdates | null>(null);
   useEffect(() => {
@@ -93,8 +93,10 @@ export function useBoardLiveUpdates(
         updates.failed();
         setStreamHealthy(false);
       },
-      onBuild: (server) => setStaleBuild(buildChanged(server, UI_BUILD) ? server : null),
-      probeBuild: serverBuild,
+      onBuild: setNativeStaleBuild
+        ? (server) => setNativeStaleBuild(buildChanged(server, UI_BUILD) ? server : null)
+        : undefined,
+      probeBuild: setNativeStaleBuild ? serverBuild : undefined,
     });
     return () => {
       updates.close();
@@ -102,7 +104,7 @@ export function useBoardLiveUpdates(
       if (liveUpdates.current === updates) liveUpdates.current = null;
       setStreamHealthy(false);
     };
-  }, [reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStreamHealthy, setStaleBuild]);
+  }, [reconcile, invalidatePersonal, overviewWantedRef, mergePersonalCard, setPartialUpdates, setStreamHealthy, setNativeStaleBuild]);
 
   return liveUpdates;
 }
