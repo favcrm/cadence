@@ -866,28 +866,32 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    checks and limits on the PR or ticket. Use `deliverable-qa` for Browser QA.
    Fresh-session reviews (including OMP) are not hosted verdicts by themselves.
    For the hosted gate use one of its trusted routes:
-   - **Hosted assigned reviews (autonomous dispatch):** on a hosted org with
-     assigned review slots, opening a same-repo, non-draft, non-bot PR,
-     marking a draft PR ready (`ready_for_review`), pushing a new head
-     (`synchronize`), or publishing via managed branch publication automatically
-     dispatches the configured review slots (e.g. `standards`, `spec`) via the
-     tenant webhook. Independence is enforced at the profile level (excluding
-     the ticket author's profile and any recorded producer profiles) without
-     requiring manual `audit producer --source` attestation on normal PRs. If
-     an already-open PR needs its assigned reviews dispatched or retried (for
-     example, after a fleet rollout or transient failure), the **agent**
-     triggers dispatch via `cadence --org <org> issue request-review <ID>
-     --project <p> --repo <owner/name> --pr <n> --head <full-sha>` or retries a
-     refused/cancelled attempt via `cadence --org <org> issue retry-review <ID>
-     --project <p> --repo <owner/name> --pr <n> --head <full-sha>
-     --assignment-id <id> --generation <n>` (slot overrides remain
-     operator-only; agents never pass `--as-human`, and assistant-mode
-     `issue request-review` / `issue retry-review` or MCP
-     `issue_request_review` requires a CLI build carrying that allowlist —
-     otherwise toggle draft → ready on the same head to re-fire
-     `ready_for_review` or use `issue review request`). Never ask the operator to
-     run `audit producer --source ... --as-human`, `issue request-review
-     --as-human`, or `issue retry-review --as-human` to start reviews.
+   - **Hosted assigned reviews (autonomous agent dispatch):**
+     - On hosted projects configured with staged PR `review_workflow`
+       (`enqueue_pr`), the **agent** triggers hosted agent-profile reviews
+       directly in assistant mode via `cadence --org <org> issue review
+       request <ID> --target 'pr:<owner/repo>#<n>@<full-sha>'` (no
+       `--as-human`, no manual `audit producer --source` attestation).
+     - On hosted projects configured with workflow-backed `assigned_reviews`,
+       opening a same-repo, non-draft, non-bot PR, marking a draft PR ready
+       (`ready_for_review`), pushing a new head (`synchronize`), or publishing
+       via managed branch publication automatically dispatches the configured
+       slots via webhook with profile-level independence (excluding the ticket
+       author's profile and any recorded producer profiles) without requiring
+       manual `audit producer --source` attestation on normal PRs. When an
+       already-open PR needs dispatch or retry, the **agent** runs `cadence
+       --org <org> issue request-review <ID> --project <p> --repo <owner/name>
+       --pr <n> --head <full-sha>` or `cadence --org <org> issue retry-review
+       <ID> --project <p> --repo <owner/name> --pr <n> --head <full-sha>
+       --assignment-id <id> --generation <n>` (slot overrides remain
+       operator-only; assistant-mode `issue request-review` / `issue
+       retry-review` and MCP `issue_request_review` require a CLI build
+       carrying that CAD-3030 allowlist — otherwise toggle draft → ready on the
+       same head to re-fire `ready_for_review` or use `issue review request`).
+     - Agents never pass `--as-human` and **never ask the operator to run
+       `audit producer --source ... --as-human`, `issue review request
+       --as-human`, `issue request-review --as-human`, or `issue retry-review
+       --as-human` to start reviews**.
    - **Attested reviewer:** a non-author principal with an owner-attested
      GitHub login and project eligibility files their own `audit verdict`.
      Two sessions under one principal do not fill two required reviewer slots.
