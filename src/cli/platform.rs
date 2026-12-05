@@ -154,7 +154,9 @@ pub(crate) enum PlatformAction {
         #[arg(long)]
         query: Option<String>,
     },
-    /// Call one platform tool through the selected org's gate.
+    /// Call one platform tool through the selected org's gate, including hosted
+    /// in-chat Email OTP approval tools (`board_request_approval_code`,
+    /// `board_confirm_action_code`).
     Call {
         /// The tool name as `platform tools` prints it.
         tool: String,
@@ -788,6 +790,38 @@ pub(super) fn platform_human_summary(body: &Value) -> Vec<String> {
     // AOS-627: a staged connected effect names the board's action, never a
     // provider result. Say what its state means before anything else.
     if let Some(action) = data.get("action_id").and_then(Value::as_str) {
+        if data.get("verified_by").and_then(Value::as_str) == Some("email_otp") {
+            let status = data
+                .get("status")
+                .or_else(|| data.get("outcome"))
+                .and_then(Value::as_str)
+                .unwrap_or("-");
+            let meaning = match status {
+                "approved" | "applied" => "the owner confirmed via Email OTP and the action ran",
+                "denied" => "the owner denied this action via Email OTP; it did not run",
+                _ => "unrecognised OTP confirmation state; inspect `cadence app pending`",
+            };
+            lines.push(format!(
+                "cadence platform otp action={action} status={status} verified_by=email_otp: {meaning}"
+            ));
+            return lines;
+        }
+        if let Some(challenge) = data.get("challenge_id").and_then(Value::as_str) {
+            let email_hint = data
+                .get("email_hint")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| {
+                    !s.is_empty() && s.len() <= 128 && !s.bytes().any(|b| b < 0x20 || b == 0x7f)
+                })
+                .unwrap_or("owner email");
+            lines.push(format!(
+                "cadence platform otp action={action} challenge={challenge} email={email_hint}: \
+                 6-digit approval code sent; ask the workspace owner for the code and call \
+                 `board_confirm_action_code`"
+            ));
+            return lines;
+        }
         let outcome = data.get("outcome").and_then(Value::as_str).unwrap_or("-");
         let meaning = match outcome {
             "pending" => {
@@ -802,6 +836,18 @@ pub(super) fn platform_human_summary(body: &Value) -> Vec<String> {
         lines.push(format!(
             "cadence platform stage action={action} outcome={outcome}: {meaning}"
         ));
+        if outcome == "pending"
+            && data
+                .pointer("/in_chat_approval/delivery")
+                .and_then(Value::as_str)
+                == Some("email_otp")
+        {
+            lines.push(format!(
+                "cadence platform stage: owner can approve on the board, with \
+                 `cadence app pending approve {action}`, or in-chat via Email OTP \
+                 (`board_request_approval_code` -> `board_confirm_action_code`)"
+            ));
+        }
         if data.get("replayed").and_then(Value::as_bool) == Some(true) {
             lines.push("cadence platform stage: replay of an action already staged under this request; nothing new was staged".into());
         }
@@ -1263,5 +1309,102 @@ mod tests {
         // The declared name still resolves, so the refusal is about the name,
         // not about every call.
         assert!(resolve_platform_tool(&list, "publish", None).is_ok());
+    }
+
+    #[test]
+    fn cad3047_platform_human_summary_formats_in_chat_otp_states() {
+        let challenge = json!({
+            "ok": true,
+            "data": {
+                "action_id": "6c7d6a1c3ba84ba711fed18a79ed1d43",
+                "challenge_id": "ach_1234",
+                "email_hint": "o***@example.com",
+                "outcome": "pending"
+            }
+        });
+        let challenge_text = platform_human_summary(&challenge).join("\n");
+        assert!(
+            challenge_text.contains("cadence platform otp"),
+            "{challenge_text}"
+        );
+        assert!(
+            challenge_text.contains("challenge=ach_1234"),
+            "{challenge_text}"
+        );
+        assert!(
+            challenge_text.contains("email=o***@example.com"),
+            "{challenge_text}"
+        );
+
+        let unsafe_hint = json!({
+            "ok": true,
+            "data": {
+                "action_id": "6c7d6a1c3ba84ba711fed18a79ed1d43",
+                "challenge_id": "ach_1234",
+                "email_hint": "bad\nhint",
+                "outcome": "pending"
+            }
+        });
+        let unsafe_text = platform_human_summary(&unsafe_hint).join("\n");
+        assert!(unsafe_text.contains("email=owner email"), "{unsafe_text}");
+        assert!(!unsafe_text.contains("bad\nhint"), "{unsafe_text}");
+
+        let approved = json!({
+            "ok": true,
+            "data": {
+                "action_id": "6c7d6a1c3ba84ba711fed18a79ed1d43",
+                "status": "approved",
+                "outcome": "applied",
+                "verified_by": "email_otp"
+            }
+        });
+        let approved_text = platform_human_summary(&approved).join("\n");
+        assert!(
+            approved_text.contains("verified_by=email_otp"),
+            "{approved_text}"
+        );
+        assert!(approved_text.contains("status=approved"), "{approved_text}");
+        assert!(
+            approved_text.contains("confirmed via Email OTP"),
+            "{approved_text}"
+        );
+
+        let denied = json!({
+            "ok": true,
+            "data": {
+                "action_id": "6c7d6a1c3ba84ba711fed18a79ed1d43",
+                "status": "denied",
+                "outcome": "denied",
+                "verified_by": "email_otp"
+            }
+        });
+        let denied_text = platform_human_summary(&denied).join("\n");
+        assert!(denied_text.contains("status=denied"), "{denied_text}");
+        assert!(
+            denied_text.contains("denied this action via Email OTP"),
+            "{denied_text}"
+        );
+
+        let staged = json!({
+            "ok": true,
+            "data": {
+                "action_id": "6c7d6a1c3ba84ba711fed18a79ed1d43",
+                "outcome": "pending",
+                "in_chat_approval": {
+                    "delivery": "email_otp",
+                    "request_tool": "board_request_approval_code",
+                    "confirm_tool": "board_confirm_action_code"
+                }
+            }
+        });
+        let staged_text = platform_human_summary(&staged).join("\n");
+        assert!(
+            staged_text.contains("PENDING OWNER APPROVAL"),
+            "{staged_text}"
+        );
+        assert!(
+            staged_text.contains("board_request_approval_code"),
+            "{staged_text}"
+        );
     }
 }
