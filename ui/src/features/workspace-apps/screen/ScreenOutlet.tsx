@@ -33,6 +33,7 @@ import {
   subscribeWorksImportFile,
   type StagedWorksImportFile,
 } from "./screenFileDownload";
+import { createScreenVideoExport } from "./screenVideoExport";
 import { create as createDocument } from "../../documents/documentsClient";
 import { readOnlyReceipt } from "./screenReadOnly";
 import { RECORD_CALL_VERBS, RECORD_SLOT_VERBS, WHATSAPP_COMPOSE_HASH, type RecordCallVerb, type RecordSlotVerb, type ScreenNavigation, type ScreenRoute, type ScreenPresentationMode, type ScreenDrawerSize, type WhatsAppComposeProvider, type WhatsAppReplyBounds } from "./screenProtocol";
@@ -556,7 +557,15 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         hiddenRetryCleanup = () => document.removeEventListener("visibilitychange", onReturnVisible);
       }
     };
+    let videoExportReady = false;
+    const videoExportMessage = createScreenVideoExport(controller.signal, () =>
+      isCurrent() && videoExportReady && primary && !readOnly &&
+      projection.installation.name === "video-studio" &&
+      mounted.current?.host_contract === "screen-records.v1" &&
+      !!mounted.current.action_token, triggerFileSave,
+    );
     const onMessage = (event: MessageEvent) => {
+      if (videoExportMessage(event, activeFrameWindow)) return;
       if (handleScreenFileDownloadMessage(event, activeFrameWindow, isCurrent, triggerFileSave)) return;
       if (
         handleScreenPdfExportMessage(event, activeFrameWindow, isCurrent, async (parsed) => {
@@ -890,7 +899,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
           });
         }
         owned = new ScreenChannel(frame.contentWindow, receipt, decorate(latest.current, receipt),
-          () => { clearLeaveGuard(); frame.remove(); }, () => fail({ kind: "frame_unavailable" }), () => { if (isCurrent()) { stopHandshakeWait(); hiddenRetriedRef.current = null; setState("ready"); navigationCallbacks.current.onNavigation?.(receipt.navigation ?? null); } },
+          () => { clearLeaveGuard(); frame.remove(); }, () => fail({ kind: "frame_unavailable" }), () => { if (isCurrent()) { videoExportReady = true; stopHandshakeWait(); hiddenRetriedRef.current = null; setState("ready"); navigationCallbacks.current.onNavigation?.(receipt.navigation ?? null); } },
           async ref => {
             const draft=parseDraftImageRef(ref);
             const upload=parseUploadImageRef(ref);
