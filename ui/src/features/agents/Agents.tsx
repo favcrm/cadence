@@ -323,6 +323,7 @@ export default function Agents({
         operator={operator === true}
         hostedBoard={hostedBoard}
         scopedRoster={scopedRoster}
+        agentEmailHref={agentEmailHref}
         onBack={() => setOpen(null)}
         onToast={onToast}
         rosterStale={state.status === "stale" || (payload != null && state.status === "failed")}

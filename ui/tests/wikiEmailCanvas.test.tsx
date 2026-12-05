@@ -141,15 +141,15 @@ async function main() {
   assert(!Array.from(drawer()?.querySelectorAll("button") ?? []).some((el) => /approve|reject|review|decision/i.test(el.textContent ?? "")), "Wiki receipt exposes no approval actions");
   assert(requests.filter((request) => request.startsWith("/api/artifacts/")).length === artifactReads, "opening the receipt does not fetch the retained artifact");
 
-  const dateInput = host.querySelector('input[name="date"]') as HTMLInputElement | null;
-  assert(dateInput, "mailbox has a date control");
-  dateInput.value = "2026-11-02";
-  await click(button("Show emails"), "the mailbox can navigate to another day");
-  await settle(() => location.pathname.includes("2026-11-02") && host.textContent?.includes("No visible emails on this date"), "the next day loads");
+  await go(`${folder}/2026-11-02/`);
+  await settle(() => host.textContent?.includes("No visible emails on this date"), "navigation while the receipt is open loads the next day");
   assert(!drawer(), "changing dates removes the receipt without reopening Home Canvas");
 
-  await go(`${folder}/${fixture.date}/`);
-  await settle(() => button("Open in Canvas"), "the original day can be revisited");
+  const dateInput = host.querySelector<HTMLInputElement>('input[name="date"]');
+  assert(dateInput, "mailbox has a date control");
+  dateInput.value = fixture.date;
+  await click(button("Show emails"), "the mailbox can submit a date with the receipt closed");
+  await settle(() => location.pathname.includes(fixture.date) && button("Open in Canvas"), "submitting the original date restores its email list");
   await click(button("Open in Canvas"), "the receipt reopens");
   await settle(() => drawer()?.textContent?.includes("Evidence unavailable."), "receipt loaded before private reads pause");
   await React.act(async () => { pausePrivateReads(); });

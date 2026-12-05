@@ -6,7 +6,6 @@ import type { Route } from "../../lib/router";
 import { sessionHeaders } from "../../lib/sessionKey";
 import { navigate } from "../../lib/useLocation";
 import Button from "../../ui/Button";
-import { SHEET_BELOW } from "../canvas/canvasStore";
 import IncomingDeliveryBody from "../canvas/IncomingDeliveryBody";
 import { parseIncomingDelivery, type IncomingDelivery } from "../canvas/incomingDelivery";
 import { EmptyCard, Loading, Note, WikiToolbar } from "./shared";
@@ -54,27 +53,11 @@ export default function AgentEmailPane({ path, agentId, date, navHref }: {
   }, []);
   useLayoutEffect(() => {
     const element = drawer.current;
-    if (!receiptOpen || !element) return;
-    const narrow = window.matchMedia(`(width < ${SHEET_BELOW}px)`);
-    const show = () => {
-      if (element.open) element.close();
-      if (narrow.matches) element.showModal();
-      else element.show();
-      element.querySelector("button")?.focus();
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (narrow.matches || event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
-      closeReceipt();
-    };
-    show();
-    narrow.addEventListener("change", show);
-    window.addEventListener("keydown", escape);
-    return () => {
-      narrow.removeEventListener("change", show);
-      window.removeEventListener("keydown", escape);
-    };
-  }, [receiptOpen, closeReceipt]);
+    if (!receiptOpen || !element || element.open) return;
+    // The drawer covers page controls even on desktop.
+    element.showModal();
+    element.querySelector("button")?.focus();
+  }, [receiptOpen]);
   useEffect(() => {
     if (!date) return;
     const controller = new AbortController();
