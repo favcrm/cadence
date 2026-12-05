@@ -344,7 +344,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     : matchedRoute;
   const screen = route.screen;
   useHomeUnread(screen === "home");
-  const fullHeight = screen === "home" || screen === "agents" || screen === "wiki" || screen === "workspaceApp" || screen === "workspaceAppKey" || screen === "threads" ||
+  const fullHeight =
+    screen === "home" || screen === "agents" || screen === "wiki" || screen === "threads" || screen === "settings" ||
+    screen === "workspaceApp" || screen === "workspaceAppKey" ||
     (route.screen === "projects" && route.section === "context" && Boolean(route.slug));
   const search = href.includes("?") ? href.slice(href.indexOf("?")) : "";
   const [activeApp, setActiveApp] = useState<ActiveInstallation | null>(null);
