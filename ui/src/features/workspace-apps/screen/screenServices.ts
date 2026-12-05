@@ -203,6 +203,10 @@ function classifyConnectionRefusal(error: unknown, operation?: RecordCallVerb | 
 }
 function refusal(error: unknown, operation?: RecordCallVerb | RecordSlotVerb): ActionRefusal {
   const status = error instanceof ApiError ? error.status : 0;
+  // A lost answer does not prove a metered report did not run.
+  if (operation === "connections.ads.report.read" && (status === 0 || status >= 500)) {
+    return { code: "report_outcome_unknown", text: "The report outcome could not be verified." };
+  }
   if (operation === "ads.investigation.start") {
     if (status === 0 || status >= 500) return { code: "unavailable", text: "The investigation outcome is unknown." };
     if (status === 409 && error instanceof ApiError) {
@@ -528,7 +532,7 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
             // Drafts and approval receipts are private responses, not display observations.
             if (object(data) && data.state === "applied") invalidateDisplay(domain);
           } else if (WRITES.has(operation)) invalidateDisplay(domain);
-          else if (operation !== "catalog.status" && operation !== "connections.connect" && operation !== "connections.ads.campaigns" && receipt.display_scope_key) observeRead(receipt.display_scope_key, receipt.display_session_key!, domain, operation, args, data, epoch);
+          else if (operation !== "catalog.status" && operation !== "connections.connect" && operation !== "connections.ads.campaigns" && operation !== "connections.ads.report.accounts" && operation !== "connections.ads.report.read" && receipt.display_scope_key) observeRead(receipt.display_scope_key, receipt.display_session_key!, domain, operation, args, data, epoch);
         }
         return { ok: true, data };
       } catch (error) {

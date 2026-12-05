@@ -22,6 +22,8 @@ const permissionLabels = {
   "Saved rules": "已儲存的規則",
   "Needs your approval": "需要你的核准",
   "Pending permission requests and saved rules": "待審核的權限請求與已儲存的規則",
+  "List connected Meta ad accounts for live reporting": "列出可供即時報告使用的已連結 Meta 廣告帳戶",
+  "Read live reporting metrics from a connected Meta ad account": "從已連結的 Meta 廣告帳戶讀取即時成效數據",
   "What the / commands do": "查看各個 / 指令的用途",
   "Session state — model, effort, session id": "工作階段狀態 — 模型、思考強度與工作階段編號",
   "Context usage — how much of the window is in use": "脈絡用量 — 目前已使用的脈絡視窗比例",

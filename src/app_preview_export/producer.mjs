@@ -260,6 +260,8 @@ var RECORD_CALL_VERBS = [
 	"connections.assets",
 	"connections.connect",
 	"connections.ads.campaigns",
+	"connections.ads.report.accounts",
+	"connections.ads.report.read",
 	"catalog.call",
 	"catalog.status",
 	"brands.list",
