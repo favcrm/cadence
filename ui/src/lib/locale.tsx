@@ -5396,6 +5396,8 @@ const CAD2838_ZHTW: Record<string, string> = {
   "Ticket proposal": "工作單提案",
   "Proposal ID": "提案編號",
   "Copy ID": "複製編號",
+  "Show ID actions": "顯示編號操作",
+  "Hide ID actions": "隱藏編號操作",
   "Copied": "已複製",
   "Assignee": "指派對象",
   "Input artifacts": "輸入附件",

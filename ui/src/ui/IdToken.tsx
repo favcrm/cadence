@@ -28,7 +28,7 @@ export default function IdToken({ id, showCopyLabel = false }: { id: string; sho
           type="button"
           className="idtok num"
           title={id}
-          aria-label={`${t("Copy ID")} ${id}`}
+          aria-label={`${t(open ? "Hide ID actions" : "Show ID actions")} ${id}`}
           aria-expanded={open}
           data-id-token
           onClick={() => setOpen((value) => !value)}

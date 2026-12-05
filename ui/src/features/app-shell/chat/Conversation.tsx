@@ -98,6 +98,7 @@ import {
   composerHasIntent,
   composerScope,
   moveComposerScope,
+  requestComposerFocus,
   restoreSavedIntent,
   savedIntentsFor,
   setComposerDraft,
@@ -131,7 +132,7 @@ import type { AttachDestination } from "./attach";
 import type { ChatBinding, MediaComposerTarget } from "./types";
 import { usePendingPermissionRequest } from "./usePendingApproval";
 import { turnBarState } from "./turnBarState";
-import { focusApprovalBar as focusApprovalBarIn, focusComposerById, TurnBar } from "./TurnBar";
+import { focusApprovalBar as focusApprovalBarIn, TurnBar } from "./TurnBar";
 import { writeSeen } from "./unreadSeen";
 import { setVisibleConversation, useDocumentVisible } from "./chatVisibility";
 import { useConversationDestination } from "./conversationNavigation";
@@ -904,14 +905,14 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
   useLayoutEffect(() => {
     setActivityView((current) => current?.key === composerKey ? current : null);
   }, [composerKey]);
-  const setActivityOpen = (open: boolean) => {
+  const setActivityOpen = useCallback((open: boolean) => {
     if (open && !activityOpen) {
       setActivityView({ key: composerKey, scrollTop: listRef.current?.scrollTop ?? 0 });
     } else if (!open) {
       if (activityView?.key === composerKey && listRef.current) listRef.current.scrollTop = activityView.scrollTop;
       setActivityView(null);
     }
-  };
+  }, [activityOpen, activityView, composerKey]);
   // CAD-1279: text typed while the conversation was still resolving lives
   // under the empty-identity key; carry it to the resolved key.
   const prevComposerKey = useRef(composerKey);
@@ -2090,8 +2091,11 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
           : null;
 
   const canReplyDraft = canSend && binding.error === null;
-  const focusPaneComposer = useCallback(() => focusComposerById(paneRef.current, COMPOSER_ID), []);
-  const revealComposer = useCallback(() => onCollapsed(false), [onCollapsed]);
+  const revealComposer = useCallback(() => {
+    if (activityOpen) setActivityOpen(false);
+    onCollapsed(false);
+  }, [activityOpen, onCollapsed, setActivityOpen]);
+  const focusPaneComposer = useCallback(() => requestComposerFocus(composerKey), [composerKey]);
   const focusApprovalBar = useCallback(() => focusApprovalBarIn(paneRef.current), []);
   const rejectAndReplyDraft = useCallback(
     (command: string) => {

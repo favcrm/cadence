@@ -147,6 +147,7 @@ export default function ConversationDecisions({
 
   useLayoutEffect(() => {
     if (activityOpen) activityBack.current?.focus({ preventScroll: true });
+    else setReview((current) => current?.inPane ? null : current);
   }, [activityOpen]);
 
   const backToChat = () => {

@@ -828,6 +828,16 @@ assert(host.querySelector("[data-identity-state]")?.getAttribute("data-identity-
     win.requestAnimationFrame(() => resolve());
     await promise;
   });
+  const token = "med_f17e23934665426a89f7b5c42b9bd6a6";
+  const chatThread = conversationThread("c-gen");
+  await React.act(async () => chatThread.write((current) => ({
+    ...current!, entries: current!.entries.map((entry) => entry.seq === 2 ? { ...entry, text: `Reference: \`${token}\`` } : entry),
+  })));
+  const tokenButton = chat.querySelector<HTMLButtonElement>(".app-id-disclosure [data-id-token]")!;
+  equal(tokenButton.getAttribute("aria-label"), `Show ID actions ${token}`, "the token disclosure describes opening ID actions");
+  await click(tokenButton);
+  const tokenCopy = chat.querySelector<HTMLButtonElement>(`[aria-label="Copy ID ${token}"]`);
+  assert(tokenCopy && tokenCopy !== tokenButton, "the copy name belongs only to the distinct clipboard action");
   await click(beforeActivity);
   const activity = host.querySelector<HTMLElement>(".app-chat-activity-view")!;
   const back = activity.querySelector<HTMLButtonElement>("header button")!;
@@ -856,6 +866,31 @@ assert(host.querySelector("[data-identity-state]")?.getAttribute("data-identity-
   await click(back);
   await afterFrame();
   assert(!chat.inert && document.activeElement === beforeActivity && box().value === "Unsaved activity draft", "Back restores the same chat, focus and draft");
+  await click(beforeActivity);
+  const previousWidth = win.innerWidth;
+  const sendsBefore = messagePosts.length;
+  const key = canvasSnapshot().composerKey;
+  assert(key, "the active app publishes its composer to Canvas");
+  await React.act(async () => {
+    Object.defineProperty(win, "innerWidth", { value: 375, configurable: true, writable: true });
+    win.dispatchEvent(new Event("resize"));
+    openArtifact({ id: "focus-doc", version: 1, kind: "md", title: "Focus document", bytes: 28 });
+  });
+  await settle();
+  const ask = Array.from(host.querySelectorAll<HTMLButtonElement>(".canvas-drawer button")).find((button) => button.textContent === "Ask to change");
+  assert(ask && !ask.disabled, "the document can ask to change while Activity is open");
+  await click(ask);
+  await afterFrame();
+  assert(!chat.inert && document.activeElement === box(), "Ask to change leaves Activity and focuses the composer");
+  assert(box().value === "Unsaved activity draft" && composerDraftState(key).refs.some((ref) => ref.kind === "artifact"), "revealing the composer preserves the draft and adds the reference");
+  equal(messagePosts.length, sendsBefore, "Ask to change does not send");
+  await React.act(async () => {
+    closeTab("focus-doc");
+    setComposerContent(key, "", []);
+    Object.defineProperty(win, "innerWidth", { value: previousWidth, configurable: true, writable: true });
+    win.dispatchEvent(new Event("resize"));
+    await chatThread.refresh();
+  });
   equal(stagedWrites, [], "review, close and back did not retry, decide or dismiss any action");
   stagedRows = [];
   await React.act(async () => {
