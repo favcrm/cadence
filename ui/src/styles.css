@@ -4439,15 +4439,9 @@ button.refchip:hover {
   .turntrace-head,
   .turn-copy,
   .codeblock-copy,
-  .assistant-menu-panel .lnk,
-  .assistant-menu-panel .chip-btn,
-  .assistant-menu-panel .chipitem,
-  .assistant-menu-about,
   .app-chat-iconbtn {
     min-height: 2.75rem;
   }
-  .assistant-menu-panel .chip-btn,
-  .assistant-menu-about,
   .app-chat-iconbtn {
     min-width: 2.75rem;
   }

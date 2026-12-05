@@ -59,8 +59,6 @@ async function main(): Promise<void> {
           children: React.createElement(AccountMenu, {
             meta: baseHosted,
             onChange: () => undefined,
-            trigger: "row",
-            placement: "above-start",
           }),
         }),
       }),

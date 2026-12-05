@@ -1491,8 +1491,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           onOpenChange={setAccountOpen}
           meta={meta}
           onChange={refresh}
-          trigger="row"
-          placement="above-start"
           footer={accountFooter}
         />}
       />
@@ -1564,14 +1562,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             >
               <SignIn meta={meta} onChange={refresh} access={viewer.access} recheckFinished={recheckFinished} onRetryWorkspace={reload} />
             </StatusChips>
-            {/* Desktop identity lives in the sidebar footer row; signed-out viewers keep the one-click theme button. */}
-            {meta?.signed_in === true ? <div className="flex lg:hidden"><AccountMenu
-              meta={meta}
-              onChange={refresh}
-              trigger="avatar"
-              placement="below-end"
-              footer={accountFooter}
-            /></div> : <div className="header-local-preferences contents"><LocalLanguage /><ThemeToggle /></div>}
+            {meta?.signed_in !== true && <div className="header-local-preferences contents"><LocalLanguage /><ThemeToggle /></div>}
           </div>
           {onAppScreen && <div ref={setAppActionsTarget} className="app-header-actions-target" />}
         </header>
@@ -1630,8 +1621,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             {meta?.signed_in === true && <div className="mt-3 border-t border-ink-700 pt-2" onClick={(event) => { if ((event.target as Element).closest("a")) closeMenu(); }}><AccountMenu
               meta={meta}
               onChange={refresh}
-              trigger="row"
-              placement="above-start"
               footer={accountFooter}
             /></div>}
             {meta?.signed_in !== true && <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-ink-700 pt-2">
