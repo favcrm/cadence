@@ -176,6 +176,40 @@ const SAFE_APP_AUTH_CODES: &[&str] = &[
     "challenge_invalid",
 ];
 
+/// CAD-2713: actionable next step for project-scoped and reviewer HTTP 403
+/// refusal codes emitted by the hosted board. Single allowlist for both
+/// `decode_refusal` and `refusal_message` (HTTP 403 only — never a login
+/// problem and never retried). Unlisted 403 codes stay `Refusal::Unknown`.
+fn project_scoped_403_next_action(code: &str) -> Option<&'static str> {
+    match code {
+        "reviewer_not_bound" => Some(
+            "this principal is not bound as a reviewer for the project — ask the workspace owner \
+             to run `cadence audit reviewers set --project <key>` for this principal",
+        ),
+        "identity_unattested" => Some(
+            "this principal's GitHub login is not attested — ask the workspace owner to attest it \
+             with `cadence audit identities set`",
+        ),
+        "project_not_authorized" => Some(
+            "the target issue/project is not authorized for this operation or the project is \
+             archived — check the `--project` key and project status",
+        ),
+        "project_mismatch" => Some(
+            "the issue does not belong to the requested project or the project is archived — \
+             check the `--project` key and issue/project match",
+        ),
+        "not_selected" => Some(
+            "this repository is not selected for the project — ask the workspace owner to select \
+             the repo for this project in the board's GitHub settings (GitHub App project repo \
+             plus workspace authorization)",
+        ),
+        "reviewer_read_only" => {
+            Some("reviewer credentials cannot perform tracker writes; this is not a login problem")
+        }
+        _ => None,
+    }
+}
+
 fn safe_month_token(v: Option<&str>) -> Option<&str> {
     v.filter(|s| {
         s.len() == 7
@@ -302,7 +336,11 @@ pub(super) fn decode_refusal(status: u16, body: Option<&Value>) -> (Refusal, Opt
             (Some("forbidden"), None) => Refusal::Authorization,
             // The container's path/scope refusal: authorization on 403 only.
             (Some(CONTAINER_SCOPE_CODE), None) if status == 403 => Refusal::Authorization,
-            (Some(c), None) if status == 403 && SAFE_APP_AUTH_CODES.contains(&c) => {
+            (Some(c), None)
+                if status == 403
+                    && (SAFE_APP_AUTH_CODES.contains(&c)
+                        || project_scoped_403_next_action(c).is_some()) =>
+            {
                 Refusal::Authorization
             }
             // A generic 403 with no safe code is still an access denial, never a
@@ -320,6 +358,11 @@ pub(super) fn decode_refusal(status: u16, body: Option<&Value>) -> (Refusal, Opt
         400 | 404 | 409 | 413 | 422 | 429 => code.map(str::to_owned),
         403 if code == Some(CONTAINER_SCOPE_CODE) => Some(CONTAINER_SCOPE_CODE.to_owned()),
         403 if code.is_some_and(|c| SAFE_APP_AUTH_CODES.contains(&c)) => code.map(str::to_owned),
+        403 if known_reason.is_none()
+            && code.is_some_and(|c| project_scoped_403_next_action(c).is_some()) =>
+        {
+            code.map(str::to_owned)
+        }
         403 if category == Refusal::Authentication
             && code.is_some_and(|c| TWO_FACTOR_CODES.contains(&c)) =>
         {
@@ -345,11 +388,20 @@ pub(super) fn refusal_message(refusal: Refusal, reason: Option<&str>, status: u1
         Refusal::Authentication => format!(
             "the remote session ended ({category}, HTTP {status}{code}) — run `cadence login` again once"
         ),
-        Refusal::Authorization => format!(
-            "the remote refused this action as not permitted ({category}, HTTP {status}{code}); \
-             a new login does not grant it — check the workspace role and target path (see \
-             docs/REMOTE-AUTH.md, read-only diagnosis), then ask the owner. Nothing was retried"
-        ),
+        Refusal::Authorization => match reason
+            .filter(|_| status == 403)
+            .and_then(project_scoped_403_next_action)
+        {
+            Some(next_action) => format!(
+                "the remote refused this action as not permitted ({category}, HTTP {status}{code}); \
+                 {next_action}. Nothing was retried"
+            ),
+            None => format!(
+                "the remote refused this action as not permitted ({category}, HTTP {status}{code}); \
+                 a new login does not grant it — check the workspace role and target path (see \
+                 docs/REMOTE-AUTH.md, read-only diagnosis), then ask the owner. Nothing was retried"
+            ),
+        },
         Refusal::Uncertain => format!(
             "the remote did not confirm why it refused the credential ({category}, HTTP {status}{code}); \
              it may or may not be expired — run the read-only diagnosis in docs/REMOTE-AUTH.md \
