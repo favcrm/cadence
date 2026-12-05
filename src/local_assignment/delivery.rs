@@ -1046,9 +1046,17 @@ fn render_task_bundle_markdown_inner(
                 _ => missing.to_string(),
             }
         };
-        let _ = writeln!(out, "- allowed_apps: {}", list("allowed_apps", "unrestricted"));
+        let _ = writeln!(
+            out,
+            "- allowed_apps: {}",
+            list("allowed_apps", "unrestricted")
+        );
         let _ = writeln!(out, "- enabled_tools: {}", list("enabled_tools", "(none)"));
-        let _ = writeln!(out, "- disabled_tools: {}", list("disabled_tools", "(none)"));
+        let _ = writeln!(
+            out,
+            "- disabled_tools: {}",
+            list("disabled_tools", "(none)")
+        );
     }
 
     let _ = writeln!(out, "\n## Project");

@@ -1656,7 +1656,10 @@ mod tests {
             "/opt/cadence/bin:/home/user/.local/bin:/usr/bin"
         );
         assert_eq!(
-            prepend_bin_dir_to_path(dir, Some("/opt/cadence/bin:/home/user/.local/bin:/opt/cadence/bin")),
+            prepend_bin_dir_to_path(
+                dir,
+                Some("/opt/cadence/bin:/home/user/.local/bin:/opt/cadence/bin")
+            ),
             "/opt/cadence/bin:/home/user/.local/bin"
         );
         assert_eq!(prepend_bin_dir_to_path(dir, None), "/opt/cadence/bin");

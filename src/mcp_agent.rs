@@ -528,7 +528,12 @@ fn command_args(name: &str, args: &Value, platform_tools: &[PlatformTool]) -> Re
             if !cadence_core::issue::valid_id(id) {
                 return Err(Error::rejected("issue id must match <PREFIX>-<number>"));
             }
-            Ok(vec!["issue".into(), "bundle".into(), id.into(), "--json".into()])
+            Ok(vec![
+                "issue".into(),
+                "bundle".into(),
+                id.into(),
+                "--json".into(),
+            ])
         }
         "app_run_artifact" => {
             let args = fields(

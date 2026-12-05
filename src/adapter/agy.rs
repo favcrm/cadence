@@ -737,10 +737,7 @@ mod tests {
         // Worker without sandbox opt-in does NOT pass --sandbox.
         let plain_worker = test_agent("w2", "worker", cwd, json!({}));
         let plain_cmd = build_command(&env, &plain_worker, None).unwrap();
-        assert!(
-            !plain_cmd.iter().any(|a| a == "--sandbox"),
-            "{plain_cmd:?}"
-        );
+        assert!(!plain_cmd.iter().any(|a| a == "--sandbox"), "{plain_cmd:?}");
 
         // Reviewer role ALWAYS forces --mode accept-edits --sandbox (once), ignoring params.permission_mode and sandbox: false.
         let mut reviewer = test_agent(

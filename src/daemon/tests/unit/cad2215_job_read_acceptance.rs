@@ -1153,7 +1153,11 @@ fn agent_identity_exposes_hosted_unbound_running_turn_only_to_its_own_agent() {
     let pid = std::process::id();
     // Scoped `agent_show` hides unbound messages (`issue: None, task_id: None`).
     let show = scoped(Asserted::Agent("reviewer-a".to_string()), || {
-        shared.dispatch("agent_show", &json!({"alias": "reviewer-a", "active_only": true}), pid)
+        shared.dispatch(
+            "agent_show",
+            &json!({"alias": "reviewer-a", "active_only": true}),
+            pid,
+        )
     })
     .unwrap();
     assert_eq!(show["messages"].as_array().unwrap().len(), 0, "{show}");
@@ -1185,7 +1189,11 @@ fn agent_identity_exposes_hosted_unbound_running_turn_only_to_its_own_agent() {
     })
     .unwrap();
     assert_eq!(other_id["alias"], "other");
-    assert_eq!(other_id["running"].as_array().unwrap().len(), 0, "{other_id}");
+    assert_eq!(
+        other_id["running"].as_array().unwrap().len(),
+        0,
+        "{other_id}"
+    );
 }
 
 #[test]
