@@ -247,6 +247,9 @@ pub(super) fn is_assistant_allowed_call(
             )
         );
     }
+    if verb == "review_assignments_write" {
+        return matches!(operation, Some("dispatch" | "retry"));
+    }
     matches!(
         verb,
         "agent_roles"
@@ -303,6 +306,7 @@ pub(super) fn is_assistant_allowed_call(
             | "delivery_policy"
             | "delivery_check"
             | "review_request"
+            | "review_assignments"
             | "review_producer"
             | "audit_approval"
             | "audit_verdicts"

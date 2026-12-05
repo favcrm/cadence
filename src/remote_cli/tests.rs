@@ -4922,8 +4922,7 @@ fn upload_sends_one_multipart_body_and_a_refusal_shows_only_the_code() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();
     std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    // The overwrite pre-check is off here: the test drives the upload
-    // request itself, and the listing path is covered by `overwrite`.
+    // An explicit overwrite keeps the legacy request shape and its refusals.
     let (listener, handle) = upload_fake(409, r#"{"code":"too_large","secret":"do-not-print"}"#);
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     store_credential(dir, &endpoint);
@@ -4960,6 +4959,10 @@ fn upload_sends_one_multipart_body_and_a_refusal_shows_only_the_code() {
         assert!(text.contains(needle), "missing {needle}");
     }
     assert!(!text.contains("name=\"envelope\""), "envelope in body");
+    assert!(
+        !text.contains("name=\"if_rev\""),
+        "condition on legacy upload"
+    );
     assert!(!text.contains("eyJhIjoxfQ"), "envelope in body");
     assert_eq!(text.matches("name=\"file\"").count(), 1);
     // A refusal names the status and code and never the raw body.
@@ -4971,159 +4974,198 @@ fn upload_sends_one_multipart_body_and_a_refusal_shows_only_the_code() {
     assert!(!shown.contains("do-not-print"), "{shown}");
 }
 
-/// CAD-913: the overwrite check fails closed on any listing that may be
-/// partial, and reads a plain listing exactly.
-#[test]
-fn overwrite_check_fails_closed_on_a_possibly_partial_listing() {
-    let plain = json!({"path": "sources", "entries": [{"name": "a.pdf"}]});
-    assert_eq!(listing_taken(&plain, "a.pdf"), Ok(true));
-    assert_eq!(listing_taken(&plain, "b.pdf"), Ok(false));
-    for paged in [
-        json!({"path": "sources", "entries": [], "truncated": true}),
-        json!({"path": "sources", "entries": [], "next_cursor": "c2"}),
-        json!({"path": "sources", "entries": [], "has_more": true}),
-    ] {
-        assert!(listing_taken(&paged, "a.pdf").is_err(), "{paged}");
-    }
-    // A missing or non-array `entries` cannot prove the name is free.
-    assert!(listing_taken(&json!({"path": "sources"}), "a.pdf").is_err());
-    // Any extra key is refused, even one that reads as "complete".
-    let done = json!({"path": "sources", "entries": [], "truncated": false});
-    assert!(listing_taken(&done, "a.pdf").is_err());
-    // An unknown paging key that carries an existing name is refused too.
-    let token = json!({"path": "sources", "entries": [], "next_token": "t2"});
-    assert!(listing_taken(&token, "a.pdf").is_err());
-    // A non-object body cannot prove the name is free.
-    assert!(listing_taken(&json!([{"name": "a.pdf"}]), "a.pdf").is_err());
+// Byte-identical AgenticOS fixture from deployed staging source
+// 033a8a6987d95b0e6e361b1a4ac9a70ac8adf53c (AOS-877).
+fn conditional_upload_contract() -> Value {
+    serde_json::from_str(include_str!(
+        "../../tests/fixtures/agenticos/wiki-upload-conditional.contract.json"
+    ))
+    .unwrap()
 }
 
-/// CAD-913 overwrite guard: an existing destination without `--overwrite`
-/// is refused from the listing alone. The fake records every request path.
-/// Authorize and the listing are reads and may be sent; the test asserts
-/// the upload endpoint is never reached.
-#[test]
-fn overwrite_refusal_sends_no_upload_request() {
-    let (message, order) = refused_listing_fixture(json!({
-        "path": "sources",
-        "entries": [{"name": "a.pdf"}]
-    }));
-    assert!(message.contains("already exists"), "{message}");
-    assert!(message.contains("Nothing was sent"), "{message}");
-    // Order: authorize, then the listing call. No upload request at all.
-    assert_eq!(
-        order.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-        ["/__platform/wiki/authorize", "/__platform/wiki/call"]
-    );
-    assert_eq!(order[1].1, "enumerate");
-}
-
-/// CAD-913: an unknown paging key on the listing refuses the upload even
-/// when the existing name is on that page, and sends no upload request.
-#[test]
-fn unknown_paging_key_refuses_without_sending_upload() {
-    let (message, order) = refused_listing_fixture(json!({
-        "path": "sources",
-        "entries": [{"name": "a.pdf"}],
-        "next_token": "page-2"
-    }));
-    assert!(message.contains("may be incomplete"), "{message}");
-    assert!(message.contains("Nothing was sent"), "{message}");
-    assert!(!message.contains("page-2"), "{message}");
-    assert!(
-        !order.iter().any(|(p, _)| p.ends_with("/upload")),
-        "upload reached: {order:?}"
-    );
-}
-
-/// Runs `upload_file_in` without `--overwrite` against a fake whose listing
-/// answer is `listing`. Returns the refusal message and every request seen.
-fn refused_listing_fixture(listing: Value) -> (String, Vec<(String, String)>) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
-    let root = tempfile::tempdir().unwrap();
-    let dir = root.path();
-    std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let server = listener.try_clone().unwrap();
-    server.set_nonblocking(true).unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_fake = Arc::clone(&stop);
-    let fake = thread::spawn(move || {
-        let mut paths: Vec<(String, String)> = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !stop_fake.load(Ordering::SeqCst) && Instant::now() < deadline {
-            let socket = match server.accept() {
-                Ok((socket, _)) => socket,
-                Err(_) => {
-                    thread::sleep(Duration::from_millis(5));
-                    continue;
-                }
-            };
-            socket.set_nonblocking(false).unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
-            let mut reader = BufReader::new(socket.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let path = line.split(' ').nth(1).unwrap().to_string();
-            let mut length = 0_usize;
-            loop {
-                line.clear();
-                reader.read_line(&mut line).unwrap();
-                if line == "\r\n" {
-                    break;
-                }
-                let (key, value) = line.split_once(':').unwrap();
-                if key.eq_ignore_ascii_case("content-length") {
-                    length = value.trim().parse().unwrap();
-                }
-            }
-            let mut raw = vec![0; length];
-            reader.read_exact(&mut raw).unwrap();
-            let action = serde_json::from_slice::<Value>(&raw)
-                .ok()
-                .and_then(|b| b["action"].as_str().map(str::to_string))
-                .unwrap_or_default();
-            paths.push((path.clone(), action));
-            if path == "/__platform/wiki/authorize" {
-                answer(
-                    socket,
-                    "200 OK",
-                    "",
-                    &json!({"version": WIKI_VERSION, "envelope": "eyJhIjoxfQ.eyJiIjoyfQ.c2ln"}),
-                );
-            } else if path == "/__platform/wiki/call" {
-                answer(socket, "200 OK", "", &listing);
-            } else {
-                answer(socket, "500 X", "", &json!({}));
-            }
-        }
-        paths
-    });
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    store_credential(dir, &endpoint);
-    let target = RemoteTarget {
-        identity: None,
-        org: ORG.into(),
-        endpoint,
-        org_id: ORG_ID.into(),
+fn run_conditional_upload_contract(
+    fixture: &Value,
+    overwrite: bool,
+    reply: Option<(u16, Value)>,
+) -> Result<Value> {
+    use base64::Engine as _;
+    use std::os::fd::AsRawFd as _;
+    let request = &fixture["request"];
+    let fields = request["fields"].as_object().unwrap();
+    let file = &request["file"];
+    let path = fields["path"].as_str().unwrap();
+    let name = file["name"].as_str().unwrap();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(file["data_base64"].as_str().unwrap())
+        .unwrap();
+    let endpoint = if overwrite {
+        "/__platform/wiki/upload"
+    } else {
+        request["path"].as_str().unwrap()
     };
-    let err = upload_file_in(
-        dir,
-        &target,
-        "sources/a.pdf",
-        "a.pdf",
-        b"%PDF-bytes",
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (target, _root, dir) = credentialed(&listener);
+    thread::scope(|scope| {
+        let server = scope.spawn(|| {
+            let mut paths = Vec::new();
+            loop {
+                let mut pending = libc::pollfd {
+                    fd: listener.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: the listener owns the fd and `pending` is one valid pollfd.
+                let ready = unsafe { libc::poll(&mut pending, 1, 5000) };
+                assert_eq!(ready, 1, "waiting for upload request or fixture shutdown");
+                let (socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                // A closed connection signals completion after the client
+                // returns. Until then, any replay or fallback is observed.
+                if socket.peek(&mut [0]).unwrap() == 0 {
+                    return paths;
+                }
+                let (mut socket, route, raw) = read_raw_request(socket);
+                if route == "/__platform/wiki/authorize" {
+                    upload_authorize_answer(&mut socket);
+                } else {
+                    assert_eq!(route, endpoint);
+                    let multipart = std::str::from_utf8(&raw).unwrap();
+                    for (key, value) in fields {
+                        if overwrite && key == "if_rev" {
+                            assert!(!multipart.contains("name=\"if_rev\""));
+                        } else {
+                            let part = format!("name=\"{key}\"\r\n\r\n{}", value.as_str().unwrap());
+                            assert_eq!(multipart.matches(&part).count(), 1, "{multipart}");
+                        }
+                    }
+                    let part = format!("name=\"file\"; filename=\"{name}\"");
+                    assert_eq!(multipart.matches(&part).count(), 1);
+                    assert!(raw
+                        .windows(bytes.len())
+                        .any(|part| part == bytes.as_slice()));
+                    if let Some((status, body)) = &reply {
+                        write_answer(&mut socket, &format!("{status} X"), "", body);
+                    }
+                }
+                paths.push(route);
+            }
+        });
+        let result = std::panic::catch_unwind(|| {
+            upload_file_in(&dir, &target, path, name, &bytes, overwrite, 3, |_| {})
+        });
+        drop(
+            std::net::TcpStream::connect_timeout(
+                &listener.local_addr().unwrap(),
+                Duration::from_secs(2),
+            )
+            .unwrap(),
+        );
+        let paths = server.join();
+        let result = result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        assert_eq!(paths.unwrap(), ["/__platform/wiki/authorize", endpoint]);
+        result
+    })
+}
+
+#[test]
+fn cad3038_upload_default_and_explicit_overwrite_use_distinct_wire_contracts() {
+    let fixture = conditional_upload_contract();
+    let created = &fixture["created"];
+    for overwrite in [false, true] {
+        let reply = run_conditional_upload_contract(
+            &fixture,
+            overwrite,
+            Some((
+                created["status"].as_u64().unwrap() as u16,
+                created["body"].clone(),
+            )),
+        )
+        .unwrap();
+        assert_eq!(reply, created["body"]);
+    }
+}
+
+#[test]
+fn cad3038_upload_create_conflict_is_definite_and_never_retried() {
+    let fixture = conditional_upload_contract();
+    let conflict = &fixture["conflict"];
+    let error = run_conditional_upload_contract(
+        &fixture,
         false,
-        5,
-        |_| {},
+        Some((
+            conflict["status"].as_u64().unwrap() as u16,
+            conflict["body"].clone(),
+        )),
     )
     .unwrap_err();
-    stop.store(true, Ordering::SeqCst);
-    let paths = fake.join().unwrap();
-    (err.to_string(), paths)
+    assert_eq!(error.kind(), "conflict");
+    assert_eq!(error.code(), Some("conflict"));
+    assert!(error.to_string().contains("nothing was overwritten"));
 }
+
+#[test]
+fn cad3038_upload_occupied_path_does_not_offer_overwrite() {
+    let fixture = conditional_upload_contract();
+    let error = run_conditional_upload_contract(
+        &fixture,
+        false,
+        Some((
+            409,
+            json!({
+                "code":"path_conflict",
+                "error":"a folder or file already uses that path",
+                "message":"a folder or file already uses that path",
+            }),
+        )),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), "conflict");
+    assert_eq!(error.code(), Some("path_conflict"));
+    assert!(error.to_string().contains("Choose a different path"));
+    assert!(!error.to_string().contains("--overwrite"));
+}
+
+#[test]
+fn cad3038_upload_older_host_refuses_without_falling_back() {
+    let fixture = conditional_upload_contract();
+    let unsupported = &fixture["unsupported"];
+    let error = run_conditional_upload_contract(
+        &fixture,
+        false,
+        Some((
+            unsupported["status"].as_u64().unwrap() as u16,
+            json!({"error":{"code":unsupported["code"]}}),
+        )),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), "rejected");
+    assert_eq!(error.code(), Some("not_implemented"));
+    assert!(error.to_string().contains("upgrade the host"));
+}
+
+#[test]
+fn cad3038_upload_lost_or_ambiguous_response_is_unknown_and_never_replayed() {
+    let fixture = conditional_upload_contract();
+    for response in [
+        None,
+        Some((503, json!({"error":{"code":"internal_error"}}))),
+        Some((
+            503,
+            json!({
+                "state":"waking",
+                "retry_after_s":0,
+                "error":{"code":"mutation_outcome_uncertain"},
+            }),
+        )),
+    ] {
+        let error = run_conditional_upload_contract(&fixture, false, response).unwrap_err();
+        assert_eq!(error.kind(), "unknown", "{error}");
+        assert!(error.to_string().contains("cadence wiki ls"), "{error}");
+    }
+}
+
 fn credentialed(listener: &TcpListener) -> (RemoteTarget, tempfile::TempDir, PathBuf) {
     let target = target(listener);
     let root = tempfile::tempdir().unwrap();
@@ -5189,12 +5231,20 @@ fn read_raw_request(socket: std::net::TcpStream) -> (std::net::TcpStream, String
         .unwrap();
     let mut reader = BufReader::new(socket.try_clone().unwrap());
     let mut line = String::new();
-    reader.read_line(&mut line).unwrap();
+    assert_ne!(
+        reader.read_line(&mut line).unwrap(),
+        0,
+        "missing request line"
+    );
     let path = line.split(' ').nth(1).unwrap().to_string();
     let mut length = 0_usize;
     loop {
         line.clear();
-        reader.read_line(&mut line).unwrap();
+        assert_ne!(
+            reader.read_line(&mut line).unwrap(),
+            0,
+            "connection closed before the end of the request headers"
+        );
         if line == "\r\n" {
             break;
         }
@@ -5314,43 +5364,6 @@ fn upload_total_deadline_covers_response_body() {
         *paths.lock().unwrap(),
         ["/__platform/wiki/authorize", "/__platform/wiki/upload"]
     );
-}
-
-#[test]
-fn upload_total_deadline_includes_overwrite_preflight() {
-    let wiki_authorizes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let authorizes = wiki_authorizes.clone();
-    let (listener, paths, server) = upload_deadline_worker(move |path, socket, _raw| match path {
-        "/__platform/wiki/authorize"
-            if authorizes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 =>
-        {
-            upload_authorize_answer(socket);
-        }
-        "/__platform/wiki/authorize" => {
-            thread::sleep(Duration::from_secs(3));
-            upload_authorize_answer(socket);
-        }
-        "/__platform/wiki/call" => {
-            thread::sleep(Duration::from_millis(1200));
-            write_answer(socket, "200 OK", "", &json!({"path":"a", "entries":[]}));
-        }
-        _ => write_answer(socket, "200 OK", "", &json!({"ok": true})),
-    });
-    let (target, _root, dir) = credentialed(&listener);
-    let start = Instant::now();
-    let out = upload_file_in(&dir, &target, "a/a.pdf", "a.pdf", b"pdf", false, 2, |_| {});
-    let elapsed = start.elapsed();
-    assert!(out.is_err(), "upload exceeded the shared preflight budget");
-    assert!(
-        elapsed < Duration::from_millis(2700),
-        "2s total upload budget took {elapsed:?}"
-    );
-    server.join().unwrap();
-    let paths = paths.lock().unwrap();
-    assert_eq!(paths[0], "/__platform/wiki/authorize");
-    assert_eq!(paths[1], "/__platform/wiki/call");
-    assert_eq!(paths[2], "/__platform/wiki/authorize");
-    assert_eq!(paths.len(), 3, "timeout must not send or replay an upload");
 }
 
 #[test]
@@ -11731,4 +11744,43 @@ fn cad3047_in_chat_otp_refusals_decode_and_unlisted_codes_stay_redacted() {
     );
     let mail_err = mail_503.expect_err("503 email_delivery_unavailable decodes cleanly");
     assert_eq!(mail_err.code(), Some("email_delivery_unavailable"));
+}
+
+#[test]
+fn assistant_allowlist_permits_review_request_dispatch_and_retry_only() {
+    use super::actor_credential::is_assistant_allowed_call;
+    use super::Surface;
+
+    assert!(is_assistant_allowed_call(
+        Surface::Cli,
+        "review_assignments",
+        None
+    ));
+    assert!(is_assistant_allowed_call(
+        Surface::Cli,
+        "review_assignments_write",
+        Some("dispatch")
+    ));
+    assert!(is_assistant_allowed_call(
+        Surface::Cli,
+        "review_assignments_write",
+        Some("retry")
+    ));
+    for refused in [Some("override"), Some("unknown"), None] {
+        assert!(
+            !is_assistant_allowed_call(Surface::Cli, "review_assignments_write", refused),
+            "expected review_assignments_write action {refused:?} to be refused in assistant mode"
+        );
+    }
+    for owner_only in [
+        "audit_approve_project",
+        "delivery_enqueue",
+        "delivery_ship",
+        "review_producer_attest",
+    ] {
+        assert!(
+            !is_assistant_allowed_call(Surface::Cli, owner_only, None),
+            "expected owner-only verb {owner_only} to remain refused in assistant mode"
+        );
+    }
 }

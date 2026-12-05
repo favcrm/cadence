@@ -8,6 +8,17 @@
   min-height: 100%;
 }
 
+.settings-workspace {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.settings-workspace > .settings-subnav,
+.settings-pane {
+  overflow-y: auto;
+}
+
 .settings-subnav {
   display: grid;
   align-content: start;
@@ -138,6 +149,10 @@ a.settings-row:hover {
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
+  }
+
+  .settings-workspace {
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .settings-subnav {

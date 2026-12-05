@@ -32,15 +32,6 @@ pub fn logical_upload_path(path: &str) -> Result<String> {
     Ok(norm)
 }
 
-/// Split a normalized logical path into `(parent, name)`. The parent of a
-/// top-level file is the empty root.
-pub fn split_logical(norm: &str) -> (String, String) {
-    match norm.rsplit_once('/') {
-        Some((parent, name)) => (parent.to_string(), name.to_string()),
-        None => (String::new(), norm.to_string()),
-    }
-}
-
 /// The filename sent in the multipart part: the logical file name with any
 /// byte outside `[A-Za-z0-9._-]` replaced, so no quote, CR or LF can reach a
 /// header. The local file's own name is never sent.
@@ -166,21 +157,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn path_refusals_name_the_guard_and_split_names_the_file() {
+    fn upload_paths_and_file_names_are_validated() {
         for bad in ["", "/abs/x.pdf", "a/../b.pdf", "a//b.pdf", "a/b/"] {
             assert!(
                 logical_upload_path(bad).is_err(),
                 "{bad:?} must be refused before any request"
             );
         }
-        let norm = logical_upload_path("sources/report.pdf").unwrap();
         assert_eq!(
-            split_logical(&norm),
-            ("sources".to_string(), "report.pdf".to_string())
-        );
-        assert_eq!(
-            split_logical("top.pdf"),
-            (String::new(), "top.pdf".to_string())
+            logical_upload_path("sources/report.pdf").unwrap(),
+            "sources/report.pdf"
         );
         assert_eq!(part_file_name("a\"b\r\nc d.pdf"), "a_b__c_d.pdf");
     }

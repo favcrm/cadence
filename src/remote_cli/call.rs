@@ -312,6 +312,7 @@ pub(super) fn call_verb_in(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn call_verb_until(
     target: &RemoteTarget,
@@ -496,7 +497,11 @@ pub(super) fn call_verb_until_retry(
             Some(cred) => (cred, None),
             None if managed_pane => (renewed_credential(dir, target, deadline)?, None),
             None => {
-                let op = arguments.get("operation").and_then(Value::as_str);
+                let op = if verb == "review_assignments_write" {
+                    arguments.get("action").and_then(Value::as_str)
+                } else {
+                    arguments.get("operation").and_then(Value::as_str)
+                };
                 let (c, src) =
                     actor_credential::bearer_for(target, dir, deadline, surface, verb, op)?;
                 (c, Some(src))

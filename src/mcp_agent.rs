@@ -133,6 +133,14 @@ fn tools(platform_tools: &[PlatformTool]) -> Value {
          "inputSchema":{"type":"object","properties":{
              "name":{"type":"string","description":"Workspace skill name (for example 'cadence' or 'tdd-strict')."}},
              "required":["name"],"additionalProperties":false}},
+        {"name":"issue_request_review","description":"Request hosted assigned reviews for an exact PR head on a Cadence issue. Never approves or merges.",
+         "inputSchema":{"type":"object","properties":{
+             "id":{"type":"string","description":"Issue id (for example CAD-42)."},
+             "project":{"type":"string","description":"Lowercase project key (for example cadence)."},
+             "repo":{"type":"string","description":"Repository slug owner/name."},
+             "pr":{"type":"integer","minimum":1,"description":"Pull request number."},
+             "head":{"type":"string","description":"Full 40-character lowercase hex commit SHA."}},
+             "required":["id","project","repo","pr","head"],"additionalProperties":false}},
         {"name":"memory_match","description":MEMORY_MATCH_DESCRIPTION,
          "inputSchema":{"type":"object","properties":{
              "paths":{"type":"array","items":{"type":"string"},"description":"Repo-relative paths or globs you are now working on (src/adapter/**). Optional."},
@@ -566,6 +574,91 @@ fn command_args(name: &str, args: &Value, platform_tools: &[PlatformTool]) -> Re
                 "workspace-skill".into(),
                 "show".into(),
                 positional(name)?,
+            ])
+        }
+        "issue_request_review" => {
+            let object = args
+                .as_object()
+                .ok_or_else(|| Error::rejected("tool arguments must be an object"))?;
+            let allowed = ["id", "project", "repo", "pr", "head"];
+            if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+                return Err(Error::rejected(format!("unexpected tool argument '{key}'")));
+            }
+            let req_str = |key: &str| -> Result<&str> {
+                object
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        Error::rejected(format!("required string argument '{key}' is missing"))
+                    })
+            };
+            let id = req_str("id")?;
+            if !cadence_core::issue::valid_id(id) {
+                return Err(Error::rejected("issue id must match <PREFIX>-<number>"));
+            }
+            let project = req_str("project")?;
+            if project.is_empty()
+                || project.len() > 64
+                || project.starts_with('-')
+                || project.ends_with('-')
+                || !project
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                return Err(Error::rejected(
+                    "project must be a lowercase project key without leading or trailing hyphens",
+                ));
+            }
+            let repo = req_str("repo")?;
+            let valid_repo = repo
+                .split_once('/')
+                .filter(|(owner, name)| {
+                    !owner.is_empty()
+                        && !name.is_empty()
+                        && !name.contains('/')
+                        && !owner.starts_with('-')
+                        && !name.starts_with('-')
+                        && !owner.contains("..")
+                        && !name.contains("..")
+                        && owner
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                })
+                .is_some();
+            if !valid_repo {
+                return Err(Error::rejected("repo must be owner/name"));
+            }
+            let pr = object
+                .get("pr")
+                .and_then(Value::as_u64)
+                .filter(|pr| (1..=9_007_199_254_740_991).contains(pr))
+                .ok_or_else(|| Error::rejected("pr must be a positive integer"))?;
+            let head = req_str("head")?;
+            if head.len() != 40
+                || !head
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err(Error::rejected(
+                    "head must be a 40-character lowercase hex SHA",
+                ));
+            }
+            Ok(vec![
+                "issue".into(),
+                "request-review".into(),
+                id.into(),
+                "--project".into(),
+                project.into(),
+                "--repo".into(),
+                repo.into(),
+                "--pr".into(),
+                pr.to_string(),
+                "--head".into(),
+                head.into(),
             ])
         }
         "app_run_artifact" => {
@@ -2949,6 +3042,54 @@ mod tests {
             assert!(
                 command_args("workspace_skill_show", &json!({"name": bad}), &[]).is_err(),
                 "expected refusal for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn issue_request_review_marshals_and_validates_strictly() {
+        assert!(static_tool_names().contains(&"issue_request_review"));
+        let head = "a".repeat(40);
+        assert_eq!(
+            command_args(
+                "issue_request_review",
+                &json!({
+                    "id": "CAD-42",
+                    "project": "cadence",
+                    "repo": "favcrm/cadence",
+                    "pr": 2412,
+                    "head": head,
+                }),
+                &[],
+            )
+            .unwrap(),
+            vec![
+                "issue",
+                "request-review",
+                "CAD-42",
+                "--project",
+                "cadence",
+                "--repo",
+                "favcrm/cadence",
+                "--pr",
+                "2412",
+                "--head",
+                &head,
+            ]
+        );
+        for bad in [
+            json!({"id": "bad", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "-cadence", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "CADENCE", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "bad/repo/extra", "pr": 1, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/..", "pr": 1, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 0, "head": "a".repeat(40)}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "not-sha"}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "A".repeat(40)}),
+        ] {
+            assert!(
+                command_args("issue_request_review", &bad, &[]).is_err(),
+                "expected refusal for {bad}"
             );
         }
     }

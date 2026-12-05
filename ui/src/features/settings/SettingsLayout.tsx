@@ -43,7 +43,7 @@ export default function SettingsLayout({
 }) {
   const t = useTranslate();
   return (
-    <div className="settings-layout">
+    <div className="settings-layout settings-workspace">
       <nav className="settings-subnav" aria-label={t("Settings sections")}>
         <p className="settings-subnav-title">{t("Settings")}</p>
         {groups.map((group) => (
@@ -63,7 +63,9 @@ export default function SettingsLayout({
           </div>
         ))}
       </nav>
-      <div className="settings-content">{children}</div>
+      <div className="settings-pane" role="region" aria-label={t("Settings")} tabIndex={0}>
+        <div className="settings-content">{children}</div>
+      </div>
     </div>
   );
 }

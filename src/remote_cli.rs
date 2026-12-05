@@ -156,8 +156,8 @@ use session::{
 use web::{endpoint_request_in, support_request_in};
 #[cfg(test)]
 use wiki::{
-    listing_taken, upload_file_in, upload_receipt_correlates, wiki_copy_refusal,
-    wiki_copy_unserved, wiki_transfer_shape, wiki_write_receipt_correlates, WIKI_COPY_REFUSALS,
+    upload_file_in, upload_receipt_correlates, wiki_copy_refusal, wiki_copy_unserved,
+    wiki_transfer_shape, wiki_write_receipt_correlates, WIKI_COPY_REFUSALS,
 };
 
 /// The tenant's `requiredText` uses ECMAScript `String.trim`, whose whitespace

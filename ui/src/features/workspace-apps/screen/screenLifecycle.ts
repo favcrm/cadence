@@ -736,6 +736,11 @@ export class ScreenChannel extends FrameChannel {
     if (csv) this.csvBusy = true;
     if (this.records ? !this.receipt.operations?.includes(request.verb) || !(RECORD_CALL_VERBS as readonly string[]).includes(request.verb) : !(CALL_VERBS as readonly string[]).includes(request.verb)) { this.close(true); return; }
     if (isMediaVerb(request.verb) && !this.mediaAdmits(request.verb)) { this.close(true); return; }
+    // Live ad account data is available only to the primary owner screen.
+    if ((request.verb === "connections.ads.report.accounts" || request.verb === "connections.ads.report.read") && (this.surfaceRole !== "primary" || this.canvasReadOnly)) {
+      this.port?.postMessage({ v: 2, op: "reply", id: request.id, ok: false, refusal: { code: "forbidden", text: "This operation is unavailable." } });
+      return;
+    }
     this.calls++;
     const retire = new AbortController();
     this.callRetire.push(retire);

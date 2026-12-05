@@ -1,0 +1,46 @@
+{
+  "description": "AOS-877 / CAD-3038: hosted create-only Wiki upload. Use an active bearer and a fresh wiki.write envelope; the fixture carries neither credential.",
+  "request": {
+    "method": "POST",
+    "path": "/__platform/wiki/upload-conditional",
+    "envelope_header": "X-Cadence-Wiki-Envelope",
+    "fields": {
+      "version": "hosted-cadence-wiki.v1",
+      "action": "write_blob",
+      "path": "global/cafe\u0301.pdf",
+      "if_rev": "none"
+    },
+    "file": {
+      "part": "file",
+      "name": "fixture.pdf",
+      "content_type": "application/octet-stream",
+      "data_base64": "JVBERi0xLjQKJSBBT1MtODc3IGZpeHR1cmUKJSVFT0YK"
+    }
+  },
+  "created": {
+    "status": 200,
+    "body": {
+      "path": "global/café.pdf",
+      "kind": "blob",
+      "sha256": "340aad0aaa1327e2bd2ef344b96779b5c83e7c32daaee916316b2bfe70d39b62",
+      "size": 33,
+      "mime": "application/pdf",
+      "rev": "340aad0aaa1327e2bd2ef344b96779b5c83e7c32daaee916316b2bfe70d39b62",
+      "status": "pending"
+    }
+  },
+  "conflict": {
+    "status": 409,
+    "body": {
+      "error": "this file changed since it was read",
+      "code": "conflict",
+      "message": "this file changed since it was read",
+      "conflict": "if_rev",
+      "current_rev": "340aad0aaa1327e2bd2ef344b96779b5c83e7c32daaee916316b2bfe70d39b62"
+    }
+  },
+  "unsupported": {
+    "status": 501,
+    "code": "not_implemented"
+  }
+}
