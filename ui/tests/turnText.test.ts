@@ -10,6 +10,7 @@ import {
   errorReason,
   formatElapsed,
   formatGroupLabel,
+  formatStepDuration,
   formatTraceSummary,
   isIdToken,
   parseStepDetail,
@@ -222,7 +223,7 @@ check(done.includes(">0 results<"), "a known tool's JSON result reads as a count
   check(rows.includes(">{&quot;error&quot;:&quot;denied&quot;}<"), "an unknown tool's error shows its raw result, as on main");
 }
 check(done.includes('title="app_call {&quot;app&quot;'), "the raw call stays in the row's title");
-check(done.includes("Show raw calls") && done.includes('aria-pressed="false"'), "a raw toggle sits in the trace");
+check(!done.includes("Show raw calls") && !done.includes("turntrace-raw"), "redundant trace-wide raw toggle is removed");
 check(done.includes("turntrace-summary") && /· Use an app/.test(done), "the closed trace names the tool readably");
 const unknown = turn([agent(1, "tool_call", "bash: cadence board read", 1, { tool_use_id: "b" }), agent(2, "tool_result", "ok", 2, { tool_use_id: "b" }), agent(3, "turn_result", "Done.", 3)]);
 check(unknown.includes("Bash") && unknown.includes("bash: cadence board read"), "an unknown tool keeps its own name and raw row");
@@ -239,8 +240,16 @@ check(done.includes("4111111111111111"), "a number is never a token");
 }
 
 // Every string the turn renders has a written-Chinese entry (Browser QA found "in the canvas" untranslated).
-for (const key of ["in the canvas", "1 result", "{n} results", "Show raw calls", "Hide raw calls", "Copy ID", "{s}s", "{m}m {s}s", "{h}h {m}m", "Today", "Yesterday", "Use an app", "Save an artifact", "Delivery unconfirmed", "Assistant could not finish this turn", "Worked for", "Waiting for approval", "Run JavaScript", "Classify text", "Propose a reminder", "List projects", "Looked up {n} tools", "Looked up a tool", "{a} and {b}", "{a}, {b}, and {c}", "App", "Operation", "Formatted", "Raw JSON"])
+for (const key of ["in the canvas", "1 result", "{n} results", "Copy ID", "{s}s", "{m}m {s}s", "{h}h {m}m", "Today", "Yesterday", "Use an app", "Save an artifact", "Delivery unconfirmed", "Assistant could not finish this turn", "Worked for", "Waiting for approval", "Run JavaScript", "Classify text", "Propose a reminder", "List projects", "Looked up {n} tools", "Looked up a tool", "{a} and {b}", "{a}, {b}, and {c}", "App", "Operation", "Formatted", "Raw JSON"])
   check(translateUiText(key, "zh-TW") !== key, `zh-TW has "${key}"`);
+
+// formatStepDuration: slow >= 1s flag + localized drawer labels
+check(formatStepDuration(null, 1000) === null && formatStepDuration(2000, 1000) === null, "formatStepDuration rejects missing/inverted bounds");
+check(formatStepDuration(1000, 1000)?.label === "<1s" && formatStepDuration(1000, 1000)?.slow === false, "0ms renders <1s and non-slow");
+check(formatStepDuration(1000, 1400)?.label === "0.4s" && formatStepDuration(1000, 1400)?.slow === false, "400ms renders 0.4s and non-slow");
+check(formatStepDuration(1000, 2800)?.label === "1.8s" && formatStepDuration(1000, 2800)?.slow === true, "1800ms renders 1.8s and marks slow");
+check(formatStepDuration(1000, 13000)?.label === "12s" && formatStepDuration(1000, 13000)?.slow === true, "12000ms formats whole seconds");
+check(formatStepDuration(1000, 66000)?.label === "1m 5s" && formatStepDuration(1000, 66000)?.slow === true, "65000ms formats minutes and seconds");
 
 // CAD-3041: run_js, decide, use_tool/app_call unwrapping, natural summary, + Guard 10 secret safety.
 {

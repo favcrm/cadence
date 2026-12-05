@@ -130,7 +130,7 @@ async function main() {
   const turnsBefore = host.querySelectorAll('[data-kind="turn"]').length;
   await land(entry(++seq, "operator", "message", "m-early", "again"), entry(++seq, "agent", "thinking", "m-early", "Reading."));
   assert(host.querySelectorAll('[data-kind="turn"]').length === turnsBefore, "an early row joins the typing turn");
-  assert(typing().length === 1, "and still types once");
+  assert(host.querySelector('[data-kind="turn-trace"][data-running="true"]') !== null && typing().length === 0, "once trace arrives, TurnTrace carries the single live indicator");
   await letGo(stateWith({ state: "working", message: "m-early", conversation: "home-thread", since: 1 }));
   await land(entry(++seq, "agent", "turn_result", "m-early", "done"));
   answer = stateWith(null);

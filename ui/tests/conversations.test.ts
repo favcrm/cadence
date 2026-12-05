@@ -476,8 +476,10 @@ await pick("Spring launch");
   await settle();
   assert(bar() === null, "a writing turn paints no dock row");
   assert(
-    host.querySelector('.app-chat-list [data-chat-run] [data-kind="typing"]') !== null,
-    "a writing turn keeps the inline typing bubble in the pane",
+    host.querySelector('.app-chat-list [data-chat-run] [data-kind="turn-trace"][data-running="true"]') !== null &&
+      host.querySelector('.app-chat-list [data-chat-run] [data-kind="interim"]') !== null &&
+      host.querySelector('.app-chat-list [data-chat-run] [data-kind="typing"]') === null,
+    "a writing turn keeps the live trace and interim note without duplicate typing dots",
   );
   // CAD-1886: two days of transcript paint two day rules, and the rule
   // belongs to the list, not to a turn.
@@ -870,7 +872,8 @@ await settle();
 assert(host.querySelector(".app-chat-list [data-chat-run]") === landed, "the answered run keeps its identity when the queued send starts");
 equal(host.querySelectorAll(".app-chat-list [data-chat-run] .turn-head").length, 2, "each send paints its own head");
 assert(landed.querySelector('[data-turn-state="running"]') === null, "the answered run is not marked running for the new send");
-equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 1, "only the new send is typing");
+equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="turn-trace"][data-running="true"]').length, 1, "only the new send has a live trace");
+equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 0, "no duplicate typing bubble when trace has items");
 // The daemon's working id differs from the send id and a system row
 // splits the untagged run: ownership follows the adopted send, so the
 // last segment paints the dots and no second head appears.
@@ -887,7 +890,8 @@ await React.act(async () => {
 });
 await settle();
 equal(host.querySelectorAll(".app-chat-list [data-chat-run] .turn-head").length, 1, "a split turn paints one head");
-equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 1, "a split turn paints one typing row");
+equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="turn-trace"][data-running="true"]').length, 1, "a split turn paints one live trace");
+equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 0, "no duplicate typing row once split trace has items");
 equal(host.querySelectorAll(".app-chat-list [data-chat-typing]").length, 0, "no standalone typing head follows a split turn");
 assert(host.querySelector(".app-chat-list [data-chat-run]") === landed, "the split keeps the head's identity");
 // A system row between the working send and a queued message is transparent:
@@ -905,7 +909,8 @@ await React.act(async () => {
 });
 await settle();
 equal(host.querySelectorAll(".app-chat-list [data-chat-run] .turn-head").length, 1, "a system-only gap paints one head");
-equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 1, "a system-only gap paints one typing row");
+equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="turn-trace"][data-running="true"]').length, 1, "a system-only gap paints one live trace");
+equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 0, "no duplicate typing row once system-gap trace has items");
 equal(host.querySelectorAll(".app-chat-list [data-chat-typing]").length, 0, "a system-only gap appends no standalone typing head");
 // A conversation opened cold: completed untagged history must keep its own
 // send, and the working send must own the typing bubble.
@@ -928,8 +933,8 @@ const coldRuns = Array.from(host.querySelectorAll(".app-chat-list [data-chat-run
 equal(coldRuns.length, 2, "cold history and the new send paint two runs");
 assert(coldRuns[0].querySelector(".turn-head") !== null, "the historical run keeps its head");
 assert(coldRuns[1].querySelector(".turn-head") !== null, "the new send paints its own head");
-assert(coldRuns[1].querySelector('[data-kind="typing"]') !== null, "the new send's run owns the typing bubble");
-assert(coldRuns[0].querySelector('[data-kind="typing"]') === null, "the historical run is not typing for the new send");
+assert(coldRuns[1].querySelector('[data-kind="turn-trace"][data-running="true"]') !== null && coldRuns[1].querySelector('[data-kind="typing"]') === null, "the new send's run owns the single live trace");
+assert(coldRuns[0].querySelector('[data-kind="turn-trace"][data-running="true"]') === null && coldRuns[0].querySelector('[data-kind="typing"]') === null, "the historical run is not live for the new send");
 equal(host.querySelectorAll(".app-chat-list [data-chat-typing]").length, 0, "no standalone typing head follows cold history");
 // CAD-2011: a hosted board reports its working turn with no message id. The
 // open run is that turn: it types, and no second assistant head follows it.
@@ -950,7 +955,8 @@ equal(host.querySelectorAll(".app-chat-list [data-chat-typing]").length, 0, "no 
     await resources.masterConversation("c-hosted").refresh();
   });
   await settle();
-  equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 1, "the open run types for an unnamed turn");
+  equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="turn-trace"][data-running="true"]').length, 1, "the open run has a live trace for an unnamed turn");
+  equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 0, "no duplicate typing bubble once unnamed turn has trace");
   equal(host.querySelectorAll(".app-chat-list [data-chat-typing]").length, 0, "no standalone typing head follows an unnamed turn's run");
   // The answer lands a read before the working flag clears: still one head.
   threads["c-hosted"].push(ent(4, "agent", "turn_result", "hosted answer", null));
@@ -1000,8 +1006,9 @@ await React.act(async () => {
 });
 await settle();
 assert(host.querySelector(".app-chat-list [data-chat-run]") === mismatchRun, "an answered run keeps its adopted send when the queued send starts");
-assert(mismatchRun.querySelector('[data-kind="typing"]') === null, "the answered run is not typing for the queued send");
-equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 1, "only the queued send types");
+assert(mismatchRun.querySelector('[data-kind="typing"]') === null && mismatchRun.querySelector('[data-kind="turn-trace"][data-running="true"]') === null, "the answered run is not live for the queued send");
+equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="turn-trace"][data-running="true"]').length, 1, "only the queued send has a live trace");
+equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 0, "no duplicate typing dots when queued send has trace");
 assert(host.querySelectorAll(".app-chat-list [data-chat-typing]").length === 0, "no standalone typing head follows the adopted run");
 // A later queued send must not rekey the one already running.
 threads["c-split2"].push(ent(6, "operator", "message", "third ask", "m-third"));
@@ -1022,7 +1029,8 @@ await React.act(async () => {
 });
 await settle();
 assert(host.querySelectorAll(".app-chat-list [data-chat-run]")[1] === runningRun, "the running send keeps its identity when another starts");
-equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 1, "only the newest send types");
+equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="turn-trace"][data-running="true"]').length, 1, "only the newest send has a live trace");
+equal(host.querySelectorAll('.app-chat-list [data-chat-run] [data-kind="typing"]').length, 0, "no duplicate typing dots when newest send has trace");
 // Before any step exists, a mismatched daemon id plus a queued user must
 // still key the placeholder to the send being worked.
 convs["install-crm"].push(conv("c-split3", { title: "Split turn three" }));

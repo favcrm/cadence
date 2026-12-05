@@ -39,6 +39,7 @@ import {
   errorReason,
   formatElapsed,
   formatGroupLabel,
+  formatStepDuration,
   formatTraceSummary,
   parseStepDetail,
   resultCount,
@@ -128,11 +129,11 @@ function TraceStatusIcon({ state }: { state: "ok" | "fail" | "wait" | "live" }) 
   );
 }
 
-function StepResultTag({ step, raw, secret, t }: { step: ToolStep; raw: boolean; secret: boolean; t: (s: string) => string }) {
+function StepResultTag({ step, secret, t }: { step: ToolStep; secret: boolean; t: (s: string) => string }) {
   if (secret || !step.result || step.call.kind !== "tool_call") return null;
   const text = step.result.text;
   if (callCarriesSecret(text)) return null;
-  const label = raw ? null : toolLabel(step.summary);
+  const label = toolLabel(step.summary);
   let shown: string | null;
   if (!step.error && (isArtifactPutCall(step.call.text) || toolKey(step.summary) === "artifact_put")) shown = t("in the canvas");
   else if (label === null) shown = stepSummary(text);
@@ -146,7 +147,7 @@ function StepResultTag({ step, raw, secret, t }: { step: ToolStep; raw: boolean;
 }
 
 /** Lazy per-step detail drawer: parses & formats ONLY when `open` is true. */
-function StepDetailDrawer({ step, id }: { step: ToolStep; id: string }) {
+function StepDetailDrawer({ step, id, durLabel }: { step: ToolStep; id: string; durLabel: string | null }) {
   const t = useTranslate();
   const [mode, setMode] = useState<"formatted" | "raw">("formatted");
   const [copied, setCopied] = useState(false);
@@ -161,7 +162,10 @@ function StepDetailDrawer({ step, id }: { step: ToolStep; id: string }) {
   return (
     <div className="step-detail" id={id}>
       <div className="step-detail-bar">
-        <span className="step-detail-title num">{detail.title}</span>
+        <span className="step-detail-title num">
+          <span className="step-detail-name">{detail.title}</span>
+          {durLabel !== null && <span className="step-detail-dur">{"· "}{durLabel}</span>}
+        </span>
         <div className="step-detail-actions">
           {hasRaw && (
             <div className="step-seg" role="group" aria-label={t("Format")}>
@@ -212,7 +216,7 @@ function StepDetailDrawer({ step, id }: { step: ToolStep; id: string }) {
   );
 }
 
-function StepRowItem({ step, raw }: { step: ToolStep; raw: boolean }) {
+function StepRowItem({ step }: { step: ToolStep }) {
   const t = useTranslate();
   const [open, setOpen] = useState(false);
   const detailId = useId();
@@ -221,6 +225,7 @@ function StepRowItem({ step, raw }: { step: ToolStep; raw: boolean }) {
   const isResultOnly = step.call.kind === "tool_result";
   const status = !step.done ? "running" : step.refused ? "refused" : step.error ? "error" : "done";
   const markCls = !step.done ? "step-live" : step.refused ? "text-warn" : step.error ? "text-fail" : "text-ok";
+  const dur = step.done && step.result ? formatStepDuration(stampMs(step.call.created), stampMs(step.result.created), t) : null;
 
   return (
     <li className="step-item" data-status={status}>
@@ -230,7 +235,7 @@ function StepRowItem({ step, raw }: { step: ToolStep; raw: boolean }) {
         </span>
         {secret ? (
           <span className="step-what min-w-0 flex-1 truncate">{info.verb}</span>
-        ) : raw || !info.known ? (
+        ) : !info.known ? (
           <span className="num min-w-0 flex-1 truncate" title={step.summary}>{step.summary}</span>
         ) : (
           <span className="step-what min-w-0 flex-1 truncate" title={step.summary}>
@@ -239,10 +244,11 @@ function StepRowItem({ step, raw }: { step: ToolStep; raw: boolean }) {
         )}
         {step.refused && <span className="step-tag text-warn shrink-0">{t("refused")}</span>}
         {step.error && !step.refused && <span className="step-tag text-fail shrink-0">{t("error")}</span>}
-        <StepResultTag step={step} raw={raw} secret={secret} t={t} />
+        <StepResultTag step={step} secret={secret} t={t} />
+        {dur?.slow && <span className="step-dur num shrink-0">{dur.label}</span>}
         <span className="step-row-caret num shrink-0" aria-hidden>›</span>
       </button>
-      {open && <StepDetailDrawer step={step} id={detailId} />}
+      {open && <StepDetailDrawer step={step} id={detailId} durLabel={dur?.label ?? null} />}
     </li>
   );
 }
@@ -273,7 +279,7 @@ function StepGroupItem({ groupKey, steps }: { groupKey: string; steps: ToolStep[
       </button>
       {open && (
         <ul className="step-sublist" id={listId}>
-          {steps.map((s, idx) => <StepRowItem key={s.id ?? `sg${s.call.seq}-${idx}`} step={s} raw={false} />)}
+          {steps.map((s, idx) => <StepRowItem key={s.id ?? `sg${s.call.seq}-${idx}`} step={s} />)}
         </ul>
       )}
     </li>
@@ -284,10 +290,7 @@ type ToolRenderEntry =
   | { kind: "single"; key: string; step: ToolStep }
   | { kind: "group"; key: string; groupKey: string; steps: ToolStep[] };
 
-function groupToolSteps(steps: ToolStep[], raw: boolean): ToolRenderEntry[] {
-  if (raw) {
-    return steps.map((step, i) => ({ kind: "single", key: step.id ?? `s${step.call.seq}-${i}`, step }));
-  }
+function groupToolSteps(steps: ToolStep[]): ToolRenderEntry[] {
   const out: ToolRenderEntry[] = [];
   let run: ToolStep[] = [];
   let runKey = "";
@@ -319,20 +322,20 @@ function groupToolSteps(steps: ToolStep[], raw: boolean): ToolRenderEntry[] {
 /** The tool rows themselves, with no outer disclosure of their own (CAD-1881):
  *  standalone groups own the `steps-head`, a turn's trace lists them flat
  *  under its single head in chronological order, folding adjacent same-kind
- *  calls unless raw mode is active. */
-function ToolRows({ entries, newestFirst = false, raw = false }: { entries: ThreadEntry[]; newestFirst?: boolean; raw?: boolean }) {
+ *  calls. */
+function ToolRows({ entries, newestFirst = false }: { entries: ThreadEntry[]; newestFirst?: boolean }) {
   const grouped = useMemo(() => {
     const paired = toolSteps(entries);
     const ordered = newestFirst ? paired.slice().reverse() : paired;
-    return groupToolSteps(ordered, raw);
-  }, [entries, newestFirst, raw]);
+    return groupToolSteps(ordered);
+  }, [entries, newestFirst]);
   return (
     <ul className="steps-inner">
       {grouped.map((item) =>
         item.kind === "group" ? (
           <StepGroupItem key={item.key} groupKey={item.groupKey} steps={item.steps} />
         ) : (
-          <StepRowItem key={item.key} step={item.step} raw={raw} />
+          <StepRowItem key={item.key} step={item.step} />
         ),
       )}
     </ul>
@@ -1415,12 +1418,10 @@ const TurnTrace = memo(function TurnTrace({
   const t = useTranslate();
   useContext(TraceRenderObserverContext)?.();
   const [open, setOpen] = useState(failed);
-  const [raw, setRaw] = useState(false);
   const id = useId();
   useEffect(() => {
     if (failed) setOpen(true);
   }, [failed]);
-  const hasTools = useMemo(() => items.some((item) => item.type === "tools"), [items]);
   const status: "ok" | "fail" | "wait" | "live" = paused ? "wait" : running ? "live" : failed || errors > 0 ? "fail" : "ok";
   const title = paused ? t("Waiting for approval")
     : running ? t("Working")
@@ -1446,7 +1447,7 @@ const TurnTrace = memo(function TurnTrace({
           <ol className="turntrace-list">
             {items.map((item) => {
               if (item.type === "tools") {
-                return <li key={item.key} className="turntrace-item" data-item-key={item.key}><ToolRows entries={item.entries} raw={raw} /></li>;
+                return <li key={item.key} className="turntrace-item" data-item-key={item.key}><ToolRows entries={item.entries} /></li>;
               }
               if (item.type !== "thinking" && item.type !== "commentary") return null;
               const withheld = item.type === "thinking" && carriesSecret(item.entry.text);
@@ -1463,11 +1464,6 @@ const TurnTrace = memo(function TurnTrace({
               );
             })}
           </ol>
-          {hasTools && (
-            <button type="button" className="lnk turntrace-raw" aria-pressed={raw} onClick={() => setRaw((r) => !r)}>
-              {raw ? t("Hide raw calls") : t("Show raw calls")}
-            </button>
-          )}
         </div>
       </div>
     </div>
@@ -1482,10 +1478,10 @@ function LiveTurnPreview({
   streaming,
   stagedPending,
   continuing,
+  hasTrace,
   density,
   onOpenIssue,
   interimText,
-  runningToolLabel,
   fallbackLabel,
 }: {
   previewConversation: string | null;
@@ -1493,10 +1489,10 @@ function LiveTurnPreview({
   streaming: boolean;
   stagedPending: boolean;
   continuing: boolean;
+  hasTrace: boolean;
   density: Density;
   onOpenIssue?: (id: string) => void;
   interimText: string | null;
-  runningToolLabel: string;
   fallbackLabel: string;
 }) {
   const preview = useConversationPreview(previewConversation, streaming);
@@ -1530,8 +1526,8 @@ function LiveTurnPreview({
           </div>
         </div>
       )}
-      {generating && (!hasPreview || runningToolLabel !== "") && (
-        <TypingDots label={runningToolLabel !== "" ? runningToolLabel : fallbackLabel} />
+      {generating && !hasTrace && !hasPreview && (
+        <TypingDots label={fallbackLabel} />
       )}
     </>
   );
@@ -1540,7 +1536,7 @@ function LiveTurnPreview({
 /** CAD-2363: the running turn's one clock, beside the assistant's name. The
  *  tick is decorative (CAD-1419: no elapsed-second screen-reader chatter);
  *  the trace and the dock say the turn is working. */
-function TurnClock({ since }: { since: number }) {
+function TurnClock({ since, showDot = true }: { since: number; showDot?: boolean }) {
   const t = useTranslate();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -1549,7 +1545,7 @@ function TurnClock({ since }: { since: number }) {
   }, []);
   return (
     <span className="turn-clock num" data-turn-clock aria-hidden>
-      <span className="workdot live" />
+      {showDot && <span className="workdot live" />}
       {formatElapsed((now - since) / 1000, t)}
     </span>
   );
@@ -1815,7 +1811,7 @@ export function ThreadTurn({
           <AssistantFace size={16} />
           <span className="turn-name">{displayName(actor.read, actor.scope, t)}</span>
           {generating && clock && startMs !== null ? (
-            <TurnClock since={startMs} />
+            <TurnClock since={startMs} showDot={trace.length === 0} />
           ) : (
             <span className="turn-time num">{generating ? t("now") : time(headAt)}</span>
           )}
@@ -1847,10 +1843,10 @@ export function ThreadTurn({
           streaming={streaming}
           stagedPending={Boolean(stagedTools?.length)}
           continuing={Boolean(homeTools?.continuing)}
+          hasTrace={trace.length > 0}
           density={density}
           onOpenIssue={onOpenIssue}
           interimText={interimText}
-          runningToolLabel={tool}
           fallbackLabel={fallbackLabel}
         />
       )}
