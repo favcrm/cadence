@@ -2286,14 +2286,16 @@ fn documented_self_payload_keys_match_the_builders() {
         "agent": {"alias": "worker-a", "provider": "claude", "endpoint_kind": "pty"},
         "queued": 3,
         "inbox": {"queued": 2, "oldest_age_secs": 12.5},
-        "messages": [
-            {"id": "m1", "turn_id": "t1", "task_id": "job-a", "state": "running"},
-            {"id": "m2", "turn_id": "t2", "task_id": null, "state": "running"},
-            {"id": "m3", "turn_id": "t3", "task_id": null, "state": "done"}
+    });
+    let identity = json!({
+        "alias": "worker-a",
+        "running": [
+            {"id": "m1", "turn_id": "t1", "task": "job-a"},
+            {"id": "m2", "turn_id": "t2"}
         ]
     });
 
-    let actor = super::action_dispatch::self_actor_payload("worker-a", &show);
+    let actor = super::action_dispatch::self_actor_payload("worker-a", &identity);
     let actor_keys = doc_keys(actor_line);
     assert_eq!(
         keys_at_depth(&actor_keys, 1),

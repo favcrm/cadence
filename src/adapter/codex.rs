@@ -36,7 +36,7 @@ use crate::store::Agent;
 /// Codex's command sandbox cannot open the daemon's Unix socket on this
 /// Linux host. A thread-scoped local MCP server runs beside the provider,
 /// retaining its enrolled process ancestry for Cadence caller checks.
-fn agent_mcp_config(agent: &Agent, log_path: &Path) -> Result<Value> {
+fn agent_mcp_config(env: &ProviderEnv, agent: &Agent, log_path: &Path) -> Result<Value> {
     let state_dir = log_path
         .parent()
         .and_then(Path::parent)
@@ -70,10 +70,23 @@ fn agent_mcp_config(agent: &Agent, log_path: &Path) -> Result<Value> {
         enabled.push(name.clone());
         approvals.insert(name.clone(), json!({"approval_mode": "approve"}));
     }
+    let mut mcp_env = serde_json::Map::new();
+    mcp_env.insert("CADENCE_ALIAS".into(), json!(agent.alias));
+    mcp_env.insert("CADENCE_STATE_DIR".into(), json!(state_dir));
+    if super::is_reviewer_role(&agent.role) {
+        let agent_dir = state_dir.join("agents").join(&agent.alias);
+        for (key, value) in super::reviewer_auth_env(agent, &agent_dir)? {
+            mcp_env.insert(key, json!(value));
+        }
+        let gh_env = super::reviewer_gh_env(env, &agent.role, &agent_dir)?;
+        for (key, value) in gh_env.pairs() {
+            mcp_env.insert(key.clone(), json!(value));
+        }
+    }
     Ok(json!({
         "command": binary,
         "args": ["--state-dir", state_dir, "mcp-agent"],
-        "env": {"CADENCE_ALIAS": agent.alias, "CADENCE_STATE_DIR": state_dir},
+        "env": mcp_env,
         "startup_timeout_sec": 10,
         "enabled_tools": enabled,
         "default_tools_approval_mode": "prompt",
@@ -1061,12 +1074,10 @@ impl ProviderAdapter for CodexAdapter {
         // doing it before launch means a bad row spawns nothing.
         registry::codex_sandbox(&agent.sandbox)?;
         sandbox_probe(&self.sandbox_command, &agent.cwd, &agent.sandbox)?;
-        // CAD-844: a reviewer must not use the operator's saved `gh` login.
-        let reviewer_env = super::reviewer_gh_env(
-            &self.env,
-            &agent.role,
-            &self.state_dir.join("agents").join(&agent.alias),
-        )?;
+        // CAD-844: a reviewer must not use the operator's saved `gh` or remote login.
+        let agent_dir = self.state_dir.join("agents").join(&agent.alias);
+        let reviewer_env = super::reviewer_gh_env(&self.env, &agent.role, &agent_dir)?
+            .with_reviewer_auth(agent, &agent_dir)?;
         let launched = self
             .transport
             .launch(&agent.cwd, &self.log_path, &reviewer_env)?;
@@ -1122,7 +1133,7 @@ impl ProviderAdapter for CodexAdapter {
             // mutate the operator's global Codex configuration or grant
             // command execution general network access.
             params["config"] = json!({"mcp_servers": {
-                "cadence": agent_mcp_config(agent, &self.log_path)?
+                "cadence": agent_mcp_config(&self.env, agent, &self.log_path)?
             }});
             if let Some(effort) = configured_effort.as_deref() {
                 params["config"]["model_reasoning_effort"] = json!(effort);
@@ -1786,7 +1797,7 @@ mod tests {
         let logs = dir.path().join("logs");
         std::fs::create_dir_all(&logs).unwrap();
         let log_path = logs.join("stderr.log");
-        let config = agent_mcp_config(&agent, &log_path).unwrap();
+        let config = agent_mcp_config(&ProviderEnv::default(), &agent, &log_path).unwrap();
         let enabled: Vec<&str> = config["enabled_tools"]
             .as_array()
             .unwrap()
@@ -1810,5 +1821,51 @@ mod tests {
         assert!(enabled.contains(&"private_app_reconcile"));
         assert!(!enabled.contains(&"private_app_review_authorize"));
         assert!(!enabled.contains(&"private_app_update_policy"));
+    }
+
+    #[test]
+    fn agent_mcp_config_pins_reviewer_auth_and_gh_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let log_path = logs.join("stderr.log");
+        let agent = Agent {
+            alias: "codex-rev".into(),
+            uid: "uid-codex-rev".into(),
+            provider: "codex".into(),
+            endpoint_kind: "exec".into(),
+            role: "reviewer".into(),
+            team_role: None,
+            cwd: "/tmp".into(),
+            sandbox: "read-only".into(),
+            instructions: None,
+            thread_id: None,
+            session_id: None,
+            model: None,
+            effort: None,
+            pid: None,
+            pid_start: None,
+            endpoint: None,
+            params: None,
+            model_selection: None,
+            quota: None,
+            generation: None,
+            state: "idle".into(),
+            enabled: true,
+            gc_keep: false,
+            archived_at: None,
+            archived_by: None,
+            archive_reason: None,
+            lifecycle_rev: 0,
+            error: None,
+            created: 0.0,
+            updated: 0.0,
+        };
+        let config = agent_mcp_config(&ProviderEnv::default(), &agent, &log_path).unwrap();
+        let auth_dir = config["env"]["CADENCE_AUTH_DIR"].as_str().unwrap();
+        let gh_dir = config["env"]["GH_CONFIG_DIR"].as_str().unwrap();
+        assert!(auth_dir.ends_with("agents/codex-rev/empty-auth"));
+        assert!(gh_dir.ends_with("agents/codex-rev/gh-review"));
+        assert_eq!(config["env"]["GH_TOKEN"].as_str(), Some(""));
     }
 }

@@ -855,6 +855,9 @@ impl PtyAdapter {
             }
         }
         let mut context_env = crate::adapter::daemon_context_env(env);
+        if agent_uid.is_none() {
+            context_env.extend(crate::adapter::daemon_bin_path_env(env));
+        }
         if let Some(lock) = env.var("CADENCE_SUITE_LOCK").filter(|v| !v.is_empty()) {
             context_env.push(("CADENCE_SUITE_LOCK".into(), lock));
         }

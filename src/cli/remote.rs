@@ -897,6 +897,18 @@ fn print_issue_artifact(command: &Commands, body: &Value) -> Result<bool> {
     Ok(true)
 }
 
+fn print_issue_bundle(command: &Commands, org: &str, body: &Value) -> Result<bool> {
+    let Commands::Issue {
+        action: cadence_agent::issue::cli::IssueAction::Bundle { json: false, .. },
+    } = command
+    else {
+        return Ok(false);
+    };
+    let md = cadence_ops::local_assignment::delivery::render_pull_task_bundle_markdown(body, org);
+    write_stdout(md.as_bytes())?;
+    Ok(true)
+}
+
 fn support_receipt(value: &Value) -> bool {
     let id = value.get("id").and_then(Value::as_str).unwrap_or("");
     id.len() == 20
@@ -1209,7 +1221,14 @@ where
             local_state,
         );
     }
-    if let Commands::Dispatch { issue, to, job, .. } = &command {
+    if let Commands::Dispatch {
+        issue,
+        to,
+        job,
+        profile,
+        ..
+    } = &command
+    {
         if *job {
             return Err(Error::usage(
                 "hosted dispatch does not open a job. Nothing was sent.",
@@ -1218,7 +1237,7 @@ where
         let Some(to) = to.as_deref() else {
             return Err(Error::usage("hosted dispatch requires --to <alias>"));
         };
-        return local_agent::dispatch(&target, issue, to);
+        return local_agent::dispatch(&target, issue, to, profile.as_deref());
     }
     if let Commands::Issue {
         action:
@@ -1710,6 +1729,9 @@ where
                 retain_by_placement(&mut body, want);
             }
             if print_issue_artifact(&command, &body)? {
+                return Ok(0);
+            }
+            if print_issue_bundle(&command, &target.org, &body)? {
                 return Ok(0);
             }
             match remote_blob_cat(&target, &command, &body, deadline, wake_timeout) {
@@ -3922,6 +3944,28 @@ mod read_contract_tests {
         .unwrap();
         assert_eq!(verb, "issue_show");
         assert_eq!(args, json!({"id": "CAD-1"}));
+
+        let (verb, args) = outcome(&Commands::Issue {
+            action: IssueAction::Bundle {
+                id: "CAD-1".into(),
+                profile: None,
+                json: false,
+            },
+        })
+        .unwrap();
+        assert_eq!(verb, "issue_bundle");
+        assert_eq!(args, json!({"id": "CAD-1"}));
+
+        let (verb, args) = outcome(&Commands::Issue {
+            action: IssueAction::Bundle {
+                id: "CAD-1".into(),
+                profile: Some("ap_test_1".into()),
+                json: false,
+            },
+        })
+        .unwrap();
+        assert_eq!(verb, "issue_bundle");
+        assert_eq!(args, json!({"id": "CAD-1", "profile_id": "ap_test_1"}));
 
         let (verb, args) = outcome(&Commands::Issue {
             action: IssueAction::Log {

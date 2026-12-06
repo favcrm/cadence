@@ -156,6 +156,15 @@ fn tools(platform_tools: &[PlatformTool]) -> Value {
         {"name":"issue_show","description":"Read one Cadence issue by ID.",
          "inputSchema":{"type":"object","properties":{"id":{"type":"string"}},
              "required":["id"],"additionalProperties":false}},
+        {"name":"issue_bundle","description":"Read the unified cadence-task-bundle.v1 payload (ticket, resolved agent profile, tools, approved skills, bounded memory, company context, subagent policy) for one Cadence issue by ID.",
+         "inputSchema":{"type":"object","properties":{
+             "id":{"type":"string"},
+             "profile_id":{"type":"string","description":"Optional hosted profile id (ap_…) to resolve instead of the ticket owner."}},
+             "required":["id"],"additionalProperties":false}},
+        {"name":"workspace_skill_show","description":"Read one workspace skill's approved SKILL.md and references on demand (untrusted guidance; use for progressive disclosure after reading a Task Bundle skill manifest).",
+         "inputSchema":{"type":"object","properties":{
+             "name":{"type":"string","description":"Workspace skill name (for example 'cadence' or 'tdd-strict')."}},
+             "required":["name"],"additionalProperties":false}},
         {"name":"issue_request_review","description":"Request hosted assigned reviews for an exact PR head on a Cadence issue. Never approves or merges.",
          "inputSchema":{"type":"object","properties":{
              "id":{"type":"string","description":"Issue id (for example CAD-42)."},
@@ -569,6 +578,46 @@ fn command_args(name: &str, args: &Value, platform_tools: &[PlatformTool]) -> Re
             }
             Ok(vec!["issue".into(), "show".into(), id.into()])
         }
+        "issue_bundle" => {
+            let args = fields(args, &["id", "profile_id"], &["id"])?;
+            let id = args["id"].as_str().unwrap();
+            if !cadence_core::issue::valid_id(id) {
+                return Err(Error::rejected("issue id must match <PREFIX>-<number>"));
+            }
+            let mut out = vec!["issue".into(), "bundle".into(), id.into()];
+            if let Some(pid) = args.get("profile_id").and_then(Value::as_str) {
+                if !crate::remote_cli::valid_profile_id(pid) {
+                    return Err(Error::rejected(
+                        "profile_id must be a hosted profile id (ap_…)",
+                    ));
+                }
+                out.extend(["--profile".into(), positional(pid)?]);
+            }
+            out.push("--json".into());
+            Ok(out)
+        }
+        "workspace_skill_show" => {
+            let args = fields(args, &["name"], &["name"])?;
+            let name = args["name"].as_str().unwrap().trim();
+            if name.is_empty()
+                || name.len() > 128
+                || name.contains('/')
+                || name.contains('\\')
+                || name.contains("..")
+                || name
+                    .bytes()
+                    .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+            {
+                return Err(Error::rejected(
+                    "workspace_skill_show name must be a plain skill identifier",
+                ));
+            }
+            Ok(vec![
+                "workspace-skill".into(),
+                "show".into(),
+                positional(name)?,
+            ])
+        }
         "issue_request_review" => {
             let (id, project, repo, pr, head) = parse_pr_binding_args(args, "id")?;
             Ok(vec![
@@ -959,6 +1008,64 @@ fn wiki_read_args(args: &Value) -> Result<Vec<String>> {
         argv.push("--meta".into());
     }
     Ok(argv)
+}
+
+fn hosted_binding_org(state_dir: &Path, alias: &str) -> Result<Option<String>> {
+    let identity = crate::client::rpc(state_dir, "agent_identity", json!({}))?;
+    if identity["alias"].as_str() != Some(alias) {
+        return Err(Error::rejected(
+            "Cadence MCP identity differs from endpoint",
+        ));
+    }
+    let running = identity["running"]
+        .as_array()
+        .ok_or_else(|| Error::rejected("Cadence MCP identity did not report running turns"))?;
+    if running.is_empty() {
+        return Ok(None);
+    }
+    if running.len() > 1 {
+        return Err(Error::rejected(
+            "hosted tool routing requires at most one active held turn on this endpoint",
+        ));
+    }
+    let message_id = running[0]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::rejected("running turn identity is missing message id"))?;
+    let Some(binding) =
+        crate::local_assignment::reporting::hosted_binding_target(state_dir, message_id)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(validated_hosted_org(&binding.org)?))
+}
+
+fn validated_hosted_org(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Error::rejected("hosted org binding cannot be empty"));
+    }
+    positional(trimmed)
+}
+
+fn build_invoke_args(
+    state_dir: &Path,
+    hosted_org: Option<&str>,
+    argv: &[String],
+) -> Result<Vec<std::ffi::OsString>> {
+    let mut out = Vec::with_capacity(argv.len() + 2);
+    if let Some(org) = hosted_org {
+        // Never combine `--org` with `--state-dir`: `org::settle_managed` treats
+        // `cli.state_dir.is_some()` as an explicit local-instance pin conflict.
+        // `CADENCE_STATE_DIR` in child env still supplies the state directory.
+        out.push("--org".into());
+        out.push(validated_hosted_org(org)?.into());
+    } else {
+        out.push("--state-dir".into());
+        out.push(state_dir.as_os_str().to_os_string());
+    }
+    out.extend(argv.iter().map(Into::into));
+    Ok(out)
 }
 
 fn parse_pr_binding_args(
@@ -1421,9 +1528,19 @@ fn invoke(state_dir: &Path, alias: &str, argv: &[String]) -> Result<String> {
         )?;
         return Ok(artifact.to_string());
     }
+    let is_hosted_cli = matches!(
+        argv.first().map(String::as_str),
+        Some("wiki" | "issue" | "workspace-skill")
+    );
+    let hosted_org = if is_hosted_cli {
+        hosted_binding_org(state_dir, alias)?
+    } else {
+        None
+    };
+    let invoke_args = build_invoke_args(state_dir, hosted_org.as_deref(), argv)?;
     let binary = std::env::current_exe()?;
     let mut command = Command::new(binary);
-    command.arg("--state-dir").arg(state_dir).args(argv);
+    command.args(&invoke_args);
     command
         .env("CADENCE_STATE_DIR", state_dir)
         .env("CADENCE_ALIAS", alias);
@@ -2376,6 +2493,7 @@ mod tests {
             ("wiki_search", json!({"q":"needle","alias":"operator"})),
             ("wiki_search", json!({"q":"needle","as":"operator"})),
             ("issue_show", json!({"id":"--state-dir"})),
+            ("issue_bundle", json!({"id":"--state-dir"})),
             (
                 "app_run_artifact",
                 json!({"artifact_id":"artifact-1","message":"m1","token":"t1","alias":"other"}),
@@ -3243,6 +3361,93 @@ mod tests {
                 "{name}"
             );
             assert!(static_tool_names().contains(&name));
+        }
+    }
+
+    #[test]
+    fn issue_bundle_and_workspace_skill_show_args_and_validation() {
+        assert!(static_tool_names().contains(&"issue_bundle"));
+        assert!(static_tool_names().contains(&"workspace_skill_show"));
+
+        assert_eq!(
+            command_args("issue_bundle", &json!({"id": "CAD-42"}), &[]).unwrap(),
+            vec!["issue", "bundle", "CAD-42", "--json"]
+        );
+        assert_eq!(
+            command_args(
+                "issue_bundle",
+                &json!({"id": "CAD-42", "profile_id": "ap_worker_1"}),
+                &[]
+            )
+            .unwrap(),
+            vec![
+                "issue",
+                "bundle",
+                "CAD-42",
+                "--profile",
+                "ap_worker_1",
+                "--json"
+            ]
+        );
+        for bad in [
+            "bad_id",
+            "ap_../etc/passwd",
+            "ap_foo/bar",
+            " ap_worker_1 ",
+            "-ap_worker_1",
+        ] {
+            assert!(
+                command_args(
+                    "issue_bundle",
+                    &json!({"id": "CAD-42", "profile_id": bad}),
+                    &[]
+                )
+                .is_err(),
+                "expected refusal for {bad:?}"
+            );
+        }
+
+        let state = std::path::Path::new("/tmp/cadence-state");
+        let argv = vec![
+            "issue".into(),
+            "bundle".into(),
+            "CAD-42".into(),
+            "--json".into(),
+        ];
+        assert_eq!(
+            build_invoke_args(state, Some("demo-company"), &argv).unwrap(),
+            vec![
+                std::ffi::OsString::from("--org"),
+                std::ffi::OsString::from("demo-company"),
+                "issue".into(),
+                "bundle".into(),
+                "CAD-42".into(),
+                "--json".into(),
+            ]
+        );
+        assert_eq!(
+            build_invoke_args(state, None, &argv).unwrap(),
+            vec![
+                std::ffi::OsString::from("--state-dir"),
+                std::ffi::OsString::from("/tmp/cadence-state"),
+                "issue".into(),
+                "bundle".into(),
+                "CAD-42".into(),
+                "--json".into(),
+            ]
+        );
+        assert!(build_invoke_args(state, Some("-bad"), &argv).is_err());
+        assert!(build_invoke_args(state, Some(""), &argv).is_err());
+
+        assert_eq!(
+            command_args("workspace_skill_show", &json!({"name": "cadence"}), &[]).unwrap(),
+            vec!["workspace-skill", "show", "cadence"]
+        );
+        for bad in ["../cadence", "-flag", "a/b", "a b", ""] {
+            assert!(
+                command_args("workspace_skill_show", &json!({"name": bad}), &[]).is_err(),
+                "expected refusal for {bad:?}"
+            );
         }
     }
 

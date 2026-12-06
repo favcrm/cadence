@@ -916,6 +916,9 @@ pub(crate) enum Commands {
         /// the master derives the ticket's owner.
         #[arg(long)]
         to: Option<String>,
+        /// Hosted agent profile id (`ap_…`) to bind at dispatch time (--org only).
+        #[arg(long)]
+        profile: Option<String>,
         /// Kickoff note the worker reads (`read <note> — …`) [default:
         /// the ticket's own issue.md].
         #[arg(long)]

@@ -498,6 +498,11 @@ fn dispatch(
         Verb::AgentShow => dispatch_agent_show(&ctx),
         Verb::IssueLs => dispatch_issue_ls(&ctx),
         Verb::IssueShow => dispatch_issue_show(&ctx),
+        Verb::IssueBundle => cli_fail(
+            501,
+            "cli_verb_refused",
+            "issue_bundle is hosted-only in this build",
+        ),
         Verb::IssueHistory => dispatch_issue_history(&ctx),
         Verb::MessageRead => dispatch_message_read(&ctx),
         Verb::MessageInbox => dispatch_message_inbox(&ctx),
