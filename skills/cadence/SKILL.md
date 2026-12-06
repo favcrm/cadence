@@ -36,9 +36,11 @@ assuming the installed client lacks it.
 
 `issue` is the one public unit of work. A plan is an epic in the
 `proposed` stage; the operator approves it before its tickets dispatch.
-`job` and `monitor` are PM-internal, and `delivery`'s write verbs are the operator's;
-`delivery requirements` and `delivery check` are read-only and any agent may
-run them.
+`job` and `monitor` are PM-internal. `delivery requirements` and
+`delivery check` are read-only and any agent may run them; `delivery
+request-enqueue` stages a pending exact-head `APR-*` request in assistant
+mode (without approving or enqueueing), while `approve`, `delivery enqueue`,
+`audit approve`, and `audit accept-revise` are operator-only.
 
 ## Choose the delivery path
 
@@ -963,6 +965,11 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    ```bash
    cadence --org "$org" approve <APR-XXXX>
    ```
+
+   In a TTY this prints the request summary and prompts `[y/N]`; in a non-TTY
+   shell (such as an agent `!` runner), it prints the preview and exits without
+   sending until re-run with `--yes` (keep the default handoff without `--yes`
+   so the operator always sees the preview first).
 
    Name any release triggered by the merge and get its required authorization.
    If `delivery request-enqueue` is unavailable on an older tenant (`HTTP 501`)
