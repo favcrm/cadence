@@ -374,9 +374,10 @@ function validSeries(value: unknown): boolean {
 }
 
 function validWindows(value: unknown): boolean {
+  const hasSelector = Array.isArray(value) && value.length > 1;
   const seen = new Set<string>();
   return records(value, 4, WINDOW_FIELDS, (window) => {
-    if (!isString(window.window) || !window.window || seen.has(window.window)) return false;
+    if (!isString(window.window) || (hasSelector && !window.window) || seen.has(window.window)) return false;
     seen.add(window.window);
     return validKpis(window.kpis) && optional(window.series, validSeries);
   });

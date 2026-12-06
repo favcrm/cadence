@@ -8,6 +8,7 @@ import type * as AssistantModelStateModule from "../src/features/app-shell/chat/
 import type * as AgentSurfaceModule from "../src/features/home/AgentSurface";
 import type * as FormModelModule from "../src/features/home/formModel";
 import type * as CanvasDrawerModule from "../src/features/canvas/CanvasDrawer";
+import type * as CanvasStoreModule from "../src/features/canvas/canvasStore";
 import type * as MemberChatModule from "../src/features/home/MemberChat";
 import type * as MemberThreadModule from "../src/features/home/memberThread";
 import type * as LocaleModule from "../src/lib/locale";
@@ -637,6 +638,9 @@ async function main(): Promise<void> {
     snapshot("Unknown KPI field", "01234567-89ab-4def-8123-456789abc023", {
       component: "MetricStrip", items: [{ ...checked[0], unexpected: "data" }],
     }),
+    snapshot("Single unnamed window", "01234567-89ab-4def-8123-456789abc024", {
+      ...metric, windows: [{ window: "", kpis: [{ label: "Unnamed-window KPI", value: "17" }] }],
+    }),
   ];
   const canvasRoot = await mountMemberSurface(`${scope}:canvas`, true);
   const canvasDrawer = () => host.querySelector<HTMLElement>("[data-canvas-drawer]");
@@ -651,7 +655,7 @@ async function main(): Promise<void> {
   const checks = buttonIn(host, "Open in canvas: Checks");
   const choices = buttonIn(host, "Open in canvas: Choices");
   assert(signal && checks && choices && !canvasDrawer() &&
-    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 9,
+    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 10,
   "only complete, supported, identified read-only history cards offer Open; legitimate empty tables still qualify");
   for (const title of ["Object table cell", "Missing table cell", "Invalid chart secondary", "Invalid window secondary", "Invalid KPI delta", "Too many KPIs", "Unknown KPI field"]) {
     assert(host.textContent?.includes(title) && !buttonIn(host, `Open in canvas: ${title}`), `${title} stays inline`);
@@ -701,6 +705,9 @@ async function main(): Promise<void> {
   assert(buttonIn(choices.closest("section"), "Second")?.getAttribute("aria-pressed") === "true",
     "comparison highlight is shared with the originating card");
   assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 8, "each opened stored card has one tab despite sharing a model id");
+  await click(buttonIn(host, "Open in canvas: Single unnamed window"));
+  assert(canvasDrawer()?.textContent?.includes("Unnamed-window KPI") && !canvasDrawer()?.querySelector('[aria-label="Timeframe"]'),
+    "a canonical single unnamed window keeps its KPIs and needs no timeframe picker");
   assert(requests.length === openedFrom, "opening and using snapshots issues no request or reply");
   await React.act(async () => { pausePrivateReads(); });
   assert(!canvasDrawer(), "a private-read pause immediately removes snapshots from the drawer");
@@ -709,12 +716,25 @@ async function main(): Promise<void> {
   allowPrivateReads();
   await click(signal);
   assert(canvasDrawer(), "the same authenticated scope can reopen after the pause ends");
+  const { canvasSnapshot, openAgentSurface } = require<typeof CanvasStoreModule>("../src/features/canvas/canvasStore");
+  const beforeReset = canvasSnapshot();
+  const staleView = beforeReset.tabs.find((tab) => tab.id === beforeReset.active)?.agentSurface?.view;
+  assert(staleView, "capture the admitted Signal view before reset");
   await React.act(async () => { resetPrivateSession(); });
   assert(!canvasDrawer(), "confirmed identity reset independently closes open snapshots");
   allowPrivateReads();
-  await click(signal);
-  assert(!canvasDrawer(), "a trigger from before identity reset stays invalid even after reads are re-admitted");
   await React.act(async () => { canvasRoot.unmount(); });
+  const readmittedRoot = await mountMemberSurface(`${scope}:canvas:readmitted`, true);
+  const freshSignal = buttonIn(host, "Open in canvas: Signal");
+  assert(freshSignal && canvasSnapshot().conversation === staleView.conversation,
+    "the same stored card and conversation are visible after verification");
+  await React.act(async () => {
+    assert(!openAgentSurface(staleView, "Signal", freshSignal), "Canvas refuses the old view after reads are re-admitted in the same conversation");
+  });
+  await click(freshSignal);
+  assert(buttonIn(canvasDrawer(), "Day")?.getAttribute("aria-pressed") === "true",
+    "a newly admitted view of the same stored card opens without the old window selection");
+  await React.act(async () => { readmittedRoot.unmount(); });
   const previousConversation = conversationId;
   conversationId = "tc_member_canvas_other";
   const changedRoot = await mountMemberSurface(`${scope}:canvas:next`, true);
