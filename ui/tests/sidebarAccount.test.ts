@@ -80,7 +80,7 @@ async function mountApp(state: unknown, storedKey?: string) {
 const base = { read_only: false, operator: true, actor: "Fable (board)" };
 const rowTrigger = (host: Element) => host.querySelector("aside button[aria-haspopup=dialog]") as HTMLButtonElement | null;
 
-// Signed in: the row lives in the sidebar, opens above it; the header avatar is phone-only.
+// Signed in: the sidebar and mobile drawer own the account controls.
 {
   const { host, done } = await mountApp({ ...base, signed_in: true, session: validSession });
   const row = rowTrigger(host);
@@ -110,11 +110,7 @@ const rowTrigger = (host: Element) => host.querySelector("aside button[aria-hasp
   const dialog = host.querySelector("aside [role=dialog]");
   assert(dialog && (dialog.className as string).includes("bottom-full"), "the row opens the dialog above itself");
   assert(dialog.textContent?.includes("member"), "the role is shown in the open Account menu");
-  const headerTrigger = host.querySelector("header [data-account-menu] button[aria-haspopup=dialog]");
-  assert(headerTrigger, "the header still carries the avatar trigger");
-  let el: Element | null = headerTrigger;
-  while (el && el.tagName !== "HEADER" && !(el.className as string).split(/\s+/).includes("lg:hidden")) el = el.parentElement;
-  assert(el && el.tagName !== "HEADER", "the header avatar is hidden from lg up (lg:hidden)");
+  assert(!host.querySelector("header [data-account-menu]"), "the header does not duplicate the account menu");
   // Phone menu: identity has one home, so no writes chip.
   const open = host.querySelector("button[aria-label='Open navigation']") as HTMLButtonElement;
   await React.act(async () => { open.click(); });
@@ -137,20 +133,17 @@ const rowTrigger = (host: Element) => host.querySelector("aside button[aria-hasp
   history.replaceState(null, "", "/");
 }
 
-// CAD-1034: both triggers (sidebar row, phone header avatar) carry the version line.
+// CAD-1034: the sidebar Account menu carries the version line.
 {
   const sha = "c78b8a0535e0ddbc58b77d9df4a757261413c842";
   const { host, done } = await mountApp({ ...base, version: "1.2.3", build_commit: sha, signed_in: true, session: validSession });
-  for (const [where, selector] of [["sidebar row", "aside button[aria-haspopup=dialog]"], ["header avatar", "header [data-account-menu] button[aria-haspopup=dialog]"]]) {
-    const trigger = host.querySelector(selector) as HTMLButtonElement | null;
-    assert(trigger, `${where}: trigger renders`);
-    await React.act(async () => { trigger.click(); });
-    const line = host.querySelector(`${selector.split(" ")[0]} [role=dialog] [data-version-line]`) as HTMLAnchorElement | null;
-    assert(line, `${where}: the dialog carries the version line`);
-    assert(line.textContent === "v1.2.3+c78b8a0", `${where}: version text, got ${line.textContent}`);
-    assert(line.getAttribute("href") === "/settings/update", `${where}: links to Settings > Update, got ${line.getAttribute("href")}`);
-    await React.act(async () => { trigger.click(); });
-  }
+  const trigger = rowTrigger(host);
+  assert(trigger, "the sidebar renders the account row");
+  await React.act(async () => { trigger.click(); });
+  const line = host.querySelector<HTMLAnchorElement>("aside [role=dialog] [data-version-line]");
+  assert(line, "the sidebar account dialog carries the version line");
+  assert(line.textContent === "v1.2.3+c78b8a0", `version text, got ${line.textContent}`);
+  assert(line.getAttribute("href") === "/settings/update", `links to Settings > Update, got ${line.getAttribute("href")}`);
   done();
 }
 

@@ -5,19 +5,15 @@ import { useLocale } from "../lib/locale";
 import { IconChevron } from "./icons";
 import Link from "./Link";
 
-/** The shared account menu for the desktop sidebar and mobile header. */
+/** The shared account menu for the desktop sidebar and mobile navigation drawer. */
 export default function AccountMenu({
   meta,
   onChange,
-  trigger,
-  placement,
   footer,
   onOpenChange,
 }: {
   meta: Meta | null;
   onChange: () => void;
-  trigger: "avatar" | "row";
-  placement: "below-end" | "above-start";
   /** Slot at the end of the panel for the version line (CAD-1034). */
   footer?: ReactNode;
   /** Reports the dialog's open state (the sidebar raises itself while it is open). */
@@ -87,14 +83,13 @@ export default function AccountMenu({
         setBusy(false);
       });
   };
-  const avatar = trigger === "avatar";
   const role = user?.role || "operator";
   const roleLabel = locale !== "zh-TW" ? role : role === "operator" ? t("Operator role") : role === "member" ? t("Member role") : role;
   // CAD-1555: a read-only board says so next to the role, never just "operator".
   const accessLabel = meta.read_only ? `${roleLabel} · ${t("Read only")}` : roleLabel;
 
   return (
-    <div ref={rootRef} className={avatar ? "header-control-wrap shrink-0" : "relative shrink-0"} data-account-menu onKeyDown={onKeyDown} onBlur={onBlur}>
+    <div ref={rootRef} className="relative shrink-0" data-account-menu onKeyDown={onKeyDown} onBlur={onBlur}>
       <button
         ref={triggerRef}
         type="button"
@@ -103,21 +98,15 @@ export default function AccountMenu({
         aria-controls={open ? panelId : undefined}
         aria-label={`${t("Account menu, signed in as")} ${name}${meta.read_only ? ` · ${t("Read only")}` : ""}`}
         onClick={() => setOpen((value) => !value)}
-        className={avatar
-          ? "header-icon"
-          : "navlink account-row"}
+        className="navlink account-row"
       >
         <span aria-hidden className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-accent/15 text-micro font-medium uppercase text-accent">
           {name.trim().charAt(0)}
         </span>
-        {!avatar && (
-          <>
-            <span className="min-w-0 flex-1 truncate text-left text-secondary font-medium text-ink-100" title={name}>
-              {name}
-            </span>
-            <span aria-hidden className="shrink-0 rotate-180 text-ink-500"><IconChevron /></span>
-          </>
-        )}
+        <span className="min-w-0 flex-1 truncate text-left text-secondary font-medium text-ink-100" title={name}>
+          {name}
+        </span>
+        <span aria-hidden className="shrink-0 rotate-180 text-ink-500"><IconChevron /></span>
       </button>
       {open && (
         <div
@@ -127,7 +116,7 @@ export default function AccountMenu({
           aria-label={t("Account")}
           // Links navigate away, including the version link in the footer.
           onClick={(event) => { if ((event.target as Element).closest("a")) setOpen(false); }}
-          className={`absolute z-50 card p-2 shadow-xl ${placement === "below-end" ? "right-0 top-full mt-2 w-64" : "left-0 bottom-full mb-2 w-[max(100%,16rem)]"}`}
+          className="absolute z-50 card p-2 shadow-xl left-0 bottom-full mb-2 w-[max(100%,16rem)]"
         >
           <div className="flex items-start gap-3 px-2 py-2" title={meta.session ? `${t("session")} ${meta.session.id}` : undefined}>
             <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-accent/15 text-secondary font-medium uppercase text-accent">{name.trim().charAt(0)}</span>
