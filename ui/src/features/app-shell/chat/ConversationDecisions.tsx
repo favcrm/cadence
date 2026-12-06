@@ -200,13 +200,10 @@ export default function ConversationDecisions({
     const receiptId = appActivity && outcome === "applied" ? write.result?.record?.id ?? write.result?.ticket : undefined;
     return (
       <li key={write.id} className="text-label text-ink-300">
-        <bdi>{isolate(write.kind === "reminder_propose" ? titleOf(write, t) : write.title)}</bdi> · {label}{outcome === "failed" ? ` · ${t(failureReason(write))}` : ""}
-        {receiptId && visible(receiptId) === receiptId && (
-          <details className="app-chat-receipt-actions">
-            <summary className="btn btn-sm" aria-label={t("More actions")}>⋯</summary>
-            <IdToken id={receiptId} showCopyLabel />
-          </details>
-        )}
+        <span>
+          <bdi>{isolate(write.kind === "reminder_propose" ? titleOf(write, t) : write.title)}</bdi> · {label}{outcome === "failed" ? ` · ${t(failureReason(write))}` : ""}
+        </span>
+        {receiptId && visible(receiptId) === receiptId && <IdToken id={receiptId} showCopyLabel />}
       </li>
     );
   }) : null;

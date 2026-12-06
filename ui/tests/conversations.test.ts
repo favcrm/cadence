@@ -801,6 +801,8 @@ assert(host.querySelector("[data-identity-state]")?.getAttribute("data-identity-
   stagedRows = [
     appCall("wait", "Needs first approval", "pending"),
     { ...appCall("applied", "Scene record updated", "approved"), result: { ok: true, record: { id: "scn_exact_receipt" } } },
+    { ...appCall("missing-id", "Receipt without an ID", "approved"), result: { ok: true } },
+    { ...appCall("unsafe-id", "Receipt with an unsafe ID", "approved"), result: { ok: true, record: { id: "scn_\u202eunsafe" } } },
     ...["Attach clip", "Attach clip (retry)"].map((title, i) => ({
       id: `batch-${i}`, tool: "action_batch", status: "approved", createdAt: at, decidedAt: at,
       batch: {
@@ -846,11 +848,32 @@ assert(host.querySelector("[data-identity-state]")?.getAttribute("data-identity-
   const reviews = activity.querySelectorAll<HTMLButtonElement>(".app-chat-batch-row button");
   equal(reviews.length, 2, "both batch attempts can be reviewed");
   const copies: string[] = [];
-  Object.defineProperty(win.navigator, "clipboard", { value: { writeText: async (text: string) => { copies.push(text); } }, configurable: true });
-  const receiptActions = activity.querySelector<HTMLDetailsElement>(".app-chat-receipt-actions")!;
-  receiptActions.open = true;
-  await click(receiptActions.querySelector("button")!);
+  const clipboard = (value: { writeText: (text: string) => Promise<void> } | undefined) =>
+    Object.defineProperty(win.navigator, "clipboard", { value, configurable: true });
+  const writeText = async (text: string) => { copies.push(text); };
+  clipboard({ writeText });
+  const copyActions = Array.from(activity.querySelectorAll<HTMLButtonElement>('button[aria-label^="Copy ID "]'));
+  equal(copyActions.map((button) => button.getAttribute("aria-label")), ["Copy ID scn_exact_receipt"], "Only a usable receipt ID offers a copy button");
+  assert(copyActions[0].textContent === "Copy ID" && !copyActions[0].closest("details"), "The copy action is visible without opening a disclosure");
+  await click(copyActions[0]);
   equal(copies, ["scn_exact_receipt"], "Copy ID returns the exact ID from the receipt");
+  equal(copyActions[0].textContent, "Copied", "The receipt confirms clipboard success");
+  const receipt = copyActions[0].closest("li")!;
+  const feedback = () => receipt.querySelector('[role="status"]')?.textContent;
+  const manual = () => receipt.querySelector<HTMLInputElement>("input[readonly]");
+  equal(feedback(), "Copied", "Successful copy is announced separately from the button");
+  clipboard({ writeText: async () => { throw new DOMException("Denied", "NotAllowedError"); } });
+  await click(copyActions[0]);
+  equal(feedback(), "Copy unavailable. Select and copy manually.", "A denied write explains how to recover");
+  equal(manual()?.value, "scn_exact_receipt", "Manual copying exposes the full original ID");
+  clipboard({ writeText });
+  await click(copyActions[0]);
+  equal(copies, ["scn_exact_receipt", "scn_exact_receipt"], "Retry copies the exact ID after permission recovers");
+  assert(!manual() && feedback() === "Copied", "Successful retry clears the manual recovery field");
+  clipboard(undefined);
+  await click(copyActions[0]);
+  equal(manual()?.value, "scn_exact_receipt", "An unavailable clipboard still offers manual copying");
+  clipboard({ writeText });
   await click(reviews[1]);
   const details = host.querySelector<HTMLElement>(".dx-batch-pane")!;
   assert(activity.inert && details.textContent?.includes("Attach clip (retry)"), "Review opens the selected attempt in the same pane");

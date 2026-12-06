@@ -5079,6 +5079,19 @@ button.refchip:hover {
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
 }
+.idtok-copy { position: relative; }
+.idtok-manual {
+  display: block;
+  min-inline-size: 0;
+  color: var(--color-ink-300);
+  font-size: var(--text-label);
+}
+.idtok-manual > input {
+  display: block;
+  margin-block-start: 0.25rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
 /* CAD-2364: a staged write named in an answer. It opens the review card;
    it never decides. One line: at narrow widths the meta, then the title truncate;
    the status always shows. */
