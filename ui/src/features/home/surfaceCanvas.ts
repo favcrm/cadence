@@ -24,13 +24,13 @@ export function readOnlySurfaceKind(surface: ChatV2Surface): ReadOnlySurfaceKind
   return kind;
 }
 
-function completeList(raw: unknown, read: (value: unknown) => unknown[], min = 1): boolean {
-  return Array.isArray(raw) && raw.length >= min && read(raw).length === raw.length;
+function completeList(raw: unknown, read: (value: unknown, complete: boolean) => unknown[], min = 1): boolean {
+  return Array.isArray(raw) && raw.length >= min && read(raw, true).length === raw.length;
 }
 
 /** The inline readers tolerate partial history. Open only content they can render in full. */
 function completeSnapshot(surface: ChatV2Surface, kind: ReadOnlySurfaceKind): boolean {
-  if (surface.order.length !== surface.comps.size) return false;
+  if (!surface.hasUniqueComponentIds || surface.order.length !== surface.comps.size) return false;
   let primary = false;
   let chart = false;
   let edges = 0;

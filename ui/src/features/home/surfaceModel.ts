@@ -56,6 +56,7 @@ export type ChatV2Surface = {
   comps: Map<string, Comp>;
   data: Data;
   order: Comp[];
+  hasUniqueComponentIds: boolean;
 };
 
 const TONES = new Set<string>(["ok", "warn", "fail", "info", "accent", "muted"]);
@@ -107,7 +108,7 @@ export function parseChatV2Surface(entry: ThreadEntry): ChatV2Surface | null {
   };
   visit("root", 1);
   if (order.length === 0) return null;
-  return { id: create.surfaceId, catalogId: CHAT_V2_CATALOG, comps, data, order };
+  return { id: create.surfaceId, catalogId: CHAT_V2_CATALOG, comps, data, order, hasUniqueComponentIds: comps.size === create.components.length };
 }
 
 export function readKpis(raw: unknown): KpiItem[] {
@@ -143,7 +144,7 @@ export function readSeries(raw: unknown): SeriesPoint[] {
   return out;
 }
 
-export function readMetricWindows(raw: unknown): MetricWindow[] {
+export function readMetricWindows(raw: unknown, complete = false): MetricWindow[] {
   if (!Array.isArray(raw)) return [];
   const out: MetricWindow[] = [];
   for (const w of raw) {
@@ -153,6 +154,10 @@ export function readMetricWindows(raw: unknown): MetricWindow[] {
     const kpis = readKpis(obj.kpis);
     if (kpis.length === 0) continue;
     const series = obj.series !== undefined ? readSeries(obj.series) : undefined;
+    if (complete) {
+      if (!Array.isArray(obj.kpis) || kpis.length !== obj.kpis.length) return [];
+      if (obj.series !== undefined && (!Array.isArray(obj.series) || !series?.length || series.length !== obj.series.length)) return [];
+    }
     out.push({ window: obj.window, kpis, series });
   }
   return out;
@@ -290,7 +295,7 @@ export function filterAndSortRows(
   });
 }
 
-export function readCompareOptions(raw: unknown): CompareOption[] {
+export function readCompareOptions(raw: unknown, complete = false): CompareOption[] {
   if (!Array.isArray(raw)) return [];
   const out: CompareOption[] = [];
   for (const opt of raw) {
@@ -306,6 +311,7 @@ export function readCompareOptions(raw: unknown): CompareOption[] {
         details.push({ label: doObj.label, value: doObj.value });
       }
     }
+    if (complete && (!details.length || details.length !== rawDetails.length || out.some((option) => option.id === obj.id))) return [];
     out.push({
       id: obj.id,
       title: obj.title,

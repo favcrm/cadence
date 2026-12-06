@@ -564,17 +564,17 @@ async function main(): Promise<void> {
   await React.act(async () => { readOnlyRoot.unmount(); });
 
   // A member's projected history supplies identity, never the model's reusable surfaceId.
-  const snapshot = (title: string, form: string | null, content: Record<string, unknown>, auxiliary?: string) => ({
+  const snapshot = (title: string, form: string | null, content: Record<string, unknown>, extra?: { id: string; component: string }) => ({
     id: `csrid_${title}`, role: "agent", kind: "surface", text: title,
     payload: {
       ...(form ? { form } : {}),
       a2ui: { createSurface: {
         surfaceId: "same-model-id", catalogId: "https://cadencecloud.app/catalogs/chat/v2.json",
         components: [
-          { id: "root", component: "Column", children: auxiliary ? ["title", "content", "auxiliary"] : ["title", "content"] },
+          { id: "root", component: "Column", children: extra?.id === "auxiliary" ? ["title", "content", "auxiliary"] : ["title", "content"] },
           { id: "title", component: "Text", text: title },
+          ...(extra ? [extra] : []),
           { id: "content", ...content },
-          ...(auxiliary ? [{ id: "auxiliary", component: auxiliary }] : []),
         ],
       } },
     },
@@ -584,6 +584,8 @@ async function main(): Promise<void> {
     { window: "Day", kpis: checked },
     { window: "Week", kpis: [{ label: "Checked", value: "7" }] },
   ] };
+  const first = { id: "first", title: "First", details: [{ label: "Trade-off", value: "Faster" }] };
+  const second = { id: "second", title: "Second", details: [{ label: "Trade-off", value: "Cheaper" }] };
   const table = {
     component: "DataTable", filterColumn: "group", disclosureKey: "note", totalCount: 12,
     columns: [{ key: "item", label: "Check", sortable: true }, { key: "group", label: "Group" }],
@@ -597,15 +599,20 @@ async function main(): Promise<void> {
     snapshot("Signal", "01234567-89ab-4def-8123-456789abc001", metric),
     snapshot("Checks", "01234567-89ab-4def-8123-456789abc002", table),
     snapshot("Choices", "01234567-89ab-4def-8123-456789abc003", {
-      component: "OptionCompare", options: [{ id: "first", title: "First" }, { id: "second", title: "Second" }],
+      component: "OptionCompare", options: [first, second],
     }),
     snapshot("Legacy snapshot", null, metric),
     snapshot("Unsupported snapshot", "01234567-89ab-4def-8123-456789abc004", { component: "Badge" }),
     snapshot("Malformed metric", "01234567-89ab-4def-8123-456789abc005", { component: "MetricStrip" }),
-    snapshot("Mixed metric", "01234567-89ab-4def-8123-456789abc006", metric, "Badge"),
+    snapshot("Mixed metric", "01234567-89ab-4def-8123-456789abc006", metric, { id: "auxiliary", component: "Badge" }),
     snapshot("Fixed window", "01234567-89ab-4def-8123-456789abc007", { component: "MetricStrip", window: "Previous month", items: checked }),
     snapshot("Second table", "01234567-89ab-4def-8123-456789abc008", { ...table, rows: [{ item: "Second check", group: "Hot", note: "Second detail" }] }),
+    snapshot("Base timeframe", "01234567-89ab-4def-8123-456789abc014", { ...metric, window: "Previous half year" }),
     snapshot("Empty table", "01234567-89ab-4def-8123-456789abc009", { ...table, rows: [], totalCount: 0 }),
+    snapshot("Partial window", "01234567-89ab-4def-8123-456789abc010", { ...metric, windows: [{ window: "Day", kpis: [...checked, { label: "Missing value" }] }] }),
+    snapshot("Partial series", "01234567-89ab-4def-8123-456789abc011", { ...metric, windows: [{ window: "Day", kpis: checked, series: [{ label: "First", value: 1 }, { label: "Missing value" }] }] }),
+    snapshot("Partial comparison", "01234567-89ab-4def-8123-456789abc012", { component: "OptionCompare", options: [{ ...first, details: [...first.details, { label: "Missing value" }] }, second] }),
+    snapshot("Duplicate component", "01234567-89ab-4def-8123-456789abc013", metric, { id: "content", component: "Badge" }),
   ];
   const canvasRoot = await mountMemberSurface(`${scope}:canvas`, true);
   const canvasDrawer = () => host.querySelector<HTMLElement>("[data-canvas-drawer]");
@@ -614,12 +621,13 @@ async function main(): Promise<void> {
     await React.act(async () => { button.click(); });
   };
   const buttonIn = (parent: Element | null, name: string) => Array.from(parent?.querySelectorAll("button") ?? [])
-    .find((button) => button.getAttribute("aria-label") === name || button.textContent?.replace(/^✓\s*/, "").trim() === name);
+    .find((button) => button.getAttribute("aria-label") === name ||
+      (button.querySelector(".surface-opt-head strong") ?? button).textContent?.replace(/^✓\s*/, "").trim() === name);
   const signal = buttonIn(host, "Open in canvas: Signal");
   const checks = buttonIn(host, "Open in canvas: Checks");
   const choices = buttonIn(host, "Open in canvas: Choices");
   assert(signal && checks && choices && !canvasDrawer() &&
-    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 6,
+    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 7,
   "only complete, supported, identified read-only history cards offer Open; legitimate empty tables still qualify");
   const openedFrom = requests.length;
   await click(signal);
@@ -637,16 +645,25 @@ async function main(): Promise<void> {
   const firstDisclosure = canvasDrawer()?.querySelector<HTMLDetailsElement>("details");
   assert(firstDisclosure, "the first table offers row details");
   firstDisclosure.open = true;
+  await click(canvasDrawer()?.querySelector<HTMLButtonElement>("thead th:first-child button"));
+  const sortedDisclosures = Array.from(canvasDrawer()?.querySelectorAll<HTMLDetailsElement>("details") ?? []);
+  assert(sortedDisclosures[0]?.textContent?.includes("Zulu detail") && !sortedDisclosures[0].open &&
+    sortedDisclosures[1]?.textContent?.includes("Alpha detail") && sortedDisclosures[1].open,
+  "sorting moves the open disclosure with its original row");
   await click(buttonIn(host, "Open in canvas: Second table"));
   const secondDisclosure = canvasDrawer()?.querySelector<HTMLDetailsElement>("details");
   assert(secondDisclosure && !secondDisclosure.open, "switching tables does not carry over the other table's disclosure");
   await click(buttonIn(host, "Open in canvas: Fixed window"));
   assert(canvasDrawer()?.textContent?.includes("Previous month"), "Canvas shows the fixed metrics timeframe without a selector");
+  await click(buttonIn(host, "Open in canvas: Base timeframe"));
+  assert(canvasDrawer()?.textContent?.includes("Previous half year"), "Canvas labels the base period before choosing an alternative");
+  await click(buttonIn(canvasDrawer(), "Day"));
+  assert(!canvasDrawer()?.textContent?.includes("Previous half year"), "a matching selector now names the displayed period");
   await click(choices);
   await click(buttonIn(canvasDrawer(), "Second"));
   assert(buttonIn(choices.closest("section"), "Second")?.getAttribute("aria-pressed") === "true",
     "comparison highlight is shared with the originating card");
-  assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 5, "each opened stored card has one tab despite sharing a model id");
+  assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 6, "each opened stored card has one tab despite sharing a model id");
   assert(requests.length === openedFrom, "opening and using snapshots issues no request or reply");
   await React.act(async () => { pausePrivateReads(); });
   assert(!canvasDrawer(), "a private-read pause immediately removes snapshots from the drawer");

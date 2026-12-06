@@ -204,7 +204,7 @@ function MetricsCard({ surface, controls, density, snapshot, headerAction }: Rea
   return (
     <SurfaceFrame
       kind="metrics" density={density} snapshot={snapshot} title={title} label={t("Metrics")}
-      status={badge && (!snapshot || windows.length <= 1) ? { text: badge, tone: "info" } : undefined} headerAction={headerAction}
+      status={badge && (!snapshot || windows.length <= 1 || !activeWin) ? { text: badge, tone: "info" } : undefined} headerAction={headerAction}
       icon={
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
           <path d="M2.5 13.5h11M4.5 11V7.5M8 11V4.5M11.5 11V6" />
@@ -611,6 +611,11 @@ function DataTableCard({ surface, controls, density, snapshot, headerAction, onO
   const title = surfaceTitle(surface);
   const columns = useMemo(() => readTableColumns(tbl.columns), [tbl.columns]);
   const rows = useMemo(() => readTableRows(resolve(tbl.rows, surface.data)), [tbl.rows, surface.data]);
+  const rowKeys = useMemo(() => {
+    const keys = new Map<Record<string, unknown>, number>();
+    rows.forEach((row, index) => keys.set(row, index));
+    return keys;
+  }, [rows]);
   const filterCol = typeof tbl.filterColumn === "string" ? tbl.filterColumn : undefined;
   const disclosureKey = typeof tbl.disclosureKey === "string" ? tbl.disclosureKey : undefined;
   const totalCount = typeof tbl.totalCount === "number" ? tbl.totalCount : undefined;
@@ -728,8 +733,8 @@ function DataTableCard({ surface, controls, density, snapshot, headerAction, onO
             </tr>
           </thead>
           <tbody>
-            {visibleRows.map((row, idx) => (
-              <tr key={idx}>
+            {visibleRows.map((row) => (
+              <tr key={rowKeys.get(row)}>
                 {columns.map((col, cIdx) => (
                   <td key={col.key} className={col.kind === "number" ? "num" : undefined}>
                     {renderCell(col, row, cIdx === 0)}
