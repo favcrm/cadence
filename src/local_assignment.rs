@@ -5616,7 +5616,7 @@ mod cad2009_assignment_acceptance {
                                 "context": {
                                     "project": { "key": "cadence", "name": "Cadence", "preset": "software", "goal": "Ship" },
                                     "ticket": { "id": "CAD-77", "title": "Hydrate session", "status": "in_progress", "acceptance": { "done": 0, "total": 1 } },
-                                    "company": { "available": false },
+                                    "company": { "available": true, "summary": "Company policy summary" },
                                     "prior_reviews": []
                                 },
                                 "skills": {
@@ -5651,11 +5651,14 @@ mod cad2009_assignment_acceptance {
             .unwrap();
         let bundle_path = PathBuf::from(receipt["task_bundle_path"].as_str().unwrap());
         let skills_dir = PathBuf::from(receipt["task_bundle_skills_dir"].as_str().unwrap());
+        let context_dir = PathBuf::from(receipt["task_bundle_context_dir"].as_str().unwrap());
         let worktree_path = PathBuf::from(receipt["worktree"].as_str().unwrap());
         assert!(bundle_path.exists());
         assert!(skills_dir.join("cadence.md").exists());
+        assert!(context_dir.join("company.md").exists());
         assert!(!bundle_path.starts_with(&worktree_path));
         assert!(!skills_dir.starts_with(&worktree_path));
+        assert!(!context_dir.starts_with(&worktree_path));
         assert_eq!(receipt["task_bundle_summary"]["profile_id"], profile_id);
         assert_eq!(receipt["task_bundle_summary"]["skills"], json!(["cadence"]));
         assert_eq!(

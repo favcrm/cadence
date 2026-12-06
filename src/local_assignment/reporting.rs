@@ -34,10 +34,17 @@ pub struct BundleToolsPolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_apps: Option<Vec<String>>,
     #[serde(default)]
-    pub enabled_tools: Vec<String>,
-    #[serde(default)]
     pub disabled_tools: Vec<String>,
 }
+
+const ALL_MCP_TOOL_GROUPS: &[&str] = &[
+    "wiki",
+    "apps",
+    "board",
+    "artifacts",
+    "catalog",
+    "private_app",
+];
 
 fn normalized_string_list(value: &Value) -> Vec<String> {
     let Some(items) = value.as_array() else {
@@ -57,36 +64,52 @@ fn normalized_string_list(value: &Value) -> Vec<String> {
 }
 
 impl BundleToolsPolicy {
+    /// Fail-closed policy denying all app calls and all gated MCP tool groups.
+    pub fn deny_all_mcp() -> Self {
+        Self {
+            allowed_apps: Some(Vec::new()),
+            disabled_tools: ALL_MCP_TOOL_GROUPS
+                .iter()
+                .map(|g| (*g).to_string())
+                .collect(),
+        }
+    }
+
     /// Extract tool/app restrictions from `task_bundle.tools` when present.
+    /// Malformed non-object `tools`, non-array `allowed_apps`, or non-array
+    /// `disabled_tools` fail closed rather than widening access.
     pub fn from_task_bundle(task_bundle: Option<&Value>) -> Option<Self> {
-        let tools = task_bundle?.get("tools")?.as_object()?;
+        let tools_val = task_bundle?.get("tools")?;
+        if tools_val.is_null() {
+            return None;
+        }
+        let Some(tools) = tools_val.as_object() else {
+            return Some(Self::deny_all_mcp());
+        };
         let allowed_apps = match tools.get("allowed_apps") {
             None | Some(Value::Null) => None,
             Some(Value::Array(_)) => Some(normalized_string_list(&tools["allowed_apps"])),
-            // Any non-null non-array `allowed_apps` fails closed to no apps allowed.
             Some(_) => Some(Vec::new()),
         };
-        let enabled_tools = tools
-            .get("enabled_tools")
-            .map(normalized_string_list)
-            .unwrap_or_default();
-        let disabled_tools = tools
-            .get("disabled_tools")
-            .map(normalized_string_list)
-            .unwrap_or_default();
+        let disabled_tools = match tools.get("disabled_tools") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(_)) => normalized_string_list(&tools["disabled_tools"]),
+            Some(_) => ALL_MCP_TOOL_GROUPS
+                .iter()
+                .map(|g| (*g).to_string())
+                .collect(),
+        };
         Some(Self {
             allowed_apps,
-            enabled_tools,
             disabled_tools,
         })
     }
 
     /// Merge multiple active turn policies conservatively: union `disabled_tools`
-    /// and intersect `allowed_apps` / `enabled_tools`.
+    /// and intersect `allowed_apps`.
     pub fn merge_restrictive(policies: &[Self]) -> Self {
         let mut disabled_tools = Vec::new();
         let mut allowed_apps: Option<Vec<String>> = None;
-        let mut enabled_tools: Option<Vec<String>> = None;
         for policy in policies {
             for tool in &policy.disabled_tools {
                 let norm = tool.trim().to_ascii_lowercase();
@@ -107,22 +130,9 @@ impl BundleToolsPolicy {
                     }
                 }
             }
-            let norm_enabled: Vec<String> = policy
-                .enabled_tools
-                .iter()
-                .map(|t| t.trim().to_ascii_lowercase())
-                .filter(|t| !t.is_empty())
-                .collect();
-            match &mut enabled_tools {
-                None => enabled_tools = Some(norm_enabled),
-                Some(current) => {
-                    current.retain(|existing| norm_enabled.iter().any(|cand| cand == existing));
-                }
-            }
         }
         Self {
             allowed_apps,
-            enabled_tools: enabled_tools.unwrap_or_default(),
             disabled_tools,
         }
     }
@@ -1774,9 +1784,24 @@ mod tests {
             target.bundle_tools,
             Some(BundleToolsPolicy {
                 allowed_apps: Some(vec!["github".into(), "waba".into()]),
-                enabled_tools: vec!["cadence_writes".into()],
                 disabled_tools: vec!["wiki".into(), "memory_propose".into()],
             })
+        );
+
+        // Malformed non-object `tools`, non-array `disabled_tools`, and non-array `allowed_apps` fail closed.
+        assert_eq!(
+            BundleToolsPolicy::from_task_bundle(Some(&json!({ "tools": "bad" }))),
+            Some(BundleToolsPolicy::deny_all_mcp())
+        );
+        assert_eq!(
+            BundleToolsPolicy::from_task_bundle(Some(&json!({
+                "tools": { "allowed_apps": "github", "disabled_tools": "wiki" }
+            }))),
+            Some(BundleToolsPolicy::deny_all_mcp())
+        );
+        assert_eq!(
+            BundleToolsPolicy::from_task_bundle(Some(&json!({ "tools": null }))),
+            None
         );
 
         // Legacy `.bind` files without `bundle_tools` remain valid and yield `None`.
@@ -1786,21 +1811,18 @@ mod tests {
             .unwrap();
         assert_eq!(legacy.bundle_tools, None);
 
-        // Multi-turn merge intersects `allowed_apps` & `enabled_tools` and unions `disabled_tools`.
+        // Multi-turn merge intersects `allowed_apps` and unions `disabled_tools`.
         let merged = BundleToolsPolicy::merge_restrictive(&[
             BundleToolsPolicy {
                 allowed_apps: Some(vec!["github".into(), "waba".into()]),
-                enabled_tools: vec!["cadence_writes".into(), "channels_post".into()],
                 disabled_tools: vec!["wiki".into()],
             },
             BundleToolsPolicy {
                 allowed_apps: Some(vec!["waba".into(), "crm".into()]),
-                enabled_tools: vec!["cadence_writes".into()],
                 disabled_tools: vec!["mail".into()],
             },
         ]);
         assert_eq!(merged.allowed_apps, Some(vec!["waba".to_string()]));
-        assert_eq!(merged.enabled_tools, vec!["cadence_writes".to_string()]);
         assert_eq!(
             merged.disabled_tools,
             vec!["wiki".to_string(), "mail".to_string()]

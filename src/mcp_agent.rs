@@ -545,28 +545,34 @@ fn check_tool_call_policy(
 }
 
 /// Resolve active turn `BundleToolsPolicy` from held hosted kickoff bindings.
-/// Returns `Ok(None)` when no daemon responds or no active turn restricts tools;
-/// fails closed on identity mismatch, missing running message ids, or tampered `.bind` files.
+/// Fails closed on daemon RPC errors/timeouts, identity mismatch, malformed
+/// `running` entries, or tampered/symlinked `.bind` files.
 fn resolve_active_bundle_tools_policy(
     state_dir: &Path,
     alias: &str,
 ) -> Result<Option<BundleToolsPolicy>> {
-    let Ok(identity) = crate::client::rpc_deadline(
+    let identity = crate::client::rpc_deadline(
         state_dir,
         "agent_identity",
         json!({}),
         Duration::from_secs(5),
-    ) else {
-        return Ok(None);
-    };
+    )?;
+    resolve_bundle_tools_from_identity(state_dir, alias, &identity)
+}
+
+fn resolve_bundle_tools_from_identity(
+    state_dir: &Path,
+    alias: &str,
+    identity: &Value,
+) -> Result<Option<BundleToolsPolicy>> {
     if identity["alias"].as_str() != Some(alias) {
         return Err(Error::rejected(
             "Cadence MCP identity differs from endpoint",
         ));
     }
-    let Some(running) = identity["running"].as_array() else {
-        return Ok(None);
-    };
+    let running = identity["running"]
+        .as_array()
+        .ok_or_else(|| Error::rejected("Cadence MCP identity did not report running turns"))?;
     let mut policies = Vec::new();
     for entry in running {
         let message_id = entry["id"]
@@ -4094,10 +4100,18 @@ mod tests {
         // Unrestricted policy advertises everything.
         assert_eq!(listed_names(None).len(), STATIC_TOOL_NAMES.len() + 1);
 
+        // `filter_tools_to_self_only` strips every tool except `self` on fail-closed error paths.
+        let self_only = filter_tools_to_self_only(all_tools.clone())
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(self_only, vec!["self".to_string()]);
+
         // `disabled_tools: ["wiki", "memory_propose"]` hides & refuses wiki + exact match, keeps self & issue_show.
         let wiki_policy = BundleToolsPolicy {
             allowed_apps: None,
-            enabled_tools: vec![],
             disabled_tools: vec!["wiki".into(), "memory_propose".into()],
         };
         let names = listed_names(Some(&wiki_policy));
@@ -4134,36 +4148,43 @@ mod tests {
                 .is_err()
         );
 
-        // `disabled_tools: ["apps", "catalog"]` hides & refuses app tools and platform tools.
-        let apps_catalog_policy = BundleToolsPolicy {
+        // `disabled_tools: ["apps", "catalog", "board", "artifacts", "private_app"]` hides & refuses every gated group.
+        let grouped_policy = BundleToolsPolicy {
             allowed_apps: None,
-            enabled_tools: vec![],
-            disabled_tools: vec!["apps".into(), "catalog".into()],
+            disabled_tools: vec![
+                "apps".into(),
+                "catalog".into(),
+                "board".into(),
+                "artifacts".into(),
+                "private_app".into(),
+            ],
         };
-        let names = listed_names(Some(&apps_catalog_policy));
-        assert!(!names.contains(&"app_describe".to_string()));
-        assert!(!names.contains(&"app_skill".to_string()));
-        assert!(!names.contains(&"app_call".to_string()));
-        assert!(!names.contains(&"stripe_charges_list".to_string()));
-        assert!(check_tool_call_policy(
+        let names = listed_names(Some(&grouped_policy));
+        for blocked in [
+            "app_describe",
+            "app_skill",
             "app_call",
-            &json!({"app": "waba", "operation": "status"}),
-            false,
-            Some(&apps_catalog_policy)
-        )
-        .is_err());
-        assert!(check_tool_call_policy(
             "stripe_charges_list",
-            &json!({}),
-            true,
-            Some(&apps_catalog_policy)
-        )
-        .is_err());
+            "issue_show",
+            "issue_bundle",
+            "delivery_request_enqueue",
+            "issue_deliverable_submit",
+            "app_run_artifact",
+            "private_app_prepare",
+            "private_app_apply",
+        ] {
+            assert!(!names.contains(&blocked.to_string()), "{blocked} leaked");
+            let is_platform = blocked == "stripe_charges_list";
+            assert!(
+                check_tool_call_policy(blocked, &json!({}), is_platform, Some(&grouped_policy))
+                    .is_err(),
+                "{blocked} should be refused"
+            );
+        }
 
         // `allowed_apps: []` disables all app_* tools in list & call.
         let no_apps_policy = BundleToolsPolicy {
             allowed_apps: Some(vec![]),
-            enabled_tools: vec![],
             disabled_tools: vec![],
         };
         let names = listed_names(Some(&no_apps_policy));
@@ -4180,7 +4201,6 @@ mod tests {
         // `allowed_apps: ["github"]` permits github, refuses crm or missing app.
         let github_only = BundleToolsPolicy {
             allowed_apps: Some(vec!["github".into()]),
-            enabled_tools: vec![],
             disabled_tools: vec![],
         };
         let names = listed_names(Some(&github_only));
@@ -4226,6 +4246,120 @@ mod tests {
             &json!({"operation": "status"}),
             false,
             Some(&github_only)
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn resolve_bundle_tools_policy_fails_closed_on_identity_binding_and_rpc_errors() {
+        use crate::local_assignment::reporting::store_kickoff_binding;
+        use crate::local_assignment::Kickoff;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let org_id = format!("org_{}", "1".repeat(32));
+
+        // 1. Unreachable daemon fails closed (no `Ok(None)`).
+        let err_rpc = resolve_active_bundle_tools_policy(dir.path(), "coder1")
+            .expect_err("unreachable daemon must fail closed");
+        assert!(!err_rpc.to_string().is_empty());
+
+        // 2. Identity mismatch and malformed/missing `running` fail closed.
+        assert!(resolve_bundle_tools_from_identity(
+            dir.path(),
+            "coder1",
+            &json!({"alias": "other-agent", "running": []})
+        )
+        .is_err());
+        assert!(resolve_bundle_tools_from_identity(
+            dir.path(),
+            "coder1",
+            &json!({"alias": "coder1", "running": "not-an-array"})
+        )
+        .is_err());
+        assert!(resolve_bundle_tools_from_identity(
+            dir.path(),
+            "coder1",
+            &json!({"alias": "coder1", "running": [{"id": ""}]})
+        )
+        .is_err());
+
+        // 3. Native turn (no `.bind` file) yields `Ok(None)`.
+        assert_eq!(
+            resolve_bundle_tools_from_identity(
+                dir.path(),
+                "coder1",
+                &json!({"alias": "coder1", "running": [{"id": "native-msg-1"}]})
+            )
+            .unwrap(),
+            None
+        );
+
+        // 4. Two held hosted turns merge conservatively (`allowed_apps` intersection + `disabled_tools` union).
+        let store_turn = |msg_id: &'static str, claim_id: &'static str, bundle: Value| {
+            let ko = Kickoff {
+                alias: "coder1",
+                issue_id: "CAD-3064",
+                assignment_id: "hla_00000000000000000000000000000001",
+                worktree: "/tmp/wt",
+                message_id: msg_id,
+                claim_id,
+                generation: 1,
+                organization_id: &org_id,
+                audience: "https://acme.example",
+                subject_id: Some("sub_12345"),
+                issuer: Some("https://auth.example"),
+                profile_id: None,
+                action: "start",
+                note: None,
+                review: None,
+                task_bundle: Some(bundle),
+            };
+            store_kickoff_binding(dir.path(), "acme", "https://acme.example", &ko, "go").unwrap();
+        };
+        store_turn(
+            "msg-guard-1",
+            "hlc_00000000000000000000000000000001",
+            json!({"tools": {"allowed_apps": ["github", "waba"], "disabled_tools": ["wiki"]}}),
+        );
+        store_turn(
+            "msg-guard-2",
+            "hlc_00000000000000000000000000000002",
+            json!({"tools": {"allowed_apps": ["waba", "crm"], "disabled_tools": ["catalog"]}}),
+        );
+        let merged = resolve_bundle_tools_from_identity(
+            dir.path(),
+            "coder1",
+            &json!({
+                "alias": "coder1",
+                "running": [{"id": "msg-guard-1"}, {"id": "msg-guard-2"}]
+            }),
+        )
+        .unwrap()
+        .expect("merged policy present");
+        assert_eq!(merged.allowed_apps, Some(vec!["waba".to_string()]));
+        assert_eq!(
+            merged.disabled_tools,
+            vec!["wiki".to_string(), "catalog".to_string()]
+        );
+
+        // 5. Non-private (0o644) or symlinked `.bind` file fails closed.
+        let bind_file = dir.path().join("hosted-assignments/msg-guard-1.bind");
+        std::fs::set_permissions(&bind_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(resolve_bundle_tools_from_identity(
+            dir.path(),
+            "coder1",
+            &json!({"alias": "coder1", "running": [{"id": "msg-guard-1"}]})
+        )
+        .is_err());
+
+        std::fs::remove_file(&bind_file).unwrap();
+        let target_bind = dir.path().join("hosted-assignments/msg-guard-2.bind");
+        std::os::unix::fs::symlink(&target_bind, &bind_file).unwrap();
+        assert!(resolve_bundle_tools_from_identity(
+            dir.path(),
+            "coder1",
+            &json!({"alias": "coder1", "running": [{"id": "msg-guard-1"}]})
         )
         .is_err());
     }

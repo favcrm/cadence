@@ -1068,10 +1068,10 @@ fn write_private_file_atomic(path: &Path, body: &str) -> Result<()> {
     Ok(())
 }
 
-fn skills_sidecar_dir(note_path: &Path) -> Option<PathBuf> {
+fn sidecar_dir(note_path: &Path, suffix: &str) -> Option<PathBuf> {
     let parent = note_path.parent()?;
     let stem = note_path.file_stem()?.to_str()?;
-    Some(parent.join(format!("{stem}-skills")))
+    Some(parent.join(format!("{stem}-{suffix}")))
 }
 
 fn write_task_bundle_skills_sidecar(
@@ -1089,7 +1089,7 @@ fn write_task_bundle_skills_sidecar(
         .parent()
         .ok_or_else(|| Error::rejected("task bundle note path has no parent directory"))?;
     ensure_private_folder(folder)?;
-    let skills_dir = skills_sidecar_dir(note_path)
+    let skills_dir = sidecar_dir(note_path, "skills")
         .ok_or_else(|| Error::rejected("task bundle note path has no valid file stem"))?;
     ensure_private_folder(&skills_dir)?;
 
@@ -1137,12 +1137,6 @@ fn write_task_bundle_skills_sidecar(
     Ok((Some(skills_dir), entries))
 }
 
-fn context_sidecar_dir(note_path: &Path) -> Option<PathBuf> {
-    let parent = note_path.parent()?;
-    let stem = note_path.file_stem()?.to_str()?;
-    Some(parent.join(format!("{stem}-context")))
-}
-
 fn ensure_sidecar_context_folder(
     note_path: &Path,
     created_dir: &mut Option<PathBuf>,
@@ -1154,7 +1148,7 @@ fn ensure_sidecar_context_folder(
         .parent()
         .ok_or_else(|| Error::rejected("task bundle note path has no parent directory"))?;
     ensure_private_folder(folder)?;
-    let ctx_dir = context_sidecar_dir(note_path)
+    let ctx_dir = sidecar_dir(note_path, "context")
         .ok_or_else(|| Error::rejected("task bundle note path has no valid file stem"))?;
     ensure_private_folder(&ctx_dir)?;
     *created_dir = Some(ctx_dir.clone());
@@ -1377,7 +1371,9 @@ pub(crate) fn write_session_task_bundle(
 /// Render a standalone pulled `cadence-task-bundle.v1` JSON payload (`issue bundle`)
 /// as clean Markdown for terminal/agent consumption.
 pub fn render_pull_task_bundle_markdown(bundle: &Value, org: &str) -> String {
-    render_task_bundle_markdown_inner(bundle, None, None, org, None, None, None, None)
+    redact_secrets(render_task_bundle_markdown_inner(
+        bundle, None, None, org, None, None, None, None,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2978,12 +2974,26 @@ mod tests {
         let project_mem_md = fs::read_to_string(&project_mem_file).unwrap();
         assert!(project_mem_md.contains("HUGE_PROJECT_MEM_MARKER"));
 
-        // Standalone `issue bundle` render stays compact without writing sidecars.
+        // Standalone `issue bundle` render stays compact and secret-redacted without writing sidecars.
         let pull_md = render_pull_task_bundle_markdown(&bundle, "demo-org");
         assert!(pull_md.len() < 4500, "pull md len={}", pull_md.len());
         assert!(!pull_md.contains("HUGE_COMPANY_SUMMARY_MARKER"));
         assert!(!pull_md.contains("HUGE_PRIOR_REVIEW_MARKER"));
         assert!(!pull_md.contains("HUGE_PROFILE_MEM_MARKER"));
+        assert!(!pull_md.contains(&secret));
         assert!(pull_md.contains("cadence --org demo-org issue bundle CAD-3064 --json"));
+
+        // Pre-existing symlinked `-context` directory is refused fail-closed.
+        let sym_root = tempfile::tempdir().unwrap();
+        let bundles_dir = sym_root.path().join("session-task-bundles");
+        fs::create_dir_all(&bundles_dir).unwrap();
+        let target_dir = sym_root.path().join("outside");
+        fs::create_dir_all(&target_dir).unwrap();
+        std::os::unix::fs::symlink(&target_dir, bundles_dir.join("hla_ctx_sym-context")).unwrap();
+        let sym_err =
+            write_session_task_bundle(sym_root.path(), "demo-org", "hla_ctx_sym", &bundle)
+                .err()
+                .expect("symlinked -context dir must be refused");
+        assert!(sym_err.to_string().contains("symlink"), "{sym_err}");
     }
 }
