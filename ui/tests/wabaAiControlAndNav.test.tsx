@@ -300,8 +300,7 @@ async function main() {
         return jsonResponse({}, 404);
       }) as typeof fetch;
 
-      // First verify member view does NOT render Debug Simulator even if ?debug=1 is present
-      win.happyDOM.setURL("http://127.0.0.1/apps/waba?waba=connection&debug=1");
+      // First verify member view does NOT render Debug Simulator even if view="debug" is requested
       React.act(() => {
         root.unmount();
       });
@@ -315,20 +314,51 @@ async function main() {
               installId: "inst_waba",
               isOwner: false,
               activeProvider: "linked",
+              view: "debug",
             }),
           ),
         );
         await flushUi();
       });
       assert(
-        container.textContent?.includes("AI Agent & Auto-Response") &&
-          container.textContent?.includes("Knowledge gap") &&
-          !container.textContent?.includes("Debug Simulator"),
-        "member sees AI Agent status & knowledge_gap badge, never Debug Simulator",
+        container.textContent?.trim() === "",
+        "member view=" + '"debug" renders nothing (owner-only)',
       );
 
-      // Owner view with ?debug=1 auto-expands Debug Simulator & runs interactive actions
-      let openChatClicks = 0;
+      // Member view="ai" sees live status + knowledge gap strip without edit controls
+      React.act(() => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(WhatsAppAiControlSection, {
+              installId: "inst_waba",
+              isOwner: false,
+              activeProvider: "linked",
+              view: "ai",
+            }),
+          ),
+        );
+        await flushUi();
+      });
+      assert(
+        container.textContent?.includes("1 chat waiting for an answer") &&
+          container.textContent?.includes("When AI doesn’t know") &&
+          !container.textContent?.includes("Test & Debug Simulator"),
+        "member sees live AI Agent status & knowledge_gap strip without owner controls",
+      );
+
+      const buttonWith = (label: string) =>
+        [...container.querySelectorAll("button")].find((b) => b.textContent?.includes(label)) as
+          | HTMLButtonElement
+          | undefined;
+
+      // Owner AI Agent view: Teach & Resume, inline Edit fallback policy, Resume AI, Update in Chat
+      const sentPrompts: Array<string | undefined> = [];
       React.act(() => {
         root.unmount();
       });
@@ -342,8 +372,9 @@ async function main() {
               installId: "inst_waba",
               isOwner: true,
               activeProvider: "linked",
-              onOpenSetupChat: () => {
-                openChatClicks += 1;
+              view: "ai",
+              onOpenSetupChat: (prompt) => {
+                sentPrompts.push(prompt);
               },
             }),
           ),
@@ -351,32 +382,29 @@ async function main() {
         await flushUi();
       });
 
+      await React.act(async () => {
+        buttonWith("Teach & Resume")!.click();
+        await flushUi();
+      });
       assert(
-        container.textContent?.includes("Debug Simulator (Owner Only)") &&
-          container.textContent?.includes("Trigger Inbound"),
-        "owner with ?debug=1 auto-expands Debug Simulator",
+        sentPrompts[0]?.includes("85291234567@s.whatsapp.net") === true,
+        "Teach & Resume triggers prompt in Assistant chat",
       );
 
-      const buttonWith = (label: string) =>
-        [...container.querySelectorAll("button")].find((b) => b.textContent?.includes(label)) as
-          | HTMLButtonElement
-          | undefined;
-
-      // Setup CTA
       await React.act(async () => {
-        buttonWith("Set up CS Agent in Chat")!.click();
+        buttonWith("Update in Chat")!.click();
         await flushUi();
       });
-      assert(openChatClicks === 1, "Set up CS Agent in Chat invokes onOpenSetupChat");
+      assert(
+        sentPrompts[1] === "Update my WhatsApp CS Agent knowledge, FAQs, and tone",
+        "Update in Chat triggers update prompt",
+      );
 
-      // Resume knowledge_gap pause
+      // Expand inline Edit drawer, switch fallback policy, and save
       await React.act(async () => {
-        buttonWith("Resume AI")!.click();
+        buttonWith("Edit")!.click();
         await flushUi();
       });
-      assert(currentPauses.length === 0, "Resume AI clears active knowledge_gap pause");
-
-      // Switch fallback policy and save
       const fallbackSelect = container.querySelector(
         'select[aria-label="Fallback action"]',
       ) as HTMLSelectElement;
@@ -386,24 +414,105 @@ async function main() {
         await flushUi();
       });
       await React.act(async () => {
-        buttonWith("Save fallback policy")!.click();
+        buttonWith("Save policy")!.click();
         await flushUi();
       });
-      assert(currentPolicy.unknown_fallback === "silent", "Save fallback policy updates unknown_fallback");
+      assert(currentPolicy.unknown_fallback === "silent", "Save policy updates unknown_fallback");
 
-      // Run Debug Simulator inbound trigger
+      // Resume knowledge_gap pause from attention strip
       await React.act(async () => {
-        buttonWith("Trigger Inbound")!.click();
+        buttonWith("Resume AI")!.click();
+        await flushUi();
+      });
+      assert(currentPauses.length === 0, "Resume AI clears active knowledge_gap pause");
+
+      // Owner Debug view runs interactive simulator & expands traces accordion
+      React.act(() => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(WhatsAppAiControlSection, {
+              installId: "inst_waba",
+              isOwner: true,
+              activeProvider: "linked",
+              view: "debug",
+              onOpenSetupChat: (prompt) => {
+                sentPrompts.push(prompt);
+              },
+            }),
+          ),
+        );
+        await flushUi();
+      });
+
+      assert(
+        container.textContent?.includes("Test & Debug Simulator") &&
+          container.textContent?.includes("Run Test"),
+        "owner debug view renders Test & Debug Simulator",
+      );
+
+      await React.act(async () => {
+        buttonWith("Run Test")!.click();
         await flushUi();
       });
       assert(
-        container.textContent?.includes("Last Run: simulate_inbound (dry_run)") &&
-          container.textContent?.includes("Recent Debug Traces (1)"),
-        "Debug trigger displays last run result & updated trace list",
+        container.textContent?.includes("Last Run: simulate_inbound (dry_run)"),
+        "Debug trigger displays last run result",
       );
+      await React.act(async () => {
+        buttonWith("Inspect trace & raw JSON")!.click();
+        await flushUi();
+      });
       assert(
-        calls.some((c) => c.includes("/debug/status")) && calls.some((c) => c.includes("/debug/trigger")),
-        "owner debug panel hit debug/status and debug/trigger endpoints",
+        container.textContent?.includes("debug:00000001@s.whatsapp.net") &&
+          calls.some((c) => c.includes("/debug/status")) &&
+          calls.some((c) => c.includes("/debug/trigger")),
+        "owner debug accordion displays traces and hit debug endpoints",
+      );
+
+      // Fresh onboarding view (no active routine) shows clean Start Setup in Chat hero + sends onboarding prompt
+      globalThis.fetch = (async () =>
+        jsonResponse({
+          viewer_role: "owner",
+          rules: [],
+          pauses: [],
+          policy: currentPolicy,
+          routines: [],
+        })) as typeof fetch;
+      React.act(() => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(WhatsAppAiControlSection, {
+              installId: "inst_waba",
+              isOwner: true,
+              activeProvider: "linked",
+              view: "ai",
+              onOpenSetupChat: (prompt) => {
+                sentPrompts.push(prompt);
+              },
+            }),
+          ),
+        );
+        await flushUi();
+      });
+      await React.act(async () => {
+        buttonWith("Start Setup in Chat")!.click();
+        await flushUi();
+      });
+      assert(
+        sentPrompts.at(-1) === "Set up my WhatsApp CS Agent",
+        "Start Setup in Chat dispatches real CS onboarding prompt",
       );
     } finally {
       React.act(() => {

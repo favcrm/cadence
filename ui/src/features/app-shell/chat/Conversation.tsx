@@ -17,6 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { AttachmentNamesContext, HomeToolFocusScope, HomeToolReceipt, isExternalToolDecision } from "../../home/TurnRichCards";
+import { SurfaceSenderContext } from "../../home/send";
 import { activityAfterStagedTool, attachmentNames, stagedInTurn } from "../../home/turnCards";
 import { api, ApiError } from "../../../lib/api";
 import { privateSessionGeneration, usingPrivateOperation, withPrivateOperation, type PrivateOperation } from "../../../lib/privateSession";
@@ -259,6 +260,8 @@ export interface AppPaneProps {
   /** CAD-2512: moves the live app page to a section/record (a same-app view card). */
   onShowRoute?: (route: { section: string; view: "list" | "new"; record_id: string | null; segment_id: string | null }) => void;
   onMediaTarget?: (target: MediaComposerTarget) => () => void;
+  /** Host-triggered one-shot prompt request (e.g., WABA CS Agent onboarding CTA). */
+  promptRequest?: { id: number; text: string } | null;
 }
 
 export default function Conversation(props: HomeListProps | AppPaneProps) {
@@ -767,7 +770,7 @@ function AppRow({
  * carry the route's installation and context; the daemon proves both and
  * stamps the verified binding on the entry.
  */
-function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, collapsed, onCollapsed, onOpenView, onShowRoute, onMediaTarget, onPendingDecision: reportPendingDecision, onWaitingChange }: AppPaneProps) {
+function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, collapsed, onCollapsed, onOpenView, onShowRoute, onMediaTarget, promptRequest = null, onPendingDecision: reportPendingDecision, onWaitingChange }: AppPaneProps) {
   const { locale, t, formatNumber } = useLocale();
   const paneRef = useRef<HTMLDivElement>(null);
   const { installId, descriptor } = mode;
@@ -1699,6 +1702,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
     attachments?: PendingAttachment[],
     mediaRefs?: { asset_id: string; revision: number; sha256: string }[],
     originalApp?: OutboxEnvelope["app"] | null,
+    explicitMessageId?: string,
   ): Promise<void> => {
     if (!canSend) return Promise.reject(new Error("sending is unavailable"));
     if (parseSlash(body) === "new") {
@@ -1721,7 +1725,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       setComposerNotice(text);
       return Promise.reject(new Error(text));
     }
-    const message = newMessageId();
+    const message = explicitMessageId ?? newMessageId();
     setSendError(null);
     setComposerNotice(null);
     const originKey = composerKey;
@@ -1784,6 +1788,33 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       throw error;
     }
   };
+
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const surfaceSender = useMemo(() => ({
+    canSend: canSend && convId !== null && binding.error === null,
+    draftScope: composerKey,
+    send: (text: string, message: string, ref: ThreadRef) => {
+      if (!canSend || convId === null || binding.error !== null) return;
+      void sendRef.current(text, [ref], undefined, undefined, undefined, message);
+    },
+  }), [canSend, convId, binding.error, composerKey]);
+
+  const handledPromptRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!promptRequest || handledPromptRef.current === promptRequest.id) return;
+    if (active.state === "loading") return;
+    if (canSend && binding.error === null && outboxFor(composerKey) === null) {
+      handledPromptRef.current = promptRequest.id;
+      void sendRef.current(promptRequest.text, []).then(() => engage()).catch(() => undefined);
+      return;
+    }
+    if (active.state === "ready" || active.state === "legacy") {
+      handledPromptRef.current = promptRequest.id;
+      setComposerDraft(composerKey, promptRequest.text);
+      requestComposerFocus(composerKey);
+    }
+  }, [promptRequest, active.state, canSend, binding.error, composerKey, engage]);
 
   const actor = useConversationActor(
     masterState,
@@ -2227,6 +2258,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       <AppActivityTranscriptContext.Provider value={decisionStore !== null}>
       <AttachmentNamesContext.Provider value={paneAttachmentNames}>
       <ViewScopeContext.Provider value={viewScope}>
+      <SurfaceSenderContext.Provider value={surfaceSender}>
       <ol className="app-chat-list" ref={listRef} onScroll={onListScroll} role="log" aria-live="polite" aria-relevant="additions" aria-label={t("Conversation messages")}>
         {(() => {
           const rows: ReactNode[] = [];
@@ -2377,6 +2409,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
           return rows;
         })()}
       </ol>
+      </SurfaceSenderContext.Provider>
       </ViewScopeContext.Provider>
       </AttachmentNamesContext.Provider>
       </AppActivityTranscriptContext.Provider>

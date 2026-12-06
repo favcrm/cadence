@@ -34,8 +34,30 @@ import {
   type WhatsAppProvider,
   type WhatsAppSettingsSnapshot,
 } from "./whatsappSettings";
-import WhatsAppAiControlSection from "./WhatsAppAiControlSection";
+import WhatsAppAiControlSection, { type WhatsAppSettingsTab } from "./WhatsAppAiControlSection";
 import "./whatsappSettings.css";
+
+function isDebugParamEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return new URLSearchParams(window.location.search).get("debug") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function chooseInitialTab(snapshot: WhatsAppSettingsSnapshot): WhatsAppSettingsTab {
+  if (snapshot.viewer_role === "owner" && isDebugParamEnabled()) return "debug";
+  const linkedConnected =
+    snapshot.active_provider === "linked" &&
+    snapshot.linked.available &&
+    effectiveLinkedState(snapshot.linked) === "connected";
+  const officialConnected =
+    snapshot.active_provider === "official" &&
+    snapshot.official.available &&
+    snapshot.official.connected;
+  return linkedConnected || officialConnected ? "ai" : "connection";
+}
 
 type LinkedConfirmKind = "pause" | "disconnect" | "relink" | "reset_conversations" | null;
 type OfficialConfirmKind = "pause" | "disconnect" | null;
@@ -225,7 +247,7 @@ export default function WhatsAppSettingsPanel({
   inboxHref?: string | null;
   onUnsupported: () => void;
   onSettingsChanged?: () => void;
-  onOpenSetupChat?: () => void;
+  onOpenSetupChat?: (prompt?: string) => void;
 }) {
   const t = useTranslate();
   const titleId = useId();
@@ -237,6 +259,11 @@ export default function WhatsAppSettingsPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [focusedMode, setFocusedMode] = useState<WhatsAppProvider>(initialMode ?? "linked");
   const modeInitializedRef = useRef(false);
+  const [activeTab, setActiveTab] = useState<WhatsAppSettingsTab>(() =>
+    isDebugParamEnabled() ? "debug" : "ai",
+  );
+  const tabInitializedRef = useRef(false);
+  const [dangerOpen, setDangerOpen] = useState(false);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -272,6 +299,8 @@ export default function WhatsAppSettingsPanel({
 
   useEffect(() => {
     modeInitializedRef.current = false;
+    tabInitializedRef.current = false;
+    setDangerOpen(false);
     setSnapshot(null);
     setLoading(true);
     setLoadError(null);
@@ -320,6 +349,10 @@ export default function WhatsAppSettingsPanel({
           modeInitializedRef.current = true;
           setFocusedMode(chooseInitialMode(next, initialMode));
         }
+        if (!tabInitializedRef.current) {
+          tabInitializedRef.current = true;
+          setActiveTab(chooseInitialTab(next));
+        }
         return next;
       } catch (err) {
         if (opts?.signal?.aborted || requestSeq.current !== seq) return null;
@@ -356,6 +389,8 @@ export default function WhatsAppSettingsPanel({
 
     modeInitializedRef.current = true;
     setFocusedMode("official");
+    tabInitializedRef.current = true;
+    setActiveTab("connection");
     setOfficialAuthUrl(null);
     if (outcome === "connected") {
       setActionError(null);
@@ -858,6 +893,12 @@ export default function WhatsAppSettingsPanel({
   const officialMeta = officialBadgeMeta(snapshot.official);
   const showIdleNudge = shouldShowLinkedIdleNudge(snapshot, focusedMode, nudgeDismissed || linkedUncertain);
   const busy = busyAction !== null;
+  const visibleTab: WhatsAppSettingsTab = !isOwner && activeTab === "debug" ? "ai" : activeTab;
+
+  const activeChannelMeta =
+    snapshot.active_provider === "official"
+      ? { label: t("Official"), status: t(officialMeta.tileLabel), tone: officialMeta.tone, dot: officialMeta.dot }
+      : { label: t("Linked"), status: t(linkedMeta.tileLabel), tone: linkedMeta.tone, dot: linkedMeta.dot };
 
   const qrString =
     isOwner &&
@@ -873,8 +914,6 @@ export default function WhatsAppSettingsPanel({
       ? linkedFailureHint(snapshot.linked.last_failure_reason, t)
       : null;
 
-  const replyModeLabel =
-    snapshot.reply_mode === "human-only" ? t("Human-only") : t("Copilot");
   const showLinkedDangerZone =
     focusedMode === "linked" &&
     isOwner &&
@@ -885,6 +924,11 @@ export default function WhatsAppSettingsPanel({
       effectiveState === "stopped" ||
       effectiveState === "disconnected" ||
       effectiveState === "reauthorization_required");
+  const effectiveDangerOpen =
+    dangerOpen ||
+    linkedConfirm === "reset_conversations" ||
+    linkedConfirm === "disconnect" ||
+    resetChallenge !== null;
   const otpRemainingSec = resetChallenge
     ? Math.max(0, Math.ceil((normalizeEpochMs(resetChallenge.expires_at) - otpNowMs) / 1000))
     : 0;
@@ -896,9 +940,15 @@ export default function WhatsAppSettingsPanel({
     <main className="wa-settings" aria-labelledby={titleId}>
       <header className="wa-head">
         <div className="wa-head-copy">
-          <h1 id={titleId}>{t("WhatsApp connection")}</h1>
+          <div className="wa-head-title-row">
+            <h1 id={titleId}>{t("WhatsApp Settings")}</h1>
+            <span className={`wa-badge ${activeChannelMeta.tone}`}>
+              <span className={`wa-dot ${activeChannelMeta.dot}`} aria-hidden="true" />
+              {activeChannelMeta.label} · {activeChannelMeta.status}
+            </span>
+          </div>
           <p className="wa-lead">
-            {t("Connect WhatsApp using either a linked device or the Official API.")}
+            {t("Configure your WhatsApp CS Agent, channel connection, and safety rules.")}
           </p>
         </div>
         {inboxHref ? (
@@ -907,6 +957,30 @@ export default function WhatsAppSettingsPanel({
           </Link>
         ) : null}
       </header>
+
+      <div className="wa-tabs" role="tablist" aria-label={t("WhatsApp Settings sections")}>
+        {(
+          [
+            { id: "ai", label: t("AI Agent") },
+            { id: "connection", label: t("Connection") },
+            ...(isOwner ? [{ id: "debug" as const, label: t("Debug") }] : []),
+          ] as ReadonlyArray<{ id: WhatsAppSettingsTab; label: string }>
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={visibleTab === tab.id}
+            className="wa-tab-btn"
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {visibleTab === "connection" ? (
+        <>
 
       <div
         className="wa-mode-picker"
@@ -1520,12 +1594,16 @@ export default function WhatsAppSettingsPanel({
                   <span className="wa-row-val">{t("Running · Pause anytime for $0/mo")}</span>
                 </div>
                 <div className="wa-row">
-                  <span className="wa-row-label">{t("Reply mode")}</span>
-                  <span className="wa-row-val">{replyModeLabel}</span>
-                </div>
-                <div className="wa-row">
                   <span className="wa-row-label">{t("Features")}</span>
                   <span className="wa-row-val">{t("Inbox & direct replies")}</span>
+                </div>
+                <div className="wa-row">
+                  <span className="wa-row-label">{t("AI automation")}</span>
+                  <span className="wa-row-val">
+                    <Button size="sm" variant="ghost" onClick={() => setActiveTab("ai")}>
+                      {t("Configure in AI Agent →")}
+                    </Button>
+                  </span>
                 </div>
               </div>
               {isOwner ? (
@@ -1541,11 +1619,21 @@ export default function WhatsAppSettingsPanel({
           )}
         </section>
         {showLinkedDangerZone ? (
-          <section className="wa-danger-card" aria-labelledby={dangerHeadingId}>
-            <div className="wa-danger-head">
-              <h3 id={dangerHeadingId}>{t("Danger zone")}</h3>
-              <span className="wa-danger-scope">{t("Linked device only")}</span>
-            </div>
+          <div className="wa-accordion" data-open={effectiveDangerOpen ? "true" : "false"}>
+            <button
+              type="button"
+              className="wa-accordion-trigger"
+              aria-expanded={effectiveDangerOpen}
+              onClick={() => setDangerOpen((open) => !open)}
+            >
+              <span className="wa-accordion-left">
+                <span className="wa-accordion-chevron" aria-hidden="true">▸</span>
+                <span id={dangerHeadingId}>{t("Danger zone")}</span>
+              </span>
+              <span className="wa-accordion-meta">{t("Reset conversations or disconnect device")}</span>
+            </button>
+            {effectiveDangerOpen && (
+            <div className="wa-accordion-body">
             <div className="wa-danger-rows">
               <div className="wa-danger-row">
                 <div className="wa-danger-row-head">
@@ -1752,7 +1840,9 @@ export default function WhatsAppSettingsPanel({
                 </div>
               ) : null}
             </div>
-          </section>
+            </div>
+            )}
+          </div>
         ) : null}
         </>
       ) : (
@@ -1983,13 +2073,17 @@ export default function WhatsAppSettingsPanel({
                   </div>
                 ) : null}
                 <div className="wa-row">
-                  <span className="wa-row-label">{t("Reply mode")}</span>
-                  <span className="wa-row-val">{replyModeLabel}</span>
-                </div>
-                <div className="wa-row">
                   <span className="wa-row-label">{t("Features")}</span>
                   <span className="wa-row-val">
                     {t("Inbox, Templates, Broadcasts & AI Agent")}
+                  </span>
+                </div>
+                <div className="wa-row">
+                  <span className="wa-row-label">{t("AI automation")}</span>
+                  <span className="wa-row-val">
+                    <Button size="sm" variant="ghost" onClick={() => setActiveTab("ai")}>
+                      {t("Configure in AI Agent →")}
+                    </Button>
                   </span>
                 </div>
               </div>
@@ -2129,14 +2223,18 @@ export default function WhatsAppSettingsPanel({
           ) : null}
         </section>
       )}
-
-      <WhatsAppAiControlSection
-        installId={installId}
-        isOwner={isOwner}
-        activeProvider={snapshot.active_provider}
-        onChanged={() => changedRef.current?.()}
-        onOpenSetupChat={onOpenSetupChat}
-      />
+        </>
+      ) : (
+        <WhatsAppAiControlSection
+          installId={installId}
+          isOwner={isOwner}
+          activeProvider={snapshot.active_provider}
+          view={visibleTab === "debug" ? "debug" : "ai"}
+          onSwitchTab={setActiveTab}
+          onChanged={() => changedRef.current?.()}
+          onOpenSetupChat={onOpenSetupChat}
+        />
+      )}
 
       <footer className="wa-privacy-foot">
         <IconLock size={13} />

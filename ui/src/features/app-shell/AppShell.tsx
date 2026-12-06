@@ -621,6 +621,8 @@ export default function AppShell({
   }, []);
   const [pendingDecision, setPendingDecision] = useState({ installId, pending: false });
   const [waitingReply, setWaitingReply] = useState(false);
+  const [appChatPrompt, setAppChatPrompt] = useState<{ id: number; text: string } | null>(null);
+  const promptSeqRef = useRef(0);
   // Re-key the reporter so cached permissions replay when the installation changes.
   const reportPendingDecision = useCallback((pending: boolean) => {
     setPendingDecision({ installId, pending });
@@ -1576,7 +1578,16 @@ export default function AppShell({
                     requestWhatsAppUnreadRefresh(installId);
                   }}
                   onOpenSetupChat={
-                    viewer.operator === true && !viewer.readOnly ? () => collapseChat(false) : undefined
+                    viewer.operator === true && !viewer.readOnly
+                      ? (prompt?: string) => {
+                          collapseChat(false);
+                          const trimmed = prompt?.trim();
+                          if (trimmed) {
+                            promptSeqRef.current += 1;
+                            setAppChatPrompt({ id: promptSeqRef.current, text: trimmed });
+                          }
+                        }
+                      : undefined
                   }
                 />
               ) : isSocial && children && contextAdoptionReady ? (
@@ -1638,6 +1649,7 @@ export default function AppShell({
             binding={binding}
             onFileUploadUnavailable={() => void chatProjection.refresh()}
             onMediaTarget={registerMediaTarget}
+            promptRequest={appChatPrompt}
             collapsed={chatCollapsed}
             onCollapsed={collapseChat}
             onPendingDecision={reportPendingDecision}
