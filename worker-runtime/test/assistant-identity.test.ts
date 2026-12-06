@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { assistantIdentityText } from "../src/assistant-identity.ts";
 import type { AssistantIdentityContext } from "../src/contract.ts";
 
-/** The established eleven-slug catalogue, in its established order. */
+/** The established twelve-slug catalogue, in its established order. */
 const AVATAR_LOOKS = [
   "builder",
   "guard",
@@ -15,6 +15,7 @@ const AVATAR_LOOKS = [
   "tester",
   "robot",
   "custom",
+  "whatsapp-cs",
 ] as const;
 
 type PersonalContext = Extract<AssistantIdentityContext, { scope: "personal" }>;

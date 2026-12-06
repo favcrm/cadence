@@ -353,6 +353,7 @@ export const LOOK_LABEL: Record<AvatarLook, string> = {
   tester: "Tester",
   robot: "Robot",
   custom: "Custom",
+  "whatsapp-cs": "WhatsApp CS",
 };
 
 /** The info control beside or around the actor's identity. Opens the

@@ -52,6 +52,7 @@ const AVATAR_LOOKS = [
   "tester",
   "robot",
   "custom",
+  "whatsapp-cs",
 ] as const;
 
 const IDENTITY_HEADING = "## Your private assistant profile";

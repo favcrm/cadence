@@ -120,7 +120,7 @@ async function main() {
   });
 
   const lookButtons = Array.from(host.querySelectorAll<HTMLButtonElement>("[data-assistant-look]"));
-  assert(lookButtons.length === 11, `expected 11 canonical avatar swatches, got ${lookButtons.length}`);
+  assert(lookButtons.length === 12, `expected 12 canonical avatar swatches, got ${lookButtons.length}`);
   assert(host.querySelectorAll("textarea").length === 0, "bootstrap card has no personality/preferences textarea");
 
   const guardBtn = host.querySelector<HTMLButtonElement>('[data-assistant-look="guard"]');

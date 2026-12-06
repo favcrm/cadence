@@ -2874,6 +2874,7 @@ Object.assign(zhTW, {
   "Tester": "測試",
   "Robot": "機器人",
   "Custom": "自訂",
+  "WhatsApp CS": "WhatsApp 客服",
 });
 
 Object.assign(zhTW, {
