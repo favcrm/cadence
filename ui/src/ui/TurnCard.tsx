@@ -42,6 +42,7 @@ export type TurnCardRegionProps = Shared & {
   label: string;
   kindLabel?: ReactNode;
   status?: CardStatus;
+  headerAction?: ReactNode;
   footer?: ReactNode;
   /** Class for the body wrapper, kept for callers whose layout keys off it. */
   bodyClassName?: string;
@@ -99,6 +100,7 @@ export const TurnCard = forwardRef<HTMLElement, TurnCardProps>(function TurnCard
     kindLabel,
     subject,
     status,
+    headerAction,
     footer,
     density = "full",
     bodyClassName,
@@ -106,7 +108,7 @@ export const TurnCard = forwardRef<HTMLElement, TurnCardProps>(function TurnCard
     children,
     ...rest
   } = props;
-  const hasHead = icon !== undefined || kindLabel !== undefined || subject !== undefined || status !== undefined;
+  const hasHead = icon !== undefined || kindLabel !== undefined || subject !== undefined || status !== undefined || headerAction !== undefined;
   return (
     <section
       ref={ref}
@@ -131,6 +133,7 @@ export const TurnCard = forwardRef<HTMLElement, TurnCardProps>(function TurnCard
                 {status.text}
               </span>
             )}
+            {headerAction}
           </div>
         )}
         {children}

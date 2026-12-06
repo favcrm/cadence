@@ -1,9 +1,11 @@
-import { useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { useTranslate } from "../../lib/locale";
 import { useWriteBlock } from "../auth/WriteGate";
 import { resources } from "../../lib/resources";
 import { carriesSecret } from "../app-shell/chat/directive";
-import { TurnCard, type CardDensity, type CardTone } from "../../ui/TurnCard";
+import { TurnCard, type CardDensity, type CardStatus, type CardTone } from "../../ui/TurnCard";
+import { openAgentSurface } from "../canvas/canvasStore";
+import { createSurfaceControls, readOnlySurfaceKind, useAgentSurfaceView, type AgentSurfaceView, type SurfaceControls } from "./surfaceCanvas";
 import AgentForm from "./AgentForm";
 import { memberSurfaceRef, sendToMaster, SurfaceSenderContext } from "./send";
 import { newMessageId, type FormStatus, type ThreadEntry } from "./thread";
@@ -30,10 +32,12 @@ import {
   readTableRows,
   surfaceHasSubmit,
   surfaceTitle,
+  surfaceTitleComponent,
   wholeShares,
   type BreakdownItem,
   type ChatV2Surface,
   type KpiItem,
+  type ReadOnlySurfaceKind,
   type SeriesPoint,
 } from "./surfaceModel";
 
@@ -101,17 +105,9 @@ function ChatV2SurfaceCard({
   if (hasBreakdown) {
     return <BreakdownCard entry={entry} surface={surface} status={status} density={density} />;
   }
-  const hasMetrics = surface.order.some((c) => c.component === "MetricStrip" || c.component === "MiniChart");
-  if (hasMetrics) {
-    return <MetricsCard surface={surface} density={density} />;
-  }
-  const hasTable = surface.order.some((c) => c.component === "DataTable");
-  if (hasTable) {
-    return <DataTableCard surface={surface} density={density} onOpenIssue={onOpenIssue} />;
-  }
-  const hasCompare = surface.order.some((c) => c.component === "OptionCompare");
-  if (hasCompare) {
-    return <CompareCard surface={surface} density={density} />;
+  const kind = readOnlySurfaceKind(surface);
+  if (kind) {
+    return <ReadOnlySurfaceCard entry={entry} surface={surface} kind={kind} density={density} onOpenIssue={onOpenIssue} />;
   }
   if (!surfaceHasSubmit(surface)) {
     return (
@@ -123,15 +119,96 @@ function ChatV2SurfaceCard({
   return <AgentForm entry={entry} status={status} density={density} />;
 }
 
-function MetricsCard({ surface, density }: { surface: ChatV2Surface; density: CardDensity }) {
+type ReadOnlyBodyProps = {
+  surface: ChatV2Surface;
+  controls: SurfaceControls;
+  density: CardDensity;
+  headerAction?: ReactNode;
+  snapshot?: boolean;
+  onOpenIssue?: (id: string) => void;
+};
+
+function ReadOnlySurfaceCard({ entry, surface, kind, density, onOpenIssue }: {
+  entry: ThreadEntry;
+  surface: ChatV2Surface;
+  kind: ReadOnlySurfaceKind;
+  density: CardDensity;
+  onOpenIssue?: (id: string) => void;
+}) {
+  const t = useTranslate();
+  const view = useAgentSurfaceView(entry, surface, kind);
+  const localControls = useRef<SurfaceControls | null>(null);
+  const controls = view?.controls ?? (localControls.current ??= createSurfaceControls());
+  const title = surfaceTitle(surface) || (kind === "metrics" ? t("Metrics") : kind === "table" ? t("Table") : t("Comparison"));
+  const headerAction = view ? (
+    <button type="button" className="chip chip-sans chip-btn surface-canvas-open" aria-label={`${t("Open in canvas")}: ${title}`} onClick={(e) => openAgentSurface(view, title, e.currentTarget)}>
+      {t("Open in canvas")}
+    </button>
+  ) : undefined;
+  return <ReadOnlySurfaceBody kind={kind} surface={surface} controls={controls} density={density} headerAction={headerAction} onOpenIssue={onOpenIssue} />;
+}
+
+export function AgentSurfaceSnapshot({ view, onOpenIssue }: { view: AgentSurfaceView; onOpenIssue?: (id: string) => void }) {
+  return <ReadOnlySurfaceBody kind={view.kind} surface={view.surface} controls={view.controls} density="full" snapshot onOpenIssue={onOpenIssue} />;
+}
+
+function ReadOnlySurfaceBody({ kind, ...props }: ReadOnlyBodyProps & { kind: ReadOnlySurfaceKind }) {
+  if (kind === "metrics") return <MetricsCard {...props} />;
+  if (kind === "table") return <DataTableCard {...props} />;
+  return <CompareCard {...props} />;
+}
+
+function SurfaceFrame({ surface, snapshot, kind, density, label, status, icon, headerAction, children }: {
+  surface: ChatV2Surface;
+  snapshot?: boolean;
+  kind: ReadOnlySurfaceKind;
+  density: CardDensity;
+  label: string;
+  status?: CardStatus;
+  icon: ReactNode;
+  headerAction?: ReactNode;
+  children: ReactNode;
+}) {
+  const { title, context } = useMemo(() => {
+    const heading = surfaceTitleComponent(surface);
+    const value = heading ? resolve(heading.text, surface.data) : undefined;
+    const title = typeof value === "string" ? value.trim() : "";
+    let context: ReactNode[] | undefined;
+    for (const component of surface.order) {
+      if (component.component === "Divider") {
+        (context ??= []).push(<hr key={component.id} className="agentform-hr" />);
+      } else if (component !== heading && component.component === "Text") {
+        const text = resolve(component.text, surface.data);
+        if (typeof text !== "string" || !text.trim()) continue;
+        (context ??= []).push(<p key={component.id} className="agentform-lead whitespace-pre-wrap break-words">{text}</p>);
+      }
+    }
+    return { title, context };
+  }, [surface]);
+  if (snapshot) {
+    return <>
+      {status && <span className="turncard-status cv-agent-surface-status" data-tone={status.tone}>{status.text}</span>}
+      {context}
+      {children}
+    </>;
+  }
+  return (
+    <TurnCard kind={kind} density={density} className="card surface-card" data-kind={`surface-${kind}`}
+      label={title ? `${label}: ${title}` : label} kindLabel={label} subject={title || undefined}
+      status={status} icon={icon} headerAction={headerAction}>
+      {context}
+      {children}
+    </TurnCard>
+  );
+}
+
+function MetricsCard({ surface, controls, density, snapshot, headerAction }: ReadOnlyBodyProps) {
   const t = useTranslate();
   const strip = surface.order.find((c) => c.component === "MetricStrip");
   const chart = surface.order.find((c) => c.component === "MiniChart");
-  const title = surfaceTitle(surface);
   const windows = useMemo(() => (strip?.windows ? readMetricWindows(resolve(strip.windows, surface.data)) : []), [strip, surface.data]);
-  const [selectedWin, setSelectedWin] = useState<string>(() =>
-    typeof strip?.window === "string" ? strip.window : windows[0]?.window ?? "",
-  );
+  const controlState = useSyncExternalStore(controls.subscribe, controls.getSnapshot, controls.getSnapshot);
+  const selectedWin = controlState.window ?? (typeof strip?.window === "string" ? strip.window : windows[0]?.window ?? "");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const activeWin = windows.find((w) => w.window === selectedWin);
@@ -144,15 +221,9 @@ function MetricsCard({ surface, density }: { surface: ChatV2Surface; density: Ca
   const badge = selectedWin || (typeof strip?.window === "string" ? strip.window : undefined);
 
   return (
-    <TurnCard
-      kind="metrics"
-      density={density}
-      className="card surface-card"
-      data-kind="surface-metrics"
-      label={title ? `${t("Metrics")}: ${title}` : t("Metrics")}
-      kindLabel={t("Metrics")}
-      subject={title ?? undefined}
-      status={badge ? { text: badge, tone: "info" } : undefined}
+    <SurfaceFrame
+      surface={surface} kind="metrics" density={density} snapshot={snapshot} label={t("Metrics")}
+      status={badge && (!snapshot || windows.length <= 1 || !activeWin) ? { text: badge, tone: "info" } : undefined} headerAction={headerAction}
       icon={
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
           <path d="M2.5 13.5h11M4.5 11V7.5M8 11V4.5M11.5 11V6" />
@@ -168,7 +239,7 @@ function MetricsCard({ surface, density }: { surface: ChatV2Surface; density: Ca
                 type="button"
                 aria-pressed={w.window === selectedWin}
                 onClick={() => {
-                  setSelectedWin(w.window);
+                  controls.update({ window: w.window });
                   setHoverIdx(null);
                 }}
               >
@@ -219,7 +290,7 @@ function MetricsCard({ surface, density }: { surface: ChatV2Surface; density: Ca
           <MiniBarLineSvg series={series} onHover={setHoverIdx} />
         </div>
       )}
-    </TurnCard>
+    </SurfaceFrame>
   );
 }
 
@@ -553,20 +624,16 @@ function BreakdownCard({
   );
 }
 
-function DataTableCard({
-  surface,
-  density,
-  onOpenIssue,
-}: {
-  surface: ChatV2Surface;
-  density: CardDensity;
-  onOpenIssue?: (id: string) => void;
-}) {
+function DataTableCard({ surface, controls, density, snapshot, headerAction, onOpenIssue }: ReadOnlyBodyProps) {
   const t = useTranslate();
   const tbl = surface.order.find((c) => c.component === "DataTable")!;
-  const title = surfaceTitle(surface);
   const columns = useMemo(() => readTableColumns(tbl.columns), [tbl.columns]);
   const rows = useMemo(() => readTableRows(resolve(tbl.rows, surface.data)), [tbl.rows, surface.data]);
+  const rowKeys = useMemo(() => {
+    const keys = new Map<Record<string, unknown>, number>();
+    rows.forEach((row, index) => keys.set(row, index));
+    return keys;
+  }, [rows]);
   const filterCol = typeof tbl.filterColumn === "string" ? tbl.filterColumn : undefined;
   const disclosureKey = typeof tbl.disclosureKey === "string" ? tbl.disclosureKey : undefined;
   const totalCount = typeof tbl.totalCount === "number" ? tbl.totalCount : undefined;
@@ -581,9 +648,10 @@ function DataTableCard({
     return [...seen];
   }, [rows, filterCol]);
 
-  const [filterVal, setFilterVal] = useState("__all__");
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortAsc, setSortAsc] = useState(true);
+  const controlState = useSyncExternalStore(controls.subscribe, controls.getSnapshot, controls.getSnapshot);
+  const filterVal = controlState.filter ?? "__all__";
+  const sortKey = controlState.sort?.key ?? null;
+  const sortAsc = controlState.sort?.asc ?? true;
 
   const visibleRows = useMemo(
     () => filterAndSortRows(rows, filterCol, filterVal, sortKey, sortAsc),
@@ -626,15 +694,9 @@ function DataTableCard({
   };
 
   return (
-    <TurnCard
-      kind="table"
-      density={density}
-      className="card surface-card"
-      data-kind="surface-table"
-      label={title ? `${t("Table")}: ${title}` : t("Table")}
-      kindLabel={t("Table")}
-      subject={title ?? undefined}
-      status={{ text: countText, tone: "muted" }}
+    <SurfaceFrame
+      surface={surface} kind="table" density={density} snapshot={snapshot} label={t("Table")}
+      status={{ text: countText, tone: "muted" }} headerAction={headerAction}
       icon={
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
           <rect x="2" y="3" width="12" height="10" rx="1.5" />
@@ -648,7 +710,7 @@ function DataTableCard({
             type="button"
             className="chip chip-sans chip-btn"
             aria-pressed={filterVal === "__all__"}
-            onClick={() => setFilterVal("__all__")}
+            onClick={() => controls.update({ filter: "__all__" })}
           >
             {t("All")} ({rows.length})
           </button>
@@ -658,7 +720,7 @@ function DataTableCard({
               type="button"
               className="chip chip-sans chip-btn"
               aria-pressed={filterVal === fv}
-              onClick={() => setFilterVal(fv)}
+              onClick={() => controls.update({ filter: fv })}
             >
               {fv}
             </button>
@@ -676,8 +738,7 @@ function DataTableCard({
                     <button
                       type="button"
                       onClick={() => {
-                        setSortAsc(sortKey === col.key ? !sortAsc : true);
-                        setSortKey(col.key);
+                        controls.update({ sort: { key: col.key, asc: sortKey === col.key ? !sortAsc : true } });
                       }}
                     >
                       {col.label} {sortKey === col.key ? (sortAsc ? "↑" : "↓") : ""}
@@ -690,8 +751,8 @@ function DataTableCard({
             </tr>
           </thead>
           <tbody>
-            {visibleRows.map((row, idx) => (
-              <tr key={idx}>
+            {visibleRows.map((row) => (
+              <tr key={rowKeys.get(row)}>
                 {columns.map((col, cIdx) => (
                   <td key={col.key} className={col.kind === "number" ? "num" : undefined}>
                     {renderCell(col, row, cIdx === 0)}
@@ -702,29 +763,21 @@ function DataTableCard({
           </tbody>
         </table>
       </div>
-    </TurnCard>
+    </SurfaceFrame>
   );
 }
 
-function CompareCard({ surface, density }: { surface: ChatV2Surface; density: CardDensity }) {
+function CompareCard({ surface, controls, density, snapshot, headerAction }: ReadOnlyBodyProps) {
   const t = useTranslate();
   const cmp = surface.order.find((c) => c.component === "OptionCompare")!;
-  const title = surfaceTitle(surface);
   const options = useMemo(() => readCompareOptions(resolve(cmp.options, surface.data)), [cmp.options, surface.data]);
-  const [selectedId, setSelectedId] = useState<string>(
-    () => options.find((o) => o.recommended)?.id ?? options[0]?.id ?? "",
-  );
+  const controlState = useSyncExternalStore(controls.subscribe, controls.getSnapshot, controls.getSnapshot);
+  const selectedId = controlState.option ?? (options.find((o) => o.recommended)?.id ?? options[0]?.id ?? "");
 
   return (
-    <TurnCard
-      kind="compare"
-      density={density}
-      className="card surface-card"
-      data-kind="surface-compare"
-      label={title ? `${t("Comparison")}: ${title}` : t("Comparison")}
-      kindLabel={t("Comparison")}
-      subject={title ?? undefined}
-      status={{ text: `${options.length} ${t("options")}`, tone: "muted" }}
+    <SurfaceFrame
+      surface={surface} kind="compare" density={density} snapshot={snapshot} label={t("Comparison")}
+      status={{ text: `${options.length} ${t("options")}`, tone: "muted" }} headerAction={headerAction}
       icon={
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
           <rect x="2" y="3" width="5" height="10" rx="1" />
@@ -741,7 +794,7 @@ function CompareCard({ surface, density }: { surface: ChatV2Surface; density: Ca
               type="button"
               className="surface-opt-card"
               aria-pressed={picked}
-              onClick={() => setSelectedId(opt.id)}
+              onClick={() => controls.update({ option: opt.id })}
             >
               <div className="surface-opt-head">
                 <strong>
@@ -766,6 +819,6 @@ function CompareCard({ surface, density }: { surface: ChatV2Surface; density: Ca
           );
         })}
       </div>
-    </TurnCard>
+    </SurfaceFrame>
   );
 }

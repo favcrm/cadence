@@ -7,6 +7,8 @@ import type * as AssistantComposerModule from "../src/features/app-shell/chat/As
 import type * as AssistantModelStateModule from "../src/features/app-shell/chat/assistantModelState";
 import type * as AgentSurfaceModule from "../src/features/home/AgentSurface";
 import type * as FormModelModule from "../src/features/home/formModel";
+import type * as CanvasDrawerModule from "../src/features/canvas/CanvasDrawer";
+import type * as CanvasStoreModule from "../src/features/canvas/canvasStore";
 import type * as MemberChatModule from "../src/features/home/MemberChat";
 import type * as MemberThreadModule from "../src/features/home/memberThread";
 import type * as LocaleModule from "../src/lib/locale";
@@ -246,11 +248,12 @@ async function main(): Promise<void> {
   const React = require<typeof ReactModule>("react");
   const { createRoot } = require<{ createRoot: (host: Element) => Root }>("react-dom/client");
   const { LocaleProvider } = require<typeof LocaleModule>("../src/lib/locale");
-  const { allowPrivateReads, resetPrivateSession } = require<typeof PrivateSessionModule>(
+  const { allowPrivateReads, pausePrivateReads, resetPrivateSession } = require<typeof PrivateSessionModule>(
     "../src/lib/privateSession",
   );
   const MemberChat = require<typeof MemberChatModule>("../src/features/home/MemberChat").default;
   const AgentSurface = require<typeof AgentSurfaceModule>("../src/features/home/AgentSurface").default;
+  const CanvasDrawer = require<typeof CanvasDrawerModule>("../src/features/canvas/CanvasDrawer").default;
   const { resources } = require<typeof ResourcesModule>("../src/lib/resources");
   const AssistantComposer = require<typeof AssistantComposerModule>(
     "../src/features/app-shell/chat/AssistantComposer",
@@ -411,7 +414,7 @@ async function main(): Promise<void> {
   const { ACTION_MARK } = require<typeof FormModelModule>("../src/features/home/formModel");
   const findButton = (label: string) =>
     Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === label);
-  const mountMemberSurface = async (scope: string) => {
+  const mountMemberSurface = async (scope: string, canvas = false) => {
     const root = createRoot(host);
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const stateRead = new Promise<void>((resolve, reject) => {
@@ -420,9 +423,10 @@ async function main(): Promise<void> {
     });
     try {
       await React.act(async () => {
-        root.render(React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
-          scope, readOnly: false, onOpenIssue: () => undefined,
-        })));
+        root.render(React.createElement(LocaleProvider, null,
+          React.createElement(MemberChat, { scope, readOnly: false, onOpenIssue: () => undefined }),
+          canvas ? React.createElement(CanvasDrawer, { hosted: true }) : null,
+        ));
       });
       await React.act(async () => {
         // Await the scheduled request instead of assuming mount `act` ran the timer.
@@ -559,6 +563,186 @@ async function main(): Promise<void> {
   const readOnlyAnswer = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Send answer");
   assert(readOnlyAnswer?.disabled, "read-only member cannot submit the form");
   await React.act(async () => { readOnlyRoot.unmount(); });
+
+  // A member's projected history supplies identity, never the model's reusable surfaceId.
+  const snapshot = (title: string, form: string | null, content: Record<string, unknown>, extra?: { id: string; component: string; text?: string; variant?: string }) => ({
+    id: `csrid_${title}`, role: "agent", kind: "surface", text: title,
+    payload: {
+      ...(form ? { form } : {}),
+      a2ui: { createSurface: {
+        surfaceId: "same-model-id", catalogId: "https://cadencecloud.app/catalogs/chat/v2.json",
+        components: [
+          { id: "root", component: "Column", children: extra?.id === "auxiliary" ? ["title", "content", "auxiliary"] : ["title", "content"] },
+          { id: "title", component: "Text", text: title },
+          ...(extra ? [extra] : []),
+          { id: "content", ...content },
+        ],
+      } },
+    },
+  });
+  const checked = [{ label: "Checked", value: "2" }];
+  const metric = { component: "MetricStrip", items: checked, windows: [
+    { window: "Day", kpis: checked },
+    { window: "Week", kpis: [{ label: "Checked", value: "7" }] },
+  ] };
+  const first = { id: "first", title: "First", details: [{ label: "Trade-off", value: "Faster" }] };
+  const second = { id: "second", title: "Second", details: [{ label: "Trade-off", value: "Cheaper" }] };
+  const table = {
+    component: "DataTable", filterColumn: "group", disclosureKey: "note", totalCount: 12,
+    columns: [{ key: "item", label: "Check", sortable: true }, { key: "group", label: "Group" }],
+    rows: [
+      { item: "Zulu", group: "Hot", note: "Zulu detail" },
+      { item: "Alpha", group: "Hot", note: "Alpha detail" },
+      { item: "Other", group: "Cold", note: "Other detail" },
+    ],
+  };
+  historyEntries = [
+    snapshot("Signal", "01234567-89ab-4def-8123-456789abc001", metric),
+    snapshot("Checks", "01234567-89ab-4def-8123-456789abc002", table),
+    snapshot("Choices", "01234567-89ab-4def-8123-456789abc003", {
+      component: "OptionCompare", options: [first, second],
+    }),
+    snapshot("Legacy snapshot", null, metric),
+    snapshot("Unsupported snapshot", "01234567-89ab-4def-8123-456789abc004", { component: "Badge" }),
+    snapshot("Malformed metric", "01234567-89ab-4def-8123-456789abc005", { component: "MetricStrip" }),
+    snapshot("Mixed metric", "01234567-89ab-4def-8123-456789abc006", metric, { id: "auxiliary", component: "Badge" }),
+    snapshot("Fixed window", "01234567-89ab-4def-8123-456789abc007", { component: "MetricStrip", window: "Previous month", items: checked },
+      { id: "auxiliary", component: "Text", variant: "caption", text: "Verified runs only" }),
+    snapshot("Second table", "01234567-89ab-4def-8123-456789abc008", { ...table, rows: [{ item: "Second check", group: "Hot", note: "Second detail" }] }),
+    snapshot("Base timeframe", "01234567-89ab-4def-8123-456789abc014", { ...metric, window: "Previous half year" }),
+    snapshot("Empty table", "01234567-89ab-4def-8123-456789abc009", { ...table, rows: [], totalCount: 0 }),
+    snapshot("Partial window", "01234567-89ab-4def-8123-456789abc010", { ...metric, windows: [{ window: "Day", kpis: [...checked, { label: "Missing value" }] }] }),
+    snapshot("Partial series", "01234567-89ab-4def-8123-456789abc011", { ...metric, windows: [{ window: "Day", kpis: checked, series: [{ label: "First", value: 1 }, { label: "Missing value" }] }] }),
+    snapshot("Partial comparison", "01234567-89ab-4def-8123-456789abc012", { component: "OptionCompare", options: [{ ...first, details: [...first.details, { label: "Missing value" }] }, second] }),
+    snapshot("Duplicate component", "01234567-89ab-4def-8123-456789abc013", metric, { id: "content", component: "Badge" }),
+    snapshot("Object table cell", "01234567-89ab-4def-8123-456789abc015", { ...table, rows: [{ item: { label: "Invalid" }, group: "Hot" }] }),
+    snapshot("Missing table cell", "01234567-89ab-4def-8123-456789abc016", { ...table, rows: [{ group: "Hot" }] }),
+    snapshot("Invalid chart secondary", "01234567-89ab-4def-8123-456789abc017", {
+      component: "MiniChart", data: [{ label: "Day", value: 7, secondary: "bad" }],
+    }),
+    snapshot("Invalid window secondary", "01234567-89ab-4def-8123-456789abc018", {
+      ...metric, windows: [{ window: "Day", kpis: checked, series: [{ label: "Day", value: 7, secondary: "bad" }] }],
+    }),
+    snapshot("Invalid KPI delta", "01234567-89ab-4def-8123-456789abc019", {
+      ...metric, items: [{ label: "Checked", value: "2", delta: 3 }],
+    }),
+    snapshot("Valid chart secondary", "01234567-89ab-4def-8123-456789abc020", {
+      component: "MiniChart", data: [{ label: "Day", value: 7, secondary: 0 }],
+    }),
+    snapshot("Numeric disclosure column", "01234567-89ab-4def-8123-456789abc021", {
+      component: "DataTable", columns: [{ key: "amount", label: "Amount", kind: "number" }], rows: [{ amount: 42 }], disclosureKey: "amount",
+    }),
+    snapshot("Too many KPIs", "01234567-89ab-4def-8123-456789abc022", {
+      component: "MetricStrip", items: Array.from({ length: 9 }, (_, index) => ({ label: `KPI ${index}`, value: "1" })),
+    }),
+    snapshot("Unknown KPI field", "01234567-89ab-4def-8123-456789abc023", {
+      component: "MetricStrip", items: [{ ...checked[0], unexpected: "data" }],
+    }),
+    snapshot("Single unnamed window", "01234567-89ab-4def-8123-456789abc024", {
+      ...metric, windows: [{ window: "", kpis: [{ label: "Unnamed-window KPI", value: "17" }] }],
+    }),
+  ];
+  const canvasRoot = await mountMemberSurface(`${scope}:canvas`, true);
+  const canvasDrawer = () => host.querySelector<HTMLElement>("[data-canvas-drawer]");
+  const click = async (button: HTMLButtonElement | undefined | null) => {
+    assert(button && !button.disabled, "the expected control is available");
+    await React.act(async () => { button.click(); });
+  };
+  const buttonIn = (parent: Element | null, name: string) => Array.from(parent?.querySelectorAll("button") ?? [])
+    .find((button) => button.getAttribute("aria-label") === name ||
+      (button.querySelector(".surface-opt-head strong") ?? button).textContent?.replace(/^✓\s*/, "").trim() === name);
+  const signal = buttonIn(host, "Open in canvas: Signal");
+  const checks = buttonIn(host, "Open in canvas: Checks");
+  const choices = buttonIn(host, "Open in canvas: Choices");
+  assert(signal && checks && choices && !canvasDrawer() &&
+    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 10,
+  "only complete, supported, identified read-only history cards offer Open; legitimate empty tables still qualify");
+  for (const title of ["Object table cell", "Missing table cell", "Invalid chart secondary", "Invalid window secondary", "Invalid KPI delta", "Too many KPIs", "Unknown KPI field"]) {
+    assert(host.textContent?.includes(title) && !buttonIn(host, `Open in canvas: ${title}`), `${title} stays inline`);
+  }
+  const openedFrom = requests.length;
+  await click(buttonIn(host, "Open in canvas: Valid chart secondary"));
+  assert(canvasDrawer()?.querySelector(".surface-chart-legend")?.textContent?.includes("Secondary"),
+    "Canvas retains a valid chart's zero-valued secondary series");
+  await click(buttonIn(host, "Open in canvas: Numeric disclosure column"));
+  assert(canvasDrawer()?.querySelector("tbody td")?.textContent === "42" && !canvasDrawer()?.querySelector("details"),
+    "a numeric column that shares the disclosure key opens and retains its cell");
+  await click(signal);
+  await click(signal);
+  await click(buttonIn(canvasDrawer(), "Week"));
+  assert(buttonIn(signal.closest("section"), "Week")?.getAttribute("aria-pressed") === "true",
+    "Canvas timeframe also changes the originating metrics card");
+  await click(checks);
+  await click(buttonIn(canvasDrawer(), "Hot"));
+  await click(buttonIn(canvasDrawer(), "Check"));
+  const tableRows = Array.from(checks.closest("section")?.querySelectorAll("tbody td:first-child") ?? []).map((cell) => cell.firstChild?.textContent);
+  assert(JSON.stringify(tableRows) === JSON.stringify(["Alpha", "Zulu"]),
+    "Canvas table filter and sort also change the originating table");
+  assert(canvasDrawer()?.textContent?.includes("2 of 12"), "Canvas distinguishes displayed rows from the full result");
+  const firstDisclosure = canvasDrawer()?.querySelector<HTMLDetailsElement>("details");
+  assert(firstDisclosure, "the first table offers row details");
+  firstDisclosure.open = true;
+  await click(canvasDrawer()?.querySelector<HTMLButtonElement>("thead th:first-child button"));
+  const sortedDisclosures = Array.from(canvasDrawer()?.querySelectorAll<HTMLDetailsElement>("details") ?? []);
+  assert(sortedDisclosures[0]?.textContent?.includes("Zulu detail") && !sortedDisclosures[0].open &&
+    sortedDisclosures[1]?.textContent?.includes("Alpha detail") && sortedDisclosures[1].open,
+  "sorting moves the open disclosure with its original row");
+  sortedDisclosures[0].open = true; // The next table has the same stored row index as Zulu.
+  await click(buttonIn(host, "Open in canvas: Second table"));
+  const secondDisclosure = canvasDrawer()?.querySelector<HTMLDetailsElement>("details");
+  assert(secondDisclosure && !secondDisclosure.open, "switching tables does not carry over the other table's disclosure");
+  const fixed = buttonIn(host, "Open in canvas: Fixed window");
+  assert(fixed?.closest("section")?.textContent?.includes("Verified runs only"), "the chat card displays the metrics subtitle");
+  await click(fixed);
+  assert(canvasDrawer()?.textContent?.includes("Previous month") && canvasDrawer()?.textContent?.includes("Verified runs only"),
+    "Canvas shows the fixed timeframe and original subtitle");
+  await click(buttonIn(host, "Open in canvas: Base timeframe"));
+  assert(canvasDrawer()?.textContent?.includes("Previous half year"), "Canvas labels the base period before choosing an alternative");
+  await click(buttonIn(canvasDrawer(), "Day"));
+  assert(!canvasDrawer()?.textContent?.includes("Previous half year"), "a matching selector now names the displayed period");
+  await click(choices);
+  await click(buttonIn(canvasDrawer(), "Second"));
+  assert(buttonIn(choices.closest("section"), "Second")?.getAttribute("aria-pressed") === "true",
+    "comparison highlight is shared with the originating card");
+  assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 8, "each opened stored card has one tab despite sharing a model id");
+  await click(buttonIn(host, "Open in canvas: Single unnamed window"));
+  assert(canvasDrawer()?.textContent?.includes("Unnamed-window KPI") && !canvasDrawer()?.querySelector('[aria-label="Timeframe"]'),
+    "a canonical single unnamed window keeps its KPIs and needs no timeframe picker");
+  assert(requests.length === openedFrom, "opening and using snapshots issues no request or reply");
+  await React.act(async () => { pausePrivateReads(); });
+  assert(!canvasDrawer(), "a private-read pause immediately removes snapshots from the drawer");
+  await click(signal);
+  assert(!canvasDrawer(), "a stale open cannot reveal a snapshot during a private-read pause");
+  allowPrivateReads();
+  await click(signal);
+  assert(canvasDrawer(), "the same authenticated scope can reopen after the pause ends");
+  const { canvasSnapshot, openAgentSurface } = require<typeof CanvasStoreModule>("../src/features/canvas/canvasStore");
+  const beforeReset = canvasSnapshot();
+  const staleView = beforeReset.tabs.find((tab) => tab.id === beforeReset.active)?.agentSurface?.view;
+  assert(staleView, "capture the admitted Signal view before reset");
+  await React.act(async () => { resetPrivateSession(); });
+  assert(!canvasDrawer(), "confirmed identity reset independently closes open snapshots");
+  allowPrivateReads();
+  await React.act(async () => { canvasRoot.unmount(); });
+  const readmittedRoot = await mountMemberSurface(`${scope}:canvas:readmitted`, true);
+  const freshSignal = buttonIn(host, "Open in canvas: Signal");
+  assert(freshSignal && canvasSnapshot().conversation === staleView.conversation,
+    "the same stored card and conversation are visible after verification");
+  await React.act(async () => {
+    assert(!openAgentSurface(staleView, "Signal", freshSignal), "Canvas refuses the old view after reads are re-admitted in the same conversation");
+  });
+  await click(freshSignal);
+  assert(buttonIn(canvasDrawer(), "Day")?.getAttribute("aria-pressed") === "true",
+    "a newly admitted view of the same stored card opens without the old window selection");
+  await React.act(async () => { readmittedRoot.unmount(); });
+  const previousConversation = conversationId;
+  conversationId = "tc_member_canvas_other";
+  const changedRoot = await mountMemberSurface(`${scope}:canvas:next`, true);
+  const nextSignal = buttonIn(host, "Open in canvas: Signal");
+  assert(nextSignal && !canvasDrawer() && buttonIn(nextSignal.closest("section"), "Day")?.getAttribute("aria-pressed") === "true",
+    "a new private conversation does not inherit a tab or its prior selection");
+  await React.act(async () => { changedRoot.unmount(); });
+  conversationId = previousConversation;
   historyEntries = [];
 
   const memberRootForChat = createRoot(host);

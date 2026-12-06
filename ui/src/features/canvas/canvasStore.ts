@@ -43,11 +43,12 @@ import {
   type ProjectViewRef,
 } from "./boardView";
 import type { IssueRefTab, ProjectRefFilter, ProjectRefSection } from "../home/chatCards";
+import { isCurrentAgentSurface, onAgentSurfaceScopeChange, type AgentSurfaceView } from "../home/surfaceCanvas";
 import { clearSavedLayouts, TABS_LAYOUT, type PaneLayout, type Placement } from "./canvasLayout";
 
 export type ArtifactKind = "md" | "pdf" | "html" | "image" | "csv" | "docx" | "xlsx" | "pptx";
 /** A tab's kind includes views that are not versioned artifacts. */
-export type TabKind = ArtifactKind | "app" | "record" | "workbook" | "project" | "issue" | "transcript" | "incoming_delivery";
+export type TabKind = ArtifactKind | "app" | "record" | "workbook" | "project" | "issue" | "transcript" | "incoming_delivery" | "agent_surface";
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["md", "pdf", "html", "image", "csv", "docx", "xlsx", "pptx"];
 
 export interface TranscriptViewRef {
@@ -101,6 +102,8 @@ export interface CanvasTab {
   /** Set exactly for a live meeting transcript view (CAD-2924). */
   transcript?: TranscriptViewRef;
   incomingDelivery?: IncomingDelivery;
+  /** A read-only snapshot mounted from the active private Home. */
+  agentSurface?: { view: AgentSurfaceView; trigger: HTMLButtonElement };
   /** Set when opened from an issue reference row or tray reference. */
   sourceIssue?: SourceIssueLink;
   /** A retained chat attachment, not an artifact ID or URL. */
@@ -129,7 +132,8 @@ export const isArtifactTab = (tab: CanvasTab): tab is ArtifactTab =>
   tab.kind !== "project" &&
   tab.kind !== "issue" &&
   tab.kind !== "transcript" &&
-  tab.kind !== "incoming_delivery";
+  tab.kind !== "incoming_delivery" &&
+  tab.kind !== "agent_surface";
 
 /** The turn running in the thread, and what it is changing in the canvas. */
 export interface Working {
@@ -683,6 +687,24 @@ export function openWorkbook(conversation: string, attachment: { id: string; nam
   artifactFocused("user");
 }
 
+/** Open the stored snapshot as a tab, not as a feed item or an artifact. */
+export function openAgentSurface(view: AgentSurfaceView, title: string, trigger: HTMLButtonElement): boolean {
+  if (state.surface !== "home" || !isCurrentAgentSurface(view, state.conversation)) return false;
+  const index = state.tabs.findIndex((tab) => tab.id === view.key);
+  if (index >= 0 && state.tabs[index].agentSurface?.trigger === trigger && state.tabs[index].agentSurface?.view === view) {
+    focusTab(view.key);
+    return true;
+  }
+  const tab: CanvasTab = {
+    id: view.key, kind: "agent_surface", title, agentSurface: { view, trigger },
+    latest: 1, selected: 1, follow: false, versions: {}, turn: null,
+  };
+  const tabs = index < 0 ? [...state.tabs, tab] : state.tabs.map((existing, i) => i === index ? tab : existing);
+  set({ ...state, tabs, active: view.key, lastOpened: view.key, open: true });
+  artifactFocused("user");
+  return true;
+}
+
 /** Open (or focus) an installed app's screen from a resource link. A
  *  malformed reference opens nothing and says so. */
 export function openAppView(input: unknown, placement?: Placement): boolean {
@@ -807,10 +829,16 @@ export function showDrawer(): void {
   if (state.tabs.length > 0 && !state.open) set({ ...state, open: true });
 }
 
+onAgentSurfaceScopeChange(() => {
+  for (const tab of state.tabs) {
+    if (tab.agentSurface && !isCurrentAgentSurface(tab.agentSurface.view, state.conversation)) closeTab(tab.id);
+  }
+});
+
 // An uncertain session pauses reads immediately, even before an identity reset.
 onPrivateReadsPaused(() => {
   if (state.pdfOverlay) closePdfOverlay();
-  for (const tab of state.tabs) if (tab.workbook) closeTab(tab.id);
+  for (const tab of state.tabs) if (tab.workbook || tab.agentSurface) closeTab(tab.id);
 });
 
 // A confirmed identity change drops this conversation's tabs: titles and

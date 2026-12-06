@@ -77,6 +77,7 @@ import { consumeCanvasTemplateReview, onCanvasTemplateReview } from "../template
 import { closeDrawer as closeCanvas } from "../canvas/canvasStore";
 import { useSendHandoff } from "./sendHandoff";
 import { memberScope } from "./memberThread";
+import { AgentSurfaceScopeContext, useAgentSurfaceScope } from "./surfaceCanvas";
 import { CloudContentNotice, StreamBanner, ThreadTurn, time } from "./ThreadView";
 import { formatElapsed } from "./turnText";
 import CredentialRequestList from "../connections/CredentialRequestCard";
@@ -1283,6 +1284,12 @@ function MasterHome({
     !Object.hasOwn(master.data, "actor_identity") &&
     master.data.provider !== "cadence" && Boolean(master.data.endpoint_kind) &&
     master.data.endpoint_kind !== "durable_object";
+  const agentSurfaceScope = useAgentSurfaceScope(
+    operator === true && hosted !== null && loaded && !missing && thread.data?.cloudWithheld == null
+      ? homeConversation ?? null
+      : null,
+    hosted === true && !nativePublicMaster,
+  );
   const workspaceProfile = hosted === false || (hosted === true && operator === true && (
     nativePublicMaster || (homeProjection?.scope === "workspace" && homeProjection.conversation_id === homeConversation)
   ));
@@ -1804,6 +1811,7 @@ function MasterHome({
 
             <CredentialRequestList conversationId={homeConversation} enabled={credentialRequestsEnabled} className="mx-1" />
             <ImageConversation.Provider value={homeConversation ?? null}>
+            <AgentSurfaceScopeContext.Provider value={agentSurfaceScope}>
             <ThreadList
               items={items}
               conversation={homeConversation ?? null}
@@ -1820,6 +1828,7 @@ function MasterHome({
               queued={(master.data?.queue ?? []).map((q) => q.message)}
               stale={streamReconnecting && activeTurn}
             />
+            </AgentSurfaceScopeContext.Provider>
             </ImageConversation.Provider>
             <PrivateAppReviewCards enabled={decisions && !effectiveReadOnly && hosted === true} revision={lastSeq(thread.data) ?? 0} />
             {cmds.map((c) => (

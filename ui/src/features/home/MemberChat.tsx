@@ -37,6 +37,7 @@ import {
 } from "./memberThread";
 import { initialFollow, motionBehavior, onSend, type Follow } from "./scrollFollow";
 import { SurfaceSenderContext } from "./send";
+import { AgentSurfaceScopeContext, useAgentSurfaceScope } from "./surfaceCanvas";
 import { StreamBanner, ThreadTurn } from "./ThreadView";
 import {
   inFlightTurnKey,
@@ -321,6 +322,10 @@ export default function MemberChat({
   // wired to the canvas and the Browser tab explicitly.
   const conversationId = surface?.conversation ?? null;
   const available = surface?.ok === true;
+  const agentSurfaceScope = useAgentSurfaceScope(
+    available && loaded && thread.data?.conversation === conversationId && thread.data?.cloudWithheld == null ? conversationId : null,
+    true,
+  );
   // Member Home has no workspace approval rail. Its private reminders still
   // use the chat's decision drawer, scoped to the server-proven conversation.
   const reminders = useMemo(
@@ -783,6 +788,7 @@ export default function MemberChat({
               </div>
             ) : null}
             <ImageConversation.Provider value={surface?.conversation ?? null}>
+            <AgentSurfaceScopeContext.Provider value={agentSurfaceScope}>
             <Conversation
               mode={{ kind: "home" }}
               highlightSkillCommand
@@ -799,6 +805,7 @@ export default function MemberChat({
               onRetry={onRetry}
               onDiscard={onDiscard}
             />
+            </AgentSurfaceScopeContext.Provider>
             <BrowserCard />
             </ImageConversation.Provider>
           </div>
