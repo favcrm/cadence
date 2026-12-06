@@ -537,6 +537,8 @@ result. Model attempts include recorded stop reasons and structured failure
 status where available; a failed attempt does not imply a failed turn. The
 terminal settlement is shown on its placed input because Pi does not record
 the settlement time. Tool calls and results use the same correlation ID.
+A failed tool can include a reason code recorded by its host. If no code was
+recorded, the read does not infer one from tool output or older records.
 The read sends no prompts, reasoning, tool arguments/results, or provider error
 text and never starts work.
 
