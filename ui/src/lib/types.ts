@@ -1418,6 +1418,7 @@ export type Meta = Api.MetaResponse & {
   credential_requests?: boolean;
   app_automatic_updates?: boolean;
   app_private_removal?: boolean;
+  screen_launch_scope?: true;
   /** Authenticated tenant workspace selector for the copyable support reference. */
   support_workspace_id?: string;
   /** The Settings sections this board serves for this viewer. Absent: not stated. */

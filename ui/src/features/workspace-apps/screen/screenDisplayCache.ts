@@ -261,8 +261,10 @@ export function purgeDisplayCache(): void {
 
 onPrivateSessionReset(purgeDisplayCache);
 
-export async function hydrateDisplaySession(key: string): Promise<void> {
+export async function hydrateDisplaySession(key: string, operations?: readonly string[]): Promise<void> {
   admitDisplaySession(key);
+  // A frame that cannot receive cached observations need not wait for IndexedDB.
+  if (operations && !operations.some((operation) => READS.has(operation))) return;
   if (hydratedSession === key) return;
   if (typeof indexedDB === "undefined") {
     hydratedSession = key;

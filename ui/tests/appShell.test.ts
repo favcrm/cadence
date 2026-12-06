@@ -819,6 +819,85 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
   }
 }
 
+// Drive the ordinary outlet with a hosted member's scope. A usable frame, not
+// the loading indicator, is the result of a single negotiated request.
+{
+  const id = "install-launch";
+  const base = `/api/app-installations/${id}`;
+  const mount = `${base}/screens/main/mount`;
+  const digest = `sha256:${"a".repeat(64)}`;
+  const installation = {
+    ...generic, install_id: id, digest, executable: true, capabilities: {},
+    approval: { state: "approved" }, files: ["screens/main/screens.json"],
+  };
+  const contexts = [{
+    id: "default", install_id: id, digest, revision: 1, state: "active",
+    config: { schema: 1, label: "Reports", input_defaults: {} },
+  }];
+  const receipt = {
+    mount: `/api/app-screen/${"b".repeat(64)}`, generation: 1, bridge_nonce: "c".repeat(64), tag: "main",
+    host_contract: "screen-records.v1",
+    install_id: id, context_id: "default", digest,
+    action_token: "d".repeat(64), tools: [], operations: ["records.list"],
+    display_session_key: "e".repeat(64), display_scope_key: "f".repeat(64),
+    navigation: null, remote_images: [],
+  };
+  const previousFetch = globalThis.fetch;
+  try {
+    for (const test of ["fast", "older host", "ineligible", "access denied", "scope changed"] as const) {
+      const surface = document.createElement("div");
+      document.body.append(surface);
+      const launchRoot = createRoot(surface);
+      const calls: string[] = [];
+      globalThis.fetch = (async (input, init) => {
+        const path = String(input);
+        if (path === mount) {
+          const negotiated = new Headers(init?.headers).get("X-Cadence-Screen-Launch") === "scope-v1";
+          calls.push(negotiated ? "launch" : "mount");
+          if (!negotiated) return json(receipt, 201);
+          if (test === "ineligible") return json({ code: "screen_launch_scope_unavailable" }, 409);
+          if (test === "access denied") return json({ code: "screen_access_denied", message: "Access denied" }, 403);
+          return json({
+            scope: { installation, contexts },
+            receipt: test === "scope changed" ? { ...receipt, context_id: "other" } : receipt,
+          }, 201);
+        }
+        if (path === base) { calls.push("detail"); return json(installation); }
+        if (path === `${base}/contexts`) { calls.push("contexts"); return json({ contexts }); }
+        return previousFetch(input, init);
+      }) as typeof fetch;
+      try {
+        await React.act(async () => {
+          navigate("/apps/reports");
+          launchRoot.render(React.createElement(AppShell, {
+            installId: id,
+            viewer: { operator: false, readOnly: false, screenReader: true },
+            screenLaunch: test === "older host" ? undefined : { appName: "reports", tag: "main" },
+          }));
+        });
+        const frame = () => surface.querySelector<HTMLIFrameElement>("iframe");
+        if (test === "access denied" || test === "scope changed") {
+          const error = test === "access denied" ? "Access denied" : "Invalid screen launch receipt";
+          assert(surface.textContent?.includes(error), `${test}: the shell reports the failed launch`);
+          assert(!frame(), `${test}: no frame`);
+          equal(calls, ["launch"], `${test}: no second request to bypass the result`);
+        } else {
+          equal(new URL(frame()?.src ?? location.href).pathname, receipt.mount, `${test}: the receipt's frame is mounted`);
+          equal(frame()?.getAttribute("sandbox"), "allow-scripts", `${test}: the frame stays sandboxed`);
+          equal(calls, test === "fast" ? ["launch"]
+            : test === "older host" ? ["detail", "contexts", "mount"] : ["launch", "detail", "contexts", "mount"],
+          `${test}: startup does not request the same scope or mount twice`);
+        }
+      } finally {
+        await React.act(async () => { launchRoot.unmount(); });
+        surface.remove();
+      }
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+}
+
 console.log("app shell checks passed");
 }
 void main();

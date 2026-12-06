@@ -77,12 +77,14 @@ export default function Apps({
   installationsList,
   hosted = false,
   hostedRemovalEnabled: hostedRemovalPresentationEnabled = false,
+  warmAppOnIntent,
 }: {
   viewer: Viewer;
   /** Optional parent-supplied `/api/app-installations` list to avoid a duplicate read. */
   installationsList?: Installation[] | null;
   hosted?: boolean;
   hostedRemovalEnabled?: boolean;
+  warmAppOnIntent?: (installId: string, href: string) => boolean;
 }) {
   const { locale, t } = useLocale();
   const [revision, setRevision] = useState(0);
@@ -376,6 +378,9 @@ export default function Apps({
     if (installs !== null) return installationAppHref(installs, installation.install_id);
     return installedAppHref(installation.name);
   };
+  const warm = (installId: string, href: string) => {
+    if (!warmAppOnIntent?.(installId, href)) prefetchAppScope(installId);
+  };
 
   const settingsHref = (h: HomeInstallation): string | null =>
     isOp ? `/apps/manage/${encodeURIComponent(h.install_id)}` : null;
@@ -647,8 +652,8 @@ export default function Apps({
                                 href={openUrl}
                                 className="apps-pinned-open"
                                 onClick={() => opened(h.install_id)}
-                                onMouseEnter={() => prefetchAppScope(h.install_id)}
-                                onFocus={() => prefetchAppScope(h.install_id)}
+                                onMouseEnter={() => warm(h.install_id, openUrl)}
+                                onFocus={() => warm(h.install_id, openUrl)}
                                 aria-label={`${t("Open")} ${title}`}
                               >
                                 <AppGlyph name={h.name} icon={h.icon} title={title} size="sm" />
@@ -710,6 +715,7 @@ export default function Apps({
                           settingsHref={settingsHref(h)}
                           onPin={() => pin(h.install_id)}
                           onOpen={() => opened(h.install_id)}
+                          warm={warm}
                         />
                       ))}
                     </div>
@@ -813,6 +819,7 @@ function InstalledCard({
   settingsHref,
   onPin,
   onOpen,
+  warm,
 }: {
   h: HomeInstallation;
   updateHint: CatalogUpdateHint | null;
@@ -824,6 +831,7 @@ function InstalledCard({
   settingsHref: string | null;
   onPin: () => void;
   onOpen: () => void;
+  warm: (installId: string, href: string) => void;
 }) {
   const { locale, t } = useLocale();
   const state = h.attention.state;
@@ -860,7 +868,7 @@ function InstalledCard({
       href={href}
       note={t("No unique app page — see Manage")}
       onOpen={onOpen}
-      onPrefetch={() => prefetchAppScope(h.install_id)}
+      onPrefetch={href === null ? undefined : () => warm(h.install_id, href)}
       pinned={pinned}
       compact={layout === "list"}
       actions={<>

@@ -12,6 +12,7 @@ import { dropWorkspaceAppSnapshot, readAppScopeFresh, workspaceApps, type AppCon
 import AppLoadingSurface from "../workspace-apps/AppLoadingSurface";
 import { chatScreenFor } from "./chatScreen";
 import { screenTag } from "../workspace-apps/screen/screenProjection";
+import { readScreenLaunch, type PreparedScreenMount } from "../workspace-apps/screen/screenMount";
 import ScreenUnavailable from "../workspace-apps/screen/ScreenUnavailable";
 import { isSocialContent } from "../workspace-apps/socialContentSupport";
 import { readReturnDrawer, withoutConnectParams, withoutReturnDrawer } from "../workspace-apps/socialConnect";
@@ -156,6 +157,7 @@ export interface AppShellHeaderTargets {
 export default function AppShell({
   installId,
   initialTitle,
+  screenLaunch,
   viewer,
   children,
   onInstallation,
@@ -164,6 +166,8 @@ export default function AppShell({
   installId: string;
   /** Optional known app title from the board's installation list so breadcrumbs and loading states stay named immediately. */
   initialTitle?: string;
+  /** From the installed-app index; only the response supplies a fresh scope. */
+  screenLaunch?: { tag: string; appName: string };
   viewer: Viewer;
   header?: AppShellHeaderTargets;
   /** Installed screen receives only the trusted native chat handoff and
@@ -556,6 +560,9 @@ export default function AppShell({
     setScopeReload((n) => n + 1);
   }, []);
   const autoScopeRefreshRef = useRef<{ key: string; at: number } | null>(null);
+  const launchHintRef = useRef(screenLaunch);
+  launchHintRef.current = screenLaunch;
+  const preparedMount = useRef<{ key: string; mount: PreparedScreenMount } | null>(null);
   const [launcherRun, setLauncherRun] = useState<{ name: string; contextId: string; installDigest: string; contextRevision: number | null; contextDigest: string | null } | null>(null);
   // Context receipts are per operator/install/selection and per scoped
   // conversation visit. The browser selection only invalidates a receipt;
@@ -570,6 +577,7 @@ export default function AppShell({
     installId,
     viewer.operator,
     screenViewer,
+    viewer.readOnly,
     scopeReload,
     // CAD-2534: initial context adoption derives from the contexts response we
     // just fetched, so keeping `contextId` out avoids a Round-2 re-fetch.
@@ -773,7 +781,26 @@ export default function AppShell({
       };
     }
     setRequestLoading(true);
-    readAppScopeFresh(installId, controller.signal)
+    const hint = launchHintRef.current;
+    const launchHref = hrefRef.current;
+    let ownedMount: PreparedScreenMount | undefined;
+    const readScope = async (): Promise<[Installation, AppContext[]]> => {
+      const mayPrepare = (viewer.operator === true && !viewer.readOnly) || viewer.screenReader === true;
+      if (hint && mayPrepare && !launchHref.includes("?")) {
+        const launch = await readScreenLaunch({ installId, ...hint }, controller.signal);
+        if (launch) {
+          if (isCurrent() && hrefRef.current === launchHref) {
+            ownedMount = launch.mount;
+            preparedMount.current = { key: receiptKey, mount: ownedMount };
+          } else {
+            launch.mount.discard();
+          }
+          return launch.scope;
+        }
+      }
+      return readAppScopeFresh(installId, controller.signal);
+    };
+    readScope()
       .then(([next, nextContexts]) => {
         if (!isCurrent()) return;
         const search = hrefRef.current.split("?")[1] ?? "";
@@ -801,6 +828,7 @@ export default function AppShell({
       .catch((e: unknown) => {
         if (isCurrent()) {
           if (e instanceof ApiError && [401, 403, 404].includes(e.status)) {
+            if (e.status === 401 || e.status === 403) purgeDisplayCache();
             dropWorkspaceAppSnapshot(installId);
           }
           setLoadFailure({
@@ -815,9 +843,11 @@ export default function AppShell({
       });
     return () => {
       current = false;
+      ownedMount?.discard();
+      if (preparedMount.current?.key === receiptKey) preparedMount.current = null;
       controller.abort();
     };
-  }, [installId, receiptKey, screenViewer]);
+  }, [installId, receiptKey, screenViewer, viewer.operator, viewer.readOnly, viewer.screenReader]);
 
   // CAD-1519/CAD-1702: an app that mounts a screen (including Social's
   // native workspace) and has no active context gets its General context on
@@ -1591,6 +1621,7 @@ export default function AppShell({
                   onScreenDrawer={canDriveScreen ? onScreenDrawer : undefined} presentation={canDriveScreen && screenDrawer !== null ? "drawer" : "outlet"}
                   drawerTarget={independentOpen ? drawerTarget : null}
                   admitted={receiptReady && contextAdoptionReady && (viewer.operator === true && !viewer.readOnly || viewer.screenReader === true)}
+                  preparedMount={preparedMount.current?.key === receiptKey ? preparedMount.current.mount : undefined}
                   allowCrmLinkage={installation.name === "waba" && canDriveScreen}
                   onRefreshScope={autoRefreshScope}
                   suppressLoadingOverlay={true}
