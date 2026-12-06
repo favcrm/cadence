@@ -11795,3 +11795,33 @@ fn assistant_allowlist_permits_review_request_dispatch_and_retry_only() {
         );
     }
 }
+
+#[test]
+fn team_invite_accepts_valid_project_grants_and_rejects_malformed_predispatch() {
+    use super::team::team_argument_shape;
+
+    let valid = json!({
+        "email": "dev@example.test",
+        "role": "member",
+        "project_grants": [
+            {"project": "alpha", "role": "owner"},
+            {"project": "docs-1", "role": "viewer"}
+        ]
+    });
+    team_argument_shape("team_invite", valid.as_object().unwrap())
+        .expect("valid project_grants should pass argument shape");
+
+    for bad in [
+        json!({"email": "dev@example.test", "role": "member", "project_grants": []}),
+        json!({"email": "dev@example.test", "role": "member", "project_grants": "alpha"}),
+        json!({"email": "dev@example.test", "role": "member", "project_grants": [{"project": "alpha", "role": "admin"}]}),
+        json!({"email": "dev@example.test", "role": "member", "project_grants": [{"project": "BadSlug", "role": "member"}]}),
+        json!({"email": "dev@example.test", "role": "member", "project_grants": [{"project": "alpha", "role": "member", "extra": true}]}),
+        json!({"email": "dev@example.test", "role": "member", "project_grants": [{"project": "alpha", "role": "member"}, {"project": "alpha", "role": "viewer"}]}),
+        json!({"email": "dev@example.test", "role": "member", "unknown": 1}),
+    ] {
+        let err = team_argument_shape("team_invite", bad.as_object().unwrap())
+            .expect_err("malformed project_grants must be refused pre-dispatch");
+        assert_eq!(err.kind(), "rejected", "{bad}: {err}");
+    }
+}

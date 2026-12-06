@@ -2031,6 +2031,9 @@ pub(crate) enum TeamAction {
         /// Role to grant: `owner` or `member`.
         #[arg(long, value_enum, default_value = "member")]
         role: TeamRole,
+        /// Initial project access grant (`key` or `key:role`, where role is `owner`, `member`, or `viewer`). Repeatable.
+        #[arg(long = "project", value_name = "KEY[:ROLE]")]
+        project: Vec<String>,
     },
     /// Revoke one invitation by its id. Owner only.
     #[command(name = "revoke-invite")]
