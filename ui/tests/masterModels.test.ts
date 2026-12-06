@@ -107,6 +107,8 @@ equal(restingStatus("waiting_input"), null, "an unlisted state is not rounded up
         is_default: true,
         efforts: [],
         default_effort: null,
+        supports_images: true,
+        max_images: 4,
       },
       {
         id: "thinkingmachines/inkling-2-mini",
@@ -114,14 +116,26 @@ equal(restingStatus("waiting_input"), null, "an unlisted state is not rounded up
         is_default: false,
         efforts: ["low", "medium", "high"],
         default_effort: "low",
+        supports_images: false,
+        max_images: null,
       },
     ],
     efforts: ["low", "medium", "high"],
   });
   equal(parsed.models[0].isDefault, true, "is_default parsed");
   equal(parsed.models[0].efforts, [], "empty efforts preserved");
+  equal(parsed.models[0].supportsImages, true, "supports_images true parsed");
+  equal(parsed.models[0].maxImages, 4, "max_images parsed");
   equal(parsed.models[1].efforts, ["low", "medium", "high"], "per-model efforts preserved");
   equal(parsed.models[1].defaultEffort, "low", "default_effort parsed");
+  equal(parsed.models[1].supportsImages, false, "supports_images false parsed");
+  equal(parsed.models[1].maxImages, null, "max_images null preserved");
+
+  const legacyParsed = masterModelsOptions({
+    models: [{ id: "legacy-model" }],
+  });
+  equal(legacyParsed.models[0].supportsImages, null, "omitted supports_images stays null");
+  equal(legacyParsed.models[0].maxImages, null, "omitted max_images stays null");
 
   equal(filterModelOptions(parsed.models, "").length, 2, "blank query keeps all");
   equal(filterModelOptions(parsed.models, "inkling").map((m) => m.id), ["thinkingmachines/inkling-2-mini"], "matches label");

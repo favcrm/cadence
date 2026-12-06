@@ -183,6 +183,29 @@ export interface ComposerProps {
   modelControls?: ReactNode;
   /** Hosted assistant drafts can opt in; human-to-human threads do not. */
   textAssist?: boolean;
+  /** True/false when the active model's image-input support is known; null/undefined when unknown. */
+  activeModelSupportsImages?: boolean | null;
+  /** Opens the model picker so a user with a staged image on a text-only model can switch. */
+  onRequestSwitchModel?: () => void;
+}
+
+const COMPOSER_IMAGE_EXTS: ReadonlySet<string> = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "gif",
+  "svg",
+  "heic",
+  "heif",
+]);
+
+function isComposerImageItem(item: AttachItem): boolean {
+  if (item.status === "failed") return false;
+  const mime = item.mime?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (mime.startsWith("image/")) return true;
+  const ext = item.name.toLowerCase().split(".").pop() ?? "";
+  return COMPOSER_IMAGE_EXTS.has(ext);
 }
 
 const PASTE_MIME_EXT: Record<string, string> = {
@@ -491,6 +514,8 @@ export default function Composer({
   allowEmptyWithAttachments = false,
   modelControls,
   textAssist = false,
+  activeModelSupportsImages = null,
+  onRequestSwitchModel,
 }: ComposerProps) {
   const { t, locale } = useLocale();
   const compact = density === "compact";
@@ -726,6 +751,10 @@ export default function Composer({
     }
     if (libraryImage?.state === "pending") {
       onNotice?.("Wait for the image reference to attach, or remove it before sending");
+      return;
+    }
+    if (needsVisionModel) {
+      onNotice?.("This model doesn't support images — switch to a vision model to send.");
       return;
     }
     // A queued file that is still uploading or that failed is never
@@ -1066,8 +1095,26 @@ export default function Composer({
   const reserved = cell.reserved;
   const imagePending = libraryImage?.state === "pending";
   const hasReadyAttachments = attachItems.some((item) => item.status === "ready" && item.id !== undefined);
-  const sendBlocked = disabled || (!draft.trim() && !(allowEmptyWithAttachments && hasReadyAttachments)) || (!browse && (sendHeld !== null || reserved || originalUnresolved || imagePending));
-  const sendTitle = browse ? "Run command" : imagePending ? "Attaching image reference…" : sendHeld ?? (reserved ? "Sending…" : originalUnresolved ? "Retry or discard the previous message first" : null);
+  const hasImageAttachment = attachItems.some(isComposerImageItem);
+  const needsVisionModel = !browse && hasImageAttachment && activeModelSupportsImages === false;
+  const visionNotice = needsVisionModel ? (
+    <div className="app-chat-vision-warn" role="status" data-composer-vision-warn="">
+      <span className="app-chat-vision-warn-text">
+        {t("This model doesn't support images — switch to a vision model to send.")}
+      </span>
+      {onRequestSwitchModel && (
+        <button
+          type="button"
+          className="lnk app-chat-vision-switch"
+          onClick={onRequestSwitchModel}
+        >
+          {t("Switch model")}
+        </button>
+      )}
+    </div>
+  ) : null;
+  const sendBlocked = disabled || (!draft.trim() && !(allowEmptyWithAttachments && hasReadyAttachments)) || (!browse && (sendHeld !== null || reserved || originalUnresolved || imagePending || needsVisionModel));
+  const sendTitle = browse ? "Run command" : needsVisionModel ? "Switch to a vision model to send images" : imagePending ? "Attaching image reference…" : sendHeld ?? (reserved ? "Sending…" : originalUnresolved ? "Retry or discard the previous message first" : null);
 
   // Drop handling is scoped to the composer surface itself — the same
   // selection path and limits as the picker; a drag that only crosses
@@ -1128,6 +1175,7 @@ export default function Composer({
       >
         {refsRow}
         {attachChips}
+        {visionNotice}
         <div className="app-chat-composer" data-density="compact">
           {textareaId && (
             <label className="sr-only" htmlFor={textareaId}>
@@ -1222,6 +1270,7 @@ export default function Composer({
       )}
       {refsRow}
       {attachChips}
+      {visionNotice}
       {boxEl}
       {/* CAD-2792: clean footer row — attach, model & effort pills, optional /note toggle (Channels only), then send. */}
       <div className="composer-foot" data-composer-foot="">

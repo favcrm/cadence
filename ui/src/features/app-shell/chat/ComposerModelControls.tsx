@@ -57,6 +57,8 @@ export default function ComposerModelControls({
   compact = false,
   loading: controlsLoading = false,
   onRefreshState,
+  onActiveModelChange,
+  openRequest,
 }: {
   master: MasterState | null | undefined;
   row?: Agent;
@@ -67,6 +69,8 @@ export default function ComposerModelControls({
   compact?: boolean;
   loading?: boolean;
   onRefreshState?: () => void;
+  onActiveModelChange?: (model: ModelOption | null) => void;
+  openRequest?: number;
 }) {
   const t = useTranslate();
   const modelId = master?.model ?? row?.model ?? row?.model_reported ?? row?.model_configured ?? null;
@@ -248,6 +252,22 @@ export default function ComposerModelControls({
   const effortHydrating =
     canPickModel && canPickEffort && !showEffortControls && activeSource === null && modelId !== null;
 
+  const prevOpenRequest = useRef(openRequest ?? 0);
+  useEffect(() => {
+    onActiveModelChange?.(activeEntry ?? null);
+  }, [activeEntry, onActiveModelChange]);
+
+  useEffect(() => {
+    const next = openRequest ?? 0;
+    if (next <= prevOpenRequest.current) return;
+    prevOpenRequest.current = next;
+    if (!canPickModel || readOnly || controlsLoading) return;
+    setQuery("");
+    setHighlight(0);
+    setOpen("model");
+    loadModels();
+  }, [canPickModel, controlsLoading, loadModels, openRequest, readOnly]);
+
   useEffect(() => {
     if (open && (!canPickModel || controlsLoading || (open === "effort" && !showEffortControls))) closeMenu(false);
   }, [canPickModel, closeMenu, controlsLoading, open, showEffortControls]);
@@ -392,6 +412,9 @@ export default function ComposerModelControls({
                           <span className="composer-pop-item-label">{m.label}</span>
                           {m.label !== m.id && <span className="composer-pop-item-id">{m.id}</span>}
                         </span>
+                        {m.supportsImages === true && (
+                          <span className="composer-vision-badge">{t("Vision")}</span>
+                        )}
                         {m.isDefault && (
                           <span className="composer-default-badge">{t("Default")}</span>
                         )}

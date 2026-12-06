@@ -1,10 +1,15 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
+import type { ModelOption } from "../../home/master";
 import Composer, { type ComposerProps } from "./Composer";
 import ComposerModelControls from "./ComposerModelControls";
 
 export type AssistantModelPickerProps = ComponentProps<typeof ComposerModelControls>;
 
-export interface AssistantComposerProps extends Omit<ComposerProps, "modelControls" | "textAssist"> {
+export interface AssistantComposerProps
+  extends Omit<
+    ComposerProps,
+    "modelControls" | "textAssist" | "activeModelSupportsImages" | "onRequestSwitchModel"
+  > {
   /** Capability-driven model and thinking-effort picker configuration. */
   modelPicker?: AssistantModelPickerProps | null;
   /** Optional custom node override when callers construct model controls themselves. */
@@ -22,11 +27,33 @@ export default function AssistantComposer({
   modelControls,
   ...composerProps
 }: AssistantComposerProps) {
+  const [activeModel, setActiveModel] = useState<ModelOption | null>(null);
+  const [openPickerNonce, setOpenPickerNonce] = useState(0);
+
   return (
     <Composer
       {...composerProps}
       textAssist
-      modelControls={modelPicker ? <ComposerModelControls {...modelPicker} /> : modelControls}
+      activeModelSupportsImages={modelPicker ? (activeModel?.supportsImages ?? null) : null}
+      onRequestSwitchModel={
+        modelPicker && modelPicker.canPickModel !== false
+          ? () => setOpenPickerNonce((n) => n + 1)
+          : undefined
+      }
+      modelControls={
+        modelPicker ? (
+          <ComposerModelControls
+            {...modelPicker}
+            openRequest={openPickerNonce}
+            onActiveModelChange={(model) => {
+              setActiveModel(model);
+              modelPicker.onActiveModelChange?.(model);
+            }}
+          />
+        ) : (
+          modelControls
+        )
+      }
     />
   );
 }

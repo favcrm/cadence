@@ -628,6 +628,31 @@
   background: color-mix(in srgb, var(--color-fail) 7%, var(--color-ink-850));
 }
 
+.app-chat-vision-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.375rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid color-mix(in srgb, var(--color-warn) 45%, var(--color-ink-700));
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--color-warn) 8%, var(--color-ink-850));
+  font-size: var(--text-micro);
+  color: var(--color-ink-200);
+}
+
+.app-chat-vision-warn-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.app-chat-vision-switch {
+  flex-shrink: 0;
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
+
 .app-chat-filerow > svg {
   width: 1.05rem;
   height: 1.05rem;
