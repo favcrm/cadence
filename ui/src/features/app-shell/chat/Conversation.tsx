@@ -261,7 +261,7 @@ export interface AppPaneProps {
   onShowRoute?: (route: { section: string; view: "list" | "new"; record_id: string | null; segment_id: string | null }) => void;
   onMediaTarget?: (target: MediaComposerTarget) => () => void;
   /** Host-triggered one-shot prompt request (e.g., WABA CS Agent onboarding CTA). */
-  promptRequest?: { id: number; text: string } | null;
+  promptRequest?: { id: number; installId: string; text: string } | null;
 }
 
 export default function Conversation(props: HomeListProps | AppPaneProps) {
@@ -1791,19 +1791,21 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
 
   const sendRef = useRef(send);
   sendRef.current = send;
+  const surfaceReady = canSend && (convId !== null || active.state === "legacy") && binding.error === null;
   const surfaceSender = useMemo(() => ({
-    canSend: canSend && convId !== null && binding.error === null,
+    canSend: surfaceReady,
     draftScope: composerKey,
+    refKind: "app" as const,
     send: (text: string, message: string, ref: ThreadRef) => {
-      if (!canSend || convId === null || binding.error !== null) return;
+      if (!surfaceReady) return;
       void sendRef.current(text, [ref], undefined, undefined, undefined, message);
     },
-  }), [canSend, convId, binding.error, composerKey]);
+  }), [surfaceReady, composerKey]);
 
   const handledPromptRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!promptRequest || handledPromptRef.current === promptRequest.id) return;
-    if (active.state === "loading") return;
+    if (!promptRequest || promptRequest.installId !== installId || handledPromptRef.current === promptRequest.id) return;
+    if (active.state === "loading" || active.requestPending) return;
     if (canSend && binding.error === null && outboxFor(composerKey) === null) {
       handledPromptRef.current = promptRequest.id;
       void sendRef.current(promptRequest.text, []).then(() => engage()).catch(() => undefined);
@@ -1814,7 +1816,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       setComposerDraft(composerKey, promptRequest.text);
       requestComposerFocus(composerKey);
     }
-  }, [promptRequest, active.state, canSend, binding.error, composerKey, engage]);
+  }, [promptRequest, installId, active.state, active.requestPending, canSend, binding.error, composerKey, engage]);
 
   const actor = useConversationActor(
     masterState,

@@ -621,8 +621,11 @@ export default function AppShell({
   }, []);
   const [pendingDecision, setPendingDecision] = useState({ installId, pending: false });
   const [waitingReply, setWaitingReply] = useState(false);
-  const [appChatPrompt, setAppChatPrompt] = useState<{ id: number; text: string } | null>(null);
+  const [appChatPrompt, setAppChatPrompt] = useState<{ id: number; installId: string; text: string } | null>(null);
   const promptSeqRef = useRef(0);
+  useEffect(() => {
+    setAppChatPrompt(null);
+  }, [installId]);
   // Re-key the reporter so cached permissions replay when the installation changes.
   const reportPendingDecision = useCallback((pending: boolean) => {
     setPendingDecision({ installId, pending });
@@ -1584,7 +1587,7 @@ export default function AppShell({
                           const trimmed = prompt?.trim();
                           if (trimmed) {
                             promptSeqRef.current += 1;
-                            setAppChatPrompt({ id: promptSeqRef.current, text: trimmed });
+                            setAppChatPrompt({ id: promptSeqRef.current, installId, text: trimmed });
                           }
                         }
                       : undefined

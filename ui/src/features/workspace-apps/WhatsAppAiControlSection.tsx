@@ -52,6 +52,18 @@ function modeHint(mode: WabaChatMode): string {
   return MODE_OPTIONS.find((item) => item.value === mode)?.hint ?? "";
 }
 
+function safeConversationId(raw: string): string | null {
+  const trimmed = raw.trim();
+  return /^[A-Za-z0-9_.:@+-]{1,120}$/.test(trimmed) ? trimmed : null;
+}
+
+function teachKnowledgeGapPrompt(conversationId: string): string {
+  const safe = safeConversationId(conversationId);
+  return safe
+    ? `Teach FAQ for ${safe} (knowledge gap) and resume AI`
+    : "Teach FAQ for a paused WhatsApp chat (knowledge gap) and resume AI";
+}
+
 export default function WhatsAppAiControlSection({
   installId,
   isOwner,
@@ -544,9 +556,7 @@ export default function WhatsAppAiControlSection({
                                 size="sm"
                                 variant="secondary"
                                 onClick={() =>
-                                  launchOnboardingChat(
-                                    `Teach FAQ for ${pause.conversation_id} (knowledge gap) and resume AI`,
-                                  )
+                                  launchOnboardingChat(teachKnowledgeGapPrompt(pause.conversation_id))
                                 }
                               >
                                 {t("Teach & Resume")}
@@ -971,9 +981,7 @@ export default function WhatsAppAiControlSection({
                     size="sm"
                     variant="primary"
                     onClick={() =>
-                      launchOnboardingChat(
-                        `Teach FAQ for ${gapPause.conversation_id} (knowledge gap) and resume AI`,
-                      )
+                      launchOnboardingChat(teachKnowledgeGapPrompt(gapPause.conversation_id))
                     }
                   >
                     {t("Teach & Resume")}

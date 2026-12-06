@@ -6,7 +6,7 @@ import { carriesSecret } from "../app-shell/chat/directive";
 import { DateCalendarInput } from "../../ui/DateCalendarInput";
 import { localTimeZoneShort, type DateCalendarMode } from "../../ui/dateCalendarModel";
 import { TurnCard, type CardDensity, type CardTone } from "../../ui/TurnCard";
-import { memberSurfaceRef, sendToMaster, SurfaceSenderContext } from "./send";
+import { resolveSurfaceRef, sendToMaster, SurfaceSenderContext } from "./send";
 import { newMessageId, type FormStatus, type ThreadEntry } from "./thread";
 import {
   ACTION_MARK,
@@ -72,8 +72,8 @@ export default function AgentForm({
 }) {
   const t = useTranslate();
   const sender = useContext(SurfaceSenderContext);
-  const memberRef = sender ? memberSurfaceRef(entry) : null;
-  const draftKey = sender ? `${sender.draftScope}:${memberRef?.form ?? entry.seq}` : entry.seq;
+  const surfaceRef = sender ? resolveSurfaceRef(entry, sender) : null;
+  const draftKey = sender ? `${sender.draftScope}:${surfaceRef?.form ?? surfaceRef?.id ?? entry.seq}` : entry.seq;
   const block = useWriteBlock(false);
   const surface = useMemo(() => parse(entry), [entry]);
   const open = status.state === "open" || status.state === "failed";
@@ -95,7 +95,7 @@ export default function AgentForm({
   }, [status.state, draftKey]);
   const root = useRef<HTMLElement>(null);
 
-  if (!surface || (sender && !memberRef)) {
+  if (!surface || (sender && !surfaceRef)) {
     return (
       <div className="agentform-fallback text-secondary text-ink-300 whitespace-pre-wrap break-words" data-kind="form-fallback">
         {entry.text}
@@ -172,7 +172,7 @@ export default function AgentForm({
     const text = [`Form answer (${surface.id}):`, ...lines].join("\n") + ACTION_MARK + json;
     writeDraft(draftKey, null);
     sent.current = true;
-    if (sender && memberRef) sender.send(text, message.current, memberRef);
+    if (sender && surfaceRef) sender.send(text, message.current, surfaceRef);
     else if (!sender) {
       const conversation = resources.masterThread.get().data?.conversation;
       void sendToMaster(text, message.current, [{ kind: "surface", id: String(entry.seq) }], undefined, conversation);
