@@ -128,6 +128,10 @@ pub const PROJECT_SCOPED_GATE_VERBS: &[&str] = &[
 pub const HOSTED_MERGE_GATE_VERBS: &[&str] = &[
     "delivery_check",
     "delivery_enqueue",
+    "approval_request_create",
+    "approval_request_read",
+    "approval_request_list",
+    "approval_request_decide",
     "review_producer",
     "review_producer_attest",
     "audit_revoke_project",

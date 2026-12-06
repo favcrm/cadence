@@ -220,6 +220,46 @@ pub(crate) enum DeliveryAction {
         #[arg(long = "approve", value_name = "SOURCE")]
         approve: Option<String>,
     },
+    /// Hosted (CAD-3060): create an exact-head operator approval request (`apr_*`)
+    /// after verifying checks and non-revise reviews pass. Does not approve or
+    /// enqueue on its own; returns the URL and `cadence approve <short_code>`
+    /// for the workspace owner.
+    #[command(name = "request-enqueue")]
+    RequestEnqueue {
+        /// Project key.
+        #[arg(long)]
+        project: String,
+        /// Tracker issue id (for example CAD-3060).
+        #[arg(long)]
+        issue: String,
+        /// `owner/name` (default: the cwd checkout's github.com origin).
+        #[arg(long)]
+        repo: Option<String>,
+        /// Pull request number.
+        #[arg(long)]
+        pr: u64,
+        /// Exact full 40-hex head SHA.
+        #[arg(long)]
+        head: String,
+        /// Also include `accept-revise` in the requested operator actions.
+        #[arg(long = "accept-revise")]
+        accept_revise: bool,
+        /// Request `enqueue` only (when the exact head is already approved).
+        #[arg(long = "no-approve")]
+        no_approve: bool,
+        /// Short human-facing summary shown on the board and CLI prompt.
+        #[arg(long)]
+        summary: Option<String>,
+        /// Poll until the owner approves, rejects, or supersedes the request.
+        #[arg(long)]
+        wait: bool,
+        /// Maximum seconds to wait when `--wait` is set [default: 600].
+        #[arg(long, default_value_t = 600)]
+        timeout: u64,
+        /// Output JSON rather than human-readable summary lines.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub(super) fn run_delivery(state_dir: &Path, action: DeliveryAction) -> Result<i32> {
@@ -388,6 +428,11 @@ pub(super) fn run_delivery(state_dir: &Path, action: DeliveryAction) -> Result<i
             return Err(Error::rejected(
                 "delivery enqueue is hosted-only: select a hosted org with `--org <org>`, \
                  or run `scripts/enqueue-reviewed` in local mode",
+            ));
+        }
+        DeliveryAction::RequestEnqueue { .. } => {
+            return Err(Error::rejected(
+                "delivery request-enqueue is hosted-only: select a hosted org with `--org <org>`; nothing was sent",
             ));
         }
     };

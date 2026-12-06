@@ -102,6 +102,7 @@ const OPERATOR: &[&str] = &[
     "connection",
     "platform",
     "app",
+    "approve",
     "audit",
     "review",
     "session",
