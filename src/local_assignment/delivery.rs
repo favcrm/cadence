@@ -901,7 +901,8 @@ fn write_note_text(dir: &Path, kickoff: &Kickoff, raw_text: String) -> Result<Pa
 }
 
 fn compact_preview(raw: &str, max_chars: usize) -> String {
-    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let redacted = redact_secrets(raw.to_string());
+    let normalized = redacted.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = normalized.chars();
     let prefix: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {
@@ -2863,7 +2864,8 @@ mod tests {
         let pad = "a ".repeat(8 * 1024);
         let secret = format!("hct_{}", "z".repeat(43));
         let huge_company_summary = format!("{pad}HUGE_COMPANY_SUMMARY_MARKER {secret}");
-        let huge_company_soul = format!("{pad}HUGE_COMPANY_SOUL_MARKER");
+        let huge_company_soul =
+            format!("{} {secret} {pad}HUGE_COMPANY_SOUL_MARKER", "s".repeat(120));
         let huge_prior_review = format!("{pad}HUGE_PRIOR_REVIEW_MARKER {secret}");
         let huge_profile_mem = format!("{pad}HUGE_PROFILE_MEM_MARKER {secret}");
         let huge_project_mem = format!("{pad}HUGE_PROJECT_MEM_MARKER");
@@ -2981,6 +2983,14 @@ mod tests {
         assert!(!pull_md.contains("HUGE_PRIOR_REVIEW_MARKER"));
         assert!(!pull_md.contains("HUGE_PROFILE_MEM_MARKER"));
         assert!(!pull_md.contains(&secret));
+        assert!(
+            !pull_md.contains("hct_zzz"),
+            "partial hct_ prefix straddling preview boundary must not leak"
+        );
+        assert!(
+            !note_md.contains("hct_zzz"),
+            "partial hct_ prefix straddling preview boundary must not leak"
+        );
         assert!(pull_md.contains("cadence --org demo-org issue bundle CAD-3064 --json"));
 
         // Pre-existing symlinked `-context` directory is refused fail-closed.

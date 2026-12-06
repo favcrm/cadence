@@ -465,7 +465,7 @@ fn is_disabled_by_policy(name: &str, is_platform_tool: bool, policy: &BundleTool
     let groups = tool_groups_for_mcp_tool(name, is_platform_tool);
     policy.disabled_tools.iter().any(|entry| {
         let norm = entry.trim().to_ascii_lowercase();
-        norm == norm_name || groups.iter().any(|g| *g == norm)
+        norm == "*" || norm == norm_name || groups.iter().any(|g| *g == norm)
     })
 }
 
@@ -4145,6 +4145,30 @@ mod tests {
             .map(|entry| entry["name"].as_str().unwrap().to_string())
             .collect::<Vec<_>>();
         assert_eq!(self_only, vec!["self".to_string()]);
+
+        // `deny_all_mcp()` (malformed tools fail-closed) hides & refuses EVERY non-`self` tool,
+        // including ungrouped static tools (`memory_propose`, `workspace_skill_show`, etc.).
+        let deny_all = BundleToolsPolicy::deny_all_mcp();
+        assert_eq!(listed_names(Some(&deny_all)), vec!["self".to_string()]);
+        assert!(check_tool_call_policy("self", &json!({}), false, Some(&deny_all)).is_ok());
+        for denied in [
+            "memory_propose",
+            "workspace_skill_show",
+            "memory_match",
+            "thread_search",
+            "issue_show",
+            "app_call",
+            "wiki_search",
+        ] {
+            assert!(
+                check_tool_call_policy(denied, &json!({}), false, Some(&deny_all)).is_err(),
+                "{denied} must fail closed under deny_all_mcp"
+            );
+        }
+        assert!(
+            check_tool_call_policy("stripe_charges_list", &json!({}), true, Some(&deny_all))
+                .is_err()
+        );
 
         // `disabled_tools: ["wiki", "memory_propose"]` with empty `enabled_tools` hides & refuses wiki,
         // `memory_propose`, and opt-in `cadence_writes` tools, while keeping reads/PR review tools open.

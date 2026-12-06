@@ -39,15 +39,6 @@ pub struct BundleToolsPolicy {
     pub disabled_tools: Vec<String>,
 }
 
-const ALL_MCP_TOOL_GROUPS: &[&str] = &[
-    "wiki",
-    "apps",
-    "board",
-    "artifacts",
-    "catalog",
-    "private_app",
-];
-
 fn normalized_string_list(value: &Value) -> Vec<String> {
     let Some(items) = value.as_array() else {
         return Vec::new();
@@ -66,15 +57,12 @@ fn normalized_string_list(value: &Value) -> Vec<String> {
 }
 
 impl BundleToolsPolicy {
-    /// Fail-closed policy denying all app calls, opt-in groups, and gated MCP tool groups.
+    /// Fail-closed policy denying all app calls, opt-in groups, and all non-`self` MCP tools.
     pub fn deny_all_mcp() -> Self {
         Self {
             allowed_apps: Some(Vec::new()),
             enabled_tools: Vec::new(),
-            disabled_tools: ALL_MCP_TOOL_GROUPS
-                .iter()
-                .map(|g| (*g).to_string())
-                .collect(),
+            disabled_tools: vec!["*".to_string()],
         }
     }
 
@@ -102,10 +90,7 @@ impl BundleToolsPolicy {
         let disabled_tools = match tools.get("disabled_tools") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(_)) => normalized_string_list(&tools["disabled_tools"]),
-            Some(_) => ALL_MCP_TOOL_GROUPS
-                .iter()
-                .map(|g| (*g).to_string())
-                .collect(),
+            Some(_) => vec!["*".to_string()],
         };
         Some(Self {
             allowed_apps,
