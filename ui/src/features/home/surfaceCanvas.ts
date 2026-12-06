@@ -1,18 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useMemo } from "react";
 import { onPrivateSessionReset, privateReadsAllowed, privateSessionGeneration } from "../../lib/privateSession";
-import { resolve } from "./formModel";
-import {
-  readCompareOptions,
-  readKpis,
-  readMetricWindows,
-  readSeries,
-  readTableColumns,
-  readTableRows,
-  type ChatV2Surface,
-} from "./surfaceModel";
+import { isCompleteSnapshot, type ChatV2Surface, type ReadOnlySurfaceKind } from "./surfaceModel";
 import type { ThreadEntry } from "./thread";
-
-export type ReadOnlySurfaceKind = "metrics" | "table" | "compare";
 
 export function readOnlySurfaceKind(surface: ChatV2Surface): ReadOnlySurfaceKind | null {
   let kind: ReadOnlySurfaceKind | null = null;
@@ -22,56 +11,6 @@ export function readOnlySurfaceKind(surface: ChatV2Surface): ReadOnlySurfaceKind
     if (component === "OptionCompare" && kind === null) kind = "compare";
   }
   return kind;
-}
-
-function completeList(raw: unknown, read: (value: unknown, complete: boolean) => unknown[], min = 1): boolean {
-  return Array.isArray(raw) && raw.length >= min && read(raw, true).length === raw.length;
-}
-
-/** The inline readers tolerate partial history. Open only content they can render in full. */
-function completeSnapshot(surface: ChatV2Surface, kind: ReadOnlySurfaceKind): boolean {
-  if (!surface.hasUniqueComponentIds || surface.order.length !== surface.comps.size) return false;
-  let primary = false;
-  let chart = false;
-  let edges = 0;
-  for (const c of surface.order) {
-    switch (c.component) {
-      case "Card":
-        if (typeof c.child !== "string" || !surface.comps.has(c.child)) return false;
-        edges++;
-        break;
-      case "Column":
-      case "Row":
-        if (!Array.isArray(c.children) || !c.children.length ||
-          !c.children.every((id) => typeof id === "string" && surface.comps.has(id))) return false;
-        edges += c.children.length;
-        break;
-      case "Text":
-      case "Divider":
-        break;
-      case "MetricStrip":
-        if (kind !== "metrics" || primary || !completeList(resolve(c.items, surface.data), readKpis)) return false;
-        if (c.windows !== undefined && !completeList(resolve(c.windows, surface.data), readMetricWindows)) return false;
-        primary = true;
-        break;
-      case "MiniChart":
-        if (kind !== "metrics" || chart || !completeList(resolve(c.data, surface.data), readSeries)) return false;
-        chart = true;
-        break;
-      case "DataTable":
-        if (kind !== "table" || primary || !completeList(c.columns, readTableColumns) ||
-          !completeList(resolve(c.rows, surface.data), readTableRows, 0)) return false;
-        primary = true;
-        break;
-      case "OptionCompare":
-        if (kind !== "compare" || primary || !completeList(resolve(c.options, surface.data), readCompareOptions, 2)) return false;
-        primary = true;
-        break;
-      default:
-        return false;
-    }
-  }
-  return (primary || chart) && edges === surface.order.length - 1;
 }
 
 export interface SurfaceControlState {
@@ -168,7 +107,7 @@ export function useAgentSurfaceView(entry: ThreadEntry, surface: ChatV2Surface, 
     const ref = scope.hosted
       ? typeof form === "string" && FORM_UUID.test(form) ? form.toLowerCase() : null
       : Number.isSafeInteger(entry.seq) && entry.seq > 0 ? entry.seq : null;
-    if (ref === null || !completeSnapshot(surface, kind)) return null;
+    if (ref === null || !isCompleteSnapshot(surface, kind)) return null;
     const key = `agent-surface:${JSON.stringify([scope.generation, scope.conversation, ref])}`;
     let controls = scope.controls.get(key);
     if (!controls) {

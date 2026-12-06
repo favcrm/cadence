@@ -5,7 +5,7 @@ import { resources } from "../../lib/resources";
 import { carriesSecret } from "../app-shell/chat/directive";
 import { TurnCard, type CardDensity, type CardStatus, type CardTone } from "../../ui/TurnCard";
 import { openAgentSurface } from "../canvas/canvasStore";
-import { createSurfaceControls, readOnlySurfaceKind, useAgentSurfaceView, type AgentSurfaceView, type ReadOnlySurfaceKind, type SurfaceControls } from "./surfaceCanvas";
+import { createSurfaceControls, readOnlySurfaceKind, useAgentSurfaceView, type AgentSurfaceView, type SurfaceControls } from "./surfaceCanvas";
 import AgentForm from "./AgentForm";
 import { memberSurfaceRef, sendToMaster, SurfaceSenderContext } from "./send";
 import { newMessageId, type FormStatus, type ThreadEntry } from "./thread";
@@ -36,6 +36,7 @@ import {
   type BreakdownItem,
   type ChatV2Surface,
   type KpiItem,
+  type ReadOnlySurfaceKind,
   type SeriesPoint,
 } from "./surfaceModel";
 
@@ -139,7 +140,7 @@ function ReadOnlySurfaceCard({ entry, surface, kind, density, onOpenIssue }: {
   const controls = view?.controls ?? (localControls.current ??= createSurfaceControls());
   const title = surfaceTitle(surface) || (kind === "metrics" ? t("Metrics") : kind === "table" ? t("Table") : t("Comparison"));
   const headerAction = view ? (
-    <button type="button" className="chip chip-sans chip-btn" aria-label={`${t("Open in canvas")}: ${title}`} onClick={(e) => openAgentSurface(view, title, e.currentTarget)}>
+    <button type="button" className="chip chip-sans chip-btn surface-canvas-open" aria-label={`${t("Open in canvas")}: ${title}`} onClick={(e) => openAgentSurface(view, title, e.currentTarget)}>
       {t("Open in canvas")}
     </button>
   ) : undefined;

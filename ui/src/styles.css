@@ -1288,6 +1288,14 @@ pre {
 .surface-card .turncard-body { padding: 1.15rem 1.25rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
 .turncard[data-density="compact"].agentform .agentform-body,
 .turncard[data-density="compact"].surface-card .turncard-body { padding: .8rem .95rem; gap: .75rem; }
+.surface-card[data-kind="surface-metrics"] .turncard-status {
+  display: block;
+  flex-shrink: 1;
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.surface-canvas-open { flex: none; }
 .agentform-head { display: flex; align-items: center; gap: .5rem; min-height: 1.25rem; margin-bottom: -.4rem; }
 .agentform-head .chip { margin-left: auto; }
 .agentform-kind { display: inline-flex; align-items: center; gap: .3rem; font-size: var(--text-micro); color: var(--color-ink-500); }
@@ -1471,8 +1479,8 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
 
 /* Beyond Form v2 Surfaces (AgentSurface, CAD-2970) */
 .surface-kpi-controls { display: flex; justify-content: flex-end; }
-.surface-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: .42rem; background: var(--color-ink-800); border: 1px solid var(--color-ink-700); }
-.surface-seg button { padding: .16rem .5rem; border-radius: .3rem; font-size: var(--text-micro); font-weight: 500; color: var(--color-ink-400); cursor: pointer; }
+.surface-seg { display: inline-flex; flex-wrap: wrap; min-inline-size: 0; max-inline-size: 100%; gap: 2px; padding: 2px; border-radius: .42rem; background: var(--color-ink-800); border: 1px solid var(--color-ink-700); }
+.surface-seg button { min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; padding: .16rem .5rem; border-radius: .3rem; font-size: var(--text-micro); font-weight: 500; color: var(--color-ink-400); cursor: pointer; }
 .surface-seg button[aria-pressed="true"] { background: var(--color-ink-850); color: var(--color-ink-100); }
 .surface-kpi-grid {
   display: grid;

@@ -613,6 +613,20 @@ async function main(): Promise<void> {
     snapshot("Partial series", "01234567-89ab-4def-8123-456789abc011", { ...metric, windows: [{ window: "Day", kpis: checked, series: [{ label: "First", value: 1 }, { label: "Missing value" }] }] }),
     snapshot("Partial comparison", "01234567-89ab-4def-8123-456789abc012", { component: "OptionCompare", options: [{ ...first, details: [...first.details, { label: "Missing value" }] }, second] }),
     snapshot("Duplicate component", "01234567-89ab-4def-8123-456789abc013", metric, { id: "content", component: "Badge" }),
+    snapshot("Object table cell", "01234567-89ab-4def-8123-456789abc015", { ...table, rows: [{ item: { label: "Invalid" }, group: "Hot" }] }),
+    snapshot("Missing table cell", "01234567-89ab-4def-8123-456789abc016", { ...table, rows: [{ group: "Hot" }] }),
+    snapshot("Invalid chart secondary", "01234567-89ab-4def-8123-456789abc017", {
+      component: "MiniChart", data: [{ label: "Day", value: 7, secondary: "bad" }],
+    }),
+    snapshot("Invalid window secondary", "01234567-89ab-4def-8123-456789abc018", {
+      ...metric, windows: [{ window: "Day", kpis: checked, series: [{ label: "Day", value: 7, secondary: "bad" }] }],
+    }),
+    snapshot("Invalid KPI delta", "01234567-89ab-4def-8123-456789abc019", {
+      ...metric, items: [{ label: "Checked", value: "2", delta: 3 }],
+    }),
+    snapshot("Valid chart secondary", "01234567-89ab-4def-8123-456789abc020", {
+      component: "MiniChart", data: [{ label: "Day", value: 7, secondary: 0 }],
+    }),
   ];
   const canvasRoot = await mountMemberSurface(`${scope}:canvas`, true);
   const canvasDrawer = () => host.querySelector<HTMLElement>("[data-canvas-drawer]");
@@ -627,9 +641,15 @@ async function main(): Promise<void> {
   const checks = buttonIn(host, "Open in canvas: Checks");
   const choices = buttonIn(host, "Open in canvas: Choices");
   assert(signal && checks && choices && !canvasDrawer() &&
-    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 7,
+    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 8,
   "only complete, supported, identified read-only history cards offer Open; legitimate empty tables still qualify");
+  for (const title of ["Object table cell", "Missing table cell", "Invalid chart secondary", "Invalid window secondary", "Invalid KPI delta"]) {
+    assert(host.textContent?.includes(title) && !buttonIn(host, `Open in canvas: ${title}`), `${title} stays inline`);
+  }
   const openedFrom = requests.length;
+  await click(buttonIn(host, "Open in canvas: Valid chart secondary"));
+  assert(canvasDrawer()?.querySelector(".surface-chart-legend")?.textContent?.includes("Secondary"),
+    "Canvas retains a valid chart's zero-valued secondary series");
   await click(signal);
   await click(signal);
   await click(buttonIn(canvasDrawer(), "Week"));
@@ -650,6 +670,7 @@ async function main(): Promise<void> {
   assert(sortedDisclosures[0]?.textContent?.includes("Zulu detail") && !sortedDisclosures[0].open &&
     sortedDisclosures[1]?.textContent?.includes("Alpha detail") && sortedDisclosures[1].open,
   "sorting moves the open disclosure with its original row");
+  sortedDisclosures[0].open = true; // The next table has the same stored row index as Zulu.
   await click(buttonIn(host, "Open in canvas: Second table"));
   const secondDisclosure = canvasDrawer()?.querySelector<HTMLDetailsElement>("details");
   assert(secondDisclosure && !secondDisclosure.open, "switching tables does not carry over the other table's disclosure");
@@ -663,7 +684,7 @@ async function main(): Promise<void> {
   await click(buttonIn(canvasDrawer(), "Second"));
   assert(buttonIn(choices.closest("section"), "Second")?.getAttribute("aria-pressed") === "true",
     "comparison highlight is shared with the originating card");
-  assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 6, "each opened stored card has one tab despite sharing a model id");
+  assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 7, "each opened stored card has one tab despite sharing a model id");
   assert(requests.length === openedFrom, "opening and using snapshots issues no request or reply");
   await React.act(async () => { pausePrivateReads(); });
   assert(!canvasDrawer(), "a private-read pause immediately removes snapshots from the drawer");
@@ -674,8 +695,10 @@ async function main(): Promise<void> {
   assert(canvasDrawer(), "the same authenticated scope can reopen after the pause ends");
   await React.act(async () => { resetPrivateSession(); });
   assert(!canvasDrawer(), "confirmed identity reset independently closes open snapshots");
-  await React.act(async () => { canvasRoot.unmount(); });
   allowPrivateReads();
+  await click(signal);
+  assert(!canvasDrawer(), "a trigger from before identity reset stays invalid even after reads are re-admitted");
+  await React.act(async () => { canvasRoot.unmount(); });
   const previousConversation = conversationId;
   conversationId = "tc_member_canvas_other";
   const changedRoot = await mountMemberSurface(`${scope}:canvas:next`, true);

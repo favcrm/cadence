@@ -59,6 +59,8 @@ export type ChatV2Surface = {
   hasUniqueComponentIds: boolean;
 };
 
+export type ReadOnlySurfaceKind = "metrics" | "table" | "compare";
+
 const TONES = new Set<string>(["ok", "warn", "fail", "info", "accent", "muted"]);
 const COL_KINDS = new Set<string>(["text", "number", "status", "issue"]);
 const MAX_DEPTH = 4;
@@ -144,7 +146,7 @@ export function readSeries(raw: unknown): SeriesPoint[] {
   return out;
 }
 
-export function readMetricWindows(raw: unknown, complete = false): MetricWindow[] {
+export function readMetricWindows(raw: unknown): MetricWindow[] {
   if (!Array.isArray(raw)) return [];
   const out: MetricWindow[] = [];
   for (const w of raw) {
@@ -154,10 +156,6 @@ export function readMetricWindows(raw: unknown, complete = false): MetricWindow[
     const kpis = readKpis(obj.kpis);
     if (kpis.length === 0) continue;
     const series = obj.series !== undefined ? readSeries(obj.series) : undefined;
-    if (complete) {
-      if (!Array.isArray(obj.kpis) || kpis.length !== obj.kpis.length) return [];
-      if (obj.series !== undefined && (!Array.isArray(obj.series) || !series?.length || series.length !== obj.series.length)) return [];
-    }
     out.push({ window: obj.window, kpis, series });
   }
   return out;
@@ -295,7 +293,7 @@ export function filterAndSortRows(
   });
 }
 
-export function readCompareOptions(raw: unknown, complete = false): CompareOption[] {
+export function readCompareOptions(raw: unknown): CompareOption[] {
   if (!Array.isArray(raw)) return [];
   const out: CompareOption[] = [];
   for (const opt of raw) {
@@ -311,7 +309,6 @@ export function readCompareOptions(raw: unknown, complete = false): CompareOptio
         details.push({ label: doObj.label, value: doObj.value });
       }
     }
-    if (complete && (!details.length || details.length !== rawDetails.length || out.some((option) => option.id === obj.id))) return [];
     out.push({
       id: obj.id,
       title: obj.title,
@@ -322,6 +319,130 @@ export function readCompareOptions(raw: unknown, complete = false): CompareOptio
     });
   }
   return out;
+}
+
+const isString = (value: unknown): value is string => typeof value === "string";
+const isBoolean = (value: unknown): boolean => typeof value === "boolean";
+const isId = (value: unknown): value is string => isString(value) && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+const isNumber = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value);
+const isTone = (value: unknown): boolean => asTone(value) !== undefined;
+const optional = (value: unknown, valid: (value: unknown) => boolean): boolean => value === undefined || valid(value);
+
+function records(value: unknown, valid: (record: Data) => boolean, min = 1): boolean {
+  return Array.isArray(value) && value.length >= min && value.every((item: unknown) =>
+    item !== null && typeof item === "object" && !Array.isArray(item) && valid(item as Data));
+}
+
+function validKpis(value: unknown): boolean {
+  return records(value, (kpi) => isString(kpi.label) && isString(kpi.value) &&
+    optional(kpi.delta, isString) && optional(kpi.tone, isTone));
+}
+
+function validSeries(value: unknown): boolean {
+  return records(value, (point) => isString(point.label) && isNumber(point.value) && optional(point.secondary, isNumber));
+}
+
+function validWindows(value: unknown): boolean {
+  const seen = new Set<string>();
+  return records(value, (window) => {
+    if (!isString(window.window) || !window.window || seen.has(window.window)) return false;
+    seen.add(window.window);
+    return validKpis(window.kpis) && optional(window.series, validSeries);
+  });
+}
+
+function validOptions(value: unknown): boolean {
+  const ids = new Set<string>();
+  return records(value, (option) => {
+    if (!isId(option.id) || ids.has(option.id)) return false;
+    ids.add(option.id);
+    return isString(option.title) && optional(option.badge, isString) && optional(option.badgeTone, isTone) &&
+      optional(option.recommended, isBoolean) &&
+      records(option.details, (detail) => isString(detail.label) && isString(detail.value));
+  }, 2);
+}
+
+function validTable(comp: Comp, data: Data): boolean {
+  const columns = new Map<string, string>();
+  if (!records(comp.columns, (column) => {
+    if (!isId(column.key) || columns.has(column.key) || !isString(column.label) || !optional(column.sortable, isBoolean)) return false;
+    const kind = column.kind === undefined ? "text" : column.kind;
+    if (!isString(kind) || !COL_KINDS.has(kind)) return false;
+    columns.set(column.key, kind);
+    return true;
+  })) return false;
+  const filter = comp.filterColumn;
+  const disclosure = comp.disclosureKey;
+  if (filter !== undefined && (!isString(filter) || !columns.has(filter))) return false;
+  if (disclosure !== undefined && !isId(disclosure)) return false;
+  if (comp.totalCount !== undefined && (typeof comp.totalCount !== "number" ||
+    !Number.isInteger(comp.totalCount) || comp.totalCount < 0)) return false;
+
+  return records(resolve(comp.rows, data), (row) => {
+    for (const [key, kind] of columns) {
+      if (!Object.hasOwn(row, key)) return false;
+      const value = row[key];
+      if (!isString(value) && !isNumber(value)) return false;
+      if (kind === "issue" && !isId(value)) return false;
+      if (key === filter && !isString(value)) return false;
+      if (kind === "status" && !optional(row[`${key}_tone`], isTone)) return false;
+    }
+    return disclosure === undefined || optional(row[disclosure], isString);
+  }, 0);
+}
+
+/** Validate the values the shared renderer uses before promoting a persisted chat-v2 card.
+ * The inline readers remain tolerant; agent_surface.rs owns the full wire contract. */
+export function isCompleteSnapshot(surface: ChatV2Surface, kind: ReadOnlySurfaceKind): boolean {
+  if (!isId(surface.id) || !surface.hasUniqueComponentIds || surface.order.length !== surface.comps.size) return false;
+  const { comps, data } = surface;
+  let primary = false;
+  let chart = false;
+  let edges = 0;
+  for (const c of surface.order) {
+    if (!isId(c.id) || c.action !== undefined || !optional(c.weight, isNumber)) return false;
+    if (c.component === "Card") {
+      if (c.children !== undefined || !isString(c.child) || !comps.has(c.child)) return false;
+      edges++;
+      continue;
+    }
+    if (c.component === "Column" || c.component === "Row") {
+      if (c.child !== undefined || !Array.isArray(c.children) || !c.children.length ||
+        !c.children.every((id: unknown) => isString(id) && comps.has(id))) return false;
+      edges += c.children.length;
+      continue;
+    }
+    if (c.child !== undefined || c.children !== undefined) return false;
+    switch (c.component) {
+      case "Text":
+        if (!isString(resolve(c.text, data)) || (c.variant !== undefined && c.variant !== "body" && c.variant !== "caption")) return false;
+        break;
+      case "Divider":
+        if (c.axis !== undefined && c.axis !== "horizontal") return false;
+        break;
+      case "MetricStrip":
+        if (kind !== "metrics" || primary || !validKpis(resolve(c.items, data)) || !optional(c.window, isString) ||
+          (c.windows !== undefined && !validWindows(resolve(c.windows, data)))) return false;
+        primary = true;
+        break;
+      case "MiniChart":
+        if (kind !== "metrics" || chart || !validSeries(resolve(c.data, data)) ||
+          !optional(c.seriesLabel, isString) || !optional(c.secondaryLabel, isString)) return false;
+        chart = true;
+        break;
+      case "DataTable":
+        if (kind !== "table" || primary || !validTable(c, data)) return false;
+        primary = true;
+        break;
+      case "OptionCompare":
+        if (kind !== "compare" || primary || !validOptions(resolve(c.options, data))) return false;
+        primary = true;
+        break;
+      default:
+        return false;
+    }
+  }
+  return (primary || chart) && edges === surface.order.length - 1;
 }
 
 export function surfaceTitle(surface: ChatV2Surface): string | null {
