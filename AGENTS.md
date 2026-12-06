@@ -280,6 +280,11 @@ Review changes to this policy under the rules already on protected `main`.
    cadence --org fav-limited approve <APR-XXXX>
    ```
 
+   In a TTY this prints the request summary and prompts `[y/N]`; in a non-TTY
+   shell (such as an agent `!` runner), it prints the preview and exits without
+   sending until re-run with `--yes` (keep the default handoff without `--yes`
+   so the operator always sees the preview first).
+
    If `delivery request-enqueue` is unavailable on an older tenant (`HTTP 501`)
    or CLI, fall back to a paste-ready block with literal issue, PR, full head,
    and a truthful approval source (`1..=200` UTF-8 bytes, no control chars):

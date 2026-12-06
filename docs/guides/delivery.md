@@ -376,28 +376,48 @@ the gate still requires that review.
 
 ## Hosted operator commands
 
-These are the owner's, run in a plain terminal. An agent never runs them: the
-board refuses an agent connection. Agents may run the read-only checks.
+Agents may run the read-only checks (`delivery requirements`, `delivery check`)
+and, once `owner_approval_ready: true`, stage an immutable exact-head approval
+request with `delivery request-enqueue` (`1..=200` UTF-8 byte `--summary`, no
+approving or enqueueing). Deciding and enqueueing (`approve`, `audit approve`,
+`delivery enqueue`, `audit accept-revise`) are operator-only, run in the
+operator's terminal: the board refuses managed agent callers.
 
 ```sh
 # 1. Read the gate (read-only; exit 0 only when every rule passes).
 cadence --org acme delivery check --project <project-key> --issue <issue-id> \
   --repo <owner>/<repo> --pr <number> --head <full-sha>
 
-# 2. Record the approval for that exact head.
-cadence --org acme audit approve --project <project-key> --issue <issue-id> \
-  --repo <owner>/<repo> --pr <number> --head <full-sha> --source "<who, where>"
+# 2. Agent stages a pending exact-head approval request (assistant mode).
+cadence --org acme delivery request-enqueue --project <project-key> \
+  --issue <issue-id> --repo <owner>/<repo> --pr <number> --head <full-sha> \
+  --summary "<concise summary>" --json
 
-# 3. Evaluate the gate, record the evidence, sign it and enable auto-merge.
-cadence --org acme delivery enqueue --project <project-key> --issue <issue-id> \
-  --repo <owner>/<repo> --pr <number> --head <full-sha>
+# 3. Operator approves and enqueues the staged request in one command.
+#    In a TTY this prompts `[y/N]`; in a non-TTY shell it previews and exits
+#    without sending until re-run with `--yes`.
+cadence --org acme approve <APR-XXXX>
 ```
 
-Newer clients can record the approval and enqueue in one call with
-`delivery enqueue --approve "<source>"`. Nothing is recorded when any other gate
-rule fails, and the receipt says whether the approval was recorded. A board
-that predates the option reports the outcome as unknown: read the approval back
-with `audit approval` before repeating.
+When a tenant or client predates `CAD-3060` (`HTTP 501`), the operator records
+approval and enqueues directly (or combines both with `delivery enqueue
+--approve "<source>"`):
+
+```sh
+# Fallback A: record the approval for that exact head, then enqueue.
+cadence --org acme audit approve --project <project-key> --issue <issue-id> \
+  --repo <owner>/<repo> --pr <number> --head <full-sha> --source "<who, where>"
+cadence --org acme delivery enqueue --project <project-key> --issue <issue-id> \
+  --repo <owner>/<repo> --pr <number> --head <full-sha>
+
+# Fallback B: approve and enqueue in one call on newer clients.
+cadence --org acme delivery enqueue --project <project-key> --issue <issue-id> \
+  --repo <owner>/<repo> --pr <number> --head <full-sha> --approve "<source>"
+```
+
+Nothing is recorded when any other gate rule fails, and the receipt says whether
+the approval was recorded. A board that predates `--approve` reports the outcome
+as unknown: read the approval back with `audit approval` before repeating.
 
 Related owner verbs: `audit revoke <id> --reason <why>` withdraws an approval
 (and dequeues a PR that is merging), `audit approval` reads whether a merge
