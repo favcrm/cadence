@@ -564,7 +564,7 @@ async function main(): Promise<void> {
   await React.act(async () => { readOnlyRoot.unmount(); });
 
   // A member's projected history supplies identity, never the model's reusable surfaceId.
-  const snapshot = (title: string, form: string | null, content: Record<string, unknown>, extra?: { id: string; component: string }) => ({
+  const snapshot = (title: string, form: string | null, content: Record<string, unknown>, extra?: { id: string; component: string; text?: string; variant?: string }) => ({
     id: `csrid_${title}`, role: "agent", kind: "surface", text: title,
     payload: {
       ...(form ? { form } : {}),
@@ -605,7 +605,8 @@ async function main(): Promise<void> {
     snapshot("Unsupported snapshot", "01234567-89ab-4def-8123-456789abc004", { component: "Badge" }),
     snapshot("Malformed metric", "01234567-89ab-4def-8123-456789abc005", { component: "MetricStrip" }),
     snapshot("Mixed metric", "01234567-89ab-4def-8123-456789abc006", metric, { id: "auxiliary", component: "Badge" }),
-    snapshot("Fixed window", "01234567-89ab-4def-8123-456789abc007", { component: "MetricStrip", window: "Previous month", items: checked }),
+    snapshot("Fixed window", "01234567-89ab-4def-8123-456789abc007", { component: "MetricStrip", window: "Previous month", items: checked },
+      { id: "auxiliary", component: "Text", variant: "caption", text: "Verified runs only" }),
     snapshot("Second table", "01234567-89ab-4def-8123-456789abc008", { ...table, rows: [{ item: "Second check", group: "Hot", note: "Second detail" }] }),
     snapshot("Base timeframe", "01234567-89ab-4def-8123-456789abc014", { ...metric, window: "Previous half year" }),
     snapshot("Empty table", "01234567-89ab-4def-8123-456789abc009", { ...table, rows: [], totalCount: 0 }),
@@ -627,6 +628,15 @@ async function main(): Promise<void> {
     snapshot("Valid chart secondary", "01234567-89ab-4def-8123-456789abc020", {
       component: "MiniChart", data: [{ label: "Day", value: 7, secondary: 0 }],
     }),
+    snapshot("Numeric disclosure column", "01234567-89ab-4def-8123-456789abc021", {
+      component: "DataTable", columns: [{ key: "amount", label: "Amount", kind: "number" }], rows: [{ amount: 42 }], disclosureKey: "amount",
+    }),
+    snapshot("Too many KPIs", "01234567-89ab-4def-8123-456789abc022", {
+      component: "MetricStrip", items: Array.from({ length: 9 }, (_, index) => ({ label: `KPI ${index}`, value: "1" })),
+    }),
+    snapshot("Unknown KPI field", "01234567-89ab-4def-8123-456789abc023", {
+      component: "MetricStrip", items: [{ ...checked[0], unexpected: "data" }],
+    }),
   ];
   const canvasRoot = await mountMemberSurface(`${scope}:canvas`, true);
   const canvasDrawer = () => host.querySelector<HTMLElement>("[data-canvas-drawer]");
@@ -641,15 +651,18 @@ async function main(): Promise<void> {
   const checks = buttonIn(host, "Open in canvas: Checks");
   const choices = buttonIn(host, "Open in canvas: Choices");
   assert(signal && checks && choices && !canvasDrawer() &&
-    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 8,
+    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 9,
   "only complete, supported, identified read-only history cards offer Open; legitimate empty tables still qualify");
-  for (const title of ["Object table cell", "Missing table cell", "Invalid chart secondary", "Invalid window secondary", "Invalid KPI delta"]) {
+  for (const title of ["Object table cell", "Missing table cell", "Invalid chart secondary", "Invalid window secondary", "Invalid KPI delta", "Too many KPIs", "Unknown KPI field"]) {
     assert(host.textContent?.includes(title) && !buttonIn(host, `Open in canvas: ${title}`), `${title} stays inline`);
   }
   const openedFrom = requests.length;
   await click(buttonIn(host, "Open in canvas: Valid chart secondary"));
   assert(canvasDrawer()?.querySelector(".surface-chart-legend")?.textContent?.includes("Secondary"),
     "Canvas retains a valid chart's zero-valued secondary series");
+  await click(buttonIn(host, "Open in canvas: Numeric disclosure column"));
+  assert(canvasDrawer()?.querySelector("tbody td")?.textContent === "42" && !canvasDrawer()?.querySelector("details"),
+    "a numeric column that shares the disclosure key opens and retains its cell");
   await click(signal);
   await click(signal);
   await click(buttonIn(canvasDrawer(), "Week"));
@@ -674,8 +687,11 @@ async function main(): Promise<void> {
   await click(buttonIn(host, "Open in canvas: Second table"));
   const secondDisclosure = canvasDrawer()?.querySelector<HTMLDetailsElement>("details");
   assert(secondDisclosure && !secondDisclosure.open, "switching tables does not carry over the other table's disclosure");
-  await click(buttonIn(host, "Open in canvas: Fixed window"));
-  assert(canvasDrawer()?.textContent?.includes("Previous month"), "Canvas shows the fixed metrics timeframe without a selector");
+  const fixed = buttonIn(host, "Open in canvas: Fixed window");
+  assert(fixed?.closest("section")?.textContent?.includes("Verified runs only"), "the chat card displays the metrics subtitle");
+  await click(fixed);
+  assert(canvasDrawer()?.textContent?.includes("Previous month") && canvasDrawer()?.textContent?.includes("Verified runs only"),
+    "Canvas shows the fixed timeframe and original subtitle");
   await click(buttonIn(host, "Open in canvas: Base timeframe"));
   assert(canvasDrawer()?.textContent?.includes("Previous half year"), "Canvas labels the base period before choosing an alternative");
   await click(buttonIn(canvasDrawer(), "Day"));
@@ -684,7 +700,7 @@ async function main(): Promise<void> {
   await click(buttonIn(canvasDrawer(), "Second"));
   assert(buttonIn(choices.closest("section"), "Second")?.getAttribute("aria-pressed") === "true",
     "comparison highlight is shared with the originating card");
-  assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 7, "each opened stored card has one tab despite sharing a model id");
+  assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 8, "each opened stored card has one tab despite sharing a model id");
   assert(requests.length === openedFrom, "opening and using snapshots issues no request or reply");
   await React.act(async () => { pausePrivateReads(); });
   assert(!canvasDrawer(), "a private-read pause immediately removes snapshots from the drawer");

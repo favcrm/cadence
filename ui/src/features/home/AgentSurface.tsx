@@ -32,6 +32,7 @@ import {
   readTableRows,
   surfaceHasSubmit,
   surfaceTitle,
+  surfaceTitleComponent,
   wholeShares,
   type BreakdownItem,
   type ChatV2Surface,
@@ -157,27 +158,45 @@ function ReadOnlySurfaceBody({ kind, ...props }: ReadOnlyBodyProps & { kind: Rea
   return <CompareCard {...props} />;
 }
 
-function SurfaceFrame({ snapshot, kind, density, title, label, status, icon, headerAction, children }: {
+function SurfaceFrame({ surface, snapshot, kind, density, label, status, icon, headerAction, children }: {
+  surface: ChatV2Surface;
   snapshot?: boolean;
   kind: ReadOnlySurfaceKind;
   density: CardDensity;
-  title: string | null;
   label: string;
   status?: CardStatus;
   icon: ReactNode;
   headerAction?: ReactNode;
   children: ReactNode;
 }) {
+  const { title, context } = useMemo(() => {
+    const heading = surfaceTitleComponent(surface);
+    const value = heading ? resolve(heading.text, surface.data) : undefined;
+    const title = typeof value === "string" ? value.trim() : "";
+    let context: ReactNode[] | undefined;
+    for (const component of surface.order) {
+      if (component.component === "Divider") {
+        (context ??= []).push(<hr key={component.id} className="agentform-hr" />);
+      } else if (component !== heading && component.component === "Text") {
+        const text = resolve(component.text, surface.data);
+        if (typeof text !== "string" || !text.trim()) continue;
+        (context ??= []).push(<p key={component.id} className="agentform-lead whitespace-pre-wrap break-words">{text}</p>);
+      }
+    }
+    return { title, context };
+  }, [surface]);
   if (snapshot) {
     return <>
       {status && <span className="turncard-status cv-agent-surface-status" data-tone={status.tone}>{status.text}</span>}
+      {context}
       {children}
     </>;
   }
   return (
     <TurnCard kind={kind} density={density} className="card surface-card" data-kind={`surface-${kind}`}
-      label={title ? `${label}: ${title}` : label} kindLabel={label} subject={title ?? undefined}
+      label={title ? `${label}: ${title}` : label} kindLabel={label} subject={title || undefined}
       status={status} icon={icon} headerAction={headerAction}>
+      {context}
       {children}
     </TurnCard>
   );
@@ -187,7 +206,6 @@ function MetricsCard({ surface, controls, density, snapshot, headerAction }: Rea
   const t = useTranslate();
   const strip = surface.order.find((c) => c.component === "MetricStrip");
   const chart = surface.order.find((c) => c.component === "MiniChart");
-  const title = surfaceTitle(surface);
   const windows = useMemo(() => (strip?.windows ? readMetricWindows(resolve(strip.windows, surface.data)) : []), [strip, surface.data]);
   const controlState = useSyncExternalStore(controls.subscribe, controls.getSnapshot, controls.getSnapshot);
   const selectedWin = controlState.window ?? (typeof strip?.window === "string" ? strip.window : windows[0]?.window ?? "");
@@ -204,7 +222,7 @@ function MetricsCard({ surface, controls, density, snapshot, headerAction }: Rea
 
   return (
     <SurfaceFrame
-      kind="metrics" density={density} snapshot={snapshot} title={title} label={t("Metrics")}
+      surface={surface} kind="metrics" density={density} snapshot={snapshot} label={t("Metrics")}
       status={badge && (!snapshot || windows.length <= 1 || !activeWin) ? { text: badge, tone: "info" } : undefined} headerAction={headerAction}
       icon={
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
@@ -609,7 +627,6 @@ function BreakdownCard({
 function DataTableCard({ surface, controls, density, snapshot, headerAction, onOpenIssue }: ReadOnlyBodyProps) {
   const t = useTranslate();
   const tbl = surface.order.find((c) => c.component === "DataTable")!;
-  const title = surfaceTitle(surface);
   const columns = useMemo(() => readTableColumns(tbl.columns), [tbl.columns]);
   const rows = useMemo(() => readTableRows(resolve(tbl.rows, surface.data)), [tbl.rows, surface.data]);
   const rowKeys = useMemo(() => {
@@ -678,7 +695,7 @@ function DataTableCard({ surface, controls, density, snapshot, headerAction, onO
 
   return (
     <SurfaceFrame
-      kind="table" density={density} snapshot={snapshot} title={title} label={t("Table")}
+      surface={surface} kind="table" density={density} snapshot={snapshot} label={t("Table")}
       status={{ text: countText, tone: "muted" }} headerAction={headerAction}
       icon={
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
@@ -753,14 +770,13 @@ function DataTableCard({ surface, controls, density, snapshot, headerAction, onO
 function CompareCard({ surface, controls, density, snapshot, headerAction }: ReadOnlyBodyProps) {
   const t = useTranslate();
   const cmp = surface.order.find((c) => c.component === "OptionCompare")!;
-  const title = surfaceTitle(surface);
   const options = useMemo(() => readCompareOptions(resolve(cmp.options, surface.data)), [cmp.options, surface.data]);
   const controlState = useSyncExternalStore(controls.subscribe, controls.getSnapshot, controls.getSnapshot);
   const selectedId = controlState.option ?? (options.find((o) => o.recommended)?.id ?? options[0]?.id ?? "");
 
   return (
     <SurfaceFrame
-      kind="compare" density={density} snapshot={snapshot} title={title} label={t("Comparison")}
+      surface={surface} kind="compare" density={density} snapshot={snapshot} label={t("Comparison")}
       status={{ text: `${options.length} ${t("options")}`, tone: "muted" }} headerAction={headerAction}
       icon={
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
