@@ -432,7 +432,10 @@ mod tests {
         assert!(valid_look(look_for_alias("assist-0123456789abcdef")));
         assert_eq!(effective_look("master", None), "robot");
         assert_eq!(effective_look("assist-x", Some("support")), "support");
-        assert_eq!(effective_look("assist-x", Some("whatsapp-cs")), "whatsapp-cs");
+        assert_eq!(
+            effective_look("assist-x", Some("whatsapp-cs")),
+            "whatsapp-cs"
+        );
         assert_eq!(
             effective_look("assist-x", Some("dragon")),
             look_for_alias("assist-x")
