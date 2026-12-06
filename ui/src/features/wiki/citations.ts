@@ -4,19 +4,21 @@ import { collectionRoot } from "./knowledge";
 import type { CorrectionCitation } from "./knowledge";
 import { splitPath } from "./paths";
 
-const REVISION = /^(?:fnv1a:[0-9a-f]{16}|[0-9a-f]{40})$/;
-const PATH = /^(?:global|projects)(?:\/[A-Za-z0-9._~-]+)+$/;
+const REVISION = /^(?:fnv1a:[0-9a-f]{16}|[0-9a-f]{40}|[0-9a-f]{64})$/;
+const WIKI_ROOT = /^(?:global|projects|agents|users)(?:\/|$)/;
+const WIKI_BASE = "http://wiki.invalid";
 
 export function safeWikiPath(path: string): string | null {
-  if (!PATH.test(path)) return null;
-  if (path.split("/").some((part) => part === "." || part === "..")) return null;
+  // Hosted reads may return spaces or Unicode in a canonical path. Reject
+  // unsafe route segments without rewriting the identity returned by the store.
+  if (!WIKI_ROOT.test(path) || /[\\%\u0000-\u001f\u007f-\u009f\u202e\uD800-\uDFFF]/u.test(path)) return null;
+  if (path.split("/").some((part) => !part || part === "." || part === "..")) return null;
   return path;
 }
 
 export function safeRevision(revision: string): string | null {
-  const value = revision.trim();
-  if (!REVISION.test(value)) return null;
-  return value.startsWith("fnv1a:") ? value.toLowerCase() : value.toLowerCase();
+  const value = revision.trim().toLowerCase();
+  return REVISION.test(value) ? value : null;
 }
 
 /** Real router href for one historical wiki path. `at` is always present. */
@@ -37,11 +39,16 @@ export function isWikiRevisionHref(href: string): boolean {
   if (!href.startsWith("/wiki/")) return false;
   const query = href.indexOf("?");
   if (query < 0) return false;
-  const params = new URLSearchParams(href.slice(query + 1));
-  const at = params.get("at");
+  // The router reads the URL query, never an apparent selector in the fragment.
+  const at = new URL(href, WIKI_BASE).searchParams.get("at");
   if (!at || !safeRevision(at)) return false;
   const path = href.slice("/wiki/".length, query).split("/").map((part) => {
-    try { return decodeURIComponent(part); } catch { return ""; }
+    try {
+      const decoded = decodeURIComponent(part);
+      return decoded.includes("/") ? "" : decoded;
+    } catch {
+      return "";
+    }
   }).join("/");
   return safeWikiPath(path) !== null;
 }
@@ -53,7 +60,11 @@ interface FoundCitation {
   label: string;
 }
 
-const CITE = /((?:global|projects)\/[A-Za-z0-9._~/-]+)\s+@\s+(fnv1a:[0-9a-fA-F]{16}|[0-9a-fA-F]{40})/g;
+// An unquoted candidate with multiple roots could include prose or one
+// filename. Reject it even if punctuation interrupted the earlier candidate.
+const CITE = /(?<![\p{L}\p{N}\p{M}._~/-])(?:"([^"\r\n]+)"|((?:global|projects|agents|users)(?:\/[\p{L}\p{N}\p{M}._~/-]+(?: +[\p{L}\p{N}\p{M}._~/-]+)*)?))[ \t]+@[ \t]+(?:rev[ \t]+)?((?:fnv1a:)?[0-9a-f]+)(?![\p{L}\p{N}_])/giu;
+const AMBIGUOUS_ROOT = / +(?:global|projects|agents|users)\//i;
+const EARLIER_ROOT = /(?:^|[^\p{L}\p{N}\p{M}._~/-])(?:global|projects|agents|users)\//iu;
 
 function cleanSection(value: string | undefined): string | undefined {
   const cut = value?.split(/\.\s/)[0]?.trim().replace(/[.,;:]+$/, "").trim();
@@ -64,23 +75,33 @@ function cleanSection(value: string | undefined): string | undefined {
 /** Citations written in the visible answer. Unsafe paths and revisions are omitted. */
 export function citationsIn(text: string): FoundCitation[] {
   const found: FoundCitation[] = [];
+  let previousEnd = 0;
   for (const match of text.matchAll(CITE)) {
-    const path = safeWikiPath(match[1].replace(/\/+$/, ""));
-    const revision = safeRevision(match[2]);
-    if (match.index === undefined || !path || !revision) continue;
-    let end = match.index + match[0].length;
+    const start = match.index;
+    if (start === undefined || start < previousEnd) continue;
+    const quoted = match[1];
+    const leading = Math.max(previousEnd, text.lastIndexOf("\n", start - 1) + 1);
+    let end = start + match[0].length;
+    previousEnd = end;
+    if (quoted === undefined &&
+        (AMBIGUOUS_ROOT.test(match[2]) || EARLIER_ROOT.test(text.slice(leading, start)))) continue;
+    const path = safeWikiPath(quoted ?? match[2].replace(/\/+$/, ""));
+    const revision = safeRevision(match[3]);
+    if (!path || !revision) continue;
     const rest = text.slice(end);
     const sectionMatch = /^[ \t]+#([^\n]+)/.exec(rest);
-    const section = cleanSection(sectionMatch?.[1].replace(/\s+page\s+\d{1,6}\s*$/, ""));
-    if (sectionMatch) end += sectionMatch[0].length;
-    const pageMatch = /^[ \t]+page[ \t]+(\d{1,6})/.exec(text.slice(end));
+    const pageMatch = sectionMatch
+      ? /[ \t]+page[ \t]+(\d{1,6})[.,;:]?[ \t]*$/.exec(sectionMatch[1])
+      : /^[ \t]+page[ \t]+(\d{1,6})\b/.exec(rest);
+    const section = cleanSection(sectionMatch?.[1].slice(0, pageMatch?.index));
     const page = pageMatch ? Number(pageMatch[1]) : undefined;
-    if (pageMatch) end += pageMatch[0].length;
+    end += (sectionMatch?.[0] ?? pageMatch?.[0] ?? "").length;
     if (page !== undefined && (page < 1 || page > 999999)) continue;
+    previousEnd = end;
     found.push({
-      start: match.index,
+      start,
       end,
-      label: text.slice(match.index, end).trim(),
+      label: text.slice(start, end).trim(),
       citation: { path, revision, ...(section ? { section } : {}), ...(page ? { page } : {}) },
     });
   }
@@ -90,6 +111,11 @@ export function citationsIn(text: string): FoundCitation[] {
 export function sharedCollectionCitations(text: string): { root: string; citations: CorrectionCitation[] } | { error: string } {
   const citations = citationsIn(text).map((item) => item.citation);
   if (citations.length === 0) return { error: "The visible answer cites no shared-collection revision." };
+  // Hosted SHA-256 revisions are valid links, but the hosted Wiki does not
+  // implement the native correction endpoint or its revision workflow.
+  if (citations.some(({ revision }) => revision.length === 64)) {
+    return { error: "Reporting corrections for hosted Wiki revisions is unavailable." };
+  }
   let root: string | null = null;
   for (const cite of citations) {
     const collection = collectionRoot(cite.path);
@@ -115,7 +141,6 @@ export function citationSpans(text: string): FoundCitation[] {
  * (a scheme, another host, a bare fragment, a climb out of `/wiki/`) returns
  * null, so the caller keeps its safe external-link handling.
  */
-const WIKI_BASE = "http://wiki.invalid";
 export function wikiLinkHref(pagePath: string, href: string): string | null {
   if (!href || href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href)) return null;
   let url: URL;

@@ -11,6 +11,7 @@ import { useImageConversation } from "../canvas/imageConversation";
 import { stagedChipView } from "../decisions/stagedRef";
 import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, titleOf, visible, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
 import CheckActionStatus from "../decisions/CheckActionStatus";
+import { wikiRevisionHref } from "../wiki/citations";
 import { openAttachmentInTab } from "./AttachmentMedia";
 import type { ThreadEntry } from "./thread";
 import {
@@ -79,11 +80,12 @@ function SourceChip({
     </>
   );
   // The tooltip carries the full identity a shortened label leaves out.
-  const tip = source.kind === "web" || source.kind === "artifact" || source.kind === "attachment" ? source.target : label;
+  const tip = source.kind === "wiki" ? `${source.target} @ rev ${source.revision}`
+    : source.kind === "web" || source.kind === "artifact" || source.kind === "attachment" ? source.target : label;
   const attrs = { className: "turnsource", "data-source-kind": source.kind, title: tip };
   switch (source.kind) {
     case "wiki":
-      return <Link {...attrs} href={`/wiki/${source.target.split("/").map(encodeURIComponent).join("/")}`}>{body}</Link>;
+      return <Link {...attrs} href={wikiRevisionHref(source.target, { at: source.revision })}>{body}</Link>;
     case "app":
       // The app screen opens a record from `?record=` when the id is one it accepts.
       return source.app && APP_RECORD_ID.test(source.target) ? (

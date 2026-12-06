@@ -27,8 +27,8 @@ check(parseToolCall('wiki_read {"path":') === null, "broken JSON is not a call")
 // Sources: which calls count, in first-read order, deduplicated.
 {
   const sources = turnSources([
-    call('wiki_read {"path":"policies/refunds"}'),
-    result('{"text":"..."}'),
+    { ...call('wiki_read {"path":"global/refunds.md"}'), payload: { tool_use_id: "read-1" } },
+    result('{"path":"global/refunds.md","kind":"text","rev":"fnv1a:0123456789abcdef","text":"...","range":{"offset":0,"bytes":3,"total":6}}', { tool_use_id: "read-1" }),
     call('board_read_issue {"id":"CAD-12"}'),
     call('chat_attachment_read {"id":"chf-0123456789abcdef0123456789abcdef","offset":0}'),
     call('chat_attachment_read {"id":"chf-0123456789abcdef0123456789abcdef","offset":51200}'),
@@ -40,18 +40,26 @@ check(parseToolCall('wiki_read {"path":') === null, "broken JSON is not a call")
     call('app_call {"app":"crm","operation":"records.list","args":"{}"}'),
     call('app_call {"app":"crm","operation":"records.show","args":"{}"}'),
     call('wiki_search {"query":"refunds"}'),
-    call('wiki_read {"path":"policies/refunds"}'),
+    { ...call('wiki_read {"path":"global/refunds.md","offset":3}'), payload: { tool_use_id: "read-2" } },
+    result('{"path":"global/refunds.md","kind":"text","rev":"fnv1a:0123456789abcdef","text":"...","range":{"offset":3,"bytes":3,"total":6}}', { tool_use_id: "read-2" }),
     prose("I read [the refunds page](wiki:policies/refunds) and CAD-99."),
   ]);
+  const restoredRoot = turnSources([
+    { ...call('wiki_read {"path":"global"}'), payload: { tool_use_id: "root-text" } },
+    result('{"path":"global","kind":"text","rev":"fnv1a:0123456789abcdef","text":"Legacy root","range":{"offset":0,"bytes":11,"total":11}}', { tool_use_id: "root-text" }),
+    { ...call('wiki_read {"path":"projects"}'), payload: { tool_use_id: "root-dir" } },
+    result('{"path":"projects","kind":"dir"}', { tool_use_id: "root-dir" }),
+  ]);
+  check(restoredRoot.map(({ target }) => target).join() === "global", "a readable legacy root file makes a chip; a directory does not");
   check(
     JSON.stringify(sources.map((s) => `${s.kind}:${s.label}`)) ===
-      JSON.stringify(["wiki:policies/refunds", "issue:CAD-12", "attachment:chf-01234567…", "artifact:art-1", "web:example.com", "app:crm · c1"]),
+      JSON.stringify(["wiki:global/refunds.md", "issue:CAD-12", "attachment:chf-01234567…", "artifact:art-1", "web:example.com", "app:crm · c1"]),
     `sources in order, one per source: ${JSON.stringify(sources.map((s) => `${s.kind}:${s.label}`))}`,
   );
   check(sources.find((s) => s.kind === "web")?.target === "https://example.com/pricing?x=1", "a web source keeps its full URL");
   check(!sources.some((s) => s.label === "CAD-99"), "an id only in the answer's prose is not a source");
   const app = sources.find((s) => s.kind === "app");
-  check(app?.app === "crm" && app.target === "c1", "an app source is the record, by app and record id");
+  check(app?.kind === "app" && app.app === "crm" && app.target === "c1", "an app source is the record, by app and record id");
 }
 check(shortId("art-4cff6ebbaae44734856e9acb4549e320") === "art-4cff6ebb…", `a long artifact id is cut: ${shortId("art-4cff6ebbaae44734856e9acb4549e320")}`);
 check(shortId("art-1") === "art-1", "a short id stays whole");
@@ -75,8 +83,8 @@ check(turnSources([call('artifact_read {"id":"art-4cff6ebbaae44734856e9acb4549e3
     call("wiki_read: {path}"),
   ]);
   check(
-    JSON.stringify(sources.map((s) => `${s.kind}:${s.label}`)) === JSON.stringify(["web:www.hubspot.com", "wiki:policies/refunds"]),
-    `summary-form sources, deduplicated across both forms: ${JSON.stringify(sources.map((s) => `${s.kind}:${s.label}`))}`,
+    JSON.stringify(sources.map((s) => `${s.kind}:${s.label}`)) === JSON.stringify(["web:www.hubspot.com"]),
+    `a summary request alone does not prove a Wiki read: ${JSON.stringify(sources.map((s) => `${s.kind}:${s.label}`))}`,
   );
   check(sources[0]!.target === "https://www.hubspot.com/pricing/crm", "a summary web source keeps its full URL");
 }
