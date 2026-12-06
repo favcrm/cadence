@@ -309,9 +309,17 @@ incident reports to external preview hosts:
   delivered document moves to Archived after its type's archive delay.
   `document_lifecycle_unavailable` means the workspace has no document review:
   report it, do not retry.
-- **Workspace wiki (`wiki write` / `wiki upload`, up to 15 MiB):**
+- **Workspace wiki (`cadence wiki put` / `upload` / `cp`, up to 15 MiB):**
   best for durable shared knowledge — project guardrails (`projects/<key>/index.md`),
-  SOPs, brand guidelines and runbooks, not one-off ticket review drafts.
+  SOPs, brand guidelines and runbooks, not one-off ticket review drafts. Use
+  tool-relative paths (`projects/<key>/...`, `global/...`), never a leading `/wiki/`.
+  - Create a new page atomically: `cadence wiki put <path> --file <file> --if-rev none`
+    (or `-m "<text>"`; add `--blob` for binary attachments).
+  - Update an existing page on its current revision: read `rev` via
+    `cadence wiki cat <path> --meta`, then pass `cadence wiki put <path> --file <file> --if-rev <rev>`.
+  - Hosted single-file blob import: `cadence wiki upload <file> <path>` (create-only by default; pass `--overwrite` only to replace an owned file).
+  - Tree copy: `cadence wiki cp <source> <dest> [--recursive] [--update]` with `wiki:<path>` on one operand (create-only unless `--update`).
+  - For approved project finance records (quotations, bills, invoices, variations), follow the authoritative returned `wiki_path` (e.g. `projects/<slug>/financials/...`), not a guessed date or a global quotations archive.
 - **Reusable standards (`company-outputs`):**
   when a deliverable should follow or become a reusable company template, keep
   client/incident-specific facts out of the template and treat unapproved drafts
@@ -609,6 +617,21 @@ For everyday company questions (policy, memos, procedures, meeting notes,
 conflicting sources), read the wiki before answering. This applies in ordinary
 conversations, not only issue work. Wiki search is lexical (FTS5/BM25 over
 titles, headings and ~4 KiB chunks) and returns candidates, not evidence.
+
+### Wiki routes by session type
+
+Check which Wiki route your current session exposes before running commands:
+
+| Session | Discovery / Read | Write (if permitted) | Notes |
+|---|---|---|---|
+| Native shell | `cadence wiki ls [path]`, `cadence wiki search "<terms>" --json [--path ...]`, `cadence wiki cat <path> --meta` (or `--offset <byte> --bytes <n> --rev <rev>`) | `cadence wiki put <path> (-m <text> \| --file <file> [--blob]) --if-rev none\|<rev>`, `cadence wiki cp <src> <dst> [--recursive] [--update]`, hosted `cadence wiki upload <file> <path> [--overwrite]` | Always pass `--org <slug>` on hosted workspaces. |
+| Native managed MCP (`cadence-agent`) | `wiki_search(q, path?)`, `wiki_read(path, offset?, bytes?, rev?)` | None in MCP; use native shell when authorized | No `wiki_list`; search or open a known path directly. |
+| Hosted Home & specialist inbox (`agenticos-wiki`) | `wiki_search(q, path?)`, `wiki_list(path?, media?, limit?)`, `wiki_read(path, offset?, bytes?, rev?)` | Escalate/stage only per workspace role | `wiki_read` windows at 40 KiB UTF-8 safe slices; check `partial: true` on `wiki_search`. |
+| External Workspace MCP | `workspace_wiki_search`, `workspace_wiki_read` (`wiki.read` scope) | `workspace_wiki_cli` / `workspace_wiki_write` only when explicitly granted | Never assume write access or missing scopes. |
+
+- **Board URLs vs. tool paths:** Board links start with `/wiki/...` (or `/projects/<slug>/context?file=...`), while CLI commands and MCP tools always take **tool-relative canonical paths** (`global/...`, `projects/<key>/...`, `agents/<alias>/knowledge/...`, `users/<subject>/...`) with **no leading `/wiki/`**.
+- **`list` vs. `search` and known-path handoff:** Use `ls`/`wiki_list` only to inspect folder contents (`index.md`, filenames — no revisions or body evidence). Use `search`/`wiki_search` for lexical candidate discovery (hosted Home returns all-token matches first and falls back to any-token with `partial: true`). When handing off to a specialist, pass the exact canonical `wiki_path` so it reads directly with `cat`/`wiki_read` instead of re-searching; for approved project finance records, use the authoritative returned `wiki_path`, never a guessed date or a global archive.
+- **Missing tool or scope:** State specifically which tool or scope is unavailable (`wiki.read`, missing folder access, or no Wiki route in this endpoint) and say the Wiki was not consulted — never guess policy or widen permissions.
 
 1. **Search, then read.** Run `cadence wiki search "<terms>" --json` (add
    `--path global` or `--path projects/<key>` to narrow). Search is lexical
