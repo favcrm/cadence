@@ -2191,9 +2191,10 @@ export const api = {
   declineDelivery: (issue: string, reason: string) =>
     post<Record<string, unknown>>(`/api/delivery/${encodeURIComponent(issue)}/decline`, { reason }),
   /** Hosted tenant board's `GET /api/approvals/gate` (`CAD-1946`) — server-side merge gate card state. */
-  approvalGate: (repo: string, pr: number, context?: { issue?: string; project?: string; head?: string }) =>
+  approvalGate: (repo: string, pr: number, context?: { issue?: string; project?: string; head?: string }, signal?: AbortSignal) =>
     get<ApproveCardView>(
       `/api/approvals/gate?repo=${encodeURIComponent(repo)}&pr=${pr}${context?.project ? `&project=${encodeURIComponent(context.project)}` : ""}${context?.issue ? `&issue=${encodeURIComponent(context.issue)}` : ""}${context?.head ? `&head=${encodeURIComponent(context.head)}` : ""}`,
+      signal,
     ),
   startManagedReviews: (body: { project: string; issue: string; repo: string; pr: number; head: string }) =>
     post<HostedReviewReceipt>("/api/approvals/reviews", body),

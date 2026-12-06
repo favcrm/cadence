@@ -2620,6 +2620,31 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
   color: var(--color-ink-500);
   font-size: var(--text-micro);
 }
+.activity-delivery-loading {
+  margin: 0;
+  padding: 0 0 .5rem;
+  color: var(--color-ink-400);
+  font-size: var(--text-label);
+}
+.rail-card.activity-delivery-failure {
+  /* Keep Retry above the card hit area, but below pinned approvals. */
+  isolation: isolate;
+  height: auto;
+}
+.activity-delivery-failure .rc-context {
+  white-space: normal;
+}
+.activity-delivery-retry {
+  position: relative;
+  z-index: 2;
+  min-height: 2rem;
+  font-size: var(--text-label);
+}
+.activity-delivery-retry[aria-disabled="true"] {
+  color: var(--color-ink-400);
+  cursor: default;
+  text-decoration: none;
+}
 .activity-content .rail-cards {
   gap: .5rem;
   padding: 0 0 .5rem;

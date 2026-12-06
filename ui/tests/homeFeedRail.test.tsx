@@ -302,6 +302,96 @@ async function main() {
     await renderProbe(overview);
     assert(!document.querySelector('[data-drawer="delivery-activity"]'), "a returning candidate does not reopen the retired selection");
 
+    // Drive the three clocks without sleeping: slow feedback, request deadline,
+    // then the normal poll for candidates beyond the two startup batches.
+    const jobs = new Map<number, () => void>();
+    const setWindowTimeout = win.setTimeout.bind(win);
+    win.setTimeout = (fn: () => void, delay: number, ...args: []) => {
+      if (delay !== 400 && delay !== 12_000) return setWindowTimeout(fn, delay, ...args);
+      jobs.set(delay, fn);
+      return -delay;
+    };
+    const clearWindowTimeout = win.clearTimeout.bind(win);
+    win.clearTimeout = (id: number) => {
+      if (id < 0) jobs.delete(-id);
+      else clearWindowTimeout(id);
+    };
+    const setWindowInterval = win.setInterval.bind(win);
+    win.setInterval = (fn: () => void, delay: number, ...args: []) => {
+      if (delay !== 45_000) return setWindowInterval(fn, delay, ...args);
+      jobs.set(delay, fn);
+      return -delay;
+    };
+    const clearWindowInterval = win.clearInterval.bind(win);
+    win.clearInterval = (id: number) => {
+      if (id < 0) jobs.delete(-id);
+      else clearWindowInterval(id);
+    };
+    const fetchAgents = globalThis.fetch;
+    const requests: number[] = [];
+    const replies = new Map<number, { resolve: (response: Response) => void; signal: AbortSignal }>();
+    const candidates = Array.from({ length: 7 }, (_, i) => ({
+      project: "cadence", repo: "favcrm/cadence", issue: `CAD-${800 + i}`, pr: 100 + i, title: `Delivery fixture ${i + 1}`,
+    }));
+    const gateResponse = (pr: number, phase: string, moved = false) => {
+      const { project, repo, issue } = candidates[pr - 100]!;
+      return Response.json({
+        ok: true, project, repo, issue, pr, state: "ready", checklist: [],
+        details: { head_sha: "a".repeat(40), live_head_sha: (moved ? "b" : "a").repeat(40), reasons: [] },
+        managed_review: { phase, slots: [] },
+      });
+    };
+    globalThis.fetch = (input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname !== "/api/approvals/gate") return fetchAgents(input, init);
+      const pr = Number(url.searchParams.get("pr"));
+      requests.push(pr);
+      if (pr >= 103 && pr <= 105) return Promise.resolve(gateResponse(pr, "reviewing"));
+      return new Promise((resolve, reject) => {
+        const signal = init?.signal;
+        assert(signal, "gate read is cancelable");
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        replies.set(pr, { resolve, signal });
+      });
+    };
+    const deliveryStatus = () => host.querySelector('[aria-label="Delivery status"]');
+    const checkTimer = async (delay: number) => {
+      const fn = jobs.get(delay);
+      assert(fn, `missing delivery timer at ${delay}ms`);
+      await React.act(async () => fn());
+    };
+    const reply = async (pr: number, phase: string, moved = false) => {
+      const response = replies.get(pr);
+      assert(response, `PR #${pr} must have a request in flight`);
+      await React.act(async () => response.resolve(gateResponse(pr, phase, moved)));
+    };
+    await renderProbe({ ...overview, data: { ...overview.data!, managed_delivery_targets: candidates } });
+    assert(requests.join() === "100,101,102" && !deliveryStatus(), "only the first three requests start; fast feedback stays quiet");
+    await reply(100, "ready_for_approval");
+    assert(host.querySelector('[aria-label="Pending approval"]')?.textContent?.includes("Delivery fixture 1"),
+      "a verified approval appears before the rest of its batch settles");
+    await checkTimer(400);
+    assert(deliveryStatus()?.textContent?.includes("Loading PR status for 2 pull requests…"), "only the two unresolved in-flight reads are shown");
+    await reply(102, "ready_to_queue", true);
+    assert(!host.textContent?.includes("Ready to queue") && deliveryStatus()?.textContent?.includes("Loading PR status…"),
+      "a moved head is not actionable and does not block the remaining read");
+    await checkTimer(12_000);
+    assert(replies.get(101)?.signal.aborted && requests.join() === "100,101,102,103,104,105", "the deadline releases the next batch");
+    assert(!deliveryStatus()?.querySelector('[role="status"]') && !requests.includes(106), "unchecked candidates do not look like active reads");
+    assert(host.querySelector('[aria-label="Home count"]')?.textContent === "1", "unavailable gate reads never count as pending decisions");
+    const retry = deliveryStatus()?.querySelector<HTMLButtonElement>('[aria-label="Retry delivery status for CAD-801"]');
+    assert(retry, "the timed-out PR has its own Retry");
+    await React.act(async () => { retry.focus(); retry.click(); });
+    assert(retry.textContent?.trim() === "Retrying…" && requests.at(-1) === 101, "Retry prioritizes only the selected PR");
+    await React.act(async () => retry.click());
+    assert(requests.filter((pr) => pr === 101).length === 2, "repeated clicks do not duplicate a pending retry");
+    await reply(101, "ready_for_approval");
+    assert(!retry.isConnected && host.querySelector('[aria-label="Home count"]')?.textContent === "2", "successful retry clears the failure and adds the verified approval");
+    await checkTimer(45_000);
+    assert(requests.at(-1) === 106, "the background poll reaches the seventh PR");
+    await renderProbe(retired);
+    assert(replies.get(106)?.signal.aborted && !deliveryStatus(), "retiring the targets cancels the request without leaking a failure");
+
     await React.act(async () => {
       root.unmount();
     });

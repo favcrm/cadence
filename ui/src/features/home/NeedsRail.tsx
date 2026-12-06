@@ -65,6 +65,7 @@ const RAIL_WIDTH = 1100;
 type ActivityFilter = FeedCategory | "tickets" | "workspace";
 type DeliveryCard = ManagedDeliveryActivity["cards"][number];
 const NO_DELIVERY_CARDS: readonly DeliveryCard[] = [];
+const NO_DELIVERY_FAILURES: ManagedDeliveryActivity["failures"] = [];
 const LOADING_ASSIGNMENT_TARGET = { kind: "local_assignment_loading" } as const;
 type FeedOpenTarget = Exclude<RailFeedTarget, { kind: "missing_receipt" }>;
 type FeedSelection = Exclude<FeedOpenTarget, { kind: "staged_receipt" }>
@@ -155,7 +156,9 @@ export default function NeedsRail({
   const overviewData = overview?.data;
   const assignmentRead = overview?.assignmentRead;
   const deliveryCards = !readOnly ? managedDelivery?.cards ?? NO_DELIVERY_CARDS : NO_DELIVERY_CARDS;
-  const deliveryLoading = !readOnly && managedDelivery?.loading === true;
+  const deliveryUnchecked = !readOnly && managedDelivery?.hasUncheckedTargets === true;
+  const deliverySlowCount = readOnly ? 0 : managedDelivery?.slowReadCount ?? 0;
+  const deliveryFailures = !readOnly ? managedDelivery?.failures ?? NO_DELIVERY_FAILURES : NO_DELIVERY_FAILURES;
   const activeDeliveryTarget = deliveryTarget && !readOnly && managedDelivery?.targets.some(
     (target) => deliveryTargetKey(target) === deliveryTargetKey(deliveryTarget),
   ) ? deliveryTarget : null;
@@ -212,6 +215,7 @@ export default function NeedsRail({
   const needBtn = useRef<HTMLButtonElement | null>(null);
   const stagedOpener = useRef<Element | null>(null);
   const detailOpener = useRef<Element | null>(null);
+  const deliveryRetryOpener = useRef<HTMLButtonElement | null>(null);
   const activityTitle = useRef<HTMLHeadingElement | null>(null);
   const scroll = useRef<HTMLDivElement | null>(null);
   const recentHeading = useRef<HTMLHeadingElement | null>(null);
@@ -259,6 +263,15 @@ export default function NeedsRail({
     setDeliveryTarget(null);
     restoreRailFocus(detailOpener.current);
   }, [deliveryTarget, activeDeliveryTarget]);
+
+  useLayoutEffect(() => {
+    const opener = deliveryRetryOpener.current;
+    if (!opener || opener.isConnected) return;
+    deliveryRetryOpener.current = null;
+    if (document.activeElement === document.body) {
+      (activityTitle.current ?? scroll.current)?.focus({ preventScroll: true });
+    }
+  }, [deliveryFailures]);
 
   // An issue opened from the slide-over leaves Home — drop the drawer so
   // a stale overlay never hangs over the navigation.
@@ -446,7 +459,7 @@ export default function NeedsRail({
   const countLabel = count > 0 ? `${count}${assignmentRead ? "+" : ""}` : null;
   const countKnown =
     !assignmentRead &&
-    !deliveryLoading &&
+    !deliveryUnchecked &&
     (Boolean(overviewData) ||
       (privateHome &&
         (documentFollowUps?.status === "ready" ||
@@ -600,12 +613,7 @@ export default function NeedsRail({
             title={<bdi>{isolate(item.target.title)}</bdi>}
             summary={item.summary ? t(item.summary) : undefined}
             age={ageAt(item.at)}
-            disabled={!item.head && !onOpenIssue}
             onOpen={(event) => {
-              if (!item.head) {
-                openIssue(item.target.issue);
-                return;
-              }
               detailOpener.current = event.currentTarget;
               setDeliveryTarget({ ...item.target, head: item.head });
             }}
@@ -744,7 +752,7 @@ export default function NeedsRail({
   const stagedFailed = decisionsOn && staged.phase === "error";
   const actionSourcesKnown =
     (!overview || (overviewData != null && (overview.status === "ok" || overview.status === "empty"))) &&
-    !deliveryLoading &&
+    !deliveryUnchecked && deliveryFailures.length === 0 &&
     !assignmentRead &&
     !stagedLoading && !stagedFailed &&
     (!documentFollowUps || documentFollowUps.status === "ready") &&
@@ -808,9 +816,6 @@ export default function NeedsRail({
       )}
       {stagedFailed && (
         <p className="rail-state-card fail" role="alert">{t("The list couldn't be loaded. It will try again.")}</p>
-      )}
-      {deliveryLoading && (
-        <p className="rail-state-card">{t("Checking delivery gates…")}</p>
       )}
       {documentFollowUps?.status === "loading" && (
         <p className="rail-state-card">{t("Reading document follow-ups…")}</p>
@@ -1065,6 +1070,51 @@ export default function NeedsRail({
                 })}
                 {needsAttention}
               </ul>
+            </section>
+          )}
+          {(deliverySlowCount > 0 || deliveryFailures.length > 0) && (
+            <section className="activity-section" aria-label={t("Delivery status")}>
+              <div className="activity-section-head"><h3>{t("Delivery status")}</h3></div>
+              {deliverySlowCount > 0 && (
+                <p className="activity-delivery-loading" role="status">
+                  {deliverySlowCount === 1
+                    ? t("Loading PR status…")
+                    : t("Loading PR status for {count} pull requests…").replace("{count}", String(deliverySlowCount))}
+                </p>
+              )}
+              {deliveryFailures.length > 0 && (
+                <ul className="rail-cards">
+                  {deliveryFailures.map(({ target, retrying }) => (
+                    <li key={deliveryTargetKey(target)} className="needrow">
+                      <RailCard
+                        className="activity-delivery-failure"
+                        tone="warn"
+                        statusLabel={t("Delivery status unavailable")}
+                        source={target.issue}
+                        meta={`PR #${target.pr}`}
+                        title={<bdi>{isolate(target.title)}</bdi>}
+                        disabled={!onOpenIssue}
+                        onOpen={() => openIssue(target.issue)}
+                        details={
+                          <button
+                            type="button"
+                            className="activity-delivery-retry lnk"
+                            aria-label={retrying ? t("Retrying…") : t("Retry delivery status for {issue}").replace("{issue}", target.issue)}
+                            aria-disabled={retrying}
+                            onClick={(event) => {
+                              if (retrying) return;
+                              deliveryRetryOpener.current = event.currentTarget;
+                              managedDelivery?.refresh(target);
+                            }}
+                          >
+                            {t(retrying ? "Retrying…" : "Retry")}
+                          </button>
+                        }
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
           )}
           {count === 0 && !hasAttention && liveFeedItems.length === 0 && agentKnown && actionSourcesKnown && (
