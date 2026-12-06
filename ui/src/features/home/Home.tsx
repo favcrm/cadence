@@ -8,7 +8,7 @@ import type { HomeOverview } from "../../lib/useDeferredOverview";
 import { resources, threadReader } from "../../lib/resources";
 import { useQuery } from "../../lib/useResource";
 import { useTranslate } from "../../lib/locale";
-import type { Agent, MasterAppOrigin, MasterCommandResult, MasterState, ThreadRef } from "../../lib/types";
+import type { MasterAppOrigin, MasterCommandResult, ThreadRef } from "../../lib/types";
 import Link from "../../ui/Link";
 import Md from "../../ui/Md";
 import { IconCaret } from "../../ui/icons";
@@ -232,104 +232,6 @@ export function activityAnchor(items: ThreadItem[], message: string | undefined 
   // An answer bubble carries the indicator on its own timestamped name
   // row — prefer it over in-progress steps/commentary of the same turn.
   return answerKey ?? found ?? cardKey;
-}
-
-/** CAD-1881: on a narrow screen the model, effort and About affordances
- *  move behind one overflow sheet, so the header is a single 56px row
- *  instead of a four-line stack. Desktop keeps the chips inline. */
-function HeaderMenu({
-  master,
-  row,
-  readOnly,
-  scope,
-  profileHref,
-}: {
-  master: MasterState | null | undefined;
-  row: Agent | undefined;
-  readOnly: boolean;
-  /** The header's scope line, moved here on a narrow screen. */
-  scope: string;
-  profileHref?: string;
-}) {
-  const t = useTranslate();
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  const panel = useRef<HTMLDivElement | null>(null);
-  // A modal sheet: focus enters it, Tab stays inside, Escape closes it, and
-  // the trigger gets the focus back — the About dialog's mechanics.
-  useEffect(() => {
-    if (!open) return;
-    const root = panel.current;
-    const focusables = () =>
-      Array.from(
-        root?.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
-        ) ?? [],
-      );
-    focusables()[0]?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setOpen(false);
-        return;
-      }
-      if (e.key !== "Tab") return;
-      const items = focusables();
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      trigger.current?.focus();
-    };
-  }, [open]);
-  return (
-    <span className="assistant-menu">
-      <button
-        ref={trigger}
-        type="button"
-        className="assistant-about-trigger assistant-menu-trigger"
-        aria-label={t("Assistant settings")}
-        title={t("Assistant settings")}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen(true)}
-      >
-        <span aria-hidden>⋯</span>
-      </button>
-      {open && (
-        <>
-          <button
-            type="button"
-            aria-hidden
-            tabIndex={-1}
-            className="assistant-menu-scrim"
-            onClick={() => setOpen(false)}
-          />
-          <div ref={panel} className="assistant-menu-panel" role="dialog" aria-modal="true" aria-label={t("Assistant settings")}>
-            <div className="assistant-menu-head">
-              <span className="text-label font-medium text-ink-200">{t("Assistant settings")}</span>
-              <button type="button" className="lnk text-label" onClick={() => setOpen(false)}>
-                {t("Close")}
-              </button>
-            </div>
-            <p className="assistant-scope" data-menu-scope>{scope}</p>
-            <MasterChips master={master} row={row} readOnly={readOnly} canPickModel={false} showEffort={false} />
-            <AssistantAboutButton className="assistant-menu-about" profileHref={profileHref} />
-          </div>
-        </>
-      )}
-    </span>
-  );
 }
 
 /** The dock's one-line turn status (CAD-551, placed in `chatdock` by
@@ -1804,7 +1706,7 @@ function MasterHome({
             <div className="assistant-heading-text">
               <div className="assistant-heading-name">
                 <h1 className="text-section font-semibold text-ink-100" data-assistant-name>
-                  <AssistantAboutButton className="assistant-identity-trigger" profileHref={profileHref}>
+                  <AssistantAboutButton className="assistant-identity-trigger" profileHref={profileHref} contextUsage={master.data?.context}>
                     <AssistantFace size={30} active={status.kind === "running"} />
                     <span className="assistant-identity-name">{displayName(actor.read, actor.scope, t)}</span>
                     <IconCaret size={11} className="assistant-identity-chevron" />
@@ -1817,13 +1719,6 @@ function MasterHome({
                   <span className="text-micro text-ink-500">{t("first-time setup")}</span>
                 )}
                 <MasterChips master={master.data} row={masterRow} readOnly={readOnly} canPickModel={false} showEffort={false} />
-                <HeaderMenu
-                  master={master.data}
-                  row={masterRow}
-                  readOnly={readOnly}
-                  scope={scopeDescriptor(actor.scope, t)}
-                  profileHref={profileHref}
-                />
               </div>
               {actor.scope === "workspace" && <p className="assistant-scope">{scopeDescriptor(actor.scope, t)}</p>}
             </div>

@@ -12,9 +12,11 @@
 //! own running turn's conversation (CAD-2663). The other tools still run the Cadence
 //! CLI as children of this process, which keeps the same enrolled ancestry.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::Command;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
@@ -26,6 +28,8 @@ use crate::private_app_update::{
 };
 
 const TOOL_DEADLINE: Duration = Duration::from_secs(35);
+const ELICIT_WAIT_DEADLINE: Duration = Duration::from_secs(120);
+const MAX_ELICIT_BUFFERED_LINES: usize = 32;
 const PRIVATE_APP_WAKE_TIMEOUT_SECS: u64 = 60;
 const OUTPUT_LIMIT: usize = 512 * 1024;
 
@@ -36,23 +40,40 @@ pub fn run(state_dir: &Path) -> Result<i32> {
     // answered: the managed client allows ten seconds to start the server,
     // and a stalled daemon must not cost it even the static tools.
     let mut discovered: Option<Vec<PlatformTool>> = None;
-    let stdin = std::io::stdin();
+    let mut elicitation_url_supported = false;
+    let mut next_server_rpc_id: u64 = 1;
+    let (tx_line, rx_line) = mpsc::sync_channel::<String>(64);
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            let Ok(line) = line else { break };
+            if tx_line.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut pending_inbound: VecDeque<String> = VecDeque::new();
     let mut stdout = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
+    while let Some(line) = next_inbound_line(&mut pending_inbound, &rx_line) {
         let Ok(request) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         let Some(id) = request.get("id").cloned() else {
             continue;
         };
+        if request.get("method").is_none() {
+            continue;
+        }
         let response = match request["method"].as_str() {
-            Some("initialize") => json!({"jsonrpc":"2.0","id":id,"result":{
-                "protocolVersion":request.pointer("/params/protocolVersion")
-                    .and_then(Value::as_str).unwrap_or("2025-11-25"),
-                "capabilities":{"tools":{}},
-                "serverInfo":{"name":"cadence-agent","version":cadence_agent::HOST_VERSION}
-            }}),
+            Some("initialize") => {
+                elicitation_url_supported = supports_url_elicitation(&request);
+                json!({"jsonrpc":"2.0","id":id,"result":{
+                    "protocolVersion":request.pointer("/params/protocolVersion")
+                        .and_then(Value::as_str).unwrap_or("2025-11-25"),
+                    "capabilities":{"tools":{}},
+                    "serverInfo":{"name":"cadence-agent","version":cadence_agent::HOST_VERSION}
+                }})
+            }
             Some("tools/list") => {
                 let list = discovered.get_or_insert_with(|| platform_tools(state_dir));
                 json!({"jsonrpc":"2.0","id":id,"result":{"tools":tools(&*list)}})
@@ -66,7 +87,18 @@ pub fn run(state_dir: &Path) -> Result<i32> {
                     .pointer("/params/arguments")
                     .cloned()
                     .unwrap_or(json!({}));
-                let result = if is_private_app_tool(name) {
+                let result = if name == "delivery_request_enqueue" {
+                    execute_delivery_request_enqueue(
+                        state_dir,
+                        &alias,
+                        &args,
+                        elicitation_url_supported,
+                        &mut next_server_rpc_id,
+                        &mut stdout,
+                        &mut pending_inbound,
+                        &rx_line,
+                    )
+                } else if is_private_app_tool(name) {
                     parse_private_app_call(name, &args)
                         .and_then(|call| execute_private_app_call(state_dir, &alias, call))
                 } else if is_hosted_app_tool(name) {
@@ -141,6 +173,16 @@ fn tools(platform_tools: &[PlatformTool]) -> Value {
              "pr":{"type":"integer","minimum":1,"description":"Pull request number."},
              "head":{"type":"string","description":"Full 40-character lowercase hex commit SHA."}},
              "required":["id","project","repo","pr","head"],"additionalProperties":false}},
+        {"name":"delivery_request_enqueue","description":"Stage an exact-head operator approval request (apr_*) when checks and reviews pass, and prompt the operator via MCP URL elicitation (if supported) or CLI command. Never approves or merges on its own.",
+         "inputSchema":{"type":"object","properties":{
+             "project":{"type":"string","description":"Lowercase project key (for example cadence)."},
+             "issue":{"type":"string","description":"Issue id (for example CAD-3060)."},
+             "repo":{"type":"string","description":"Repository slug owner/name."},
+             "pr":{"type":"integer","minimum":1,"description":"Pull request number."},
+             "head":{"type":"string","description":"Full 40-character lowercase hex commit SHA."},
+             "actions":{"type":"array","items":{"type":"string","enum":["accept-revise","approve","enqueue"]},"description":"Operator actions requested on this exact head (defaults to [\"approve\",\"enqueue\"])."},
+             "summary":{"type":"string","maxLength":200,"description":"Short human-facing summary shown on the approval prompt (1..=200 UTF-8 bytes, no control characters)."}},
+             "required":["project","issue","repo","pr","head"],"additionalProperties":false}},
         {"name":"memory_match","description":MEMORY_MATCH_DESCRIPTION,
          "inputSchema":{"type":"object","properties":{
              "paths":{"type":"array","items":{"type":"string"},"description":"Repo-relative paths or globs you are now working on (src/adapter/**). Optional."},
@@ -577,88 +619,19 @@ fn command_args(name: &str, args: &Value, platform_tools: &[PlatformTool]) -> Re
             ])
         }
         "issue_request_review" => {
-            let object = args
-                .as_object()
-                .ok_or_else(|| Error::rejected("tool arguments must be an object"))?;
-            let allowed = ["id", "project", "repo", "pr", "head"];
-            if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
-                return Err(Error::rejected(format!("unexpected tool argument '{key}'")));
-            }
-            let req_str = |key: &str| -> Result<&str> {
-                object
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| {
-                        Error::rejected(format!("required string argument '{key}' is missing"))
-                    })
-            };
-            let id = req_str("id")?;
-            if !cadence_core::issue::valid_id(id) {
-                return Err(Error::rejected("issue id must match <PREFIX>-<number>"));
-            }
-            let project = req_str("project")?;
-            if project.is_empty()
-                || project.len() > 64
-                || project.starts_with('-')
-                || project.ends_with('-')
-                || !project
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            {
-                return Err(Error::rejected(
-                    "project must be a lowercase project key without leading or trailing hyphens",
-                ));
-            }
-            let repo = req_str("repo")?;
-            let valid_repo = repo
-                .split_once('/')
-                .filter(|(owner, name)| {
-                    !owner.is_empty()
-                        && !name.is_empty()
-                        && !name.contains('/')
-                        && !owner.starts_with('-')
-                        && !name.starts_with('-')
-                        && !owner.contains("..")
-                        && !name.contains("..")
-                        && owner
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-                        && name
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-                })
-                .is_some();
-            if !valid_repo {
-                return Err(Error::rejected("repo must be owner/name"));
-            }
-            let pr = object
-                .get("pr")
-                .and_then(Value::as_u64)
-                .filter(|pr| (1..=9_007_199_254_740_991).contains(pr))
-                .ok_or_else(|| Error::rejected("pr must be a positive integer"))?;
-            let head = req_str("head")?;
-            if head.len() != 40
-                || !head
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            {
-                return Err(Error::rejected(
-                    "head must be a 40-character lowercase hex SHA",
-                ));
-            }
+            let (id, project, repo, pr, head) = parse_pr_binding_args(args, "id")?;
             Ok(vec![
                 "issue".into(),
                 "request-review".into(),
-                id.into(),
+                id,
                 "--project".into(),
-                project.into(),
+                project,
                 "--repo".into(),
-                repo.into(),
+                repo,
                 "--pr".into(),
                 pr.to_string(),
                 "--head".into(),
-                head.into(),
+                head,
             ])
         }
         "app_run_artifact" => {
@@ -1093,6 +1066,438 @@ fn build_invoke_args(
     }
     out.extend(argv.iter().map(Into::into));
     Ok(out)
+}
+
+fn parse_pr_binding_args(
+    args: &Value,
+    issue_key: &str,
+) -> Result<(String, String, String, u64, String)> {
+    let object = args
+        .as_object()
+        .ok_or_else(|| Error::rejected("tool arguments must be an object"))?;
+    let allowed = [issue_key, "project", "repo", "pr", "head"];
+    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(Error::rejected(format!("unexpected tool argument '{key}'")));
+    }
+    parse_pr_binding_fields(object, issue_key)
+}
+
+fn parse_pr_binding_fields(
+    object: &Map<String, Value>,
+    issue_key: &str,
+) -> Result<(String, String, String, u64, String)> {
+    let req_str = |key: &str| -> Result<&str> {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| Error::rejected(format!("required string argument '{key}' is missing")))
+    };
+    let issue = req_str(issue_key)?;
+    if !cadence_core::issue::valid_id(issue) {
+        return Err(Error::rejected("issue id must match <PREFIX>-<number>"));
+    }
+    let project = req_str("project")?;
+    if project.is_empty()
+        || project.len() > 64
+        || project.starts_with('-')
+        || project.ends_with('-')
+        || !project
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(Error::rejected(
+            "project must be a lowercase project key without leading or trailing hyphens",
+        ));
+    }
+    let repo = req_str("repo")?;
+    let valid_repo = repo
+        .split_once('/')
+        .filter(|(owner, name)| {
+            !owner.is_empty()
+                && !name.is_empty()
+                && !name.contains('/')
+                && !owner.starts_with('-')
+                && !name.starts_with('-')
+                && !owner.contains("..")
+                && !name.contains("..")
+                && owner
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+        .is_some();
+    if !valid_repo {
+        return Err(Error::rejected("repo must be owner/name"));
+    }
+    let pr = object
+        .get("pr")
+        .and_then(Value::as_u64)
+        .filter(|pr| (1..=9_007_199_254_740_991).contains(pr))
+        .ok_or_else(|| Error::rejected("pr must be a positive integer"))?;
+    let head = req_str("head")?;
+    if head.len() != 40
+        || !head
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(Error::rejected(
+            "head must be a 40-character lowercase hex SHA",
+        ));
+    }
+    Ok((
+        issue.to_string(),
+        project.to_string(),
+        repo.to_string(),
+        pr,
+        head.to_string(),
+    ))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DeliveryRequestEnqueueCall {
+    project: String,
+    issue: String,
+    repo: String,
+    pr: u64,
+    head: String,
+    actions: Vec<String>,
+    summary: String,
+}
+
+fn parse_delivery_request_enqueue_call(args: &Value) -> Result<DeliveryRequestEnqueueCall> {
+    let object = args
+        .as_object()
+        .ok_or_else(|| Error::rejected("tool arguments must be an object"))?;
+    let allowed = [
+        "project", "issue", "repo", "pr", "head", "actions", "summary",
+    ];
+    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(Error::rejected(format!("unexpected tool argument '{key}'")));
+    }
+    let (issue, project, repo, pr, head) = parse_pr_binding_fields(object, "issue")?;
+    let mut actions: Vec<String> = Vec::new();
+    match object.get("actions") {
+        None => actions.extend(["approve".to_string(), "enqueue".to_string()]),
+        Some(Value::Array(items)) if !items.is_empty() && items.len() <= 3 => {
+            for item in items {
+                let Some(act) = item.as_str() else {
+                    return Err(Error::rejected("actions items must be strings"));
+                };
+                if !matches!(act, "accept-revise" | "approve" | "enqueue") {
+                    return Err(Error::rejected(format!(
+                        "unsupported approval action '{act}'"
+                    )));
+                }
+                if actions.iter().any(|existing| existing == act) {
+                    return Err(Error::rejected(format!(
+                        "duplicate approval action '{act}'"
+                    )));
+                }
+                actions.push(act.to_string());
+            }
+            if !actions.iter().any(|act| act == "enqueue") {
+                return Err(Error::rejected(
+                    "delivery_request_enqueue actions must include 'enqueue'",
+                ));
+            }
+        }
+        Some(_) => {
+            return Err(Error::rejected(
+                "tool argument 'actions' must be a non-empty array of valid actions",
+            ))
+        }
+    }
+    let summary = match object.get("summary") {
+        None => {
+            let head_short = &head[..12];
+            let raw = if actions.iter().any(|act| act == "approve") {
+                format!("Approve & enqueue {repo}#{pr} ({head_short}) for {issue}")
+            } else {
+                format!("Enqueue {repo}#{pr} ({head_short}) for {issue}")
+            };
+            crate::delivery::hosted_gate::truncate_utf8_bytes(&raw, 200)
+        }
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if !crate::delivery::hosted_gate::valid_delivery_text(trimmed) {
+                return Err(Error::rejected(
+                    "tool argument 'summary' must be 1..=200 UTF-8 bytes with no control characters and not 'user' or 'daemon'",
+                ));
+            }
+            trimmed.to_string()
+        }
+        Some(_) => return Err(Error::rejected("tool argument 'summary' must be a string")),
+    };
+
+    Ok(DeliveryRequestEnqueueCall {
+        project,
+        issue,
+        repo,
+        pr,
+        head,
+        actions,
+        summary,
+    })
+}
+
+fn supports_url_elicitation(request: &Value) -> bool {
+    matches!(
+        request.pointer("/params/capabilities/elicitation/url"),
+        Some(Value::Object(_)) | Some(Value::Bool(true))
+    )
+}
+
+fn valid_https_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    !url.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        && rest
+            .split(['/', '?', '#'])
+            .next()
+            .is_some_and(|authority| !authority.is_empty())
+}
+
+fn build_url_elicitation_request(rpc_id: Value, org: &str, request: &Value) -> Result<Value> {
+    let id = request
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|v| crate::delivery::hosted_gate::valid_approval_id(v))
+        .ok_or_else(|| Error::rejected("approval request receipt missing apr_* id"))?;
+    let short_code = request
+        .get("short_code")
+        .and_then(Value::as_str)
+        .filter(|v| crate::delivery::hosted_gate::valid_approval_short_code(v))
+        .ok_or_else(|| Error::rejected("approval request receipt missing APR-* short_code"))?;
+    let url = request
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|v| valid_https_url(v))
+        .ok_or_else(|| Error::rejected("approval request receipt missing valid https url"))?;
+    let repo = request
+        .get("repo")
+        .and_then(Value::as_str)
+        .unwrap_or("repo");
+    let pr = request.get("pr").and_then(Value::as_u64).unwrap_or(0);
+    let head = request.get("head").and_then(Value::as_str).unwrap_or("");
+    let head_short = head.get(..12).unwrap_or(head);
+    Ok(json!({
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "method": "elicitation/create",
+        "params": {
+            "mode": "url",
+            "elicitationId": id,
+            "url": url,
+            "message": format!(
+                "Approve exact-head request {short_code} for {repo}#{pr} @ {head_short}. CLI fallback: cadence --org {org} approve {short_code}"
+            )
+        }
+    }))
+}
+
+fn next_inbound_line(
+    pending_inbound: &mut VecDeque<String>,
+    rx_line: &mpsc::Receiver<String>,
+) -> Option<String> {
+    pending_inbound.pop_front().or_else(|| rx_line.recv().ok())
+}
+
+fn await_elicitation_reply(
+    rpc_id: &Value,
+    stdout: &mut impl Write,
+    pending_inbound: &mut VecDeque<String>,
+    rx_line: &mpsc::Receiver<String>,
+    deadline: Duration,
+) -> (String, usize) {
+    let cutoff = Instant::now()
+        .checked_add(deadline)
+        .unwrap_or_else(Instant::now);
+    let mut buffered = 0usize;
+    loop {
+        if pending_inbound.len() >= MAX_ELICIT_BUFFERED_LINES {
+            return ("interrupted".to_string(), buffered);
+        }
+        let now = Instant::now();
+        if now >= cutoff {
+            return ("timeout".to_string(), buffered);
+        }
+        let line = match rx_line.recv_timeout(cutoff.saturating_duration_since(now)) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Timeout) => return ("timeout".to_string(), buffered),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return ("disconnected".to_string(), buffered)
+            }
+        };
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if msg.get("method").is_none() && msg.get("id") == Some(rpc_id) {
+            let action = if let Some(act) = msg.pointer("/result/action").and_then(Value::as_str) {
+                act.to_string()
+            } else if msg.get("error").is_some() {
+                "error".to_string()
+            } else {
+                "unknown".to_string()
+            };
+            return (action, buffered);
+        }
+        if msg.get("method").and_then(Value::as_str) == Some("ping") {
+            if let Some(ping_id) = msg.get("id") {
+                let pong = json!({"jsonrpc": "2.0", "id": ping_id, "result": {}});
+                let _ = writeln!(stdout, "{pong}").and_then(|()| stdout.flush());
+            }
+            continue;
+        }
+        pending_inbound.push_back(line);
+        buffered += 1;
+        if pending_inbound.len() >= MAX_ELICIT_BUFFERED_LINES {
+            return ("interrupted".to_string(), buffered);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_delivery_request_enqueue(
+    state_dir: &Path,
+    alias: &str,
+    args: &Value,
+    elicitation_url_supported: bool,
+    next_server_rpc_id: &mut u64,
+    stdout: &mut impl Write,
+    pending_inbound: &mut VecDeque<String>,
+    rx_line: &mpsc::Receiver<String>,
+) -> Result<String> {
+    let call = parse_delivery_request_enqueue_call(args)?;
+    let (auth_dir, _message_id, target, slot) = resolve_hosted_turn_context(state_dir, alias)?;
+    execute_delivery_request_enqueue_with(
+        &auth_dir,
+        &target,
+        &slot,
+        call,
+        PRIVATE_APP_WAKE_TIMEOUT_SECS,
+        elicitation_url_supported,
+        next_server_rpc_id,
+        stdout,
+        pending_inbound,
+        rx_line,
+        ELICIT_WAIT_DEADLINE,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_delivery_request_enqueue_with(
+    auth_dir: &Path,
+    target: &crate::remote_cli::RemoteTarget,
+    slot: &crate::remote_cli::AgentSlot,
+    call: DeliveryRequestEnqueueCall,
+    wake_timeout: u64,
+    elicitation_url_supported: bool,
+    next_server_rpc_id: &mut u64,
+    stdout: &mut impl Write,
+    pending_inbound: &mut VecDeque<String>,
+    rx_line: &mpsc::Receiver<String>,
+    elicit_deadline: Duration,
+) -> Result<String> {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(wake_timeout))
+        .ok_or_else(|| Error::rejected("invalid approval request wake timeout"))?;
+    let mut arguments = Map::new();
+    arguments.insert("project".into(), json!(call.project));
+    arguments.insert("issue".into(), json!(call.issue));
+    arguments.insert("repo".into(), json!(call.repo));
+    arguments.insert("pr".into(), json!(call.pr));
+    arguments.insert("head".into(), json!(call.head));
+    arguments.insert("actions".into(), json!(call.actions));
+    arguments.insert("summary".into(), json!(call.summary));
+
+    let raw = match crate::remote_cli::call_verb_for_slot(
+        auth_dir,
+        target,
+        "approval_request_create",
+        arguments,
+        deadline,
+        wake_timeout,
+        slot,
+        |_| {},
+    ) {
+        Ok(crate::remote_cli::RemoteAnswer::Ok(val)) => val,
+        Ok(crate::remote_cli::RemoteAnswer::Conflict(body)) => {
+            return Err(Error::rejected(format!(
+                "approval_request_create refused: {body}"
+            )));
+        }
+        Err(error) => return Err(error),
+    };
+    let created = crate::delivery::hosted_gate::approval_request_create_answer(
+        &raw,
+        &call.project,
+        &call.issue,
+        &call.repo,
+        call.pr,
+        &call.head,
+    )?;
+    let req = created
+        .get("request")
+        .filter(|v| v.is_object())
+        .ok_or_else(|| Error::rejected("approval request JSON reply missing request"))?;
+    let short_code = req
+        .get("short_code")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let approve_command = format!("cadence --org {} approve {short_code}", target.org);
+
+    if !elicitation_url_supported {
+        return Ok(json!({
+            "ok": true,
+            "elicitation_mode": "fallback_cli",
+            "approve_command": approve_command,
+            "request": req,
+        })
+        .to_string());
+    }
+
+    if req.get("state").and_then(Value::as_str) != Some("pending") {
+        return Ok(json!({
+            "ok": true,
+            "elicitation_mode": "not_needed",
+            "approve_command": approve_command,
+            "request": req,
+        })
+        .to_string());
+    }
+
+    let rpc_id = json!(format!("elicit_{}", *next_server_rpc_id));
+    *next_server_rpc_id += 1;
+    let elicit_req = build_url_elicitation_request(rpc_id.clone(), &target.org, req)?;
+    if writeln!(stdout, "{elicit_req}")
+        .and_then(|()| stdout.flush())
+        .is_err()
+    {
+        return Ok(json!({
+            "ok": true,
+            "elicitation_mode": "fallback_cli",
+            "approve_command": approve_command,
+            "request": req,
+        })
+        .to_string());
+    }
+
+    let (elicitation_action, queued_inbound) =
+        await_elicitation_reply(&rpc_id, stdout, pending_inbound, rx_line, elicit_deadline);
+
+    Ok(json!({
+        "ok": true,
+        "elicitation_mode": "url",
+        "elicitation_action": elicitation_action,
+        "queued_inbound": queued_inbound,
+        "approve_command": approve_command,
+        "request": req,
+    })
+    .to_string())
 }
 
 fn invoke(state_dir: &Path, alias: &str, argv: &[String]) -> Result<String> {
@@ -3086,11 +3491,397 @@ mod tests {
             json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 0, "head": "a".repeat(40)}),
             json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "not-sha"}),
             json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "A".repeat(40)}),
+            json!({"id": "CAD-42", "project": "cadence", "repo": "favcrm/cadence", "pr": 1, "head": "a".repeat(40), "extra": true}),
         ] {
             assert!(
                 command_args("issue_request_review", &bad, &[]).is_err(),
                 "expected refusal for {bad}"
             );
         }
+        assert!(parse_delivery_request_enqueue_call(&json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": "A".repeat(40)})).is_err());
+    }
+
+    #[test]
+    fn delivery_request_enqueue_validates_schema_elicitation_and_url_mode_only() {
+        assert!(static_tool_names().contains(&"delivery_request_enqueue"));
+        let tools_json = tools(&[]);
+        let entry = tools_json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["name"] == "delivery_request_enqueue")
+            .expect("delivery_request_enqueue tool registered");
+        assert_eq!(entry["inputSchema"]["additionalProperties"], json!(false));
+
+        let head = "b".repeat(40);
+        let parsed = parse_delivery_request_enqueue_call(&json!({
+            "project": "cadence",
+            "issue": "CAD-3060",
+            "repo": "favcrm/cadence",
+            "pr": 42,
+            "head": head,
+            "actions": ["accept-revise", "enqueue"],
+            "summary": "Review & merge #42"
+        }))
+        .unwrap();
+        assert_eq!(
+            parsed,
+            DeliveryRequestEnqueueCall {
+                project: "cadence".into(),
+                issue: "CAD-3060".into(),
+                repo: "favcrm/cadence".into(),
+                pr: 42,
+                head: head.clone(),
+                actions: vec!["accept-revise".into(), "enqueue".into()],
+                summary: "Review & merge #42".into(),
+            }
+        );
+
+        let default_no_approve = parse_delivery_request_enqueue_call(&json!({
+            "project": "cadence",
+            "issue": "CAD-3060",
+            "repo": "favcrm/cadence",
+            "pr": 42,
+            "head": head,
+            "actions": ["enqueue"]
+        }))
+        .unwrap();
+        assert!(default_no_approve.summary.starts_with("Enqueue "));
+
+        let dash_summary = parse_delivery_request_enqueue_call(&json!({
+            "project": "cadence",
+            "issue": "CAD-3060",
+            "repo": "favcrm/cadence",
+            "pr": 42,
+            "head": head,
+            "summary": "- fix bug"
+        }))
+        .unwrap();
+        assert_eq!(dash_summary.summary, "- fix bug");
+
+        for bad in [
+            json!({"project": "cadence", "issue": "bad", "repo": "favcrm/cadence", "pr": 1, "head": head}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "extra": true}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "actions": []}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "actions": ["approve"]}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "actions": ["approve", "approve", "enqueue"]}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": ""}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": "user"}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": "daemon"}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": "x".repeat(201)}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": "bad\u{0085}ctrl"}),
+            json!({"project": "cadence", "issue": "CAD-3060", "repo": "favcrm/cadence", "pr": 1, "head": head, "summary": "line1\nline2"}),
+        ] {
+            assert!(
+                parse_delivery_request_enqueue_call(&bad).is_err(),
+                "expected error for {bad}"
+            );
+        }
+
+        assert!(supports_url_elicitation(
+            &json!({"params": {"capabilities": {"elicitation": {"url": {}}}}})
+        ));
+        assert!(!supports_url_elicitation(
+            &json!({"params": {"capabilities": {"elicitation": {"form": {}}}}})
+        ));
+        assert!(!supports_url_elicitation(
+            &json!({"params": {"capabilities": {}}})
+        ));
+
+        let elicit = build_url_elicitation_request(
+            json!("elicit_1"),
+            "acme",
+            &json!({
+                "id": "apr_1234",
+                "short_code": "APR-ABCD1234",
+                "repo": "favcrm/cadence",
+                "pr": 42,
+                "head": head,
+                "url": "https://fav-limited.cadencecloud.app/projects/cadence/issues/CAD-3060?approval=apr_1234"
+            }),
+        )
+        .unwrap();
+        assert_eq!(elicit["method"], "elicitation/create");
+        assert_eq!(elicit["params"]["mode"], "url");
+        assert_ne!(elicit["params"]["mode"], "form");
+        assert_eq!(elicit["params"]["elicitationId"], "apr_1234");
+        assert!(elicit["params"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("cadence --org acme approve APR-ABCD1234"));
+
+        for bad_url in [
+            "https://",
+            "https:///missing-host",
+            "https://fav.example/a b",
+            "https://fav.example/a\nb",
+            "http://fav.example/insecure",
+        ] {
+            assert!(
+                build_url_elicitation_request(
+                    json!("elicit_1"),
+                    "acme",
+                    &json!({
+                        "id": "apr_1234",
+                        "short_code": "APR-ABCD1234",
+                        "repo": "favcrm/cadence",
+                        "pr": 42,
+                        "head": head,
+                        "url": bad_url
+                    }),
+                )
+                .is_err(),
+                "expected error for url {bad_url}"
+            );
+        }
+        assert!(build_url_elicitation_request(
+            json!("elicit_1"),
+            "acme",
+            &json!({
+                "id": "apr_1234",
+                "short_code": "APR-\x1bBAD",
+                "repo": "favcrm/cadence",
+                "pr": 42,
+                "head": head,
+                "url": "https://fav-limited.cadencecloud.app/projects/cadence/issues/CAD-3060?approval=apr_1234"
+            }),
+        )
+        .is_err());
+
+        let (tx, rx) = mpsc::sync_channel::<String>(64);
+        let mut pending = VecDeque::new();
+        let mut out: Vec<u8> = Vec::new();
+        // A JSON-RPC request carrying the same id must be buffered, not treated as our reply.
+        tx.send(json!({"jsonrpc":"2.0","id":"elicit_1","method":"tools/list"}).to_string())
+            .unwrap();
+        for idx in 1..MAX_ELICIT_BUFFERED_LINES {
+            tx.send(
+                json!({"jsonrpc":"2.0","id":idx,"method":"notifications/progress"}).to_string(),
+            )
+            .unwrap();
+        }
+        let (status, buffered) = await_elicitation_reply(
+            &json!("elicit_1"),
+            &mut out,
+            &mut pending,
+            &rx,
+            Duration::from_millis(200),
+        );
+        assert_eq!(status, "interrupted");
+        assert_eq!(buffered, MAX_ELICIT_BUFFERED_LINES);
+        assert_eq!(pending.len(), MAX_ELICIT_BUFFERED_LINES);
+    }
+
+    #[test]
+    fn delivery_request_enqueue_loopback_end_to_end_url_elicitation_and_fallback() {
+        use crate::local_assignment::reporting;
+        use crate::private_app_update::test_helpers;
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let root = std::env::temp_dir().join(format!("cad3060-mcp-{}", uuid::Uuid::new_v4()));
+        let state_dir = root.join("state");
+        let auth_dir = root.join("auth");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&auth_dir).unwrap();
+
+        let head = "c".repeat(40);
+        let other_head = "d".repeat(40);
+        let mode = Arc::new(AtomicUsize::new(0));
+        let mode_srv = Arc::clone(&mode);
+        let head_srv = head.clone();
+        let other_head_srv = other_head.clone();
+        let artifact_id = format!("art-{}", "1".repeat(32));
+        let dummy_hex = "0".repeat(64);
+
+        let (endpoint, handle) = test_helpers::spawn_platform_loopback(
+            8,
+            artifact_id,
+            dummy_hex,
+            move |path, req| match path {
+                "/__platform/cli/call" => {
+                    assert_eq!(req["verb"], "approval_request_create");
+                    let args = &req["arguments"];
+                    match mode_srv.load(Ordering::SeqCst) {
+                        1 => (
+                            409,
+                            json!({"ok": false, "error": {"code": "gate_not_ready", "message": "CI is still running"}}),
+                        ),
+                        2 => (
+                            200,
+                            json!({
+                                "ok": true,
+                                "request": {
+                                    "id": "apr_9999",
+                                    "short_code": "APR-MISMATCH",
+                                    "project": args["project"],
+                                    "issue": args["issue"],
+                                    "repo": args["repo"],
+                                    "pr": args["pr"],
+                                    "head": other_head_srv,
+                                    "state": "pending",
+                                    "url": "https://fav-limited.cadencecloud.app/projects/cadence/issues/CAD-3060?approval=apr_9999"
+                                }
+                            }),
+                        ),
+                        _ => (
+                            200,
+                            json!({
+                                "ok": true,
+                                "request": {
+                                    "id": "apr_3060",
+                                    "short_code": "APR-3060CAFE",
+                                    "project": args["project"],
+                                    "issue": args["issue"],
+                                    "repo": args["repo"],
+                                    "pr": args["pr"],
+                                    "head": head_srv,
+                                    "state": "pending",
+                                    "url": "https://fav-limited.cadencecloud.app/projects/cadence/issues/CAD-3060?approval=apr_3060"
+                                }
+                            }),
+                        ),
+                    }
+                }
+                _ => (404, json!({"error": {"code": "not_found"}})),
+            },
+        );
+
+        let message_id = "msg-cad3060-mcp";
+        let ko = test_helpers::kickoff(
+            "delivery-agent",
+            "CAD-3060",
+            "/tmp/wt",
+            message_id,
+            &endpoint,
+            None,
+        );
+        reporting::store_kickoff_binding(&state_dir, "acme", &endpoint, &ko, "enqueue PR").unwrap();
+        let target = test_helpers::remote_target(&endpoint);
+        let slot = test_helpers::write_agent_slot(&state_dir, message_id, &target);
+
+        let call_args = json!({
+            "project": "cadence",
+            "issue": "CAD-3060",
+            "repo": "favcrm/cadence",
+            "pr": 2431,
+            "head": head,
+        });
+
+        // 1. URL-mode elicitation happy path with interleaved ping + queued request.
+        let call = parse_delivery_request_enqueue_call(&call_args).unwrap();
+        let mut next_rpc_id = 1u64;
+        let mut stdout: Vec<u8> = Vec::new();
+        let mut pending = VecDeque::new();
+        let (tx, rx) = mpsc::sync_channel::<String>(8);
+        tx.send(json!({"jsonrpc":"2.0","id":"ping_1","method":"ping"}).to_string())
+            .unwrap();
+        tx.send(json!({"jsonrpc":"2.0","id":77,"method":"tools/list"}).to_string())
+            .unwrap();
+        tx.send(json!({"jsonrpc":"2.0","id":"elicit_1","result":{"action":"accept"}}).to_string())
+            .unwrap();
+
+        let url_out: Value = serde_json::from_str(
+            &execute_delivery_request_enqueue_with(
+                &auth_dir,
+                &target,
+                &slot,
+                call.clone(),
+                10,
+                true,
+                &mut next_rpc_id,
+                &mut stdout,
+                &mut pending,
+                &rx,
+                Duration::from_secs(2),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(url_out["elicitation_mode"], "url");
+        assert_eq!(url_out["elicitation_action"], "accept");
+        assert_eq!(url_out["queued_inbound"], 1);
+        assert_eq!(
+            url_out["approve_command"],
+            "cadence --org acme approve APR-3060CAFE"
+        );
+        assert_eq!(pending.len(), 1);
+        let emitted: Vec<Value> = String::from_utf8(stdout)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .collect();
+        assert_eq!(emitted.len(), 2);
+        assert_eq!(emitted[0]["method"], "elicitation/create");
+        assert_eq!(emitted[0]["params"]["mode"], "url");
+        assert_eq!(emitted[1]["id"], "ping_1");
+
+        // 2. Clean CLI fallback when client does not advertise capabilities.elicitation.url.
+        let mut fb_stdout: Vec<u8> = Vec::new();
+        let fb_out: Value = serde_json::from_str(
+            &execute_delivery_request_enqueue_with(
+                &auth_dir,
+                &target,
+                &slot,
+                call.clone(),
+                10,
+                false,
+                &mut next_rpc_id,
+                &mut fb_stdout,
+                &mut pending,
+                &rx,
+                Duration::from_secs(2),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fb_out["elicitation_mode"], "fallback_cli");
+        assert!(fb_stdout.is_empty());
+
+        // 3. Domain 409 conflict surfaces cleanly without emitting elicitation.
+        mode.store(1, Ordering::SeqCst);
+        let err_conflict = execute_delivery_request_enqueue_with(
+            &auth_dir,
+            &target,
+            &slot,
+            call.clone(),
+            10,
+            true,
+            &mut next_rpc_id,
+            &mut fb_stdout,
+            &mut pending,
+            &rx,
+            Duration::from_secs(2),
+        )
+        .unwrap_err();
+        assert!(
+            err_conflict.to_string().contains("gate_not_ready"),
+            "{err_conflict}"
+        );
+        assert!(fb_stdout.is_empty());
+
+        // 4. Mismatched head receipt refused fail-closed before emitting elicitation.
+        mode.store(2, Ordering::SeqCst);
+        let err_head = execute_delivery_request_enqueue_with(
+            &auth_dir,
+            &target,
+            &slot,
+            call,
+            10,
+            true,
+            &mut next_rpc_id,
+            &mut fb_stdout,
+            &mut pending,
+            &rx,
+            Duration::from_secs(2),
+        )
+        .unwrap_err();
+        assert!(err_head.to_string().contains("does not name"), "{err_head}");
+        assert!(fb_stdout.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+        drop(handle);
     }
 }

@@ -219,6 +219,10 @@ pub const REMOTE_VERBS: &[&str] = &[
     // revoke and agent delegated approvals.
     "delivery_check",
     "delivery_enqueue",
+    "approval_request_create",
+    "approval_request_read",
+    "approval_request_list",
+    "approval_request_decide",
     "audit_revoke_project",
     "audit_approve_scope_project",
     "audit_scope_project",
@@ -278,6 +282,8 @@ pub(super) fn cli_requested_scopes(verb: &str) -> &'static [&'static str] {
         | "audit_scope_project"
         | "audit_designations_project"
         | "audit_digest_project"
+        | "approval_request_read"
+        | "approval_request_list"
         | "agent_profile_list"
         | "agent_profile_context"
         | "agent_profile_show"
@@ -298,6 +304,7 @@ pub(super) fn cli_requested_scopes(verb: &str) -> &'static [&'static str] {
         | "app_grants_list" => &["cli.read"],
         "app_grants_create" | "app_grants_revoke" => &["cli.write"],
         "agent_enroll_start" | "agent_enroll_status" => &["cli.read", "cli.write"],
+        "approval_request_create" => &["cli.write"],
         // The tenant requires `cli.write` for the review job surface, including
         // the read-only diff: the claim it reads through is a write capability.
         "review_claim" | "review_diff" | "review_submit" => &["cli.write"],
@@ -336,6 +343,7 @@ pub(super) fn cli_requested_scopes(verb: &str) -> &'static [&'static str] {
         | "audit_identities_set"
         | "delivery_policy_set"
         | "delivery_enqueue"
+        | "approval_request_decide"
         | "delivery_ship"
         | "review_producer_attest"
         | "audit_revoke_project"
@@ -440,6 +448,8 @@ const RECONCILE_AUDIT_REVIEWERS: &str = "the attestation may or may not have bee
 const RECONCILE_AUDIT_REVIEWERS_PROJECT: &str = "the project's eligibility map may or may not have been recorded — read `audit reviewers` for the same project before repeating it";
 const RECONCILE_AUDIT_IDENTITIES: &str = "the identity attestations may or may not have been recorded — read `audit identities` before repeating it";
 const RECONCILE_DELIVERY_ENQUEUE: &str = "the PR may or may not have been approved and enqueued — run `delivery check` for the same repo, PR and head before repeating it";
+const RECONCILE_APPROVAL_REQUEST_CREATE: &str = "the approval request may or may not have been created — run `approval_request_list` before repeating it";
+const RECONCILE_APPROVAL_REQUEST_DECIDE: &str = "the approval request decision may or may not have landed — read the request and `delivery check` before repeating it";
 const RECONCILE_AUDIT_REVOKE_PROJECT: &str = "the revocation may or may not have been recorded — read `audit digest` (or `audit approval`) for the same project before repeating it";
 const RECONCILE_AUDIT_SCOPE_PROJECT: &str = "the scope pre-approval may or may not have been recorded — read `audit scope` for the same project and issue before repeating it";
 const RECONCILE_AUDIT_DESIGNATE_PROJECT: &str = "the designation may or may not have been updated — read `audit designations` for the same project before repeating it";
@@ -518,6 +528,8 @@ fn cli_effect(verb: &str) -> Effect {
         | "audit_scope_project"
         | "audit_designations_project"
         | "audit_digest_project"
+        | "approval_request_read"
+        | "approval_request_list"
         | "project_ls"
         | "project_timeline"
         | "project_policy_read"
@@ -573,6 +585,8 @@ fn cli_effect(verb: &str) -> Effect {
         "audit_reviewers_project_set" => mutation(RECONCILE_AUDIT_REVIEWERS_PROJECT),
         "audit_identities_set" => mutation(RECONCILE_AUDIT_IDENTITIES),
         "delivery_enqueue" => mutation(RECONCILE_DELIVERY_ENQUEUE),
+        "approval_request_create" => mutation(RECONCILE_APPROVAL_REQUEST_CREATE),
+        "approval_request_decide" => mutation(RECONCILE_APPROVAL_REQUEST_DECIDE),
         "audit_revoke_project" => mutation(RECONCILE_AUDIT_REVOKE_PROJECT),
         "audit_approve_scope_project" => mutation(RECONCILE_AUDIT_SCOPE_PROJECT),
         "audit_designate_project" => mutation(RECONCILE_AUDIT_DESIGNATE_PROJECT),

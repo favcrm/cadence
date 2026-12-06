@@ -1255,6 +1255,7 @@ pub(crate) fn dispatch(state_dir: PathBuf, command: Commands) -> Result<i32> {
         | Commands::Review { .. }
         | Commands::Session { .. }
         | Commands::Audit { .. }
+        | Commands::Approve { .. }
         | Commands::Overview { .. } => issues::dispatch(state_dir, command),
     }
 }

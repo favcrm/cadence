@@ -115,7 +115,7 @@ const nextRoot = createRoot(host);
 await React.act(async () => {
   nextRoot.render(React.createElement(LocaleProvider, null, React.createElement(AuthBoundary, {
     children: (meta) => React.createElement("main", null, "PRIVATE WORKSPACE",
-      React.createElement(AccountMenu, { meta, onChange: () => undefined, trigger: "avatar", placement: "below-end" })),
+      React.createElement(AccountMenu, { meta, onChange: () => undefined })),
   })));
 });
 for (let n = 0; n < 20 && !host.querySelector("[data-account-menu]"); n += 1) await flush();

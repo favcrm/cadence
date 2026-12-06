@@ -1712,6 +1712,28 @@ pub(crate) enum Commands {
         #[arg(long)]
         group: Option<String>,
     },
+    /// Decide or list hosted exact-head approval requests (`apr_*` / `APR-*`).
+    /// Operator-only: refuses managed agent/assistant callers.
+    Approve {
+        /// Request id (`apr_*`) or short code (`APR-*`). Required unless `--pending`.
+        #[arg(value_name = "ID_OR_CODE")]
+        id: Option<String>,
+        /// List pending approval requests instead of deciding one.
+        #[arg(long)]
+        pending: bool,
+        /// Optional project key filter (with `--pending`).
+        #[arg(long)]
+        project: Option<String>,
+        /// Reject the request instead of approving it.
+        #[arg(long)]
+        reject: bool,
+        /// Operator attestation source string recorded with the decision.
+        #[arg(long)]
+        source: Option<String>,
+        /// Confirm without interactive prompt (required when stdin is not a TTY).
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
     /// Install the exact build the release source proves for a commit
     /// (CAD-334). From the default owned catalogue
     /// (https://api-v2.agenticos.hk, CAD-1479; `--release-source` is the

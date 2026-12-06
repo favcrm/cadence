@@ -48,7 +48,7 @@ function mount(node: unknown) {
   return { host, done: () => { act(() => root.unmount()); host.remove(); } };
 }
 const menu = (meta: Meta | null, extra: object = {}, onChange: () => void = () => undefined) =>
-  createElement(AccountMenu, { meta, onChange, trigger: "avatar", placement: "below-end", ...extra });
+  createElement(AccountMenu, { meta, onChange, ...extra });
 const trigger = (host: any) => host.querySelector("button[aria-haspopup=dialog]") as HTMLButtonElement;
 const panel = (host: any) => host.querySelector("[role=dialog]");
 const pointerDown = (target: any) => act(() => { target.dispatchEvent(new win.Event("pointerdown", { bubbles: true })); });
@@ -58,7 +58,7 @@ const pointerDown = (target: any) => act(() => { target.dispatchEvent(new win.Ev
   const { host, done } = mount(menu(signedIn));
   const t = trigger(host);
   assert(t.getAttribute("aria-expanded") === "false" && !panel(host), "closed at first");
-  assert(t.textContent?.trim() === "F", "avatar shows the initial");
+  assert(t.querySelector("span[aria-hidden]")?.textContent === "F", "the account row avatar shows the initial");
   act(() => t.click());
   assert(t.getAttribute("aria-expanded") === "true" && panel(host), "click opens");
   act(() => t.click());
@@ -112,7 +112,7 @@ const pointerDown = (target: any) => act(() => { target.dispatchEvent(new win.Ev
 
 // The sidebar row shows identity without duplicating the role in the dialog.
 {
-  const { host, done } = mount(menu(signedIn, { trigger: "row", placement: "above-start" }));
+  const { host, done } = mount(menu(signedIn));
   const t = trigger(host);
   assert(t.className.includes("navlink") && t.className.includes("account-row"), "row trigger uses the navlink family");
   assert(t.textContent?.includes("Fable Chen") && !t.textContent.includes("operator"), "row shows name without the role");

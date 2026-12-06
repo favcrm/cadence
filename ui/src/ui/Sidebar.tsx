@@ -22,7 +22,7 @@ interface Props {
   projectsError?: string | null;
   /** CAD-313: this browser's operator session — null while unknown. */
   signedIn?: boolean | null;
-  /** The signed-in account row (an AccountMenu trigger="row"); App owns its data. */
+  /** The signed-in account row; App owns its data. */
   account?: ReactNode;
   /** Non-privileged board actions while no signed-in account row is available. */
   recovery?: ReactNode;

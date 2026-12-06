@@ -2067,3 +2067,29 @@ fn delivery_enqueue_approve_source_travels_and_needs_its_receipt_flag() {
     ok.expect("plain enqueue receipt must still pass");
     assert!(enqueue_args(&calls).get("approve_source").is_none());
 }
+
+#[test]
+fn cad3060_approve_command_refuses_managed_caller_before_network() {
+    let target = target_with("https://workspace.example", Some(agent_pin()));
+    for cmd in [
+        Commands::Approve {
+            id: Some("APR-1234ABCD".into()),
+            pending: false,
+            project: None,
+            reject: false,
+            source: Some("forged".into()),
+            yes: true,
+        },
+        Commands::Approve {
+            id: None,
+            pending: true,
+            project: Some(TEST_PROJECT.into()),
+            reject: false,
+            source: None,
+            yes: false,
+        },
+    ] {
+        let error = run_cmd(target.clone(), cmd).unwrap_err();
+        assert_managed_refused_pre_network(&error, "cadence approve");
+    }
+}

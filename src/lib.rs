@@ -111,7 +111,7 @@ pub mod mcp_agent {
     use sha2::{Digest, Sha256};
 
     #[doc(hidden)]
-    pub const STATIC_TOOL_NAMES: [&str; 26] = [
+    pub const STATIC_TOOL_NAMES: [&str; 27] = [
         "self",
         "wiki_search",
         "wiki_read",
@@ -119,6 +119,7 @@ pub mod mcp_agent {
         "issue_bundle",
         "workspace_skill_show",
         "issue_request_review",
+        "delivery_request_enqueue",
         "memory_match",
         "memory_propose",
         "thread_search",
