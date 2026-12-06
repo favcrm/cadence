@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { ApiError, errorMessage } from "../../lib/apiError";
 import { useLocale, useTranslate } from "../../lib/locale";
 import { onPrivateSessionReset, privateFetch, withPrivateOperation } from "../../lib/privateSession";
@@ -9,6 +19,18 @@ import Select from "../../ui/Select";
 import Toast, { type ToastMsg } from "../../ui/Toast";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import type { Viewer } from "../projects/work";
+import {
+  formatCredits,
+  formatUsdFromMinor,
+  formatUsdFromScaled,
+  minimumAddonSeats,
+  parseSeatChangeResult,
+  parseSeatPool,
+  safeStripeCheckoutUrl,
+  seatPoolUsagePercent,
+  type SeatChangeResult,
+  type SeatPool,
+} from "./membersSeatPool";
 import "./settings-layout.css";
 import "./members.css";
 
@@ -53,7 +75,12 @@ type Invite = {
   projectGrants: InviteProjectGrant[];
 };
 
-type Drawer = { kind: "member"; id: string } | { kind: "invite"; id: string } | { kind: "newInvite" };
+type Drawer =
+  | { kind: "member"; id: string }
+  | { kind: "invite"; id: string }
+  | { kind: "newInvite" }
+  | { kind: "buySeats"; returnToInvite: boolean }
+  | { kind: "reduceSeats" };
 
 /** One drawer at a time. The token names this opening, so a write that started
  *  under an earlier one cannot close the drawer in use now. */
@@ -324,6 +351,7 @@ export default function Members({
   );
   const [members, setMembers] = useState<Member[] | null>(null);
   const [invites, setInvites] = useState<Invite[] | null>(null);
+  const [seatPool, setSeatPool] = useState<SeatPool | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -358,6 +386,7 @@ export default function Members({
   useEffect(() => onPrivateSessionReset(() => {
     setMembers(null);
     setInvites(null);
+    setSeatPool(null);
     setOpen(null);
     setToast(null);
     setQuery("");
@@ -371,13 +400,22 @@ export default function Members({
       setLoading(true);
       setFailed(false);
       try {
-        const [roster, pending] = await Promise.all([
+        const [roster, pending, pool] = await Promise.all([
           boardRead("/api/team/members", signal).then(parseMembers),
           canManage ? boardRead("/api/team/invites", signal).then(parseInvites) : Promise.resolve<Invite[]>([]),
+          boardRead("/api/team/seat-pool", signal)
+            .then(parseSeatPool)
+            .catch((error) => {
+              if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+                throw error;
+              }
+              return null;
+            }),
         ]);
         if (signal?.aborted || seq !== readSeq.current) return;
         setMembers(roster);
         setInvites(pending);
+        setSeatPool(pool);
       } catch (error) {
         if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
         if (seq !== readSeq.current) return;
@@ -485,6 +523,39 @@ export default function Members({
     say("ok", t("Invite revoked."));
   };
 
+  const seatsPurchased = (result: SeatChangeResult, returnToInvite: boolean) => {
+    void refresh();
+    const credits = result.proratedCredit ? formatCredits(result.proratedCredit) : null;
+    say(
+      "ok",
+      credits
+        ? t("Seats updated (+{credits} pooled credits added).").replace("{credits}", () => credits)
+        : t("Seats updated."),
+    );
+    if (returnToInvite) {
+      showDrawer({ kind: "newInvite" });
+    }
+  };
+
+  const seatReductionScheduled = (result: SeatChangeResult) => {
+    void refresh();
+    const dateLabel =
+      result.effectiveAt !== null
+        ? formatDate(new Date(result.effectiveAt * 1000).toISOString(), {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+            timeZone: "UTC",
+          })
+        : null;
+    say(
+      "ok",
+      dateLabel
+        ? t("Seat reduction scheduled for {date}.").replace("{date}", () => dateLabel)
+        : t("Seat reduction scheduled for next renewal."),
+    );
+  };
+
   const opened = open?.drawer ?? null;
   const openMember =
     opened?.kind === "member" ? members?.find((member) => member.userId === opened.id) ?? null : null;
@@ -575,6 +646,15 @@ export default function Members({
         </div>
       ) : (
         <>
+          {seatPool && (
+            <SeatPoolCard
+              seatPool={seatPool}
+              canManage={canManage}
+              onBuySeats={() => showDrawer({ kind: "buySeats", returnToInvite: false })}
+              onReduceSeats={() => showDrawer({ kind: "reduceSeats" })}
+            />
+          )}
+
           <div className="members-search-row">
             <input
               ref={searchField}
@@ -717,13 +797,42 @@ export default function Members({
       )}
 
       {canManage && open?.drawer.kind === "newInvite" && (
-        <NewInviteDrawer
+        <NewInviteModal
           key={open.token}
           projects={normalizedProjects}
           projectNames={projectNames}
+          seatPool={seatPool}
           onClose={() => closeDrawer(open.token)}
           onSent={inviteSent}
           onUndelivered={inviteUndelivered}
+          onBuySeats={() => showDrawer({ kind: "buySeats", returnToInvite: true })}
+          onRefresh={() => void refresh()}
+        />
+      )}
+
+      {canManage && open?.drawer.kind === "buySeats" && seatPool && (
+        <BuySeatsModal
+          key={open.token}
+          seatPool={seatPool}
+          returnToInvite={open.drawer.returnToInvite}
+          onClose={() => closeDrawer(open.token)}
+          onPurchased={(result, returnToInvite) => {
+            if (!returnToInvite) closeDrawer(open.token);
+            seatsPurchased(result, returnToInvite);
+          }}
+          onRefresh={() => void refresh()}
+        />
+      )}
+
+      {canManage && open?.drawer.kind === "reduceSeats" && seatPool && (
+        <ReduceSeatsModal
+          key={open.token}
+          seatPool={seatPool}
+          onClose={() => closeDrawer(open.token)}
+          onScheduled={(result) => {
+            closeDrawer(open.token);
+            seatReductionScheduled(result);
+          }}
         />
       )}
 
@@ -1052,18 +1161,318 @@ function InviteDrawer({
   );
 }
 
-function NewInviteDrawer({
+function seatBillingStatusBadge(
+  status: SeatPool["billingStatus"],
+  t: Translate,
+): { label: string; tone: "ok" | "warn" | "fail" | "muted" } {
+  if (status === "active") return { label: t("Active"), tone: "ok" };
+  if (status === "trial") return { label: t("Trial"), tone: "warn" };
+  if (status === "past_due") return { label: t("Past due"), tone: "fail" };
+  if (status === "inactive" || status === "none") return { label: t("Inactive"), tone: "warn" };
+  return { label: t("Status unknown"), tone: "muted" };
+}
+
+function seatGateMessage(blockedCode: SeatPool["blockedCode"], t: Translate): string | null {
+  if (blockedCode === "billing_past_due") {
+    return t("Billing payment is past due. Update billing in Settings → Account before inviting members or adding seats.");
+  }
+  if (blockedCode === "billing_required") {
+    return t("An active workspace plan is required before inviting team members.");
+  }
+  if (blockedCode === "no_available_seats" || blockedCode === "seat_limit_reached") {
+    return t("All seats in your workspace plan are currently used. Buy additional seats or revoke a pending invite to invite someone new.");
+  }
+  return null;
+}
+
+function SeatPoolCard({
+  seatPool,
+  canManage,
+  onBuySeats,
+  onReduceSeats,
+}: {
+  seatPool: SeatPool;
+  canManage: boolean;
+  onBuySeats: () => void;
+  onReduceSeats: () => void;
+}) {
+  const t = useTranslate();
+  const occupied = seatPool.activeMembers + seatPool.pendingInvites;
+  const pct = seatPoolUsagePercent(seatPool);
+  const badge = seatBillingStatusBadge(seatPool.billingStatus, t);
+  const pooledCredits = seatPool.pooledMonthlyCredits ? formatCredits(seatPool.pooledMonthlyCredits) : null;
+  const unitAmount = seatPool.seatUnitAmount ? formatUsdFromScaled(seatPool.seatUnitAmount) : null;
+  const unitCredit = seatPool.seatUnitCredit ? formatCredits(seatPool.seatUnitCredit) : null;
+  const periodUnit = seatPool.seatPeriod === "year" ? t("yr") : t("mo");
+  const isIap = (seatPool.provider === "apple" || seatPool.provider === "google") && !seatPool.canBuySeats;
+  const meterTone =
+    seatPool.billingStatus === "past_due"
+      ? "fail"
+      : seatPool.availableSeats === 0
+        ? "warn"
+        : "ok";
+
+  return (
+    <section className="members-seat-card" aria-label={t("Workspace seats")}>
+      <div className="members-seat-head">
+        <div className="members-seat-title-group">
+          <div className="members-seat-title-row">
+            <h2 className="members-seat-title">{seatPool.planLabel ?? t("Workspace seats")}</h2>
+            <span className="members-seat-badge" data-tone={badge.tone}>
+              {badge.label}
+            </span>
+          </div>
+          <p className="members-seat-sub">
+            {t("{active} active · {pending} pending")
+              .replace("{active}", () => String(seatPool.activeMembers))
+              .replace("{pending}", () => String(seatPool.pendingInvites))}
+            {seatPool.includedSeats !== null && seatPool.paidAddonSeats > 0
+              ? ` (${t("{included} included + {addon} add-on")
+                  .replace("{included}", () => String(seatPool.includedSeats))
+                  .replace("{addon}", () => String(seatPool.paidAddonSeats))})`
+              : ""}
+          </p>
+        </div>
+        {canManage && seatPool.canBuySeats && (
+          <div className="members-seat-actions">
+            {seatPool.paidAddonSeats > 0 && (
+              <Button variant="ghost" size="sm" onClick={onReduceSeats}>
+                {t("Reduce seats")}
+              </Button>
+            )}
+            <Button variant="primary" size="sm" onClick={onBuySeats}>
+              {t("Buy seats")}
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {seatPool.totalSeats !== null && (
+        <div className="members-seat-meter">
+          <div className="members-seat-meter-row">
+            <span>
+              <strong>
+                {occupied} / {seatPool.totalSeats}
+              </strong>{" "}
+              {t("seats used")}
+            </span>
+            {seatPool.availableSeats !== null && (
+              <span
+                className="members-seat-avail"
+                data-tone={seatPool.availableSeats === 0 ? "warn" : undefined}
+              >
+                {t("{count} available").replace("{count}", () => String(seatPool.availableSeats))}
+              </span>
+            )}
+          </div>
+          <div
+            className="members-seat-track"
+            role="progressbar"
+            aria-label={t("Seat pool usage")}
+            aria-valuemin={0}
+            aria-valuemax={seatPool.totalSeats}
+            aria-valuenow={occupied}
+          >
+            <div className="members-seat-fill" data-tone={meterTone} style={{ inlineSize: `${pct}%` }} />
+          </div>
+        </div>
+      )}
+
+      {(pooledCredits || (unitAmount && unitCredit)) && (
+        <div className="members-seat-meta">
+          {pooledCredits && (
+            <span>
+              {t("Pooled monthly credits")}: <strong>{pooledCredits}</strong>
+            </span>
+          )}
+          {unitAmount && unitCredit && (
+            <span>
+              {t("Extra seat: {price}/{period} · +{credits} credits/mo")
+                .replace("{price}", () => unitAmount)
+                .replace("{period}", () => periodUnit)
+                .replace("{credits}", () => unitCredit)}
+            </span>
+          )}
+        </div>
+      )}
+
+      {seatPool.scheduledReductionSeats !== null && (
+        <div className="members-seat-notice" role="status">
+          <span>
+            {t("Scheduled for next renewal: add-on seats will change to {count}. Current seats and credits stay active until then.")
+              .replace("{count}", () => String(seatPool.scheduledReductionSeats))}
+          </span>
+        </div>
+      )}
+
+      {seatPool.blockedCode === "billing_past_due" && (
+        <div className="members-seat-notice" data-tone="fail" role="alert">
+          <span>
+            {t("Billing payment is past due. Update your payment method in Settings → Account before adding seats or inviting members.")}
+          </span>
+        </div>
+      )}
+
+      {seatPool.blockedCode === "billing_required" && (
+        <div className="members-seat-notice" data-tone="warn" role="status">
+          <span>{t("An active workspace plan is required before inviting team members.")}</span>
+        </div>
+      )}
+
+      {isIap && seatPool.blockedCode !== "billing_past_due" && seatPool.blockedCode !== "billing_required" && (
+        <div className="members-seat-notice" role="status">
+          <span>
+            {t("This plan is billed through App Store / Google Play. Web seat add-ons are not available for mobile subscriptions yet.")}
+          </span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function MembersModalShell({
+  title,
+  subtitle,
+  busy = false,
+  initialFocus,
+  onClose,
+  children,
+  footer,
+}: {
+  title: string;
+  subtitle?: string;
+  busy?: boolean;
+  initialFocus?: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
+  const t = useTranslate();
+  const titleId = useId();
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const active = document.activeElement;
+    openerRef.current = active instanceof HTMLElement ? active : null;
+    requestAnimationFrame(() => {
+      const target =
+        initialFocus?.current ??
+        dialogRef.current?.querySelector<HTMLElement>(
+          'input:not([disabled]), button:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+      (target ?? dialogRef.current)?.focus();
+    });
+    return () => {
+      const opener = openerRef.current;
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [initialFocus]);
+
+  useEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!busy) onClose();
+    };
+    window.addEventListener("keydown", handleEscape, true);
+    return () => window.removeEventListener("keydown", handleEscape, true);
+  }, [busy, onClose]);
+
+  const focusable = (): HTMLElement[] => {
+    const root = dialogRef.current;
+    if (!root) return [];
+    return Array.from(
+      root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => el.getAttribute("aria-hidden") !== "true");
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Tab") return;
+    const items = focusable();
+    if (items.length === 0) {
+      event.preventDefault();
+      dialogRef.current?.focus();
+      return;
+    }
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const active = document.activeElement;
+    if (event.shiftKey) {
+      if (active === first || active === dialogRef.current) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || active === dialogRef.current) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  return (
+    <div
+      className="members-modal-backdrop"
+      role="presentation"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
+      <section
+        ref={dialogRef}
+        tabIndex={-1}
+        className="members-modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onKeyDown={handleKeyDown}
+      >
+        <header className="members-modal-head">
+          <div className="members-modal-title-group">
+            <h2 id={titleId} className="members-modal-title">
+              {title}
+            </h2>
+            {subtitle && <p className="members-modal-subtitle">{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            className="members-modal-close"
+            aria-label={t("Close")}
+            disabled={busy}
+            onClick={() => {
+              if (!busy) onClose();
+            }}
+          >
+            ×
+          </button>
+        </header>
+        <div className="members-modal-body">{children}</div>
+        {footer && <footer className="members-modal-foot">{footer}</footer>}
+      </section>
+    </div>
+  );
+}
+
+function NewInviteModal({
   projects,
   projectNames,
+  seatPool,
   onClose,
   onSent,
   onUndelivered,
+  onBuySeats,
+  onRefresh,
 }: {
   projects: readonly { key: string; name: string }[];
   projectNames: ReadonlyMap<string, string>;
+  seatPool: SeatPool | null;
   onClose: () => void;
   onSent: (invite: Invite) => void;
   onUndelivered: (failed: boolean) => void;
+  onBuySeats: () => void;
+  onRefresh: () => void;
 }) {
   const t = useTranslate();
   const fieldId = useId();
@@ -1076,7 +1485,17 @@ function NewInviteDrawer({
   const [draftProjectRole, setDraftProjectRole] = useState<ProjectRole>("member");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [seatError, setSeatError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const effectiveBlocked =
+    seatPool === null
+      ? null
+      : seatPool.blockedCode ?? (seatPool.availableSeats === 0 ? "no_available_seats" : null);
+  const seatBlockedText = seatError ?? seatGateMessage(effectiveBlocked, t);
+  const canBuyFromGate =
+    seatPool?.canBuySeats === true &&
+    (effectiveBlocked === "no_available_seats" || effectiveBlocked === "seat_limit_reached");
 
   const availableProjects = useMemo(
     () => projects.filter((project) => !projectGrants.some((grant) => grant.project === project.key)),
@@ -1087,7 +1506,7 @@ function NewInviteDrawer({
     : (availableProjects[0]?.key ?? "");
 
   const send = async () => {
-    if (busy) return;
+    if (busy || effectiveBlocked !== null) return;
     const address = email.trim().toLowerCase();
     if (!EMAIL.test(address)) {
       setFieldError(t("Enter a valid email address."));
@@ -1096,6 +1515,7 @@ function NewInviteDrawer({
     }
     setFieldError(null);
     setProjectsError(null);
+    setSeatError(null);
     setBusy(true);
     try {
       const payload =
@@ -1112,6 +1532,19 @@ function NewInviteDrawer({
       onClose();
     } catch (failure) {
       const code = failure instanceof ApiError ? failure.code : undefined;
+      if (
+        code === "no_available_seats" ||
+        code === "seat_limit_reached" ||
+        code === "billing_past_due" ||
+        code === "billing_required"
+      ) {
+        onRefresh();
+        setSeatError(
+          seatGateMessage(code, t) ??
+            t("No available seats remain in your workspace. Buy another seat to invite someone."),
+        );
+        return;
+      }
       if (code === "validation_failed" && projectGrants.length > 0) {
         setProjectsError(t("One or more selected projects are no longer available."));
         return;
@@ -1134,8 +1567,23 @@ function NewInviteDrawer({
   const body = (
     <div className="members-drawer">
       <p className="members-lead">
-        {t("They’ll get an email with a link that lasts 7 days, and don’t need to install anything.")}
+        {t("They’ll get an email with a link that lasts 7 days, and can set up their name and password directly in the browser.")}
       </p>
+
+      {seatBlockedText && (
+        <div
+          className="members-seat-notice"
+          data-tone={effectiveBlocked === "billing_past_due" ? "fail" : "warn"}
+          role="alert"
+        >
+          <span>{seatBlockedText}</span>
+          {canBuyFromGate && (
+            <Button variant="primary" size="sm" disabled={busy} onClick={onBuySeats}>
+              {t("Buy additional seats")}
+            </Button>
+          )}
+        </div>
+      )}
 
       <div className="members-field">
         <label className="members-field-label" htmlFor={fieldId}>
@@ -1303,26 +1751,404 @@ function NewInviteDrawer({
   );
 
   return (
-    <DrawerShell
-      kind="invite-new"
-      scrim="board"
-      modal
-      trapFocus
-      size="md"
-      preventClose={busy}
-      initialFocus={emailRef}
-      label={t("Invite member")}
+    <MembersModalShell
       title={t("Invite member")}
-      foot={
-        <div className="members-foot-actions">
-          <Button variant="primary" size="sm" loading={busy} onClick={() => void send()}>
+      subtitle={
+        seatPool && seatPool.availableSeats !== null
+          ? t("{count} seats available").replace("{count}", () => String(seatPool.availableSeats))
+          : undefined
+      }
+      busy={busy}
+      initialFocus={emailRef}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>
+            {t("Cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            loading={busy}
+            disabled={busy || effectiveBlocked !== null}
+            onClick={() => void send()}
+          >
             {busy ? t("Sending…") : t("Send invite")}
           </Button>
-        </div>
+        </>
       }
-      onClose={onClose}
     >
       {body}
-    </DrawerShell>
+    </MembersModalShell>
+  );
+}
+
+function seatPurchaseErrorMessage(error: unknown, t: Translate): string {
+  const code = error instanceof ApiError ? error.code : null;
+  if (code === "stale_preview") return t("That quote expired. Refreshing with the latest amount.");
+  if (code === "payment_failed") return t("Card charge failed. Update your payment method in Settings → Account and try again.");
+  if (code === "billing_past_due") return t("Billing payment is past due. Update your payment method before adding seats.");
+  if (code === "unsupported_provider") return t("Extra seat purchases on web are not available for mobile store subscriptions.");
+  return sharedFailure(error, t) ?? t("Couldn’t complete the seat purchase. Try again.");
+}
+
+function BuySeatsModal({
+  seatPool,
+  returnToInvite,
+  onClose,
+  onPurchased,
+  onRefresh,
+}: {
+  seatPool: SeatPool;
+  returnToInvite: boolean;
+  onClose: () => void;
+  onPurchased: (result: SeatChangeResult, returnToInvite: boolean) => void;
+  onRefresh: () => void;
+}) {
+  const t = useTranslate();
+  const maxDelta = Math.max(1, 500 - seatPool.paidAddonSeats);
+  const [delta, setDelta] = useState(1);
+  const [previewSeq, setPreviewSeq] = useState(0);
+  const [preview, setPreview] = useState<SeatChangeResult | null>(null);
+  const [previewing, setPreviewing] = useState(true);
+  const [confirming, setConfirming] = useState(false);
+  const [actionUrl, setActionUrl] = useState<string | null>(null);
+  const [needsAction, setNeedsAction] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latestReq = useRef(0);
+
+  const targetQuantity = seatPool.paidAddonSeats + delta;
+
+  useEffect(() => {
+    if (needsAction) return;
+    const req = ++latestReq.current;
+    setPreviewing(true);
+    setError(null);
+    boardWrite("/api/account/billing/seats/preview", { targetQuantity })
+      .then(parseSeatChangeResult)
+      .then((res) => {
+        if (req !== latestReq.current) return;
+        setPreview(res);
+      })
+      .catch((failure) => {
+        if (req !== latestReq.current) return;
+        setPreview(null);
+        setError(seatPurchaseErrorMessage(failure, t));
+      })
+      .finally(() => {
+        if (req === latestReq.current) setPreviewing(false);
+      });
+  }, [targetQuantity, previewSeq, needsAction, t]);
+
+  const confirmPurchase = async () => {
+    if (!preview || confirming || previewing) return;
+    setConfirming(true);
+    setError(null);
+    try {
+      const result = await boardWrite("/api/account/billing/seats/confirm", {
+        operationId: preview.operationId,
+      });
+      const parsed = parseSeatChangeResult(result);
+      if (parsed.status === "requires_action") {
+        setNeedsAction(true);
+        setActionUrl(safeStripeCheckoutUrl(parsed.hostedInvoiceUrl));
+        onRefresh();
+        return;
+      }
+      onPurchased(parsed, returnToInvite);
+    } catch (failure) {
+      const code = failure instanceof ApiError ? failure.code : null;
+      setError(seatPurchaseErrorMessage(failure, t));
+      if (code === "stale_preview") {
+        setPreviewSeq((n) => n + 1);
+      }
+    } finally {
+      setConfirming(false);
+    }
+  };
+
+  const included = seatPool.includedSeats ?? 1;
+  const newTotalSeats = included + targetQuantity;
+  const unitPrice = seatPool.seatUnitAmount ? formatUsdFromScaled(seatPool.seatUnitAmount) : null;
+  const unitCredit = seatPool.seatUnitCredit ? formatCredits(seatPool.seatUnitCredit) : null;
+  const periodLabel = seatPool.seatPeriod === "year" ? t("yr") : t("mo");
+  const dueNow = preview?.chargeNowMinor !== null && preview?.chargeNowMinor !== undefined
+    ? formatUsdFromMinor(preview.chargeNowMinor)
+    : null;
+  const proratedCredits = preview?.proratedCredit ? formatCredits(preview.proratedCredit) : null;
+  const newMonthlyTotal = preview?.newMonthlyTotal ? formatUsdFromScaled(preview.newMonthlyTotal) : null;
+  const newMonthlyCredits = preview?.newMonthlyCredits ? formatCredits(preview.newMonthlyCredits) : null;
+
+  return (
+    <MembersModalShell
+      title={t("Buy additional seats")}
+      subtitle={
+        unitPrice && unitCredit
+          ? t("{price}/{period} per seat · +{credits} pooled credits/mo each")
+              .replace("{price}", () => unitPrice)
+              .replace("{period}", () => periodLabel)
+              .replace("{credits}", () => unitCredit)
+          : undefined
+      }
+      busy={confirming}
+      onClose={onClose}
+      footer={
+        needsAction ? (
+          <>
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              {t("Close")}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                onRefresh();
+                onClose();
+              }}
+            >
+              {t("Check status")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" size="sm" disabled={confirming} onClick={onClose}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={confirming}
+              disabled={confirming || previewing || preview === null}
+              onClick={() => void confirmPurchase()}
+            >
+              {confirming ? t("Processing…") : t("Confirm & pay")}
+            </Button>
+          </>
+        )
+      }
+    >
+      {needsAction ? (
+        <div className="members-drawer">
+          <p className="members-lead">
+            {t("Your bank requires payment verification before these seats can be activated.")}
+          </p>
+          {actionUrl ? (
+            <div className="members-seat-notice" data-tone="warn" role="status">
+              <span>{t("Complete 3D Secure verification with Stripe, then return here and select Check status.")}</span>
+              <a
+                className="btn btn-primary btn-sm"
+                href={actionUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t("Complete payment verification")}
+              </a>
+            </div>
+          ) : (
+            <p className="members-field-error" role="alert">
+              {t("Payment verification URL is unavailable. Check Settings → Account or try again.")}
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="members-drawer">
+          <div className="members-stepper">
+            <div className="members-stepper-label">
+              <strong>{t("Additional seats to add")}</strong>
+              <span>
+                {t("New total: {total} seats").replace("{total}", () => String(newTotalSeats))}
+              </span>
+            </div>
+            <div className="members-stepper-controls">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={confirming || delta <= 1}
+                aria-label={t("Decrease seats")}
+                onClick={() => setDelta((n) => Math.max(1, n - 1))}
+              >
+                −
+              </Button>
+              <span className="members-stepper-value" aria-live="polite">
+                +{delta}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={confirming || delta >= maxDelta}
+                aria-label={t("Increase seats")}
+                onClick={() => setDelta((n) => Math.min(maxDelta, n + 1))}
+              >
+                +
+              </Button>
+            </div>
+          </div>
+
+          <div className="members-preview-box" aria-busy={previewing || undefined}>
+            {previewing && preview === null ? (
+              <p className="members-field-note">{t("Calculating prorated invoice preview…")}</p>
+            ) : (
+              <>
+                <div className="members-preview-row">
+                  <span>{t("Due today (prorated)")}</span>
+                  <strong>{previewing ? t("Updating…") : (dueNow ?? "—")}</strong>
+                </div>
+                <div className="members-preview-row">
+                  <span>{t("Pooled credits added now")}</span>
+                  <strong>
+                    {previewing ? t("Updating…") : proratedCredits ? `+${proratedCredits}` : "—"}
+                  </strong>
+                </div>
+                <div className="members-preview-row members-preview-divider">
+                  <span>{t("New recurring total")}</span>
+                  <strong>
+                    {newMonthlyTotal ? `${newMonthlyTotal}/${periodLabel}` : "—"}
+                  </strong>
+                </div>
+                <div className="members-preview-row">
+                  <span>{t("New pooled monthly credits")}</span>
+                  <strong>{newMonthlyCredits ?? "—"}</strong>
+                </div>
+              </>
+            )}
+          </div>
+
+          {error && (
+            <p className="members-field-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </MembersModalShell>
+  );
+}
+
+function ReduceSeatsModal({
+  seatPool,
+  onClose,
+  onScheduled,
+}: {
+  seatPool: SeatPool;
+  onClose: () => void;
+  onScheduled: (result: SeatChangeResult) => void;
+}) {
+  const t = useTranslate();
+  const minAddon = minimumAddonSeats(seatPool);
+  const maxReducible = Math.max(minAddon, seatPool.paidAddonSeats - 1);
+  const canReduce = seatPool.paidAddonSeats > minAddon;
+  const [targetQty, setTargetQty] = useState(maxReducible);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const included = seatPool.includedSeats ?? 1;
+  const newTotal = included + targetQty;
+  const seatUnit = seatPool.seatUnitAmount ? formatUsdFromScaled(seatPool.seatUnitAmount) : null;
+  const seatCredit = seatPool.seatUnitCredit ? formatCredits(seatPool.seatUnitCredit) : null;
+  const periodLabel = seatPool.seatPeriod === "year" ? t("yr") : t("mo");
+
+  const submit = async () => {
+    if (!canReduce || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await boardWrite("/api/account/billing/seats/reduce", {
+        targetQuantity: targetQty,
+      });
+      const parsed = parseSeatChangeResult(result);
+      onScheduled(parsed);
+    } catch (failure) {
+      const code = failure instanceof ApiError ? failure.code : null;
+      if (code === "seats_in_use") {
+        setError(t("Remove a member or revoke a pending invite before reducing seats below current usage."));
+      } else {
+        setError(sharedFailure(failure, t) ?? t("Couldn’t schedule seat reduction. Try again."));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <MembersModalShell
+      title={t("Reduce paid seats")}
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>
+            {t("Cancel")}
+          </Button>
+          {canReduce && (
+            <Button variant="primary" size="sm" loading={busy} disabled={busy} onClick={() => void submit()}>
+              {busy ? t("Scheduling…") : t("Schedule reduction")}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="members-drawer">
+        {!canReduce ? (
+          <div className="members-seat-notice" data-tone="warn" role="alert">
+            <span>
+              {t("All paid add-on seats are currently occupied ({active} active · {pending} pending). Remove a member or revoke a pending invite first.")
+                .replace("{active}", () => String(seatPool.activeMembers))
+                .replace("{pending}", () => String(seatPool.pendingInvites))}
+            </span>
+          </div>
+        ) : (
+          <>
+            <p className="members-lead">
+              {t("Reductions take effect at your next billing renewal. Current members and pooled credits stay unchanged until then.")}
+            </p>
+            <div className="members-stepper">
+              <div className="members-stepper-label">
+                <strong>{t("Add-on seats at next renewal")}</strong>
+                <span>
+                  {t("New total: {total} seats").replace("{total}", () => String(newTotal))}
+                </span>
+              </div>
+              <div className="members-stepper-controls">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy || targetQty <= minAddon}
+                  aria-label={t("Decrease add-on seats")}
+                  onClick={() => setTargetQty((n) => Math.max(minAddon, n - 1))}
+                >
+                  −
+                </Button>
+                <span className="members-stepper-value" aria-live="polite">
+                  {targetQty}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy || targetQty >= maxReducible}
+                  aria-label={t("Increase add-on seats")}
+                  onClick={() => setTargetQty((n) => Math.min(maxReducible, n + 1))}
+                >
+                  +
+                </Button>
+              </div>
+            </div>
+            {seatUnit && seatCredit && (
+              <p className="members-field-note">
+                {t("Each removed add-on seat lowers future renewals by {price}/{period} and {credits} monthly pooled credits.")
+                  .replace("{price}", () => seatUnit)
+                  .replace("{period}", () => periodLabel)
+                  .replace("{credits}", () => seatCredit)}
+              </p>
+            )}
+          </>
+        )}
+
+        {error && (
+          <p className="members-field-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </MembersModalShell>
   );
 }
