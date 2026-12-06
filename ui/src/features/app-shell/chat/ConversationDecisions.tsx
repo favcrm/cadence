@@ -114,7 +114,9 @@ export default function ConversationDecisions({
   const historySummary = useRef<HTMLElement | null>(null);
   const activityTrigger = useRef<HTMLButtonElement | null>(null);
   const activityBack = useRef<HTMLButtonElement | null>(null);
+  const focusAfterExit = useRef<"chat" | "activity" | null>(null);
   const activityOpen = appActivity?.open === true;
+  const batchOpen = review?.inPane === true;
   const previousRevision = useRef(revision);
 
   // A definitive outcome retires an unknown fallback even if an older check is held.
@@ -150,9 +152,24 @@ export default function ConversationDecisions({
     else setReview((current) => current?.inPane ? null : current);
   }, [activityOpen]);
 
+  // Restore against the committed pane, once its inert attribute is gone.
+  // This intent belongs to the keyed conversation, not a later animation frame.
+  useLayoutEffect(() => {
+    const destination = focusAfterExit.current;
+    if (destination === "chat" && !activityOpen) {
+      focusAfterExit.current = null;
+      activityTrigger.current?.focus({ preventScroll: true });
+    } else if (destination === "activity" && !batchOpen) {
+      focusAfterExit.current = null;
+      if (!activityOpen) return;
+      const target = opener.current;
+      (target?.isConnected && !target.closest("[inert]") ? target : activityBack.current)?.focus({ preventScroll: true });
+    }
+  }, [activityOpen, batchOpen]);
+
   const backToChat = () => {
+    focusAfterExit.current = "chat";
     appActivity?.onOpenChange(false);
-    window.requestAnimationFrame(() => activityTrigger.current?.focus({ preventScroll: true }));
   };
 
   const open = (id: string, button: HTMLElement) => {
@@ -171,11 +188,13 @@ export default function ConversationDecisions({
   openRef.current = open;
   useEffect(() => store.onReviewRequest((id, button) => openRef.current(id, button)), [store]);
   const close = () => {
+    if (batchOpen) focusAfterExit.current = "activity";
     setReview(null);
+    if (batchOpen) return;
     window.requestAnimationFrame(() => {
       const target = opener.current;
       if (target?.isConnected && !target.closest("[inert]")) target.focus({ preventScroll: true });
-      else (review?.inPane ? activityBack.current : activity.current ?? historySummary.current)?.focus({ preventScroll: true });
+      else (activity.current ?? historySummary.current)?.focus({ preventScroll: true });
     });
   };
 
@@ -270,7 +289,7 @@ export default function ConversationDecisions({
       )}
       {appActivity?.paneHost && activityOpen && createPortal(
         <>
-          <section className="app-chat-activity-view" aria-label={t("Activity")} inert={review?.inPane || undefined}>
+          <section className="app-chat-activity-view" aria-label={t("Activity")} inert={batchOpen || undefined}>
             <header className="app-chat-head">
               <button ref={activityBack} type="button" className="btn btn-sm" onClick={backToChat}>← {t("Back")}</button>
               <h2 className="text-body text-ink-100">{t("Activity")}</h2>
