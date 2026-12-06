@@ -9,6 +9,7 @@ import { Notice } from "./features/app-shell/shared/States";
 import { ScreenLoading } from "./ui/ScreenLoading";
 import type { Viewer } from "./features/projects/work";
 import { buildAppNav, readLastApp, sectionFromSearch, writeLastApp, type LastApp, type VerifiedApp } from "./features/app-shell/appNav";
+import { useWhatsAppUnread } from "./features/app-shell/whatsappUnread";
 import { useCanvasChrome } from "./features/canvas/canvasChrome";
 import { noteAppScreen, noteProjectVisit, updateSidebarPrefs, useSidebarPrefs } from "./features/app-shell/sidebarPrefs";
 import { parseAppDisplayI18n } from "./features/workspace-apps/appLocale";
@@ -1387,6 +1388,16 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     const next = withProject(loc, key);
     return locationHref(next, navigationSearch(route, next.route, search, activeSectionQueries), route);
   };
+  const whatsappUnread = useWhatsAppUnread();
+  const hiddenAppSections = useCallback(
+    (app: VerifiedApp): ReadonlySet<string> | null => {
+      if (app.kind !== "waba") return null;
+      // Templates & Broadcasts are Official API only; hide when unconfigured, loading, or Linked.
+      const provider = whatsappUnread.get(app.installId)?.provider ?? null;
+      return provider === "official" ? null : new Set(["templates", "broadcasts"]);
+    },
+    [whatsappUnread],
+  );
   const appMenu = {
     ...buildAppNav({
       apps: menuApps,
@@ -1394,6 +1405,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       activeId,
       activeHref: href,
       last,
+      hiddenSections: hiddenAppSections,
       locale,
       t,
       installHref: (installId) => {

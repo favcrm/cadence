@@ -34,6 +34,7 @@ import {
   type WhatsAppProvider,
   type WhatsAppSettingsSnapshot,
 } from "./whatsappSettings";
+import WhatsAppAiControlSection from "./WhatsAppAiControlSection";
 import "./whatsappSettings.css";
 
 type LinkedConfirmKind = "pause" | "disconnect" | "relink" | "reset_conversations" | null;
@@ -217,12 +218,14 @@ export default function WhatsAppSettingsPanel({
   inboxHref = null,
   onUnsupported,
   onSettingsChanged,
+  onOpenSetupChat,
 }: {
   installId: string;
   initialMode?: WhatsAppProvider | null;
   inboxHref?: string | null;
   onUnsupported: () => void;
   onSettingsChanged?: () => void;
+  onOpenSetupChat?: () => void;
 }) {
   const t = useTranslate();
   const titleId = useId();
@@ -2126,6 +2129,14 @@ export default function WhatsAppSettingsPanel({
           ) : null}
         </section>
       )}
+
+      <WhatsAppAiControlSection
+        installId={installId}
+        isOwner={isOwner}
+        activeProvider={snapshot.active_provider}
+        onChanged={() => changedRef.current?.()}
+        onOpenSetupChat={onOpenSetupChat}
+      />
 
       <footer className="wa-privacy-foot">
         <IconLock size={13} />
