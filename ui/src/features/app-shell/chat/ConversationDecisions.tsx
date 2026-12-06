@@ -1,11 +1,22 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import IdToken from "../../../ui/IdToken";
 import { useTranslate } from "../../../lib/locale";
 import StagedWriteDetail, { noticeText } from "../../decisions/StagedWriteDetail";
-import { failureReason, isolate, outcomeOf, sourceLine, titleOf, type StagedWrite } from "../../decisions/stagedWrite";
+import { failureReason, isolate, outcomeOf, sourceLine, titleOf, visible, type StagedWrite } from "../../decisions/stagedWrite";
 import { api } from "../../../lib/api";
 import { customMcpErrorText } from "../../settings/customMcpView";
 import InlineToolDecision, { isInlineTool, type InlineEntry, type InlineVerb } from "./InlineToolDecision";
 import { conversationDecisions, useDecisions, type DecisionsStore } from "../../decisions/useDecisions";
+
+type AppActivity = {
+  triggerHost: HTMLElement | null;
+  paneHost: HTMLElement | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+};
+
+const activeBatch = (write: StagedWrite) => write.batch?.status === "running" || write.batch?.status === "partial_failed";
 
 /** The caller keys this component by the selected, server-proven conversation. */
 export default function ConversationDecisions({
@@ -16,6 +27,7 @@ export default function ConversationDecisions({
   store: shared,
   canAlwaysAllow = false,
   showActivity = true,
+  appActivity,
 }: {
   conversation: string;
   revision: number | string;
@@ -27,11 +39,12 @@ export default function ConversationDecisions({
   canAlwaysAllow?: boolean;
   /** A surface with inline chips can mount just the review drawer. */
   showActivity?: boolean;
+  appActivity?: AppActivity;
 }) {
   const t = useTranslate();
   const [store] = useState(() => shared ?? conversationDecisions(conversation));
   const decisions = useDecisions(true, store);
-  const [review, setReview] = useState<{ queue: string[]; at: number } | null>(null);
+  const [review, setReview] = useState<{ queue: string[]; at: number; inPane: boolean } | null>(null);
   const [inline, setInline] = useState<Record<string, Omit<InlineEntry, "write">>>({});
   // Keep an in-flight or unresolved receipt mounted if the latest list omits it.
   const [retained, setRetained] = useState<ReadonlyMap<string, StagedWrite>>(() => new Map());
@@ -88,12 +101,20 @@ export default function ConversationDecisions({
     }} onDecide={(verb) => void decideInline(write, verb)} />
   );
   const missing = decisions.phase === "ready" ? [...retained.values()].filter((row) => !liveRows.has(row.id)) : [];
-  const inActivity = (row: StagedWrite) => isInlineTool(row) && (row.status === "pending" || inline[row.id] !== undefined);
-  const active = [...decisions.pending, ...decisions.decided.filter(inActivity), ...missing.filter(inActivity)];
-  const history = [...decisions.decided.filter((row) => !inActivity(row)), ...missing.filter((row) => !inActivity(row))];
+  const waitingBatches = appActivity ? decisions.pending.filter(activeBatch) : [];
+  const pausedCount = waitingBatches.filter((write) => write.batch?.status === "partial_failed").length;
+  const staysInline = (row: StagedWrite) => !appActivity && isInlineTool(row) && (row.status === "pending" || inline[row.id] !== undefined);
+  const active = appActivity
+    ? decisions.pending.filter((row) => !activeBatch(row))
+    : [...decisions.pending, ...decisions.decided.filter(staysInline), ...missing.filter(staysInline)];
+  const history = [...decisions.decided.filter((row) => !staysInline(row)), ...missing.filter((row) => !staysInline(row))];
+  const pendingCount = appActivity ? active.length : decisions.pending.length;
   const opener = useRef<HTMLElement | null>(null);
   const activity = useRef<HTMLElement | null>(null);
   const historySummary = useRef<HTMLElement | null>(null);
+  const activityTrigger = useRef<HTMLButtonElement | null>(null);
+  const activityBack = useRef<HTMLButtonElement | null>(null);
+  const activityOpen = appActivity?.open === true;
   const previousRevision = useRef(revision);
 
   // A definitive outcome retires an unknown fallback even if an older check is held.
@@ -116,22 +137,34 @@ export default function ConversationDecisions({
   }, [liveRows, decisions.phase]);
 
   useEffect(() => {
-    onPendingChange?.(conversation, decisions.pending.length > 0);
-  }, [conversation, decisions.pending.length, onPendingChange]);
+    onPendingChange?.(conversation, pendingCount > 0);
+  }, [conversation, pendingCount, onPendingChange]);
 
   useEffect(() => {
     if (previousRevision.current !== revision) store.backgroundReload();
     previousRevision.current = revision;
   }, [revision, store]);
 
+  useLayoutEffect(() => {
+    if (activityOpen) activityBack.current?.focus({ preventScroll: true });
+    else setReview((current) => current?.inPane ? null : current);
+  }, [activityOpen]);
+
+  const backToChat = () => {
+    appActivity?.onOpenChange(false);
+    window.requestAnimationFrame(() => activityTrigger.current?.focus({ preventScroll: true }));
+  };
+
   const open = (id: string, button: HTMLElement) => {
-    const queue = decisions.pending.map((row) => row.id);
+    const inPane = waitingBatches.some((row) => row.id === id);
+    const queue = inPane ? [id] : (appActivity ? active : decisions.pending).map((row) => row.id);
     const at = queue.indexOf(id);
     if (at < 0) return;
+    if (inPane && !activityOpen) appActivity?.onOpenChange(true);
     onReview?.();
     opener.current = button;
     store.clearNotice();
-    setReview({ queue, at });
+    setReview({ queue, at, inPane });
   };
   // CAD-2364: a chip in an answer opens the same review card.
   const openRef = useRef(open);
@@ -140,25 +173,71 @@ export default function ConversationDecisions({
   const close = () => {
     setReview(null);
     window.requestAnimationFrame(() => {
-      if (opener.current?.isConnected) opener.current.focus();
-      else (activity.current ?? historySummary.current)?.focus();
+      const target = opener.current;
+      if (target?.isConnected && !target.closest("[inert]")) target.focus({ preventScroll: true });
+      else (review?.inPane ? activityBack.current : activity.current ?? historySummary.current)?.focus({ preventScroll: true });
     });
   };
 
+  const loadState = decisions.phase === "error" ? (
+    <p className="text-label text-fail" role="alert">
+      {t("The list couldn't be loaded. It will try again.")}{" "}
+      <button type="button" className="lnk" onClick={() => void store.reloadDecisions()}>{t("Retry")}</button>
+    </p>
+  ) : decisions.phase === "unavailable" ? (
+    <p className="text-label text-fail" role="alert">{t("Decisions are unavailable.")}</p>
+  ) : null;
+
+  const reviewButton = (write: StagedWrite, title: string) => (
+    <button type="button" className="btn btn-sm" aria-label={`${t("Review")} \u2068${title}\u2069`} onClick={(event) => open(write.id, event.currentTarget)}>
+      {t("Review")}
+    </button>
+  );
+  const historyRows = (appActivity ? activityOpen : showActivity) ? history.map((write) => {
+    if (isInlineTool(write)) return <li key={write.id}>{inlineCard(write, !liveRows.has(write.id))}</li>;
+    const outcome = outcomeOf(write);
+    const label = outcome === "applied" ? t("Applied") : outcome === "denied" ? t("Denied") : outcome === "failed" ? t("Did not apply") : t("Result not confirmed");
+    const receiptId = appActivity && outcome === "applied" ? write.result?.record?.id ?? write.result?.ticket : undefined;
+    return (
+      <li key={write.id} className="text-label text-ink-300">
+        <bdi>{isolate(write.kind === "reminder_propose" ? titleOf(write, t) : write.title)}</bdi> · {label}{outcome === "failed" ? ` · ${t(failureReason(write))}` : ""}
+        {receiptId && visible(receiptId) === receiptId && (
+          <details className="app-chat-receipt-actions">
+            <summary className="btn btn-sm" aria-label={t("More actions")}>⋯</summary>
+            <IdToken id={receiptId} showCopyLabel />
+          </details>
+        )}
+      </li>
+    );
+  }) : null;
+  const detail = review !== null && (
+    <StagedWriteDetail
+      decisions={decisions}
+      store={store}
+      queue={review.queue}
+      at={review.at}
+      readOnly={false}
+      batchInPane={review.inPane}
+      onAt={(at) => setReview((current) => current === null ? null : { ...current, at })}
+      onClose={close}
+    />
+  );
+
   return (
     <>
+      {appActivity?.triggerHost && createPortal(
+        <button ref={activityTrigger} type="button" className="btn btn-sm app-chat-activity-trigger"
+          aria-expanded={activityOpen}
+          aria-label={pausedCount > 0 ? `${t("Activity")} · ${t("Paused batches")}: ${pausedCount}` : t("Activity")}
+          onClick={() => appActivity.onOpenChange(true)}>
+          {t("Activity")}
+          {pausedCount > 0 && <span className="num" aria-hidden="true">{pausedCount}</span>}
+        </button>, appActivity.triggerHost,
+      )}
       {decisions.notice && review === null && <p className="m-0 text-label text-ink-300" role="status">{noticeText(decisions.notice, t)}</p>}
-      {showActivity && (decisions.phase === "error" || decisions.phase === "unavailable" || active.length > 0) && (
+      {showActivity && (loadState !== null || active.length > 0) && (
         <section ref={activity} className="app-assistant-activity" aria-label={t("Decisions")} tabIndex={-1}>
-          {decisions.phase === "error" && (
-            <p className="text-label text-fail" role="alert">
-              {t("The list couldn't be loaded. It will try again.")} {" "}
-              <button type="button" className="lnk" onClick={() => void store.reloadDecisions()}>{t("Retry")}</button>
-            </p>
-          )}
-          {decisions.phase === "unavailable" && (
-            <p className="text-label text-fail" role="alert">{t("Decisions are unavailable.")}</p>
-          )}
+          {loadState}
           {active.map((write) => {
             if (isInlineTool(write)) return inlineCard(write, !liveRows.has(write.id));
             const source = sourceLine(write, t);
@@ -177,42 +256,69 @@ export default function ConversationDecisions({
                   <span className="text-micro text-ink-400 num">{batchBadge}</span>
                 </div>
                 {source && <p className="text-label text-ink-300"><bdi>{isolate(source)}</bdi></p>}
-                <button type="button" className="btn btn-sm" aria-label={`${t("Review")} \u2068${title}\u2069`} onClick={(event) => open(write.id, event.currentTarget)}>
-                  {t("Review")}
-                </button>
+                {reviewButton(write, title)}
               </article>
             );
           })}
         </section>
       )}
-      {showActivity && history.length > 0 && (
+      {!appActivity && showActivity && history.length > 0 && (
         <details className="app-decision-history">
           <summary ref={historySummary} className="text-label text-ink-300">{t("Updates")} ({history.length})</summary>
-          <ul>
-            {history.map((write) => {
-              if (isInlineTool(write)) return <li key={write.id}>{inlineCard(write, !liveRows.has(write.id))}</li>;
-              const outcome = outcomeOf(write);
-              const label = outcome === "applied" ? t("Applied") : outcome === "denied" ? t("Denied") : outcome === "failed" ? t("Did not apply") : t("Result not confirmed");
-              return (
-                <li key={write.id} className="text-label text-ink-300">
-                  <bdi>{isolate(write.kind === "reminder_propose" ? titleOf(write, t) : write.title)}</bdi> · {label}{outcome === "failed" ? ` · ${t(failureReason(write))}` : ""}
-                </li>
-              );
-            })}
-          </ul>
+          <ul>{historyRows}</ul>
         </details>
       )}
-      {review !== null && (
-        <StagedWriteDetail
-          decisions={decisions}
-          store={store}
-          queue={review.queue}
-          at={review.at}
-          readOnly={false}
-          onAt={(at) => setReview((current) => current === null ? null : { ...current, at })}
-          onClose={close}
-        />
+      {appActivity?.paneHost && activityOpen && createPortal(
+        <>
+          <section className="app-chat-activity-view" aria-label={t("Activity")} inert={review?.inPane || undefined}>
+            <header className="app-chat-head">
+              <button ref={activityBack} type="button" className="btn btn-sm" onClick={backToChat}>← {t("Back")}</button>
+              <h2 className="text-body text-ink-100">{t("Activity")}</h2>
+            </header>
+            <div className="app-chat-activity-body">
+              {loadState}
+              {decisions.notice && <p className="text-label text-ink-300" role="status">{noticeText(decisions.notice, t)}</p>}
+              {waitingBatches.length > 0 && (
+                <section aria-label={t("Batches")}>
+                  <h3 className="text-micro text-warn">
+                    {pausedCount > 0 ? `${t("Paused batches")} (${pausedCount})` : t("Running")}
+                  </h3>
+                  <ul className="app-chat-activity-list">
+                    {waitingBatches.map((write) => {
+                      const batch = write.batch!;
+                      const title = isolate(write.title);
+                      return (
+                        <li key={write.id} className="app-chat-batch-row">
+                          <div>
+                            <strong className="text-label text-ink-100"><bdi>{title}</bdi></strong>
+                            <p className="text-micro text-ink-400">
+                              {t(batch.status === "running" ? "Running" : "Paused")} · {t("{done}/{total} completed").replace("{done}", String(batch.completedCount)).replace("{total}", String(batch.totalCount))}
+                            </p>
+                          </div>
+                          {reviewButton(write, title)}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+              {history.length > 0 && (
+                <section aria-label={t("History")}>
+                  <h3 className="text-micro text-ink-400">{t("History")}</h3>
+                  <ul className="app-chat-activity-list">{historyRows}</ul>
+                </section>
+              )}
+              {decisions.phase === "loading" && <p className="text-label text-ink-400" role="status">{t("Loading…")}</p>}
+              {decisions.phase === "ready" && waitingBatches.length === 0 && history.length === 0 && (
+                <p className="text-label text-ink-400">{t("No activity yet")}</p>
+              )}
+            </div>
+          </section>
+          {review?.inPane && detail}
+        </>,
+        appActivity.paneHost,
       )}
+      {!review?.inPane && detail}
     </>
   );
 }

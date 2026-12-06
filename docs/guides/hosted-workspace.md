@@ -132,17 +132,21 @@ not optional fields left blank.
 When a Browser card says **Needs you**, **Open Browser** opens the existing
 panel. It does not sign in or take over on your behalf.
 
-An owner can review a write staged in an installed app's assistant conversation
-beside that conversation. **Review** shows the stored changes and declared
-effects; **Not now** leaves it pending. Approval may still fail to apply, so
-expand **Updates** below the messages to see the recorded outcome, not just the
-decision.
+In an installed app's assistant chat, requests awaiting approval stay in the
+conversation. **Review** shows the stored changes and declared effects;
+**Not now** leaves the request pending.
+
+Open **Activity** in the chat header for paused batches and past outcomes.
+The count is the number of paused batches in this conversation. **Review**
+opens a paused batch in the same pane; **Close** or Escape returns to Activity
+without retrying or dismissing it. **Back** restores the chat and its draft.
+History shows the recorded outcome, not whether a separate app state was
+verified. A receipt that includes a record ID offers **Copy ID** in its menu.
+
 If a reply is lost, **Check again** re-reads the outcome rather than submitting
 another decision. Reads and decisions retain the selected conversation; the
-Home queue remains separate. Members cannot decide these requests.
-
-An applied or denied action in the chat transcript keeps its outcome visible
-with **Show details**. Failed or unconfirmed outcomes stay expanded.
+Home queue remains separate. Members cannot decide these requests. In Home,
+applied or denied tool outcomes remain available via **Show details**.
 
 Every tool execution rechecks the supplied refusal and live authorization,
 including recovered executions and runtime-owned skill tools. Cancellation is

@@ -106,6 +106,8 @@ let created = 0;
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 let hostedIdentity = false;
 let identityUnavailable = false;
+let stagedRows: unknown[] = [];
+const stagedWrites: string[] = [];
 const masterSnapshot = (conversation: string): MasterState => ({
   alias: "master",
   identity: { name: null, tone: null, look: "robot", revision: "fixture" },
@@ -173,6 +175,12 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     if (hostedIdentity) { turn = null; queue = []; }
     if (commandAnswer !== null) return json(commandAnswer);
     return json({ command: "x", ok: true, result: {} });
+  }
+  if (url.pathname === "/api/assist/actions" && method === "GET")
+    return json({ actions: url.searchParams.get("conversation") === "c-gen" ? stagedRows : [] });
+  if (url.pathname.startsWith("/api/assist/actions/") && method !== "GET") {
+    stagedWrites.push(url.pathname);
+    return json({ error: "This navigation must not write." }, 409);
   }
   if (url.pathname === "/api/crm-send/list") return json({ sends: [] });
   if (url.pathname === "/api/crm-send/origin") return json({ unsubscribe_origin: null, stored: false });
@@ -782,6 +790,116 @@ await mount("install-crm");
 await pick("General");
 assert(host.querySelector("[data-assistant-name]")?.textContent === "Poppy", "the selected hosted conversation names its own assistant");
 assert(host.querySelector("[data-identity-state]")?.getAttribute("data-identity-state") === "ready", "the fresh private profile is current");
+// Activity separates live approval from failed batches and past results,
+// preserving the chat and refusing to conflate review navigation with a write.
+{
+  const at = Date.now();
+  const appCall = (id: string, title: string, status: "pending" | "approved") => ({
+    id, tool: "app_call", title, status, app: "Test app", createdAt: at,
+    target: null, changes: [], changes_complete: true, effects: [], args: "{}",
+  });
+  stagedRows = [
+    appCall("wait", "Needs first approval", "pending"),
+    { ...appCall("applied", "Scene record updated", "approved"), result: { ok: true, record: { id: "scn_exact_receipt" } } },
+    ...["Attach clip", "Attach clip (retry)"].map((title, i) => ({
+      id: `batch-${i}`, tool: "action_batch", status: "approved", createdAt: at, decidedAt: at,
+      batch: {
+        id: `batch-${i}`, batch_key: `attach-${i}`, title, status: "partial_failed",
+        created_at: at, decided_at: at, updated_at: at,
+        total_count: 1, failed_count: 1, completed_count: 0, pending_count: 0, running_count: 0,
+      },
+    })),
+  ];
+  await React.act(async () => { win.dispatchEvent(new win.Event("focus")); });
+  await settle();
+  const chat = host.querySelector<HTMLElement>("[data-chat-pane]")!;
+  const beforeActivity = chat.querySelector<HTMLButtonElement>(".app-chat-activity-trigger")!;
+  assert(beforeActivity.getAttribute("aria-label")?.endsWith(": 2"), "Activity counts separately paused attempts");
+  assert(chat.textContent?.includes("Needs first approval"), "fresh approval remains in chat");
+  assert(!chat.textContent?.includes("Attach clip") && !chat.textContent?.includes("Scene record updated"), "paused batches and past receipts only appear in Activity");
+  assert(!chat.querySelector("[data-chat-header-copy]") && chat.querySelector('[aria-label="Copy answer"]'), "hosted chat copies a message instead of each header");
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), "Unsaved activity draft");
+    box().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const click = (button: HTMLElement) => React.act(async () => { button.click(); });
+  const afterFrame = () => React.act(async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    win.requestAnimationFrame(() => resolve());
+    await promise;
+  });
+  const token = "med_f17e23934665426a89f7b5c42b9bd6a6";
+  const chatThread = conversationThread("c-gen");
+  await React.act(async () => chatThread.write((current) => ({
+    ...current!, entries: current!.entries.map((entry) => entry.seq === 2 ? { ...entry, text: `Reference: \`${token}\`` } : entry),
+  })));
+  const tokenButton = chat.querySelector<HTMLButtonElement>(".app-id-disclosure [data-id-token]")!;
+  equal(tokenButton.getAttribute("aria-label"), `Show ID actions ${token}`, "the token disclosure describes opening ID actions");
+  await click(tokenButton);
+  const tokenCopy = chat.querySelector<HTMLButtonElement>(`[aria-label="Copy ID ${token}"]`);
+  assert(tokenCopy && tokenCopy !== tokenButton, "the copy name belongs only to the distinct clipboard action");
+  await click(beforeActivity);
+  const activity = host.querySelector<HTMLElement>(".app-chat-activity-view")!;
+  const back = activity.querySelector<HTMLButtonElement>("header button")!;
+  assert(chat.inert && document.activeElement === back, "Activity hides the chat from focus and opens on Back");
+  assert(activity.textContent?.includes("Scene record updated") && activity.textContent?.includes("Applied"), "History shows the result");
+  const reviews = activity.querySelectorAll<HTMLButtonElement>(".app-chat-batch-row button");
+  equal(reviews.length, 2, "both batch attempts can be reviewed");
+  const copies: string[] = [];
+  Object.defineProperty(win.navigator, "clipboard", { value: { writeText: async (text: string) => { copies.push(text); } }, configurable: true });
+  const receiptActions = activity.querySelector<HTMLDetailsElement>(".app-chat-receipt-actions")!;
+  receiptActions.open = true;
+  await click(receiptActions.querySelector("button")!);
+  equal(copies, ["scn_exact_receipt"], "Copy ID returns the exact ID from the receipt");
+  await click(reviews[1]);
+  const details = host.querySelector<HTMLElement>(".dx-batch-pane")!;
+  assert(activity.inert && details.textContent?.includes("Attach clip (retry)"), "Review opens the selected attempt in the same pane");
+  const closes = Array.from(details.querySelectorAll("button")).filter((button) => button.textContent?.trim() === "Close");
+  assert(closes.length === 1 && closes[0].closest("header") && details.querySelector("footer [data-batch-retry]"), "one header Close and separate footer Retry");
+  await React.act(async () => { closes[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  await afterFrame();
+  assert(!activity.inert && document.activeElement === reviews[1], "Escape returns focus to the correct batch");
+  await click(reviews[0]);
+  await click(host.querySelector<HTMLButtonElement>(".dx-batch-pane header button")!);
+  await afterFrame();
+  assert(document.activeElement === reviews[0], "header Close restores the first batch's focus");
+  await click(back);
+  await afterFrame();
+  assert(!chat.inert && document.activeElement === beforeActivity && box().value === "Unsaved activity draft", "Back restores the same chat, focus and draft");
+  await click(beforeActivity);
+  const previousWidth = win.innerWidth;
+  const sendsBefore = messagePosts.length;
+  const key = canvasSnapshot().composerKey;
+  assert(key, "the active app publishes its composer to Canvas");
+  await React.act(async () => {
+    Object.defineProperty(win, "innerWidth", { value: 375, configurable: true, writable: true });
+    win.dispatchEvent(new Event("resize"));
+    openArtifact({ id: "focus-doc", version: 1, kind: "md", title: "Focus document", bytes: 28 });
+  });
+  await settle();
+  const ask = Array.from(host.querySelectorAll<HTMLButtonElement>(".canvas-drawer button")).find((button) => button.textContent === "Ask to change");
+  assert(ask && !ask.disabled, "the document can ask to change while Activity is open");
+  await click(ask);
+  await afterFrame();
+  assert(!chat.inert && document.activeElement === box(), "Ask to change leaves Activity and focuses the composer");
+  assert(box().value === "Unsaved activity draft" && composerDraftState(key).refs.some((ref) => ref.kind === "artifact"), "revealing the composer preserves the draft and adds the reference");
+  equal(messagePosts.length, sendsBefore, "Ask to change does not send");
+  await React.act(async () => {
+    closeTab("focus-doc");
+    setComposerContent(key, "", []);
+    Object.defineProperty(win, "innerWidth", { value: previousWidth, configurable: true, writable: true });
+    win.dispatchEvent(new Event("resize"));
+    await chatThread.refresh();
+  });
+  equal(stagedWrites, [], "review, close and back did not retry, decide or dismiss any action");
+  stagedRows = [];
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), "");
+    box().dispatchEvent(new Event("input", { bubbles: true }));
+    win.dispatchEvent(new win.Event("focus"));
+  });
+  await settle();
+}
 // Home is idle while this hosted app has its own running/queued operation.
 // Both display and command reconciliation must read the selected scope.
 turn = { state: "working", message: "m-gen", conversation: "c-gen", summary: "customers.search" };

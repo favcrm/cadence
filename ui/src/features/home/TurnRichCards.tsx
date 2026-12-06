@@ -3,7 +3,7 @@ import { useTranslate } from "../../lib/locale";
 import type { WorkspaceSkillSummary } from "../../lib/types";
 import Link from "../../ui/Link";
 import SafeLink from "../../ui/SafeLink";
-import { StagedSourceContext, type StagedSource } from "../../ui/StagedChip";
+import { AppActivityTranscriptContext, StagedSourceContext, type StagedSource } from "../../ui/StagedChip";
 import { TurnCard, type CardDensity, type CardTone } from "../../ui/TurnCard";
 import { openArtifact, openProjectView } from "../canvas/canvasStore";
 import { artifactRef } from "../canvas/feed";
@@ -442,7 +442,11 @@ function StagedCardsFor({ source, toolEntries, density, withoutExternalTools = f
   source: StagedSource; toolEntries: readonly ThreadEntry[]; density: CardDensity; withoutExternalTools?: boolean;
 }) {
   const { rows } = useSyncExternalStore(source.subscribe, source.currentDecisions, source.currentDecisions);
-  const writes = stagedInTurn(toolEntries, rows).filter((write) => !withoutExternalTools || !isExternalToolDecision(write));
+  const appTranscript = useContext(AppActivityTranscriptContext);
+  const writes = stagedInTurn(toolEntries, rows).filter((write) =>
+    (!withoutExternalTools || !isExternalToolDecision(write))
+    && (!appTranscript || (write.status === "pending" && (!write.batch || write.batch.status === "pending"))),
+  );
   if (writes.length === 0) return null;
   return (
     <div className="turn-artifacts turn-staged" data-kind="staged-actions">

@@ -1,4 +1,4 @@
-import { createContext, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslate } from "../lib/localeText";
 import { matchStaged, stagedChipView } from "../features/decisions/stagedRef";
 import type { DecisionsStore } from "../features/decisions/useDecisions";
@@ -13,6 +13,9 @@ export type StagedSource = Pick<DecisionsStore, "subscribe" | "currentDecisions"
  */
 export const StagedSourceContext = createContext<StagedSource | null>(null);
 
+/** Only the installed-app transcript moves settled activity out of the answer. */
+export const AppActivityTranscriptContext = createContext(false);
+
 /**
  * An identifier in an answer that may name a staged write. It reads the list
  * the surface already holds (never a fetch of its own), so the status follows
@@ -22,8 +25,12 @@ export const StagedSourceContext = createContext<StagedSource | null>(null);
 export default function StagedChip({ source, token, fallback }: { source: StagedSource; token: string; fallback: ReactNode }) {
   const t = useTranslate();
   const { rows } = useSyncExternalStore(source.subscribe, source.currentDecisions, source.currentDecisions);
+  const appTranscript = useContext(AppActivityTranscriptContext);
   const write = matchStaged(token, rows);
   if (write === null) return <>{fallback}</>;
+  if (appTranscript && !(write.status === "pending" && (!write.batch || write.batch.status === "pending"))) {
+    return <code>{token}</code>;
+  }
   const view = stagedChipView(write);
   const meta = [view.app, t(view.kind)].filter((part): part is string => !!part).join(" · ");
   const status = t(view.status);

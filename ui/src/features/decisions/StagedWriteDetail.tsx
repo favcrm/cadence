@@ -9,7 +9,7 @@ import { ageText, approvable, askedBy, auditTime, externalToolReceipt, failureRe
 import type { DecisionNotice, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
 import AccessRequestDrawer from "./AccessRequestDrawer";
 import { isBatchActive } from "./actionBatch";
-import ActionBatchDrawer from "./ActionBatchDrawer";
+import ActionBatchDrawer, { BatchDetailPane } from "./ActionBatchDrawer";
 import ShareRequestDrawer from "./ShareRequestDrawer";
 import CheckActionStatus from "./CheckActionStatus";
 import ReviewBlocks from "./ReviewBlocks";
@@ -690,6 +690,7 @@ export default function StagedWriteDetail({
   at,
   readOnly,
   home = false,
+  batchInPane = false,
   onAt,
   onClose,
 }: {
@@ -700,6 +701,7 @@ export default function StagedWriteDetail({
   at: number;
   readOnly: boolean;
   home?: boolean;
+  batchInPane?: boolean;
   onAt: (index: number) => void;
   onClose: () => void;
 }) {
@@ -781,7 +783,7 @@ export default function StagedWriteDetail({
       first.current = false;
       return;
     }
-    document.querySelector<HTMLElement>('.crm-drawer[data-drawer="staged"] .crm-drawer-title')?.focus();
+    document.querySelector<HTMLElement>(batchInPane ? ".dx-batch-pane h3" : '.crm-drawer[data-drawer="staged"] .crm-drawer-title')?.focus();
   }, [id]);
 
   /** The next item that is still waiting, else close. Nothing is decided by moving on. */
@@ -891,7 +893,7 @@ export default function StagedWriteDetail({
     await run(() => store.checkDecision(idRef.current), "check");
     if (control) document.defaultView?.requestAnimationFrame(() => {
       if (!control.isConnected && document.activeElement === document.body)
-        document.querySelector<HTMLElement>('.crm-drawer[data-drawer="staged"] .crm-drawer-title')?.focus({ preventScroll: true });
+        document.querySelector<HTMLElement>(batchInPane ? ".dx-batch-pane h3" : '.crm-drawer[data-drawer="staged"] .crm-drawer-title')?.focus({ preventScroll: true });
     });
   };
   const skip = () => {
@@ -902,6 +904,30 @@ export default function StagedWriteDetail({
 
   const n = queue.length;
   const label = t("Decision");
+  if (batchInPane && (!write || write.kind !== "action_batch" || !write.batch)) {
+    const toldElsewhere = attempt?.phase === "elsewhere";
+    return (
+      <BatchDetailPane
+        title={lost || toldElsewhere ? label : t("Receipt unavailable")}
+        busy={busy !== undefined}
+        onClose={onClose}
+        foot={
+          <div className="crm-drawer-actions">
+            {!lost && !toldElsewhere && <CheckActionStatus key={id} onCheck={check} />}
+            {!lost && <button type="button" className="btn btn-sm" disabled={busy !== undefined} onClick={advance}>{t("Continue")}</button>}
+          </div>
+        }
+      >
+        <p className="issue-peek-note warn m-0" role="alert">
+          {lost
+            ? t("Only the workspace owner can decide this request.")
+            : toldElsewhere
+              ? t("Already decided elsewhere.")
+              : t("The latest list does not include this request. Its outcome is still unknown.")}
+        </p>
+      </BatchDetailPane>
+    );
+  }
   if (write === null) {
     const toldElsewhere = attempt?.phase === "elsewhere";
     // Gone from the list: nothing to approve here.
@@ -950,6 +976,7 @@ export default function StagedWriteDetail({
         elsewhere={gone}
         block={block}
         at={at}
+        inPane={batchInPane}
         total={n}
         onApprove={(clicks) => {
           if (clicks <= 1 && Date.now() >= armedAt.current && write.id === idRef.current) {
