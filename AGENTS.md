@@ -252,35 +252,54 @@ Review changes to this policy under the rules already on protected `main`.
    --head <full-sha>`. Read `audit verdicts --body` with the same selectors on
    REVISE. Clear any missing CI, review, or Browser QA evidence before
    requesting approval. When a matching author-posted Browser QA pass waits on
-   the operator's approval, link the full report for that decision. Leave the
-   issue in Review and post one handoff comment with the full head, evidence
-   links, exact remaining refusal or approval ID, and the 1-touch operator
-   command(s) (Approve & Enqueue, Enqueue alone if approval is already in
-   force, or `audit accept-revise` if a false-positive REVISE needs operator
-   acceptance). A new head needs new evidence; do not reuse approval or request
-   it for a stale head.
-5. **Operator: CLI first.** Supply a paste-ready command block with literal
-   issue, PR, full head and a truthful approval source (who decided and where).
-   The operator reviews the evidence, then runs the commands from their own
-   authorized terminal:
+   the operator's approval, link the full report for that decision.
+
+   Once `delivery check` reports `owner_approval_ready: true` (and only the
+   operator's approval remains), stage an immutable exact-head approval request
+   autonomously in assistant mode (never `--as-human`; keep `--summary` 1..=200
+   UTF-8 bytes with no control characters):
 
    ```bash
-   cadence --org fav-limited audit approve --project cadence --issue "$issue" \
-     --repo favcrm/cadence --pr "$pr" --head "$head" --source "$source" &&
-   cadence --org fav-limited delivery enqueue --project cadence --issue "$issue" \
-     --repo favcrm/cadence --pr "$pr" --head "$head"
+   cadence --org fav-limited delivery request-enqueue --project cadence \
+     --issue <ID> --repo favcrm/cadence --pr <n> --head <full-sha> \
+     --summary "<concise summary>" --json
    ```
 
+   Leave the issue in Review and post one handoff comment with the full head,
+   evidence links, exact remaining refusal or `APR-*` short code and board
+   review URL, and the 1-touch operator command (Approve via `APR-*`,
+   `delivery enqueue` fallback if approval is already in force or the tenant
+   predates `CAD-3060`, or `audit accept-revise` if a false-positive REVISE
+   needs operator acceptance). A new head needs new evidence; do not reuse
+   approval or request it for a stale head.
+5. **Operator: CLI first.** Once `delivery request-enqueue` returns an active
+   `APR-*` code, supply the 1-line operator command directly (no long flag
+   block needed):
+
+   ```bash
+   cadence --org fav-limited approve <APR-XXXX>
+   ```
+
+   If `delivery request-enqueue` is unavailable on an older tenant (`HTTP 501`)
+   or CLI, fall back to a paste-ready block with literal issue, PR, full head,
+   and a truthful approval source (`1..=200` UTF-8 bytes, no control chars):
+
+   ```bash
+   cadence --org fav-limited delivery enqueue --project cadence --issue "$issue" \
+     --repo favcrm/cadence --pr "$pr" --head "$head" --approve "$source"
+   ```
+
+   (Or `cadence --org fav-limited audit approve ... --source "$source" && cadence
+   --org fav-limited delivery enqueue ...` when the CLI lacks `--approve`.)
    If approval is already in force or not required, give only the enqueue
    command. Check the actual GitHub merge-queue entry; a null
    `autoMergeRequest` does not mean the PR is unqueued. If queued, observe
-   instead of enqueuing again. A supported
-   `delivery enqueue --approve "<source>"` can combine approval and enqueue.
-   Offer the board's **Approve & merge** if the operator prefers it or the
-   CLI route is unavailable. Email OTP authenticates the operator; it does not
-   clear a review or other refusal. A workflow REVISE the operator judges
-   wrong is settled with `cadence --org fav-limited audit accept-revise` and
-   a stated reason. A direct `gh pr merge` is not this repository's route.
+   instead of enqueuing again. Offer the board's **Approve & merge** if the
+   operator prefers it or the CLI route is unavailable. Email OTP authenticates
+   the operator; it does not clear a review or other refusal. A workflow REVISE
+   the operator judges wrong is settled with `cadence --org fav-limited audit
+   accept-revise` and a stated reason. A direct `gh pr merge` is not this
+   repository's route.
 6. **Agent follows through.** Agents never approve or enqueue. After operator
    enqueue, watch the queue and verify the merge on `main` before following
    [Finish](#finish-one-procedure-as-soon-as-the-pr-merges). A queue receipt

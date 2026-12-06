@@ -941,16 +941,33 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    findings in the existing PR; a new head needs new evidence. Ask the
    operator to accept a REVISE only when the finding is wrong and explain
    why. Missing review, CI or Browser QA is not an approval request.
-4. **Hand off through the CLI.** Complete CI and hosted assigned review
-   dispatch (and any required fresh-session reviews or Browser QA) autonomously
-   first. Only when CI, required hosted reviews, and Browser QA are green and
-   just the operator step remains, put the ticket in Review. Post one comment
-   with PR, full head, CI and review links, Browser QA when required, and the
-   remaining decision or approval ID. Name any release triggered by the merge
-   and get its required authorization. If approval is needed, prefer the
-   supported combined command for a 1-touch handoff. Give the operator a
-   paste-ready block with literal selectors and a truthful approval source (who
-   decided and where), not shell variable names:
+4. **Stage approval and hand off through the CLI.** Complete CI and hosted
+   assigned review dispatch (and any required fresh-session reviews or Browser
+   QA) autonomously first. Only when CI, required hosted reviews, and Browser
+   QA are green (`owner_approval_ready: true`) and just the operator step
+   remains, put the ticket in Review and stage an immutable exact-head
+   approval request autonomously in assistant mode (never `--as-human`; keep
+   `--summary` 1..=200 UTF-8 bytes with no control characters; in managed MCP
+   sessions call `delivery_request_enqueue` with the same selectors):
+
+   ```bash
+   cadence --org "$org" delivery request-enqueue --project "$project" \
+     --issue "$issue" --repo "$repo" --pr "$pr" --head "$head" \
+     --summary "<concise summary>" --json
+   ```
+
+   Post one comment with PR, full head, CI and review links, Browser QA when
+   required, the returned `APR-*` short code and board review URL, and the
+   1-line operator command (replace variables with literal selectors):
+
+   ```bash
+   cadence --org "$org" approve <APR-XXXX>
+   ```
+
+   Name any release triggered by the merge and get its required authorization.
+   If `delivery request-enqueue` is unavailable on an older tenant (`HTTP 501`)
+   or CLI, fall back to a paste-ready block with literal selectors and a
+   truthful `--approve` / `--source` (`1..=200` UTF-8 bytes, no control chars):
 
    ```bash
    cadence --org "$org" delivery enqueue --project "$project" --issue "$issue" \
