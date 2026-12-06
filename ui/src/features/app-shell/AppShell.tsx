@@ -1642,6 +1642,7 @@ export default function AppShell({
                   admitted={receiptReady && contextAdoptionReady && (viewer.operator === true && !viewer.readOnly || viewer.screenReader === true)}
                   preparedMount={preparedMount.current?.key === receiptKey ? preparedMount.current.mount : undefined}
                   allowCrmLinkage={installation.name === "waba" && canDriveScreen}
+                  allowVideoEditor={installation.name === "video-studio" && canDriveScreen}
                   onRefreshScope={autoRefreshScope}
                   suppressLoadingOverlay={true}
                   onStateChange={setScreenState}
