@@ -449,17 +449,44 @@ fn tool_groups_for_mcp_tool(name: &str, is_platform_tool: bool) -> &'static [&'s
     }
 }
 
+fn required_opt_in_group_for_mcp_tool(name: &str) -> Option<&'static str> {
+    match name {
+        "issue_deliverable_submit"
+        | "issue_set_fields"
+        | "project_variation_propose"
+        | "project_quotation_draft"
+        | "project_bill_submit" => Some("cadence_writes"),
+        _ => None,
+    }
+}
+
+fn is_disabled_by_policy(name: &str, is_platform_tool: bool, policy: &BundleToolsPolicy) -> bool {
+    let norm_name = name.trim().to_ascii_lowercase();
+    let groups = tool_groups_for_mcp_tool(name, is_platform_tool);
+    policy.disabled_tools.iter().any(|entry| {
+        let norm = entry.trim().to_ascii_lowercase();
+        norm == norm_name || groups.iter().any(|g| *g == norm)
+    })
+}
+
+fn missing_opt_in_group(name: &str, policy: &BundleToolsPolicy) -> Option<&'static str> {
+    let opt_in_group = required_opt_in_group_for_mcp_tool(name)?;
+    let norm_name = name.trim().to_ascii_lowercase();
+    let enabled = policy.enabled_tools.iter().any(|entry| {
+        let norm = entry.trim().to_ascii_lowercase();
+        norm == opt_in_group || norm == norm_name
+    });
+    (!enabled).then_some(opt_in_group)
+}
+
 fn tool_allowed_by_policy(name: &str, is_platform_tool: bool, policy: &BundleToolsPolicy) -> bool {
     if name == "self" {
         return true;
     }
-    let norm_name = name.trim().to_ascii_lowercase();
-    let groups = tool_groups_for_mcp_tool(name, is_platform_tool);
-    let is_disabled = policy.disabled_tools.iter().any(|entry| {
-        let norm = entry.trim().to_ascii_lowercase();
-        norm == norm_name || groups.iter().any(|g| *g == norm)
-    });
-    if is_disabled {
+    if is_disabled_by_policy(name, is_platform_tool, policy) {
+        return false;
+    }
+    if missing_opt_in_group(name, policy).is_some() {
         return false;
     }
     if matches!(name, "app_describe" | "app_skill" | "app_call")
@@ -515,13 +542,23 @@ fn check_tool_call_policy(
     if name == "self" {
         return Ok(());
     }
-    if !tool_allowed_by_policy(name, is_platform_tool, policy) {
+    if is_disabled_by_policy(name, is_platform_tool, policy) {
         return Err(Error::rejected(format!(
             "tool '{name}' is disabled by active Task Bundle tools policy"
         )));
     }
+    if let Some(opt_in_group) = missing_opt_in_group(name, policy) {
+        return Err(Error::rejected(format!(
+            "tool '{name}' requires opt-in group '{opt_in_group}' in active Task Bundle enabled_tools"
+        )));
+    }
     if matches!(name, "app_describe" | "app_skill" | "app_call") {
         if let Some(allowed_apps) = policy.allowed_apps.as_deref() {
+            if allowed_apps.is_empty() {
+                return Err(Error::rejected(format!(
+                    "tool '{name}' is disabled by active Task Bundle tools policy"
+                )));
+            }
             let requested = args
                 .get("app")
                 .and_then(Value::as_str)
@@ -4109,22 +4146,56 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(self_only, vec!["self".to_string()]);
 
-        // `disabled_tools: ["wiki", "memory_propose"]` hides & refuses wiki + exact match, keeps self & issue_show.
+        // `disabled_tools: ["wiki", "memory_propose"]` with empty `enabled_tools` hides & refuses wiki,
+        // `memory_propose`, and opt-in `cadence_writes` tools, while keeping reads/PR review tools open.
         let wiki_policy = BundleToolsPolicy {
             allowed_apps: None,
+            enabled_tools: vec![],
             disabled_tools: vec!["wiki".into(), "memory_propose".into()],
         };
         let names = listed_names(Some(&wiki_policy));
         assert!(names.contains(&"self".to_string()));
         assert!(names.contains(&"issue_show".to_string()));
+        assert!(names.contains(&"project_schema".to_string()));
+        assert!(names.contains(&"project_financials_summary".to_string()));
+        assert!(names.contains(&"issue_request_review".to_string()));
+        assert!(names.contains(&"delivery_request_enqueue".to_string()));
         assert!(names.contains(&"memory_match".to_string()));
         assert!(!names.contains(&"wiki_search".to_string()));
         assert!(!names.contains(&"wiki_read".to_string()));
         assert!(!names.contains(&"memory_propose".to_string()));
+        for opt_in_tool in [
+            "issue_deliverable_submit",
+            "issue_set_fields",
+            "project_variation_propose",
+            "project_quotation_draft",
+            "project_bill_submit",
+        ] {
+            assert!(
+                !names.contains(&opt_in_tool.to_string()),
+                "{opt_in_tool} must be hidden without cadence_writes"
+            );
+            let err = check_tool_call_policy(opt_in_tool, &json!({}), false, Some(&wiki_policy))
+                .expect_err(
+                    "opt-in cadence_writes tool must be refused when enabled_tools lacks it",
+                );
+            assert!(
+                err.to_string()
+                    .contains("requires opt-in group 'cadence_writes'"),
+                "{err}"
+            );
+        }
         assert!(check_tool_call_policy("self", &json!({}), false, Some(&wiki_policy)).is_ok());
         assert!(check_tool_call_policy(
             "issue_show",
             &json!({"id": "CAD-1"}),
+            false,
+            Some(&wiki_policy)
+        )
+        .is_ok());
+        assert!(check_tool_call_policy(
+            "issue_request_review",
+            &json!({}),
             false,
             Some(&wiki_policy)
         )
@@ -4148,9 +4219,35 @@ mod tests {
                 .is_err()
         );
 
-        // `disabled_tools: ["apps", "catalog", "board", "artifacts", "private_app"]` hides & refuses every gated group.
+        // Opting into `cadence_writes` advertises & allows opt-in write tools, unless explicitly disabled.
+        let cadence_writes_policy = BundleToolsPolicy {
+            allowed_apps: None,
+            enabled_tools: vec!["cadence_writes".into()],
+            disabled_tools: vec!["project_bill_submit".into()],
+        };
+        let names = listed_names(Some(&cadence_writes_policy));
+        assert!(names.contains(&"issue_set_fields".to_string()));
+        assert!(names.contains(&"project_quotation_draft".to_string()));
+        assert!(!names.contains(&"project_bill_submit".to_string()));
+        assert!(check_tool_call_policy(
+            "issue_set_fields",
+            &json!({"id": "CAD-1"}),
+            false,
+            Some(&cadence_writes_policy)
+        )
+        .is_ok());
+        assert!(check_tool_call_policy(
+            "project_bill_submit",
+            &json!({}),
+            false,
+            Some(&cadence_writes_policy)
+        )
+        .is_err());
+
+        // `disabled_tools: ["apps", "catalog", "board", "artifacts", "private_app"]` wins even with `cadence_writes`.
         let grouped_policy = BundleToolsPolicy {
             allowed_apps: None,
+            enabled_tools: vec!["cadence_writes".into()],
             disabled_tools: vec![
                 "apps".into(),
                 "catalog".into(),
@@ -4169,6 +4266,7 @@ mod tests {
             "issue_bundle",
             "delivery_request_enqueue",
             "issue_deliverable_submit",
+            "issue_set_fields",
             "app_run_artifact",
             "private_app_prepare",
             "private_app_apply",
@@ -4185,6 +4283,7 @@ mod tests {
         // `allowed_apps: []` disables all app_* tools in list & call.
         let no_apps_policy = BundleToolsPolicy {
             allowed_apps: Some(vec![]),
+            enabled_tools: vec![],
             disabled_tools: vec![],
         };
         let names = listed_names(Some(&no_apps_policy));
@@ -4201,6 +4300,7 @@ mod tests {
         // `allowed_apps: ["github"]` permits github, refuses crm or missing app.
         let github_only = BundleToolsPolicy {
             allowed_apps: Some(vec!["github".into()]),
+            enabled_tools: vec![],
             disabled_tools: vec![],
         };
         let names = listed_names(Some(&github_only));
@@ -4320,12 +4420,12 @@ mod tests {
         store_turn(
             "msg-guard-1",
             "hlc_00000000000000000000000000000001",
-            json!({"tools": {"allowed_apps": ["github", "waba"], "disabled_tools": ["wiki"]}}),
+            json!({"tools": {"allowed_apps": ["github", "waba"], "enabled_tools": ["cadence_writes", "channels_post"], "disabled_tools": ["wiki"]}}),
         );
         store_turn(
             "msg-guard-2",
             "hlc_00000000000000000000000000000002",
-            json!({"tools": {"allowed_apps": ["waba", "crm"], "disabled_tools": ["catalog"]}}),
+            json!({"tools": {"allowed_apps": ["waba", "crm"], "enabled_tools": ["cadence_writes"], "disabled_tools": ["catalog"]}}),
         );
         let merged = resolve_bundle_tools_from_identity(
             dir.path(),
@@ -4338,6 +4438,7 @@ mod tests {
         .unwrap()
         .expect("merged policy present");
         assert_eq!(merged.allowed_apps, Some(vec!["waba".to_string()]));
+        assert_eq!(merged.enabled_tools, vec!["cadence_writes".to_string()]);
         assert_eq!(
             merged.disabled_tools,
             vec!["wiki".to_string(), "catalog".to_string()]
