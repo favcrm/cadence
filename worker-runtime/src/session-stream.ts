@@ -1,5 +1,6 @@
 import type { WatchCall, WatchHandle } from "@earendil-works/chord/watch";
 import type { ConversationView } from "@earendil-works/pi-durable";
+import { HOST_TOOL_FAILURE_REASON_KEY } from "./contract.ts";
 
 /** `true` when the frame was accepted; `false` once this response is ending. */
 export type Emit = (frame: string) => boolean;
@@ -21,13 +22,18 @@ const MAX_QUEUED_BYTES = 256 * 1024;
 
 /**
  * The owner-only diagnostic stream carries engine views, not the board
- * projection. Keep image markers but never serialize their bytes.
+ * projection. Keep image markers without bytes and leave tool failure reasons
+ * to the bounded turn diagnostics read.
  */
 export function rawSessionFrame(event: unknown): string {
-  const json = JSON.stringify(event, (_key, value: unknown) => {
+  const json = JSON.stringify(event, function (this: { role?: unknown }, key, value: unknown) {
     if (value === null || typeof value !== "object" || Array.isArray(value))
       return value;
     const part = value as Record<string, unknown>;
+    if (key === "details" && this.role === "toolResult" && Object.hasOwn(part, HOST_TOOL_FAILURE_REASON_KEY)) {
+      const { [HOST_TOOL_FAILURE_REASON_KEY]: _reasonCode, ...details } = part;
+      return Object.keys(details).length === 0 ? undefined : details;
+    }
     if (part.type === "image" && typeof part.data === "string") {
       return {
         type: "image",

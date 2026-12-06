@@ -52,7 +52,7 @@ it("distinguishes a failed tool from a failed model across a reset without retur
   expect(executed).toBe(1);
 });
 
-it("retains a host failure code on the exact durable tool result without sending it to the model or transcript", async () => {
+it("retains a host failure code on the exact durable tool result without exposing it outside turn diagnostics", async () => {
   const results = {
     coded: { isError: true, reasonCode: "attachment_not_found" },
     uncoded: { isError: true },
@@ -104,6 +104,18 @@ it("retains a host failure code on the exact durable tool result without sending
   const sent = JSON.stringify(run.requests[1]?.input);
   expect(sent).toContain("private-tool-result-coded");
   expect(JSON.stringify([sent, transcript])).not.toMatch(/attachment_not_found|cadenceHostReasonCode/);
+
+  const events = await run.hosted.fetch(new Request("https://session.internal/events"));
+  const reader = events.body!.getReader();
+  try {
+    const snapshot = new TextDecoder().decode((await reader.read()).value);
+    // The raw owner stream still carries its ordinary tool result, but not
+    // the private diagnostic metadata attached to the underlying model record.
+    expect(snapshot).toContain("private-tool-result-coded");
+    expect(snapshot).not.toMatch(/attachment_not_found|cadenceHostReasonCode/);
+  } finally {
+    await reader.cancel();
+  }
 });
 
 it("does not project a truncated, nontext or success-only code from stored records", async () => {

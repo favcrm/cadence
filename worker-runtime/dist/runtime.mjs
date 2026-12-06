@@ -57633,10 +57633,14 @@ class PreviewGuard {
 // src/session-stream.ts
 var MAX_QUEUED_BYTES = 256 * 1024;
 function rawSessionFrame(event) {
-  const json = JSON.stringify(event, (_key, value) => {
+  const json = JSON.stringify(event, function(key, value) {
     if (value === null || typeof value !== "object" || Array.isArray(value))
       return value;
     const part = value;
+    if (key === "details" && this.role === "toolResult" && Object.hasOwn(part, HOST_TOOL_FAILURE_REASON_KEY)) {
+      const { [HOST_TOOL_FAILURE_REASON_KEY]: _reasonCode, ...details } = part;
+      return Object.keys(details).length === 0 ? undefined : details;
+    }
     if (part.type === "image" && typeof part.data === "string") {
       return {
         type: "image",
