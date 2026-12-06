@@ -23,6 +23,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
+use crate::local_assignment::reporting::BundleToolsPolicy;
 use crate::private_app_update::{
     valid_generation, valid_install_id, valid_package_ref, valid_sha256_prefixed,
 };
@@ -76,7 +77,11 @@ pub fn run(state_dir: &Path) -> Result<i32> {
             }
             Some("tools/list") => {
                 let list = discovered.get_or_insert_with(|| platform_tools(state_dir));
-                json!({"jsonrpc":"2.0","id":id,"result":{"tools":tools(&*list)}})
+                let advertised = match resolve_active_bundle_tools_policy(state_dir, &alias) {
+                    Ok(policy) => filter_tools_by_policy(tools(&*list), policy.as_ref()),
+                    Err(_) => filter_tools_to_self_only(tools(&*list)),
+                };
+                json!({"jsonrpc":"2.0","id":id,"result":{"tools":advertised}})
             }
             Some("tools/call") => {
                 let name = request
@@ -87,31 +92,44 @@ pub fn run(state_dir: &Path) -> Result<i32> {
                     .pointer("/params/arguments")
                     .cloned()
                     .unwrap_or(json!({}));
-                let result = if name == "delivery_request_enqueue" {
-                    execute_delivery_request_enqueue(
-                        state_dir,
-                        &alias,
-                        &args,
-                        elicitation_url_supported,
-                        &mut next_server_rpc_id,
-                        &mut stdout,
-                        &mut pending_inbound,
-                        &rx_line,
-                    )
-                } else if is_private_app_tool(name) {
-                    parse_private_app_call(name, &args)
-                        .and_then(|call| execute_private_app_call(state_dir, &alias, call))
-                } else if is_hosted_app_tool(name) {
-                    parse_hosted_app_call(name, &args)
-                        .and_then(|call| execute_hosted_app_call(state_dir, &alias, call))
-                } else if let Some(parse) = rpc_tool(name) {
-                    parse(&args).and_then(|(method, params)| {
-                        crate::client::rpc(state_dir, method, params).map(|out| out.to_string())
-                    })
+                let policy_check = if name == "self" {
+                    Ok(())
                 } else {
-                    let list = discovered.get_or_insert_with(|| platform_tools(state_dir));
-                    command_args(name, &args, &*list)
-                        .and_then(|argv| invoke(state_dir, &alias, &argv))
+                    resolve_active_bundle_tools_policy(state_dir, &alias).and_then(|policy| {
+                        let is_platform_tool = !STATIC_TOOL_NAMES.contains(&name);
+                        check_tool_call_policy(name, &args, is_platform_tool, policy.as_ref())
+                    })
+                };
+                let result = match policy_check {
+                    Err(error) => Err(error),
+                    Ok(()) if name == "delivery_request_enqueue" => {
+                        execute_delivery_request_enqueue(
+                            state_dir,
+                            &alias,
+                            &args,
+                            elicitation_url_supported,
+                            &mut next_server_rpc_id,
+                            &mut stdout,
+                            &mut pending_inbound,
+                            &rx_line,
+                        )
+                    }
+                    Ok(()) if is_private_app_tool(name) => parse_private_app_call(name, &args)
+                        .and_then(|call| execute_private_app_call(state_dir, &alias, call)),
+                    Ok(()) if is_hosted_app_tool(name) => parse_hosted_app_call(name, &args)
+                        .and_then(|call| execute_hosted_app_call(state_dir, &alias, call)),
+                    Ok(()) => {
+                        if let Some(parse) = rpc_tool(name) {
+                            parse(&args).and_then(|(method, params)| {
+                                crate::client::rpc(state_dir, method, params)
+                                    .map(|out| out.to_string())
+                            })
+                        } else {
+                            let list = discovered.get_or_insert_with(|| platform_tools(state_dir));
+                            command_args(name, &args, &*list)
+                                .and_then(|argv| invoke(state_dir, &alias, &argv))
+                        }
+                    }
                 };
                 match result {
                     Ok(text) => json!({"jsonrpc":"2.0","id":id,"result":{
@@ -398,9 +416,177 @@ const THREAD_SEARCH_DESCRIPTION: &str = "Search your own earlier conversation in
 
 pub(crate) use cadence_agent::mcp_agent::generated_tool_names;
 #[cfg(test)]
-pub(crate) use cadence_agent::mcp_agent::static_tool_names;
+use cadence_agent::mcp_agent::mcp_name_part;
 #[cfg(test)]
-use cadence_agent::mcp_agent::{mcp_name_part, STATIC_TOOL_NAMES};
+pub(crate) use cadence_agent::mcp_agent::static_tool_names;
+use cadence_agent::mcp_agent::STATIC_TOOL_NAMES;
+
+fn tool_groups_for_mcp_tool(name: &str, is_platform_tool: bool) -> &'static [&'static str] {
+    if is_platform_tool {
+        return &["catalog"];
+    }
+    match name {
+        "wiki_search" | "wiki_read" => &["wiki"],
+        "app_describe" | "app_skill" | "app_call" => &["apps"],
+        "board_pending_actions"
+        | "issue_show"
+        | "issue_bundle"
+        | "issue_request_review"
+        | "delivery_request_enqueue"
+        | "issue_set_fields"
+        | "project_schema"
+        | "project_financials_summary"
+        | "project_variation_propose"
+        | "project_quotation_draft"
+        | "project_bill_submit" => &["board"],
+        "issue_deliverable_submit" => &["board", "artifacts"],
+        "app_run_artifact" => &["artifacts"],
+        "private_app_prepare"
+        | "private_app_status"
+        | "private_app_apply"
+        | "private_app_reconcile" => &["private_app"],
+        _ => &[],
+    }
+}
+
+fn tool_allowed_by_policy(name: &str, is_platform_tool: bool, policy: &BundleToolsPolicy) -> bool {
+    if name == "self" {
+        return true;
+    }
+    let norm_name = name.trim().to_ascii_lowercase();
+    let groups = tool_groups_for_mcp_tool(name, is_platform_tool);
+    let is_disabled = policy.disabled_tools.iter().any(|entry| {
+        let norm = entry.trim().to_ascii_lowercase();
+        norm == norm_name || groups.iter().any(|g| *g == norm)
+    });
+    if is_disabled {
+        return false;
+    }
+    if matches!(name, "app_describe" | "app_skill" | "app_call")
+        && matches!(policy.allowed_apps.as_deref(), Some([]))
+    {
+        return false;
+    }
+    true
+}
+
+fn filter_tools_to_self_only(tools_val: Value) -> Value {
+    let Some(items) = tools_val.as_array() else {
+        return Value::Array(Vec::new());
+    };
+    let kept: Vec<Value> = items
+        .iter()
+        .filter(|entry| entry.get("name").and_then(Value::as_str) == Some("self"))
+        .cloned()
+        .collect();
+    Value::Array(kept)
+}
+
+fn filter_tools_by_policy(tools_val: Value, policy: Option<&BundleToolsPolicy>) -> Value {
+    let Some(policy) = policy else {
+        return tools_val;
+    };
+    let Some(items) = tools_val.as_array() else {
+        return Value::Array(Vec::new());
+    };
+    let kept: Vec<Value> = items
+        .iter()
+        .filter(|entry| {
+            let Some(name) = entry.get("name").and_then(Value::as_str) else {
+                return false;
+            };
+            let is_platform_tool = !STATIC_TOOL_NAMES.contains(&name);
+            tool_allowed_by_policy(name, is_platform_tool, policy)
+        })
+        .cloned()
+        .collect();
+    Value::Array(kept)
+}
+
+fn check_tool_call_policy(
+    name: &str,
+    args: &Value,
+    is_platform_tool: bool,
+    policy: Option<&BundleToolsPolicy>,
+) -> Result<()> {
+    let Some(policy) = policy else {
+        return Ok(());
+    };
+    if name == "self" {
+        return Ok(());
+    }
+    if !tool_allowed_by_policy(name, is_platform_tool, policy) {
+        return Err(Error::rejected(format!(
+            "tool '{name}' is disabled by active Task Bundle tools policy"
+        )));
+    }
+    if matches!(name, "app_describe" | "app_skill" | "app_call") {
+        if let Some(allowed_apps) = policy.allowed_apps.as_deref() {
+            let requested = args
+                .get("app")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let allowed = requested.is_some_and(|app| {
+                let norm_app = app.to_ascii_lowercase();
+                allowed_apps
+                    .iter()
+                    .any(|entry| entry.trim().to_ascii_lowercase() == norm_app)
+            });
+            if !allowed {
+                return Err(Error::rejected(format!(
+                    "app '{}' is not permitted by active Task Bundle allowed_apps policy",
+                    requested.unwrap_or("<missing>")
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Resolve active turn `BundleToolsPolicy` from held hosted kickoff bindings.
+/// Returns `Ok(None)` when no daemon responds or no active turn restricts tools;
+/// fails closed on identity mismatch, missing running message ids, or tampered `.bind` files.
+fn resolve_active_bundle_tools_policy(
+    state_dir: &Path,
+    alias: &str,
+) -> Result<Option<BundleToolsPolicy>> {
+    let Ok(identity) = crate::client::rpc_deadline(
+        state_dir,
+        "agent_identity",
+        json!({}),
+        Duration::from_secs(5),
+    ) else {
+        return Ok(None);
+    };
+    if identity["alias"].as_str() != Some(alias) {
+        return Err(Error::rejected(
+            "Cadence MCP identity differs from endpoint",
+        ));
+    }
+    let Some(running) = identity["running"].as_array() else {
+        return Ok(None);
+    };
+    let mut policies = Vec::new();
+    for entry in running {
+        let message_id = entry["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| Error::rejected("running turn identity is missing message id"))?;
+        if let Some(binding) =
+            crate::local_assignment::reporting::hosted_binding_target(state_dir, message_id)?
+        {
+            if let Some(policy) = binding.bundle_tools {
+                policies.push(policy);
+            }
+        }
+    }
+    Ok(match policies.len() {
+        0 => None,
+        1 => Some(policies.into_iter().next().expect("len 1")),
+        _ => Some(BundleToolsPolicy::merge_restrictive(&policies)),
+    })
+}
 
 fn platform_tools(state_dir: &Path) -> Vec<PlatformTool> {
     // Bounded end to end: `rpc_deadline` puts connect, the write and the
@@ -3883,5 +4069,164 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
         drop(handle);
+    }
+
+    #[test]
+    fn bundle_tools_policy_filters_list_and_refuses_disallowed_calls() {
+        let generated = vec![PlatformTool {
+            name: "stripe_charges_list".into(),
+            platform: "stripe".into(),
+            tool: "charges_list".into(),
+            description: "List charges".into(),
+            effect: "read".into(),
+            connected_read: true,
+        }];
+        let all_tools = tools(&generated);
+        let listed_names = |policy: Option<&BundleToolsPolicy>| -> Vec<String> {
+            filter_tools_by_policy(all_tools.clone(), policy)
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        // Unrestricted policy advertises everything.
+        assert_eq!(listed_names(None).len(), STATIC_TOOL_NAMES.len() + 1);
+
+        // `disabled_tools: ["wiki", "memory_propose"]` hides & refuses wiki + exact match, keeps self & issue_show.
+        let wiki_policy = BundleToolsPolicy {
+            allowed_apps: None,
+            enabled_tools: vec![],
+            disabled_tools: vec!["wiki".into(), "memory_propose".into()],
+        };
+        let names = listed_names(Some(&wiki_policy));
+        assert!(names.contains(&"self".to_string()));
+        assert!(names.contains(&"issue_show".to_string()));
+        assert!(names.contains(&"memory_match".to_string()));
+        assert!(!names.contains(&"wiki_search".to_string()));
+        assert!(!names.contains(&"wiki_read".to_string()));
+        assert!(!names.contains(&"memory_propose".to_string()));
+        assert!(check_tool_call_policy("self", &json!({}), false, Some(&wiki_policy)).is_ok());
+        assert!(check_tool_call_policy(
+            "issue_show",
+            &json!({"id": "CAD-1"}),
+            false,
+            Some(&wiki_policy)
+        )
+        .is_ok());
+        assert!(check_tool_call_policy(
+            "wiki_search",
+            &json!({"q": "x"}),
+            false,
+            Some(&wiki_policy)
+        )
+        .is_err());
+        assert!(check_tool_call_policy(
+            "wiki_read",
+            &json!({"path": "global/a.md"}),
+            false,
+            Some(&wiki_policy)
+        )
+        .is_err());
+        assert!(
+            check_tool_call_policy("memory_propose", &json!({}), false, Some(&wiki_policy))
+                .is_err()
+        );
+
+        // `disabled_tools: ["apps", "catalog"]` hides & refuses app tools and platform tools.
+        let apps_catalog_policy = BundleToolsPolicy {
+            allowed_apps: None,
+            enabled_tools: vec![],
+            disabled_tools: vec!["apps".into(), "catalog".into()],
+        };
+        let names = listed_names(Some(&apps_catalog_policy));
+        assert!(!names.contains(&"app_describe".to_string()));
+        assert!(!names.contains(&"app_skill".to_string()));
+        assert!(!names.contains(&"app_call".to_string()));
+        assert!(!names.contains(&"stripe_charges_list".to_string()));
+        assert!(check_tool_call_policy(
+            "app_call",
+            &json!({"app": "waba", "operation": "status"}),
+            false,
+            Some(&apps_catalog_policy)
+        )
+        .is_err());
+        assert!(check_tool_call_policy(
+            "stripe_charges_list",
+            &json!({}),
+            true,
+            Some(&apps_catalog_policy)
+        )
+        .is_err());
+
+        // `allowed_apps: []` disables all app_* tools in list & call.
+        let no_apps_policy = BundleToolsPolicy {
+            allowed_apps: Some(vec![]),
+            enabled_tools: vec![],
+            disabled_tools: vec![],
+        };
+        let names = listed_names(Some(&no_apps_policy));
+        assert!(!names.contains(&"app_describe".to_string()));
+        assert!(!names.contains(&"app_call".to_string()));
+        assert!(check_tool_call_policy(
+            "app_describe",
+            &json!({"app": "github"}),
+            false,
+            Some(&no_apps_policy)
+        )
+        .is_err());
+
+        // `allowed_apps: ["github"]` permits github, refuses crm or missing app.
+        let github_only = BundleToolsPolicy {
+            allowed_apps: Some(vec!["github".into()]),
+            enabled_tools: vec![],
+            disabled_tools: vec![],
+        };
+        let names = listed_names(Some(&github_only));
+        assert!(names.contains(&"app_describe".to_string()));
+        assert!(names.contains(&"app_call".to_string()));
+        assert!(check_tool_call_policy(
+            "app_describe",
+            &json!({"app": "github"}),
+            false,
+            Some(&github_only)
+        )
+        .is_ok());
+        assert!(check_tool_call_policy(
+            "app_call",
+            &json!({"app": "GitHub", "operation": "status"}),
+            false,
+            Some(&github_only)
+        )
+        .is_ok());
+        assert!(check_tool_call_policy(
+            "app_describe",
+            &json!({"app": "crm"}),
+            false,
+            Some(&github_only)
+        )
+        .is_err());
+        assert!(check_tool_call_policy(
+            "app_skill",
+            &json!({"app": "crm", "skill": "s"}),
+            false,
+            Some(&github_only)
+        )
+        .is_err());
+        assert!(check_tool_call_policy(
+            "app_call",
+            &json!({"app": "crm", "operation": "records.list"}),
+            false,
+            Some(&github_only)
+        )
+        .is_err());
+        assert!(check_tool_call_policy(
+            "app_call",
+            &json!({"operation": "status"}),
+            false,
+            Some(&github_only)
+        )
+        .is_err());
     }
 }

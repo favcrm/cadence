@@ -178,19 +178,14 @@ pub fn deliver_kickoff_with_adapter(
         (text, context_note_path(state, kickoff))
     } else if let Some(review) = kickoff.review.as_ref() {
         let note_path = if let Some(bundle) = kickoff.task_bundle.as_ref() {
-            validate_note_message_id(kickoff.message_id)?;
-            let target_note = context_note_path(state, kickoff);
-            let (_, sidecars) = write_task_bundle_skills_sidecar(&target_note, bundle)?;
-            let rendered = render_task_bundle_markdown(
+            Some(write_kickoff_task_bundle_note(
+                state,
+                kickoff,
                 bundle,
                 Some(review),
-                kickoff.worktree,
                 &target.org,
-                kickoff.message_id,
                 None,
-                Some(&sidecars),
-            );
-            Some(write_note_text(state, kickoff, rendered)?)
+            )?)
         } else {
             None
         };
@@ -217,19 +212,14 @@ pub fn deliver_kickoff_with_adapter(
         let staged =
             prepare_private_app_kickoff(&target, kickoff, wake_timeout, adapter, &mut context)?;
         let note = if let Some(bundle) = kickoff.task_bundle.as_ref() {
-            validate_note_message_id(kickoff.message_id)?;
-            let target_note = context_note_path(state, kickoff);
-            let (_, sidecars) = write_task_bundle_skills_sidecar(&target_note, bundle)?;
-            let rendered = render_task_bundle_markdown(
+            write_kickoff_task_bundle_note(
+                state,
+                kickoff,
                 bundle,
                 None,
-                kickoff.worktree,
                 &target.org,
-                kickoff.message_id,
                 staged.as_ref(),
-                Some(&sidecars),
-            );
-            write_note_text(state, kickoff, rendered)?
+            )?
         } else {
             write_note(state, kickoff, &context)?
         };
@@ -910,7 +900,23 @@ fn write_note_text(dir: &Path, kickoff: &Kickoff, raw_text: String) -> Result<Pa
     Ok(path)
 }
 
-fn render_memory_area_markdown(out: &mut String, label: &str, area: &Value) {
+fn compact_preview(raw: &str, max_chars: usize) -> String {
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = normalized.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}...")
+    } else {
+        prefix
+    }
+}
+
+fn render_memory_area_markdown(
+    out: &mut String,
+    label: &str,
+    area: &Value,
+    sidecars: Option<&[Option<PathBuf>]>,
+) {
     use std::fmt::Write as _;
     let _ = writeln!(out, "### {label}");
     if area.get("available").and_then(Value::as_bool) != Some(true) {
@@ -929,14 +935,24 @@ fn render_memory_area_markdown(out: &mut String, label: &str, area: &Value) {
         let _ = writeln!(out, "- (empty)");
         return;
     }
-    for page in pages {
+    for (idx, page) in pages.iter().enumerate() {
         let path = page
             .get("path")
             .and_then(Value::as_str)
             .unwrap_or("unknown");
         let rev = page.get("rev").and_then(Value::as_str).unwrap_or("");
         let text = page.get("text").and_then(Value::as_str).unwrap_or("");
-        let _ = writeln!(out, "#### {path} (rev: {rev})\n{text}\n");
+        let _ = write!(out, "- {path} @ rev {rev} ({} B)", text.len());
+        if !text.trim().is_empty() {
+            let _ = write!(out, " — {}", compact_preview(text, 140));
+        }
+        if let Some(sidecar) = sidecars
+            .and_then(|list| list.get(idx))
+            .and_then(|entry| entry.as_ref())
+        {
+            let _ = write!(out, " -> `{}`", sidecar.display());
+        }
+        let _ = writeln!(out);
     }
 }
 
@@ -952,13 +968,26 @@ struct SkillManifestEntry {
     sidecar_path: Option<PathBuf>,
 }
 
+#[derive(Clone, Debug, Default)]
+struct ContextSidecars {
+    company_path: Option<PathBuf>,
+    prior_review_paths: Vec<Option<PathBuf>>,
+    profile_memory_paths: Vec<Option<PathBuf>>,
+    project_memory_paths: Vec<Option<PathBuf>>,
+}
+
 pub(crate) struct SessionTaskBundleFiles {
     pub path: PathBuf,
     pub skills_dir: Option<PathBuf>,
+    pub context_dir: Option<PathBuf>,
     pub summary: Value,
 }
 
-fn sanitize_skill_slug(raw: &str, seen: &mut std::collections::HashSet<String>) -> String {
+fn sanitize_sidecar_slug(
+    raw: &str,
+    fallback: &str,
+    seen: &mut std::collections::HashSet<String>,
+) -> String {
     let mut base: String = raw
         .chars()
         .map(|ch| {
@@ -974,7 +1003,7 @@ fn sanitize_skill_slug(raw: &str, seen: &mut std::collections::HashSet<String>) 
     }
     let trimmed = base.trim_matches('-');
     let root = if trimmed.is_empty() {
-        "skill".to_string()
+        fallback.to_string()
     } else {
         trimmed.chars().take(64).collect::<String>()
     };
@@ -1073,7 +1102,7 @@ fn write_task_bundle_skills_sidecar(
             .and_then(Value::as_str)
             .unwrap_or("");
         let body = skill.get("body").and_then(Value::as_str).unwrap_or("");
-        let slug = sanitize_skill_slug(name, &mut seen);
+        let slug = sanitize_sidecar_slug(name, "skill", &mut seen);
         let file_path = skills_dir.join(format!("{slug}.md"));
 
         use std::fmt::Write as _;
@@ -1108,6 +1137,188 @@ fn write_task_bundle_skills_sidecar(
     Ok((Some(skills_dir), entries))
 }
 
+fn context_sidecar_dir(note_path: &Path) -> Option<PathBuf> {
+    let parent = note_path.parent()?;
+    let stem = note_path.file_stem()?.to_str()?;
+    Some(parent.join(format!("{stem}-context")))
+}
+
+fn ensure_sidecar_context_folder(
+    note_path: &Path,
+    created_dir: &mut Option<PathBuf>,
+) -> Result<PathBuf> {
+    if let Some(existing) = created_dir.as_ref() {
+        return Ok(existing.clone());
+    }
+    let folder = note_path
+        .parent()
+        .ok_or_else(|| Error::rejected("task bundle note path has no parent directory"))?;
+    ensure_private_folder(folder)?;
+    let ctx_dir = context_sidecar_dir(note_path)
+        .ok_or_else(|| Error::rejected("task bundle note path has no valid file stem"))?;
+    ensure_private_folder(&ctx_dir)?;
+    *created_dir = Some(ctx_dir.clone());
+    Ok(ctx_dir)
+}
+
+fn write_memory_area_sidecars(
+    note_path: &Path,
+    area_name: &str,
+    prefix: &str,
+    area: Option<&Value>,
+    created_dir: &mut Option<PathBuf>,
+    seen: &mut std::collections::HashSet<String>,
+) -> Result<Vec<Option<PathBuf>>> {
+    let Some(area_obj) = area.filter(|a| a.get("available").and_then(Value::as_bool) == Some(true))
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(pages) = area_obj.get("pages").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut paths = Vec::with_capacity(pages.len());
+    for page in pages {
+        let path = page
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        let rev = page.get("rev").and_then(Value::as_str).unwrap_or("");
+        let text = page.get("text").and_then(Value::as_str).unwrap_or("");
+        if text.trim().is_empty() {
+            paths.push(None);
+            continue;
+        }
+        let ctx_dir = ensure_sidecar_context_folder(note_path, created_dir)?;
+        let slug = sanitize_sidecar_slug(&format!("{prefix}-{path}"), prefix, seen);
+        let file_path = ctx_dir.join(format!("{slug}.md"));
+        use std::fmt::Write as _;
+        let mut content = String::new();
+        let _ = writeln!(content, "# {path}");
+        let _ = writeln!(content, "- area: {area_name}");
+        let _ = writeln!(content, "- rev: {rev}\n");
+        let _ = writeln!(content, "{text}");
+        write_private_file_atomic(&file_path, &content)?;
+        paths.push(Some(file_path));
+    }
+    Ok(paths)
+}
+
+/// Materialize full `company`, `prior_reviews`, and `memory` bodies under a confined
+/// `0o700`/`0o600` sidecar directory (`<note_stem>-context/`) for on-demand loading.
+fn write_task_bundle_context_sidecar(
+    note_path: &Path,
+    bundle: &Value,
+) -> Result<(Option<PathBuf>, ContextSidecars)> {
+    let mut created_dir: Option<PathBuf> = None;
+    let mut seen = std::collections::HashSet::new();
+    let mut sidecars = ContextSidecars::default();
+
+    if let Some(company) = bundle
+        .pointer("/context/company")
+        .and_then(Value::as_object)
+        .filter(|c| c.get("available").and_then(Value::as_bool) == Some(true))
+    {
+        let summary = company.get("summary").and_then(Value::as_str).unwrap_or("");
+        let soul = company.get("soul").and_then(Value::as_str).unwrap_or("");
+        if !summary.trim().is_empty() || !soul.trim().is_empty() {
+            let ctx_dir = ensure_sidecar_context_folder(note_path, &mut created_dir)?;
+            let slug = sanitize_sidecar_slug("company", "company", &mut seen);
+            let file_path = ctx_dir.join(format!("{slug}.md"));
+            use std::fmt::Write as _;
+            let mut content = String::from("# Company Context\n");
+            if !summary.trim().is_empty() {
+                let _ = writeln!(content, "\n### Summary\n{summary}");
+            }
+            if !soul.trim().is_empty() {
+                let _ = writeln!(content, "\n### Soul\n{soul}");
+            }
+            write_private_file_atomic(&file_path, &content)?;
+            sidecars.company_path = Some(file_path);
+        }
+    }
+
+    if let Some(prior) = bundle
+        .pointer("/context/prior_reviews")
+        .and_then(Value::as_array)
+    {
+        for item in prior {
+            let rid = item.get("reviewId").and_then(Value::as_str).unwrap_or("");
+            let slot = item.get("slot").and_then(Value::as_str).unwrap_or("");
+            let decision = item
+                .get("decision")
+                .and_then(Value::as_str)
+                .unwrap_or("pending");
+            let report = item.get("report").and_then(Value::as_str).unwrap_or("");
+            if report.trim().is_empty() {
+                sidecars.prior_review_paths.push(None);
+                continue;
+            }
+            let ctx_dir = ensure_sidecar_context_folder(note_path, &mut created_dir)?;
+            let raw_name = if rid.trim().is_empty() {
+                "prior-review".to_string()
+            } else {
+                format!("prior-review-{rid}")
+            };
+            let slug = sanitize_sidecar_slug(&raw_name, "prior-review", &mut seen);
+            let file_path = ctx_dir.join(format!("{slug}.md"));
+            use std::fmt::Write as _;
+            let mut content = String::new();
+            let _ = writeln!(content, "# Prior Review: {rid}");
+            let _ = writeln!(content, "- slot: {slot}");
+            let _ = writeln!(content, "- decision: {decision}\n");
+            let _ = writeln!(content, "{report}");
+            write_private_file_atomic(&file_path, &content)?;
+            sidecars.prior_review_paths.push(Some(file_path));
+        }
+    }
+
+    if let Some(memory) = bundle.get("memory").and_then(Value::as_object) {
+        sidecars.profile_memory_paths = write_memory_area_sidecars(
+            note_path,
+            "profile",
+            "memory-profile",
+            memory.get("profile"),
+            &mut created_dir,
+            &mut seen,
+        )?;
+        sidecars.project_memory_paths = write_memory_area_sidecars(
+            note_path,
+            "project",
+            "memory-project",
+            memory.get("project"),
+            &mut created_dir,
+            &mut seen,
+        )?;
+    }
+
+    Ok((created_dir, sidecars))
+}
+
+fn write_kickoff_task_bundle_note(
+    state: &Path,
+    kickoff: &Kickoff,
+    bundle: &Value,
+    review: Option<&crate::local_assignment::reporting::ReviewKickoffMeta>,
+    org: &str,
+    staged: Option<&StagedPrivateAppPackage>,
+) -> Result<PathBuf> {
+    validate_note_message_id(kickoff.message_id)?;
+    let target_note = context_note_path(state, kickoff);
+    let (_, sidecars) = write_task_bundle_skills_sidecar(&target_note, bundle)?;
+    let (_, ctx_sidecars) = write_task_bundle_context_sidecar(&target_note, bundle)?;
+    let rendered = render_task_bundle_markdown(
+        bundle,
+        review,
+        kickoff.worktree,
+        org,
+        kickoff.message_id,
+        staged,
+        Some(&sidecars),
+        Some(&ctx_sidecars),
+    );
+    write_note_text(state, kickoff, rendered)
+}
+
 pub(crate) fn write_session_task_bundle(
     dir: &Path,
     org: &str,
@@ -1122,8 +1333,17 @@ pub(crate) fn write_session_task_bundle(
     ensure_private_folder(&folder)?;
     let note_path = folder.join(format!("{assignment_id}.md"));
     let (skills_dir, sidecars) = write_task_bundle_skills_sidecar(&note_path, bundle)?;
-    let rendered =
-        render_task_bundle_markdown_inner(bundle, None, None, org, None, None, Some(&sidecars));
+    let (context_dir, ctx_sidecars) = write_task_bundle_context_sidecar(&note_path, bundle)?;
+    let rendered = render_task_bundle_markdown_inner(
+        bundle,
+        None,
+        None,
+        org,
+        None,
+        None,
+        Some(&sidecars),
+        Some(&ctx_sidecars),
+    );
     write_private_file_atomic(&note_path, &rendered)?;
     let skill_names: Vec<&str> = bundle
         .pointer("/skills/skills")
@@ -1149,6 +1369,7 @@ pub(crate) fn write_session_task_bundle(
     Ok(SessionTaskBundleFiles {
         path: note_path,
         skills_dir,
+        context_dir,
         summary,
     })
 }
@@ -1156,9 +1377,10 @@ pub(crate) fn write_session_task_bundle(
 /// Render a standalone pulled `cadence-task-bundle.v1` JSON payload (`issue bundle`)
 /// as clean Markdown for terminal/agent consumption.
 pub fn render_pull_task_bundle_markdown(bundle: &Value, org: &str) -> String {
-    render_task_bundle_markdown_inner(bundle, None, None, org, None, None, None)
+    render_task_bundle_markdown_inner(bundle, None, None, org, None, None, None, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_task_bundle_markdown(
     bundle: &Value,
     review: Option<&crate::local_assignment::reporting::ReviewKickoffMeta>,
@@ -1167,6 +1389,7 @@ fn render_task_bundle_markdown(
     message_id: &str,
     staged: Option<&StagedPrivateAppPackage>,
     sidecars: Option<&[SkillManifestEntry]>,
+    context_sidecars: Option<&ContextSidecars>,
 ) -> String {
     render_task_bundle_markdown_inner(
         bundle,
@@ -1176,9 +1399,11 @@ fn render_task_bundle_markdown(
         (!message_id.trim().is_empty()).then_some(message_id),
         staged,
         sidecars,
+        context_sidecars,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_task_bundle_markdown_inner(
     bundle: &Value,
     review: Option<&crate::local_assignment::reporting::ReviewKickoffMeta>,
@@ -1187,6 +1412,7 @@ fn render_task_bundle_markdown_inner(
     message_id: Option<&str>,
     staged: Option<&StagedPrivateAppPackage>,
     sidecars: Option<&[SkillManifestEntry]>,
+    context_sidecars: Option<&ContextSidecars>,
 ) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
@@ -1333,11 +1559,37 @@ fn render_task_bundle_markdown_inner(
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let _ = writeln!(out, "- available: {avail}");
-        if let Some(summary) = company.get("summary").and_then(Value::as_str) {
-            let _ = writeln!(out, "### Summary\n{summary}");
-        }
-        if let Some(soul) = company.get("soul").and_then(Value::as_str) {
-            let _ = writeln!(out, "### Soul\n{soul}");
+        let summary = company.get("summary").and_then(Value::as_str).unwrap_or("");
+        let soul = company.get("soul").and_then(Value::as_str).unwrap_or("");
+        if avail && (!summary.trim().is_empty() || !soul.trim().is_empty()) {
+            if let Some(path) = context_sidecars.and_then(|c| c.company_path.as_ref()) {
+                let _ = writeln!(
+                    out,
+                    "- Progressive disclosure: open company context only when company policy, brand, or business tone applies -> `{}`",
+                    path.display()
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "- Progressive disclosure: open company context only when company policy, brand, or business tone applies (fetch via `cadence --org {org} issue bundle {issue_id} --json`)."
+                );
+            }
+            if !summary.trim().is_empty() {
+                let _ = writeln!(
+                    out,
+                    "- summary ({} B): {}",
+                    summary.len(),
+                    compact_preview(summary, 140)
+                );
+            }
+            if !soul.trim().is_empty() {
+                let _ = writeln!(
+                    out,
+                    "- soul ({} B): {}",
+                    soul.len(),
+                    compact_preview(soul, 140)
+                );
+            }
         }
     }
 
@@ -1349,7 +1601,11 @@ fn render_task_bundle_markdown_inner(
         if prior.is_empty() {
             let _ = writeln!(out, "- (none)");
         } else {
-            for item in prior {
+            let _ = writeln!(
+                out,
+                "- Progressive disclosure: open a prior review report when addressing a REVISE or checking earlier findings (or run `cadence --org {org} audit verdicts --project {project_key} --issue {issue_id} --body`)."
+            );
+            for (idx, item) in prior.iter().enumerate() {
                 let rid = item.get("reviewId").and_then(Value::as_str).unwrap_or("");
                 let slot = item.get("slot").and_then(Value::as_str).unwrap_or("");
                 let decision = item
@@ -1357,10 +1613,22 @@ fn render_task_bundle_markdown_inner(
                     .and_then(Value::as_str)
                     .unwrap_or("pending");
                 let report = item.get("report").and_then(Value::as_str).unwrap_or("");
-                let _ = writeln!(out, "- {rid} [{slot}] decision={decision}");
+                let _ = write!(out, "- {rid} [{slot}] decision={decision}");
                 if !report.trim().is_empty() {
-                    let _ = writeln!(out, "  {report}");
+                    let _ = write!(
+                        out,
+                        " ({} B) — {}",
+                        report.len(),
+                        compact_preview(report, 140)
+                    );
                 }
+                if let Some(path) = context_sidecars
+                    .and_then(|c| c.prior_review_paths.get(idx))
+                    .and_then(|entry| entry.as_ref())
+                {
+                    let _ = write!(out, " -> `{}`", path.display());
+                }
+                let _ = writeln!(out);
             }
         }
     } else {
@@ -1397,13 +1665,7 @@ fn render_task_bundle_markdown_inner(
                     .get("description")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                let compact_desc: String = raw_desc
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .chars()
-                    .take(180)
-                    .collect();
+                let compact_desc = compact_preview(raw_desc, 180);
                 let ref_paths: Vec<&str> = skill
                     .get("references")
                     .and_then(Value::as_array)
@@ -1438,11 +1700,25 @@ fn render_task_bundle_markdown_inner(
     );
     if let Some(memory) = bundle.get("memory").and_then(Value::as_object) {
         let _ = writeln!(out, "- untrusted: true");
+        let _ = writeln!(
+            out,
+            "- Progressive disclosure: open a memory file only when its path or topic applies to this task, or refresh via `cadence --org {org} wiki cat <path> --meta`."
+        );
         if let Some(profile_mem) = memory.get("profile") {
-            render_memory_area_markdown(&mut out, "Profile Memory", profile_mem);
+            render_memory_area_markdown(
+                &mut out,
+                "Profile Memory",
+                profile_mem,
+                context_sidecars.map(|c| c.profile_memory_paths.as_slice()),
+            );
         }
         if let Some(project_mem) = memory.get("project") {
-            render_memory_area_markdown(&mut out, "Project Memory", project_mem);
+            render_memory_area_markdown(
+                &mut out,
+                "Project Memory",
+                project_mem,
+                context_sidecars.map(|c| c.project_memory_paths.as_slice()),
+            );
         }
     }
 
@@ -2583,5 +2859,131 @@ mod tests {
             .unwrap()
             .contains("SAFE_SIDE_BODY"));
         assert!(note_md.contains(&cadence_sidecar.display().to_string()));
+    }
+
+    #[test]
+    fn task_bundle_context_uses_compact_manifest_and_confined_sidecars() {
+        let dir = tempfile::tempdir().unwrap();
+        let pad = "a ".repeat(8 * 1024);
+        let secret = format!("hct_{}", "z".repeat(43));
+        let huge_company_summary = format!("{pad}HUGE_COMPANY_SUMMARY_MARKER {secret}");
+        let huge_company_soul = format!("{pad}HUGE_COMPANY_SOUL_MARKER");
+        let huge_prior_review = format!("{pad}HUGE_PRIOR_REVIEW_MARKER {secret}");
+        let huge_profile_mem = format!("{pad}HUGE_PROFILE_MEM_MARKER {secret}");
+        let huge_project_mem = format!("{pad}HUGE_PROJECT_MEM_MARKER");
+
+        let bundle = json!({
+            "schema_version": "cadence-task-bundle.v1",
+            "assignment_kind": "worker",
+            "assignment_id": "hla_ctx1",
+            "organization_id": "org_1",
+            "project": "cadence",
+            "issue_id": "CAD-3064",
+            "profile": { "id": "ap_dev", "revision": 1, "name": "Dev", "role": "developer", "model": "inherit", "skills": [] },
+            "context": {
+                "project": { "key": "cadence", "name": "Cadence", "preset": "software", "goal": "Ship" },
+                "ticket": { "id": "CAD-3064", "title": "Compact context", "status": "doing", "acceptance": { "done": 0, "total": 1 } },
+                "company": {
+                    "available": true,
+                    "summary": huge_company_summary,
+                    "soul": huge_company_soul
+                },
+                "prior_reviews": [
+                    {
+                        "reviewId": "revjob_001",
+                        "slot": "standards",
+                        "decision": "revise",
+                        "report": huge_prior_review
+                    }
+                ]
+            },
+            "skills": { "untrusted": true, "truncated": false, "skills": [] },
+            "memory": {
+                "untrusted": true,
+                "profile": {
+                    "available": true,
+                    "pages": [{ "path": "agents/ap_dev/memory/../../etc/passwd", "rev": "r1", "text": huge_profile_mem }]
+                },
+                "project": {
+                    "available": true,
+                    "pages": [{ "path": "projects/cadence/memory/rules.md", "rev": "r2", "text": huge_project_mem }]
+                }
+            },
+            "subagent_policy": { "allowed": false, "mode": "disabled", "max_depth": 0 }
+        });
+
+        let saved = write_session_task_bundle(dir.path(), "demo-org", "hla_ctx1", &bundle).unwrap();
+        let note_md = fs::read_to_string(&saved.path).unwrap();
+        assert!(
+            note_md.len() < 4500,
+            "expected compact Task Bundle (< 4500 bytes), got {}",
+            note_md.len()
+        );
+        for marker in [
+            "HUGE_COMPANY_SUMMARY_MARKER",
+            "HUGE_COMPANY_SOUL_MARKER",
+            "HUGE_PRIOR_REVIEW_MARKER",
+            "HUGE_PROFILE_MEM_MARKER",
+            "HUGE_PROJECT_MEM_MARKER",
+        ] {
+            assert!(
+                !note_md.contains(marker),
+                "full context body {marker} must not be inlined in bundle markdown"
+            );
+        }
+        assert!(
+            note_md.contains("Progressive disclosure: open company context only when"),
+            "{note_md}"
+        );
+        assert!(
+            note_md.contains("Progressive disclosure: open a prior review report when"),
+            "{note_md}"
+        );
+        assert!(
+            note_md.contains("Progressive disclosure: open a memory file only when"),
+            "{note_md}"
+        );
+
+        let context_dir = saved.context_dir.expect("context dir materialized");
+        let dir_mode = fs::metadata(&context_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+
+        let company_file = context_dir.join("company.md");
+        assert!(note_md.contains(&company_file.display().to_string()));
+        let company_md = fs::read_to_string(&company_file).unwrap();
+        assert_eq!(
+            fs::metadata(&company_file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(company_md.contains("HUGE_COMPANY_SUMMARY_MARKER"));
+        assert!(company_md.contains("HUGE_COMPANY_SOUL_MARKER"));
+        assert!(!company_md.contains(&secret), "secret must be redacted");
+        assert!(company_md.contains("hct_[redacted]"));
+
+        let review_file = context_dir.join("prior-review-revjob_001.md");
+        assert!(note_md.contains(&review_file.display().to_string()));
+        let review_md = fs::read_to_string(&review_file).unwrap();
+        assert!(review_md.contains("HUGE_PRIOR_REVIEW_MARKER"));
+        assert!(!review_md.contains(&secret));
+
+        let profile_mem_file =
+            context_dir.join("memory-profile-agents-ap_dev-memory-etc-passwd.md");
+        assert_eq!(profile_mem_file.parent(), Some(context_dir.as_path()));
+        let profile_mem_md = fs::read_to_string(&profile_mem_file).unwrap();
+        assert!(profile_mem_md.contains("HUGE_PROFILE_MEM_MARKER"));
+        assert!(!profile_mem_md.contains(&secret));
+
+        let project_mem_file =
+            context_dir.join("memory-project-projects-cadence-memory-rules-md.md");
+        let project_mem_md = fs::read_to_string(&project_mem_file).unwrap();
+        assert!(project_mem_md.contains("HUGE_PROJECT_MEM_MARKER"));
+
+        // Standalone `issue bundle` render stays compact without writing sidecars.
+        let pull_md = render_pull_task_bundle_markdown(&bundle, "demo-org");
+        assert!(pull_md.len() < 4500, "pull md len={}", pull_md.len());
+        assert!(!pull_md.contains("HUGE_COMPANY_SUMMARY_MARKER"));
+        assert!(!pull_md.contains("HUGE_PRIOR_REVIEW_MARKER"));
+        assert!(!pull_md.contains("HUGE_PROFILE_MEM_MARKER"));
+        assert!(pull_md.contains("cadence --org demo-org issue bundle CAD-3064 --json"));
     }
 }

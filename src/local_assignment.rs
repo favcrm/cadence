@@ -3238,6 +3238,9 @@ impl<H: CoordHttp> Coordinator<H> {
             if let Some(skills_dir) = saved.skills_dir {
                 receipt["task_bundle_skills_dir"] = json!(skills_dir);
             }
+            if let Some(context_dir) = saved.context_dir {
+                receipt["task_bundle_context_dir"] = json!(context_dir);
+            }
             receipt["task_bundle_summary"] = saved.summary;
         }
         Ok(receipt)
