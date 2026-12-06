@@ -57,7 +57,7 @@ export interface PendingMessage {
   at: number;
   /** CAD-574: the cited needs subjects the send carried — a retry must
    *  resend the same refs or the daemon's idempotency check conflicts. */
-  refs?: { kind: string; id: string }[];
+  refs?: { kind: string; id: string; form?: string }[];
   /** CAD-1168: the retained-file ids the send carried (plus display metadata
    *  while pending). A retry resends `{id}` — sending text without them under
    *  the same message id is the daemon's content-conflict refusal. */
@@ -307,7 +307,7 @@ export function addPending(
   message: string,
   text: string,
   at: number,
-  refs?: { kind: string; id: string }[],
+  refs?: { kind: string; id: string; form?: string }[],
   attachments?: PendingAttachment[],
   app?: { install_id: string; context_id?: string },
   conversation?: string,
@@ -344,27 +344,38 @@ export function discardPending(state: ThreadState | null, message: string): Thre
   return { ...base, pending: base.pending.filter((p) => p.message !== message) };
 }
 
-/** CAD-2362: whether an operator message answers a form whose card reads
- *  the answer (`answeredData(...).known`) — the one condition under which
- *  the card shows the values the message would otherwise repeat. */
-function formAnswerShown(entry: ThreadEntry, surfaces: Map<string, ThreadEntry>): boolean {
+function surfaceReplyKey(ref: unknown, member: boolean): string | undefined {
+  if (!ref || typeof ref !== "object" || !("kind" in ref) || ref.kind !== "surface") return;
+  if (member) return "form" in ref && typeof ref.form === "string" ? `form:${ref.form}` : undefined;
+  return "id" in ref && typeof ref.id === "string" ? `seq:${ref.id}` : undefined;
+}
+
+/** A known answer can be compacted only when its own card shows the values. */
+function formReceiptState(entry: ThreadEntry, surfaces: Map<string, ThreadEntry>) {
   const refs = entry.payload?.refs;
-  if (!Array.isArray(refs)) return false;
+  if (!Array.isArray(refs)) return "ordinary";
+  const member = "memberId" in entry;
+  let bound = false;
+  let citesForm = false;
   for (const ref of refs) {
-    if (!ref || typeof ref !== "object" || (ref as { kind?: unknown }).kind !== "surface") continue;
-    const form = surfaces.get(String((ref as { id?: unknown }).id));
-    if (form && surfaceAnswerKnown(form, entry.text)) return true;
-    const surface = form ? parse(form) : null;
-    if (surface && answeredData(walk(surface.comps), surface.data, entry.text).known) return true;
+    if (!ref || typeof ref !== "object" || !("kind" in ref) || ref.kind !== "surface") continue;
+    citesForm = true;
+    const key = surfaceReplyKey(ref, member);
+    const form = key === undefined ? undefined : surfaces.get(key);
+    if (!form) continue;
+    bound = true;
+    if (surfaceAnswerKnown(form, entry.text)) return "shown";
+    const surface = parse(form);
+    if (surface && answeredData(walk(surface.comps), surface.data, entry.text).known) return "shown";
   }
-  return false;
+  return member && citesForm && !bound ? "unbound" : "ordinary";
 }
 
 /** What the thread view renders, in order. */
 export type ThreadItem =
   /** `formShown` (CAD-2362): this message answers a form whose card can show
    *  the answered values, so the message reads as a one-line receipt. */
-  | { type: "operator"; key: string; entry: ThreadEntry; formShown?: boolean }
+  | { type: "operator"; key: string; entry: ThreadEntry; formShown?: boolean; formUnbound?: boolean }
   | { type: "system"; key: string; entry: ThreadEntry }
   | { type: "thinking"; key: string; entry: ThreadEntry }
   | { type: "commentary"; key: string; entry: ThreadEntry }
@@ -416,6 +427,24 @@ export function formStatus(seq: number, entries: ThreadEntry[], pending: Pending
   const own = pending.find((p) => answers(p.refs, seq));
   if (closed || pending.some((p) => !answers(p.refs, seq))) return { state: "closed" };
   if (own) return own.state === "failed" ? { state: "failed", pending: own } : { state: "sending" };
+  return { state: "open" };
+}
+
+function memberFormStatus(entry: ThreadEntry, entries: ThreadEntry[], pending: PendingMessage[]): FormStatus {
+  const form = entry.payload?.form;
+  const key = typeof form === "string" ? `form:${form}` : undefined;
+  const matches = (refs: unknown) =>
+    key !== undefined && Array.isArray(refs) && refs.some((ref) => surfaceReplyKey(ref, true) === key);
+  for (const e of entries) {
+    if (e.seq > entry.seq && e.role === "operator" && matches(e.payload?.refs))
+      return { state: "sent", at: e.created ?? null, answer: e.text };
+  }
+  if (entry.payload?.form_state === "sent") return { state: "sent", at: null, answer: "" };
+  if (entry.payload?.form_state === "closed") return { state: "closed" };
+  const own = pending.find((p) => matches(p.refs));
+  if (own) return own.state === "failed" ? { state: "failed", pending: own } : { state: "sending" };
+  if (entries.some((e) => e.seq > entry.seq && e.role === "operator") ||
+      pending.some((p) => !matches(p.refs))) return { state: "closed" };
   return { state: "open" };
 }
 
@@ -479,12 +508,19 @@ export function threadItems(state: ThreadState | null, homeToolApprovals = false
   for (const entry of state?.entries ?? []) {
     const key = `e${entry.seq}`;
     const card = cardType(entry.kind);
-    if (entry.kind === "surface") surfaces.set(String(entry.seq), entry);
+    if (entry.kind === "surface") {
+      if ("memberId" in entry) {
+        const form = entry.payload?.form;
+        if (typeof form === "string") surfaces.set(`form:${form}`, entry);
+      } else {
+        surfaces.set(`seq:${entry.seq}`, entry);
+      }
+    }
     // CAD-2285: the form is written inside its `ask-form` tool call, so it
     // waits for the run to end like any other card.
     const form: ThreadItem | null =
       entry.kind === "surface"
-        ? { type: "form", key, entry, status: formStatus(entry.seq, state?.entries ?? [], state?.pending ?? []) }
+        ? { type: "form", key, entry, status: "memberId" in entry ? memberFormStatus(entry, state?.entries ?? [], state?.pending ?? []) : formStatus(entry.seq, state?.entries ?? [], state?.pending ?? []) }
         : null;
     if ((card || form) && items[items.length - 1]?.type === "tools") {
       held.push(form ?? { type: card!, key, entry });
@@ -570,7 +606,12 @@ export function threadItems(state: ThreadState | null, homeToolApprovals = false
       // the host's safe system line instead of the original model-only note.
       items.push({ type: "operator", key, entry });
     } else if (entry.role === "operator") {
-      items.push(formAnswerShown(entry, surfaces) ? { type: "operator", key, entry, formShown: true } : { type: "operator", key, entry });
+      const receipt = formReceiptState(entry, surfaces);
+      items.push({
+        type: "operator", key, entry,
+        ...(receipt === "shown" ? { formShown: true } : {}),
+        ...(receipt === "unbound" ? { formUnbound: true } : {}),
+      });
     } else {
       items.push({ type: "system", key, entry });
     }

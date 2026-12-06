@@ -36,6 +36,7 @@ import {
   sendToAssistant,
 } from "./memberThread";
 import { initialFollow, motionBehavior, onSend, type Follow } from "./scrollFollow";
+import { SurfaceSenderContext } from "./send";
 import { StreamBanner, ThreadTurn } from "./ThreadView";
 import {
   inFlightTurnKey,
@@ -503,11 +504,24 @@ export default function MemberChat({
   }, [store, limit]);
 
   const onRetry = useCallback(
-    (message: string, text: string, _refs?: ThreadRef[], attachments?: PendingAttachment[]) => {
-      void sendToAssistant(scope, text, message, undefined, attachments).then(() => engage());
+    (message: string, text: string, refs?: ThreadRef[], attachments?: PendingAttachment[], conversation?: string) => {
+      if (refs?.some((ref) => ref.kind === "surface")) {
+        if (readOnly || !available || !conversation || conversation !== conversationId) return;
+        void sendToAssistant(scope, text, message, undefined, attachments, { refs, conversation }).then(() => engage());
+      } else {
+        void sendToAssistant(scope, text, message, undefined, attachments).then(() => engage());
+      }
     },
-    [scope, engage],
+    [scope, engage, readOnly, available, conversationId],
   );
+  const surfaceSender = useMemo(() => ({
+    canSend: !readOnly && available && conversationId !== null && thread.data?.conversation === conversationId,
+    draftScope: scope,
+    send: (text: string, message: string, ref: ThreadRef) => {
+      if (readOnly || !available || !conversationId || store.get().data?.conversation !== conversationId) return;
+      void sendToAssistant(scope, text, message, undefined, undefined, { refs: [ref], conversation: conversationId }).then(() => engage());
+    },
+  }), [readOnly, available, conversationId, thread.data?.conversation, store, scope, engage]);
   const onDiscard = useCallback(
     (message: string) => memberWrite(store, (s) => ({ ...(s ?? { exists: true, entries: [], pending: [] }), pending: (s?.pending ?? []).filter((p) => p.message !== message) })),
     [store],
@@ -673,6 +687,7 @@ export default function MemberChat({
     <PdfPageTarget.Provider value={attachDestination ? { key: composerKey, destination: attachDestination } : null}>
     <StagedSourceContext.Provider value={decisions ? homeDecisions : reminders}>
     <AttachmentNamesContext.Provider value={memberAttachmentNames}>
+    <SurfaceSenderContext.Provider value={surfaceSender}>
     <main className={`home-workspace px-4 lg:px-8 pt-5 pb-3 w-full min-w-0 flex-1 min-h-0 grid gap-5 grid-rows-[minmax(0,1fr)] ${
       hasRail ? "rail:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]" : ""
     }`}>
@@ -930,6 +945,7 @@ export default function MemberChat({
         showActivity={false}
       />
     )}
+    </SurfaceSenderContext.Provider>
     </AttachmentNamesContext.Provider>
     </StagedSourceContext.Provider>
     </PdfPageTarget.Provider>

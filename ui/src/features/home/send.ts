@@ -1,9 +1,25 @@
+import { createContext } from "react";
 import { api } from "../../lib/api";
 import { resources } from "../../lib/resources";
 import { usingPrivateOperation, type PrivateOperation } from "../../lib/privateSession";
 import type { ThreadRef } from "../../lib/types";
 import { MASTER } from "./master";
 import { addPending, newMessageId, settlePending, type PendingAttachment } from "./thread";
+
+/** A member Home supplies its own sender; absence preserves the native/owner path. */
+export const SurfaceSenderContext = createContext<{
+  canSend: boolean;
+  draftScope: string;
+  send: (text: string, message: string, ref: ThreadRef) => void;
+} | null>(null);
+
+export function memberSurfaceRef(entry: { payload?: Record<string, unknown> | null }): ThreadRef | null {
+  const seq = entry.payload?.form_seq;
+  const form = entry.payload?.form;
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0 ||
+      typeof form !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(form)) return null;
+  return { kind: "surface", id: String(seq), form };
+}
 
 /** Queue `text` to the master: optimistic entry, reconciled by message id.
  *  `refs` are the needs-me subjects an Ask-master draft cites — they
