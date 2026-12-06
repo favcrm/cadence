@@ -629,9 +629,12 @@ export default function CanvasDrawer({
     closeBrowserDrawer();
   }, [handFocusOn]);
   const baseWant = dragWidth !== null ? clampWidth(dragWidth, viewport) : defaultWidthFor(showBrowser ? "html" : (tab?.kind ?? "md"), viewport);
+  const pageLayout = drawerLayout(viewport, baseWant, canvas.surface, null, expanded);
   const [layout, setLayout] = useState<DrawerLayout>({ mode: "push", width: baseWant });
   const sheet = layout.mode === "sheet";
-  const agentSheet = open && sheet && !showBrowser && tab?.agentSurface !== undefined;
+  const agentSnapshot = !showBrowser && tab?.agentSurface !== undefined;
+  // A closed drawer still remembers its last measured mode.
+  const agentSheet = open && agentSnapshot && sheet && pageLayout.mode === "sheet";
   const [canvasTop, setCanvasTop] = useState(0);
   const [, measureWorkspace] = useState(0);
 
@@ -650,7 +653,12 @@ export default function CanvasDrawer({
     if (!open) return;
     const surface: Surface = canvas.surface;
     const workspace = surface === "app" ? appWorkspaceBounds() : null;
-    const next = drawerLayout(viewport, baseWant, surface, workspace, expanded);
+    const next = workspace === null ? pageLayout : drawerLayout(viewport, baseWant, surface, workspace, expanded);
+    const active = document.activeElement;
+    if (agentSnapshot && sheet && next.mode !== "sheet" && !expanded &&
+        active?.matches(".cv-back") && rootRef.current?.contains(active)) {
+      rootRef.current.focus({ preventScroll: true });
+    }
     setLayout((cur) => (cur.mode === next.mode && cur.width === next.width && cur.right === next.right && cur.full === next.full ? cur : next));
     setCanvasTop(surface === "app" && next.mode === "cover" && !next.full && workspace !== null ? Math.max(0, workspace.top) : 0);
     const widest = drawerLayout(viewport, baseWant, surface, workspace, true);
@@ -679,12 +687,30 @@ export default function CanvasDrawer({
     const root = rootRef.current;
     if (!agentSheet || !root) return;
     const main = document.querySelector<HTMLElement>("[data-canvas-main]");
-    if (!root.contains(document.activeElement)) {
-      (root.querySelector<HTMLElement>(".cv-back") ?? root).focus({ preventScroll: true });
-    }
-    if (!main || main.inert) return;
-    main.inert = true;
-    return () => { main.inert = false; };
+    const restoreMain = main && !main.inert;
+    const focusSheet = () => {
+      if (!root.contains(document.activeElement)) {
+        (root.querySelector<HTMLElement>(".cv-back") ?? root).focus({ preventScroll: true });
+      }
+    };
+    // A higher dialog can already own focus when the window is narrowed.
+    // Let it finish first; its launcher in Home is now inert.
+    const modal = "dialog[open], [aria-modal='true']";
+    const overlay = document.activeElement?.closest(modal);
+    let observer: MutationObserver | undefined;
+    if (overlay && !root.contains(overlay)) {
+      observer = new MutationObserver(() => {
+        if (overlay.isConnected && overlay.matches(modal)) return;
+        observer?.disconnect();
+        if (document.activeElement === document.body) focusSheet();
+      });
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "aria-modal"] });
+    } else focusSheet();
+    if (restoreMain) main.inert = true;
+    return () => {
+      observer?.disconnect();
+      if (restoreMain) main.inert = false;
+    };
   }, [agentSheet]);
 
   // The board makes room for a full-width canvas: its sidebar folds, the chat steps out of sight.

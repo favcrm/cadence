@@ -753,8 +753,21 @@ async function main(): Promise<void> {
   assert(canvasDrawer()?.contains(document.activeElement), "the same card can reopen as a focused phone sheet");
   win.innerWidth = 1024;
   await React.act(async () => { win.dispatchEvent(new win.Event("resize")); });
-  assert(!canvasDrawer()?.hasAttribute("aria-modal") && !freshSignal.closest("[inert]"),
-    "widening the open drawer makes the chat interactive alongside it");
+  assert(!canvasDrawer()?.hasAttribute("aria-modal") && !freshSignal.closest("[inert]") &&
+    canvasDrawer()?.contains(document.activeElement),
+  "widening the open drawer releases the chat and hands off focus from the removed Back button");
+  win.innerWidth = 390;
+  await React.act(async () => { win.dispatchEvent(new win.Event("resize")); });
+  await click(buttonIn(canvasDrawer(), "Back to chat"));
+  const closeFrame = Promise.withResolvers<void>();
+  requestAnimationFrame(() => closeFrame.resolve());
+  await closeFrame.promise;
+  win.innerWidth = 1280;
+  await React.act(async () => { win.dispatchEvent(new win.Event("resize")); });
+  freshSignal.focus();
+  await click(freshSignal);
+  assert(canvasDrawer() && !canvasDrawer()?.hasAttribute("aria-modal") && document.activeElement === freshSignal,
+    "widening while closed does not steal focus on the next desktop open");
   await React.act(async () => { readmittedRoot.unmount(); });
   const previousConversation = conversationId;
   conversationId = "tc_member_canvas_other";
