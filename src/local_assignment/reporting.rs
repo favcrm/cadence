@@ -27,6 +27,125 @@ pub struct PrivateAppPackageCustody {
 
 pub const MAX_PRIVATE_APP_ZIP_BYTES: usize = 8 * 1024 * 1024;
 
+/// Per-turn tool and app restrictions carried from `task_bundle.tools`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleToolsPolicy {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_apps: Option<Vec<String>>,
+    #[serde(default)]
+    pub enabled_tools: Vec<String>,
+    #[serde(default)]
+    pub disabled_tools: Vec<String>,
+}
+
+fn normalized_string_list(value: &Value) -> Vec<String> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(raw) = item.as_str() else {
+            continue;
+        };
+        let norm = raw.trim().to_ascii_lowercase();
+        if !norm.is_empty() && !out.contains(&norm) {
+            out.push(norm);
+        }
+    }
+    out
+}
+
+impl BundleToolsPolicy {
+    /// Fail-closed policy denying all app calls, opt-in groups, and all non-`self` MCP tools.
+    pub fn deny_all_mcp() -> Self {
+        Self {
+            allowed_apps: Some(Vec::new()),
+            enabled_tools: Vec::new(),
+            disabled_tools: vec!["*".to_string()],
+        }
+    }
+
+    /// Extract tool/app restrictions from `task_bundle.tools` when present.
+    /// Malformed non-object `tools`, non-array `allowed_apps`, non-array `enabled_tools`,
+    /// or non-array `disabled_tools` fail closed rather than widening access.
+    pub fn from_task_bundle(task_bundle: Option<&Value>) -> Option<Self> {
+        let tools_val = task_bundle?.get("tools")?;
+        if tools_val.is_null() {
+            return None;
+        }
+        let Some(tools) = tools_val.as_object() else {
+            return Some(Self::deny_all_mcp());
+        };
+        let allowed_apps = match tools.get("allowed_apps") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(_)) => Some(normalized_string_list(&tools["allowed_apps"])),
+            Some(_) => Some(Vec::new()),
+        };
+        let enabled_tools = match tools.get("enabled_tools") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(_)) => normalized_string_list(&tools["enabled_tools"]),
+            Some(_) => Vec::new(),
+        };
+        let disabled_tools = match tools.get("disabled_tools") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(_)) => normalized_string_list(&tools["disabled_tools"]),
+            Some(_) => vec!["*".to_string()],
+        };
+        Some(Self {
+            allowed_apps,
+            enabled_tools,
+            disabled_tools,
+        })
+    }
+
+    /// Merge multiple active turn policies conservatively: union `disabled_tools`
+    /// and intersect `allowed_apps` and `enabled_tools`.
+    pub fn merge_restrictive(policies: &[Self]) -> Self {
+        let mut disabled_tools = Vec::new();
+        let mut allowed_apps: Option<Vec<String>> = None;
+        let mut enabled_tools: Option<Vec<String>> = None;
+        for policy in policies {
+            for tool in &policy.disabled_tools {
+                let norm = tool.trim().to_ascii_lowercase();
+                if !norm.is_empty() && !disabled_tools.contains(&norm) {
+                    disabled_tools.push(norm);
+                }
+            }
+            if let Some(apps) = policy.allowed_apps.as_ref() {
+                let norm_apps: Vec<String> = apps
+                    .iter()
+                    .map(|a| a.trim().to_ascii_lowercase())
+                    .filter(|a| !a.is_empty())
+                    .collect();
+                match &mut allowed_apps {
+                    None => allowed_apps = Some(norm_apps),
+                    Some(current) => {
+                        current.retain(|existing| norm_apps.iter().any(|cand| cand == existing));
+                    }
+                }
+            }
+            let norm_enabled: Vec<String> = policy
+                .enabled_tools
+                .iter()
+                .map(|t| t.trim().to_ascii_lowercase())
+                .filter(|t| !t.is_empty())
+                .collect();
+            match &mut enabled_tools {
+                None => enabled_tools = Some(norm_enabled),
+                Some(current) => {
+                    current.retain(|existing| norm_enabled.iter().any(|cand| cand == existing));
+                }
+            }
+        }
+        Self {
+            allowed_apps,
+            enabled_tools: enabled_tools.unwrap_or_default(),
+            disabled_tools,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct KickoffFile {
@@ -65,6 +184,9 @@ struct KickoffFile {
     /// Hosted assignment `work_kind` when not `dev` (e.g. `"review"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     work_kind: Option<String>,
+    /// Tool and app restrictions from `task_bundle.tools`, persisted at claim time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bundle_tools: Option<BundleToolsPolicy>,
 }
 
 /// Pinned `work_kind: "review"` kickoff metadata passed in-memory on [`Kickoff`].
@@ -253,6 +375,8 @@ pub struct HostedBindingTarget {
     pub private_app_package: Option<PrivateAppPackageCustody>,
     /// Hosted assignment `work_kind` when not `dev` (e.g. `"review"`).
     pub work_kind: Option<String>,
+    /// Tool and app restrictions persisted from `task_bundle.tools`.
+    pub bundle_tools: Option<BundleToolsPolicy>,
 }
 
 /// Where a session's own credential for this kickoff is cached, beside its
@@ -504,6 +628,7 @@ pub fn hosted_binding_target(
         generation: file.generation,
         private_app_package: file.private_app_package,
         work_kind: file.work_kind,
+        bundle_tools: file.bundle_tools,
     }))
 }
 
@@ -557,6 +682,7 @@ pub fn store_kickoff_binding(
             issuer: Some(issuer.to_string()),
             private_app_package: None,
             work_kind: kickoff.review.as_ref().map(|_| "review".to_string()),
+            bundle_tools: BundleToolsPolicy::from_task_bundle(kickoff.task_bundle.as_ref()),
         },
     )?;
     if created {
@@ -571,7 +697,11 @@ pub fn store_kickoff_binding(
 }
 
 fn same_binding(existing: &KickoffFile, kickoff: &Kickoff, text: &str) -> Result<()> {
-    if !kickoff_matches(existing, kickoff) || existing.text != text {
+    let expected_tools = BundleToolsPolicy::from_task_bundle(kickoff.task_bundle.as_ref());
+    if !kickoff_matches(existing, kickoff)
+        || existing.text != text
+        || existing.bundle_tools != expected_tools
+    {
         return Err(Error::rejected(
             "reserved kickoff identity does not match this claim; the actor was not messaged",
         ));
@@ -1626,5 +1756,88 @@ mod tests {
         mark_fenced(&binding_path(dir.path(), "pkg-1").unwrap()).unwrap();
         assert!(!zip_path.exists());
         assert!(read_private_app_package(dir.path(), "pkg-1", "pkg_ref_1").is_err());
+    }
+
+    #[test]
+    fn bundle_tools_policy_persists_validates_replay_and_merges_conservatively() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = json!({
+            "schema_version": "cadence-task-bundle.v1",
+            "tools": {
+                "allowed_apps": ["GitHub", "waba"],
+                "enabled_tools": ["cadence_writes"],
+                "disabled_tools": ["wiki", "memory_propose"]
+            }
+        });
+        let mut ko = kickoff("msg-tools-1", "hlc_tools1");
+        ko.task_bundle = Some(bundle);
+        store_kickoff_binding(dir.path(), "acme", "https://acme.example", &ko, "go").unwrap();
+
+        // Exact repeat passes idempotently; mismatched tools policy is refused.
+        store_kickoff_binding(dir.path(), "acme", "https://acme.example", &ko, "go").unwrap();
+        let mut altered = kickoff("msg-tools-1", "hlc_tools1");
+        altered.task_bundle = Some(json!({
+            "schema_version": "cadence-task-bundle.v1",
+            "tools": { "allowed_apps": null, "enabled_tools": [], "disabled_tools": [] }
+        }));
+        assert!(
+            store_kickoff_binding(dir.path(), "acme", "https://acme.example", &altered, "go")
+                .is_err()
+        );
+
+        let target = hosted_binding_target(dir.path(), "msg-tools-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            target.bundle_tools,
+            Some(BundleToolsPolicy {
+                allowed_apps: Some(vec!["github".into(), "waba".into()]),
+                enabled_tools: vec!["cadence_writes".into()],
+                disabled_tools: vec!["wiki".into(), "memory_propose".into()],
+            })
+        );
+
+        // Malformed non-object `tools`, non-array `disabled_tools`/`enabled_tools`, and non-array `allowed_apps` fail closed.
+        assert_eq!(
+            BundleToolsPolicy::from_task_bundle(Some(&json!({ "tools": "bad" }))),
+            Some(BundleToolsPolicy::deny_all_mcp())
+        );
+        assert_eq!(
+            BundleToolsPolicy::from_task_bundle(Some(&json!({
+                "tools": { "allowed_apps": "github", "enabled_tools": "cadence_writes", "disabled_tools": "wiki" }
+            }))),
+            Some(BundleToolsPolicy::deny_all_mcp())
+        );
+        assert_eq!(
+            BundleToolsPolicy::from_task_bundle(Some(&json!({ "tools": null }))),
+            None
+        );
+
+        // Legacy `.bind` files without `bundle_tools` remain valid and yield `None`.
+        bind(dir.path(), "msg-legacy-1");
+        let legacy = hosted_binding_target(dir.path(), "msg-legacy-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(legacy.bundle_tools, None);
+
+        // Multi-turn merge intersects `allowed_apps` & `enabled_tools` and unions `disabled_tools`.
+        let merged = BundleToolsPolicy::merge_restrictive(&[
+            BundleToolsPolicy {
+                allowed_apps: Some(vec!["github".into(), "waba".into()]),
+                enabled_tools: vec!["cadence_writes".into(), "channels_post".into()],
+                disabled_tools: vec!["wiki".into()],
+            },
+            BundleToolsPolicy {
+                allowed_apps: Some(vec!["waba".into(), "crm".into()]),
+                enabled_tools: vec!["cadence_writes".into()],
+                disabled_tools: vec!["mail".into()],
+            },
+        ]);
+        assert_eq!(merged.allowed_apps, Some(vec!["waba".to_string()]));
+        assert_eq!(merged.enabled_tools, vec!["cadence_writes".to_string()]);
+        assert_eq!(
+            merged.disabled_tools,
+            vec!["wiki".to_string(), "mail".to_string()]
+        );
     }
 }
