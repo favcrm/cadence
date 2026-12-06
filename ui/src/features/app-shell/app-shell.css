@@ -361,17 +361,31 @@
 .app-chat-batch-row > button {
   flex-shrink: 0;
 }
-.app-chat-receipt-actions {
-  width: max-content;
+.app-chat-activity-list > li:has(> [data-id-token]) {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem 0.625rem;
+}
+.app-chat-activity-list > li > [data-id-token] {
+  justify-self: end;
+  min-inline-size: 5rem;
+}
+.app-chat-activity-list > li > .app-chat-receipt-manual {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+.app-chat-receipt-manual > input {
+  display: block;
   margin-block-start: 0.25rem;
+  inline-size: 100%;
+  min-inline-size: 0;
 }
-.app-chat-receipt-actions > summary {
-  display: list-item;
-  list-style: none;
-  cursor: pointer;
-}
-.app-chat-receipt-actions > .idtok {
-  margin-inline-start: 0.5rem;
+@media (max-width: 1023.98px), (pointer: coarse) {
+  .app-chat-activity-list > li > [data-id-token] {
+    min-block-size: 2.75rem;
+  }
 }
 .app-id-disclosure {
   vertical-align: baseline;
@@ -463,6 +477,8 @@
 }
 
 .app-chat-list {
+  /* Keep visually hidden labels in offscreen messages inside this scroller. */
+  position: relative;
   display: grid;
   /* CAD-2363: one column that never grows past the pane — a long nowrap
      line (a trace summary) truncates instead of widening the list. */

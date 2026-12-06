@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useTranslate } from "../lib/localeText";
 import { shortId } from "../features/home/turnText";
 import { AppActivityTranscriptContext } from "./StagedChip";
@@ -9,17 +9,23 @@ import { AppActivityTranscriptContext } from "./StagedChip";
  */
 export default function IdToken({ id, showCopyLabel = false }: { id: string; showCopyLabel?: boolean }) {
   const t = useTranslate();
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<{ copied: boolean }>();
   const appTranscript = useContext(AppActivityTranscriptContext);
   const [open, setOpen] = useState(false);
-  const copy = () => {
-    void navigator.clipboard
-      ?.writeText(id)
-      .then(() => {
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1600);
-      })
-      .catch(() => undefined);
+  const copied = result?.copied === true;
+  const failed = result?.copied === false;
+  useEffect(() => {
+    if (!result?.copied) return;
+    const timeout = window.setTimeout(() => setResult(undefined), showCopyLabel ? 2000 : 1600);
+    return () => window.clearTimeout(timeout);
+  }, [result, showCopyLabel]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(id);
+      setResult({ copied: true });
+    } catch {
+      if (showCopyLabel) setResult({ copied: false });
+    }
   };
   if (appTranscript && !showCopyLabel) {
     return (
@@ -36,12 +42,7 @@ export default function IdToken({ id, showCopyLabel = false }: { id: string; sho
           {shortId(id)}
         </button>
         {open && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            aria-label={`${t("Copy ID")} ${id}`}
-            onClick={copy}
-          >
+          <button type="button" className="btn btn-sm" aria-label={`${t("Copy ID")} ${id}`} onClick={copy}>
             {copied ? t("Copied") : t("Copy ID")}
           </button>
         )}
@@ -49,15 +50,17 @@ export default function IdToken({ id, showCopyLabel = false }: { id: string; sho
     );
   }
   return (
-    <button
-      type="button"
-      className="idtok num"
-      title={id}
-      aria-label={`${t("Copy ID")} ${id}`}
-      data-id-token
-      onClick={copy}
-    >
-      {copied ? t("Copied") : showCopyLabel ? t("Copy ID") : shortId(id)}
-    </button>
+    <>
+      <button type="button" className={showCopyLabel ? "btn btn-sm" : "idtok num"} title={id}
+        aria-label={`${t("Copy ID")} ${id}`} data-id-token onClick={copy}>
+        {copied ? t("Copied") : showCopyLabel ? t("Copy ID") : shortId(id)}
+      </button>
+      {showCopyLabel && (
+        <span className={failed ? "app-chat-receipt-manual" : "sr-only"}>
+          <span role="status">{copied ? t("Copied") : failed ? t("Copy unavailable. Select and copy manually.") : null}</span>
+          {failed && <input type="text" className="field num" aria-label={t("ID")} readOnly value={id} onFocus={(event) => event.currentTarget.select()} />}
+        </span>
+      )}
+    </>
   );
 }

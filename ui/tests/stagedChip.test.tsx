@@ -177,8 +177,16 @@ actions = [row(GIA, "Add contact Gia"), row(SF, "Add contact San Francisco"), ro
   assert(gia.getAttribute("aria-disabled") === null && gia.tabIndex >= 0, "a waiting chip is reachable and enabled");
   assert(text(sf.querySelector(".stagedchip-title")) === "Add contact San Francisco", "a unique prefix is the same chip");
 
-  const unknown = v.answer().querySelector("[data-id-token]");
+  const unknown = v.answer().querySelector<HTMLButtonElement>("[data-id-token]");
   assert(unknown?.getAttribute("title") === "deadbeef00112233deadbeef00112233", "an unknown full id stays the copy token");
+  const clipboard = win.navigator.clipboard;
+  Object.defineProperty(win.navigator, "clipboard", {
+    value: { writeText: async () => { throw new DOMException("Denied", "NotAllowedError"); } },
+    configurable: true,
+  });
+  await click(unknown);
+  Object.defineProperty(win.navigator, "clipboard", { value: clipboard, configurable: true });
+  assert(!v.answer().querySelector("input"), "a denied copy does not insert a manual recovery field into Home prose");
   const plain = Array.from(v.answer().querySelectorAll("code")).map((c) => c.textContent);
   assert(plain.includes("828c1018…"), "a shared prefix stays plain code");
   assert(!text(v.answer()).includes("Ohm") && !text(v.answer()).includes("CRM"), "the answer names no write it did not match");
