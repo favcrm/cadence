@@ -31,10 +31,13 @@ import { installedAppHref } from "../apps/appViewModel";
 import { readInstallationsGuarded, readInstallationsSnapshot, type Installation } from "../workspace-apps/workspaceApps";
 import { stageWorksImportFile } from "../workspace-apps/screen/screenFileDownload";
 import { attachmentHref } from "../home/AttachmentMedia";
+import { AgentSurfaceSnapshot } from "../home/AgentSurface";
+import { isCurrentAgentSurface } from "../home/surfaceCanvas";
 import BrowserPanel, { BrowserTabLabel } from "./BrowserPanel";
 import PdfOverlayDrawer from "./PdfOverlayDrawer";
 import { canvasChrome, setCanvasFull, setChatPeek, useCanvasChrome } from "./canvasChrome";
 import PaneStage from "./PaneStage";
+import ViewHeader from "./ViewHeader";
 import { closeBrowserDrawer, focusBrowser, hideBrowser, isBrowserPanelShown, tabVisible, useBrowserTab } from "./browserStore";
 import {
   canvasSnapshot,
@@ -593,12 +596,17 @@ export default function CanvasDrawer({
     const at = document.activeElement;
     const mine = at === document.body || !!rootRef.current?.contains(at);
     const fallbackId = lastArtifactIdRef.current;
+    const agentSurface = !showBrowser ? tab?.agentSurface : undefined;
     requestAnimationFrame(() => {
       if (!mine) return;
       const current = document.activeElement;
       if (current !== at && current !== document.body && !rootRef.current?.contains(current)) return;
       const root = rootRef.current;
       if (!root) {
+        if (agentSurface?.trigger.isConnected && isCurrentAgentSurface(agentSurface.view, canvasSnapshot().conversation)) {
+          agentSurface.trigger.focus({ preventScroll: true });
+          return;
+        }
         if (canvas.composerKey !== null) {
           requestComposerFocus(canvas.composerKey);
           return;
@@ -608,7 +616,7 @@ export default function CanvasDrawer({
       }
       (root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? root).focus();
     });
-  }, [canvas.composerKey]);
+  }, [canvas.composerKey, showBrowser, tab]);
   const handleJumpTranscriptTimestamp = useCallback((sessionId: string, offsetMs: number) => {
     handFocusOn();
     focusTab(transcriptViewId(sessionId));
@@ -846,7 +854,7 @@ export default function CanvasDrawer({
       <div className="cv-main">
       {tabbed ? (
         <div className="cv-tabrow">
-        {(sheet && (showBrowser || tab?.app || tab?.transcript)) || (expanded && !showBrowser && tab?.app) ? (
+        {(sheet && (showBrowser || tab?.app || tab?.transcript || tab?.agentSurface)) || (expanded && !showBrowser && (tab?.app || tab?.agentSurface)) ? (
           <button type="button" className="cv-iconbtn cv-back" data-expanded={expanded || undefined} onClick={() => {
             if (sheet) closeAll();
             else {
@@ -936,6 +944,24 @@ export default function CanvasDrawer({
                 transcriptIds={transcriptIds}
                 onLinkMinutes={linkMinutes}
               />
+            ) : x.agentSurface && isCurrentAgentSurface(x.agentSurface.view, canvas.conversation) ? (
+              <>
+                <ViewHeader
+                  mark={null}
+                  back={sheet ? { onBack: closeAll, expanded: false } : expanded ? { onBack: () => setExpanded(false), expanded: true } : null}
+                  title={x.title}
+                  appName={t("Canvas")}
+                  options=""
+                  note={null}
+                  open={null}
+                  expand={sheet ? null : { expanded, enabled: canExpand, onToggle: () => setExpanded((v) => !v) }}
+                  onClose={closeAll}
+                  tabRow={tabbed ? (showBrowser ? null : tabActions) : undefined}
+                />
+                <div className="cv-body cv-agent-surface" data-canvas-body>
+                  <AgentSurfaceSnapshot view={x.agentSurface.view} onOpenIssue={(id) => openIssueView({ issue: id })} />
+                </div>
+              </>
             ) : x.transcript ? (
               <TranscriptViewBody
                 key={x.id}

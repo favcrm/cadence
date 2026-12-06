@@ -7,6 +7,7 @@ import type * as AssistantComposerModule from "../src/features/app-shell/chat/As
 import type * as AssistantModelStateModule from "../src/features/app-shell/chat/assistantModelState";
 import type * as AgentSurfaceModule from "../src/features/home/AgentSurface";
 import type * as FormModelModule from "../src/features/home/formModel";
+import type * as CanvasDrawerModule from "../src/features/canvas/CanvasDrawer";
 import type * as MemberChatModule from "../src/features/home/MemberChat";
 import type * as MemberThreadModule from "../src/features/home/memberThread";
 import type * as LocaleModule from "../src/lib/locale";
@@ -246,11 +247,12 @@ async function main(): Promise<void> {
   const React = require<typeof ReactModule>("react");
   const { createRoot } = require<{ createRoot: (host: Element) => Root }>("react-dom/client");
   const { LocaleProvider } = require<typeof LocaleModule>("../src/lib/locale");
-  const { allowPrivateReads, resetPrivateSession } = require<typeof PrivateSessionModule>(
+  const { allowPrivateReads, pausePrivateReads, resetPrivateSession } = require<typeof PrivateSessionModule>(
     "../src/lib/privateSession",
   );
   const MemberChat = require<typeof MemberChatModule>("../src/features/home/MemberChat").default;
   const AgentSurface = require<typeof AgentSurfaceModule>("../src/features/home/AgentSurface").default;
+  const CanvasDrawer = require<typeof CanvasDrawerModule>("../src/features/canvas/CanvasDrawer").default;
   const { resources } = require<typeof ResourcesModule>("../src/lib/resources");
   const AssistantComposer = require<typeof AssistantComposerModule>(
     "../src/features/app-shell/chat/AssistantComposer",
@@ -411,7 +413,7 @@ async function main(): Promise<void> {
   const { ACTION_MARK } = require<typeof FormModelModule>("../src/features/home/formModel");
   const findButton = (label: string) =>
     Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === label);
-  const mountMemberSurface = async (scope: string) => {
+  const mountMemberSurface = async (scope: string, canvas = false) => {
     const root = createRoot(host);
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const stateRead = new Promise<void>((resolve, reject) => {
@@ -420,9 +422,10 @@ async function main(): Promise<void> {
     });
     try {
       await React.act(async () => {
-        root.render(React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
-          scope, readOnly: false, onOpenIssue: () => undefined,
-        })));
+        root.render(React.createElement(LocaleProvider, null,
+          React.createElement(MemberChat, { scope, readOnly: false, onOpenIssue: () => undefined }),
+          canvas ? React.createElement(CanvasDrawer, { hosted: true }) : null,
+        ));
       });
       await React.act(async () => {
         // Await the scheduled request instead of assuming mount `act` ran the timer.
@@ -559,6 +562,86 @@ async function main(): Promise<void> {
   const readOnlyAnswer = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Send answer");
   assert(readOnlyAnswer?.disabled, "read-only member cannot submit the form");
   await React.act(async () => { readOnlyRoot.unmount(); });
+
+  // A member's projected history supplies identity, never the model's reusable surfaceId.
+  const snapshot = (title: string, form: string | null, content: Record<string, unknown>) => ({
+    id: `csrid_${title}`, role: "agent", kind: "surface", text: title,
+    payload: {
+      ...(form ? { form } : {}),
+      a2ui: { createSurface: {
+        surfaceId: "same-model-id", catalogId: "https://cadencecloud.app/catalogs/chat/v2.json",
+        components: [
+          { id: "root", component: "Column", children: ["title", "content"] },
+          { id: "title", component: "Text", text: title },
+          { id: "content", ...content },
+        ],
+      } },
+    },
+  });
+  const metric = { component: "MetricStrip", windows: [
+    { window: "Day", kpis: [{ label: "Checked", value: "2" }] },
+    { window: "Week", kpis: [{ label: "Checked", value: "7" }] },
+  ] };
+  historyEntries = [
+    snapshot("Signal", "01234567-89ab-4def-8123-456789abc001", metric),
+    snapshot("Checks", "01234567-89ab-4def-8123-456789abc002", {
+      component: "DataTable", filterColumn: "group",
+      columns: [{ key: "item", label: "Check", sortable: true }],
+      rows: [{ item: "Zulu", group: "Hot" }, { item: "Alpha", group: "Hot" }, { item: "Other", group: "Cold" }],
+    }),
+    snapshot("Choices", "01234567-89ab-4def-8123-456789abc003", {
+      component: "OptionCompare", options: [{ id: "first", title: "First" }, { id: "second", title: "Second" }],
+    }),
+    snapshot("Legacy snapshot", null, metric),
+    snapshot("Unsupported snapshot", "01234567-89ab-4def-8123-456789abc004", { component: "Badge" }),
+  ];
+  const canvasRoot = await mountMemberSurface(`${scope}:canvas`, true);
+  const canvasDrawer = () => host.querySelector<HTMLElement>("[data-canvas-drawer]");
+  const click = async (button: HTMLButtonElement | undefined | null) => {
+    assert(button && !button.disabled, "the expected control is available");
+    await React.act(async () => { button.click(); });
+  };
+  const buttonIn = (parent: Element | null, name: string) => Array.from(parent?.querySelectorAll("button") ?? [])
+    .find((button) => button.getAttribute("aria-label") === name || button.textContent?.replace(/^✓\s*/, "").trim() === name);
+  const signal = buttonIn(host, "Open in canvas: Signal");
+  const checks = buttonIn(host, "Open in canvas: Checks");
+  const choices = buttonIn(host, "Open in canvas: Choices");
+  assert(signal && checks && choices && !canvasDrawer() &&
+    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 3,
+  "only supported, identified read-only history cards offer an explicit open");
+  const openedFrom = requests.length;
+  await click(signal);
+  await click(signal);
+  await click(buttonIn(canvasDrawer(), "Week"));
+  assert(buttonIn(signal.closest("section"), "Week")?.getAttribute("aria-pressed") === "true",
+    "Canvas timeframe also changes the originating metrics card");
+  await click(checks);
+  await click(buttonIn(canvasDrawer(), "Hot"));
+  await click(buttonIn(canvasDrawer(), "Check"));
+  const tableRows = Array.from(checks.closest("section")?.querySelectorAll("tbody td") ?? []).map((cell) => cell.textContent);
+  assert(JSON.stringify(tableRows) === JSON.stringify(["Alpha", "Zulu"]),
+    "Canvas table filter and sort also change the originating table");
+  await click(choices);
+  await click(buttonIn(canvasDrawer(), "Second"));
+  assert(buttonIn(choices.closest("section"), "Second")?.getAttribute("aria-pressed") === "true",
+    "comparison highlight is shared with the originating card");
+  assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 3, "each stored card has one tab despite sharing a model id");
+  assert(requests.length === openedFrom, "opening and using snapshots issues no request or reply");
+  await React.act(async () => { pausePrivateReads(); });
+  assert(!canvasDrawer(), "a private-read pause immediately removes snapshots from the drawer");
+  await click(signal);
+  assert(!canvasDrawer(), "a stale open cannot reveal a snapshot during a private-read pause");
+  await React.act(async () => { resetPrivateSession(); });
+  await React.act(async () => { canvasRoot.unmount(); });
+  allowPrivateReads();
+  const previousConversation = conversationId;
+  conversationId = "tc_member_canvas_other";
+  const changedRoot = await mountMemberSurface(`${scope}:canvas:next`, true);
+  const nextSignal = buttonIn(host, "Open in canvas: Signal");
+  assert(nextSignal && !canvasDrawer() && buttonIn(nextSignal.closest("section"), "Day")?.getAttribute("aria-pressed") === "true",
+    "a new private conversation does not inherit a tab or its prior selection");
+  await React.act(async () => { changedRoot.unmount(); });
+  conversationId = previousConversation;
   historyEntries = [];
 
   const memberRootForChat = createRoot(host);
