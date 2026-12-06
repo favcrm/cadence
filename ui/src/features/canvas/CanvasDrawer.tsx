@@ -82,6 +82,7 @@ const HTML_VIEWS: readonly [HtmlView, string][] = [
   ["rendered", "Rendered"],
   ["source", "HTML"],
 ];
+const FOCUS_MODAL = "dialog:modal, [aria-modal='true']";
 
 function useViewport(): number {
   const [w, setW] = useState(() => window.innerWidth);
@@ -687,29 +688,39 @@ export default function CanvasDrawer({
     const root = rootRef.current;
     if (!agentSheet || !root) return;
     const main = document.querySelector<HTMLElement>("[data-canvas-main]");
-    const restoreMain = main && !main.inert;
-    const focusSheet = () => {
+    let restoreMain = false;
+    const activate = () => {
       if (!root.contains(document.activeElement)) {
         (root.querySelector<HTMLElement>(".cv-back") ?? root).focus({ preventScroll: true });
       }
+      if (main && !main.inert) {
+        main.inert = true;
+        restoreMain = true;
+      }
     };
-    // A higher dialog can already own focus when the window is narrowed.
-    // Let it finish first; its launcher in Home is now inert.
-    const modal = "dialog[open], [aria-modal='true']";
-    const overlay = document.activeElement?.closest(modal);
-    let observer: MutationObserver | undefined;
-    if (overlay && !root.contains(overlay)) {
-      observer = new MutationObserver(() => {
-        if (overlay.isConnected && overlay.matches(modal)) return;
-        observer?.disconnect();
-        if (document.activeElement === document.body) focusSheet();
-      });
-      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "aria-modal"] });
-    } else focusSheet();
-    if (restoreMain) main.inert = true;
+    const release = () => { if (main && restoreMain) main.inert = false; };
+    // Let an already-active modal finish, including its native focus return,
+    // before taking the chat out of the focus order.
+    const overlay = document.activeElement?.closest(FOCUS_MODAL);
+    if (!overlay || root.contains(overlay)) {
+      activate();
+      return release;
+    }
+    let frame: number | undefined;
+    const resume = () => {
+      if (overlay.isConnected && overlay.matches(FOCUS_MODAL)) return;
+      observer.disconnect();
+      overlay.removeEventListener("close", resume);
+      frame = requestAnimationFrame(activate);
+    };
+    const observer = new MutationObserver(resume);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "aria-modal"] });
+    overlay.addEventListener("close", resume);
     return () => {
-      observer?.disconnect();
-      if (restoreMain) main.inert = false;
+      observer.disconnect();
+      overlay.removeEventListener("close", resume);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      release();
     };
   }, [agentSheet]);
 
@@ -751,10 +762,13 @@ export default function CanvasDrawer({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      if (agentSheet && e.key === "Tab") {
-        const root = rootRef.current;
-        const active = document.activeElement;
+      if (e.defaultPrevented || (e.key !== "Escape" && e.key !== "Tab")) return;
+      const root = rootRef.current;
+      const active = document.activeElement;
+      const focusedModal = agentSheet ? active?.closest(FOCUS_MODAL) : null;
+      if (focusedModal && !root?.contains(focusedModal)) return;
+      if (e.key === "Tab") {
+        if (!agentSheet) return;
         if (!root || (active !== document.body && !root.contains(active))) return;
         const controls = tabbable(root);
         const index = controls.findIndex((control) => control === active);
@@ -764,7 +778,6 @@ export default function CanvasDrawer({
         }
         return;
       }
-      if (e.key !== "Escape") return;
       if (canvas.pdfOverlay) return;
       // The picker also handles Escape on window when it has lost focus.
       if (document.querySelector("[data-composer-picker-open]")) return;
