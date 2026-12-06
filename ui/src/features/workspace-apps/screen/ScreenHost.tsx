@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { readWorkspaceAppSnapshot, readWorkspaceAppSnapshotFresh, type Installation, type AppContext, type WorkspaceAppSnapshot } from "../workspaceApps";
+import { readWorkspaceAppSnapshot, readWorkspaceAppSnapshotFresh, readWorkspaceScreenSnapshotFresh, type Installation, type AppContext, type WorkspaceAppSnapshot } from "../workspaceApps";
 import { runCall, makePlanner } from "./screenActions";
 import { useHref } from "../../../lib/useLocation";
 import ScreenOutlet from "./ScreenOutlet";
@@ -54,7 +54,11 @@ export function InstalledScreenOutlet({ installation, contexts, contextId, admit
   }, [mountScope]);
   const legacyPolling = admitted && tag !== null && mountKind === "legacy";
   const [snapshot, setSnapshot] = useState<WorkspaceAppSnapshot | null>(() => readWorkspaceAppSnapshot(installation.install_id));
-  const scopedSnapshot = snapshot?.installation.install_id === installation.install_id ? snapshot : null;
+  const { preparedMount, onRefreshScope } = callbacks;
+  // Only the negotiated surface binds the frame to the shell's receipt.
+  // Older and alternate surfaces still adopt scope updates from their poll.
+  const scopedSnapshot = snapshot?.installation.install_id === installation.install_id &&
+    (!preparedMount || snapshot.installation.digest === installation.digest) ? snapshot : null;
   // Runs progress and reviewers approve out of band, so legacy screens follow
   // their scope: a fresh read now, another every five seconds while the tab is
   // visible, and one straight after an action.
@@ -66,7 +70,7 @@ export function InstalledScreenOutlet({ installation, contexts, contextId, admit
     reread.current = () => undefined;
     if (!legacyPolling) return;
     let live = true;
-    const read = (fresh: boolean) => {
+    const read = (fresh: boolean, initial = false) => {
       if (!live) return;
       // A periodic tick leaves a read already in flight alone: the reader drops a
       // superseded call, so cancelling it on every tick would starve any read
@@ -78,13 +82,27 @@ export function InstalledScreenOutlet({ installation, contexts, contextId, admit
       activeRead.current?.abort();
       const controller = new AbortController();
       activeRead.current = controller;
-      readWorkspaceAppSnapshotFresh(installation.install_id, controller.signal).then(
-        (next) => { if (!controller.signal.aborted) setSnapshot(next); },
+      const load = initial && preparedMount
+        ? readWorkspaceScreenSnapshotFresh(installation.install_id, { installation, contexts }, controller.signal)
+        : readWorkspaceAppSnapshotFresh(installation.install_id, controller.signal);
+      load.then(
+        (next) => {
+          if (controller.signal.aborted) return;
+          if (preparedMount && (next.installation.digest !== installation.digest ||
+            !next.contexts.some((c) => c.id === contextId && c.install_id === installation.install_id && c.state === "active"))) {
+            setSnapshot(null);
+            onRefreshScope?.(next.installation.digest);
+          } else {
+            setSnapshot(next);
+          }
+        },
         () => undefined,
       ).finally(() => { if (activeRead.current === controller) activeRead.current = null; });
     };
     reread.current = read;
-    read(true);
+    // The first legacy data pull can already use the negotiated scope. Later
+    // polling still discovers out-of-band bundle and context changes.
+    read(true, true);
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "hidden") read(false);
     }, 5000);
@@ -94,7 +112,7 @@ export function InstalledScreenOutlet({ installation, contexts, contextId, admit
       window.clearInterval(timer);
       activeRead.current?.abort();
     };
-  }, [installation.install_id, legacyPolling]);
+  }, [installation, contexts, contextId, legacyPolling, preparedMount, onRefreshScope]);
   // Reuse snapshot bindings instead of issuing a separate workspaceApps.bindings call.
   const bindings = useMemo(
     () =>
@@ -136,12 +154,16 @@ export function InstalledScreenOutlet({ installation, contexts, contextId, admit
     // rather than guessed — the same state the native path settles to when its
     // own reads fail. Approved text arrives through `extras`.
     try {
-      return screenProjection(scopedSnapshot.installation, tag, contextId, scopedSnapshot.contexts, runs, Array.isArray(scopedSnapshot.effects) ? scopedSnapshot.effects : [], undefined, extras) ?? empty;
+      return screenProjection(
+        preparedMount ? installation : scopedSnapshot.installation,
+        tag, contextId, preparedMount ? contexts : scopedSnapshot.contexts, runs,
+        Array.isArray(scopedSnapshot.effects) ? scopedSnapshot.effects : [], undefined, extras,
+      ) ?? empty;
     } catch {
       // An oversized or otherwise unavailable scope keeps today's behaviour.
       return empty;
     }
-  }, [scopedSnapshot, runs, installation, contexts, contextId, tag, extras, admitted, callbacks.readOnly]);
+  }, [scopedSnapshot, runs, installation, contexts, contextId, tag, extras, admitted, callbacks.readOnly, preparedMount]);
   const actions = useMemo(() => {
     const ctx = () => ({ installation, installId: installation.install_id, contextId, runs, onChanged: () => reread.current(true) });
     return { call: (verb: Parameters<typeof runCall>[1], args: Parameters<typeof runCall>[2], ui: Parameters<typeof runCall>[3]) => runCall(ctx(), verb, args, ui), planner: makePlanner(ctx) };

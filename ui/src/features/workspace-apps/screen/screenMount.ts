@@ -3,6 +3,7 @@ import { notifyPrivateSessionRequired, privateReadsAllowed, privateSessionGenera
 import { sessionHeaders } from "../../../lib/sessionKey";
 import type { AppContext, Installation } from "../workspaceApps";
 import { revokeTool } from "./screenActions";
+import type { ScreenFailure } from "./screenFailure";
 import { parseMount, type MountReceipt } from "./screenLifecycle";
 import { screenTag } from "./screenProjection";
 import type { ScreenPush } from "./screenProtocol";
@@ -58,6 +59,12 @@ interface ScreenLaunch {
   mount: PreparedScreenMount;
 }
 
+export class ScreenLaunchError extends ApiError {
+  constructor(readonly failure: ScreenFailure) {
+    super("Could not load this app", failure.kind === "refused" ? failure.status : 502);
+  }
+}
+
 export async function readScreenLaunch(
   input: Pick<MountRequest, "installId" | "tag" | "appName">,
   signal: AbortSignal,
@@ -72,8 +79,7 @@ export async function readScreenLaunch(
       const code = mountRefusalCode(body);
       if (response.status === 409 && code === "screen_launch_scope_unavailable") return null;
       notifyPrivateSessionRequired(response.status, body, operation);
-      const message = isObject(body) ? body.message ?? (isObject(body.error) ? body.error.message : body.error) : null;
-      throw new ApiError(typeof message === "string" ? message : "Could not load this app", response.status, code ? { code } : undefined);
+      throw new ScreenLaunchError({ kind: "refused", status: response.status, code });
     }
     const generation = operation.generation;
     let receipt = isObject(body) ? parseMount(body.receipt, input.tag) : null;
@@ -101,7 +107,7 @@ export async function readScreenLaunch(
         (receipt.install_id !== installation.install_id || receipt.context_id !== context.id || receipt.digest !== context.digest))
     ) {
       discard();
-      throw new ApiError("Invalid screen launch receipt", 502);
+      throw new ScreenLaunchError({ kind: "invalid_receipt" });
     }
     return {
       scope: [installation, contexts],

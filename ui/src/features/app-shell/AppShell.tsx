@@ -12,7 +12,7 @@ import { dropWorkspaceAppSnapshot, readAppScopeFresh, workspaceApps, type AppCon
 import AppLoadingSurface from "../workspace-apps/AppLoadingSurface";
 import { chatScreenFor } from "./chatScreen";
 import { screenTag } from "../workspace-apps/screen/screenProjection";
-import { readScreenLaunch, type PreparedScreenMount } from "../workspace-apps/screen/screenMount";
+import { readScreenLaunch, ScreenLaunchError, type PreparedScreenMount } from "../workspace-apps/screen/screenMount";
 import ScreenUnavailable from "../workspace-apps/screen/ScreenUnavailable";
 import { isSocialContent } from "../workspace-apps/socialContentSupport";
 import { readReturnDrawer, withoutConnectParams, withoutReturnDrawer } from "../workspace-apps/socialConnect";
@@ -33,6 +33,7 @@ import { useLocale } from "../../lib/locale";
 import { InstalledScreenOutlet } from "../workspace-apps/screen/ScreenHost";
 import { CustomerChatLauncher, CustomerHeaderActionsTarget } from "../workspace-apps/screen/ScreenOutlet";
 import ScreenFailurePane from "../workspace-apps/screen/ScreenFailurePane";
+import type { ScreenFailure } from "../workspace-apps/screen/screenFailure";
 import type { ScreenDrawerSize, ScreenNavigation } from "../workspace-apps/screen/screenProtocol";
 import RunLauncher from "./RunLauncher";
 import { parseNavigation, type MediaChatAttach } from "../workspace-apps/screen/screenLifecycle";
@@ -243,7 +244,7 @@ export default function AppShell({
   useEffect(() => { if (!screenViewer) purgeDisplayCache(); }, [screenViewer]);
   const [installation, setInstallation] = useState<Installation | null>(null);
   const [contexts, setContexts] = useState<AppContext[]>([]);
-  const [loadFailure, setLoadFailure] = useState<{ key: string; message: string } | null>(null);
+  const [loadFailure, setLoadFailure] = useState<{ key: string; message: string; screen?: ScreenFailure } | null>(null);
   const [requestLoading, setRequestLoading] = useState(true);
   const [completedReceiptKey, setCompletedReceiptKey] = useState<string | null>(null);
   const [generalSetup, setGeneralSetup] = useState<{ key: string; error: string | null } | null>(null);
@@ -595,7 +596,8 @@ export default function AppShell({
   const currentReceiptKeyRef = useRef(receiptKey);
   currentReceiptKeyRef.current = receiptKey;
   const currentReadComplete = completedReceiptKey === receiptKey;
-  const loadError = loadFailure?.key === receiptKey ? loadFailure.message : null;
+  const currentFailure = loadFailure?.key === receiptKey ? loadFailure : null;
+  const loadError = currentFailure?.message ?? null;
   const loading = screenViewer
     ? requestLoading || !currentReadComplete
     : requestLoading;
@@ -834,6 +836,7 @@ export default function AppShell({
           setLoadFailure({
             key: receiptKey,
             message: e instanceof Error ? e.message : "Could not load this app",
+            screen: e instanceof ScreenLaunchError ? e.failure : undefined,
           });
           setCompletedReceiptKey(receiptKey);
         }
@@ -1514,7 +1517,9 @@ export default function AppShell({
               variant="page"
             />
           )}
-          {loadError && (
+          {currentFailure?.screen ? (
+            <ScreenFailurePane failure={currentFailure.screen} appName={title} onRetry={refreshScope} />
+          ) : loadError && (
             <p className="card px-4 py-5 text-secondary text-fail border-fail/40" role="alert">
               {t(loadError)}{" "}
               <Button size="sm" onClick={() => location.reload()}>
