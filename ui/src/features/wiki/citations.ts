@@ -61,9 +61,10 @@ interface FoundCitation {
 }
 
 // An unquoted candidate with multiple roots could include prose or one
-// filename. Consume the full candidate and refuse it, never link a suffix.
+// filename. Reject it even if punctuation interrupted the earlier candidate.
 const CITE = /(?<![\p{L}\p{N}\p{M}._~/-])(?:"([^"\r\n]+)"|((?:global|projects|agents|users)(?:\/[\p{L}\p{N}\p{M}._~/-]+(?: +[\p{L}\p{N}\p{M}._~/-]+)*)?))[ \t]+@[ \t]+(?:rev[ \t]+)?((?:fnv1a:)?[0-9a-f]+)(?![\p{L}\p{N}_])/giu;
 const AMBIGUOUS_ROOT = / +(?:global|projects|agents|users)\//i;
+const EARLIER_ROOT = /(?:^|[^\p{L}\p{N}\p{M}._~/-])(?:global|projects|agents|users)\//iu;
 
 function cleanSection(value: string | undefined): string | undefined {
   const cut = value?.split(/\.\s/)[0]?.trim().replace(/[.,;:]+$/, "").trim();
@@ -74,13 +75,19 @@ function cleanSection(value: string | undefined): string | undefined {
 /** Citations written in the visible answer. Unsafe paths and revisions are omitted. */
 export function citationsIn(text: string): FoundCitation[] {
   const found: FoundCitation[] = [];
+  let previousEnd = 0;
   for (const match of text.matchAll(CITE)) {
+    const start = match.index;
+    if (start === undefined || start < previousEnd) continue;
     const quoted = match[1];
-    if (quoted === undefined && AMBIGUOUS_ROOT.test(match[2])) continue;
+    const leading = Math.max(previousEnd, text.lastIndexOf("\n", start - 1) + 1);
+    let end = start + match[0].length;
+    previousEnd = end;
+    if (quoted === undefined &&
+        (AMBIGUOUS_ROOT.test(match[2]) || EARLIER_ROOT.test(text.slice(leading, start)))) continue;
     const path = safeWikiPath(quoted ?? match[2].replace(/\/+$/, ""));
     const revision = safeRevision(match[3]);
-    if (match.index === undefined || !path || !revision) continue;
-    let end = match.index + match[0].length;
+    if (!path || !revision) continue;
     const rest = text.slice(end);
     const sectionMatch = /^[ \t]+#([^\n]+)/.exec(rest);
     const pageMatch = sectionMatch
@@ -90,10 +97,11 @@ export function citationsIn(text: string): FoundCitation[] {
     const page = pageMatch ? Number(pageMatch[1]) : undefined;
     end += (sectionMatch?.[0] ?? pageMatch?.[0] ?? "").length;
     if (page !== undefined && (page < 1 || page > 999999)) continue;
+    previousEnd = end;
     found.push({
-      start: match.index,
+      start,
       end,
-      label: text.slice(match.index, end).trim(),
+      label: text.slice(start, end).trim(),
       citation: { path, revision, ...(section ? { section } : {}), ...(page ? { page } : {}) },
     });
   }

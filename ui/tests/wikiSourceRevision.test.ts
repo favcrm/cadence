@@ -130,6 +130,7 @@ async function main() {
         `global/native.md @ ${native} #Details`,
         `${path} @ rev ${retained} page 4`,
         `projects/demo/Team global/guide.md @ rev ${retained}`,
+        `global/Team (East) projects/handbook.md @ rev ${retained}`,
         `"projects/demo/Team global/guide.md" @ rev ${retained}`,
         `[Unpinned](wiki-rev:/wiki/global/unpinned.md#pin?at=${retained})`,
       ].join("\n\n"), idTokens: true,
