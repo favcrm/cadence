@@ -803,6 +803,7 @@ assert(host.querySelector("[data-identity-state]")?.getAttribute("data-identity-
     { ...appCall("applied", "Scene record updated", "approved"), result: { ok: true, record: { id: "scn_exact_receipt" } } },
     { ...appCall("missing-id", "Receipt without an ID", "approved"), result: { ok: true } },
     { ...appCall("unsafe-id", "Receipt with an unsafe ID", "approved"), result: { ok: true, record: { id: "scn_\u202eunsafe" } } },
+    { ...appCall("line-break-id", "Receipt with a line-breaking ID", "approved"), result: { ok: true, record: { id: "scn_\r\nsplit" } } },
     ...["Attach clip", "Attach clip (retry)"].map((title, i) => ({
       id: `batch-${i}`, tool: "action_batch", status: "approved", createdAt: at, decidedAt: at,
       batch: {

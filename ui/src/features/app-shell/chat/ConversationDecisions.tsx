@@ -198,12 +198,14 @@ export default function ConversationDecisions({
     const outcome = outcomeOf(write);
     const label = outcome === "applied" ? t("Applied") : outcome === "denied" ? t("Denied") : outcome === "failed" ? t("Did not apply") : t("Result not confirmed");
     const receiptId = appActivity && outcome === "applied" ? write.result?.record?.id ?? write.result?.ticket : undefined;
+    // The single-line fallback input would strip CR/LF from the copied ID.
+    const copyableReceiptId = receiptId && !/[\r\n]/.test(receiptId) && visible(receiptId) === receiptId ? receiptId : undefined;
     return (
       <li key={write.id} className="text-label text-ink-300">
         <span>
           <bdi>{isolate(write.kind === "reminder_propose" ? titleOf(write, t) : write.title)}</bdi> · {label}{outcome === "failed" ? ` · ${t(failureReason(write))}` : ""}
         </span>
-        {receiptId && visible(receiptId) === receiptId && <IdToken id={receiptId} showCopyLabel />}
+        {copyableReceiptId && <IdToken id={copyableReceiptId} showCopyLabel />}
       </li>
     );
   }) : null;

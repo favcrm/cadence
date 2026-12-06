@@ -372,8 +372,15 @@
   justify-self: end;
   min-inline-size: 5rem;
 }
-.app-chat-activity-list > li > .idtok-manual {
+.app-chat-activity-list > li > .app-chat-receipt-manual {
   grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+.app-chat-receipt-manual > input {
+  display: block;
+  margin-block-start: 0.25rem;
+  inline-size: 100%;
+  min-inline-size: 0;
 }
 @media (max-width: 1023.98px), (pointer: coarse) {
   .app-chat-activity-list > li > [data-id-token] {
@@ -381,13 +388,7 @@
   }
 }
 .app-id-disclosure {
-  position: relative;
-  flex-wrap: wrap;
-  max-inline-size: 100%;
   vertical-align: baseline;
-}
-.app-id-disclosure > .idtok-manual {
-  flex-basis: 100%;
 }
 
 .app-chat-label {
