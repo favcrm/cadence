@@ -8,6 +8,8 @@ import type { RailTone } from "./railModel";
 
 const POLL_MS = 45_000;
 const READS_PER_POLL = 3;
+const SLOW_READ_MS = 400;
+const GATE_TIMEOUT_MS = 12_000;
 const announced = new Set<string>();
 onPrivateSessionReset(() => announced.clear());
 
@@ -16,12 +18,15 @@ export const deliveryTargetKey = ({ project, issue, repo, pr }: ManagedDeliveryT
 
 type DeliverySnapshot = { head: string; review: HostedManagedReview; wasEjected: boolean };
 const NO_DELIVERY_TARGETS: readonly ManagedDeliveryTarget[] = [];
+const NO_KEYS: ReadonlySet<string> = new Set();
+
+type DeliveryReadFailure = { target: ManagedDeliveryTarget; retrying: boolean };
 
 type DeliveryCard = {
   kind: "managed_delivery";
   key: string;
   target: ManagedDeliveryTarget;
-  head: string | null;
+  head: string;
   placement: "approval" | "attention" | "recent";
   label: string;
   tone: RailTone;
@@ -34,7 +39,7 @@ function deliveryCardStatus(
   phase: string,
   allPassed: boolean,
   wasEjected: boolean,
-): Pick<DeliveryCard, "placement" | "label" | "tone" | "live" | "summary"> {
+): Pick<DeliveryCard, "placement" | "label" | "tone" | "live" | "summary"> | null {
   switch (phase) {
     case "ready_for_approval": return { placement: "approval", label: "Ready for approval", tone: "warn" };
     case "ready_to_queue": return { placement: "attention", label: "Ready to queue", tone: "info", summary: "Already approved" };
@@ -51,7 +56,7 @@ function deliveryCardStatus(
     case "merged": return { placement: "recent", label: "Merged", tone: "ok" };
     case "queue_unconfirmed": return { placement: "attention", label: "Queue status unconfirmed", tone: "warn" };
     case "queue_unavailable": return { placement: "attention", label: "GitHub queue unavailable", tone: "warn" };
-    default: return { placement: "attention", label: "Delivery status unavailable", tone: "muted" };
+    default: return null;
   }
 }
 
@@ -59,14 +64,16 @@ export interface ManagedDeliveryActivity {
   targets: readonly ManagedDeliveryTarget[];
   cards: readonly DeliveryCard[];
   pendingCount: number;
-  loading: boolean;
+  hasUncheckedTargets: boolean;
+  slowReadCount: number;
+  failures: readonly DeliveryReadFailure[];
   replaces: (issue: string | null | undefined, pr: string | null | undefined, head: string | null | undefined) => boolean;
   refresh: (target: ManagedDeliveryTarget) => void;
 }
 
-async function inspect(target: ManagedDeliveryTarget): Promise<DeliverySnapshot | null> {
+async function inspect(target: ManagedDeliveryTarget, signal: AbortSignal): Promise<DeliverySnapshot | null> {
   try {
-    const gate = await api.approvalGate(target.repo, target.pr, { issue: target.issue, project: target.project });
+    const gate = await api.approvalGate(target.repo, target.pr, { issue: target.issue, project: target.project }, signal);
     if (
       isApproveCardView(gate) &&
       gate.issue === target.issue && gate.project === target.project &&
@@ -90,12 +97,16 @@ export function useManagedDeliveryActivity(
 ): ManagedDeliveryActivity {
   const targets = candidates ?? NO_DELIVERY_TARGETS;
   const [snapshots, setSnapshots] = useState<Map<string, DeliverySnapshot | null>>(() => new Map());
+  const [slowKeys, setSlowKeys] = useState(NO_KEYS);
+  const [refreshingKeys, setRefreshingKeys] = useState(NO_KEYS);
   const refreshRef = useRef<(target: ManagedDeliveryTarget) => void>(() => {});
   const readTargets = useEffectEvent(() => targets);
   const notify = useEffectEvent(onReady);
   const scope = targets.map(deliveryTargetKey).join("\n");
 
   useEffect(() => {
+    setSlowKeys(NO_KEYS);
+    setRefreshingKeys(NO_KEYS);
     const eligible = readTargets();
     if (!eligible.length) {
       setSnapshots((current) => current.size > 0 ? new Map() : current);
@@ -106,54 +117,95 @@ export function useManagedDeliveryActivity(
     if (!active) return onPrivateReadsPaused(() => setSnapshots(new Map()));
     let epoch = 0;
     let disposed = false;
-    let inFlight = false;
+    let request: AbortController | undefined;
     let cursor = 0;
-    let initialBatches = Math.min(2, Math.ceil(eligible.length / READS_PER_POLL));
-    let priority: ManagedDeliveryTarget | undefined;
+    const startupBatches = Math.min(2, Math.ceil(eligible.length / READS_PER_POLL));
+    let initialBatches = startupBatches;
+    const priority = new Map<string, ManagedDeliveryTarget>();
+    const refreshing = new Set<string>();
     const read = async () => {
-      if (inFlight || !privateReadsAllowed() || (document.hidden && !priority)) return;
-      const selected = priority;
-      priority = undefined;
-      const offset = cursor;
-      if (!selected && initialBatches > 0) initialBatches--;
-      if (!selected) cursor = (cursor + READS_PER_POLL) % eligible.length;
-      const batch = selected ? [selected] : Array.from(
-        { length: Math.min(READS_PER_POLL, eligible.length) },
-        (_, index) => eligible[(offset + index) % eligible.length]!,
-      );
-      const fence = epoch;
-      inFlight = true;
-      const result = await Promise.all(batch.map(async (target) => ({ target, snapshot: await inspect(target) })));
-      inFlight = false;
-      if (disposed) return;
-      if (fence === epoch && privateReadsAllowed()) {
-        setSnapshots((current) => {
-          const next = new Map(current);
-          for (const { target, snapshot } of result) next.set(deliveryTargetKey(target), snapshot);
-          return next;
-        });
-        const ready = result.flatMap(({ target, snapshot }) => {
-          const phase = snapshot?.review.phase;
-          if (!snapshot || (phase !== "ready_for_approval" && phase !== "ready_to_queue")) return [];
-          const noticeKey = `${deliveryTargetKey(target)}\t${snapshot.head}\t${phase}`;
-          if (announced.has(noticeKey)) return [];
-          announced.add(noticeKey);
-          return [{ issue: target.issue, phase: phase === "ready_to_queue" ? "ready_to_queue" as const : "ready_for_approval" as const }];
-        });
-        if (ready.length) notify(ready);
+      if (request || !privateReadsAllowed() || (document.hidden && !priority.size)) return;
+      const selected = priority.entries().next().value;
+      let batch: readonly ManagedDeliveryTarget[];
+      if (selected) {
+        priority.delete(selected[0]);
+        batch = [selected[1]];
+      } else {
+        if (initialBatches > 0) initialBatches--;
+        batch = eligible.slice(cursor, cursor + READS_PER_POLL);
+        cursor = (cursor + batch.length) % eligible.length;
       }
-      if (priority || initialBatches > 0) void read();
+      const fence = epoch;
+      const controller = new AbortController();
+      request = controller;
+      const current = () => !disposed && fence === epoch && privateReadsAllowed();
+      const pending = new Set(batch.map(deliveryTargetKey));
+      let slow = false;
+      const slowTimer = window.setTimeout(() => {
+        if (!current()) return;
+        slow = true;
+        setSlowKeys(new Set(pending));
+      }, SLOW_READ_MS);
+      // One deadline bounds the batch; each response is published independently.
+      const deadline = window.setTimeout(() => controller.abort(), GATE_TIMEOUT_MS);
+      controller.signal.addEventListener("abort", () => {
+        window.clearTimeout(slowTimer);
+        window.clearTimeout(deadline);
+      }, { once: true });
+      const ready: { issue: string; phase: "ready_for_approval" | "ready_to_queue"; noticeKey: string }[] = [];
+      await Promise.all(batch.map(async (target) => {
+        const key = deliveryTargetKey(target);
+        const snapshot = await inspect(target, controller.signal);
+        if (!current()) return;
+        pending.delete(key);
+        if (slow) setSlowKeys(pending.size ? new Set(pending) : NO_KEYS);
+        setSnapshots((previous) => new Map(previous).set(key, snapshot));
+        if (!priority.has(key) && refreshing.delete(key)) {
+          setRefreshingKeys(refreshing.size ? new Set(refreshing) : NO_KEYS);
+        }
+        const phase = snapshot?.review.phase;
+        if (snapshot && (phase === "ready_for_approval" || phase === "ready_to_queue")) {
+          ready.push({
+            issue: target.issue,
+            phase: phase === "ready_to_queue" ? "ready_to_queue" : "ready_for_approval",
+            noticeKey: `${key}\t${snapshot.head}\t${phase}`,
+          });
+        }
+      }));
+      window.clearTimeout(slowTimer);
+      window.clearTimeout(deadline);
+      request = undefined;
+      if (disposed) return;
+      if (current() && ready.length) {
+        const fresh = ready.filter(({ noticeKey }) => {
+          if (announced.has(noticeKey)) return false;
+          announced.add(noticeKey);
+          return true;
+        });
+        if (fresh.length) notify(fresh);
+      }
+      if (priority.size || initialBatches > 0) void read();
     };
     const tick = () => { void read(); };
     refreshRef.current = (target) => {
-      if (!keys.has(deliveryTargetKey(target))) return;
-      priority = target;
+      const key = deliveryTargetKey(target);
+      if (!keys.has(key) || !privateReadsAllowed()) return;
+      priority.set(key, target);
+      if (!refreshing.has(key)) {
+        refreshing.add(key);
+        setRefreshingKeys(new Set(refreshing));
+      }
       tick();
     };
     const stop = onPrivateReadsPaused(() => {
       epoch++;
-      priority = undefined;
+      request?.abort();
+      priority.clear();
+      refreshing.clear();
       cursor = 0;
+      initialBatches = startupBatches;
+      setSlowKeys(NO_KEYS);
+      setRefreshingKeys(NO_KEYS);
       setSnapshots(new Map());
     });
     const timer = window.setInterval(tick, POLL_MS);
@@ -161,6 +213,7 @@ export function useManagedDeliveryActivity(
     tick();
     return () => {
       disposed = true;
+      request?.abort();
       refreshRef.current = () => {};
       stop();
       window.clearInterval(timer);
@@ -170,31 +223,41 @@ export function useManagedDeliveryActivity(
 
   return useMemo(() => {
     const cards: DeliveryCard[] = [];
+    const failures: DeliveryReadFailure[] = [];
     const readyHeads = new Map<string, string>();
-    let loading = false;
+    let hasUncheckedTargets = false;
+    let slowReadCount = 0;
     let pendingCount = 0;
     for (const target of targets) {
       const key = deliveryTargetKey(target);
       const snapshot = snapshots.get(key);
       if (snapshot === undefined) {
-        loading = true;
+        hasUncheckedTargets = true;
+        if (slowKeys.has(key)) slowReadCount++;
         continue;
       }
-      const slots = snapshot?.review.slots ?? [];
-      const phase = snapshot?.review.phase ?? "unavailable";
-      if (snapshot && (phase === "ready_for_approval" || phase === "ready_to_queue")) {
+      const status = snapshot && deliveryCardStatus(
+        snapshot.review.phase,
+        snapshot.review.slots.length > 0 && snapshot.review.slots.every((slot) => slot.status === "pass"),
+        snapshot.wasEjected,
+      );
+      if (!snapshot || !status) {
+        failures.push({ target, retrying: refreshingKeys.has(key) });
+        continue;
+      }
+      const { phase, slots } = snapshot.review;
+      if (phase === "ready_for_approval" || phase === "ready_to_queue") {
         readyHeads.set(`${target.issue}\t${target.repo}#${target.pr}`, snapshot.head);
       }
-      const status = deliveryCardStatus(phase, slots.length > 0 && slots.every((slot) => slot.status === "pass"), snapshot?.wasEjected ?? false);
       let at = 0;
       if (phase !== "merged" && phase !== "queued" && phase !== "merge_requested") {
         for (const slot of slots) at = Math.max(at, slot.at ?? 0);
       }
-      cards.push({ kind: "managed_delivery", key, target, head: snapshot?.head ?? null, at, ...status });
+      cards.push({ kind: "managed_delivery", key, target, head: snapshot.head, at, ...status });
       if (status.placement !== "recent") pendingCount++;
     }
     return {
-      targets, cards, pendingCount, loading,
+      targets, cards, pendingCount, hasUncheckedTargets, slowReadCount, failures,
       replaces(issue, pr, head) {
         if (!issue || !pr || !head || readyHeads.size === 0) return false;
         const parsed = prTarget(pr);
@@ -203,5 +266,5 @@ export function useManagedDeliveryActivity(
       },
       refresh: (target) => refreshRef.current(target),
     };
-  }, [targets, snapshots]);
+  }, [targets, snapshots, slowKeys, refreshingKeys]);
 }
