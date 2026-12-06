@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { HOST_TOOL_FAILURE_REASON_KEY, type ToolResult } from "../src/contract.ts";
 import fixture from "./fixtures/conversation-turn-diagnostics.json";
 import { answer, chunk, cleanups, session } from "./support/hosted-session.ts";
 
@@ -49,6 +50,89 @@ it("distinguishes a failed tool from a failed model across a reset without retur
   expect(JSON.stringify([old, fresh])).not.toMatch(/private-/);
   expect(run.requests).toHaveLength(3);
   expect(executed).toBe(1);
+});
+
+it("retains a host failure code on the exact durable tool result without sending it to the model or transcript", async () => {
+  const results = {
+    coded: { isError: true, reasonCode: "attachment_not_found" },
+    uncoded: { isError: true },
+    malformed: { isError: true, reasonCode: "private error text" },
+    success: { isError: false, reasonCode: "attachment_not_found" },
+  } as const;
+  const scenarios = Object.keys(results);
+  const run = await session((requests) => {
+    if (requests.length > 1) return answer("ordinary-answer");
+    return new Response(
+      chunk({ role: "assistant", content: "" }) + chunk({ tool_calls: scenarios.map((scenario, index) => ({
+        index, id: `reason-${scenario}`, type: "function",
+        function: { name: "reason_probe", arguments: JSON.stringify({ scenario, query: "private-argument" }) },
+      })) }) + chunk({}, "tool_calls") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  }, { tools: [{ name: "test", tools: [{
+    name: "reason_probe", description: "Return a synthetic host result",
+    parameters: {
+      type: "object",
+      properties: { scenario: { type: "string", enum: scenarios }, query: { type: "string" } },
+      required: ["scenario", "query"],
+    },
+    async execute({ scenario }: { scenario: keyof typeof results }): Promise<ToolResult> {
+      const text = scenario === "uncoded"
+        ? 'private-tool-result {"reasonCode":"invented_code"}'
+        : `private-tool-result-${scenario}`;
+      return { ...results[scenario], output: [{ type: "text", text }] };
+    },
+  }] }] });
+  await (await run.submit("private-user-text")).wait(BACKGROUND_CONTEXT);
+  const summary = run.hosted.sessionSummary();
+  if (summary.state !== "observed") throw new Error("missing generation");
+  const { sessionId } = summary.session;
+  const page = run.diagnosticsReconstructed(sessionId);
+  const toolResults = page?.events.filter((event) => event.kind === "tool_result") ?? [];
+  expect(toolResults).toHaveLength(4);
+  expect(Object.fromEntries(toolResults.map((event) => [event.toolUseId, [event.outcome, event.reasonCode]])))
+    .toEqual({
+      "reason-coded": ["error", "attachment_not_found"],
+      "reason-uncoded": ["error", undefined],
+      "reason-malformed": ["error", undefined],
+      "reason-success": ["ok", undefined],
+    });
+  expect(JSON.stringify(page)).not.toMatch(/private-|invented_code|private error text/);
+  const transcript = run.hosted.sessionTranscript(sessionId, 0);
+  expect(transcript?.messages.map(({ text }) => text)).toContain("ordinary-answer");
+  expect(run.requests).toHaveLength(2);
+  const sent = JSON.stringify(run.requests[1]?.input);
+  expect(sent).toContain("private-tool-result-coded");
+  expect(JSON.stringify([sent, transcript])).not.toMatch(/attachment_not_found|cadenceHostReasonCode/);
+});
+
+it("does not project a truncated, nontext or success-only code from stored records", async () => {
+  const run = await session(() => answer("ordinary-answer"));
+  await (await run.submit("ordinary-input")).wait(BACKGROUND_CONTEXT);
+  const summary = run.hosted.sessionSummary();
+  if (summary.state !== "observed") throw new Error("missing generation");
+  for (const [id, isError, value] of [
+    ["overlong", true, "a".repeat(49)],
+    ["nontext", true, { text: "otherwise_valid" }],
+    ["nul-suffix", true, "otherwise_valid\0invalid"],
+    ["success", false, "otherwise_valid"],
+  ] as const) {
+    await run.writeRecord({
+      kind: "pi.tool-result",
+      model: [{
+        role: "toolResult", toolCallId: id, toolName: "reason_probe", isError,
+        details: { [HOST_TOOL_FAILURE_REASON_KEY]: value }, content: [], timestamp: 1000,
+      }],
+      data: { diagnostics: [] },
+    });
+  }
+  const page = run.hosted.sessionTurnDiagnostics(summary.session.sessionId);
+  expect(page?.events.filter((event) => event.kind === "tool_result")).toEqual([
+    { kind: "tool_result", at: 1000, toolName: "reason_probe", toolUseId: "overlong", outcome: "error" },
+    { kind: "tool_result", at: 1000, toolName: "reason_probe", toolUseId: "nontext", outcome: "error" },
+    { kind: "tool_result", at: 1000, toolName: "reason_probe", toolUseId: "nul-suffix", outcome: "error" },
+    { kind: "tool_result", at: 1000, toolName: "reason_probe", toolUseId: "success", outcome: "ok" },
+  ]);
 });
 
 it("pages older evidence without skipping turns and rejects a cursor from a different generation", async () => {

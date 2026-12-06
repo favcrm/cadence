@@ -111,7 +111,12 @@ export interface ToolResult {
     /** Text and optional bounded image parts; omitted means no output of its own. */
     readonly output?: readonly ToolContent[];
     readonly isError?: boolean;
+    /** Host-selected lower snake case code (at most 48 characters); only retained for errors, never model output. */
+    readonly reasonCode?: string;
 }
+export declare const HOST_TOOL_FAILURE_REASON_KEY = "cadenceHostReasonCode";
+export declare const MAX_TOOL_FAILURE_REASON_LENGTH = 48;
+export declare function isToolFailureReasonCode(value: unknown): value is string;
 /**
  * One declared capability.
  *
@@ -457,6 +462,7 @@ export type HostedTurnDiagnosticEvent = {
     toolName: string | null;
     toolUseId: string;
     outcome: "ok" | "error";
+    reasonCode?: string;
 } | {
     kind: "model_attempt";
     model: string | null;

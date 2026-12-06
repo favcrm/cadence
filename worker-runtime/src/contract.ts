@@ -114,6 +114,18 @@ export interface ToolResult {
   /** Text and optional bounded image parts; omitted means no output of its own. */
   readonly output?: readonly ToolContent[];
   readonly isError?: boolean;
+  /** Host-selected lower snake case code (at most 48 characters); only retained for errors, never model output. */
+  readonly reasonCode?: string;
+}
+
+// Private engine record metadata, not part of the board or model message.
+export const HOST_TOOL_FAILURE_REASON_KEY = "cadenceHostReasonCode";
+export const MAX_TOOL_FAILURE_REASON_LENGTH = 48;
+
+export function isToolFailureReasonCode(value: unknown): value is string {
+  return typeof value === "string"
+    && value.length <= MAX_TOOL_FAILURE_REASON_LENGTH
+    && /^[a-z][a-z0-9_]*$/.test(value);
 }
 
 /**
@@ -474,7 +486,7 @@ export type HostedInputSettlement =
 export type HostedTurnDiagnosticEvent = { at: number | null } & (
   | { kind: "input"; messageId: string; settlement: HostedInputSettlement | null }
   | { kind: "tool_call"; toolName: string; toolUseId: string }
-  | { kind: "tool_result"; toolName: string | null; toolUseId: string; outcome: "ok" | "error" }
+  | { kind: "tool_result"; toolName: string | null; toolUseId: string; outcome: "ok" | "error"; reasonCode?: string }
   | {
       kind: "model_attempt";
       model: string | null;

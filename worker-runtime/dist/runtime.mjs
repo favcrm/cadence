@@ -31509,6 +31509,11 @@ var Harness = {
   }
 };
 // src/contract.ts
+var HOST_TOOL_FAILURE_REASON_KEY = "cadenceHostReasonCode";
+var MAX_TOOL_FAILURE_REASON_LENGTH = 48;
+function isToolFailureReasonCode(value) {
+  return typeof value === "string" && value.length <= MAX_TOOL_FAILURE_REASON_LENGTH && /^[a-z][a-z0-9_]*$/.test(value);
+}
 var COMPACTION_FAILURE_TEXT = "The conversation could not be compacted. Start a fresh conversation or split the task and retry.";
 var COMPACTION_FAILURE_BY_REASON = {
   output_limit: "The conversation could not be compacted: its summary ran past the length limit. Send your message again to continue, or start a fresh conversation.",
@@ -56008,6 +56013,7 @@ function registration(tool, authority, resolveApp, acceptsImages) {
             output: [{ type: "text", text: error }],
             isError: true
           };
+        const reasonCode = result.isError === true && isToolFailureReasonCode(result.reasonCode) ? result.reasonCode : undefined;
         return {
           ...result.output ? {
             output: result.output.map((part) => part.type === "text" ? { type: "text", text: part.text } : {
@@ -56016,7 +56022,8 @@ function registration(tool, authority, resolveApp, acceptsImages) {
               mimeType: part.mimeType
             })
           } : {},
-          ...result.isError ? { isError: true } : {}
+          ...result.isError ? { isError: true } : {},
+          ...reasonCode === undefined ? {} : { details: { [HOST_TOOL_FAILURE_REASON_KEY]: reasonCode } }
         };
       };
       if (authority === undefined)
@@ -57991,6 +57998,7 @@ var MAX_EVENTS = 100;
 var MAX_MODEL_MESSAGES = 4;
 var MAX_RECORD_BYTES2 = 128 * 1024;
 var IDENTIFIER = /^[A-Za-z0-9_.:-]{1,200}$/;
+var REASON_CODE_PATH = `$.details.${HOST_TOOL_FAILURE_REASON_KEY}`;
 var MODEL = /^(?:@cf\/)?[A-Za-z0-9_-][A-Za-z0-9_./:+~-]*$/;
 var PROVIDER_CODES = ["auth", "rate-limit", "not-found", "bad-request", "provider-error", "gateway-error", "unknown"];
 var STOP_REASONS = ["stop", "length", "toolUse", "error", "aborted", "pending", "deferred"];
@@ -58085,6 +58093,10 @@ function readSessionTurnDiagnostics(sql, objectId, sessionId, before) {
              'toolName', substr(json_extract(m.value, '$.toolName'), 1, 201),
              'toolUseId', json_extract(m.value, '$.toolCallId'),
              'isError', json_type(m.value, '$.isError'),
+             'reasonCode', CASE WHEN json_type(m.value, '$.isError')='true'
+                 AND json_type(m.value, '${REASON_CODE_PATH}')='text'
+                 AND length(CAST(json_extract(m.value, '${REASON_CODE_PATH}') AS BLOB))<=${MAX_TOOL_FAILURE_REASON_LENGTH}
+               THEN json_extract(m.value, '${REASON_CODE_PATH}') END,
              'failure', json(CASE WHEN json_extract(m.value, '$.stopReason')='error' THEN (
                SELECT json_object(
                  'status', CASE WHEN json_type(d.value, '$.details.status')='integer'
@@ -58147,7 +58159,20 @@ function readSessionTurnDiagnostics(sql, objectId, sessionId, before) {
           if (entry.role === "toolResult") {
             const toolUseId = toolReference(entry.toolUseId);
             const toolName = safeToolName(entry.toolName);
-            group.push(toolUseId === null || entry.isError !== "true" && entry.isError !== "false" ? gap("identifier_unavailable") : { kind: "tool_result", at, toolName, toolUseId, outcome: entry.isError === "true" ? "error" : "ok" });
+            if (toolUseId === null || entry.isError !== "true" && entry.isError !== "false") {
+              group.push(gap("identifier_unavailable"));
+            } else {
+              const outcome = entry.isError === "true" ? "error" : "ok";
+              const reasonCode = outcome === "error" && isToolFailureReasonCode(entry.reasonCode) ? entry.reasonCode : undefined;
+              group.push({
+                kind: "tool_result",
+                at,
+                toolName,
+                toolUseId,
+                outcome,
+                ...reasonCode === undefined ? {} : { reasonCode }
+              });
+            }
             continue;
           }
           group.push({

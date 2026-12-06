@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import {
   BOARD_MESSAGE_KIND,
+  HOST_TOOL_FAILURE_REASON_KEY,
+  MAX_TOOL_FAILURE_REASON_LENGTH,
+  isToolFailureReasonCode,
   type HostedInputSettlement,
   type HostedTurnDiagnosticEvent,
   type HostedTurnDiagnosticsPage,
@@ -15,6 +18,7 @@ const MAX_EVENTS = 100;
 const MAX_MODEL_MESSAGES = 4;
 const MAX_RECORD_BYTES = 128 * 1024;
 const IDENTIFIER = /^[A-Za-z0-9_.:-]{1,200}$/;
+const REASON_CODE_PATH = `$.details.${HOST_TOOL_FAILURE_REASON_KEY}`;
 const MODEL = /^(?:@cf\/)?[A-Za-z0-9_-][A-Za-z0-9_./:+~-]*$/;
 const PROVIDER_CODES = ["auth", "rate-limit", "not-found", "bad-request", "provider-error", "gateway-error", "unknown"] as const;
 const STOP_REASONS = ["stop", "length", "toolUse", "error", "aborted", "pending", "deferred"] as const;
@@ -97,6 +101,7 @@ interface Evidence {
   toolUseId: unknown;
   failure: { status: unknown; code: unknown } | null;
   isError: "true" | "false" | null;
+  reasonCode: unknown;
   calls: { name: unknown; id: unknown }[];
 }
 
@@ -140,6 +145,10 @@ export function readSessionTurnDiagnostics(
              'toolName', substr(json_extract(m.value, '$.toolName'), 1, 201),
              'toolUseId', json_extract(m.value, '$.toolCallId'),
              'isError', json_type(m.value, '$.isError'),
+             'reasonCode', CASE WHEN json_type(m.value, '$.isError')='true'
+                 AND json_type(m.value, '${REASON_CODE_PATH}')='text'
+                 AND length(CAST(json_extract(m.value, '${REASON_CODE_PATH}') AS BLOB))<=${MAX_TOOL_FAILURE_REASON_LENGTH}
+               THEN json_extract(m.value, '${REASON_CODE_PATH}') END,
              'failure', json(CASE WHEN json_extract(m.value, '$.stopReason')='error' THEN (
                SELECT json_object(
                  'status', CASE WHEN json_type(d.value, '$.details.status')='integer'
@@ -198,9 +207,18 @@ export function readSessionTurnDiagnostics(
           if (entry.role === "toolResult") {
             const toolUseId = toolReference(entry.toolUseId);
             const toolName = safeToolName(entry.toolName);
-            group.push(toolUseId === null || (entry.isError !== "true" && entry.isError !== "false")
-              ? gap("identifier_unavailable")
-              : { kind: "tool_result", at, toolName, toolUseId, outcome: entry.isError === "true" ? "error" : "ok" });
+            if (toolUseId === null || (entry.isError !== "true" && entry.isError !== "false")) {
+              group.push(gap("identifier_unavailable"));
+            } else {
+              const outcome = entry.isError === "true" ? "error" : "ok";
+              const reasonCode = outcome === "error" && isToolFailureReasonCode(entry.reasonCode)
+                ? entry.reasonCode
+                : undefined;
+              group.push({
+                kind: "tool_result", at, toolName, toolUseId, outcome,
+                ...(reasonCode === undefined ? {} : { reasonCode }),
+              });
+            }
             continue;
           }
           group.push({

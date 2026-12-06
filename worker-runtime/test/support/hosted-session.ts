@@ -196,6 +196,9 @@ export async function session(
     pending: async () => [],
   };
   let operations = 0;
+  const reconstruct = (readSql: typeof sql = sql) => (Object.assign(Object.create(HostedSession.prototype), {
+    ctx: { id, storage: { sql: readSql } },
+  }) as InstanceType<typeof HostedSession>);
   return {
     hosted, requests, toolExecutions: () => toolExecutions,
     reset: () => conversation.reset(undefined, BACKGROUND_CONTEXT),
@@ -207,9 +210,8 @@ export async function session(
       const operation = await conversation.submit({ type: "write", entry } as never, BACKGROUND_CONTEXT);
       await operation.wait(BACKGROUND_CONTEXT);
     },
-    inspectReconstructed: (readSql: typeof sql = sql) => (Object.assign(Object.create(HostedSession.prototype), {
-      ctx: { id, storage: { sql: readSql } },
-    }) as InstanceType<typeof HostedSession>).sessionSummary(),
+    inspectReconstructed: (readSql: typeof sql = sql) => reconstruct(readSql).sessionSummary(),
+    diagnosticsReconstructed: (sessionId: string) => reconstruct().sessionTurnDiagnostics(sessionId),
     unavailableTranscript: (sessionId: string) => (Object.assign(Object.create(HostedSession.prototype), {
       ctx: { id, storage: { sql: { exec() { throw new Error("SQL unavailable"); } } } },
       options: {},

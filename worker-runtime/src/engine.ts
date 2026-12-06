@@ -13,6 +13,7 @@ import type {
   ToolContent,
   ToolInvocation,
 } from "./contract.ts";
+import { HOST_TOOL_FAILURE_REASON_KEY, isToolFailureReasonCode } from "./contract.ts";
 import type { ToolAuthority } from "./tool-policy.ts";
 import { withToolAuthority } from "./tool-policy.ts";
 import { MAX_IMAGE_BASE64_CHARS, MAX_IMAGE_PARTS } from "./image-limits.ts";
@@ -147,6 +148,9 @@ function registration(
             output: [{ type: "text" as const, text: error }],
             isError: true,
           };
+        const reasonCode = result.isError === true && isToolFailureReasonCode(result.reasonCode)
+          ? result.reasonCode
+          : undefined;
         return {
           ...(result.output
             ? {
@@ -162,6 +166,7 @@ function registration(
               }
             : {}),
           ...(result.isError ? { isError: true } : {}),
+          ...(reasonCode === undefined ? {} : { details: { [HOST_TOOL_FAILURE_REASON_KEY]: reasonCode } }),
         };
       };
       // A session always supplies its authority. A bare group installs as
