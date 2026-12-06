@@ -1606,6 +1606,7 @@ export default function AppShell({
                   drawerTarget={independentOpen ? drawerTarget : null}
                   admitted={receiptReady && contextAdoptionReady && (viewer.operator === true && !viewer.readOnly || viewer.screenReader === true)}
                   allowCrmLinkage={installation.name === "waba" && canDriveScreen}
+                  allowVideoEditor={installation.name === "video-studio" && canDriveScreen}
                   onRefreshScope={autoRefreshScope}
                   suppressLoadingOverlay={true}
                   onStateChange={setScreenState}
