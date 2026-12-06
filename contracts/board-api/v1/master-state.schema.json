@@ -173,7 +173,7 @@
       ]
     },
     "AvatarLook": {
-      "description": "A canonical avatar look (the board's eleven `AgentAvatar` palettes).",
+      "description": "A canonical avatar look (the board's twelve `AgentAvatar` palettes).",
       "type": "string",
       "enum": [
         "builder",
@@ -186,7 +186,8 @@
         "support",
         "tester",
         "robot",
-        "custom"
+        "custom",
+        "whatsapp-cs"
       ]
     },
     "MasterContext": {

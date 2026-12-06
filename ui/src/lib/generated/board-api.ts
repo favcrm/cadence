@@ -208,8 +208,8 @@ export interface ArtifactRow {
   size: number;
 }
 
-/** A canonical avatar look (the board's eleven `AgentAvatar` palettes). */
-export type AvatarLook = "builder" | "guard" | "bookkeeper" | "content" | "designer" | "reception" | "operations" | "support" | "tester" | "robot" | "custom";
+/** A canonical avatar look (the board's twelve `AgentAvatar` palettes). */
+export type AvatarLook = "builder" | "guard" | "bookkeeper" | "content" | "designer" | "reception" | "operations" | "support" | "tester" | "robot" | "custom" | "whatsapp-cs";
 
 /** One bound agent on an issue card or drawer — from the job binding. */
 export interface CardAgent {

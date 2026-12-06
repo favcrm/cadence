@@ -774,8 +774,8 @@ async function main() {
   await click(avatarBtn);
   const avatarPopover = host.querySelector<HTMLElement>("[data-avatar-popover]");
   assert(
-    avatarPopover !== null && avatarPopover.querySelectorAll("[data-assistant-look]").length === 11,
-    "avatar popover offers all 11 looks",
+    avatarPopover !== null && avatarPopover.querySelectorAll("[data-assistant-look]").length === 12,
+    "avatar popover offers all 12 looks",
   );
   await click(avatarPopover.querySelector<HTMLButtonElement>('[data-assistant-look="designer"]'));
   assert(

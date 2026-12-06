@@ -135,6 +135,13 @@
   animation: agent-avatar-float 4s ease-in-out infinite;
   transform-origin: 74px 24px;
 }
+.agent-avatar[data-slug="whatsapp-cs"] .sig-wa-bubble {
+  animation: agent-avatar-float 4s ease-in-out infinite;
+  transform-origin: 74px 24px;
+}
+.agent-avatar[data-slug="whatsapp-cs"] .wa-mic-dot {
+  animation: agent-avatar-signal 1.8s ease-in-out infinite;
+}
 .agent-avatar[data-slug="tester"] .spark {
   animation: agent-avatar-signal 1.6s ease-in-out infinite;
 }

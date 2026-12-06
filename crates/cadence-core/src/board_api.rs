@@ -551,7 +551,7 @@ pub struct MasterSession {
     pub compacting: Value,
 }
 
-/// A canonical avatar look (the board's eleven `AgentAvatar` palettes).
+/// A canonical avatar look (the board's twelve `AgentAvatar` palettes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AvatarLook {
@@ -566,6 +566,8 @@ pub enum AvatarLook {
     Tester,
     Robot,
     Custom,
+    #[serde(rename = "whatsapp-cs")]
+    WhatsappCs,
 }
 
 impl AvatarLook {
@@ -583,6 +585,7 @@ impl AvatarLook {
             AvatarLook::Tester => "tester",
             AvatarLook::Robot => "robot",
             AvatarLook::Custom => "custom",
+            AvatarLook::WhatsappCs => "whatsapp-cs",
         }
     }
 
@@ -600,6 +603,7 @@ impl AvatarLook {
             "tester" => AvatarLook::Tester,
             "robot" => AvatarLook::Robot,
             "custom" => AvatarLook::Custom,
+            "whatsapp-cs" => AvatarLook::WhatsappCs,
             _ => return None,
         })
     }

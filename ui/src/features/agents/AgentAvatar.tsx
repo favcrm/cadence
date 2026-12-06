@@ -21,6 +21,7 @@ export const AVATAR_LOOKS = [
   "tester",
   "robot",
   "custom",
+  "whatsapp-cs",
 ] as const;
 export type AvatarLook = (typeof AVATAR_LOOKS)[number];
 
@@ -46,6 +47,7 @@ const PAL: Record<AvatarLook, Palette> = {
   designer: { bg: "#FFF0E6", body: "#FFB98A", shade: "#EE9460", ink: "#4A1F05", accent: "#6BA4DC", prop: "#4A1F05", propLight: "#FFFFFF" },
   robot: { bg: "#EEF0F3", body: "#C9CED6", shade: "#A3AAB5", ink: "#1F2430", accent: "#2DD4BF", prop: "#1F2430", propLight: "#FFFFFF" },
   custom: { bg: "#F3F3F5", body: "#E8E6EE", shade: "#C4C1D3", ink: "#2C2840", accent: "#8B5CF6", prop: "#2C2840", propLight: "#FFFFFF" },
+  "whatsapp-cs": { bg: "#E6FAF4", body: "#8FE4CC", shade: "#5CC2A8", ink: "#0E3A2B", accent: "#FF8CA5", prop: "#0E3A2B", propLight: "#FFFFFF" },
 };
 
 /** Stable alias → look assignment: same agent, same face. */
@@ -131,6 +133,56 @@ function Prop({ slug, p }: { slug: AvatarLook; p: Palette }) {
         <g className="sig-support">
           <path d="M72 16 Q82 16 82 26 Q82 34 74 34 L70 40 L70 34 Q64 32 64 26 Q64 16 72 16 Z" fill={p.prop} />
           <path d="M70 22 Q72 20 73 22 Q74 20 76 22 Q76 26 73 28 Q70 26 70 22 Z" fill={p.accent} />
+        </g>
+      );
+    case "whatsapp-cs":
+      return (
+        <g>
+          <path
+            d="M23.5 47 C23.5 18 72.5 18 72.5 47"
+            fill="none"
+            stroke={p.prop}
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          />
+          <rect x="19.6" y="41" width="6.4" height="11.5" rx="3.2" fill={p.prop} />
+          <circle cx="22.8" cy="46.8" r="2.2" fill="none" stroke="#6EE7B7" strokeWidth="1.2" />
+          <rect x="70" y="41.5" width="5.6" height="10.5" rx="2.8" fill={p.prop} />
+          <path
+            d="M23 51.5 Q31.5 59 42 58"
+            fill="none"
+            stroke={p.prop}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <circle
+            className="wa-mic-dot"
+            cx="42.5"
+            cy="58"
+            r="2"
+            fill="#25D366"
+            stroke={p.propLight}
+            strokeWidth="0.7"
+          />
+          <g className="sig-wa-bubble">
+            <path d="M72 13 Q84 13 84 24 Q84 33 75 33 L70 39 L70 33 Q64 31 64 24 Q64 13 72 13 Z" fill={p.prop} />
+            <path
+              d="M68.5 23.5 L71 26 L75.5 20.5"
+              fill="none"
+              stroke="#6EE7B7"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M72.5 23.5 L75 26 L79.5 20.5"
+              fill="none"
+              stroke="#6EE7B7"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </g>
         </g>
       );
     case "tester":

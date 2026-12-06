@@ -21,6 +21,7 @@ pub const LOOKS: &[&str] = &[
     "tester",
     "robot",
     "custom",
+    "whatsapp-cs",
 ];
 
 pub const CATEGORIES: &[(&str, &str)] = &[
@@ -419,7 +420,7 @@ mod tests {
     }
 
     /// CAD-1817: the board's wire enum and the UI's palette list stay the same
-    /// eleven slugs, and an unpinned master keeps the existing robot.
+    /// twelve slugs, and an unpinned master keeps the existing robot.
     #[test]
     fn avatar_look_contract_matches_the_catalogue() {
         for look in LOOKS {
@@ -431,6 +432,10 @@ mod tests {
         assert!(valid_look(look_for_alias("assist-0123456789abcdef")));
         assert_eq!(effective_look("master", None), "robot");
         assert_eq!(effective_look("assist-x", Some("support")), "support");
+        assert_eq!(
+            effective_look("assist-x", Some("whatsapp-cs")),
+            "whatsapp-cs"
+        );
         assert_eq!(
             effective_look("assist-x", Some("dragon")),
             look_for_alias("assist-x")
