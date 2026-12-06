@@ -2627,6 +2627,8 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
   font-size: var(--text-label);
 }
 .rail-card.activity-delivery-failure {
+  /* Keep Retry above the card hit area, but below pinned approvals. */
+  isolation: isolate;
   height: auto;
 }
 .activity-delivery-failure .rc-context {
