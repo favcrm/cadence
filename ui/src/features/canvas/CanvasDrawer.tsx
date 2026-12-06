@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { tabbable } from "tabbable";
 import { useTranslate } from "../../lib/locale";
 import { onPrivateReadsPaused, privateReadsAllowed } from "../../lib/privateSession";
 import { navigate, useHref } from "../../lib/useLocation";
@@ -629,6 +630,8 @@ export default function CanvasDrawer({
   }, [handFocusOn]);
   const baseWant = dragWidth !== null ? clampWidth(dragWidth, viewport) : defaultWidthFor(showBrowser ? "html" : (tab?.kind ?? "md"), viewport);
   const [layout, setLayout] = useState<DrawerLayout>({ mode: "push", width: baseWant });
+  const sheet = layout.mode === "sheet";
+  const agentSheet = open && sheet && !showBrowser && tab?.agentSurface !== undefined;
   const [canvasTop, setCanvasTop] = useState(0);
   const [, measureWorkspace] = useState(0);
 
@@ -670,6 +673,20 @@ export default function CanvasDrawer({
     };
   }, [open, layout.mode, layout.width]);
 
+  // The phone snapshot covers Home. Keep the transcript laid out but take it
+  // out of the focus order while the reader is in the sheet.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!agentSheet || !root) return;
+    const main = document.querySelector<HTMLElement>("[data-canvas-main]");
+    if (!root.contains(document.activeElement)) {
+      (root.querySelector<HTMLElement>(".cv-back") ?? root).focus({ preventScroll: true });
+    }
+    if (!main || main.inert) return;
+    main.inert = true;
+    return () => { main.inert = false; };
+  }, [agentSheet]);
+
   // The board makes room for a full-width canvas: its sidebar folds, the chat steps out of sight.
   const full = open && layout.full === true;
   useEffect(() => {
@@ -708,11 +725,24 @@ export default function CanvasDrawer({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.defaultPrevented) return;
+      if (agentSheet && e.key === "Tab") {
+        const root = rootRef.current;
+        const active = document.activeElement;
+        if (!root || (active !== document.body && !root.contains(active))) return;
+        const controls = tabbable(root);
+        const index = controls.findIndex((control) => control === active);
+        if (index < 0 || (e.shiftKey ? index === 0 : index === controls.length - 1)) {
+          e.preventDefault();
+          ((e.shiftKey ? controls.at(-1) : controls[0]) ?? root).focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (e.key !== "Escape") return;
       if (canvas.pdfOverlay) return;
       // The picker also handles Escape on window when it has lost focus.
       if (document.querySelector("[data-composer-picker-open]")) return;
-      if (!expanded) {
+      if (!expanded || agentSheet) {
         closeAll();
         return;
       }
@@ -725,7 +755,7 @@ export default function CanvasDrawer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, expanded, closeAll, canvas.pdfOverlay]);
+  }, [open, expanded, agentSheet, closeAll, canvas.pdfOverlay]);
 
   useEffect(() => {
     if (!open) setExpanded(false);
@@ -806,7 +836,6 @@ export default function CanvasDrawer({
   };
 
   if (!open || (!tab && !showBrowser) || conversation === null) return null;
-  const sheet = layout.mode === "sheet";
 
   const working = canvas.working;
   const tabbed = canvas.tabs.length + (hasBrowser ? 1 : 0) > 1;
@@ -821,6 +850,8 @@ export default function CanvasDrawer({
       data-canvas-drawer
       data-mode={layout.mode}
       data-surface={canvas.surface}
+      role={agentSheet ? "dialog" : undefined}
+      aria-modal={agentSheet || undefined}
       aria-label={t("Canvas")}
       tabIndex={-1}
       data-full={layout.full || undefined}

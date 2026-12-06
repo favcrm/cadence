@@ -424,7 +424,9 @@ async function main(): Promise<void> {
     try {
       await React.act(async () => {
         root.render(React.createElement(LocaleProvider, null,
-          React.createElement(MemberChat, { scope, readOnly: false, onOpenIssue: () => undefined }),
+          React.createElement("div", { "data-canvas-main": "" },
+            React.createElement(MemberChat, { scope, readOnly: false, onOpenIssue: () => undefined }),
+          ),
           canvas ? React.createElement(CanvasDrawer, { hosted: true }) : null,
         ));
       });
@@ -734,6 +736,25 @@ async function main(): Promise<void> {
   await click(freshSignal);
   assert(buttonIn(canvasDrawer(), "Day")?.getAttribute("aria-pressed") === "true",
     "a newly admitted view of the same stored card opens without the old window selection");
+  // The same stored history must remain operable when the open drawer
+  // becomes a phone sheet without remounting the chat.
+  win.innerWidth = 390;
+  await React.act(async () => { win.dispatchEvent(new win.Event("resize")); });
+  const back = buttonIn(canvasDrawer(), "Back to chat");
+  assert(back && document.activeElement === back && canvasDrawer()?.getAttribute("aria-modal") === "true",
+    "the narrow sheet takes focus instead of leaving the keyboard in the covered chat");
+  await click(back);
+  const frame = Promise.withResolvers<void>();
+  requestAnimationFrame(() => frame.resolve());
+  await frame.promise;
+  assert(!canvasDrawer() && document.activeElement === freshSignal,
+    "Back hands focus to the original history control once the chat is interactive again");
+  await click(freshSignal);
+  assert(canvasDrawer()?.contains(document.activeElement), "the same card can reopen as a focused phone sheet");
+  win.innerWidth = 1024;
+  await React.act(async () => { win.dispatchEvent(new win.Event("resize")); });
+  assert(!canvasDrawer()?.hasAttribute("aria-modal") && !freshSignal.closest("[inert]"),
+    "widening the open drawer makes the chat interactive alongside it");
   await React.act(async () => { readmittedRoot.unmount(); });
   const previousConversation = conversationId;
   conversationId = "tc_member_canvas_other";
