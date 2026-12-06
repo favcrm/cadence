@@ -30,6 +30,12 @@ export const OPT_IN_TOOL_GROUPS: { id: string; label: string; text: string; memb
     memberSafe: false,
   },
   {
+    id: "whatsapp_auto_reply",
+    label: "WhatsApp auto-reply",
+    text: "Lets this agent send grounded plain-text WhatsApp replies autonomously during open conversations when WABA AI mode is set to Auto (subject to 24h window, rate cap, and human-reply pause)",
+    memberSafe: false,
+  },
+  {
     id: "channels_post",
     label: "Proactive channel posting",
     text: "Lets this agent post to channels it belongs to when running autonomously",

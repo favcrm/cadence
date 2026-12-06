@@ -169,32 +169,48 @@ export function buildAppNav(input: {
   activeHref: string;
   last: LastApp | null;
   installHref: (installId: string) => string;
+  hiddenSections?: (app: VerifiedApp) => ReadonlySet<string> | null;
   locale?: string;
   t?: TranslateFn;
 }): AppNav {
-  const { apps, onAppScreen, activeId, activeHref, last, installHref, locale = "en", t } = input;
+  const { apps, onAppScreen, activeId, activeHref, last, installHref, hiddenSections, locale = "en", t } = input;
   return {
     apps: apps.map((app) => {
       const decl = app.navigation ? declaredSections(app.navigation, locale, t) : null;
+      const hidden = hiddenSections?.(app) ?? null;
+      const visibleSections = decl
+        ? hidden && hidden.size > 0
+          ? decl.sections.filter(([key]) => !hidden.has(key))
+          : decl.sections
+        : null;
       const active = onAppScreen && app.installId === activeId;
       const isLast = !active && app.installId === last?.installId;
       let sections: AppMenuSection[] | null = null;
       let href = active ? activeHref : installHref(app.installId);
-      if (decl) {
+      if (decl && visibleSections) {
         const base = active ? activeHref : installHref(app.installId);
-        const current = active
+        const rawActiveSection = active
           ? decl.fromSearch(activeHref.includes("?") ? activeHref.slice(activeHref.indexOf("?")) : "")
-          : isLast
-            ? (last?.section ?? decl.sections[0]?.[0] ?? null)
+          : null;
+        const rememberedSection =
+          last?.section && (!hidden || !hidden.has(last.section))
+            ? last.section
             : null;
-        sections = decl.sections.map(([key, label]) => ({
+        const current = active
+          ? rawActiveSection && (!hidden || !hidden.has(rawActiveSection))
+            ? rawActiveSection
+            : visibleSections[0]?.[0] ?? null
+          : isLast
+            ? (rememberedSection ?? visibleSections[0]?.[0] ?? null)
+            : null;
+        sections = visibleSections.map(([key, label]) => ({
           label,
           href: decl.href(base, key),
           current: active ? current === key : false,
         }));
-        // The app link of a remembered app returns to its last section.
+        // The app link of a remembered app returns to its last visible section.
         if (isLast && current !== null) {
-          const matchedIndex = decl.sections.findIndex(([key]) => key === current);
+          const matchedIndex = visibleSections.findIndex(([key]) => key === current);
           if (matchedIndex >= 0) href = sections[matchedIndex].href;
         }
       }

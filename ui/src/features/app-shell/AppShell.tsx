@@ -17,6 +17,7 @@ import { isSocialContent } from "../workspace-apps/socialContentSupport";
 import { readReturnDrawer, withoutConnectParams, withoutReturnDrawer } from "../workspace-apps/socialConnect";
 import { hostedConnectCommandUrl } from "../workspace-apps/screen/screenServices";
 import { appSectionHref, sectionFromSearch } from "./appNav";
+import { requestWhatsAppUnreadRefresh } from "./whatsappUnread";
 import Conversation from "./chat/Conversation";
 import { beginLibraryImagePin, composerScope, settleLibraryImagePin } from "./chat/composerStore";
 import { localizeAppChat } from "./chat/contract";
@@ -1570,7 +1571,13 @@ export default function AppShell({
                   initialMode={wabaInitialMode}
                   inboxHref={section === "connection" || query.get("waba") === "connection" ? appParentHref : null}
                   onUnsupported={() => setWabaFallbackInstallId(installId)}
-                  onSettingsChanged={() => setWabaScreenRevision((n) => n + 1)}
+                  onSettingsChanged={() => {
+                    setWabaScreenRevision((n) => n + 1);
+                    requestWhatsAppUnreadRefresh(installId);
+                  }}
+                  onOpenSetupChat={
+                    viewer.operator === true && !viewer.readOnly ? () => collapseChat(false) : undefined
+                  }
                 />
               ) : isSocial && children && contextAdoptionReady ? (
                 // Social keeps its legacy native workspace (and its

@@ -103,6 +103,113 @@ export type OfficialWhatsAppActionName =
   | "rescope"
   | "disconnect";
 
+export type WabaChatMode = "off" | "read_only" | "mention" | "assist" | "auto";
+export type WabaRuleScope = "chat" | "channel" | "tag" | "default";
+export type WabaUnknownFallback = "acknowledge" | "silent";
+
+export type WabaChatRuleView = {
+  rule_id: string;
+  scope: WabaRuleScope;
+  scope_key: string;
+  mode: WabaChatMode;
+  label: string | null;
+  mention_aliases: string[];
+  updated_by: string;
+  updated_at: number;
+};
+
+export type WabaChatPauseView = {
+  conversation_id: string;
+  paused_until_ms: number;
+  reason: string;
+  paused_by: string;
+  updated_at: number;
+};
+
+export type WabaAiPolicyView = {
+  unknown_fallback: WabaUnknownFallback;
+  acknowledge_template: string;
+  escalation_channel: string | null;
+  updated_by: string;
+  updated_at: number;
+};
+
+export type WabaRoutineSummary = {
+  id: string;
+  name: string;
+  agent_alias: string;
+  status: string;
+  auto_reply_tool_enabled: boolean;
+};
+
+export type WabaAiControlState = {
+  viewer_role: "owner" | "member";
+  rules: WabaChatRuleView[];
+  pauses: WabaChatPauseView[];
+  policy: WabaAiPolicyView | null;
+  routines: WabaRoutineSummary[];
+};
+
+export type WabaDebugTraceView = {
+  trace_id: string;
+  created_at_ms: number;
+  kind: string;
+  conversation_id: string;
+  payload: Record<string, unknown>;
+};
+
+export type WabaDebugStatusView = {
+  viewer_role: "owner";
+  active_provider: WhatsAppProvider | null;
+  rules: WabaChatRuleView[];
+  pauses: WabaChatPauseView[];
+  policy: WabaAiPolicyView | null;
+  routines: WabaRoutineSummary[];
+  traces: WabaDebugTraceView[];
+};
+
+export type WabaDebugTriggerInput =
+  | {
+      action: "simulate_inbound";
+      preset?: "known" | "unknown" | "custom";
+      message?: string;
+      conversation_id?: string;
+      sender?: string;
+      provider?: WhatsAppProvider | null;
+      dry_run?: boolean;
+    }
+  | {
+      action: "simulate_human_reply";
+      conversation_id?: string;
+    }
+  | {
+      action: "clear";
+    };
+
+export type WabaDebugTriggerResult = {
+  ok: true;
+  action: string;
+  dry_run?: boolean;
+  clearedPauses?: number;
+  clearedTraces?: number;
+  pause?: WabaChatPauseView;
+  gate?: {
+    action: "allow" | "suppress";
+    reason: string;
+    effectiveMode: WabaChatMode | null;
+    readOnly: boolean;
+  };
+  policy?: WabaAiPolicyView;
+  routines?: WabaRoutineSummary[];
+  simulated_outcome?: string;
+  delivery_result?: {
+    ok: boolean;
+    matched?: number;
+    results?: Array<{ routineId: string; status: string; reason?: string }>;
+  };
+  trace?: WabaDebugTraceView;
+};
+
 export class WhatsAppActionUncertainError extends Error {
   constructor(message = "The request timed out before confirmation.") {
     super(message);
@@ -546,8 +653,8 @@ export async function runOfficialWhatsAppAction(
 
 async function postJsonMutation<T>(
   path: string,
-  method: "POST" | "PUT",
-  payload: object,
+  method: "POST" | "PUT" | "DELETE",
+  payload: object | null,
   parse: (body: unknown) => T,
   fallbackError: string,
   timeoutMs = MUTATION_TIMEOUT_MS,
@@ -565,11 +672,11 @@ async function postJsonMutation<T>(
             credentials: "same-origin",
             cache: "no-store",
             headers: {
-              "Content-Type": "application/json",
+              ...(payload !== null ? { "Content-Type": "application/json" } : {}),
               "X-Cadence-Board": "1",
               ...sessionHeaders(),
             },
-            body: JSON.stringify(payload),
+            ...(payload !== null ? { body: JSON.stringify(payload) } : {}),
           },
           operation,
         );
@@ -655,4 +762,194 @@ export function whatsappSettingsSummary(snapshot: WhatsAppSettingsSnapshot): {
     }
   }
   return { activeMode: null, statusTone: "muted", statusLabel: "Not set" };
+}
+
+function parseAiPolicy(raw: unknown): WabaAiPolicyView | null {
+  if (!isRecord(raw)) return null;
+  if (raw.unknown_fallback !== "acknowledge" && raw.unknown_fallback !== "silent") return null;
+  return {
+    unknown_fallback: raw.unknown_fallback,
+    acknowledge_template: typeof raw.acknowledge_template === "string" ? raw.acknowledge_template : "",
+    escalation_channel: typeof raw.escalation_channel === "string" ? raw.escalation_channel : null,
+    updated_by: typeof raw.updated_by === "string" ? raw.updated_by : "",
+    updated_at: typeof raw.updated_at === "number" ? raw.updated_at : 0,
+  };
+}
+
+export async function readWabaAiControlState(
+  installId: string,
+  signal?: AbortSignal,
+): Promise<WabaAiControlState | null> {
+  const safeId = assertSafeInstallId(installId);
+  try {
+    return await withPrivateOperation(async (operation) => {
+      const response = await privateFetch(
+        `/api/apps/${safeId}/whatsapp-settings/ai-rules`,
+        {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: sessionHeaders(),
+        },
+        operation,
+      );
+      const body: unknown = await response.json().catch(() => null);
+      operation.assertCurrent();
+      if (!response.ok) {
+        if (response.status === 404 || response.status === 501) return null;
+        throw buildApiError(body, response, "Could not load WABA AI settings.");
+      }
+      if (!isRecord(body) || (body.viewer_role !== "owner" && body.viewer_role !== "member")) {
+        throw new Error("Invalid WABA AI settings payload.");
+      }
+      return {
+        viewer_role: body.viewer_role,
+        rules: Array.isArray(body.rules) ? (body.rules as WabaChatRuleView[]) : [],
+        pauses: Array.isArray(body.pauses) ? (body.pauses as WabaChatPauseView[]) : [],
+        policy: parseAiPolicy(body.policy),
+        routines: Array.isArray(body.routines) ? (body.routines as WabaRoutineSummary[]) : [],
+      };
+    }, signal);
+  } catch (err) {
+    if (isWhatsAppSettingsUnsupported(err)) return null;
+    throw err;
+  }
+}
+
+export async function upsertWabaAiRule(
+  installId: string,
+  input: {
+    scope: WabaRuleScope;
+    scope_key?: string;
+    mode: WabaChatMode;
+    label?: string | null;
+    mention_aliases?: string[];
+  },
+): Promise<WabaChatRuleView> {
+  const safeId = assertSafeInstallId(installId);
+  return postJsonMutation(
+    `/api/apps/${safeId}/whatsapp-settings/ai-rules`,
+    "PUT",
+    input,
+    (body) => {
+      if (!isRecord(body) || !isRecord(body.rule)) throw new Error("Invalid AI rule response.");
+      return body.rule as WabaChatRuleView;
+    },
+    "Could not save WhatsApp AI rule.",
+  );
+}
+
+export async function deleteWabaAiRule(installId: string, ruleId: string): Promise<void> {
+  const safeId = assertSafeInstallId(installId);
+  await postJsonMutation(
+    `/api/apps/${safeId}/whatsapp-settings/ai-rules/${encodeURIComponent(ruleId)}`,
+    "DELETE",
+    null,
+    () => true,
+    "Could not delete WhatsApp AI rule.",
+  );
+}
+
+export async function saveWabaAiPolicy(
+  installId: string,
+  input: {
+    unknown_fallback: WabaUnknownFallback;
+    acknowledge_template?: string;
+    escalation_channel?: string | null;
+  },
+): Promise<WabaAiPolicyView> {
+  const safeId = assertSafeInstallId(installId);
+  return postJsonMutation(
+    `/api/apps/${safeId}/whatsapp-settings/ai-policy`,
+    "PUT",
+    input,
+    (body) => {
+      if (!isRecord(body)) throw new Error("Invalid AI policy response.");
+      const policy = parseAiPolicy(body.policy);
+      if (!policy) throw new Error("Invalid AI policy payload.");
+      return policy;
+    },
+    "Could not save unknown-question fallback policy.",
+  );
+}
+
+export async function setWabaChatPause(
+  installId: string,
+  conversationId: string,
+  input: { action: "pause" | "resume"; duration_minutes?: number; reason?: string },
+): Promise<{ paused: boolean; pause: WabaChatPauseView | null }> {
+  const safeId = assertSafeInstallId(installId);
+  return postJsonMutation(
+    `/api/apps/${safeId}/whatsapp-settings/chats/${encodeURIComponent(conversationId)}/pause`,
+    "POST",
+    input,
+    (body) => {
+      if (!isRecord(body) || typeof body.paused !== "boolean") {
+        throw new Error("Invalid chat pause response.");
+      }
+      return {
+        paused: body.paused,
+        pause: isRecord(body.pause) ? (body.pause as WabaChatPauseView) : null,
+      };
+    },
+    "Could not update AI pause status.",
+  );
+}
+
+export async function readWabaDebugStatus(
+  installId: string,
+  signal?: AbortSignal,
+): Promise<WabaDebugStatusView | null> {
+  const safeId = assertSafeInstallId(installId);
+  try {
+    return await withPrivateOperation(async (operation) => {
+      const response = await privateFetch(
+        `/api/apps/${safeId}/whatsapp-settings/debug/status`,
+        {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: sessionHeaders(),
+        },
+        operation,
+      );
+      const body: unknown = await response.json().catch(() => null);
+      operation.assertCurrent();
+      if (!response.ok) {
+        if (response.status === 404 || response.status === 501) return null;
+        throw buildApiError(body, response, "Could not load WABA debug status.");
+      }
+      if (!isRecord(body)) throw new Error("Invalid WABA debug status payload.");
+      return {
+        viewer_role: "owner",
+        active_provider:
+          body.active_provider === "linked" || body.active_provider === "official"
+            ? body.active_provider
+            : null,
+        rules: Array.isArray(body.rules) ? (body.rules as WabaChatRuleView[]) : [],
+        pauses: Array.isArray(body.pauses) ? (body.pauses as WabaChatPauseView[]) : [],
+        policy: parseAiPolicy(body.policy),
+        routines: Array.isArray(body.routines) ? (body.routines as WabaRoutineSummary[]) : [],
+        traces: Array.isArray(body.traces) ? (body.traces as WabaDebugTraceView[]) : [],
+      };
+    }, signal);
+  } catch (err) {
+    if (isWhatsAppSettingsUnsupported(err)) return null;
+    throw err;
+  }
+}
+
+export async function triggerWabaDebug(
+  installId: string,
+  input: WabaDebugTriggerInput,
+): Promise<WabaDebugTriggerResult> {
+  const safeId = assertSafeInstallId(installId);
+  return postJsonMutation(
+    `/api/apps/${safeId}/whatsapp-settings/debug/trigger`,
+    "POST",
+    input,
+    (body) => {
+      if (!isRecord(body) || body.ok !== true) throw new Error("Invalid WABA debug response.");
+      return body as WabaDebugTriggerResult;
+    },
+    "Could not run WABA debug trigger.",
+  );
 }
