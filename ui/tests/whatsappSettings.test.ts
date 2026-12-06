@@ -932,22 +932,29 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
         "Generate new QR chains reset -> start and renders QR #2",
       );
 
-      // Transition to connected -> Danger zone appears for owner, keeps connection card visible while expanding OTP reset
+      // Transition to connected -> Danger zone accordion appears for owner, keeps connection card visible while expanding OTP reset
       linkedState = "connected";
       qr = null;
       await React.act(async () => {
         buttonWith("Refresh")!.click();
         await flushUi();
       });
-      const dangerSection = container.querySelector(".wa-danger-card");
+      assert(
+        buttonWith("Danger zone") !== undefined && !buttonWith("Reset all conversations"),
+        "owner sees collapsed Danger zone accordion in connected state",
+      );
+      await React.act(async () => {
+        buttonWith("Danger zone")!.click();
+        await flushUi();
+      });
+      const dangerSection = container.querySelector(".wa-danger-rows");
       const resetConvBtn = buttonWith("Reset all conversations");
       assert(
         dangerSection !== null &&
           container.textContent?.includes("Danger zone") &&
-          container.textContent?.includes("Linked device only") &&
           resetConvBtn !== undefined &&
           buttonWith("Disconnect device") !== undefined,
-        "owner sees dedicated Danger zone card with Reset all conversations and Disconnect device",
+        "owner sees Danger zone rows after expanding accordion",
       );
 
       await React.act(async () => {
@@ -1101,7 +1108,15 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
           await flushUi();
         });
         assert(
-          container.querySelector(".wa-danger-card") !== null &&
+          buttonWith("Danger zone") !== undefined,
+          `Danger zone accordion appears in ${stateCase}`,
+        );
+        await React.act(async () => {
+          buttonWith("Danger zone")!.click();
+          await flushUi();
+        });
+        assert(
+          container.querySelector(".wa-danger-rows") !== null &&
             buttonWith("Reset all conversations") !== undefined &&
             (stateCase === "reauthorization_required"
               ? !buttonWith("Disconnect device")
@@ -1110,7 +1125,7 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
         );
       }
 
-      // Member view hides Danger zone & Reset all conversations
+      // Member view hides Danger zone & Reset all conversations even on Connection tab
       viewerRole = "member";
       linkedState = "connected";
       React.act(() => { root.unmount(); });
@@ -1129,7 +1144,11 @@ async function testLinkedQrAndResetConversationsPanel(): Promise<void> {
         );
         await flushUi();
       });
-      assert(!container.querySelector(".wa-danger-card") && !buttonWith("Reset all conversations"), "member does not see Danger zone or Reset all conversations");
+      await React.act(async () => {
+        buttonWith("Connection")?.click();
+        await flushUi();
+      });
+      assert(!container.querySelector(".wa-danger-rows") && !buttonWith("Danger zone") && !buttonWith("Reset all conversations"), "member does not see Danger zone or Reset all conversations");
     } finally {
       React.act(() => { root.unmount(); });
       container.remove();

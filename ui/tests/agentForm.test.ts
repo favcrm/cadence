@@ -1,5 +1,6 @@
 import { formStatus, threadItems, threadRuns, type PendingMessage, type ThreadEntry, type ThreadState } from "../src/features/home/thread";
 import { ACTION_MARK, answeredData, failedCheck, parse, walk, type Comp } from "../src/features/home/formModel";
+import { resolveSurfaceRef } from "../src/features/home/send";
 
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(`agentForm: ${message}`);
@@ -171,5 +172,16 @@ check(failedCheck(email(false), { mail: "" }) === null, "an optional blank email
 check(failedCheck(email(true), { mail: "" }) === "Required.", "a required blank email is refused by required");
 check(failedCheck(email(false), { mail: "not-an-email" }) === "Enter an email address.", "a malformed email is still refused");
 check(failedCheck(email(false), { mail: "qa@example.com" }) === null, "a valid email passes");
+
+// CAD-3070: SurfaceSenderContext supports strict member UUID refs and app seq fallback refs.
+const appSeqOnly = agent(12, "surface", "Setup", "m1", { a2ui: { version: "1.0" } });
+const appUuid = agent(13, "surface", "Setup", "m1", { form: formId, form_seq: 9, a2ui: { version: "1.0" } });
+check(resolveSurfaceRef(appSeqOnly, null)?.id === "12", "owner path resolves seq ref");
+check(resolveSurfaceRef(appSeqOnly, {}) === null, "member sender rejects seq-only surface without form UUID");
+check(resolveSurfaceRef(appSeqOnly, { refKind: "member" }) === null, "explicit member sender rejects seq-only surface");
+check(resolveSurfaceRef(appUuid, { refKind: "member" })?.form === formId, "member sender resolves durable UUID surface");
+check(resolveSurfaceRef(appSeqOnly, { refKind: "app" })?.id === "12", "app sender falls back to seq ref for native/non-UUID entries");
+check(resolveSurfaceRef(appUuid, { refKind: "app" })?.form === formId, "app sender prefers durable UUID ref when present");
+check(resolveSurfaceRef(agent(0, "surface", "Bad"), { refKind: "app" }) === null, "app sender rejects non-positive seq");
 
 console.log("agentForm: ok");

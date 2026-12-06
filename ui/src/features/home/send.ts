@@ -6,10 +6,12 @@ import type { ThreadRef } from "../../lib/types";
 import { MASTER } from "./master";
 import { addPending, newMessageId, settlePending, type PendingAttachment } from "./thread";
 
-/** A member Home supplies its own sender; absence preserves the native/owner path. */
+/** A member or app chat supplies its own sender; absence preserves the native/owner path. */
 export const SurfaceSenderContext = createContext<{
   canSend: boolean;
   draftScope: string;
+  /** `"member"` requires durable UUID `form`/`form_seq`; `"app"` prefers it and falls back to `entry.seq`. */
+  refKind?: "member" | "app";
   send: (text: string, message: string, ref: ThreadRef) => void;
 } | null>(null);
 
@@ -19,6 +21,19 @@ export function memberSurfaceRef(entry: { payload?: Record<string, unknown> | nu
   if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0 ||
       typeof form !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(form)) return null;
   return { kind: "surface", id: String(seq), form };
+}
+
+/** Resolve the answer ref for an A2UI surface under an active sender context. */
+export function resolveSurfaceRef(
+  entry: { seq: number; payload?: Record<string, unknown> | null },
+  sender: { refKind?: "member" | "app" } | null,
+): ThreadRef | null {
+  const seqRef = Number.isSafeInteger(entry.seq) && entry.seq > 0
+    ? ({ kind: "surface", id: String(entry.seq) } as const)
+    : null;
+  if (!sender) return seqRef;
+  if (sender.refKind === "app") return memberSurfaceRef(entry) ?? seqRef;
+  return memberSurfaceRef(entry);
 }
 
 /** Queue `text` to the master: optimistic entry, reconciled by message id.
