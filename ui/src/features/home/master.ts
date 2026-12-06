@@ -325,6 +325,10 @@ export interface ModelOption {
   hasEffortList?: boolean;
   /** Default reasoning effort when omitted, or null. */
   defaultEffort: string | null;
+  /** Whether the model accepts image attachments (`null` when unreported). */
+  supportsImages: boolean | null;
+  /** Maximum images accepted per message (`null` when unreported or disabled). */
+  maxImages: number | null;
   /** `cost_tier` verbatim — Free / Low cost / Paid / unknown. */
   cost: string;
   /** Roles the model may serve (`allowed_for`); empty when unlisted. */
@@ -360,6 +364,11 @@ export function masterModelsOptions(m: MasterModels | null | undefined): MasterM
       efforts: Array.isArray(e.efforts) ? e.efforts.filter((r): r is string => !!str(r)) : [],
       hasEffortList: Array.isArray(e.efforts),
       defaultEffort: str(e.default_effort),
+      supportsImages: typeof e.supports_images === "boolean" ? e.supports_images : null,
+      maxImages:
+        typeof e.max_images === "number" && Number.isSafeInteger(e.max_images) && e.max_images >= 1
+          ? e.max_images
+          : null,
       cost: str(e.cost_tier) ?? "unknown",
       roles: Array.isArray(e.allowed_for) ? e.allowed_for.filter((r): r is string => !!str(r)) : [],
     });

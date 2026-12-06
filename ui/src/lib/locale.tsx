@@ -6099,6 +6099,11 @@ Object.assign(zhTW, {
   "Sub-tasks": "子任務",
   "Sub-task status": "子任務狀態",
   "Depends on": "相依於",
-  "Output": "輸出",
-  "todo": "待辦",
+  Output: "輸出",
+  todo: "待辦",
+  Vision: "視覺",
+  "This model doesn't support images — switch to a vision model to send.":
+    "此模型不支援圖片 — 請切換至支援視覺的模型後再傳送。",
+  "Switch model": "切換模型",
+  "Switch to a vision model to send images": "請切換至支援視覺的模型以傳送圖片",
 });

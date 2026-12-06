@@ -1261,6 +1261,8 @@ export interface MasterModels {
     is_default?: boolean;
     efforts?: string[];
     default_effort?: string | null;
+    supports_images?: boolean;
+    max_images?: number | null;
     cost_tier?: string | null;
     allowed_for?: string[];
   }[];

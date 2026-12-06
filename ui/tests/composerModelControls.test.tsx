@@ -69,6 +69,8 @@ async function main(): Promise<void> {
         is_default: true,
         efforts: [],
         default_effort: null,
+        supports_images: true,
+        max_images: 4,
         cost_tier: "Low cost",
       },
       {
@@ -77,6 +79,8 @@ async function main(): Promise<void> {
         is_default: false,
         efforts: ["low", "medium", "high"],
         default_effort: "low",
+        supports_images: false,
+        max_images: null,
         cost_tier: "Paid",
       },
     ],
@@ -199,6 +203,12 @@ async function main(): Promise<void> {
   assert(
     win.document.body.querySelectorAll(".composer-default-badge").length === 1,
     "renders a single Default badge element across model rows",
+  );
+  const visionBadges = win.document.body.querySelectorAll(".composer-vision-badge");
+  assert(
+    visionBadges.length === 1 &&
+      visionBadges[0]?.closest("button")?.textContent?.includes("deepseek/deepseek-v4.1-flash-1017"),
+    "renders Vision badge only on image-capable models",
   );
   for (const forbidden of ["Fast", "Balanced", "Light", "Low cost", "Paid"]) {
     assert(

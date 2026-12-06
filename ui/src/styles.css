@@ -6166,6 +6166,15 @@ button.turnsource:hover {
   font-size: var(--text-micro);
   font-weight: 500;
 }
+.composer-vision-badge {
+  flex-shrink: 0;
+  padding: .0625rem .375rem;
+  border-radius: .25rem;
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--color-accent);
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
 .composer-pop-check {
   color: var(--color-ok);
   flex-shrink: 0;
