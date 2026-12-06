@@ -33,6 +33,7 @@ interface Props {
    *  menu (CAD-784): sections arrive as data with real hrefs — the
    *  sidebar never invents entries from the bare route. */
   appMenu?: AppNav | null;
+  warmAppOnIntent?: (installId: string, href: string) => boolean;
   /** Pending To do items, for the Home row's badge. */
   homeCount?: number;
   homeCountPartial?: boolean;
@@ -42,7 +43,7 @@ interface Props {
   hiddenScreens?: readonly Screen[];
 }
 
-export default function Sidebar({ screen, navHref, project, projectHref, projects, projectsError, signedIn = null, account, recovery, accountOpen = false, appMenu = null, homeCount = 0, homeCountPartial, noWiki = false, hiddenScreens, collapsed, onExpand }: Props) {
+export default function Sidebar({ screen, navHref, project, projectHref, projects, projectsError, signedIn = null, account, recovery, accountOpen = false, appMenu = null, warmAppOnIntent, homeCount = 0, homeCountPartial, noWiki = false, hiddenScreens, collapsed, onExpand }: Props) {
   const { t } = useLocale();
   const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
   const showTip = (target: EventTarget | null) => {
@@ -76,7 +77,7 @@ export default function Sidebar({ screen, navHref, project, projectHref, project
             cadence<span className="text-ink-400 font-normal"> board</span>
           </span>
         </div>
-        <NavList screen={screen} projectOpen={project !== null} navHref={navHref} appMenu={appMenu} homeCount={homeCount} homeCountPartial={homeCountPartial} noWiki={noWiki} hiddenScreens={hiddenScreens} rail={collapsed} />
+        <NavList screen={screen} projectOpen={project !== null} navHref={navHref} appMenu={appMenu} warmAppOnIntent={warmAppOnIntent} homeCount={homeCount} homeCountPartial={homeCountPartial} noWiki={noWiki} hiddenScreens={hiddenScreens} rail={collapsed} />
         <div className="sidebar-projects" aria-hidden={collapsed || undefined} inert={collapsed || undefined}>
           <div className="sidebar-projects-in">
             <ProjectList project={project} projectHref={projectHref} projects={projects} projectsError={projectsError} />

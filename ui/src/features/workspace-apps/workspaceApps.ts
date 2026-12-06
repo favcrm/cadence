@@ -48,6 +48,8 @@ export interface Installation {
   smtp_custody?: boolean;
   /** Declared screen navigation (`app-screens/v1|v2` single-screen package). */
   navigation?: ScreenNavigation | null;
+  /** The hosted index's routing hint, not a receipt or an approval. */
+  screen_launch_tag?: string | null;
   /** CAD-2710: the screen's declared app views, as far as enum option labels go. Absent on an older daemon. */
   views?: DeclaredView[] | null;
   /** Display translations merged from `listing.i18n` and top-level `i18n`. */
@@ -1001,6 +1003,7 @@ export interface HomeInstallation {
   project?: string;
   tagline?: string; icon?: string;
   navigation?: ScreenNavigation | null;
+  screen_launch_tag?: string | null;
   i18n?: AppDisplayI18n | null;
   /** The readable manifest record, when the row carries one: the
    *  installed version, the bundle's own listing copy and the recorded

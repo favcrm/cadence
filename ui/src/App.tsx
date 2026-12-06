@@ -13,9 +13,10 @@ import { useWhatsAppUnread } from "./features/app-shell/whatsappUnread";
 import { useCanvasChrome } from "./features/canvas/canvasChrome";
 import { noteAppScreen, noteProjectVisit, updateSidebarPrefs, useSidebarPrefs } from "./features/app-shell/sidebarPrefs";
 import { parseAppDisplayI18n } from "./features/workspace-apps/appLocale";
+import { isSocialContent } from "./features/workspace-apps/socialContentSupport";
 import { parseNavigation } from "./features/workspace-apps/screen/screenLifecycle";
 import { useInstallations, type InstallationsState } from "./features/workspace-apps/useInstallations";
-import { APPS_CHANGED_EVENT } from "./features/workspace-apps/workspaceApps";
+import { APPS_CHANGED_EVENT, type Installation } from "./features/workspace-apps/workspaceApps";
 import { appLoadErrorCopy } from "./features/explorer/appErrors";
 import { restoreDetailFocus } from "./features/work-items/focus";
 import { applyDecisionDone, homeNeedIssueId, type HomeDecisionOpen, type MyWorkDraft, type WorkItemOrigin } from "./lib/workItems";
@@ -99,7 +100,18 @@ const AppDetail = lazyRoute(() => import("./features/apps/AppDetail"));
 const Explorer = lazyRoute(() => import("./features/explorer/Explorer"));
 const CatalogDetail = lazyRoute(() => import("./features/explorer/CatalogDetail"));
 const ManageApp = lazyRoute(() => import("./features/explorer/ManageApp"));
-const AppShell = lazyRoute(() => import("./features/app-shell/AppShell"));
+const loadAppShell = () => import("./features/app-shell/AppShell");
+const AppShell = lazyRoute(loadAppShell);
+const warmAppShell = () => { void loadAppShell().catch(() => {}); };
+
+/** Only an ordinary primary route can take the combined scope/mount response. */
+function primaryScreenLaunch(installation: Installation): string | null {
+  if (
+    isSocialContent(installation) ||
+    (installation.name === "waba" && installation.navigation?.default_section === "connection")
+  ) return null;
+  return installation.screen_launch_tag ?? null;
+}
 const WorkspaceApp = lazyRoute(() => import("./features/workspace-apps/WorkspaceApp"));
 const Board = lazyRoute(() => import("./features/projects/Board"));
 const WorkItemDetail = lazyRoute(() => import("./features/work-items/WorkItemDetail"));
@@ -356,6 +368,10 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const search = href.includes("?") ? href.slice(href.indexOf("?")) : "";
   const [activeApp, setActiveApp] = useState<ActiveInstallation | null>(null);
   const onAppScreen = route.screen === "workspaceApp" || route.screen === "workspaceAppKey";
+  // Fetch the route chunk while the installed-app index is being verified.
+  useEffect(() => {
+    if (onAppScreen) warmAppShell();
+  }, [onAppScreen]);
   const setView = useCallback(
     (v: ProjectView) => update((c) => ({ ...c, view: v }), { replace: true }),
     [],
@@ -1228,6 +1244,15 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   }, [onAppsBrowserRoute]);
   const installationsRefreshKey = `${appsVisitTick}:${appsTick}`;
   const installations = useInstallations(listReader, installationsRefreshKey, memberHome ? "home" : "list", meta?.operator === true);
+  const screenLaunchScope = hostedBoard && meta.screen_launch_scope === true;
+  const warmAppOnIntent = (installId: string, href: string): boolean => {
+    if (!screenLaunchScope || href.includes("?")) return false;
+    const installation = installations.list?.find((entry) => entry.install_id === installId);
+    if (!installation || !primaryScreenLaunch(installation)) return false;
+    // Intent can warm static code, never mint a document or action capability.
+    warmAppShell();
+    return true;
+  };
   // A removed or disabled app is not an app to open: drop it from the menu.
   // It stays visible on the Apps surface, which is where it is managed.
   const installed: VerifiedApp[] = useMemo(
@@ -1481,6 +1506,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         screen={screen === "workspaceApp" || screen === "workspaceAppKey" ? "apps" : screen}
         navHref={hrefFor}
         appMenu={appMenu}
+        warmAppOnIntent={warmAppOnIntent}
         homeCount={homeCount}
         homeCountPartial={homeCountPartial}
         project={navProject}
@@ -1602,6 +1628,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               projectOpen={navProject !== null}
               navHref={hrefFor}
               appMenu={appMenu}
+              warmAppOnIntent={warmAppOnIntent}
               homeCount={homeCount}
               homeCountPartial={homeCountPartial}
               label={t("Workspace")}
@@ -2057,7 +2084,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           />
         )}
         {route.screen === "apps" && !route.project && (
-          <Apps key={`${viewer.operator}:${viewer.readOnly}`} viewer={viewer} installationsList={installations.list} hosted={hostedBoard} hostedRemovalEnabled={hostedRemovalEnabled} />
+          <Apps key={`${viewer.operator}:${viewer.readOnly}`} viewer={viewer} installationsList={installations.list} hosted={hostedBoard} hostedRemovalEnabled={hostedRemovalEnabled} warmAppOnIntent={warmAppOnIntent} />
         )}
         {route.screen === "appsExplore" && (
           <Explorer viewer={viewer} />
@@ -2083,6 +2110,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             header={{ breadcrumbs: appBreadcrumbTarget, actions: appActionsTarget }}
             onBack={() => goRoute({ screen: "apps", project: null, name: null })}
             automaticUpdatesEnabled={automaticUpdatesOn}
+            screenLaunchScope={screenLaunchScope}
           />
         )}
         {route.screen === "apps" && route.project && route.name && (
@@ -2396,6 +2424,7 @@ function WorkspaceAppEntry({
   header,
   onBack,
   automaticUpdatesEnabled,
+  screenLaunchScope,
 }: {
   route: Extract<Route, { screen: "workspaceApp" | "workspaceAppKey" }>;
   /** The current query — the `install` pin is read from it. */
@@ -2411,6 +2440,7 @@ function WorkspaceAppEntry({
   header: AppShellHeaderTargets;
   onBack: () => void;
   automaticUpdatesEnabled: boolean;
+  screenLaunchScope: boolean;
 }) {
   const { t } = useLocale();
   if (viewer.operator === null) {
@@ -2528,6 +2558,7 @@ function WorkspaceAppEntry({
       : search;
     return <LegacyAppRedirect href={canonicalPath + pinnedSearch + location.hash} />;
   }
+  const launchTag = screenLaunchScope && !search ? primaryScreenLaunch(installation) : null;
   return (
     <RouteErrorBoundary resetKey={`${installation.install_id}:${appKey}:${search}`} onReload={reloadWithDraft}>
     <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t("Loading apps…")} /></div>}>
@@ -2535,6 +2566,7 @@ function WorkspaceAppEntry({
       key={installation.install_id}
       installId={installation.install_id}
       initialTitle={installation.title || installation.name}
+      screenLaunch={launchTag ? { tag: launchTag, appName: installation.name } : undefined}
       viewer={viewer}
       onInstallation={onInstallation}
       header={header}

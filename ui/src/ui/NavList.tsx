@@ -71,6 +71,7 @@ interface NavListProps {
   navHref: (route: Route) => string;
   /** Host-owned installed-apps menu (CAD-784, CAD-1116), or null before it is known. */
   appMenu?: AppNav | null;
+  warmAppOnIntent?: (installId: string, href: string) => boolean;
   /** Landmark name; the phone menu is "Workspace". */
   label?: string;
   /** The phone menu closes itself when a link is followed. */
@@ -88,7 +89,7 @@ interface NavListProps {
 
 /** The one nav row list: the desktop sidebar and the phone menu both
  *  render it, so there is a single row style. */
-export function NavList({ screen, projectOpen = false, navHref, appMenu = null, label = "Primary", onNavigate, homeCount = 0, homeCountPartial = false, noWiki = false, hiddenScreens, rail = false }: NavListProps) {
+export function NavList({ screen, projectOpen = false, navHref, appMenu = null, warmAppOnIntent, label = "Primary", onNavigate, homeCount = 0, homeCountPartial = false, noWiki = false, hiddenScreens, rail = false }: NavListProps) {
   const { t } = useLocale();
   const items = navItems(noWiki, hiddenScreens);
   const prefs = useSidebarPrefs();
@@ -98,6 +99,9 @@ export function NavList({ screen, projectOpen = false, navHref, appMenu = null, 
   const whatsappUnread = useWhatsAppUnread();
   const channelsUnread = useChannelsUnread();
   const apps = appMenu?.apps ?? [];
+  const warm = (app: AppNavEntry, href: string) => {
+    if (!warmAppOnIntent?.(app.installId, href)) prefetchApp(app);
+  };
   const currentApp = apps.find((a) => a.current) ?? null;
   const totalWaUnread = apps.reduce((sum, app) => {
     const entry = whatsappUnread.get(app.installId);
@@ -200,9 +204,8 @@ export function NavList({ screen, projectOpen = false, navHref, appMenu = null, 
                         <Link
                           href={app.href}
                           onClick={onNavigate}
-                          // CAD-1137 / CAD-2534: hover/focus warms the app's scope or legacy snapshot.
-                          onMouseEnter={() => prefetchApp(app)}
-                          onFocus={() => prefetchApp(app)}
+                          onMouseEnter={() => warm(app, app.href)}
+                          onFocus={() => warm(app, app.href)}
                           className="navlink navlink-sub"
                           title={app.title}
                           aria-current={here && app.current ? (app.sections ? "true" : "page") : undefined}
@@ -250,8 +253,8 @@ export function NavList({ screen, projectOpen = false, navHref, appMenu = null, 
                                 key={s.label}
                                 href={s.href}
                                 onClick={onNavigate}
-                                onMouseEnter={() => prefetchApp(app)}
-                                onFocus={() => prefetchApp(app)}
+                                onMouseEnter={() => warm(app, s.href)}
+                                onFocus={() => warm(app, s.href)}
                                 className="navlink navlink-sub"
                                 aria-current={s.current && app.current ? "page" : undefined}
                               >

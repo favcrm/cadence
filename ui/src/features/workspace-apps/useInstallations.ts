@@ -44,6 +44,7 @@ async function memberRows(signal: AbortSignal, shared: boolean): Promise<Install
       : row.attention?.state === "off" ? "disabled" : undefined,
     project_link: row.project ?? "",
     navigation: row.navigation ?? null,
+    screen_launch_tag: row.screen_launch_tag,
     i18n: row.i18n ?? null,
     listing: row.listing ?? null,
   }) as unknown as Installation);

@@ -12,6 +12,7 @@ import { dropWorkspaceAppSnapshot, readAppScopeFresh, workspaceApps, type AppCon
 import AppLoadingSurface from "../workspace-apps/AppLoadingSurface";
 import { chatScreenFor } from "./chatScreen";
 import { screenTag } from "../workspace-apps/screen/screenProjection";
+import { readScreenLaunch, ScreenLaunchError, type PreparedScreenMount } from "../workspace-apps/screen/screenMount";
 import ScreenUnavailable from "../workspace-apps/screen/ScreenUnavailable";
 import { isSocialContent } from "../workspace-apps/socialContentSupport";
 import { readReturnDrawer, withoutConnectParams, withoutReturnDrawer } from "../workspace-apps/socialConnect";
@@ -32,6 +33,7 @@ import { useLocale } from "../../lib/locale";
 import { InstalledScreenOutlet } from "../workspace-apps/screen/ScreenHost";
 import { CustomerChatLauncher, CustomerHeaderActionsTarget } from "../workspace-apps/screen/ScreenOutlet";
 import ScreenFailurePane from "../workspace-apps/screen/ScreenFailurePane";
+import type { ScreenFailure } from "../workspace-apps/screen/screenFailure";
 import type { ScreenDrawerSize, ScreenNavigation } from "../workspace-apps/screen/screenProtocol";
 import RunLauncher from "./RunLauncher";
 import { parseNavigation, type MediaChatAttach } from "../workspace-apps/screen/screenLifecycle";
@@ -156,6 +158,7 @@ export interface AppShellHeaderTargets {
 export default function AppShell({
   installId,
   initialTitle,
+  screenLaunch,
   viewer,
   children,
   onInstallation,
@@ -164,6 +167,8 @@ export default function AppShell({
   installId: string;
   /** Optional known app title from the board's installation list so breadcrumbs and loading states stay named immediately. */
   initialTitle?: string;
+  /** From the installed-app index; only the response supplies a fresh scope. */
+  screenLaunch?: { tag: string; appName: string };
   viewer: Viewer;
   header?: AppShellHeaderTargets;
   /** Installed screen receives only the trusted native chat handoff and
@@ -239,7 +244,7 @@ export default function AppShell({
   useEffect(() => { if (!screenViewer) purgeDisplayCache(); }, [screenViewer]);
   const [installation, setInstallation] = useState<Installation | null>(null);
   const [contexts, setContexts] = useState<AppContext[]>([]);
-  const [loadFailure, setLoadFailure] = useState<{ key: string; message: string } | null>(null);
+  const [loadFailure, setLoadFailure] = useState<{ key: string; message: string; screen?: ScreenFailure } | null>(null);
   const [requestLoading, setRequestLoading] = useState(true);
   const [completedReceiptKey, setCompletedReceiptKey] = useState<string | null>(null);
   const [generalSetup, setGeneralSetup] = useState<{ key: string; error: string | null } | null>(null);
@@ -556,6 +561,9 @@ export default function AppShell({
     setScopeReload((n) => n + 1);
   }, []);
   const autoScopeRefreshRef = useRef<{ key: string; at: number } | null>(null);
+  const launchHintRef = useRef(screenLaunch);
+  launchHintRef.current = screenLaunch;
+  const preparedMount = useRef<{ key: string; mount: PreparedScreenMount } | null>(null);
   const [launcherRun, setLauncherRun] = useState<{ name: string; contextId: string; installDigest: string; contextRevision: number | null; contextDigest: string | null } | null>(null);
   // Context receipts are per operator/install/selection and per scoped
   // conversation visit. The browser selection only invalidates a receipt;
@@ -570,6 +578,7 @@ export default function AppShell({
     installId,
     viewer.operator,
     screenViewer,
+    viewer.readOnly,
     scopeReload,
     // CAD-2534: initial context adoption derives from the contexts response we
     // just fetched, so keeping `contextId` out avoids a Round-2 re-fetch.
@@ -587,7 +596,8 @@ export default function AppShell({
   const currentReceiptKeyRef = useRef(receiptKey);
   currentReceiptKeyRef.current = receiptKey;
   const currentReadComplete = completedReceiptKey === receiptKey;
-  const loadError = loadFailure?.key === receiptKey ? loadFailure.message : null;
+  const currentFailure = loadFailure?.key === receiptKey ? loadFailure : null;
+  const loadError = currentFailure?.message ?? null;
   const loading = screenViewer
     ? requestLoading || !currentReadComplete
     : requestLoading;
@@ -778,7 +788,26 @@ export default function AppShell({
       };
     }
     setRequestLoading(true);
-    readAppScopeFresh(installId, controller.signal)
+    const hint = launchHintRef.current;
+    const launchHref = hrefRef.current;
+    let ownedMount: PreparedScreenMount | undefined;
+    const readScope = async (): Promise<[Installation, AppContext[]]> => {
+      const mayPrepare = (viewer.operator === true && !viewer.readOnly) || viewer.screenReader === true;
+      if (hint && mayPrepare && !launchHref.includes("?")) {
+        const launch = await readScreenLaunch({ installId, ...hint }, controller.signal);
+        if (launch) {
+          if (isCurrent() && hrefRef.current === launchHref) {
+            ownedMount = launch.mount;
+            preparedMount.current = { key: receiptKey, mount: ownedMount };
+          } else {
+            launch.mount.discard();
+          }
+          return launch.scope;
+        }
+      }
+      return readAppScopeFresh(installId, controller.signal);
+    };
+    readScope()
       .then(([next, nextContexts]) => {
         if (!isCurrent()) return;
         const search = hrefRef.current.split("?")[1] ?? "";
@@ -806,11 +835,13 @@ export default function AppShell({
       .catch((e: unknown) => {
         if (isCurrent()) {
           if (e instanceof ApiError && [401, 403, 404].includes(e.status)) {
+            if (e.status === 401 || e.status === 403) purgeDisplayCache();
             dropWorkspaceAppSnapshot(installId);
           }
           setLoadFailure({
             key: receiptKey,
             message: e instanceof Error ? e.message : "Could not load this app",
+            screen: e instanceof ScreenLaunchError ? e.failure : undefined,
           });
           setCompletedReceiptKey(receiptKey);
         }
@@ -820,9 +851,11 @@ export default function AppShell({
       });
     return () => {
       current = false;
+      ownedMount?.discard();
+      if (preparedMount.current?.key === receiptKey) preparedMount.current = null;
       controller.abort();
     };
-  }, [installId, receiptKey, screenViewer]);
+  }, [installId, receiptKey, screenViewer, viewer.operator, viewer.readOnly, viewer.screenReader]);
 
   // CAD-1519/CAD-1702: an app that mounts a screen (including Social's
   // native workspace) and has no active context gets its General context on
@@ -1489,7 +1522,9 @@ export default function AppShell({
               variant="page"
             />
           )}
-          {loadError && (
+          {currentFailure?.screen ? (
+            <ScreenFailurePane failure={currentFailure.screen} appName={title} onRetry={refreshScope} />
+          ) : loadError && (
             <p className="card px-4 py-5 text-secondary text-fail border-fail/40" role="alert">
               {t(loadError)}{" "}
               <Button size="sm" onClick={() => location.reload()}>
@@ -1605,6 +1640,7 @@ export default function AppShell({
                   onScreenDrawer={canDriveScreen ? onScreenDrawer : undefined} presentation={canDriveScreen && screenDrawer !== null ? "drawer" : "outlet"}
                   drawerTarget={independentOpen ? drawerTarget : null}
                   admitted={receiptReady && contextAdoptionReady && (viewer.operator === true && !viewer.readOnly || viewer.screenReader === true)}
+                  preparedMount={preparedMount.current?.key === receiptKey ? preparedMount.current.mount : undefined}
                   allowCrmLinkage={installation.name === "waba" && canDriveScreen}
                   onRefreshScope={autoRefreshScope}
                   suppressLoadingOverlay={true}

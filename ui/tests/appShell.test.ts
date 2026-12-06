@@ -819,6 +819,101 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
   }
 }
 
+// Drive the ordinary outlet with a hosted member's scope. A usable frame, not
+// the loading indicator, is the result of a single negotiated request.
+{
+  const id = "install-launch";
+  const base = `/api/app-installations/${id}`;
+  const mount = `${base}/screens/main/mount`;
+  const { dropWorkspaceAppSnapshot, writeWorkspaceAppSnapshot } = require("../src/features/workspace-apps/workspaceApps") as typeof import("../src/features/workspace-apps/workspaceApps");
+  const digest = `sha256:${"a".repeat(64)}`;
+  const installation: Parameters<typeof writeWorkspaceAppSnapshot>[1]["installation"] = {
+    ...generic, install_id: id, digest, executable: true, capabilities: {},
+    storage_kind: "workspace", project_link: null, guide: "", summary: "",
+    approval: { state: "approved" }, files: ["screens/main/screens.json"],
+  };
+  const contexts = [{
+    id: "default", install_id: id, digest, revision: 1, state: "active",
+    config: { schema: 1, label: "Reports", input_defaults: {} },
+  }];
+  const legacyReceipt = {
+    mount: `/api/app-screen/${"b".repeat(64)}`, generation: 1, bridge_nonce: "c".repeat(64), tag: "main",
+  };
+  const receipt = {
+    ...legacyReceipt,
+    host_contract: "screen-records.v1",
+    install_id: id, context_id: "default", digest,
+    action_token: "d".repeat(64), tools: [], operations: ["records.list"],
+    display_session_key: "e".repeat(64), display_scope_key: "f".repeat(64),
+    navigation: null, remote_images: [],
+  };
+  const previousFetch = globalThis.fetch;
+  try {
+    for (const test of ["fast", "cached prior digest", "fast legacy", "older host", "ineligible", "owner only", "scope changed"] as const) {
+      const surface = document.createElement("div");
+      document.body.append(surface);
+      const launchRoot = createRoot(surface);
+      const calls: string[] = [];
+      if (test === "cached prior digest") {
+        writeWorkspaceAppSnapshot(id, {
+          installation: { ...installation, digest: `sha256:${"c".repeat(64)}` },
+          contexts, runs: [], effects: [], agents: [], bindings: [], connections: [],
+        });
+      }
+      globalThis.fetch = (async (input, init) => {
+        const path = String(input);
+        if (path === mount) {
+          const negotiated = new Headers(init?.headers).get("X-Cadence-Screen-Launch") === "scope-v1";
+          calls.push(negotiated ? "launch" : "mount");
+          if (!negotiated) return json(receipt, 201);
+          if (test === "ineligible") return json({ code: "screen_launch_scope_unavailable" }, 409);
+          if (test === "owner only") return json({ error: { code: "owner_required" } }, 403);
+          return json({
+            scope: { installation, contexts },
+            receipt: test === "fast legacy" ? legacyReceipt
+              : test === "scope changed" ? { ...receipt, context_id: "other" } : receipt,
+          }, 201);
+        }
+        if (path === base) { calls.push("detail"); return json(installation); }
+        if (path === `${base}/contexts`) { calls.push("contexts"); return json({ contexts }); }
+        return previousFetch(input, init);
+      }) as typeof fetch;
+      try {
+        await React.act(async () => {
+          navigate("/apps/reports");
+          launchRoot.render(React.createElement(AppShell, {
+            installId: id,
+            initialTitle: "Reports",
+            viewer: { operator: false, readOnly: false, screenReader: true },
+            screenLaunch: test === "older host" ? undefined : { appName: "reports", tag: "main" },
+          }));
+        });
+        const frame = () => surface.querySelector<HTMLIFrameElement>("iframe");
+        if (test === "owner only" || test === "scope changed") {
+          const pane = surface.querySelector("[data-screen-pane]");
+          const error = test === "owner only" ? "Only workspace owners can open Reports." : "The app did not finish loading.";
+          assert(pane?.textContent?.includes(error), `${test}: use the existing screen failure presenter`);
+          equal(Boolean(pane?.querySelector("button")), test !== "owner only", `${test}: only offer useful recovery actions`);
+          assert(!frame(), `${test}: no frame`);
+          equal(calls, ["launch"], `${test}: no second request to bypass the result`);
+        } else {
+          equal(new URL(frame()?.src ?? location.href).pathname, receipt.mount, `${test}: the receipt's frame is mounted`);
+          equal(frame()?.getAttribute("sandbox"), "allow-scripts", `${test}: the frame stays sandboxed`);
+          equal(calls, test === "older host" ? ["detail", "contexts", "mount"]
+            : test === "ineligible" ? ["launch", "detail", "contexts", "mount"] : ["launch"],
+          `${test}: startup does not request the same scope or mount twice`);
+        }
+      } finally {
+        await React.act(async () => { launchRoot.unmount(); });
+        surface.remove();
+        dropWorkspaceAppSnapshot(id);
+      }
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+}
+
 console.log("app shell checks passed");
 }
 void main();

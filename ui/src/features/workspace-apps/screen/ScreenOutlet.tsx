@@ -6,6 +6,7 @@ import { requestTextAssist, textAssistAvailable } from "../../../lib/textAssist"
 import { admitsWhatsAppComposer, admitsWhatsAppMediaDownload, compareShellVersions, parseMount, ScreenChannel, shellVersion, type AssetLoader, type MediaChatAttach, type ScreenActions } from "./screenLifecycle";
 import type { ScreenFailure, ScreenPaneState } from "./screenFailure";
 import { invokeTool, revokeTool } from "./screenActions";
+import { mountRefusalCode, requestScreenMount, type PreparedScreenMount } from "./screenMount";
 import { type SlotView } from "./screenSlot";
 import ScreenSlotLayer from "./ScreenSlotLayer";
 import ScreenAudioModal from "./ScreenAudioModal";
@@ -103,14 +104,6 @@ export function CustomerChatButton({ recordId, launch }: {
   </div>;
 }
 
-/** The tenant's structured refusal carries `error.code`; anything else is null. */
-function mountRefusalCode(body: unknown): string | null {
-  if (!body || typeof body !== "object" || Array.isArray(body) || !("error" in body)) return null;
-  const error = body.error;
-  if (!error || typeof error !== "object" || Array.isArray(error) || !("code" in error)) return null;
-  return typeof error.code === "string" ? error.code : null;
-}
-
 /** App code lives in its independently installed bundle, never in the board.
  *
  *  CAD-1777 — a PRIMARY outlet stays in its normal layout box for its whole
@@ -141,7 +134,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export default function ScreenOutlet({ projection, fallback, renderFailure, onRefreshScope, loadAsset, actions, onMounted, onToolInvoked, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, presentation, readOnly = false, allowCrmLinkage = false, route, surfaceRole = "primary", drawerSurface, drawerSize, drawerTarget, parentActionToken, drawerContext, restoreDrawer, onRestoreDrawerConsumed, socialSources, socialVisit, suppressLoadingOverlay = false, onStateChange }: {
+export default function ScreenOutlet({ projection, fallback, renderFailure, onRefreshScope, loadAsset, actions, onMounted, onToolInvoked, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, presentation, readOnly = false, allowCrmLinkage = false, route, surfaceRole = "primary", drawerSurface, drawerSize, drawerTarget, parentActionToken, drawerContext, restoreDrawer, onRestoreDrawerConsumed, socialSources, socialVisit, suppressLoadingOverlay = false, onStateChange, preparedMount }: {
   projection: ScreenPush; fallback: ReactNode;
   /** Render the specific pane for a mount failure; absent keeps `fallback`. */
   renderFailure?: ScreenFailurePane;
@@ -209,6 +202,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   suppressLoadingOverlay?: boolean;
   /** Observe mount lifecycle transitions ("loading" | "ready" | "fallback") without remounting. */
   onStateChange?: (state: "loading" | "ready" | "fallback") => void;
+  /** A one-use handoff for this primary outlet only; retries still request a fresh mount. */
+  preparedMount?: PreparedScreenMount;
 }) {
   const { t, locale } = useLocale();
   const customerChat = useContext(CustomerChatLauncher);
@@ -424,6 +419,11 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     // The live mount's action token, held host-side for invoke relay and
     // revoked on teardown so a stale mount's handle cannot be reused.
     let actionToken: string | null = null;
+    const releaseActionToken = () => {
+      const token = actionToken;
+      actionToken = null;
+      if (token && generation === privateSessionGeneration() && privateReadsAllowed()) void revokeTool(token);
+    };
     let selectionSeq = 0;
     let selectedReceipt: { id: string; revision: number; receipt: string; expires: number } | null = null;
     let cleared = false;
@@ -671,33 +671,28 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
       let pending: ScreenFailure = { kind: "frame_unavailable" };
       try {
         const current = latest.current;
-        const response = await privateFetch(`/api/app-installations/${encodeURIComponent(current.install_id)}/screens/${encodeURIComponent(current.tag)}/mount`, {
-          method: "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
-          headers: {
-            "Content-Type": "application/json", "X-Cadence-Board": "1", ...sessionHeaders(),
-            // Older shells cannot parse a receipt containing this hosted verb.
-            ...(current.installation.name === "meeting-minutes" ? { "X-Cadence-Minutes-Review": "1" } : {}),
-          },
-          // The mount body is closed (`{context_id?, parent_action_token?}`)
-          // on every host — the native board refuses an unknown field, so the
-          // pick never rides here; it travels on the frame URL and in the live
-          // message below. CAD-1777 — a drawer child's mount names its proved
-          // parent by the primary's host-private token, alongside the same
-          // context. The token is never rendered, pushed or put on a port.
-          body: JSON.stringify({
-            ...(current.context_id ? { context_id: current.context_id } : {}),
-            ...(parentActionToken ? { parent_action_token: parentActionToken } : {}),
-          }),
-        }, session);
-        if (!response.ok) {
-          if ([401, 403].includes(response.status)) purgeDisplayCache();
-          pending = { kind: "refused", status: response.status, code: mountRefusalCode(await response.json().catch(() => null)) };
-          throw new Error("Screen mount refused");
+        let mountReceipt = primary && !readOnly && !parentActionToken && !route
+          ? preparedMount?.take(current, session) ?? null
+          : null;
+        if (!mountReceipt) {
+          const response = await requestScreenMount({
+            installId: current.install_id,
+            tag: current.tag,
+            appName: current.installation.name,
+            contextId: current.context_id,
+            parentActionToken,
+          }, session);
+          if (!response.ok) {
+            if ([401, 403].includes(response.status)) purgeDisplayCache();
+            pending = { kind: "refused", status: response.status, code: mountRefusalCode(await response.json().catch(() => null)) };
+            throw new Error("Screen mount refused");
+          }
+          mountReceipt = parseMount(await response.json(), current.tag);
         }
-        const mountReceipt = parseMount(await response.json(), current.tag);
         const receipt = mountReceipt && readOnly ? readOnlyReceipt(mountReceipt) : mountReceipt;
         if (!receipt) { pending = { kind: "invalid_receipt" }; throw new Error("Invalid screen mount receipt"); }
         session.assertCurrent();
+        actionToken = receipt.action_token ?? null;
         if (receipt.host_contract === "screen-records.v1" && (receipt.install_id !== current.install_id || receipt.context_id !== current.context_id || receipt.digest !== current.digest)) {
           if (
             receipt.install_id === current.install_id &&
@@ -710,7 +705,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
             if (refreshedDigestRef.current !== refreshKey) {
               refreshedDigestRef.current = refreshKey;
               if (refreshScopeRef.current(receipt.digest) !== false) {
-                if (receipt.action_token) void revokeTool(receipt.action_token);
+                releaseActionToken();
                 retired = true;
                 return;
               }
@@ -720,6 +715,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
           throw new Error("Screen receipt scope changed");
         }
         if (receipt.min_shell && compareShellVersions(receipt.min_shell, shellVersion) > 0) {
+          releaseActionToken();
           fail({ kind: "needs_host_update", required: receipt.min_shell, current: shellVersion });
           return;
         }
@@ -730,7 +726,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
           receipt.operations.includes("records.update");
         navigationCallbacks.current.onMounted?.({ hostContract: receipt.host_contract ?? null });
         if (receipt.host_contract === "screen-records.v1") {
-          await hydrateDisplaySession(receipt.display_session_key!);
+          await hydrateDisplaySession(receipt.display_session_key!, receipt.operations);
           session.assertCurrent();
           if (!isCurrent() || !container.current) return;
           setRemoteImages(receipt.remote_images ?? []);
@@ -887,7 +883,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         // rendered into the frame and never crosses the MessagePort — a
         // `tool` op only carries alias/input/request_id, and the host
         // appends this token on the invoke relay.
-        actionToken = receipt.action_token ?? null;
+        // Ownership was taken at receipt validation, before further asynchronous work.
         actionTokenRef.current = actionToken;
         if (actionToken && !readOnly) {
           inlineAudio = createScreenAudioSession({
@@ -1187,6 +1183,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         }
         armHandshakeTimer();
       } catch {
+        releaseActionToken();
         if (!retired && !session.signal.aborted && !controller.signal.aborted && privateReadsAllowed() && generation === privateSessionGeneration()) {
           owned?.close(); container.current?.replaceChildren(); fail(pending);
         }
@@ -1231,11 +1228,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
       // Retire the mount's action handle server-side so a torn-down or
       // remounted screen's token cannot be replayed. Best-effort — the
       // daemon's own consume/supersede already refuses a stale mount.
-      if (actionToken) {
-        const token = actionToken;
-        actionToken = null;
-        void revokeTool(token);
-      }
+      releaseActionToken();
     };
   }, [scope, attempt]);
   // A pick change while the screen is open: post it to the frame, which
