@@ -110,6 +110,9 @@
 
 .cv-body { position: relative; flex: 1; min-height: 0; overflow: auto; background: var(--color-ink-900); padding: 12px; display: flex; flex-direction: column; }
 .cv-agent-surface { min-width: 0; overflow-x: hidden; gap: 1rem; }
+.cv-agent-surface-status { align-self: flex-end; }
+.cv-agent-surface .surface-seg { flex-wrap: wrap; min-inline-size: 0; max-inline-size: 100%; }
+.cv-agent-surface .surface-seg button { min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 .cv-agent-surface .surface-tbl-flush { min-width: 0; margin-inline: 0; }
 @container cv-main (max-width: 480px) {
   .cv-agent-surface .surface-cmp-grid { grid-template-columns: minmax(0, 1fr); }

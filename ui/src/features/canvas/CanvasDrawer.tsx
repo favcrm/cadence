@@ -959,7 +959,7 @@ export default function CanvasDrawer({
                   tabRow={tabbed ? (showBrowser ? null : tabActions) : undefined}
                 />
                 <div className="cv-body cv-agent-surface" data-canvas-body>
-                  <AgentSurfaceSnapshot view={x.agentSurface.view} onOpenIssue={(id) => openIssueView({ issue: id })} />
+                  <AgentSurfaceSnapshot key={x.id} view={x.agentSurface.view} onOpenIssue={(id) => openIssueView({ issue: id })} />
                 </div>
               </>
             ) : x.transcript ? (

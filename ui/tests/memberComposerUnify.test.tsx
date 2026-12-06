@@ -564,36 +564,48 @@ async function main(): Promise<void> {
   await React.act(async () => { readOnlyRoot.unmount(); });
 
   // A member's projected history supplies identity, never the model's reusable surfaceId.
-  const snapshot = (title: string, form: string | null, content: Record<string, unknown>) => ({
+  const snapshot = (title: string, form: string | null, content: Record<string, unknown>, auxiliary?: string) => ({
     id: `csrid_${title}`, role: "agent", kind: "surface", text: title,
     payload: {
       ...(form ? { form } : {}),
       a2ui: { createSurface: {
         surfaceId: "same-model-id", catalogId: "https://cadencecloud.app/catalogs/chat/v2.json",
         components: [
-          { id: "root", component: "Column", children: ["title", "content"] },
+          { id: "root", component: "Column", children: auxiliary ? ["title", "content", "auxiliary"] : ["title", "content"] },
           { id: "title", component: "Text", text: title },
           { id: "content", ...content },
+          ...(auxiliary ? [{ id: "auxiliary", component: auxiliary }] : []),
         ],
       } },
     },
   });
-  const metric = { component: "MetricStrip", windows: [
-    { window: "Day", kpis: [{ label: "Checked", value: "2" }] },
+  const checked = [{ label: "Checked", value: "2" }];
+  const metric = { component: "MetricStrip", items: checked, windows: [
+    { window: "Day", kpis: checked },
     { window: "Week", kpis: [{ label: "Checked", value: "7" }] },
   ] };
+  const table = {
+    component: "DataTable", filterColumn: "group", disclosureKey: "note", totalCount: 12,
+    columns: [{ key: "item", label: "Check", sortable: true }, { key: "group", label: "Group" }],
+    rows: [
+      { item: "Zulu", group: "Hot", note: "Zulu detail" },
+      { item: "Alpha", group: "Hot", note: "Alpha detail" },
+      { item: "Other", group: "Cold", note: "Other detail" },
+    ],
+  };
   historyEntries = [
     snapshot("Signal", "01234567-89ab-4def-8123-456789abc001", metric),
-    snapshot("Checks", "01234567-89ab-4def-8123-456789abc002", {
-      component: "DataTable", filterColumn: "group",
-      columns: [{ key: "item", label: "Check", sortable: true }],
-      rows: [{ item: "Zulu", group: "Hot" }, { item: "Alpha", group: "Hot" }, { item: "Other", group: "Cold" }],
-    }),
+    snapshot("Checks", "01234567-89ab-4def-8123-456789abc002", table),
     snapshot("Choices", "01234567-89ab-4def-8123-456789abc003", {
       component: "OptionCompare", options: [{ id: "first", title: "First" }, { id: "second", title: "Second" }],
     }),
     snapshot("Legacy snapshot", null, metric),
     snapshot("Unsupported snapshot", "01234567-89ab-4def-8123-456789abc004", { component: "Badge" }),
+    snapshot("Malformed metric", "01234567-89ab-4def-8123-456789abc005", { component: "MetricStrip" }),
+    snapshot("Mixed metric", "01234567-89ab-4def-8123-456789abc006", metric, "Badge"),
+    snapshot("Fixed window", "01234567-89ab-4def-8123-456789abc007", { component: "MetricStrip", window: "Previous month", items: checked }),
+    snapshot("Second table", "01234567-89ab-4def-8123-456789abc008", { ...table, rows: [{ item: "Second check", group: "Hot", note: "Second detail" }] }),
+    snapshot("Empty table", "01234567-89ab-4def-8123-456789abc009", { ...table, rows: [], totalCount: 0 }),
   ];
   const canvasRoot = await mountMemberSurface(`${scope}:canvas`, true);
   const canvasDrawer = () => host.querySelector<HTMLElement>("[data-canvas-drawer]");
@@ -607,8 +619,8 @@ async function main(): Promise<void> {
   const checks = buttonIn(host, "Open in canvas: Checks");
   const choices = buttonIn(host, "Open in canvas: Choices");
   assert(signal && checks && choices && !canvasDrawer() &&
-    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 3,
-  "only supported, identified read-only history cards offer an explicit open");
+    host.querySelectorAll('button[aria-label^="Open in canvas:"]').length === 6,
+  "only complete, supported, identified read-only history cards offer Open; legitimate empty tables still qualify");
   const openedFrom = requests.length;
   await click(signal);
   await click(signal);
@@ -618,20 +630,33 @@ async function main(): Promise<void> {
   await click(checks);
   await click(buttonIn(canvasDrawer(), "Hot"));
   await click(buttonIn(canvasDrawer(), "Check"));
-  const tableRows = Array.from(checks.closest("section")?.querySelectorAll("tbody td") ?? []).map((cell) => cell.textContent);
+  const tableRows = Array.from(checks.closest("section")?.querySelectorAll("tbody td:first-child") ?? []).map((cell) => cell.firstChild?.textContent);
   assert(JSON.stringify(tableRows) === JSON.stringify(["Alpha", "Zulu"]),
     "Canvas table filter and sort also change the originating table");
+  assert(canvasDrawer()?.textContent?.includes("2 of 12"), "Canvas distinguishes displayed rows from the full result");
+  const firstDisclosure = canvasDrawer()?.querySelector<HTMLDetailsElement>("details");
+  assert(firstDisclosure, "the first table offers row details");
+  firstDisclosure.open = true;
+  await click(buttonIn(host, "Open in canvas: Second table"));
+  const secondDisclosure = canvasDrawer()?.querySelector<HTMLDetailsElement>("details");
+  assert(secondDisclosure && !secondDisclosure.open, "switching tables does not carry over the other table's disclosure");
+  await click(buttonIn(host, "Open in canvas: Fixed window"));
+  assert(canvasDrawer()?.textContent?.includes("Previous month"), "Canvas shows the fixed metrics timeframe without a selector");
   await click(choices);
   await click(buttonIn(canvasDrawer(), "Second"));
   assert(buttonIn(choices.closest("section"), "Second")?.getAttribute("aria-pressed") === "true",
     "comparison highlight is shared with the originating card");
-  assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 3, "each stored card has one tab despite sharing a model id");
+  assert(canvasDrawer()?.querySelectorAll('[role="tab"]').length === 5, "each opened stored card has one tab despite sharing a model id");
   assert(requests.length === openedFrom, "opening and using snapshots issues no request or reply");
   await React.act(async () => { pausePrivateReads(); });
   assert(!canvasDrawer(), "a private-read pause immediately removes snapshots from the drawer");
   await click(signal);
   assert(!canvasDrawer(), "a stale open cannot reveal a snapshot during a private-read pause");
+  allowPrivateReads();
+  await click(signal);
+  assert(canvasDrawer(), "the same authenticated scope can reopen after the pause ends");
   await React.act(async () => { resetPrivateSession(); });
+  assert(!canvasDrawer(), "confirmed identity reset independently closes open snapshots");
   await React.act(async () => { canvasRoot.unmount(); });
   allowPrivateReads();
   const previousConversation = conversationId;

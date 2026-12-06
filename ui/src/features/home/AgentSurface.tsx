@@ -167,7 +167,12 @@ function SurfaceFrame({ snapshot, kind, density, title, label, status, icon, hea
   headerAction?: ReactNode;
   children: ReactNode;
 }) {
-  if (snapshot) return <>{children}</>;
+  if (snapshot) {
+    return <>
+      {status && <span className="turncard-status cv-agent-surface-status" data-tone={status.tone}>{status.text}</span>}
+      {children}
+    </>;
+  }
   return (
     <TurnCard kind={kind} density={density} className="card surface-card" data-kind={`surface-${kind}`}
       label={title ? `${label}: ${title}` : label} kindLabel={label} subject={title ?? undefined}
@@ -199,7 +204,7 @@ function MetricsCard({ surface, controls, density, snapshot, headerAction }: Rea
   return (
     <SurfaceFrame
       kind="metrics" density={density} snapshot={snapshot} title={title} label={t("Metrics")}
-      status={badge ? { text: badge, tone: "info" } : undefined} headerAction={headerAction}
+      status={badge && (!snapshot || windows.length <= 1) ? { text: badge, tone: "info" } : undefined} headerAction={headerAction}
       icon={
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
           <path d="M2.5 13.5h11M4.5 11V7.5M8 11V4.5M11.5 11V6" />
