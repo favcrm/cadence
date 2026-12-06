@@ -5,7 +5,8 @@ import type { CorrectionCitation } from "./knowledge";
 import { splitPath } from "./paths";
 
 const REVISION = /^(?:fnv1a:[0-9a-f]{16}|[0-9a-f]{40}|[0-9a-f]{64})$/;
-const WIKI_ROOT = /^(?:global|projects|agents|users)\//;
+const WIKI_ROOT = /^(?:global|projects|agents|users)(?:\/|$)/;
+const WIKI_BASE = "http://wiki.invalid";
 
 export function safeWikiPath(path: string): string | null {
   // Hosted reads may return spaces or Unicode in a canonical path. Reject
@@ -38,11 +39,16 @@ export function isWikiRevisionHref(href: string): boolean {
   if (!href.startsWith("/wiki/")) return false;
   const query = href.indexOf("?");
   if (query < 0) return false;
-  const params = new URLSearchParams(href.slice(query + 1));
-  const at = params.get("at");
+  // The router reads the URL query, never an apparent selector in the fragment.
+  const at = new URL(href, WIKI_BASE).searchParams.get("at");
   if (!at || !safeRevision(at)) return false;
   const path = href.slice("/wiki/".length, query).split("/").map((part) => {
-    try { return decodeURIComponent(part); } catch { return ""; }
+    try {
+      const decoded = decodeURIComponent(part);
+      return decoded.includes("/") ? "" : decoded;
+    } catch {
+      return "";
+    }
   }).join("/");
   return safeWikiPath(path) !== null;
 }
@@ -54,7 +60,10 @@ interface FoundCitation {
   label: string;
 }
 
-const CITE = /((?:global|projects|agents|users)\/[\p{L}\p{N}\p{M}._~/-]+)\s+@\s+(?:rev\s+)?((?:fnv1a:)?[0-9a-f]+)(?![\p{L}\p{N}_])/giu;
+// An unquoted candidate with multiple roots could include prose or one
+// filename. Consume the full candidate and refuse it, never link a suffix.
+const CITE = /(?<![\p{L}\p{N}\p{M}._~/-])(?:"([^"\r\n]+)"|((?:global|projects|agents|users)(?:\/[\p{L}\p{N}\p{M}._~/-]+(?: +[\p{L}\p{N}\p{M}._~/-]+)*)?))[ \t]+@[ \t]+(?:rev[ \t]+)?((?:fnv1a:)?[0-9a-f]+)(?![\p{L}\p{N}_])/giu;
+const AMBIGUOUS_ROOT = / +(?:global|projects|agents|users)\//i;
 
 function cleanSection(value: string | undefined): string | undefined {
   const cut = value?.split(/\.\s/)[0]?.trim().replace(/[.,;:]+$/, "").trim();
@@ -66,8 +75,10 @@ function cleanSection(value: string | undefined): string | undefined {
 export function citationsIn(text: string): FoundCitation[] {
   const found: FoundCitation[] = [];
   for (const match of text.matchAll(CITE)) {
-    const path = safeWikiPath(match[1].replace(/\/+$/, ""));
-    const revision = safeRevision(match[2]);
+    const quoted = match[1];
+    if (quoted === undefined && AMBIGUOUS_ROOT.test(match[2])) continue;
+    const path = safeWikiPath(quoted ?? match[2].replace(/\/+$/, ""));
+    const revision = safeRevision(match[3]);
     if (match.index === undefined || !path || !revision) continue;
     let end = match.index + match[0].length;
     const rest = text.slice(end);
@@ -92,6 +103,11 @@ export function citationsIn(text: string): FoundCitation[] {
 export function sharedCollectionCitations(text: string): { root: string; citations: CorrectionCitation[] } | { error: string } {
   const citations = citationsIn(text).map((item) => item.citation);
   if (citations.length === 0) return { error: "The visible answer cites no shared-collection revision." };
+  // Hosted SHA-256 revisions are valid links, but the hosted Wiki does not
+  // implement the native correction endpoint or its revision workflow.
+  if (citations.some(({ revision }) => revision.length === 64)) {
+    return { error: "Reporting corrections for hosted Wiki revisions is unavailable." };
+  }
   let root: string | null = null;
   for (const cite of citations) {
     const collection = collectionRoot(cite.path);
@@ -117,7 +133,6 @@ export function citationSpans(text: string): FoundCitation[] {
  * (a scheme, another host, a bare fragment, a climb out of `/wiki/`) returns
  * null, so the caller keeps its safe external-link handling.
  */
-const WIKI_BASE = "http://wiki.invalid";
 export function wikiLinkHref(pagePath: string, href: string): string | null {
   if (!href || href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href)) return null;
   let url: URL;

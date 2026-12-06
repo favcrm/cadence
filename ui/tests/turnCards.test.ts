@@ -28,7 +28,7 @@ check(parseToolCall('wiki_read {"path":') === null, "broken JSON is not a call")
 {
   const sources = turnSources([
     { ...call('wiki_read {"path":"global/refunds.md"}'), payload: { tool_use_id: "read-1" } },
-    result('{"path":"global/refunds.md","kind":"text","rev":"fnv1a:0123456789abcdef","text":"..."}', { tool_use_id: "read-1" }),
+    result('{"path":"global/refunds.md","kind":"text","rev":"fnv1a:0123456789abcdef","text":"...","range":{"offset":0,"bytes":3,"total":6}}', { tool_use_id: "read-1" }),
     call('board_read_issue {"id":"CAD-12"}'),
     call('chat_attachment_read {"id":"chf-0123456789abcdef0123456789abcdef","offset":0}'),
     call('chat_attachment_read {"id":"chf-0123456789abcdef0123456789abcdef","offset":51200}'),
@@ -41,9 +41,16 @@ check(parseToolCall('wiki_read {"path":') === null, "broken JSON is not a call")
     call('app_call {"app":"crm","operation":"records.show","args":"{}"}'),
     call('wiki_search {"query":"refunds"}'),
     { ...call('wiki_read {"path":"global/refunds.md","offset":3}'), payload: { tool_use_id: "read-2" } },
-    result('{"path":"global/refunds.md","kind":"text","rev":"fnv1a:0123456789abcdef","text":"..."}', { tool_use_id: "read-2" }),
+    result('{"path":"global/refunds.md","kind":"text","rev":"fnv1a:0123456789abcdef","text":"...","range":{"offset":3,"bytes":3,"total":6}}', { tool_use_id: "read-2" }),
     prose("I read [the refunds page](wiki:policies/refunds) and CAD-99."),
   ]);
+  const restoredRoot = turnSources([
+    { ...call('wiki_read {"path":"global"}'), payload: { tool_use_id: "root-text" } },
+    result('{"path":"global","kind":"text","rev":"fnv1a:0123456789abcdef","text":"Legacy root","range":{"offset":0,"bytes":11,"total":11}}', { tool_use_id: "root-text" }),
+    { ...call('wiki_read {"path":"projects"}'), payload: { tool_use_id: "root-dir" } },
+    result('{"path":"projects","kind":"dir"}', { tool_use_id: "root-dir" }),
+  ]);
+  check(restoredRoot.map(({ target }) => target).join() === "global", "a readable legacy root file makes a chip; a directory does not");
   check(
     JSON.stringify(sources.map((s) => `${s.kind}:${s.label}`)) ===
       JSON.stringify(["wiki:global/refunds.md", "issue:CAD-12", "attachment:chf-01234567…", "artifact:art-1", "web:example.com", "app:crm · c1"]),

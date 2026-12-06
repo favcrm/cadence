@@ -674,8 +674,10 @@ titles, headings and ~4 KiB chunks) and returns candidates, not evidence.
    directly first. Add corroboration or comparisons only after you have read
    those sources in this turn, and omit any extra you did not check. Every
    citation must include the canonical wiki path and revision exactly as
-   `<wiki path> @ rev <rev>`, plus a known section/page locator where available;
-   a document title or version with a revision cannot replace the path. Cite
+   `<wiki path> @ rev <rev>`, plus a known section/page locator where available.
+   Quote a path that could be ambiguous in prose, for example
+   `"projects/demo/Team global/guide.md" @ rev <rev>`. A document title or
+   version with a revision cannot replace the path. Cite
    each material claim with its date, owner and status
    where recorded. A citation supports a claim only from a source version you
    read in this turn; a note such as "I did not read X" or "I did not

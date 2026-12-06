@@ -77,8 +77,23 @@ async function main() {
       call('wiki_read {"path":"global/refused.md"}', "refused"), result("refused", receipt("global/refused.md", retained), { refused: true }),
       call('wiki_read {"path":"global/failed.md"}', "failed"), result("failed", receipt("global/failed.md", retained), { is_error: true }),
       call('wiki_read {"path":"global/unpaired.md"}', "pending"), result("wrong", receipt("global/unpaired.md", retained)),
+      call('wiki_read {"path":"global/incomplete.md"}', "incomplete"),
+      result("incomplete", { kind: "text", path: "global/incomplete.md", rev: retained }),
+      call('wiki_read {"path":"global/bad-range.md"}', "bad-range"),
+      result("bad-range", { ...receipt("global/bad-range.md", retained), range: { offset: 2, bytes: 2, total: 3 } }),
+      call('wiki_read {"path":"global/bad-utf8-size.md"}', "bad-utf8-size"),
+      result("bad-utf8-size", { ...receipt("global/bad-utf8-size.md", retained), text: "漢", range: { offset: 0, bytes: 1, total: 3 } }),
+      call('wiki_read {"path":"global/malformed.md"}', "malformed"),
+      asEntry({
+        seq: ++seq, role: "agent", kind: "tool_result", text: "{", payload: { tool_use_id: "malformed" },
+      })!,
     ];
     const sources = turnSources([...valid, ...noEvidence]);
+    const eofSources = turnSources([
+      call('wiki_read {"path":"global/ranged.md","offset":99}', "past-eof"),
+      result("past-eof", { ...receipt("global/ranged.md", retained), text: "", range: { offset: 99, bytes: 0, total: 3 } }),
+    ]);
+    assertEqual(JSON.stringify(eofSources.map(({ target }) => target)), '["global/ranged.md"]', "a successful empty window past EOF still names the source");
     let destination = "";
     const nav: NavigationModule.NavigationAdapter = { href: (href) => href, navigate: (href) => { destination = href; }, modifiedClicks: "browser" };
     const wrap = (children: ReactModule.ReactNode) => createElement(NavigationProvider, { adapter: nav, children });
@@ -111,12 +126,19 @@ async function main() {
     assertEqual(JSON.stringify(latestCalls), JSON.stringify([[path, retained], [path, missing], [privatePath, retained]]), "all opens request exactly their pins; none retries as live");
 
     await act(async () => root.render(wrap(createElement(Md, {
-      text: `global/native.md @ ${native} #Details\n\nglobal/hosted.md @ rev ${retained} page 4`, idTokens: true,
+      text: [
+        `global/native.md @ ${native} #Details`,
+        `${path} @ rev ${retained} page 4`,
+        `projects/demo/Team global/guide.md @ rev ${retained}`,
+        `"projects/demo/Team global/guide.md" @ rev ${retained}`,
+        `[Unpinned](wiki-rev:/wiki/global/unpinned.md#pin?at=${retained})`,
+      ].join("\n\n"), idTokens: true,
     }))));
     const links = [...host.querySelectorAll("a")].map((link) => link.getAttribute("href"));
     assertEqual(JSON.stringify(links), JSON.stringify([
       `/wiki/global/native.md?at=${encodeURIComponent(native)}&section=Details`,
-      `/wiki/global/hosted.md?at=${retained}&page=4`,
+      `/wiki/projects/demo/Caf%C3%A9%20guide.md?at=${retained}&page=4`,
+      `/wiki/projects/demo/Team%20global/guide.md?at=${retained}`,
     ]), "inline links carry native and hosted revisions through the Markdown link guard");
     console.log("wiki broker source and historical reader checks passed");
   } finally {

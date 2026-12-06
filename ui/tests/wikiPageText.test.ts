@@ -1,4 +1,4 @@
-import { citationsIn, isWikiRevisionHref, splitFrontmatter, wikiLinkHref, wikiRevisionHref } from "../src/features/wiki/citations";
+import { citationsIn, isWikiRevisionHref, sharedCollectionCitations, splitFrontmatter, wikiLinkHref, wikiRevisionHref } from "../src/features/wiki/citations";
 
 function equal(actual: unknown, expected: unknown, what: string): void {
   const a = JSON.stringify(actual);
@@ -27,12 +27,26 @@ const sha256 = "ab".repeat(32);
 const citation = (text: string) => citationsIn(text).map(({ citation }) => citation);
 equal(citation(`global/a.md @ ${fnv} #Cleanup`), [{ path: "global/a.md", revision: fnv, section: "Cleanup" }], "legacy native content citation keeps the heading");
 equal(citation(`projects/demo/b.md @ rev ${sha1} page 12`), [{ path: "projects/demo/b.md", revision: sha1, page: 12 }], "documented native commit citation keeps the page");
+equal(citation(`See global/overview.md and projects/demo/Café guide.md @ rev ${sha256}.`), [], "an ambiguous candidate never links a root-like suffix");
+equal(citation(`projects/demo/Café guide.md @ rev ${sha256}`), [
+  { path: "projects/demo/Café guide.md", revision: sha256 },
+], "an unambiguous filename retains its space");
+equal(citation(`"projects/demo/Team global/guide.md" @ rev ${sha256}`), [
+  { path: "projects/demo/Team global/guide.md", revision: sha256 },
+], "quoting preserves an exact path with a root-like segment");
 equal(citation(`global/c.md @ rev ${sha256} #Source page 9.`), [{ path: "global/c.md", revision: sha256, section: "Source", page: 9 }], "hosted citation keeps all 64 hex digits and both locators");
 equal(citation(`global/c.md @ ${sha256}`), [{ path: "global/c.md", revision: sha256 }], "the legacy syntax also keeps the whole SHA-256");
 equal(citation(`global/c.md @ rev ${sha256}0`), [], "an overlong revision is not a citation to its prefix");
 const pinned = wikiRevisionHref("global/c.md", { at: sha256, section: "Source", page: 9 });
 equal(pinned, `/wiki/global/c.md?at=${sha256}&section=Source&page=9`, "router carries the whole hosted revision");
 equal(isWikiRevisionHref(pinned), true, "the Markdown link guard accepts the full hosted revision");
+equal(isWikiRevisionHref(`/wiki/global/c.md#pin?at=${sha256}`), false, "a fragment cannot supply the revision query");
+equal(isWikiRevisionHref(`/wiki/global/unsafe%2falias.md?at=${sha256}`), false, "encoded separators do not change the pinned path");
+const reserved = wikiRevisionHref("global/Notes #1?.md", { at: sha256 });
+equal(isWikiRevisionHref(reserved), true, "encoded delimiters are safe filename characters");
+equal(isWikiRevisionHref(wikiRevisionHref("global", { at: sha256 })), true, "a restored root file can still open at its revision");
+equal("error" in sharedCollectionCitations(`projects/demo/policy/source.md @ rev ${sha256}`), true, "a hosted pin does not offer the unsupported correction workflow");
+equal("error" in sharedCollectionCitations(`projects/demo/policy/source.md @ rev ${fnv}`), false, "native correction evidence stays available");
 
 // Item 7: the wiki root opens in place.
 equal(wikiLinkHref("global/a/b.md", "/wiki"), "/wiki", "/wiki");

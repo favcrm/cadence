@@ -137,6 +137,12 @@ function sourceOf(name: string, args: Record<string, unknown>, summary?: string)
   }
 }
 
+function nonnegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+const WIKI_TEXT_ENCODER = new TextEncoder();
+
 /** AgenticOS projects `use_tool home:wiki_read` as `wiki_read`. Only its
  * ID-matched successful result supplies evidence; never use the call's path. */
 function wikiSource(id: string | undefined, result: ThreadEntry | undefined): TurnSource | null {
@@ -148,8 +154,14 @@ function wikiSource(id: string | undefined, result: ThreadEntry | undefined): Tu
     return null;
   }
   if (!receipt || typeof receipt !== "object") return null;
-  const { kind, path, rev } = receipt as Record<string, unknown>;
-  if (kind !== "text" && kind !== "blob") return null;
+  const { kind, path, rev, text, range } = receipt as Record<string, unknown>;
+  if ((kind !== "text" && kind !== "blob") || typeof text !== "string" ||
+      !range || typeof range !== "object") return null;
+  const { offset, bytes, total } = range as Record<string, unknown>;
+  // The hosted reader returns an empty window, rather than an error, past EOF.
+  if (!nonnegativeInteger(offset) || !nonnegativeInteger(bytes) ||
+      !nonnegativeInteger(total) || bytes > Math.max(0, total - offset) ||
+      WIKI_TEXT_ENCODER.encode(text).byteLength !== bytes) return null;
   const target = typeof path === "string" && path.length <= 200 ? safeWikiPath(path) : null;
   const revision = typeof rev === "string" ? safeRevision(rev) : null;
   return target && revision
