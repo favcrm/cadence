@@ -18,10 +18,12 @@ type Input = {
   locale: "en" | "zh-HK";
 };
 
-let optedIn = false;
+let optedIn = true;
 let purposes: ReadonlySet<TextAssistPurpose> = new Set();
 let contextVersion = 0;
 let session = new AbortController();
+let discovering = false;
+let discovered = false;
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -43,15 +45,18 @@ export function useTextAssistPreference(): boolean {
   return useSyncExternalStore(subscribeTextAssist, preference, off);
 }
 
-export function setTextAssistPreference(value: boolean): void {
-  if (optedIn === value) return;
-  optedIn = value;
+function resetDiscovery(): void {
   session.abort();
   session = new AbortController();
   purposes = new Set();
   contextVersion = 0;
-  notify();
-  if (!value) return;
+  discovered = false;
+}
+
+/** Runs the one discovery request for this session; safe to call on every mount. */
+export function ensureTextAssist(): void {
+  if (!optedIn || discovering || discovered) return;
+  discovering = true;
   const { signal } = session;
   void withPrivateOperation(async operation => {
     const response = await privateFetch(PATH, {
@@ -64,11 +69,33 @@ export function setTextAssistPreference(value: boolean): void {
     if (value.purposes.some(purpose => !PURPOSES.includes(purpose))) return;
     contextVersion = "context_version" in value && value.context_version === 3 ? 3 : 0;
     purposes = new Set(value.purposes as TextAssistPurpose[]);
+    discovered = true;
     notify();
-  }, signal).catch(() => {}); // An unavailable or older board leaves the editor unchanged.
+  }, signal)
+    .catch(() => {}) // An unavailable or older board leaves the editor unchanged.
+    .finally(() => {
+      if (session.signal === signal) discovering = false;
+    });
 }
 
-onPrivateSessionReset(() => setTextAssistPreference(false));
+export function setTextAssistPreference(value: boolean): void {
+  if (optedIn === value) {
+    if (value) ensureTextAssist();
+    return;
+  }
+  optedIn = value;
+  resetDiscovery();
+  discovering = false;
+  notify();
+  if (value) ensureTextAssist();
+}
+
+onPrivateSessionReset(() => {
+  resetDiscovery();
+  discovering = false;
+  notify();
+  if (optedIn) ensureTextAssist();
+});
 
 export async function requestTextAssist(input: Input, signal: AbortSignal): Promise<TextAssistCompletion | null> {
   if (!textAssistAvailable(input.purpose) || signal.aborted) return null;

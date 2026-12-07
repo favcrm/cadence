@@ -20,6 +20,7 @@ import { readReturnDrawer, withoutConnectParams, withoutReturnDrawer } from "../
 import { hostedConnectCommandUrl } from "../workspace-apps/screen/screenServices";
 import { appSectionHref, sectionFromSearch } from "./appNav";
 import { requestWhatsAppUnreadRefresh } from "./whatsappUnread";
+import { ensureTextAssist } from "../../lib/textAssist";
 import Conversation from "./chat/Conversation";
 import { beginLibraryImagePin, composerScope, settleLibraryImagePin } from "./chat/composerStore";
 import { localizeAppChat } from "./chat/contract";
@@ -209,6 +210,8 @@ export default function AppShell({
 }) {
   const { locale, t } = useLocale();
   const appActionsId = useId();
+  // Suggestions are on for the session by default; discovery runs once.
+  useEffect(() => { ensureTextAssist(); }, []);
   const href = useHref();
   const query = useMemo(() => new URLSearchParams(href.split("?")[1] ?? ""), [href]);
   // A connect that left the board comes back with the drawer surface it was

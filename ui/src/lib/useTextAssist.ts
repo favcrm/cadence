@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type RefObject } from "react";
 import { tabbable } from "tabbable";
 import { useLocale } from "./locale";
-import { requestTextAssist, subscribeTextAssist, textAssistAvailable, type TextAssistPurpose } from "./textAssist";
+import { requestTextAssist, subscribeTextAssist, textAssistAvailable, ensureTextAssist, type TextAssistPurpose } from "./textAssist";
 
 const PAUSE_MS = 250;
 const MAX_DRAFT = 2000;
@@ -50,6 +50,7 @@ function ghostVisible(ghost: HTMLSpanElement | null, editor: HTMLTextAreaElement
 
 export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLength, getContext, invalidationKey }: Options) {
   const { locale } = useLocale();
+  useLayoutEffect(() => { if (enabled) ensureTextAssist(); }, [enabled]);
   const canRequest = useCallback(() => textAssistAvailable(purpose), [purpose]);
   const available = useSyncExternalStore(subscribeTextAssist, canRequest, off);
   const [focused, setFocused] = useState(false);
