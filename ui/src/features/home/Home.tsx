@@ -1136,6 +1136,7 @@ function MasterHome({
     composerKey: "home",
     items,
     loaded: loaded && !missing,
+    wikiEnabled,
     // The turn must be this conversation's own: an app-origin turn is not.
     running: turn.kind === "working" && turnOrigin === null ? turn.message : null,
   });

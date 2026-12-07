@@ -78,7 +78,7 @@ async function main() {
   const { WikiError } = require("../src/features/wiki/api") as typeof import("../src/features/wiki/api");
   const { wikiRevisionHref } = require("../src/features/wiki/citations") as typeof import("../src/features/wiki/citations");
   const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof import("../screen-ui/src/navigation");
-  const { parseWikiRef, plainText } = require("../src/features/home/chatCards") as typeof import("../src/features/home/chatCards");
+  const { parseViewRef, parseWikiRef, plainText, viewCardAppView } = require("../src/features/home/chatCards") as typeof import("../src/features/home/chatCards");
   const { asEntry, mergePage, threadItems } = require("../src/features/home/thread") as typeof import("../src/features/home/thread");
   const { TurnSources } = require("../src/features/home/TurnRichCards") as typeof import("../src/features/home/TurnRichCards");
   const { WikiCard } = require("../src/features/home/WikiCard") as typeof import("../src/features/home/WikiCard");
@@ -98,14 +98,18 @@ async function main() {
     shortWikiRev,
     wikiViewId,
   } = require("../src/features/canvas/wikiView") as typeof import("../src/features/canvas/wikiView");
+  const { appViewId } = require("../src/features/canvas/appView") as typeof import("../src/features/canvas/appView");
   const {
     canvasSnapshot,
+    closeDrawer,
     closeTab,
     feedCanvas,
+    openAppView,
     openWikiView,
     resetCanvas,
+    setAppViewEditable,
   } = require("../src/features/canvas/canvasStore") as typeof import("../src/features/canvas/canvasStore");
-  const { feedParts } = require("../src/features/canvas/feed") as typeof import("../src/features/canvas/feed");
+  const { feedParts, useCanvasFeed } = require("../src/features/canvas/feed") as typeof import("../src/features/canvas/feed");
 
   const entryOf = (raw: Record<string, unknown>) => {
     const e = asEntry({ seq: 1, ...raw });
@@ -178,6 +182,7 @@ async function main() {
   equal(plainText("Check\u0007 rollback"), "Check rollback", "plainText strips control chars");
 
   // 3. Thread mapping & canvas auto-open rules for wiki_ref + private reads pause.
+  allowPrivateReads();
   const state = mergePage(null, {
     thread: { id: "t" },
     entries: [
@@ -202,9 +207,166 @@ async function main() {
   feedCanvas({ conversation: "c", surface: "home", composerKey: "k", ...feedParts(items.slice(0, 2), 0, null) });
   equal(canvasSnapshot().open, false, "closed wiki tab does not reopen for same turn");
 
+  // 3b. Personal Home (`autoOpen: "views"`) parity with CAD-3076/CAD-3089:
+  // unsolicited & historical stay manual, live user-requested wiki_ref opens,
+  // active editable app tab is preserved, and drawer dismissal blocks reopen.
+  const homeParts = feedParts(items.slice(0, 2), 0, null);
   resetCanvas("c2", "k2", "home");
-  feedCanvas({ conversation: "c2", surface: "home", composerKey: "k2", autoOpen: "views", ...feedParts(items.slice(0, 2), 0, null) });
-  equal([canvasSnapshot().tabs.length, canvasSnapshot().open], [0, false], "autoOpen: views does not auto-open wiki_ref card");
+  feedCanvas({
+    conversation: "c2",
+    surface: "home",
+    composerKey: "k2",
+    autoOpen: "views",
+    pendingDismissal: [],
+    ...homeParts,
+    wikis: homeParts.wikis.map((w) => ({ ...w, key: "unsolicited", operatorTurn: false })),
+  });
+  equal([canvasSnapshot().tabs.length, canvasSnapshot().open], [0, false], "autoOpen: views keeps unsolicited wiki_ref manual");
+
+  resetCanvas("c2", "k2", "home");
+  feedCanvas({
+    conversation: "c2",
+    surface: "home",
+    composerKey: "k2",
+    autoOpen: "views",
+    pendingDismissal: [],
+    ...feedParts(items.slice(0, 2), 4, null),
+  });
+  equal([canvasSnapshot().tabs.length, canvasSnapshot().open], [0, false], "autoOpen: views keeps historical wiki_ref manual");
+
+  resetCanvas("c2", "k2", "home");
+  const viewModel = parseViewRef(entryOf(readFixture("view-ref")));
+  const editApp = viewCardAppView(viewModel!)!;
+  const editId = appViewId(editApp);
+  openAppView(editApp);
+  setAppViewEditable(editId, true);
+  feedCanvas({
+    conversation: "c2",
+    surface: "home",
+    composerKey: "k2",
+    autoOpen: "views",
+    pendingDismissal: [],
+    ...feedParts(items.slice(0, 2), 0, null),
+  });
+  equal([canvasSnapshot().active, canvasSnapshot().tabs.some((t) => t.kind === "wiki")], [editId, false], "autoOpen: views preserves active editable app tab");
+
+  resetCanvas("c2", "k2", "home");
+  feedCanvas({
+    conversation: "c2",
+    surface: "home",
+    composerKey: "k2",
+    autoOpen: "views",
+    pendingDismissal: [],
+    ...feedParts(items.slice(0, 2), 0, null),
+  });
+  equal([canvasSnapshot().open, canvasSnapshot().tabs[0]?.kind, canvasSnapshot().tabs[0]?.wiki?.path], [true, "wiki", "global/policies/refund-policy.md"], "autoOpen: views opens live user-requested wiki_ref");
+
+  closeDrawer();
+  feedCanvas({
+    conversation: "c2",
+    surface: "home",
+    composerKey: "k2",
+    autoOpen: "views",
+    pendingDismissal: [],
+    ...feedParts(items.slice(0, 2), 0, null),
+  });
+  equal(canvasSnapshot().open, false, "autoOpen: views respects drawer dismissal for same turn");
+
+  // 3c. useCanvasFeed with localViewRequests opens wiki_ref once its turn answers (even with untagged hosted answer).
+  resetCanvas("c3", "k3", "home");
+  const hostedState = mergePage(null, {
+    thread: { id: "c3" },
+    entries: [
+      { seq: 1, role: "operator", kind: "message", text: "find SLA", message: "u1" },
+      { seq: 2, role: "agent", kind: "wiki_ref", message: "u1", ...validSearch },
+      { seq: 3, role: "agent", kind: "turn_result", text: "Here are matching pages.", message: null },
+    ],
+  });
+  const feedHost = document.createElement("div");
+  document.body.appendChild(feedHost);
+  const feedRoot = createRoot(feedHost);
+  const localSet = new Set(["u1"]);
+  const FeedHarness = () => {
+    useCanvasFeed({
+      conversation: "c3",
+      surface: "home",
+      composerKey: "k3",
+      items: threadItems(hostedState),
+      loaded: true,
+      running: null,
+      autoOpen: "views",
+      localViewRequests: localSet,
+    });
+    return null;
+  };
+  await act(async () => {
+    feedRoot.render(React.createElement(FeedHarness));
+  });
+  equal([canvasSnapshot().open, canvasSnapshot().tabs[0]?.kind, canvasSnapshot().tabs[0]?.wiki?.mode, canvasSnapshot().tabs[0]?.wiki?.query], [true, "wiki", "search", "SLA refund"], "useCanvasFeed localViewRequests opens wiki search after answer");
+
+  // Failed untagged turn_result, disabled wikiEnabled, malformed wiki_ref, and paused private reads all stay closed.
+  for (const [label, wikiEnabledFlag, entryOverride, pauseReads] of [
+    ["wikiEnabled=false", false, null, false],
+    ["paused private reads", true, null, true],
+    [
+      "failed untagged turn_result",
+      true,
+      [
+        { seq: 1, role: "operator", kind: "message", text: "find SLA", message: "u2" },
+        { seq: 2, role: "agent", kind: "wiki_ref", message: "u2", ...validSearch },
+        { seq: 3, role: "agent", kind: "turn_result", text: "Failed", message: null, payload: { status: "failed" } },
+      ],
+      false,
+    ],
+    [
+      "malformed wiki_ref with untagged turn_result",
+      true,
+      [
+        { seq: 1, role: "operator", kind: "message", text: "find SLA", message: "u3" },
+        { seq: 2, role: "agent", kind: "wiki_ref", message: "u3", ...(invalidWiki[0]!.entry as Record<string, unknown>) },
+        { seq: 3, role: "agent", kind: "turn_result", text: "Done", message: null },
+      ],
+      false,
+    ],
+  ] as const) {
+    resetCanvas("c4", "k4", "home");
+    if (pauseReads) pausePrivateReads();
+    else allowPrivateReads();
+    const failState = mergePage(null, {
+      thread: { id: "c4" },
+      entries: (entryOverride ?? [
+        { seq: 1, role: "operator", kind: "message", text: "find SLA", message: "u4" },
+        { seq: 2, role: "agent", kind: "wiki_ref", message: "u4", ...validSearch },
+        { seq: 3, role: "agent", kind: "turn_result", text: "Done", message: null },
+      ]) as any,
+    });
+    const gateSet = new Set(["u2", "u3", "u4"]);
+    await act(async () => {
+      feedRoot.render(
+        React.createElement(() => {
+          useCanvasFeed({
+            conversation: "c4",
+            surface: "home",
+            composerKey: "k4",
+            items: threadItems(failState),
+            loaded: true,
+            running: null,
+            autoOpen: "views",
+            localViewRequests: gateSet,
+            wikiEnabled: wikiEnabledFlag,
+          });
+          return null;
+        }),
+      );
+    });
+    equal([canvasSnapshot().open, canvasSnapshot().tabs.length], [false, 0], `useCanvasFeed refuses auto-open on ${label}`);
+  }
+  allowPrivateReads();
+
+  await act(async () => {
+    feedRoot.unmount();
+  });
+  feedHost.remove();
 
   // 4. Component rendering tests: WikiCard, WikiViewBody (search -> drill -> edit -> conflict), SourceChip.
   allowPrivateReads();
