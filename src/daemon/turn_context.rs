@@ -106,6 +106,17 @@ impl Shared {
         message: &Message,
         slot: Option<&str>,
     ) -> (String, Option<crate::continuity::Pack>) {
+        self.continuity_parts_with_budget(alias, endpoint_kind, message, slot, None)
+    }
+
+    pub(super) fn continuity_parts_with_budget(
+        &self,
+        alias: &str,
+        endpoint_kind: &str,
+        message: &Message,
+        slot: Option<&str>,
+        budget: Option<crate::continuity::TurnBudget>,
+    ) -> (String, Option<crate::continuity::Pack>) {
         let body = self.delivery_body(alias, endpoint_kind, message, slot);
         // A new or lost session is decided at open (in memory: the next
         // open decides again); a compaction is a thread note, pending
@@ -136,13 +147,14 @@ impl Shared {
             return (body, None);
         }
         let pm_dir = self.pm_dir().ok().filter(|d| d.is_dir());
-        let built = crate::continuity::assemble(
+        let built = crate::continuity::assemble_with_budget(
             &self.store,
             pm_dir.as_deref(),
             alias,
             reason,
             &message.id,
             thread.as_ref(),
+            budget,
         );
         let pack = match built {
             Ok(Some(pack)) => pack,

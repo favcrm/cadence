@@ -697,6 +697,7 @@ impl Shared {
                 loop_state.gate_waits = 0;
                 loop_state.unrendered = 0;
                 loop_state.unrendered_message = None;
+                loop_state.turns_completed += 1;
                 Ok(())
             }
             // The paste did not render within the deadline:
@@ -874,6 +875,9 @@ impl Shared {
             gate_waits: 0,
             unrendered: 0,
             unrendered_message: None,
+            turns_completed: 0,
+            compactions: 0,
+            session_started_at: Instant::now(),
             hold_cloud,
             hold: CloudHoldState {
                 held: None,
@@ -982,11 +986,21 @@ impl Shared {
                         message.body.clone()
                     } else {
                         let compacted = self.context_compacted(&message);
-                        let (base, pack) = self.continuity_parts(
+                        if compacted {
+                            loop_state.compactions += 1;
+                        }
+                        let budget = Some(crate::continuity::TurnBudget {
+                            turns: loop_state.turns_completed,
+                            elapsed_secs: loop_state.session_started_at.elapsed().as_secs(),
+                            compactions: loop_state.compactions,
+                            recover_failures: loop_state.hold.failures as u64,
+                        });
+                        let (base, pack) = self.continuity_parts_with_budget(
                             alias,
                             &lane.agent.endpoint_kind,
                             &message,
                             slot.as_deref(),
+                            budget,
                         );
                         match self.compose_context_prompt(
                             alias,
@@ -1484,6 +1498,9 @@ struct ActorLoopState {
     gate_waits: u32,
     unrendered: u32,
     unrendered_message: Option<String>,
+    turns_completed: u64,
+    compactions: u64,
+    session_started_at: Instant,
     hold_cloud: bool,
     hold: CloudHoldState,
 }
