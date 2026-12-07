@@ -177,12 +177,55 @@ async function main() {
       responsibilities: "Draft overdue invoice follow-ups.",
       enabled_tools: [],
       allowed_apps: ["accounting"],
+      knowledge_files: [
+        { filename: "smoke-faq.md", content: "# Smoke FAQ\n\nReversible E2E." },
+      ],
     },
   });
   const customProposal = customParsed?.agentProfileCreate;
   assert(customParsed !== null && customProposal !== undefined, "parses custom create row");
   eq(customProposal!.catalogue, null, "custom row has null catalogue");
   eq(customProposal!.allowedApps, ["accounting"], "falls back to allowed_apps when app_links omitted");
+  eq(
+    customProposal!.knowledgeFiles,
+    [{ path: "smoke-faq.md", summary: null }],
+    "parses object knowledge_files entries with filename",
+  );
+
+  // Also verify agent_knowledge_propose_write row parses as an approvable staged card
+  const knowledgeWriteRow = {
+    ...rawCreateRow,
+    id: "703fa8cc8ee42c546e0004f962936934",
+    tool: "agent_knowledge_propose_write",
+    title: "Update knowledge: @qa-kb-demo/hours-faq.md",
+    summary: "Add hours-faq.md in @qa-kb-demo knowledge folder",
+    requested_by: "Bot Creator",
+    input: {
+      profile_id: "ap_3e44b860-2bd0-4ad4-8827-a35b320dd9dc",
+      profile_name: "qa-kb-demo",
+      filename: "hours-faq.md",
+      content: "# Business Hours\n\nMon-Fri 09:00-18:00 HKT",
+      expected_rev: null,
+      before_content: null,
+    },
+    changes: [
+      {
+        field: "knowledge",
+        kind: "added",
+        label: "hours-faq.md",
+        after: "# Business Hours\n\nMon-Fri 09:00-18:00 HKT",
+      },
+    ],
+    changes_complete: true,
+    reason: "Add hours FAQ",
+  };
+  const parsedKnowledge = parseStagedRow(knowledgeWriteRow);
+  assert(parsedKnowledge !== null, "parses valid agent_knowledge_propose_write row");
+  eq(parsedKnowledge!.kind, "cadence_cli", "maps agent_knowledge_propose_write onto cadence_cli review surface");
+  eq(parsedKnowledge!.title, "Update knowledge: @qa-kb-demo/hours-faq.md", "preserves knowledge write card title");
+  eq(parsedKnowledge!.changes.length, 1, "extracts knowledge diff changes");
+  eq(approvable(parsedKnowledge!), true, "complete agent_knowledge_propose_write is approvable");
+  eq(stagedDomain(parsedKnowledge!), "workspace", "classifies agent_knowledge_propose_write under workspace");
 
   // ---- 2. turnText labels & subject ----
   eq(toolLabel("agent_profile_propose_create"), "Propose new agent", "toolLabel maps agent_profile_propose_create");
@@ -245,6 +288,19 @@ async function main() {
     });
     const detailsAfter = host.querySelector("details.rc-hire-adv") as HTMLDetailsElement | null;
     assert(detailsAfter !== null && detailsAfter.open, "preserves details.rc-hire-adv open state across re-renders");
+
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          EnsureLocaleProvider,
+          null,
+          React.createElement(AgentProfileCreatePreview, { proposal: customProposal! }),
+        ),
+      );
+    });
+    const customChips = text(host.querySelector("[data-agent-create-chips]"));
+    assert(customChips.includes("1 knowledge file"), "renders 1 knowledge file pill for filename entries");
+    assert(text(host).includes("smoke-faq.md"), "renders parsed knowledge file path inside details");
 
     // Verify TurnStagedCards integrates preview cleanly
     const decisionsSnap = {
