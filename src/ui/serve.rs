@@ -3793,8 +3793,16 @@ fn handle(
                 let id_raw = segs.next().unwrap_or_default();
                 let sub = segs.next();
                 if sub.is_some_and(|s| {
-                    !matches!(s, "file" | "activity" | "history" | "kickoff" | "lane")
-                        && !s.starts_with("artifacts/")
+                    !matches!(
+                        s,
+                        "file"
+                            | "activity"
+                            | "history"
+                            | "kickoff"
+                            | "lane"
+                            | "lane/snapshots"
+                            | "lane/snapshots/diff"
+                    ) && !s.starts_with("artifacts/")
                 }) {
                     send(request, err_response(404, "no such route"));
                     return;
@@ -3913,6 +3921,18 @@ fn handle(
                                 }
                             }
                             Some("lane") => send(request, lane::show(state_dir, &id)),
+                            Some("lane/snapshots") => {
+                                send(request, lane::snapshots(state_dir, &id))
+                            }
+                            Some("lane/snapshots/diff") => send(
+                                request,
+                                lane::snapshot_diff(
+                                    state_dir,
+                                    &id,
+                                    query("from").as_deref(),
+                                    query("to").as_deref(),
+                                ),
+                            ),
                             Some(s) if s.starts_with("artifacts/") => {
                                 let name = s.strip_prefix("artifacts/").unwrap_or_default();
                                 send(request, artifact_response(view, name));

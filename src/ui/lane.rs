@@ -35,6 +35,28 @@ pub(super) fn show(state_dir: &Path, id: &str) -> HttpResp {
     relay(state_dir, "lane_show", json!({"issue": id}))
 }
 
+/// `GET /api/issues/<id>/lane/snapshots`.
+pub(super) fn snapshots(state_dir: &Path, id: &str) -> HttpResp {
+    relay(state_dir, "lane_snapshots", json!({"issue": id}))
+}
+
+/// `GET /api/issues/<id>/lane/snapshots/diff?from=<sha>&to=<sha>`.
+pub(super) fn snapshot_diff(
+    state_dir: &Path,
+    id: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> HttpResp {
+    let Some(from) = from.filter(|s| !s.is_empty()) else {
+        return err_response(400, "missing `from` query parameter");
+    };
+    let mut params = json!({"issue": id, "from": from});
+    if let Some(to) = to.filter(|s| !s.is_empty()) {
+        params["to"] = json!(to);
+    }
+    relay(state_dir, "lane_snapshot_diff", params)
+}
+
 /// `POST /api/issues/<id>/lane/<verb>`. The path's id wins over a body
 /// field, so the request cannot be aimed at a different issue.
 pub(super) fn post(request: &mut Request, state_dir: &Path, id: &str, verb: &str) -> HttpResp {
@@ -48,6 +70,7 @@ pub(super) fn post(request: &mut Request, state_dir: &Path, id: &str, verb: &str
         "stop" => "lane_stop",
         "unfence" => "lane_unfence",
         "reassign" => "lane_reassign",
+        "snapshot-undo" => "lane_snapshot_undo",
         _ => return err_response(404, "no such lane route"),
     };
     let bytes = match read_body(request, BODY_CAP) {

@@ -768,6 +768,119 @@ impl Shared {
         out["worktree_kept"] = json!(worktree);
         Ok(out)
     }
+
+    fn resolve_single_open_worktree(&self, front: &issue::model::Front) -> Result<Option<PathBuf>> {
+        let trees = issue::start::open_worktrees(front);
+        match trees.len() {
+            0 => Ok(None),
+            1 => Ok(trees.into_iter().next()),
+            n => Err(Error::rejected(format!(
+                "{} has {n} open worktrees — snapshot actions need exactly one",
+                front.id
+            ))),
+        }
+    }
+
+    /// `lane_snapshots` — `{issue}`. Lists recorded shadow-git turn snapshots for
+    /// the issue's open worktree.
+    pub(super) fn rpc_lane_snapshots(
+        self: &Arc<Self>,
+        params: &Value,
+        peer_pid: u32,
+    ) -> Result<Value> {
+        known_fields(params, &["issue"], "lane snapshots")?;
+        let id = issue::model::check_id(required_str(params, "issue")?)?;
+        self.admit_issue(peer_pid, "lane snapshots", &id)?;
+        let (_pm, front, _body) = self.load_issue(&id)?;
+        let Some(worktree) = self.resolve_single_open_worktree(&front)? else {
+            return Ok(json!({
+                "issue": id,
+                "worktree": Value::Null,
+                "snapshots": [],
+            }));
+        };
+        let snapshots = cadence_agent::turn_snapshot::list(&self.state_dir, &worktree)?;
+        Ok(json!({
+            "issue": id,
+            "worktree": worktree,
+            "snapshots": snapshots,
+        }))
+    }
+
+    /// `lane_snapshot_diff` — `{issue, from, to?}`. Returns unified diff for a
+    /// recorded snapshot commit/selector.
+    pub(super) fn rpc_lane_snapshot_diff(
+        self: &Arc<Self>,
+        params: &Value,
+        peer_pid: u32,
+    ) -> Result<Value> {
+        known_fields(params, &["issue", "from", "to"], "lane snapshot diff")?;
+        let id = issue::model::check_id(required_str(params, "issue")?)?;
+        let from = required_str(params, "from")?;
+        let to = text_field(params, "to")?;
+        self.admit_issue(peer_pid, "lane snapshot diff", &id)?;
+        let (_pm, front, _body) = self.load_issue(&id)?;
+        let worktree = self
+            .resolve_single_open_worktree(&front)?
+            .ok_or_else(|| Error::rejected(format!("{id} has no open worktree")))?;
+        let diff = cadence_agent::turn_snapshot::diff_refs(&self.state_dir, &worktree, from, to)?;
+        Ok(json!({
+            "issue": id,
+            "from": from,
+            "to": to,
+            "diff": diff,
+        }))
+    }
+
+    /// `lane_snapshot_undo` — `{issue, to, force?, from?}`. Operator-only rollback
+    /// to a snapshot target (`message_id`, `latest`, or snapshot SHA), refusing
+    /// while the lane agent is actively mid-turn.
+    pub(super) fn rpc_lane_snapshot_undo(
+        self: &Arc<Self>,
+        params: &Value,
+        peer_pid: u32,
+    ) -> Result<Value> {
+        admit(
+            self,
+            params,
+            peer_pid,
+            &["issue", "to", "force", "from"],
+            "lane snapshot undo",
+        )?;
+        let id = issue::model::check_id(required_str(params, "issue")?)?;
+        let to = required_str(params, "to")?;
+        let force = match params.get("force") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => {
+                return Err(Error::rejected(
+                    "lane snapshot undo: `force` must be a boolean",
+                ))
+            }
+        };
+        let (_pm, front, _body) = self.load_issue(&id)?;
+        if let Some(lane) = self.resolve_lane(&front)? {
+            self.same_lane(&lane, text_field(params, "from")?)?;
+            let show = self.store.agent(&lane.agent)?;
+            let messages = self.store.messages(&lane.agent)?;
+            if show.state.as_str() == "busy" || messages.iter().any(|m| m.state == "running") {
+                return Err(Error::rejected(
+                    "lane agent is actively running a turn — interrupt or stop before undoing a snapshot",
+                ));
+            }
+        }
+        let worktree = self
+            .resolve_single_open_worktree(&front)?
+            .ok_or_else(|| Error::rejected(format!("{id} has no open worktree")))?;
+        let outcome =
+            cadence_agent::turn_snapshot::undo_by_target(&self.state_dir, &worktree, to, force)?;
+        Ok(json!({
+            "issue": id,
+            "restored_to": outcome.message_id,
+            "restored_files": outcome.restored_files,
+            "removed_files": outcome.removed_files,
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -817,5 +930,56 @@ mod tests {
         assert_eq!(cost_label("openrouter", "openrouter/example-flash"), "Paid");
         assert_eq!(cost_label("pi", "devin/deepseek-v4"), "Paid");
         assert_eq!(cost_label("fake", ""), "");
+    }
+
+    #[cfg(feature = "test-seam")]
+    #[test]
+    fn lane_snapshot_undo_refuses_agent_and_unproven_callers() {
+        let dir = tempfile::tempdir().unwrap();
+        let pm_dir = dir.path().join("pm");
+        crate::issue::Pm::init(&pm_dir).unwrap();
+        let opts = crate::daemon::ServeOptions {
+            provider_env: crate::adapter::ProviderEnv::refusing_providers(),
+            ..Default::default()
+        };
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm_dir.to_str().unwrap());
+        opts.provider_env
+            .set("CADENCE_HOME", dir.path().to_str().unwrap());
+        let shared = Shared::new(dir.path(), &opts).unwrap();
+        let cwd = dir.path().to_str().unwrap().to_string();
+        shared
+            .store
+            .register_agent(&crate::store::NewAgent {
+                alias: "w1",
+                provider: "claude",
+                endpoint_kind: "managed",
+                role: "worker",
+                cwd: &cwd,
+                sandbox: "read-only",
+                instructions: None,
+                params: None,
+                team_role: None,
+                model_policy: None,
+            })
+            .unwrap();
+
+        for who in [
+            crate::test_seam::Asserted::Agent("w1".into()),
+            crate::test_seam::Asserted::Unproven,
+        ] {
+            let err = crate::test_seam::scoped(who, || {
+                shared.dispatch(
+                    "lane_snapshot_undo",
+                    &json!({"issue": "CAD-1", "to": "latest"}),
+                    std::process::id(),
+                )
+            })
+            .expect_err("non-operator caller must be refused on lane_snapshot_undo");
+            assert!(
+                err.to_string().contains("operator"),
+                "unexpected refusal message: {err}"
+            );
+        }
     }
 }

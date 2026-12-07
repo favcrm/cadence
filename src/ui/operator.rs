@@ -555,6 +555,11 @@ pub const WRITE_ROUTES: &[WriteRoute] = &[
         "/api/issues/*/lane/reassign",
         RouteClass::OperatorOnly,
     ),
+    route(
+        "POST",
+        "/api/issues/*/lane/snapshot-undo",
+        RouteClass::OperatorOnly,
+    ),
     route("POST", "/api/epics/*/stage", RouteClass::OperatorOnly),
     // CAD-561: the board's Update button and its check — operator-only,
     // like every other action that replaces the running build.
@@ -3999,6 +4004,74 @@ mod tests {
             assert!(
                 err.contains(expected_fragment),
                 "tools error for {raw} should mention {expected_fragment:?}, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn lane_snapshot_undo_route_is_operator_only_and_refuses_agents_and_members() {
+        use std::io::Read;
+
+        let read_json = |resp: HttpResp| -> (u16, Value) {
+            let status = resp.status_code().0;
+            let mut body = String::new();
+            resp.into_reader()
+                .read_to_string(&mut body)
+                .expect("HTTP response carries a readable body");
+            let parsed: Value = serde_json::from_str(&body)
+                .unwrap_or_else(|e| panic!("expected JSON response, got {body:?}: {e}"));
+            (status, parsed)
+        };
+
+        let path = "/api/issues/CAD-1/lane/snapshot-undo";
+        assert_eq!(route_class("POST", path), RouteClass::OperatorOnly);
+        assert!(WRITE_ROUTES.iter().any(|r| r.method == "POST"
+            && r.class == RouteClass::OperatorOnly
+            && matches(r.pattern, path)));
+        assert_eq!(
+            crate::ui::lane::write_target("CAD-1/lane/snapshot-undo"),
+            Some(("CAD-1", "snapshot-undo"))
+        );
+
+        let request: Request = tiny_http::TestRequest::new().into();
+        let state_dir = std::path::Path::new("/nonexistent/cad-3086");
+        let opts = ServeOpts::default();
+        let what = format!("POST {path}");
+
+        let agent_refused = admit_operator_class(
+            &request,
+            state_dir,
+            &opts,
+            &Caller::Agent("worker".into()),
+            &what,
+        )
+        .expect_err("agent caller must be refused on lane snapshot-undo");
+        let (status, body) = read_json(agent_refused);
+        assert_eq!(status, 403);
+        assert_eq!(body["check"], "operator_only");
+
+        let non_operator = Caller::Named(Named {
+            actor: "Fable Chen <fable@example.com> (board)".into(),
+            author: "usr_fable".into(),
+            sub: "sub_fable".into(),
+            operator: false,
+        });
+        let member_refused = admit_operator_class(&request, state_dir, &opts, &non_operator, &what)
+            .expect_err("non-operator member must be refused on lane snapshot-undo");
+        let (status, body) = read_json(member_refused);
+        assert_eq!(status, 403);
+        assert_eq!(body["check"], "member_role");
+
+        let operator = Caller::Named(Named {
+            actor: "Fable Chen <fable@example.com> (board)".into(),
+            author: "usr_fable".into(),
+            sub: "sub_fable".into(),
+            operator: true,
+        });
+        if let Err(refusal) = admit_operator_class(&request, state_dir, &opts, &operator, &what) {
+            panic!(
+                "board operator must pass admission, refused {}",
+                refusal.status_code().0
             );
         }
     }

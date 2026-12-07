@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{Error, Result};
 
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
-const MAX_RECORDS: usize = 100;
+pub const DEFAULT_MAX_SNAPSHOTS: usize = 50;
 const EXCLUDE_PATTERNS: &[&str] = &[
     "node_modules/",
     "target/",
@@ -370,14 +370,95 @@ pub fn capture_after(
     };
     let mut records = read_records(&index_path)?;
     records.push(record.clone());
-    if records.len() > MAX_RECORDS {
-        let drop_count = records.len() - MAX_RECORDS;
-        records.drain(..drop_count);
-    }
     let body = serde_json::to_vec_pretty(&records)
         .map_err(|e| Error::rejected(format!("failed to encode snapshot index: {e}")))?;
     write_private_atomic(&index_path, &body)?;
+    if records.len() > DEFAULT_MAX_SNAPSHOTS {
+        let _ = prune_snapshots(state_dir, &canon, DEFAULT_MAX_SNAPSHOTS);
+    }
     Ok(record)
+}
+
+/// Prune recorded snapshots beyond the newest `keep` entries and run best-effort git gc.
+pub fn prune_snapshots(state_dir: &Path, workdir: &Path, keep: usize) -> Result<usize> {
+    let canon = validate_workdir(workdir)?;
+    let store_dir = store_dir_for(state_dir, &canon);
+    let repo_dir = store_dir.join("repo.git");
+    let index_path = store_dir.join("snapshots.json");
+    let mut records = read_records(&index_path)?;
+    if records.len() <= keep {
+        return Ok(0);
+    }
+    let drop_count = records.len() - keep;
+    records.drain(..drop_count);
+    let body = serde_json::to_vec_pretty(&records)
+        .map_err(|e| Error::rejected(format!("failed to encode snapshot index: {e}")))?;
+    write_private_atomic(&index_path, &body)?;
+    if repo_dir.is_dir() {
+        let _ = crate::reaper::output(
+            Command::new("git")
+                .args(["-c", "core.fsmonitor=false", "--git-dir"])
+                .arg(&repo_dir)
+                .args(["gc", "--prune=now", "--quiet"]),
+        );
+    }
+    Ok(drop_count)
+}
+
+/// Remove the private shadow snapshot store for `workdir` while enforcing strict
+/// containment under `<state_dir>/turn-snapshots/` and refusing symlinks.
+pub fn remove_worktree_store(state_dir: &Path, workdir: &Path) -> Result<bool> {
+    let base_dir = state_dir.join("turn-snapshots");
+    match std::fs::symlink_metadata(&base_dir) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(Error::rejected(format!(
+                "snapshot base {} must not be a symlink",
+                base_dir.display()
+            )));
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+        Ok(_) => {}
+    }
+    let resolved = std::fs::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf());
+    let mut removed = false;
+    for candidate in [&resolved, workdir] {
+        let store_dir = store_dir_for(state_dir, candidate);
+        if store_dir.parent() != Some(base_dir.as_path()) {
+            return Err(Error::rejected(
+                "snapshot store path escapes turn-snapshots root",
+            ));
+        }
+        match std::fs::symlink_metadata(&store_dir) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(Error::rejected(format!(
+                    "snapshot store {} must not be a symlink",
+                    store_dir.display()
+                )));
+            }
+            Ok(_) => {
+                std::fs::remove_dir_all(&store_dir)?;
+                removed = true;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(removed)
+}
+
+/// Validate a 7..=40 hex git commit SHA without leading `-`.
+pub fn validate_git_sha(raw: &str) -> Result<&str> {
+    if (7..=40).contains(&raw.len())
+        && !raw.starts_with('-')
+        && raw.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        Ok(raw)
+    } else {
+        Err(Error::rejected(format!(
+            "invalid snapshot commit SHA '{raw}'"
+        )))
+    }
 }
 
 /// List recorded turn snapshots for `workdir` (oldest to newest).
@@ -420,6 +501,91 @@ pub fn diff(state_dir: &Path, workdir: &Path, selector: &str) -> Result<String> 
         &["diff", &record.before_sha, &record.after_sha],
     )?;
     Ok(String::from_utf8_lossy(&out).to_string())
+}
+
+/// Return unified diff between recorded snapshot SHAs or by `selector`/`to`.
+pub fn diff_refs(state_dir: &Path, workdir: &Path, from: &str, to: Option<&str>) -> Result<String> {
+    let canon = validate_workdir(workdir)?;
+    let store_dir = store_dir_for(state_dir, &canon);
+    let repo_dir = store_dir.join("repo.git");
+    let records = read_records(&store_dir.join("snapshots.json"))?;
+    if to.is_none() && (from == "latest" || records.iter().any(|r| r.message_id == from)) {
+        return diff(state_dir, &canon, from);
+    }
+    let from_sha = validate_git_sha(from)?;
+    let matched_from = records
+        .iter()
+        .rev()
+        .find(|r| r.before_sha.starts_with(from_sha) || r.after_sha.starts_with(from_sha));
+    let Some(from_rec) = matched_from else {
+        return Err(Error::rejected(format!(
+            "unknown snapshot commit '{from_sha}' for {}",
+            canon.display()
+        )));
+    };
+    let resolved_from = if from_rec.before_sha.starts_with(from_sha) {
+        from_rec.before_sha.as_str()
+    } else {
+        from_rec.after_sha.as_str()
+    };
+    let resolved_to = match to {
+        Some(raw_to) => {
+            let to_sha = validate_git_sha(raw_to)?;
+            let matched_to = records
+                .iter()
+                .rev()
+                .find(|r| r.before_sha.starts_with(to_sha) || r.after_sha.starts_with(to_sha));
+            let Some(to_rec) = matched_to else {
+                return Err(Error::rejected(format!(
+                    "unknown snapshot commit '{to_sha}' for {}",
+                    canon.display()
+                )));
+            };
+            if to_rec.after_sha.starts_with(to_sha) {
+                to_rec.after_sha.as_str()
+            } else {
+                to_rec.before_sha.as_str()
+            }
+        }
+        None => {
+            if from_rec.after_sha.starts_with(from_sha) && from_rec.before_sha != from_rec.after_sha
+            {
+                return diff(state_dir, &canon, &from_rec.message_id);
+            }
+            from_rec.after_sha.as_str()
+        }
+    };
+    let out = run_shadow_git(&repo_dir, &canon, &["diff", resolved_from, resolved_to])?;
+    Ok(String::from_utf8_lossy(&out).to_string())
+}
+
+/// Undo by `message_id`, `"latest"`, or recorded snapshot SHA (`before_sha`/`after_sha`).
+pub fn undo_by_target(
+    state_dir: &Path,
+    workdir: &Path,
+    target: &str,
+    force: bool,
+) -> Result<UndoOutcome> {
+    let canon = validate_workdir(workdir)?;
+    if target == "latest" {
+        return undo(state_dir, &canon, target, force);
+    }
+    let records = list(state_dir, &canon)?;
+    if records.iter().any(|r| r.message_id == target) {
+        return undo(state_dir, &canon, target, force);
+    }
+    let sha = validate_git_sha(target)?;
+    let matched = records
+        .into_iter()
+        .rev()
+        .find(|r| r.after_sha.starts_with(sha) || r.before_sha.starts_with(sha))
+        .ok_or_else(|| {
+            Error::rejected(format!(
+                "no turn snapshot matching '{sha}' for {}",
+                canon.display()
+            ))
+        })?;
+    undo(state_dir, &canon, &matched.message_id, force)
 }
 
 /// Restore worktree files changed during one turn snapshot. Refuses if any of
@@ -647,5 +813,82 @@ mod tests {
         if let Some(home) = std::env::var_os("HOME") {
             assert!(capture_before(tmp.path(), Path::new(&home), "w", "m").is_err());
         }
+    }
+
+    #[test]
+    fn prunes_retention_diff_refs_validates_shas_and_removes_store() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_real_repo(&repo);
+
+        for i in 1..=4 {
+            let msg = format!("m-{i}");
+            let before = capture_before(&state, &repo, "w1", &msg).unwrap();
+            std::fs::write(repo.join("app.txt"), format!("v{i}\n")).unwrap();
+            capture_after(&state, &repo, "w1", &msg, &before).unwrap();
+        }
+        assert_eq!(list(&state, &repo).unwrap().len(), 4);
+        let dropped = prune_snapshots(&state, &repo, 2).unwrap();
+        assert_eq!(dropped, 2);
+        let remaining = list(&state, &repo).unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert_eq!(remaining[0].message_id, "m-3");
+        assert_eq!(remaining[1].message_id, "m-4");
+
+        // `diff_refs` accepts valid recorded SHAs and refuses flag-like/unknown SHAs.
+        let patch = diff_refs(
+            &state,
+            &repo,
+            &remaining[0].before_sha,
+            Some(&remaining[1].after_sha),
+        )
+        .unwrap();
+        assert!(patch.contains("app.txt"), "{patch}");
+        assert!(diff_refs(&state, &repo, "--exec=id", None).is_err());
+        assert!(diff_refs(&state, &repo, "deadbeef1234", None).is_err());
+
+        // `undo_by_target` resolves by snapshot SHA.
+        let outcome = undo_by_target(&state, &repo, &remaining[1].after_sha, false).unwrap();
+        assert_eq!(outcome.message_id, "m-4");
+        assert_eq!(
+            std::fs::read_to_string(repo.join("app.txt")).unwrap(),
+            "v3\n"
+        );
+
+        assert!(remove_worktree_store(&state, &repo).unwrap());
+        assert!(!remove_worktree_store(&state, &repo).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_worktree_store_refuses_symlinks_and_leaves_target_intact() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let repo = tmp.path().join("repo");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let sentinel = outside.join("sentinel.txt");
+        std::fs::write(&sentinel, "keep").unwrap();
+
+        // Case A: symlinked turn-snapshots/ root must be refused without touching target.
+        let root_snapshots = state.join("turn-snapshots");
+        std::os::unix::fs::symlink(&outside, &root_snapshots).unwrap();
+        let err = remove_worktree_store(&state, &repo).unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "keep");
+
+        // Case B: symlinked per-worktree store entry must be refused without touching target.
+        std::fs::remove_file(&root_snapshots).unwrap();
+        std::fs::create_dir_all(&root_snapshots).unwrap();
+        let canonical = std::fs::canonicalize(&repo).unwrap();
+        let store_entry = store_dir_for(&state, &canonical);
+        std::os::unix::fs::symlink(&outside, &store_entry).unwrap();
+        let err = remove_worktree_store(&state, &repo).unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "keep");
     }
 }

@@ -837,6 +837,9 @@ impl Shared {
             "lane_stop" => self.rpc_lane_stop(params, peer_pid),
             "lane_unfence" => self.rpc_lane_unfence(params, peer_pid),
             "lane_reassign" => self.rpc_lane_reassign(params, peer_pid),
+            "lane_snapshots" => self.rpc_lane_snapshots(params, peer_pid),
+            "lane_snapshot_diff" => self.rpc_lane_snapshot_diff(params, peer_pid),
+            "lane_snapshot_undo" => self.rpc_lane_snapshot_undo(params, peer_pid),
             "rollout_grant" => self.rpc_rollout_grant(params, peer_pid),
             "rollout_revoke" => self.rpc_rollout_revoke(params, peer_pid),
             // CAD-1163: native-authorized replacement of an offline portable

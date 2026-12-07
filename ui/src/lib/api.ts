@@ -1,4 +1,9 @@
-import type { LanePayload } from "../features/issues/lane";
+import type {
+  LanePayload,
+  LaneSnapshotDiffPayload,
+  LaneSnapshotsPayload,
+  LaneSnapshotUndoPayload,
+} from "../features/issues/lane";
 import { sendMasterMessageViaSocket } from "./boardSocket";
 import { ConditionalGet } from "./conditionalGet";
 import { ApiError, errorMessage } from "./apiError";
@@ -2317,6 +2322,18 @@ export const api = {
     post<Record<string, unknown>>(`/api/issues/${encodeURIComponent(id)}/lane/unfence`, body),
   laneReassign: (id: string, body: { provider: string; model?: string; effort?: string; note?: string }) =>
     post<Record<string, unknown>>(`/api/issues/${encodeURIComponent(id)}/lane/reassign`, body),
+  laneSnapshots: (id: string) =>
+    get<LaneSnapshotsPayload>(`/api/issues/${encodeURIComponent(id)}/lane/snapshots`),
+  laneSnapshotDiff: (id: string, from: string, to?: string) => {
+    const qs = new URLSearchParams({ from });
+    if (to) qs.set("to", to);
+    return get<LaneSnapshotDiffPayload>(`/api/issues/${encodeURIComponent(id)}/lane/snapshots/diff?${qs.toString()}`);
+  },
+  laneSnapshotUndo: (id: string, to: string, force = false) =>
+    post<LaneSnapshotUndoPayload>(`/api/issues/${encodeURIComponent(id)}/lane/snapshot-undo`, {
+      to,
+      force,
+    }),
   /** CAD-2746: owner-only connected local daemons directory. */
   localDaemons: (signal?: AbortSignal) => get<HostedLocalDaemonsResponse>("/api/local-agents", signal),
   /** CAD-2746: owner-only hosted issue -> connected daemon dispatch. */

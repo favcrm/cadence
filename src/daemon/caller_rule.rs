@@ -883,6 +883,15 @@ pub(crate) const RULES: &[(&str, Rule)] = &[
         "lane_reassign",
         Rule::Handler("operator_connection (CAD-608)"),
     ),
+    ("lane_snapshots", Rule::Handler("agent_caller + issue project")),
+    (
+        "lane_snapshot_diff",
+        Rule::Handler("agent_caller + issue project"),
+    ),
+    (
+        "lane_snapshot_undo",
+        Rule::Handler("operator_connection (CAD-3086)"),
+    ),
     ("app_workspace_migration_recover", Rule::Handler("operator_connection (CAD-667)")),
     ("app_chat_descriptor", Rule::Handler("operator_connection (CAD-1110)")),
     ("app_assistant_actions", Rule::Handler("scoped_chat_assistant: connection-derived agent and live turn (CAD-1184)")),
@@ -2471,5 +2480,21 @@ mod tests {
         // caller and checks the refusal and unchanged drain state.
         assert!(!rule_of("update_drain").unwrap().checks_connection());
         assert!(!rule_of("update_status").unwrap().checks_connection());
+    }
+
+    #[test]
+    fn lane_snapshot_undo_is_operator_only_and_reads_are_project_scoped() {
+        assert_eq!(
+            rule_of("lane_snapshot_undo"),
+            Some(Rule::Handler("operator_connection (CAD-3086)"))
+        );
+        assert_eq!(
+            rule_of("lane_snapshots"),
+            Some(Rule::Handler("agent_caller + issue project"))
+        );
+        assert_eq!(
+            rule_of("lane_snapshot_diff"),
+            Some(Rule::Handler("agent_caller + issue project"))
+        );
     }
 }
