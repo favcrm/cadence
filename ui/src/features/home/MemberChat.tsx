@@ -17,7 +17,7 @@ import { composerDraftState, requestComposerFocus, setComposerDraft } from "../a
 import Conversation from "../app-shell/chat/Conversation";
 import { appendComposerDraft } from "./composerFill";
 import ConversationIdCopy from "./ConversationIdCopy";
-import { tailTop } from "./dock";
+import { jumpLabel } from "./dock";
 import { fmtCommandResult, helpSummary, SLASH_COMMANDS, WIKI_COMMAND } from "./master";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
 import { conversationDecisions, homeDecisions } from "../decisions/useDecisions";
@@ -26,6 +26,7 @@ import { StagedSourceContext } from "../../ui/StagedChip";
 import { AttachmentNamesContext } from "./TurnRichCards";
 import { PdfPageTarget } from "./PdfPageAction";
 import { attachmentNames } from "./turnCards";
+import { useChatAutoScroll } from "./useChatAutoScroll";
 import { useDockHeight } from "./useDockHeight";
 import {
   applyMemberEarlier,
@@ -35,7 +36,6 @@ import {
   memberWrite,
   sendToAssistant,
 } from "./memberThread";
-import { initialFollow, motionBehavior, onSend, type Follow } from "./scrollFollow";
 import { SurfaceSenderContext } from "./send";
 import { AgentSurfaceScopeContext, useAgentSurfaceScope } from "./surfaceCanvas";
 import { StreamBanner, ThreadTurn } from "./ThreadView";
@@ -182,8 +182,8 @@ export default function MemberChat({
   const [limit, setLimit] = useState(WINDOW);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [sendNote, setSendNote] = useState<string | null>(null);
-  const follow = useRef<Follow>(initialFollow());
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const liveAfter = useRef<number | null>(null);
 
   const items = useMemo(() => threadItems(thread.data), [thread.data]);
@@ -463,13 +463,19 @@ export default function MemberChat({
   const turnOpen = tail !== undefined && tail.type !== "answer" && !(tail.type === "pending" && tail.pending.state === "failed");
   useBrowserFeed(conversationId, turnOpen, `${lastSeq(thread.data) ?? 0}:${thread.data?.pending?.length ?? 0}`);
 
-  const [glideTick, setGlide] = useState(0);
-  const scrollPanel = useCallback((kind: "glide" | "jump") => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTo({ top: tailTop(el.scrollHeight, el.clientHeight), behavior: motionBehavior(false, kind) });
-  }, []);
-  // The dock grows with its note, and the thread's bottom padding follows it.
+  const memberStreaming =
+    (liveTurn?.conversation === conversationId && liveTurn.state === "working") ||
+    items.some((item) => item.type === "pending" && item.pending.state !== "failed");
+  const chatScroll = useChatAutoScroll({
+    scrollRef,
+    contentRef,
+    items,
+    resetKey: `${scope}:${conversationId ?? ""}`,
+    streaming: memberStreaming,
+    layoutKey: limit,
+  });
+
+  // Publish `--dock-h` so the narrow-viewport Needs-you button clears the dock.
   const dockRef = useRef<HTMLDivElement | null>(null);
   const memberMentionCandidates = useMemo(
     () =>
@@ -482,24 +488,11 @@ export default function MemberChat({
       ),
     [roster.data?.agents, roster.data?.profiles, teammates, surface?.alias],
   );
-  const keepDockTail = useCallback(
-    (onTail: boolean) => {
-      // Nothing unpins `follow` here, so only the reader's position counts:
-      // someone reading history stays where they are while they type.
-      if (onTail) scrollPanel("jump");
-    },
-    [scrollPanel],
-  );
-  useDockHeight(dockRef, scrollRef, keepDockTail);
+  const noopDockTail = useCallback(() => {}, []);
+  useDockHeight(dockRef, scrollRef, noopDockTail);
   const engage = useCallback(() => {
-    const next = onSend(follow.current);
-    follow.current = next.state;
-    setGlide((n) => n + 1);
-  }, []);
-  useEffect(() => {
-    if (glideTick === 0) return;
-    scrollPanel("glide");
-  }, [glideTick, scrollPanel]);
+    chatScroll.engage();
+  }, [chatScroll]);
 
   // Reveal held rows first, then continue with the server's opaque
   // backward cursor without changing the forward continuation.
@@ -508,6 +501,7 @@ export default function MemberChat({
     if (!data) return;
     const hidden = Math.max(0, threadItems(data).length - limit);
     if (hidden > 0) {
+      chatScroll.captureAnchor();
       setLimit((l) => l + WINDOW);
       return;
     }
@@ -516,12 +510,13 @@ export default function MemberChat({
     setLoadingEarlier(true);
     void page
       .then((older) => {
+        chatScroll.captureAnchor();
         memberWrite(store, (s) => applyMemberEarlier(s ?? data, older));
         setLimit((l) => l + WINDOW);
       })
       .catch(() => undefined)
       .finally(() => setLoadingEarlier(false));
-  }, [store, limit]);
+  }, [store, limit, chatScroll]);
 
   const onRetry = useCallback(
     (message: string, text: string, refs?: ThreadRef[], attachments?: PendingAttachment[], conversation?: string) => {
@@ -789,49 +784,71 @@ export default function MemberChat({
             </div>
           )}
 
-          <div className="chat-scroll min-h-0 flex-1 overflow-y-auto pt-3" ref={scrollRef} data-chat-scroll>
-            {showBootstrapCard && identity.state === "ready" && (
-              <AssistantBootstrapCard
-                identity={identity.identity}
-                onComplete={completeBootstrap}
-                onDefer={deferBootstrap}
-              />
-            )}
-            {empty && !showBootstrapCard && (
-              <div className="chat-empty">
-                <p className="text-label text-ink-400">
-                  {t("This is your private assistant — say hello to begin.")}
-                </p>
+          <div className="chat-scroll-wrap">
+            <div className="chat-scroll min-h-0 flex-1 overflow-y-auto pt-3" ref={scrollRef} onScroll={chatScroll.onScroll} data-chat-scroll>
+              <div className="chat-scroll-content" ref={contentRef} data-scroll-content>
+                {showBootstrapCard && identity.state === "ready" && (
+                  <AssistantBootstrapCard
+                    identity={identity.identity}
+                    onComplete={completeBootstrap}
+                    onDefer={deferBootstrap}
+                  />
+                )}
+                {empty && !showBootstrapCard && (
+                  <div className="chat-empty">
+                    <p className="text-label text-ink-400">
+                      {t("This is your private assistant — say hello to begin.")}
+                    </p>
+                  </div>
+                )}
+                {hidden > 0 || moreBefore ? (
+                  <div className="flex justify-center">
+                    <button className="lnk text-label disabled:opacity-50" disabled={loadingEarlier} onClick={onEarlier}>
+                      {loadingEarlier ? t("Loading…") : t("Load earlier messages")}
+                    </button>
+                  </div>
+                ) : null}
+                <ImageConversation.Provider value={surface?.conversation ?? null}>
+                <AgentSurfaceScopeContext.Provider value={agentSurfaceScope}>
+                <Conversation
+                  mode={{ kind: "home" }}
+                  highlightSkillCommand
+                  items={shown}
+                  running={running}
+                  runningUnnamed={runningUnnamed}
+                  activity={(item) => item === openingItem
+                    ? { kind: "row", position: "after", node: <ThreadTurn items={[]} running /> }
+                    : null}
+                  legacyTranscript={!items.some((item) => item.type === "answer")}
+                  readOnly={readOnly}
+                  liveAfter={liveAfter.current ?? 0}
+                  onOpenIssue={onOpenIssue}
+                  onRetry={onRetry}
+                  onDiscard={onDiscard}
+                />
+                </AgentSurfaceScopeContext.Provider>
+                <BrowserCard />
+                </ImageConversation.Provider>
               </div>
+            </div>
+
+            {chatScroll.pill.show && (
+              <button
+                type="button"
+                className="newpill"
+                onClick={chatScroll.jumpToLatest}
+                data-jump-to-latest
+                data-kind={chatScroll.pill.kind}
+              >
+                {chatScroll.pill.kind === "streaming" && <span className="newpill-dot" aria-hidden="true" />}
+                <span aria-hidden="true">↓</span>{" "}
+                {chatScroll.pill.kind === "unseen"
+                  ? jumpLabel(chatScroll.unseen, t)
+                  : chatScroll.pill.kind === "streaming"
+                    ? t("Generating…")
+                    : t("Jump to latest")}
+              </button>
             )}
-            {hidden > 0 || moreBefore ? (
-              <div className="flex justify-center">
-                <button className="lnk text-label disabled:opacity-50" disabled={loadingEarlier} onClick={onEarlier}>
-                  {loadingEarlier ? t("Loading…") : t("Load earlier messages")}
-                </button>
-              </div>
-            ) : null}
-            <ImageConversation.Provider value={surface?.conversation ?? null}>
-            <AgentSurfaceScopeContext.Provider value={agentSurfaceScope}>
-            <Conversation
-              mode={{ kind: "home" }}
-              highlightSkillCommand
-              items={shown}
-              running={running}
-              runningUnnamed={runningUnnamed}
-              activity={(item) => item === openingItem
-                ? { kind: "row", position: "after", node: <ThreadTurn items={[]} running /> }
-                : null}
-              legacyTranscript={!items.some((item) => item.type === "answer")}
-              readOnly={readOnly}
-              liveAfter={liveAfter.current ?? 0}
-              onOpenIssue={onOpenIssue}
-              onRetry={onRetry}
-              onDiscard={onDiscard}
-            />
-            </AgentSurfaceScopeContext.Provider>
-            <BrowserCard />
-            </ImageConversation.Provider>
           </div>
 
           <div className="chatdock" ref={dockRef} data-chat-dock>

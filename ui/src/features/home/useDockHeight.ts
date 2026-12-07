@@ -15,7 +15,7 @@ export function useDockHeight(
     const apply = () => {
       const el = scrollRef.current;
       const onTail = el ? atTail(el.scrollTop, el.scrollHeight, el.clientHeight) : false;
-      document.documentElement.style.setProperty(DOCK_VAR, `${dock.offsetHeight}px`);
+      document.documentElement.style.setProperty(DOCK_VAR, `${dock.getBoundingClientRect().height}px`);
       keepTail(onTail);
     };
     const ro = new ResizeObserver(apply);

@@ -30,20 +30,9 @@ import { useAssistantModelState } from "./assistantModelState";
 import { appendRejectReplyDraft, PermissionEnabledContext, PermissionReplyContext } from "../../home/PermissionCard";
 import { appendComposerDraft, ComposerFillContext } from "../../home/composerFill";
 import { PdfPageTarget } from "../../home/PdfPageAction";
-import { atTail, jumpLabel, tailTop } from "../../home/dock";
-import {
-  initialFollow,
-  motionBehavior,
-  onOperatorScrollUp,
-  onPill,
-  onScrollSettled,
-  onSend,
-  onTailChange,
-  onViewportScroll,
-  reducedMotion,
-  type Follow,
-  type ScrollKind,
-} from "../../home/scrollFollow";
+import { jumpLabel } from "../../home/dock";
+import { motionBehavior, reducedMotion } from "../../home/scrollFollow";
+import { useChatAutoScroll } from "../../home/useChatAutoScroll";
 import { ThreadTurn, ThreadItemView, ToolDecisionDivider, type Density } from "../../home/ThreadView";
 import { DayDivider, dayKey, itemCreated } from "../../home/DayDivider";
 import CorrectionReport from "../../wiki/CorrectionReport";
@@ -464,7 +453,7 @@ function HomeList({
     const hideMarker = decisionId !== null && (pendingIds.has(decisionId) || externalIds.has(decisionId));
     if (marker && !toolNote && hideMarker && (act?.kind !== "row" || hoist)) return null;
     return (
-      <li key={rowPaintKey(item)} className={`min-w-0 space-y-2${live ? " msg-in" : ""}`}>
+      <li key={rowPaintKey(item)} data-item-key={item.key} className={`min-w-0 space-y-2${live ? " msg-in" : ""}`}>
         {act?.kind === "row" && act.position === "before" && !hoist ? act.node : null}
         {toolNote ? <HomeToolReceipt write={toolNote} /> :
           marker ? (!hideMarker && (
@@ -631,36 +620,6 @@ function hidden(item: ThreadItem): ThreadItem {
 function redactPreview(text: string): string {
   const redacted = hideIds(text);
   return /\bctx-$/.test(redacted) ? redacted.slice(0, -"ctx-".length) : redacted;
-}
-
-/** The reader's anchor: the first list row still visible at the scroller's
- *  top, by item key and its offset inside the viewport. */
-function captureAnchor(el: HTMLElement): { key: string; top: number } | null {
-  const listTop = el.getBoundingClientRect().top;
-  const rows = el.querySelectorAll<HTMLElement>("[data-item-key]");
-  for (let i = 0; i < rows.length; i++) {
-    const rect = rows[i].getBoundingClientRect();
-    if (rect.bottom > listTop) return { key: rows[i].dataset.itemKey ?? "", top: rect.top - listTop };
-  }
-  return null;
-}
-
-/** Put the captured row back at the same viewport offset after content
- *  above it grew. Scroll geometry only — never offsetTop/offsetParent. */
-function restoreAnchor(el: HTMLElement, anchor: { key: string; top: number } | null): void {
-  if (!anchor || anchor.key === "") return;
-  const rows = el.querySelectorAll<HTMLElement>("[data-item-key]");
-  let target: HTMLElement | null = null;
-  for (let i = 0; i < rows.length; i++) {
-    if (rows[i].dataset.itemKey === anchor.key) {
-      target = rows[i];
-      break;
-    }
-  }
-  if (!target) return;
-  const listTop = el.getBoundingClientRect().top;
-  const now = target.getBoundingClientRect().top - listTop;
-  if (now !== anchor.top) el.scrollTop += now - anchor.top;
 }
 
 /** Copy the already-projected answer, never the raw transcript entry. */
@@ -869,29 +828,8 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
   // via `before`, instead of silently clipping to the newest eight.
   const [limit, setLimit] = useState(APP_WINDOW);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  // Scroll-follow (CAD-1533): the pane runs the same pin/release/settle
-  // model as Home — the shared predicates in features/home/scrollFollow
-  // and dock.ts — instead of its own key-only copy. New rows are followed
-  // while the reader sits at the tail; scrolled up, a counted jump pill
-  // appears instead of dragging them down, and growth (a reply that
-  // grows, a block below the list that shrinks the scroller) keeps the
-  // newest line in view instead of hiding it.
-  const listRef = useRef<HTMLOListElement>(null);
-  const follow = useRef<Follow>(initialFollow());
-  const [unseen, setUnseen] = useState(0);
-  // Follow bookkeeping (CAD-1533 spec/security round 5): `visited` is the
-  // one-shot that means "this visit has not landed at the tail yet" — it is
-  // NOT the same as "no stored row exists", which is why a pending-only
-  // conversation used to jump on every change. `seenStoredSeq` is the
-  // highest stored `e<seq>` counted so far, so arrivals are counted by
-  // sequence rather than by net list length (a retiring pending row made
-  // the net delta undercount, and a prepend made it overcount).
-  const visited = useRef(false);
-  const seenStoredSeq = useRef(0);
-  const prevLen = useRef(0);
-  // The reader's anchor for a prepend: captured before older rows are
-  // inserted, restored in the layout pass after they render.
-  const anchorRef = useRef<{ key: string; top: number } | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLOListElement>(null);
   // The conversation the pane is showing, as a monotonically increasing
   // visit id: returning to the same conversation (A→B→A) is a NEW visit,
   // so a page that lands from an earlier visit cannot move this one's
@@ -1029,12 +967,6 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
     setCreating(false);
     setLimit(APP_WINDOW);
     setLoadingEarlier(false);
-    follow.current = initialFollow();
-    setUnseen(0);
-    visited.current = false;
-    seenStoredSeq.current = 0;
-    prevLen.current = 0;
-    anchorRef.current = null;
   }, [installId, convId, frameToken]);
   useEffect(() => {
     if (usable && !loaded) void store.refresh();
@@ -1068,194 +1000,9 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
     }
     return null;
   }, [items, descriptor, decisionsOn]);
-  // A prepend (widened window or a fetched page) keeps the reader's row
-  // at the same viewport offset, measured after the DOM updated.
-  useLayoutEffect(() => {
-    const el = listRef.current;
-    const anchor = anchorRef.current;
-    anchorRef.current = null;
-    if (el && anchor) restoreAnchor(el, anchor);
-  }, [items, limit]);
   // `moreBefore` unknown (an old daemon) still lets the button try one
   // backward read; a false answers the listing is complete.
   const moreBefore = thread.data?.moreBefore !== false;
-  const scrollPanel = useCallback((kind: ScrollKind) => {
-    const el = listRef.current;
-    if (!el) return;
-    el.scrollTo({
-      top: tailTop(el.scrollHeight, el.clientHeight),
-      behavior: motionBehavior(reducedMotion(), kind),
-    });
-  }, []);
-  const applyFollow = useCallback((next: Follow) => {
-    const prev = follow.current.unseen;
-    follow.current = next;
-    if (next.unseen !== prev) setUnseen(next.unseen);
-  }, []);
-  // A send pins before the pending row paints (CAD-610's rule, shared
-  // with Home): the row that lands right after is then followed. A glide
-  // that cannot move fires no `scrollend`, so the lock would stay set and
-  // swallow every later follow — already at the tail means there is
-  // nothing to glide to (CAD-1533 review, finding 4; Home's own guard).
-  const engage = useCallback(() => {
-    const next = onSend(follow.current);
-    follow.current = next.state;
-    setUnseen(0);
-    const el = listRef.current;
-    if (el && Math.abs(el.scrollTop - tailTop(el.scrollHeight, el.clientHeight)) <= 1) {
-      follow.current = { ...follow.current, pinned: true, programmatic: false };
-      return;
-    }
-    scrollPanel(next.scroll);
-  }, [scrollPanel]);
-  const onListScroll = () => {
-    const el = listRef.current;
-    if (!el) return;
-    applyFollow(onViewportScroll(follow.current, atTail(el.scrollTop, el.scrollHeight, el.clientHeight)));
-  };
-  // A gesture that moves the reader up releases the pin, so the rest of
-  // the turn cannot yank the view back down.
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    const leave = () => {
-      if (!follow.current.programmatic) return;
-      const next = onOperatorScrollUp(follow.current);
-      if (next === follow.current) return;
-      applyFollow(next);
-      el.scrollTo({ top: el.scrollTop, behavior: "auto" });
-    };
-    const onWheel = (e: WheelEvent) => {
-      if (e.deltaY < 0) leave();
-    };
-    let touchY = 0;
-    const onTouchStart = (e: TouchEvent) => {
-      touchY = e.touches[0]?.clientY ?? 0;
-    };
-    const onTouchMove = (e: TouchEvent) => {
-      const y = e.touches[0]?.clientY ?? touchY;
-      if (y > touchY + 12) leave();
-      touchY = y;
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "ArrowUp" && e.key !== "PageUp" && e.key !== "Home") return;
-      const target = e.target;
-      if (target instanceof Element && target.closest("textarea, input, [contenteditable='true']")) return;
-      leave();
-    };
-    const onScrollEnd = () => {
-      const settled = onScrollSettled(
-        follow.current,
-        atTail(el.scrollTop, el.scrollHeight, el.clientHeight),
-      );
-      applyFollow(settled.state);
-      if (settled.scroll === "jump") scrollPanel("jump");
-    };
-    el.addEventListener("scrollend", onScrollEnd);
-    el.addEventListener("wheel", onWheel, { passive: true });
-    el.addEventListener("touchstart", onTouchStart, { passive: true });
-    el.addEventListener("touchmove", onTouchMove, { passive: true });
-    addEventListener("keydown", onKey);
-    return () => {
-      el.removeEventListener("scrollend", onScrollEnd);
-      el.removeEventListener("wheel", onWheel);
-      el.removeEventListener("touchstart", onTouchStart);
-      el.removeEventListener("touchmove", onTouchMove);
-      removeEventListener("keydown", onKey);
-    };
-  }, [applyFollow, scrollPanel]);
-  // Growth in place: a reply row that grows, a tool group opening, or one
-  // of the pane's own blocks below the list — the CSV import panel, a
-  // notice, the outbox block — shrinking this scroller. The pane had no
-  // observer at all, so those blocks used to leave the newest line
-  // hidden behind them (CAD-1533).
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    let lastHeight = el.scrollHeight;
-    let lastBox = el.clientHeight;
-    const ro = new ResizeObserver(() => {
-      const height = el.scrollHeight;
-      const box = el.clientHeight;
-      const grew = height > lastHeight || box < lastBox;
-      lastHeight = height;
-      lastBox = box;
-      if (!grew || follow.current.programmatic) return;
-      if (follow.current.pinned) scrollPanel("jump");
-    });
-    // The scroller's own box catches a sibling below it growing; each
-    // child catches content growing inside an unchanged row.
-    ro.observe(el);
-    for (const child of Array.from(el.children)) ro.observe(child);
-    return () => ro.disconnect();
-  }, [scrollPanel, items.length, masterState.data?.turn?.state]);
-  // Older history does not change the tail identity and must not be
-  // advertised as a new message. Reader-anchor restoration remains a
-  // separate installed-app QA requirement.
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    // Stored rows are `e<seq>` in ascending order and pending rows trail
-    // them, so a retained failed pending row never owns the arrival anchor.
-    let storedSeq = 0;
-    for (let i = items.length - 1; i >= 0; i--) {
-      if (items[i].type === "pending") continue;
-      const seq = Number(items[i].key.slice(1));
-      if (Number.isFinite(seq)) storedSeq = seq;
-      break;
-    }
-    // Arrivals are counted by SEQUENCE, not by net list length: a batch can
-    // retire the operator's pending row while adding three stored ones (net
-    // +2), and a history prepend adds rows with older sequences (net +20).
-    // The delta lies in both directions; the sequence count does not
-    // (CAD-1533 spec/security round 5).
-    let arrivals = 0;
-    for (let i = items.length - 1; i >= 0; i--) {
-      const row = items[i];
-      if (row.type === "pending") continue;
-      const seq = Number(row.key.slice(1));
-      if (!Number.isFinite(seq) || seq <= seenStoredSeq.current) break;
-      arrivals += 1;
-    }
-    const grew = items.length > prevLen.current;
-    prevLen.current = items.length;
-    if (storedSeq > seenStoredSeq.current) seenStoredSeq.current = storedSeq;
-    // The first row-set of a visit lands at the tail. This is a one-shot —
-    // a conversation with no stored rows yet still has a pending row to
-    // follow and arrivals to count, which is why it is not keyed on "no
-    // stored row exists" (CAD-1533 spec/security round 5).
-    if (!visited.current) {
-      if (items.length === 0) return;
-      visited.current = true;
-      scrollPanel("jump");
-      return;
-    }
-    if (arrivals === 0) {
-      // A pending-only change is never an unseen arrival — the operator's
-      // own message is not "new" — but while pinned its row still has to
-      // stay in view, and the early return used to skip exactly that
-      // (CAD-1533 spec/security round 4, blocking). The resize observer is
-      // no substitute: it re-baselines from the already-updated DOM.
-      if (grew && follow.current.pinned && !follow.current.programmatic) scrollPanel("jump");
-      return;
-    }
-    const next = onTailChange(follow.current, arrivals);
-    applyFollow(next.state);
-    if (next.scroll === "jump") scrollPanel("jump");
-  }, [items, applyFollow, scrollPanel]);
-  // Same gap as Home: a pinned reader stays on the tail when the typing
-  // row paints. The resize observer's new baseline already includes it.
-  useLayoutEffect(() => {
-    const el = listRef.current;
-    if (!el || !follow.current.pinned || follow.current.programmatic) return;
-    const top = tailTop(el.scrollHeight, el.clientHeight);
-    if (Math.abs(el.scrollTop - top) > 1) el.scrollTop = top;
-  });
-  const jumpToLatest = () => {
-    const next = onPill(follow.current);
-    applyFollow(next.state);
-    scrollPanel(next.scroll);
-  };
   const canControlTurns = viewer.operator === true && !viewer.readOnly;
   const canSend = canControlTurns && usable;
   const canCreate =
@@ -1375,6 +1122,18 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
     },
     convId,
   );
+  const chatScroll = useChatAutoScroll({
+    scrollRef: listRef,
+    contentRef,
+    items,
+    resetKey: `${installId}|${convId ?? ""}|${frameToken}`,
+    streaming:
+      turnState.kind === "sending" ||
+      turnState.kind === "working" ||
+      turnState.kind === "writing",
+    collapsed: collapsed || activityOpen,
+    layoutKey: limit,
+  });
   const viewScope = useMemo(() => ({ installId, contextId: mode.contextId, showHere: onShowRoute }), [installId, mode.contextId, onShowRoute]);
   useCanvasFeed({
     conversation: convId,
@@ -1477,7 +1236,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
           ? () => selectConversation(installId, localAhead)
           : aheadHref !== null ? () => window.location.assign(aheadHref) : undefined,
     onReview: () => {
-      const card = listRef.current?.parentElement?.querySelector<HTMLElement>(
+      const card = paneRef.current?.querySelector<HTMLElement>(
         "[data-permission-status='pending'], .app-assistant-activity [data-operation-status='pending_permission']",
       );
       (card ?? listRef.current)?.scrollIntoView({ block: "center", behavior: motionBehavior(reducedMotion(), "jump") });
@@ -1808,7 +1567,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
     if (active.state === "loading" || active.requestPending) return;
     if (canSend && binding.error === null && outboxFor(composerKey) === null) {
       handledPromptRef.current = promptRequest.id;
-      void sendRef.current(promptRequest.text, []).then(() => engage()).catch(() => undefined);
+      void sendRef.current(promptRequest.text, []).then(() => chatScroll.engage()).catch(() => undefined);
       return;
     }
     if (active.state === "ready" || active.state === "legacy") {
@@ -1816,7 +1575,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       setComposerDraft(composerKey, promptRequest.text);
       requestComposerFocus(composerKey);
     }
-  }, [promptRequest, installId, active.state, active.requestPending, canSend, binding.error, composerKey, engage]);
+  }, [promptRequest, installId, active.state, active.requestPending, canSend, binding.error, composerKey, chatScroll.engage]);
 
   const actor = useConversationActor(
     masterState,
@@ -1890,8 +1649,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
     const step = earlierStep(store, reader, limit);
     if (step === null || step.kind === "complete") return;
     if (step.kind === "widen") {
-      const el = listRef.current;
-      if (el) anchorRef.current = captureAnchor(el);
+      chatScroll.captureAnchor();
       setLimit((l) => l + APP_WINDOW);
       return;
     }
@@ -1904,8 +1662,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
         // its own store, but never move the current pane's window,
         // loading flag or anchor.
         if (visitRef.current === token) {
-          const el = listRef.current;
-          if (el) anchorRef.current = captureAnchor(el);
+          chatScroll.captureAnchor();
         }
         step.land(older);
         if (visitRef.current === token) setLimit((l) => l + APP_WINDOW);
@@ -1914,7 +1671,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       .finally(() => {
         if (visitRef.current === token) setLoadingEarlier(false);
       });
-  }, [limit, store, active.state, convId]);
+  }, [limit, store, active.state, convId, chatScroll]);
 
   const actions = useMemo<ActionContext>(() => ({ openView: onOpenView }), [onOpenView]);
   const directives = shown.map((item) => {
@@ -2261,7 +2018,9 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       <AttachmentNamesContext.Provider value={paneAttachmentNames}>
       <ViewScopeContext.Provider value={viewScope}>
       <SurfaceSenderContext.Provider value={surfaceSender}>
-      <ol className="app-chat-list" ref={listRef} onScroll={onListScroll} role="log" aria-live="polite" aria-relevant="additions" aria-label={t("Conversation messages")}>
+      <div className="app-chat-list-wrap">
+        <div className="app-chat-list-scroll" ref={listRef} onScroll={chatScroll.onScroll}>
+          <ol className="app-chat-list" ref={contentRef} role="log" aria-live="polite" aria-relevant="additions" aria-label={t("Conversation messages")}>
         {(() => {
           const rows: ReactNode[] = [];
           let prevDay: string | null = null;
@@ -2410,7 +2169,26 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
           }
           return rows;
         })()}
-      </ol>
+          </ol>
+        </div>
+        {chatScroll.pill.show && (
+          <button
+            type="button"
+            className="newpill app-chat-jump"
+            onClick={chatScroll.jumpToLatest}
+            data-jump-to-latest
+            data-kind={chatScroll.pill.kind}
+          >
+            {chatScroll.pill.kind === "streaming" && <span className="newpill-dot" aria-hidden="true" />}
+            <span aria-hidden="true">↓</span>{" "}
+            {chatScroll.pill.kind === "unseen"
+              ? jumpLabel(chatScroll.unseen, t)
+              : chatScroll.pill.kind === "streaming"
+                ? t("Generating…")
+                : t("Jump to latest")}
+          </button>
+        )}
+      </div>
       </SurfaceSenderContext.Provider>
       </ViewScopeContext.Provider>
       </AttachmentNamesContext.Provider>
@@ -2422,11 +2200,6 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
         <ConversationDecisions key={`${installId}\u0000${convId}`} canAlwaysAllow={!viewer.readOnly} conversation={convId} store={decisionStore} revision={streamRevision} onPendingChange={onStagedState} onReview={() => onCollapsed(false)}
           appActivity={{ triggerHost: activityTriggerHost, paneHost: activityPaneHost, open: activityOpen, onOpenChange: setActivityOpen }}
         />
-      )}
-      {unseen > 0 && (
-        <button type="button" className="lnk text-label app-chat-jump" onClick={jumpToLatest} data-jump-to-latest>
-          ↓ {jumpLabel(unseen, t)}
-        </button>
       )}
       {sendError && (
         <p className="text-label text-fail" role="alert">
@@ -2579,7 +2352,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
         onReveal={revealComposer}
         onSend={({ body, refs, attachments, mediaRefs }) => send(body, refs, attachments, mediaRefs)}
         prepareEdit={hosted && canSend && binding.error === null && mode.contextId === "default" && operationsCurrent && prepareState?.scope === operationScope && prepareState.revision === streamRevision && prepareState.capability !== null ? { ...prepareState.capability, scope: operationScope, submit: prepareEdit } : undefined}
-        onSubmitted={engage}
+        onSubmitted={chatScroll.engage}
         onCommand={(name, arg) => {
           if (name === "new" || name === "clear") {
             if (arg) {

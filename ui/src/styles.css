@@ -1742,15 +1742,17 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
   font-size: var(--text-secondary);
 }
 
-/* The "jump to latest" pill — over the thread's tail, above the dock
-   (CAD-600: the panel's own overlay, its floor the dock's measured
-   height, never the page). */
+/* The "jump to latest" pill — floats over the thread's tail inside
+   `.chat-scroll-wrap` or `.app-chat-list-wrap` without shifting layout. */
 .newpill {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(var(--dock-h, 7rem) + .6rem);
+  bottom: .75rem;
   z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
   white-space: nowrap;
   padding: .35rem .9rem;
   border-radius: 9999px;
@@ -1759,10 +1761,27 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
   color: var(--color-accent);
   font-size: var(--text-label);
   box-shadow: 0 6px 24px rgb(0 0 0 / .35);
-  transition: background-color .15s ease, transform .15s ease;
+  transition: background-color .15s ease, border-color .15s ease, transform .15s ease;
 }
 .newpill:hover {
   background: color-mix(in srgb, var(--color-accent) 22%, var(--color-ink-850));
+}
+.newpill[data-kind="idle"] {
+  border-color: var(--color-ink-600);
+  background: color-mix(in srgb, var(--color-ink-850) 92%, transparent);
+  color: var(--color-ink-200);
+}
+.newpill[data-kind="idle"]:hover {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-ink-800) 94%, transparent);
+  color: var(--color-ink-100);
+}
+.newpill-dot {
+  width: .375rem;
+  height: .375rem;
+  border-radius: 9999px;
+  background: currentColor;
+  flex: none;
 }
 
 /* The composer send/run button's micro-interaction. */
@@ -1812,6 +1831,9 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
   }
   .newpill {
     animation: pill-in .24s cubic-bezier(.2, .8, .2, 1) both;
+  }
+  .newpill-dot {
+    animation: work-pulse 1.4s ease-in-out infinite;
   }
   .slashmenu {
     animation: menu-in .16s cubic-bezier(.2, .8, .2, 1) both;
@@ -1957,14 +1979,14 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
 .chat-bubble[data-pending="sending"] {
   opacity: 0.85;
 }
-/* CAD-2362: the operator's own message. No "You" row: the time sits under
-   the bubble, shown on hover or focus and always on touch; a delivery state
-   (`data-always`) never hides. */
+/* The operator's own message timestamp: stays subtly legible at rest after
+   delivery (`sending…` -> `HH:MM`), brightening on hover/focus or while
+   a delivery status (`data-always`) is active. */
 .chat-me-at {
   margin-top: .25rem;
   color: var(--color-ink-500);
   font-size: var(--text-micro);
-  opacity: 0;
+  opacity: 0.72;
   transition: opacity .14s ease;
 }
 .chat-me:hover .chat-me-at,
@@ -3857,77 +3879,56 @@ button.refchip:hover {
   }
 }
 
-/* ---- CAD-600: the full-height chat panel and its floating dock ----
+/* ---- CAD-600: the full-height chat panel and flex composer dock ----
    Home is a panel that fills the viewport below the board header: the
-   thread scrolls inside `chat-scroll`, and the composer floats over the
-   tail as `chatdock`. Home measures the dock and sets `--dock-h` (on
-   :root), so the thread's bottom padding, the jump pill's floor and the
-   phone's Needs-you button all clear the dock exactly — the last
-   message is never hidden, at any width, with the safe area respected
-   on a phone. Below 1100px the same padding also clears the Needs-you
-   button, which is fixed in that band. */
+   thread scrolls inside `.chat-scroll` (wrapped by `.chat-scroll-wrap`
+   which hosts the floating `.newpill`), and `.chatdock` sits cleanly
+   below it in normal flex flow so the last line never clips behind the
+   composer. Below 1100px `--need-clear` reserves space for `.needbtn`. */
+
+.chat-scroll-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 
 .chat-scroll {
   /* Contain position:absolute descendants (e.g. .sr-only) inside the scroller
      rather than letting them inflate [data-chat-panel] / [data-app-shell]. */
   position: relative;
   overscroll-behavior: contain;
-  /* CAD-1533/1799: the tail clearance — 28px, past the 24px fade band
-     below, so the last line separates from the composer card. */
-  padding-bottom: calc(var(--dock-h, 7rem) + 1.75rem);
-  /* The 24px band above the dock fades: a line clipped by the composer
-     reads as continuing instead of colliding with its top edge. */
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    #000 calc(100% - var(--dock-h, 7rem) - 1.5rem),
-    transparent calc(100% - var(--dock-h, 7rem))
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    #000 calc(100% - var(--dock-h, 7rem) - 1.5rem),
-    transparent calc(100% - var(--dock-h, 7rem))
-  );
+  overflow-anchor: none;
+  padding-bottom: 1.5rem;
 }
 
-/* CAD-2363: while the jump-to-latest pill floats over the thread (scrolled
-   up), the fade rises to end just under the pill, so it never sits on
-   opaque text. The pill is up to 2.75rem tall (touch), .6–.75rem above the dock, and
-   below the rail breakpoint also above the Needs-you band (--need-clear). */
-.chat-scroll[data-jump-pill] {
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    #000 calc(100% - var(--dock-h, 7rem) - var(--need-clear, 0px) - 5.1rem),
-    transparent calc(100% - var(--dock-h, 7rem) - var(--need-clear, 0px) - 3.6rem)
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    #000 calc(100% - var(--dock-h, 7rem) - var(--need-clear, 0px) - 5.1rem),
-    transparent calc(100% - var(--dock-h, 7rem) - var(--need-clear, 0px) - 3.6rem)
-  );
+.chat-scroll-content {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 /* Below the rail breakpoint the Needs-you button is fixed in the band
    above the dock, on the right. The thread's padding clears that button
-   as well as the dock, so the last message's box stays above it.
-   `--need-clear` is the button's height plus a gap. */
+   so the last message's box stays above it. */
 @media (width < 1100px) {
   :root {
     --need-clear: 4rem;
   }
   .chat-scroll {
-    padding-bottom: calc(var(--dock-h, 7rem) + 1.75rem + var(--need-clear));
+    padding-bottom: calc(1.5rem + var(--need-clear));
   }
-  /* The pill was centred in the same band as Needs-you, so the two hit
-     targets overlapped. It sits above that band; the thread padding
-     already keeps the last message above the button. */
-  .newpill {
-    bottom: calc(var(--dock-h, 7rem) + .75rem + var(--need-clear));
+  /* Keep the jump pill above the Needs-you band so the two hit targets never overlap. */
+  .chat-scroll-wrap .newpill {
+    bottom: calc(.75rem + var(--need-clear));
   }
 }
 
 /* The empty and not-started states sit centred in the panel — the
    thread region above the dock, whatever its height. */
 .chat-empty {
+  flex: 1;
   min-height: 100%;
   display: grid;
   place-items: center;
@@ -3937,15 +3938,13 @@ button.refchip:hover {
   max-width: 42rem;
 }
 
-/* The dock: pinned to the panel's bottom, the card floating over the
-   thread's tail with a subtle shadow; the phone's safe area is padding,
-   so the textarea never sits under the home indicator. */
+/* The dock: normal flex child below `.chat-scroll-wrap` so the last line
+   never sits under the composer; the phone's safe area is padding. */
 .chatdock {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
+  flex: none;
   z-index: 20;
+  padding-top: .25rem;
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 /* Step the narrow-viewport floating To-do button aside while a slash menu or
@@ -3977,12 +3976,11 @@ button.refchip:hover {
 }
 
 /* Home: a quiet conversation desk with a separate team journal. */
-.home-workspace .chat-scroll > *,
+.home-workspace .chat-scroll > [data-scroll-content],
 .home-workspace .chatdock {
   width: min(100%, var(--board-reading-width));
   margin-inline: auto;
 }
-.home-workspace .chatdock { left: 0; right: 0; }
 .home-workspace .chat-scroll { scrollbar-gutter: stable; }
 .home-workspace .issue-reader:not(.answer-body, .chat-bubble) { line-height: 1.7; }
 .home-workspace .issue-reader p { text-wrap: pretty; }
@@ -5324,17 +5322,10 @@ button.refchip:hover {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .home-master .chat-scroll,
-  .home-master .chat-scroll[data-jump-pill] {
-    mask-image: none;
-    scroll-padding-bottom: calc(var(--dock-h, 3.25rem) + var(--need-clear, 0px) + 1.75rem);
+  .home-master .chat-scroll {
+    scroll-padding-bottom: calc(1.5rem + var(--need-clear, 0px));
   }
   .home-master .chat-scroll:focus-visible { outline-offset: -2px; }
-  .home-master .chatdock { pointer-events: none; }
-  .home-master .chatdock > [data-composer],
-  .home-master .chatdock :is(button, a, .turnbar[data-state="failed"] .tb-detail) {
-    pointer-events: auto;
-  }
   .home-master [data-composer]:has(> .composer-foot) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;

@@ -179,9 +179,13 @@ async function main() {
   await type("/");
   assert(menu().length === 4 && menu().some((row) => row.includes("/new")) && menu().some((row) => row.includes("/stop")), "a hosted menu adds the server’s advertised verbs");
   requests.length = 0;
+  stopAnswer = { ok: true, result: "Started fresh. Your earlier messages stay here, and the assistant no longer uses them." };
   await type("/new");
   await enter();
+  stopAnswer = null;
   assert(requests.includes("POST /api/master/command"), "an advertised command is sent");
+  assert(host.querySelector('[data-cmd="new"]') === null, "bare /new renders no command card");
+  assert(host.querySelector("[data-session-reset]") !== null, "bare /new renders a quiet session divider");
   // A verb that takes nothing, followed by words, is a sentence and does not run.
   requests.length = 0;
   const sentence = "/new hire starts Monday";

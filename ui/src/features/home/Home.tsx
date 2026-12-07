@@ -47,7 +47,7 @@ import {
 } from "../assistant/AssistantIdentity";
 import { displayName, personalAssistantProfileHref, readConversationIdentity, scopeDescriptor } from "../assistant/identity";
 import type { AttachDestination } from "../app-shell/chat/attach";
-import { atTail, jumpLabel, repinOnResize, showJumpPill, tailTop } from "./dock";
+import { jumpLabel } from "./dock";
 import MasterChips from "./MasterChips";
 import ConversationIdCopy from "./ConversationIdCopy";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
@@ -62,6 +62,7 @@ import { appendRejectReplyDraft, PermissionEnabledContext, PermissionReplyContex
 import { appendComposerDraft, ComposerFillContext } from "./composerFill";
 import { PdfPageTarget } from "./PdfPageAction";
 import Conversation from "../app-shell/chat/Conversation";
+import { useChatAutoScroll } from "./useChatAutoScroll";
 import { useDockHeight } from "./useDockHeight";
 import { focusApprovalBar as focusApprovalBarIn, focusComposerById, TurnBar } from "../app-shell/chat/TurnBar";
 import { composerDraftState, requestComposerFocus, setComposerDraft } from "../app-shell/chat/composerStore";
@@ -82,18 +83,7 @@ import { AgentSurfaceScopeContext, useAgentSurfaceScope } from "./surfaceCanvas"
 import { CloudContentNotice, StreamBanner, ThreadTurn, time } from "./ThreadView";
 import { formatElapsed } from "./turnText";
 import CredentialRequestList from "../connections/CredentialRequestCard";
-import {
-  initialFollow,
-  motionBehavior,
-  onOperatorScrollUp,
-  onPill,
-  onScrollSettled,
-  onSend,
-  onTailChange,
-  onViewportScroll,
-  reducedMotion,
-  type Follow,
-} from "./scrollFollow";
+import { motionBehavior, reducedMotion } from "./scrollFollow";
 import { sendToMaster } from "./send";
 import SinceCard from "./SinceCard";
 import {
@@ -903,10 +893,7 @@ function MasterHome({
   const [limit, setLimit] = useState(WINDOW);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [cmds, setCmds] = useState<CmdResult[]>([]);
-  const [unseen, setUnseen] = useState(0);
-  // Same-row growth while the reader is in history (no count to show).
-  const [activity, setActivity] = useState(false);
-  const [glideTick, setGlideTick] = useState(0);
+  const [sessionReset, setSessionReset] = useState(false);
   // Latest moves in the tab order as well as visually; desktop leaves
   // it after the transcript. Match the narrow Home layout in styles.css.
   const [compactHome, setCompactHome] = useState(false);
@@ -919,15 +906,12 @@ function MasterHome({
     return () => media.removeEventListener("change", update);
   }, []);
   const cmdSeq = useRef(0);
-  const follow = useRef<Follow>(initialFollow());
-  const prevItems = useRef(0);
   const liveAfter = useRef<number | null>(null);
   // CAD-600: the panel scrolls, not the page — its own scroller and the
   // dock's measured height drive the follow, the pill and the padding.
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
-  /** Older history just paged in above: not an arrival, never a pill. */
-  const earlierLanded = useRef(false);
   const homeMentionCandidates = useMemo(
     () => buildMentionCandidates(agents.data?.agents, teammates, "", MASTER, agents.data?.profiles),
     [agents.data?.agents, agents.data?.profiles, teammates],
@@ -1174,12 +1158,6 @@ function MasterHome({
         // names it: this id makes them this turn, not an older one.
         ? { message: handoff, since: null }
         : null;
-  // The ResizeObserver re-subscribes when the name-row indicator appears
-  // or clears (its content lives inside the observed list): a running
-  // turn with any row to ride, whether it anchors to its own entry or
-  // falls back to any tail item — answers included (CAD-1533 review,
-  // finding 2).
-  const nameRowShown = workingActivity !== null && items.length > 0;
 
   // Live entries: the store opened on the newest page, so the stream
   // resumes after its last seq — never a replay of the history. On a
@@ -1232,35 +1210,26 @@ function MasterHome({
     if (homeReplySeq > 0) noteHomeSeen(homeReplySeq);
   }, [homeReplySeq]);
 
-  // Smart scroll (CAD-551, panel-scoped CAD-600) plus send-pin
-  // (CAD-610). Follow the tail while the operator is already there.
-  // A send (Enter, the button, a slash command, an Ask-master draft,
-  // a retry) pins even from history so the working indicator stays in
-  // view. Scrolling up during the turn drops the pin and the next row
-  // counts onto the pill.
-  const applyFollow = (next: Follow) => {
-    const prevUnseen = follow.current.unseen;
-    follow.current = next;
-    if (next.unseen !== prevUnseen) setUnseen(next.unseen);
-  };
-  const scrollPanel = useCallback((kind: "glide" | "jump") => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTo({
-      top: tailTop(el.scrollHeight, el.clientHeight),
-      behavior: motionBehavior(reducedMotion(), kind),
-    });
-  }, []);
-  // A send pins before the pending row paints; the glide runs after it.
+  const chatScroll = useChatAutoScroll({
+    scrollRef,
+    contentRef,
+    items,
+    resetKey: "home",
+    streaming: workingActivity !== null || workingHere || turnBar.kind === "sending",
+    layoutKey: limit,
+  });
+
+  // Publish `--dock-h` so the narrow-viewport Needs-you button clears the dock.
+  const noopDockTail = useCallback(() => {}, []);
+  useDockHeight(dockRef, scrollRef, noopDockTail);
+
+  // A send pins before the pending row paints; the rAF glide runs smoothly.
   const engage = useCallback(() => {
-    const next = onSend(follow.current);
-    follow.current = next.state;
-    setUnseen(0);
-    setActivity(false);
-    setGlideTick((n) => n + 1);
+    setSessionReset(false);
+    chatScroll.engage();
     // A command's answer lasts until the next send; one still running stays.
     setCmds((c) => c.filter((x) => x.running));
-  }, []);
+  }, [chatScroll]);
   const sendPersonalRequest = useCallback(async (text: string) => {
     if (readOnly || block || homeConversation === undefined) throw new Error("Sending is unavailable.");
     engage();
@@ -1321,182 +1290,8 @@ function MasterHome({
     },
     [engage],
   );
-  const onPanelScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const near = atTail(el.scrollTop, el.scrollHeight, el.clientHeight);
-    if (near) setActivity(false);
-    applyFollow(onViewportScroll(follow.current, near));
-  }, []);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const nearNow = () => atTail(el.scrollTop, el.scrollHeight, el.clientHeight);
-    const onScrollEnd = () => {
-      const wasProgrammatic = follow.current.programmatic;
-      const settled = onScrollSettled(follow.current, nearNow());
-      applyFollow(settled.state);
-      if (settled.state.pinned) setActivity(false);
-      if (
-        settled.scroll === "jump" ||
-        (wasProgrammatic && settled.state.pinned && Math.abs(el.scrollTop - tailTop(el.scrollHeight, el.clientHeight)) > 1)
-      ) {
-        scrollPanel("jump");
-      }
-    };
-    // Only an in-flight send glide is cancelled here. Once it has
-    // settled, the position check is what stops the pin.
-    const leave = () => {
-      if (!follow.current.programmatic) return;
-      const next = onOperatorScrollUp(follow.current);
-      if (next === follow.current) return;
-      applyFollow(next);
-      el.scrollTo({ top: el.scrollTop, behavior: "auto" });
-    };
-    const onWheel = (e: WheelEvent) => {
-      if (e.deltaY < 0) leave();
-    };
-    let touchY = 0;
-    const onTouchStart = (e: TouchEvent) => {
-      touchY = e.touches[0]?.clientY ?? 0;
-    };
-    const onTouchMove = (e: TouchEvent) => {
-      const y = e.touches[0]?.clientY ?? touchY;
-      if (y > touchY + 12) leave();
-      touchY = y;
-    };
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "ArrowUp" && e.key !== "PageUp" && e.key !== "Home") return;
-      const target = e.target;
-      if (target instanceof Element && target.closest("textarea, input, [contenteditable='true']")) return;
-      leave();
-    };
-    el.addEventListener("scrollend", onScrollEnd);
-    el.addEventListener("wheel", onWheel, { passive: true });
-    el.addEventListener("touchstart", onTouchStart, { passive: true });
-    el.addEventListener("touchmove", onTouchMove, { passive: true });
-    addEventListener("keydown", onKey);
-    return () => {
-      el.removeEventListener("scrollend", onScrollEnd);
-      el.removeEventListener("wheel", onWheel);
-      el.removeEventListener("touchstart", onTouchStart);
-      el.removeEventListener("touchmove", onTouchMove);
-      removeEventListener("keydown", onKey);
-    };
-  }, [scrollPanel]);
-
-  // Same-row growth (a streamed reply, a tool step, the name row's
-  // working line) keeps `items.length` and `lastKey` unchanged, so the
-  // tail effect below does not run for it. Observe the thread's own
-  // content box and follow only while pinned: a reader in history keeps
-  // its position and the pill counts nothing here.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    let last = el.scrollHeight;
-    const ro = new ResizeObserver(() => {
-      const h = el.scrollHeight;
-      const grew = h > last;
-      last = h;
-      if (!grew || follow.current.programmatic) return;
-      if (follow.current.pinned) scrollPanel("jump");
-      else setActivity(true);
-    });
-    // Observe every direct child so growth in any block (the reply row,
-    // the working line, a tool group) reaches the observer.
-    for (const child of Array.from(el.children)) ro.observe(child);
-    return () => ro.disconnect();
-  }, [scrollPanel, items.length, nameRowShown, turn.kind, cmds.length]);
-
-  // The scroller's own box changing height (a shorter window, a notice
-  // mounting above it) can leave the tail under the dock: on any change
-  // while the pinned flag is set, jump back to the tail; a reader who
-  // scrolled up is not pinned and keeps their place.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    let prev = el.clientHeight;
-    const ro = new ResizeObserver(() => {
-      const next = el.clientHeight;
-      const repin = repinOnResize(follow.current.pinned, prev, next);
-      prev = next;
-      if (repin) scrollPanel("jump");
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [scrollPanel]);
-
-  // The dock's measured height is the thread's bottom padding and the
-  // pill's floor (`--dock-h`, styles.css); while pinned, a growing dock
-  // (a longer draft, a wrapped hint) keeps the tail in view.
-  const keepDockTail = useCallback(
-    (onTail: boolean) => {
-      if (follow.current.pinned || onTail) scrollPanel("jump");
-    },
-    [scrollPanel],
-  );
-  useDockHeight(dockRef, scrollRef, keepDockTail);
-
-  const lastKey = items.length ? items[items.length - 1].key : "";
-  useEffect(() => {
-    const delta = items.length - prevItems.current;
-    prevItems.current = items.length;
-    if (earlierLanded.current) {
-      earlierLanded.current = false;
-      return;
-    }
-    if (!lastKey) return;
-    // A send glide owns the frame it starts in; later rows jump.
-    const next = onTailChange(follow.current, delta);
-    applyFollow(next.state);
-    if (next.scroll === "jump") scrollPanel("jump");
-  }, [items.length, lastKey, scrollPanel]);
-
-  // The resize observer re-baselines on the commit that mounts the typing
-  // row, so it never sees that growth. While the reader is pinned, stick
-  // to the tail after paint — the typing bubble and a growing answer stay
-  // in view. A glide in flight owns the scroll until it settles.
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !follow.current.pinned || follow.current.programmatic) return;
-    const top = tailTop(el.scrollHeight, el.clientHeight);
-    if (Math.abs(el.scrollTop - top) > 1) el.scrollTop = top;
-  });
-
-  // After the pending row, command card, or working indicator paints.
-  // Already sitting on the tail skips the glide and drops the lock, so
-  // later steps still jump — a glide that never moves would otherwise
-  // hold `programmatic` and swallow those follows.
-  useEffect(() => {
-    if (glideTick === 0) return;
-    const el = scrollRef.current;
-    if (!el) return;
-    const top = tailTop(el.scrollHeight, el.clientHeight);
-    if (Math.abs(el.scrollTop - top) <= 1) {
-      follow.current = { ...follow.current, pinned: true, programmatic: false };
-      return;
-    }
-    scrollPanel("glide");
-  }, [glideTick, scrollPanel]);
-
-  // A slash-command card grows when its answer lands. Follow it while
-  // pinned; the send frame itself is owned by the glide above.
-  const cmdSig = cmds.map((c) => `${c.id}:${c.running ? 1 : 0}:${c.ok === undefined ? "" : c.ok ? 1 : 0}`).join("|");
-  useEffect(() => {
-    if (!cmdSig) return;
-    const next = onTailChange(follow.current, 0);
-    applyFollow(next.state);
-    if (next.scroll === "jump") scrollPanel("jump");
-  }, [cmdSig, scrollPanel]);
-
-  const jumpToLatest = () => {
-    const next = onPill(follow.current);
-    follow.current = next.state;
-    setUnseen(0);
-    setActivity(false);
-    scrollPanel(next.scroll);
-  };
+  // Unified scroll controller handles wheel/touch/keyboard unpinning,
+  // ResizeObserver on contentRef + scrollRef, and rAF live-tail glides.
 
 
   const handBackWithdrawn = useCallback((r: MasterCommandResult) => {
@@ -1567,6 +1362,27 @@ function MasterHome({
         setCmds((c) => [...c, { id, name, ok: true, kind: "permissions" }]);
         return;
       }
+      if (name === "new") {
+        setCmds((c) => c.filter((x) => x.running));
+        api
+          .masterCommand(name)
+          .then((r) => {
+            handBackWithdrawn(r);
+            if (r.ok) {
+              setSessionReset(true);
+              chatScroll.scrollToTail("jump");
+            } else {
+              const { text, value } = fmtCommandResult(r);
+              setCmds((c) => [...c, { id, name, running: false, ok: false, text, value }]);
+            }
+            void resources.masterState.refresh();
+            void resources.masterThread.refresh();
+          })
+          .catch((e: ApiError) =>
+            setCmds((c) => [...c, { id, name, running: false, ok: false, text: e.message ?? String(e) }]),
+          );
+        return;
+      }
       setCmds((c) => [...c, { id, name, arg: arg || undefined, running: true }]);
       api
         .masterCommand(name, arg || undefined)
@@ -1589,7 +1405,7 @@ function MasterHome({
           ),
         );
     },
-    [offered, t, handBackWithdrawn, wikiEnabled],
+    [offered, t, handBackWithdrawn, wikiEnabled, chatScroll],
   );
 
   const runTurnCommand = useCallback((command: "stop" | "cancel", message: string) => {
@@ -1609,19 +1425,20 @@ function MasterHome({
     const step = earlierStep(resources.masterThread, threadReader(MASTER), limit);
     if (step === null || step.kind === "complete") return;
     if (step.kind === "widen") {
+      chatScroll.captureAnchor();
       setLimit((l) => l + WINDOW);
       return;
     }
     setLoadingEarlier(true);
     step.page
       .then((older) => {
-        earlierLanded.current = true;
+        chatScroll.captureAnchor();
         step.land(older);
         setLimit((l) => l + WINDOW);
       })
       .catch(() => undefined)
       .finally(() => setLoadingEarlier(false));
-  }, [limit]);
+  }, [limit, chatScroll]);
 
   const showNotStarted = status.kind === "absent" || status.kind === "stopped";
   const empty = loaded && !missing && items.length === 0;
@@ -1666,7 +1483,13 @@ function MasterHome({
     [effectiveReadOnly, focusHomeComposer],
   );
 
-  const latestLabel = showJumpPill(unseen, activity) ? jumpLabel(unseen, t) : "";
+  const latestLabel = !chatScroll.pill.show
+    ? ""
+    : chatScroll.pill.kind === "unseen"
+      ? jumpLabel(chatScroll.unseen, t)
+      : chatScroll.pill.kind === "streaming"
+        ? t("Generating…")
+        : t("Jump to latest");
 
   return (
     <AssistantActorProvider actor={actor}>
@@ -1760,21 +1583,24 @@ function MasterHome({
               {!missing && homeConversation && (
                 <ConversationIdCopy key={homeConversation} id={homeConversation} workspaceId={supportWorkspaceId} />
               )}
-              {compactHome && latestLabel && (
+              {compactHome && chatScroll.pill.show && (
                 <button
                   type="button"
                   className="newpill"
                   data-jump-to-latest
+                  data-kind={chatScroll.pill.kind}
                   aria-label={latestLabel}
                   onClick={(event) => {
                     if (document.activeElement === event.currentTarget) {
                       scrollRef.current?.focus({ preventScroll: true });
                     }
-                    jumpToLatest();
+                    chatScroll.jumpToLatest();
                   }}
                 >
                   <span aria-hidden="true">↓</span>{" "}
-                  {t("Latest")}{unseen > 0 ? ` · ${unseen}` : ""}
+                  {chatScroll.pill.kind === "streaming"
+                    ? t("Generating…")
+                    : t("Latest")}{chatScroll.unseen > 0 ? ` · ${chatScroll.unseen}` : ""}
                 </button>
               )}
               {!readOnly && actor.scope === "personal" && personalBootstrap.bootstrap === "deferred" && (
@@ -1805,79 +1631,94 @@ function MasterHome({
             <p className="text-label text-ink-500 pt-3">{t("Reading the thread…")}</p>
           )}
 
-          <div
-            className="chat-scroll min-h-0 flex-1 overflow-y-auto pt-3"
-            ref={scrollRef}
-            onScroll={onPanelScroll}
-            tabIndex={compactHome ? 0 : undefined}
-            data-chat-scroll
-            data-jump-pill={latestLabel ? "" : undefined}
-          >
-            <CloudContentNotice withheld={thread.data?.cloudWithheld} />
-            {thread.data?.cloudWithheld == null && bootstrapCardIdentity !== null && (
-              <AssistantBootstrapCard
-                identity={bootstrapCardIdentity}
-                onComplete={personalBootstrap.complete}
-                onDefer={personalBootstrap.defer}
-              />
-            )}
-            {thread.data?.cloudWithheld == null && showNotStarted && items.length === 0 && bootstrapCardIdentity === null && (
-              <div className="chat-empty">
-                <NotStarted status={status} hosted={hosted} />
-              </div>
-            )}
-            {thread.data?.cloudWithheld == null && empty && !showNotStarted && bootstrapCardIdentity === null && (
-              <div className="chat-empty">
-                <Examples
-                  onPick={(t) => setSeed((s) => ({ text: t, n: s.n + 1 }))}
-                  disabled={!!block}
-                  workspaceEmpty={workspaceEmpty}
+          <div className="chat-scroll-wrap">
+            <div
+              className="chat-scroll min-h-0 flex-1 overflow-y-auto pt-3"
+              ref={scrollRef}
+              onScroll={chatScroll.onScroll}
+              tabIndex={compactHome ? 0 : undefined}
+              data-chat-scroll
+            >
+              <div className="chat-scroll-content" ref={contentRef} data-scroll-content>
+                <CloudContentNotice withheld={thread.data?.cloudWithheld} />
+                {thread.data?.cloudWithheld == null && bootstrapCardIdentity !== null && (
+                  <AssistantBootstrapCard
+                    identity={bootstrapCardIdentity}
+                    onComplete={personalBootstrap.complete}
+                    onDefer={personalBootstrap.defer}
+                  />
+                )}
+                {thread.data?.cloudWithheld == null && showNotStarted && items.length === 0 && bootstrapCardIdentity === null && (
+                  <div className="chat-empty">
+                    <NotStarted status={status} hosted={hosted} />
+                  </div>
+                )}
+                {thread.data?.cloudWithheld == null && empty && !showNotStarted && bootstrapCardIdentity === null && (
+                  <div className="chat-empty">
+                    <Examples
+                      onPick={(t) => setSeed((s) => ({ text: t, n: s.n + 1 }))}
+                      disabled={!!block}
+                      workspaceEmpty={workspaceEmpty}
+                    />
+                  </div>
+                )}
+
+                <CredentialRequestList conversationId={homeConversation} enabled={credentialRequestsEnabled} className="mx-1" />
+                <ImageConversation.Provider value={homeConversation ?? null}>
+                <AgentSurfaceScopeContext.Provider value={agentSurfaceScope}>
+                <ThreadList
+                  items={items}
+                  conversation={homeConversation ?? null}
+                  limit={limit}
+                  moreBefore={moreBefore}
+                  loadingEarlier={loadingEarlier}
+                  onEarlier={onEarlier}
+                  readOnly={effectiveReadOnly}
+                  hosted={hosted === true}
+                  onOpenIssue={onOpenIssue}
+                  liveAfter={liveAfter.current ?? 0}
+                  onRetry={onRetrySend}
+                  working={workingActivity}
+                  queued={(master.data?.queue ?? []).map((q) => q.message)}
+                  stale={streamReconnecting && activeTurn}
                 />
+                </AgentSurfaceScopeContext.Provider>
+                </ImageConversation.Provider>
+                <PrivateAppReviewCards enabled={decisions && !effectiveReadOnly && hosted === true} revision={lastSeq(thread.data) ?? 0} />
+                {sessionReset && (
+                  <div className="day-sep" data-session-reset>
+                    <span>{t("New session")}</span>
+                  </div>
+                )}
+                {cmds.map((c) => (
+                  <CmdCard
+                    key={c.id}
+                    cmd={c}
+                    onOpenIssue={onOpenIssue}
+                    readOnly={effectiveReadOnly}
+                    permissionsHref={permissionsHref}
+                  />
+                ))}
               </div>
+            </div>
+
+            {/* Keep the live region mounted so its updated text is announced. */}
+            <span role="status" aria-live="polite" className="sr-only">
+              {latestLabel}
+            </span>
+            {!compactHome && chatScroll.pill.show && (
+              <button
+                type="button"
+                className="newpill"
+                onClick={chatScroll.jumpToLatest}
+                data-jump-to-latest
+                data-kind={chatScroll.pill.kind}
+              >
+                {chatScroll.pill.kind === "streaming" && <span className="newpill-dot" aria-hidden="true" />}
+                <span aria-hidden="true">↓</span> {latestLabel}
+              </button>
             )}
-
-            <CredentialRequestList conversationId={homeConversation} enabled={credentialRequestsEnabled} className="mx-1" />
-            <ImageConversation.Provider value={homeConversation ?? null}>
-            <AgentSurfaceScopeContext.Provider value={agentSurfaceScope}>
-            <ThreadList
-              items={items}
-              conversation={homeConversation ?? null}
-              limit={limit}
-              moreBefore={moreBefore}
-              loadingEarlier={loadingEarlier}
-              onEarlier={onEarlier}
-              readOnly={effectiveReadOnly}
-              hosted={hosted === true}
-              onOpenIssue={onOpenIssue}
-              liveAfter={liveAfter.current ?? 0}
-              onRetry={onRetrySend}
-              working={workingActivity}
-              queued={(master.data?.queue ?? []).map((q) => q.message)}
-              stale={streamReconnecting && activeTurn}
-            />
-            </AgentSurfaceScopeContext.Provider>
-            </ImageConversation.Provider>
-            <PrivateAppReviewCards enabled={decisions && !effectiveReadOnly && hosted === true} revision={lastSeq(thread.data) ?? 0} />
-            {cmds.map((c) => (
-              <CmdCard
-                key={c.id}
-                cmd={c}
-                onOpenIssue={onOpenIssue}
-                readOnly={effectiveReadOnly}
-                permissionsHref={permissionsHref}
-              />
-            ))}
           </div>
-
-          {/* Keep the live region mounted so its updated text is announced. */}
-          <span role="status" aria-live="polite" className="sr-only">
-            {latestLabel}
-          </span>
-          {!compactHome && latestLabel && (
-            <button type="button" className="newpill" onClick={jumpToLatest} data-jump-to-latest>
-              <span aria-hidden="true">↓</span> {latestLabel}
-            </button>
-          )}
 
           <div className="chatdock" ref={dockRef} data-chat-dock>
             {/* The transcript already shows Home's pending send and assistant
@@ -1925,7 +1766,7 @@ function MasterHome({
                       }
                     : undefined,
                 onView: turnBar.kind === "queued" && aheadHref !== null
-                  ? aheadHref === "/" ? jumpToLatest : () => window.location.assign(aheadHref)
+                  ? aheadHref === "/" ? chatScroll.jumpToLatest : () => window.location.assign(aheadHref)
                   : undefined,
                 onReview: () => {
                   const card = scrollRef.current?.querySelector<HTMLElement>("[data-permission-status='pending']");
