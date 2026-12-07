@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type KeyboardEvent, type RefObject } from "react";
 import { tabbable } from "tabbable";
 import { useLocale } from "./locale";
-import { requestTextAssist, subscribeTextAssist, textAssistAvailable, ensureTextAssist, type TextAssistPurpose } from "./textAssist";
+import { requestTextAssist, subscribeTextAssist, textAssistAvailable, textAssistOn, ensureTextAssist, type TextAssistCompletion, type TextAssistPurpose } from "./textAssist";
 
 const PAUSE_MS = 250;
 const MAX_DRAFT = 2000;
@@ -21,6 +21,8 @@ interface Options {
     context: { kind: "whatsapp_thread"; provider: "linked" | "official"; conversation_id: string; message_revision: string };
     current(signal: AbortSignal): Promise<boolean>;
   } | null>;
+  /** A surface with its own route (Channels) supplies the transport instead. */
+  request?(input: { request_id: string; draft: string; locale: "en" | "zh-HK" }, signal: AbortSignal): Promise<TextAssistCompletion | null>;
 }
 
 const atEnd = (editor: HTMLTextAreaElement, draft: string) =>
@@ -48,10 +50,12 @@ function ghostVisible(ghost: HTMLSpanElement | null, editor: HTMLTextAreaElement
   return hasText;
 }
 
-export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLength, getContext, invalidationKey }: Options) {
+export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLength, getContext, request, invalidationKey }: Options) {
   const { locale } = useLocale();
   useLayoutEffect(() => { if (enabled) ensureTextAssist(); }, [enabled]);
-  const canRequest = useCallback(() => textAssistAvailable(purpose), [purpose]);
+  const requestRef = useRef(request);
+  requestRef.current = request;
+  const canRequest = useCallback(() => (requestRef.current ? textAssistOn() : textAssistAvailable(purpose)), [purpose]);
   const available = useSyncExternalStore(subscribeTextAssist, canRequest, off);
   const [focused, setFocused] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -98,10 +102,15 @@ export function useTextAssist({ editor, purpose, scope, draft, enabled, maxLengt
     const timer = setTimeout(() => {
       void (async () => {
         if (!stillCurrent()) return;
-        const prepared = purpose === "chat" ? null : await contextRef.current?.(signal);
-        if (!stillCurrent() || (purpose !== "chat" && !prepared)) return;
-        const result = await requestTextAssist({ purpose, request_id: crypto.randomUUID(), draft,
-          ...(prepared ? { action_token: prepared.action_token, context: prepared.context } : {}), locale: locale === "zh-TW" ? "zh-HK" : "en" }, signal);
+        const contextual = purpose !== "chat" && purpose !== "channels";
+        const prepared = contextual ? await contextRef.current?.(signal) : null;
+        if (!stillCurrent() || (contextual && !prepared)) return;
+        const requestId = crypto.randomUUID();
+        const localeTag: "en" | "zh-HK" = locale === "zh-TW" ? "zh-HK" : "en";
+        const result = requestRef.current
+          ? await requestRef.current({ request_id: requestId, draft, locale: localeTag }, signal)
+          : await requestTextAssist({ purpose, request_id: requestId, draft,
+              ...(prepared ? { action_token: prepared.action_token, context: prepared.context } : {}), locale: localeTag }, signal);
         if (!stillCurrent() || !result || (maxLength !== undefined && draft.length + result.completion.length > maxLength) ||
             (prepared && !await prepared.current(signal)) || !stillCurrent()) return;
         setCandidate({ scope, draft, text: result.completion, signal, invalidationKey, current: prepared?.current });

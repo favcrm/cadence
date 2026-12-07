@@ -77,6 +77,7 @@ async function main() {
     root.render(React.createElement(LocaleProvider, null,
       React.createElement(AssistantComposer, { key: scope, density: "compact", storeKey: scope, block: null, onSend: ({ body }) => { sent.push(body); } })));
   });
+  setTextAssistPreference(false);
   await mount("cad2993-a");
   const textarea = host.querySelector("textarea")!;
   await React.act(async () => textarea.focus());
