@@ -90,6 +90,14 @@ export function LaneCard({
     }
   };
 
+  const refreshSnapshotsAfterUndo = async () => {
+    setSelectedSnapshot(null);
+    setSnapshotDiff(null);
+    const refreshed = await api.laneSnapshots(issue);
+    setSnapshots(refreshed.snapshots);
+    onChanged?.();
+  };
+
   return (
     <section className="card" data-testid="lane-card">
       <header className="flex items-center gap-2">
@@ -242,9 +250,7 @@ export function LaneCard({
                     try {
                       await api.laneSnapshotUndo(issue, conflictTarget, true);
                       setConflictTarget(null);
-                      const refreshed = await api.laneSnapshots(issue);
-                      setSnapshots(refreshed.snapshots);
-                      onChanged?.();
+                      await refreshSnapshotsAfterUndo();
                     } catch (e) {
                       setSnapshotError(e instanceof ApiError ? e.message : "force undo failed");
                     } finally {
@@ -298,7 +304,7 @@ export function LaneCard({
                           setBusy(true);
                           try {
                             await api.laneSnapshotUndo(issue, snap.message_id, false);
-                            onChanged?.();
+                            await refreshSnapshotsAfterUndo();
                           } catch (e) {
                             const msg = e instanceof ApiError ? e.message : "undo failed";
                             setSnapshotError(msg);
