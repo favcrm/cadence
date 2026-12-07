@@ -542,6 +542,56 @@ async function main(): Promise<void> {
       `legacy owner/native ${key} sends to master with a sequence-only reference`);
     await React.act(async () => { nativeRoot.unmount(); });
   }
+
+  // CAD-3089: replay the hosted operator → tools → tagged view → untagged final message.
+  const { canvasSnapshot: memberCanvas, resetCanvas: clearMemberCanvas } =
+    require<typeof CanvasStoreModule>("../src/features/canvas/canvasStore");
+  const viewScope = "sess_canvas_reply:user_member";
+  const beforeHistory = historyEntries;
+  const beforeViewport = { width: win.innerWidth, height: win.innerHeight };
+  historyEntries = [];
+  win.happyDOM.setWindowSize({ width: 1440, height: 900 });
+  const viewRoot = await mountMemberSurface(viewScope);
+  try {
+    const input = host.querySelector("textarea");
+    const composer = host.querySelector("form[data-composer]");
+    assert(input && composer, "personal composer is available");
+    await React.act(async () => {
+      Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(input, "Open the release view");
+      input.dispatchEvent(new win.Event("input", { bubbles: true }));
+    });
+    const from = requests.length;
+    await React.act(async () => { composer.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true })); });
+    const [send] = messagePosts(from);
+    const message = (send?.body as { message?: string } | undefined)?.message;
+    assert(message, "read the identity of the local member send");
+    historyEntries = [
+      { id: "csrid_release_send", role: "operator", kind: "message", text: "Open the release view", message },
+      { id: "csrid_release_call", role: "agent", kind: "tool_call", text: "canvas_open" },
+      { id: "csrid_release_tool", role: "agent", kind: "tool_result", text: "Stored view" },
+      { id: "csrid_release_view", role: "agent", kind: "view_ref", text: "Release view", message, payload: {
+        v: 1, app: "reports", app_label: "Reports", install_id: "install_reports", screen_tag: "main", section: "main",
+        title: "Release view", params: { project: "platform", release: "qa" },
+      } },
+    ];
+    await React.act(async () => { await memberThreadStore(viewScope).refresh(); });
+    assert(!memberCanvas().open, "the app view stays unopened before its completion");
+    historyEntries = [...historyEntries,
+      { id: "csrid_release_thinking", role: "agent", kind: "thinking", text: "Check the returned view scope." },
+      { id: "csrid_release_comment", role: "agent", kind: "assistant_text", text: "The requested dashboard is read-only." },
+      { id: "csrid_release_result", role: "agent", kind: "turn_result", text: "Release view ready" },
+    ];
+    await React.act(async () => { await memberThreadStore(viewScope).refresh(); });
+    const view = memberCanvas();
+    assert(view.open && JSON.stringify(view.tabs.find((tab) => tab.id === view.active)?.app?.route.params) ===
+      JSON.stringify({ project: "platform", release: "qa" }), "hosted untagged completion opens the scoped app view");
+  } finally {
+    await React.act(async () => { viewRoot.unmount(); });
+    clearMemberCanvas();
+    historyEntries = beforeHistory;
+    win.happyDOM.setWindowSize(beforeViewport);
+  }
+
   historyEntries = [{ id: "csrid_no_ref", role: "agent", kind: "surface", text: "Readable fallback", payload: { a2ui: formPayload.a2ui } }];
   const noRefRoot = createRoot(host);
   await React.act(async () => {
