@@ -671,7 +671,7 @@ export default function MemberChat({
   const localViewRequests = requestedViews.current?.conversation === conversationId ? requestedViews.current?.turns : undefined;
   const autoOpenViews = !readOnly && localViewRequests && typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches;
   const verifiedCanvasTurn = localViewRequests && !replied && activity?.state === "working" ? activity.message : null;
-  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey, items, loaded, running: verifiedCanvasTurn, localViewRequests, autoOpen: autoOpenViews ? "views" : false });
+  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey, items, loaded, running: verifiedCanvasTurn, localViewRequests, wikiEnabled, autoOpen: autoOpenViews ? "views" : false });
   const runningUnnamed = workingItem !== null && running === null;
   const openingItem = workingItem !== null && inFlightTurnKey(shown, running, runningUnnamed) === null
     ? workingItem

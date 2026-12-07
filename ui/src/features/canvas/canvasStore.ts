@@ -7,7 +7,7 @@
  * - the drawer opens by itself only for the FIRST artifact of a turn the
  *   operator started, and only when that artifact arrives live, and only on a
  *   host that allows artifact auto-open (`FeedInput.autoOpen`; personal
- *   Home may opt into app views only, never artifacts), and only
+ *   Home may opt into requested app views and wiki views only, never artifacts), and only
  *   once that turn is no longer the one in flight (CAD-2548: the thread shows
  *   its cards with the answer, so the drawer waits for it too);
  * - a drawer the operator closed stays closed for the rest of that turn;
@@ -267,7 +267,7 @@ export interface FeedInput {
   turn: string | null;
   /** Personal chat's unresolved requests when no active turn is verified; present even if empty. */
   pendingDismissal?: readonly string[];
-  /** Default true; false keeps every card manual; "views" opens app views only. */
+  /** Default true; false keeps every card manual; "views" opens requested app views and wiki views only. */
   autoOpen?: boolean | "views";
 }
 
@@ -478,7 +478,7 @@ export function feedCanvas(input: FeedInput): void {
   for (const wikiItem of input.wikis ?? []) {
     if (seen.has(wikiItem.key) || held(wikiItem)) continue;
     seen.add(wikiItem.key);
-    if (input.autoOpen === false || !wikiItem.live || !wikiItem.operatorTurn || !wikiItem.turn || closedTurns.has(wikiItem.turn) || autoOpened.has(wikiItem.turn)) continue;
+    if (!privateReadsAllowed() || input.autoOpen === false || !wikiItem.live || !wikiItem.operatorTurn || !wikiItem.turn || closedTurns.has(wikiItem.turn) || autoOpened.has(wikiItem.turn)) continue;
     autoOpened.add(wikiItem.turn);
     if (!autoOpenAll && open && tabs.some((t) => t.id === active && t.app?.editable)) continue;
     const id = wikiViewId(wikiItem.ref);

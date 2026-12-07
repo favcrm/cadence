@@ -182,6 +182,7 @@ async function main() {
   equal(plainText("Check\u0007 rollback"), "Check rollback", "plainText strips control chars");
 
   // 3. Thread mapping & canvas auto-open rules for wiki_ref + private reads pause.
+  allowPrivateReads();
   const state = mergePage(null, {
     thread: { id: "t" },
     entries: [
@@ -302,6 +303,66 @@ async function main() {
     feedRoot.render(React.createElement(FeedHarness));
   });
   equal([canvasSnapshot().open, canvasSnapshot().tabs[0]?.kind, canvasSnapshot().tabs[0]?.wiki?.mode, canvasSnapshot().tabs[0]?.wiki?.query], [true, "wiki", "search", "SLA refund"], "useCanvasFeed localViewRequests opens wiki search after answer");
+
+  // Failed untagged turn_result, disabled wikiEnabled, malformed wiki_ref, and paused private reads all stay closed.
+  for (const [label, wikiEnabledFlag, entryOverride, pauseReads] of [
+    ["wikiEnabled=false", false, null, false],
+    ["paused private reads", true, null, true],
+    [
+      "failed untagged turn_result",
+      true,
+      [
+        { seq: 1, role: "operator", kind: "message", text: "find SLA", message: "u2" },
+        { seq: 2, role: "agent", kind: "wiki_ref", message: "u2", ...validSearch },
+        { seq: 3, role: "agent", kind: "turn_result", text: "Failed", message: null, payload: { status: "failed" } },
+      ],
+      false,
+    ],
+    [
+      "malformed wiki_ref with untagged turn_result",
+      true,
+      [
+        { seq: 1, role: "operator", kind: "message", text: "find SLA", message: "u3" },
+        { seq: 2, role: "agent", kind: "wiki_ref", message: "u3", ...(invalidWiki[0]!.entry as Record<string, unknown>) },
+        { seq: 3, role: "agent", kind: "turn_result", text: "Done", message: null },
+      ],
+      false,
+    ],
+  ] as const) {
+    resetCanvas("c4", "k4", "home");
+    if (pauseReads) pausePrivateReads();
+    else allowPrivateReads();
+    const failState = mergePage(null, {
+      thread: { id: "c4" },
+      entries: (entryOverride ?? [
+        { seq: 1, role: "operator", kind: "message", text: "find SLA", message: "u4" },
+        { seq: 2, role: "agent", kind: "wiki_ref", message: "u4", ...validSearch },
+        { seq: 3, role: "agent", kind: "turn_result", text: "Done", message: null },
+      ]) as any,
+    });
+    const gateSet = new Set(["u2", "u3", "u4"]);
+    await act(async () => {
+      feedRoot.render(
+        React.createElement(() => {
+          useCanvasFeed({
+            conversation: "c4",
+            surface: "home",
+            composerKey: "k4",
+            items: threadItems(failState),
+            loaded: true,
+            running: null,
+            autoOpen: "views",
+            localViewRequests: gateSet,
+            wikiEnabled: wikiEnabledFlag,
+          });
+          return null;
+        }),
+      );
+    });
+    equal([canvasSnapshot().open, canvasSnapshot().tabs.length], [false, 0], `useCanvasFeed refuses auto-open on ${label}`);
+  }
+  allowPrivateReads();
+
   await act(async () => {
     feedRoot.unmount();
   });

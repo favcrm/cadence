@@ -414,7 +414,7 @@ async function main(): Promise<void> {
   const { ACTION_MARK } = require<typeof FormModelModule>("../src/features/home/formModel");
   const findButton = (label: string) =>
     Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === label);
-  const mountMemberSurface = async (scope: string, canvas = false) => {
+  const mountMemberSurface = async (scope: string, canvas = false, wikiEnabled = false) => {
     const root = createRoot(host);
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const stateRead = new Promise<void>((resolve, reject) => {
@@ -425,9 +425,9 @@ async function main(): Promise<void> {
       await React.act(async () => {
         root.render(React.createElement(LocaleProvider, null,
           React.createElement("div", { "data-canvas-main": "" },
-            React.createElement(MemberChat, { scope, readOnly: false, onOpenIssue: () => undefined }),
+            React.createElement(MemberChat, { scope, readOnly: false, wikiEnabled, onOpenIssue: () => undefined }),
           ),
-          canvas ? React.createElement(CanvasDrawer, { hosted: true }) : null,
+          canvas ? React.createElement(CanvasDrawer, { hosted: true, wikiEnabled }) : null,
         ));
       });
       await React.act(async () => {
@@ -590,6 +590,55 @@ async function main(): Promise<void> {
     clearMemberCanvas();
     historyEntries = beforeHistory;
     win.happyDOM.setWindowSize(beforeViewport);
+  }
+
+  // CAD-3090: replay operator send -> wiki_ref -> untagged turn_result in MemberChat with wikiEnabled true/false.
+  for (const enabled of [false, true]) {
+    const wikiScope = `sess_wiki_reply_${enabled ? "on" : "off"}:user_member`;
+    const prevEntries = historyEntries;
+    const prevSize = { width: win.innerWidth, height: win.innerHeight };
+    historyEntries = [];
+    win.happyDOM.setWindowSize({ width: 1440, height: 900 });
+    const wikiRoot = await mountMemberSurface(wikiScope, false, enabled);
+    try {
+      const input = host.querySelector("textarea");
+      const composer = host.querySelector("form[data-composer]");
+      assert(input && composer, "personal composer is available for wiki replay");
+      await React.act(async () => {
+        Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(input, "Search company wiki");
+        input.dispatchEvent(new win.Event("input", { bubbles: true }));
+      });
+      const from = requests.length;
+      await React.act(async () => { composer.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true })); });
+      const [send] = messagePosts(from);
+      const message = (send?.body as { message?: string } | undefined)?.message;
+      assert(message, "read the identity of the local member wiki send");
+      historyEntries = [
+        { id: "csrid_wiki_send", role: "operator", kind: "message", text: "Search company wiki", message },
+        { id: "csrid_wiki_call", role: "agent", kind: "tool_call", text: "board_canvas_open" },
+        { id: "csrid_wiki_tool", role: "agent", kind: "tool_result", text: "Opened wiki search" },
+        { id: "csrid_wiki_ref", role: "agent", kind: "wiki_ref", text: "Wiki search: company", message, payload: {
+          v: 1, mode: "search", query: "company", title: "company", scope: "global", filter: "all",
+        } },
+        { id: "csrid_wiki_thinking", role: "agent", kind: "thinking", text: "Summarize wiki matches." },
+        { id: "csrid_wiki_comment", role: "agent", kind: "assistant_text", text: "Opened company wiki matches." },
+        { id: "csrid_wiki_result", role: "agent", kind: "turn_result", text: "Wiki search ready" },
+      ];
+      await React.act(async () => { await memberThreadStore(wikiScope).refresh(); });
+      const snap = memberCanvas();
+      if (enabled) {
+        assert(snap.open && snap.tabs.find((tab) => tab.id === snap.active)?.wiki?.mode === "search" &&
+          snap.tabs.find((tab) => tab.id === snap.active)?.wiki?.query === "company",
+          "CAD-3090: MemberChat opens requested wiki_ref on untagged hosted completion when wikiEnabled=true");
+      } else {
+        assert(!snap.open && snap.tabs.length === 0, "CAD-3090: MemberChat keeps wiki_ref closed when wikiEnabled=false");
+      }
+    } finally {
+      await React.act(async () => { wikiRoot.unmount(); });
+      clearMemberCanvas();
+      historyEntries = prevEntries;
+      win.happyDOM.setWindowSize(prevSize);
+    }
   }
 
   historyEntries = [{ id: "csrid_no_ref", role: "agent", kind: "surface", text: "Readable fallback", payload: { a2ui: formPayload.a2ui } }];

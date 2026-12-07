@@ -167,7 +167,7 @@ export function topSeq(items: ThreadItem[]): number {
 
 const NO_PENDING_DISMISSAL: readonly string[] = [];
 
-function completedViewRequests(items: ThreadItem[], localRequests: ReadonlySet<string>): Set<string> {
+function completedViewRequests(items: ThreadItem[], localRequests: ReadonlySet<string>, wikiEnabled = true): Set<string> {
   const completed = new Set<string>();
   // undefined: no stored send since the previous result; null: ambiguous or foreign.
   let request: string | null | undefined;
@@ -196,7 +196,8 @@ function completedViewRequests(items: ThreadItem[], localRequests: ReadonlySet<s
     // The hosted projection can put reasoning and earlier text parts of
     // the same final message between its view and saved completion.
     if (item.type !== "thinking" && item.type !== "commentary") {
-      precedingView = item.type === "view" || item.type === "wiki" ? item.entry.message ?? null : null;
+      const validWiki = wikiEnabled && item.type === "wiki" && parseWikiRef(item.entry) !== null;
+      precedingView = item.type === "view" || validWiki ? item.entry.message ?? null : null;
     }
   }
   return completed;
@@ -217,10 +218,12 @@ export function useCanvasFeed(opts: {
   autoOpen?: FeedInput["autoOpen"];
   /** Only replies to sends from this mounted personal chat can auto-open. */
   localViewRequests?: ReadonlySet<string>;
+  /** Fail-closed gate: personal/home hosts pass wikiEnabled=false when wiki is unavailable. */
+  wikiEnabled?: boolean;
   /** Where a `view_ref` card opens its tab (the app pane's install and context); default: Home's. */
   viewScope?: ViewScope;
 }): void {
-  const { conversation, surface, composerKey, items, loaded, running, autoOpen, localViewRequests } = opts;
+  const { conversation, surface, composerKey, items, loaded, running, autoOpen, localViewRequests, wikiEnabled = true } = opts;
   const scopeInstall = opts.viewScope?.installId ?? null;
   const scopeContext = opts.viewScope?.contextId ?? HOME_VIEW_SCOPE.contextId;
   const showHere = opts.viewScope?.showHere;
@@ -238,9 +241,10 @@ export function useCanvasFeed(opts: {
     if (conversation === null || (!loaded && !localViewRequests)) return;
     if (loaded && mark.current.seq === null) mark.current.seq = topSeq(items);
     const parts = feedParts(loaded ? items : [], mark.current.seq ?? 0, localViewRequests ? null : running, { installId: scopeInstall, contextId: scopeContext, showHere });
+    if (!wikiEnabled) parts.wikis = [];
     let pendingDismissal: string[] | undefined;
     if (localViewRequests) {
-      const answered = completedViewRequests(items, localViewRequests);
+      const answered = completedViewRequests(items, localViewRequests, wikiEnabled);
       // With no verified active ID, closing must suppress every unresolved
       // local send already present. Canceled sends may never have a result.
       parts.turn = running !== null && !answered.has(running) ? running : null;
@@ -265,12 +269,12 @@ export function useCanvasFeed(opts: {
       parts.wikis = parts.wikis.flatMap((wikiItem) => {
         const turn = wikiItem.turn;
         return turn !== null && localViewRequests.has(turn) && answered.has(turn)
-          ? [{ ...wikiItem, key: `requested-wiki:${turn}:${wikiItem.ref.mode}:${wikiItem.ref.path ?? wikiItem.ref.query ?? ""}`, live: true, operatorTurn: true }]
+          ? [{ ...wikiItem, key: `requested-wiki:${turn}`, live: true, operatorTurn: true }]
           : [];
       });
     }
     feedCanvas({ conversation, surface, composerKey, autoOpen, showHere, ...parts,
       pendingDismissal: localViewRequests ? pendingDismissal ?? NO_PENDING_DISMISSAL : undefined,
     });
-  }, [conversation, surface, composerKey, items, loaded, running, autoOpen, localViewRequests, scopeInstall, scopeContext, showHere]);
+  }, [conversation, surface, composerKey, items, loaded, running, autoOpen, localViewRequests, wikiEnabled, scopeInstall, scopeContext, showHere]);
 }
