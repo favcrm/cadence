@@ -662,20 +662,6 @@ function parseCustomMcpEffect(
 
 /* `visible` is defined in ./reviewBlockModel so modules share one invisible-char guard without cycles. */
 
-function parseVisibleChanges(row: Record<string, unknown>, complete: boolean): StagedChange[] | null {
-  if (!complete) return [];
-  if (!Array.isArray(row.changes)) return null;
-  const parsed = row.changes.map(parseChange);
-  if (parsed.some((c) => c === null)) return null;
-  return (parsed as StagedChange[]).map((c) => ({
-    ...c,
-    field: visible(c.field),
-    label: visible(c.label),
-    ...(typeof c.before === "string" ? { before: visible(c.before) } : {}),
-    ...(typeof c.after === "string" ? { after: visible(c.after) } : {}),
-  }));
-}
-
 /**
  * A staged Cadence CLI write (AOS-679). `changes` is the API's full list, one
  * `added` entry per staged argument and per `set` pair; only an explicit
@@ -688,8 +674,19 @@ function parseCadenceCli(base: Pick<StagedWrite, "id" | "status" | "createdAt" |
   const verb = str(row.verb) ?? str(input.verb);
   if (verb === null) return null;
   const complete = row.changes_complete === true;
-  const changes = parseVisibleChanges(row, complete);
-  if (changes === null) return null;
+  let changes: StagedChange[] = [];
+  if (complete) {
+    if (!Array.isArray(row.changes)) return null;
+    const parsed = row.changes.map(parseChange);
+    if (parsed.some((c) => c === null)) return null;
+    changes = (parsed as StagedChange[]).map((c) => ({
+      ...c,
+      field: visible(c.field),
+      label: visible(c.label),
+      ...(typeof c.before === "string" ? { before: visible(c.before) } : {}),
+      ...(typeof c.after === "string" ? { after: visible(c.after) } : {}),
+    }));
+  }
   const origin = parseOrigin(row.origin);
   const proposer =
     origin?.via === "home" && origin.kind === "agent" ? parseProposer(row.proposer) : null;
@@ -713,49 +710,6 @@ function parseCadenceCli(base: Pick<StagedWrite, "id" | "status" | "createdAt" |
     result: result?.code === undefined ? result : { ...result, code: visible(result.code) },
     recordLink: null,
     cli: { verb: visible(verb), summary: summary === null ? null : visible(summary), requestedBy: requestedBy === null ? null : visible(requestedBy) },
-    connected: null,
-    customMcp: null,
-  };
-}
-
-/**
- * Staged agent knowledge Markdown create/update (`agent_knowledge_propose_write`, AOS-906).
- * Reuses `cadence_cli` review rendering with shared `parseVisibleChanges` semantics.
- */
-function parseAgentKnowledgeProposeWrite(base: Pick<StagedWrite, "id" | "status" | "createdAt" | "decidedAt" | "decisionReason" | "proposer">, row: Record<string, unknown>, result: StagedResult | null): StagedWrite | null {
-  if (!isRecord(row.input)) return null;
-  const input = row.input;
-  const profileId = str(input.profile_id);
-  const filename = str(input.filename);
-  if (!profileId || !filename) return null;
-  const complete = row.changes_complete === true;
-  const changes = parseVisibleChanges(row, complete);
-  if (changes === null) return null;
-  const summary = complete ? str(row.summary) : null;
-  const requestedBy = str(row.requested_by);
-  const rawReason = str(row.reason) ?? str(input.reason);
-  return {
-    ...base,
-    proposer: base.proposer,
-    kind: "cadence_cli",
-    title: visible(str(row.title) ?? `Update knowledge: ${filename}`),
-    app: null,
-    target: null,
-    changes,
-    unchangedCount: 0,
-    changesComplete: complete,
-    reason: rawReason ? visible(rawReason.trim()) : null,
-    consent: null,
-    effects: [],
-    raw: visible(rawText(input)),
-    origin: null,
-    result: result?.code === undefined ? result : { ...result, code: visible(result.code) },
-    recordLink: null,
-    cli: {
-      verb: "agent_knowledge_propose_write",
-      summary: summary === null ? null : visible(summary),
-      requestedBy: requestedBy === null ? null : visible(requestedBy),
-    },
     connected: null,
     customMcp: null,
   };
@@ -1091,7 +1045,6 @@ export function parseStagedRow(row: unknown): StagedWrite | null {
   if (row.tool === "access_request") return parseAccessRequest(base, row, result);
   if (row.tool === "reminder_propose") return parseReminder(base, row, result);
   if (row.tool === "agent_profile_propose_create") return parseAgentProfileProposeCreate(base, row, result);
-  if (row.tool === "agent_knowledge_propose_write") return parseAgentKnowledgeProposeWrite(base, row, result);
   if (row.tool === "action_batch") return parseActionBatch(base, row, result);
   return null;
 }
