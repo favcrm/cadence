@@ -2586,6 +2586,11 @@ export interface Routine {
   cron: string | null;
   interval_mins: number | null;
   timezone: string | null;
+  active_hours?: { start: string; end: string };
+  idle_only?: boolean;
+  max_runs_per_day?: number;
+  max_runs?: number;
+  bound_runs_used?: number;
   event_source: string | null;
   target_kind: "markdown" | "script" | "script_then_markdown" | "reminder";
   once_at?: number | null;

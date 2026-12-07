@@ -3,10 +3,13 @@ import { api } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import { resources } from "../../lib/resources";
 import type { PersonalAssistantRow } from "../../lib/types";
+import { navigate } from "../../lib/useLocation";
 import Button from "../../ui/Button";
 import { IconClose, IconEdit } from "../../ui/icons";
 import type { ToastMsg } from "../../ui/Toast";
+import { requestComposerFocus, setComposerDraft } from "../app-shell/chat/composerStore";
 import { WriteGate } from "../auth/WriteGate";
+import { memberScope } from "../home/memberThread";
 import {
   LOOK_LABEL,
   postPersonalProfile,
@@ -118,6 +121,8 @@ export default function MyAssistantPage({
   operator = false,
   hostedBoard = true,
   scopedRoster = false,
+  viewerSub = null,
+  sessionId = null,
   onBack,
   onToast,
   rosterStale = false,
@@ -128,6 +133,8 @@ export default function MyAssistantPage({
   operator?: boolean;
   hostedBoard?: boolean;
   scopedRoster?: boolean;
+  viewerSub?: string | null;
+  sessionId?: string | null;
   onBack: () => void;
   onToast: (kind: ToastMsg["kind"], text: string) => void;
   /** The roster shows its last answer because the board isn't answering now. */
@@ -406,6 +413,23 @@ export default function MyAssistantPage({
 
   const name = ownIdentity?.name ?? row.name;
   const look = ownIdentity?.look ?? row.look;
+  const assistantComposerKey =
+    viewerSub !== null ? `member-assist:${memberScope(sessionId, viewerSub)}` : null;
+  const assistantGuidedSetup =
+    writable && assistantComposerKey !== null
+      ? () => {
+          const text = (doc.draft ?? doc.served ?? "").trim();
+          const prompt = text
+            ? t("Help me refine my personal assistant instructions and daily workflow preferences.")
+            : t("Help me set up my personal assistant step by step — ask me about my role, daily priorities, and preferred working style.");
+          setComposerDraft(assistantComposerKey, prompt);
+          navigate("/?chat=assistant");
+          requestComposerFocus(assistantComposerKey);
+          if (typeof requestAnimationFrame === "function") {
+            requestAnimationFrame(() => requestComposerFocus(assistantComposerKey));
+          }
+        }
+      : undefined;
   const routinesCtx = personalTabContext({
     alias: assistantId ?? "",
     displayName: name,
@@ -760,6 +784,8 @@ export default function MyAssistantPage({
               doc={doc}
               writable={writable}
               resetTo={null}
+              placeholder={t("Tell your assistant how you work, your priorities, and how you prefer updates…")}
+              onGuidedSetup={assistantGuidedSetup}
               contextHeading={context.heading}
               contextLines={context.lines}
               contextNote={

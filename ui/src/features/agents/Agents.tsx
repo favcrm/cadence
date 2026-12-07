@@ -87,6 +87,7 @@ export default function Agents({
   onRetryAccess,
   hostedBoard,
   viewerSub,
+  sessionId,
 }: {
   /** `true` alone lets the viewer read and send agent conversations, as on
    *  Threads. `null` is an unanswered check, not a non-operator. */
@@ -94,6 +95,7 @@ export default function Agents({
   onRetryAccess: () => void;
   hostedBoard: boolean;
   viewerSub?: string | null;
+  sessionId?: string | null;
   state: ResourceState<AgentsPayload>;
   issues: ResourceState<IssueCard[]>;
   open: string | null;
@@ -321,6 +323,8 @@ export default function Agents({
         operator={operator === true}
         hostedBoard={hostedBoard}
         scopedRoster={scopedRoster}
+        viewerSub={viewerSub}
+        sessionId={sessionId}
         onBack={() => setOpen(null)}
         onToast={onToast}
         rosterStale={state.status === "stale" || (payload != null && state.status === "failed")}

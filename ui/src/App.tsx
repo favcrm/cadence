@@ -2131,6 +2131,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             onRetryAccess={retryAccess}
             hostedBoard={meta.hosted === true}
             viewerSub={meta.signed_in && viewerSub && !viewerSub.startsWith("operator-token:") ? viewerSub : null}
+            sessionId={meta.session?.id ?? null}
             state={agentsState}
             issues={issuesState}
             open={route.alias}

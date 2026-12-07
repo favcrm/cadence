@@ -103,6 +103,9 @@ export interface TabContext {
   /** The Instructions document: draft, revision and save state. It lives on the
    *  page, so a tab trip keeps the draft and the caret. */
   doc: InstructionsDoc;
+  /** Optional placeholder & guided-setup chat launcher for InstructionsEditor. */
+  instructionsPlaceholder?: string;
+  onGuidedSetup?: () => void;
 }
 
 const NOT_RECORDED = "This board doesn’t record agent history.";
@@ -524,6 +527,8 @@ function Instructions({ c }: { c: TabContext }) {
         doc={doc}
         writable={c.writable && doc.kind !== null}
         resetTo={c.role?.instructions ?? null}
+        placeholder={c.instructionsPlaceholder}
+        onGuidedSetup={c.onGuidedSetup}
         contextHeading={context.heading}
         contextLines={context.lines}
         contextNote={

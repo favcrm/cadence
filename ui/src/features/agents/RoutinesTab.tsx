@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../lib/api";
+import {
+  api,
+  type MemberAssistantMorningBrief,
+  type MorningBriefScheduleDays,
+} from "../../lib/api";
 import { ApiError } from "../../lib/apiError";
 import { fmtTime } from "../../lib/fmt";
 import { useTranslate } from "../../lib/locale";
@@ -12,12 +16,15 @@ import type {
   StagedRoutineProposal,
 } from "../../lib/types";
 import Button from "../../ui/Button";
+import Switch from "../../ui/Switch";
 import DrawerShell, { type DrawerMenuItem } from "../app-shell/shared/DrawerShell";
 import { ticketReminderCondition } from "../decisions/reminderPreview";
 import type { TabContext } from "./AgentTabs";
 import { IncomingEndpointsSection, formatEndpointEmail } from "./IncomingEndpointsSection";
 import { routinesApi } from "./routinesApi";
 import "./routines.css";
+
+const HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 type FrequencyPreset = "daily" | "weekdays" | "weekly" | "hourly" | "custom";
 
@@ -162,7 +169,57 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   const [scriptPath, setScriptPath] = useState("scripts/check.sh");
   const [destThread, setDestThread] = useState("");
   const [newConnAccount, setNewConnAccount] = useState("");
+  const [guardrailsActiveOnly, setGuardrailsActiveOnly] = useState(false);
+  const [activeStart, setActiveStart] = useState("09:00");
+  const [activeEnd, setActiveEnd] = useState("18:00");
+  const [idleOnly, setIdleOnly] = useState(false);
+  const [maxRunsPerDay, setMaxRunsPerDay] = useState("");
+  const [maxRuns, setMaxRuns] = useState("");
   const [createErr, setCreateErr] = useState<string | null>(null);
+
+  // Daily Morning Brief state (personal assistant only)
+  const [briefState, setBriefState] = useState<"idle" | "loading" | "ready" | "unsupported" | "error">("idle");
+  const [brief, setBrief] = useState<MemberAssistantMorningBrief | null>(null);
+  const [briefEnabled, setBriefEnabled] = useState(true);
+  const [briefTime, setBriefTime] = useState("09:00");
+  const [briefDays, setBriefDays] = useState<MorningBriefScheduleDays>("weekdays");
+  const [briefSaving, setBriefSaving] = useState(false);
+  const [briefErr, setBriefErr] = useState<string | null>(null);
+
+  const loadBrief = useCallback(() => {
+    if (!c.personalAssistant) return;
+    setBriefState((cur) => (cur === "ready" ? cur : "loading"));
+    setBriefErr(null);
+    api
+      .memberAssistMorningBriefGet()
+      .then((res) => {
+        const b = res?.brief;
+        if (
+          !b ||
+          typeof b.enabled !== "boolean" ||
+          typeof b.time !== "string" ||
+          (b.days !== "weekdays" && b.days !== "daily")
+        ) {
+          setBrief(null);
+          setBriefState("error");
+          return;
+        }
+        setBrief(b);
+        setBriefEnabled(b.enabled);
+        setBriefTime(b.time);
+        setBriefDays(b.days);
+        setBriefState("ready");
+      })
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501)) {
+          setBrief(null);
+          setBriefState("unsupported");
+          return;
+        }
+        setBrief(null);
+        setBriefState("error");
+      });
+  }, [c.personalAssistant]);
 
   const load = useCallback(() => {
     if (!canAccess) return;
@@ -196,6 +253,10 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    loadBrief();
+  }, [loadBrief]);
 
   useEffect(() => setActionErr(null), [openId]);
 
@@ -276,7 +337,46 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
     setScriptPath("scripts/check.sh");
     setDestThread("");
     setNewConnAccount("");
+    setGuardrailsActiveOnly(false);
+    setActiveStart("09:00");
+    setActiveEnd("18:00");
+    setIdleOnly(false);
+    setMaxRunsPerDay("");
+    setMaxRuns("");
     setCreateErr(null);
+  };
+
+  const briefDirty =
+    brief !== null &&
+    (briefEnabled !== brief.enabled || briefTime.trim() !== brief.time || briefDays !== brief.days);
+
+  const saveBrief = async () => {
+    if (!c.personalAssistant || !brief || briefSaving || !canMutate) return;
+    const trimmedTime = briefTime.trim();
+    if (!HH_MM_RE.test(trimmedTime)) {
+      setBriefErr(t("Enter a valid 24-hour time (HH:MM)."));
+      return;
+    }
+    setBriefSaving(true);
+    setBriefErr(null);
+    try {
+      const res = await api.memberAssistMorningBriefSet({
+        enabled: briefEnabled,
+        time: trimmedTime,
+        days: briefDays,
+      });
+      if (res?.brief) {
+        setBrief(res.brief);
+        setBriefEnabled(res.brief.enabled);
+        setBriefTime(res.brief.time);
+        setBriefDays(res.brief.days);
+      }
+      c.toast("ok", t("Daily Morning Brief updated."));
+    } catch (e: unknown) {
+      setBriefErr(e instanceof ApiError ? e.message : t("Could not update Daily Morning Brief."));
+    } finally {
+      setBriefSaving(false);
+    }
   };
 
   const submitCreate = async () => {
@@ -348,6 +448,38 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
     }
     if (c.operator && newConnAccount.trim()) {
       body.connection_account = newConnAccount.trim();
+    }
+    if (newTrigger === "schedule" && guardrailsActiveOnly) {
+      const start = activeStart.trim();
+      const end = activeEnd.trim();
+      if (!HH_MM_RE.test(start) || !HH_MM_RE.test(end)) {
+        setCreateErr(t("Active hours must use 24-hour HH:MM start and end times."));
+        return;
+      }
+      if (start === end) {
+        setCreateErr(t("Active hours start and end must differ."));
+        return;
+      }
+      body.active_hours = { start, end };
+    }
+    if (newTrigger === "schedule" && idleOnly) {
+      body.idle_only = true;
+    }
+    if (maxRunsPerDay.trim()) {
+      const n = Number(maxRunsPerDay.trim());
+      if (!Number.isInteger(n) || n < 1) {
+        setCreateErr(t("Max runs per day must be a whole number of at least 1."));
+        return;
+      }
+      body.max_runs_per_day = n;
+    }
+    if (maxRuns.trim()) {
+      const n = Number(maxRuns.trim());
+      if (!Number.isInteger(n) || n < 1) {
+        setCreateErr(t("Max total runs must be a whole number of at least 1."));
+        return;
+      }
+      body.max_runs = n;
     }
 
     setBusy(true);
@@ -522,6 +654,23 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
 
   const renderRow = (r: Routine) => {
     const meta = statusMeta(r);
+    const guardrailChips: string[] = [];
+    if (r.active_hours) {
+      guardrailChips.push(
+        t("Active {start}–{end}")
+          .replace("{start}", () => r.active_hours!.start)
+          .replace("{end}", () => r.active_hours!.end),
+      );
+    }
+    if (r.idle_only) {
+      guardrailChips.push(t("Idle only"));
+    }
+    if (r.max_runs_per_day != null) {
+      guardrailChips.push(t("Max {n}/day").replace("{n}", String(r.max_runs_per_day)));
+    }
+    if (r.max_runs != null) {
+      guardrailChips.push(t("Max {n} total").replace("{n}", String(r.max_runs)));
+    }
     return (
       <button
         key={r.id}
@@ -539,6 +688,15 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
             <small>{t("Last outcome")}: {t(reminderOutcome(r.last_run_state))}</small>
           )}
           <span className="rtn-row-path">{targetPathLabel(r)}</span>
+          {guardrailChips.length > 0 && (
+            <span className="rtn-guardrail-chips">
+              {guardrailChips.map((chip) => (
+                <span key={chip} className="rtn-guardrail-chip num">
+                  {chip}
+                </span>
+              ))}
+            </span>
+          )}
         </span>
         <span className="rtn-pill" data-tone={meta.tone}>
           <span className="rtn-pill-dot" aria-hidden />
@@ -568,13 +726,15 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
       <div className="rtn-head">
         <div className="rtn-head-copy">
           <p className="text-label text-ink-400">
-            {c.operator
-              ? t(
-                  "Run an owner-approved Playbook (.md) or SHA-256 pinned script on a recurring schedule or verified event.",
-                )
-              : t(
-                  "Run a Playbook (.md) routine on a recurring schedule or verified incoming event.",
-                )}
+            {c.hostedBoard
+              ? t("Run approved playbooks on a schedule or when an event happens.")
+              : c.operator
+                ? t(
+                    "Run an owner-approved Playbook (.md) or SHA-256 pinned script on a recurring schedule or verified event.",
+                  )
+                : t(
+                    "Run a Playbook (.md) routine on a recurring schedule or verified incoming event.",
+                  )}
           </p>
         </div>
         {canMutate && (
@@ -597,6 +757,89 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
             "Personal routines run inside your private hosted assistant session under your own workspace role. Only you can view or manage them; incoming emails and webhooks are treated as untrusted data.",
           )}
         </div>
+      )}
+
+      {c.personalAssistant && briefState === "ready" && brief !== null && (
+        <section className="rtn-brief-card" data-morning-brief aria-label={t("Daily Morning Brief")}>
+          <div className="rtn-brief-head">
+            <div className="min-w-0">
+              <h3>{t("Daily Morning Brief")}</h3>
+              <p className="text-label text-ink-400">
+                {t("A private daily summary of your tickets, blockers, and routine alerts.")}
+              </p>
+            </div>
+            <div className="rtn-brief-toggle">
+              <span className="text-label text-ink-300">{briefEnabled ? t("On") : t("Off")}</span>
+              <Switch
+                checked={briefEnabled}
+                onToggle={() => setBriefEnabled((v) => !v)}
+                label={t("Enable Daily Morning Brief")}
+                disabled={!canMutate || briefSaving}
+              />
+            </div>
+          </div>
+          <div className="rtn-brief-controls">
+            <div className="rtn-brief-field">
+              <label htmlFor="rtn-brief-time">{t("Time")}</label>
+              <input
+                id="rtn-brief-time"
+                type="time"
+                className="rtn-input num rtn-brief-time"
+                value={briefTime}
+                disabled={!canMutate || briefSaving}
+                onChange={(e) => setBriefTime(e.target.value)}
+              />
+            </div>
+            <div className="rtn-brief-field">
+              <span className="rtn-field-label">{t("Days")}</span>
+              <div className="rtn-brief-days" role="radiogroup" aria-label={t("Days")}>
+                {(
+                  [
+                    ["weekdays", "Weekdays"],
+                    ["daily", "Every day"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={briefDays === value}
+                    className="rtn-preset"
+                    aria-pressed={briefDays === value}
+                    disabled={!canMutate || briefSaving}
+                    onClick={() => setBriefDays(value)}
+                  >
+                    {t(label)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <span className="rtn-brief-tz num">{brief.timezone}</span>
+            <span className="ap-doc-spacer" />
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!canMutate || !briefDirty || briefSaving}
+              loading={briefSaving}
+              onClick={() => void saveBrief()}
+            >
+              {t("Save")}
+            </Button>
+          </div>
+          {briefErr && (
+            <p className="text-label text-fail" role="alert">
+              {briefErr}
+            </p>
+          )}
+        </section>
+      )}
+      {c.personalAssistant && briefState === "error" && (
+        <p className="text-label text-ink-500" role="status">
+          {t("Daily Morning Brief is currently unavailable.")}{" "}
+          <button type="button" className="lnk" onClick={loadBrief}>
+            {t("Retry")}
+          </button>
+        </p>
       )}
 
       <IncomingEndpointsSection
@@ -1031,6 +1274,84 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                       placeholder="thr_..."
                     />
                   </div>
+
+                  <details className="rc-adv rtn-guardrails">
+                    <summary>{t("Guardrails (optional)")}</summary>
+                    <div className="rtn-guardrails-body">
+                      {newTrigger === "schedule" && (
+                        <>
+                          <label className="rtn-check-row">
+                            <input
+                              type="checkbox"
+                              checked={guardrailsActiveOnly}
+                              onChange={(e) => setGuardrailsActiveOnly(e.target.checked)}
+                            />
+                            <span>{t("Limit to active hours")}</span>
+                          </label>
+                          {guardrailsActiveOnly && (
+                            <div className="rtn-guardrails-hours">
+                              <div className="rtn-field">
+                                <label htmlFor="rtn-active-start">{t("Start (HH:MM)")}</label>
+                                <input
+                                  id="rtn-active-start"
+                                  type="time"
+                                  className="rtn-input num"
+                                  value={activeStart}
+                                  onChange={(e) => setActiveStart(e.target.value)}
+                                />
+                              </div>
+                              <div className="rtn-field">
+                                <label htmlFor="rtn-active-end">{t("End (HH:MM)")}</label>
+                                <input
+                                  id="rtn-active-end"
+                                  type="time"
+                                  className="rtn-input num"
+                                  value={activeEnd}
+                                  onChange={(e) => setActiveEnd(e.target.value)}
+                                />
+                              </div>
+                            </div>
+                          )}
+                          <label className="rtn-check-row">
+                            <input
+                              type="checkbox"
+                              checked={idleOnly}
+                              onChange={(e) => setIdleOnly(e.target.checked)}
+                            />
+                            <span>{t("Only run when session is idle")}</span>
+                          </label>
+                        </>
+                      )}
+                      <div className="rtn-guardrails-caps">
+                        <div className="rtn-field">
+                          <label htmlFor="rtn-max-per-day">{t("Max runs per day")}</label>
+                          <input
+                            id="rtn-max-per-day"
+                            type="number"
+                            min={1}
+                            step={1}
+                            className="rtn-input num"
+                            value={maxRunsPerDay}
+                            onChange={(e) => setMaxRunsPerDay(e.target.value)}
+                            placeholder={t("Unlimited")}
+                          />
+                        </div>
+                        <div className="rtn-field">
+                          <label htmlFor="rtn-max-runs">{t("Max total runs")}</label>
+                          <input
+                            id="rtn-max-runs"
+                            type="number"
+                            min={1}
+                            step={1}
+                            className="rtn-input num"
+                            value={maxRuns}
+                            onChange={(e) => setMaxRuns(e.target.value)}
+                            placeholder={t("Unlimited")}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </details>
 
                   {createErr && (
                     <p className="text-label text-fail" role="alert">

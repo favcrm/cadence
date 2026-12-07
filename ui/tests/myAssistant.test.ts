@@ -546,7 +546,12 @@ async function main() {
   await at("/agents");
   await click(host.querySelector(".rc-seats [aria-label='Open agent master']"));
   assert(location.pathname === "/agents/master" && location.search === "?tab=instructions", "the Master card navigates to its page");
-  assert(host.querySelector(".ap-hero h1")?.textContent === "master", "the Master page, not a chat, opens");
+  assert(
+    host.querySelector(".ap-hero h1")?.textContent === "Company Master" &&
+      host.querySelector(".ap-hero")?.textContent?.includes("Company · Owners only") &&
+      host.querySelector(".ap-hero")?.textContent?.includes("Shared company rules, tone, and approval guardrails for your workspace."),
+    "the Company Master page, not a chat, opens with calm hero",
+  );
   assert(host.querySelector(".ag-chat") === null, "no chat opens for the company Master");
   await at("/agents");
   const row = Array.from(host.querySelectorAll<HTMLElement>(".ag-side-row")).find((b) => b.textContent?.includes("Master · company"));
