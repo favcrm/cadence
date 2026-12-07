@@ -1063,6 +1063,7 @@
   .mc-meter-bar { transition: none; }
 }
 
+
 /* --- Wiki action cards & Agent Canvas wiki viewer (CAD-3082) --- */
 .wikicard-body {
   display: flex;
@@ -1080,10 +1081,10 @@
 
 .wikicard-path {
   font-size: var(--text-micro);
-  color: var(--color-ink-700);
-  background: var(--color-surface-100);
-  border: 1px solid var(--color-line-subtle);
-  border-radius: var(--radius-sm);
+  color: var(--color-ink-200);
+  background: var(--board-surface-recessed);
+  border: 1px solid var(--board-surface-hairline);
+  border-radius: 5px;
   padding: 2px 6px;
   max-width: 100%;
   overflow: hidden;
@@ -1093,17 +1094,17 @@
 
 .wikicard-chip {
   font-size: var(--text-micro);
-  color: var(--color-ink-600);
-  background: var(--color-surface-100);
-  border: 1px solid var(--color-line-subtle);
+  color: var(--color-ink-200);
+  background: var(--board-surface-recessed);
+  border: 1px solid var(--board-surface-hairline);
   border-radius: 999px;
   padding: 1px 8px;
 }
 
 .wikicard-query {
   font-weight: 600;
-  color: var(--color-ink-900);
-  font-size: var(--text-small);
+  color: var(--color-ink-100);
+  font-size: var(--text-label);
 }
 
 .wikicard-meta {
@@ -1112,18 +1113,18 @@
   align-items: center;
   gap: 10px;
   font-size: var(--text-micro);
-  color: var(--color-ink-500);
+  color: var(--color-ink-400);
 }
 
 .wikicard-lock {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: var(--color-ink-600);
+  color: var(--color-ink-300);
 }
 
 .wikicard-statusnote {
-  color: var(--color-ink-600);
+  color: var(--color-ink-300);
 }
 
 .wikicard-note {
@@ -1131,17 +1132,18 @@
   align-items: center;
   gap: 6px;
   margin: 0;
-  font-size: var(--text-small);
-  color: var(--color-ink-600);
-  background: var(--color-surface-100);
-  border: 1px solid var(--color-line-subtle);
-  border-radius: var(--radius-sm);
+  font-size: var(--text-label);
+  color: var(--color-ink-200);
+  background: var(--board-surface-recessed);
+  border: 1px solid var(--board-surface-hairline);
+  border-radius: 6px;
   padding: 6px 9px;
 }
 
 .wikicard-note[data-warn] {
-  color: var(--color-warn-ink, var(--color-ink-800));
-  border-color: var(--color-warn-line, var(--color-line-default));
+  color: var(--color-ink-100);
+  background: color-mix(in srgb, var(--color-warn) 10%, var(--board-surface-recessed));
+  border-color: color-mix(in srgb, var(--color-warn) 48%, transparent);
 }
 
 .wikicard-tree,
@@ -1161,8 +1163,8 @@
 .cv-wiki-empty,
 .cv-wiki-muted {
   margin: 0;
-  font-size: var(--text-small);
-  color: var(--color-ink-500);
+  font-size: var(--text-label);
+  color: var(--color-ink-400);
 }
 
 .wikihit-row,
@@ -1170,15 +1172,15 @@
 .cv-wiki-entryrow {
   width: 100%;
   text-align: left;
-  background: var(--color-surface-50, var(--color-surface-0));
-  border: 1px solid var(--color-line-subtle);
-  border-radius: var(--radius-md);
+  background: var(--board-surface-card);
+  border: 1px solid var(--board-surface-hairline);
+  border-radius: 8px;
   padding: 8px 10px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  color: inherit;
+  color: var(--color-ink-100);
   transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
@@ -1188,8 +1190,8 @@
 .cv-wiki-hitcard:focus-visible,
 .cv-wiki-entryrow:hover,
 .cv-wiki-entryrow:focus-visible {
-  border-color: var(--color-accent-400, var(--color-line-strong));
-  background: var(--color-surface-100);
+  border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-ink-700));
+  background: var(--board-surface-card-hover);
 }
 
 .cv-wiki-entryrow {
@@ -1209,13 +1211,13 @@
 
 .wikihit-title {
   font-weight: 600;
-  font-size: var(--text-small);
-  color: var(--color-ink-900);
+  font-size: var(--text-label);
+  color: var(--color-ink-100);
 }
 
 .wikihit-path {
   font-size: var(--text-micro);
-  color: var(--color-ink-500);
+  color: var(--color-ink-400);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1225,7 +1227,7 @@
 .wikihit-count,
 .wikihit-meta {
   font-size: var(--text-micro);
-  color: var(--color-ink-500);
+  color: var(--color-ink-400);
   margin-left: auto;
 }
 
@@ -1233,7 +1235,7 @@
   margin: 0;
   font-size: var(--text-micro);
   line-height: 1.45;
-  color: var(--color-ink-600);
+  color: var(--color-ink-300);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1241,10 +1243,10 @@
 }
 
 .wikihit-snippet mark {
-  background: var(--color-accent-100, var(--color-surface-200, var(--color-surface-100)));
-  color: var(--color-ink-900);
-  border-radius: 2px;
-  padding: 0 2px;
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  color: var(--color-ink-100);
+  border-radius: 3px;
+  padding: 0 3px;
 }
 
 .wikicard-actions {
@@ -1272,15 +1274,15 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--text-small);
-  color: var(--color-ink-900);
+  font-size: var(--text-label);
+  color: var(--color-ink-100);
 }
 
 .cv-wiki-scopechip {
   font-size: var(--text-micro);
-  color: var(--color-ink-600);
-  background: var(--color-surface-100);
-  border: 1px solid var(--color-line-subtle);
+  color: var(--color-ink-200);
+  background: var(--board-surface-recessed);
+  border: 1px solid var(--color-ink-700);
   border-radius: 999px;
   padding: 1px 7px;
 }
@@ -1298,7 +1300,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: var(--color-ink-400);
+  color: var(--color-ink-500);
 }
 
 .cv-wiki-crumb {
@@ -1307,21 +1309,21 @@
   gap: 4px;
   border: none;
   background: transparent;
-  padding: 2px 4px;
-  border-radius: var(--radius-sm);
-  color: var(--color-ink-600);
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--color-ink-300);
   cursor: pointer;
   font: inherit;
 }
 
 .cv-wiki-crumb:hover,
 .cv-wiki-crumb:focus-visible {
-  background: var(--color-surface-100);
-  color: var(--color-ink-900);
+  background: var(--board-surface-card);
+  color: var(--color-ink-100);
 }
 
 .cv-wiki-crumblast {
-  color: var(--color-ink-900);
+  color: var(--color-ink-100);
   font-weight: 600;
   padding: 2px 4px;
   overflow-wrap: anywhere;
@@ -1355,19 +1357,19 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  background: var(--color-surface-0);
-  border: 1px solid var(--color-line-default);
-  border-radius: var(--radius-md);
+  background: var(--board-surface-recessed);
+  border: 1px solid var(--color-ink-700);
+  border-radius: 8px;
   padding: 6px 10px;
-  color: var(--color-ink-500);
+  color: var(--color-ink-400);
 }
 
 .cv-wiki-searchbox:focus-within {
-  border-color: var(--color-accent-500, var(--color-line-strong));
+  border-color: var(--color-accent);
 }
 
 .cv-wiki-searchbox:has(input:focus-visible) {
-  outline: 2px solid var(--color-accent-500, var(--color-ink-700));
+  outline: 2px solid var(--color-accent);
   outline-offset: 1px;
 }
 
@@ -1377,18 +1379,22 @@
   border: none;
   outline: 2px solid transparent;
   background: transparent;
-  color: var(--color-ink-900);
+  color: var(--color-ink-100);
   font: inherit;
-  font-size: var(--text-small);
+  font-size: var(--text-label);
+}
+
+.cv-wiki-searchbox input::placeholder {
+  color: var(--color-ink-400);
 }
 
 .cv-wiki-scopeselect {
   max-width: 180px;
   height: 32px;
-  border: 1px solid var(--color-line-default);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-0);
-  color: var(--color-ink-800);
+  border: 1px solid var(--color-ink-700);
+  border-radius: 8px;
+  background: var(--board-surface-recessed);
+  color: var(--color-ink-100);
   padding: 0 8px;
   font-size: var(--text-micro);
 }
@@ -1400,19 +1406,26 @@
 }
 
 .cv-wiki-filterpill {
-  border: 1px solid var(--color-line-subtle);
-  background: var(--color-surface-50, var(--color-surface-0));
-  color: var(--color-ink-600);
+  border: 1px solid var(--board-surface-hairline);
+  background: var(--board-surface-recessed);
+  color: var(--color-ink-300);
   border-radius: 999px;
   padding: 3px 10px;
   font-size: var(--text-micro);
   cursor: pointer;
 }
 
+.cv-wiki-filterpill:hover,
+.cv-wiki-filterpill:focus-visible {
+  color: var(--color-ink-100);
+  border-color: var(--color-ink-600);
+}
+
 .cv-wiki-filterpill.is-active {
-  background: var(--color-ink-900);
-  border-color: var(--color-ink-900);
-  color: var(--color-surface-0);
+  background: color-mix(in srgb, var(--color-accent) 18%, var(--board-surface-card));
+  border-color: var(--color-accent);
+  color: var(--color-ink-100);
+  font-weight: 500;
 }
 
 .cv-wiki-notice {
@@ -1421,15 +1434,17 @@
   align-items: center;
   gap: 8px;
   padding: 9px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-line-default);
-  background: var(--color-surface-100);
-  font-size: var(--text-small);
-  color: var(--color-ink-700);
+  border-radius: 8px;
+  border: 1px solid var(--board-surface-hairline);
+  background: var(--board-surface-recessed);
+  font-size: var(--text-label);
+  color: var(--color-ink-200);
 }
 
 .cv-wiki-notice[data-warn] {
-  border-color: var(--color-warn-line, var(--color-line-default));
+  color: var(--color-ink-100);
+  background: color-mix(in srgb, var(--color-warn) 10%, var(--board-surface-recessed));
+  border-color: color-mix(in srgb, var(--color-warn) 48%, transparent);
 }
 
 .cv-wiki-errorstack {
@@ -1445,8 +1460,8 @@
 
 .cv-wiki-loading {
   padding: 18px 4px;
-  font-size: var(--text-small);
-  color: var(--color-ink-500);
+  font-size: var(--text-label);
+  color: var(--color-ink-400);
 }
 
 .cv-wiki-sectionhead {
@@ -1454,12 +1469,12 @@
   font-size: var(--text-micro);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--color-ink-500);
+  color: var(--color-ink-400);
 }
 
 .cv-wiki-resultmeta {
   font-size: var(--text-micro);
-  color: var(--color-ink-500);
+  color: var(--color-ink-400);
 }
 
 .cv-wiki-folderbar,
@@ -1469,9 +1484,9 @@
   align-items: center;
   gap: 10px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-line-subtle);
+  border-bottom: 1px solid var(--board-surface-hairline);
   font-size: var(--text-micro);
-  color: var(--color-ink-500);
+  color: var(--color-ink-400);
 }
 
 .cv-wiki-badge {
@@ -1480,9 +1495,9 @@
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid var(--color-line-subtle);
-  background: var(--color-surface-100);
-  color: var(--color-ink-700);
+  border: 1px solid var(--board-surface-hairline);
+  background: var(--board-surface-recessed);
+  color: var(--color-ink-200);
 }
 
 .cv-wiki-entryleft {
@@ -1494,8 +1509,8 @@
 
 .cv-wiki-entryname {
   font-weight: 500;
-  font-size: var(--text-small);
-  color: var(--color-ink-900);
+  font-size: var(--text-label);
+  color: var(--color-ink-100);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1506,7 +1521,7 @@
   align-items: center;
   gap: 10px;
   font-size: var(--text-micro);
-  color: var(--color-ink-500);
+  color: var(--color-ink-400);
   flex: none;
 }
 
@@ -1516,9 +1531,9 @@
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-line-subtle);
-  background: var(--color-surface-100);
+  border-radius: 8px;
+  border: 1px solid var(--board-surface-hairline);
+  background: var(--board-surface-recessed);
 }
 
 .cv-wiki-stepgroup {
@@ -1529,7 +1544,15 @@
 
 .cv-wiki-stepcount {
   font-size: var(--text-micro);
-  color: var(--color-ink-600);
+  color: var(--color-ink-300);
+}
+
+.cv-wiki-pagetitle {
+  margin: 0 0 10px;
+  font-size: 18px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: var(--color-ink-100);
 }
 
 .cv-wiki-editorwrap {
@@ -1542,11 +1565,11 @@
   width: 100%;
   min-height: 280px;
   padding: 12px;
-  border: 1px solid var(--color-line-default);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-0);
-  color: var(--color-ink-900);
-  font-size: var(--text-small);
+  border: 1px solid var(--color-ink-700);
+  border-radius: 8px;
+  background: var(--board-surface-recessed);
+  color: var(--color-ink-100);
+  font-size: var(--text-label);
   line-height: 1.55;
   resize: vertical;
 }
@@ -1560,13 +1583,14 @@
 .cv-wiki-reader {
   min-width: 0;
   overflow-wrap: anywhere;
+  color: var(--color-ink-200);
 }
 
 .cv-wiki-mediaframe {
-  border: 1px solid var(--color-line-subtle);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--board-surface-hairline);
+  border-radius: 8px;
   padding: 8px;
-  background: var(--color-surface-50, var(--color-surface-0));
+  background: var(--board-surface-card);
   display: flex;
   justify-content: center;
 }
@@ -1575,14 +1599,14 @@
 .cv-wiki-video {
   max-width: 100%;
   max-height: 70vh;
-  border-radius: var(--radius-sm);
+  border-radius: 4px;
 }
 
 .cv-wiki-downloadcard {
-  border: 1px solid var(--color-line-subtle);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--board-surface-hairline);
+  border-radius: 8px;
   padding: 16px;
-  background: var(--color-surface-50, var(--color-surface-0));
+  background: var(--board-surface-card);
   display: flex;
   flex-direction: column;
   align-items: flex-start;

@@ -264,6 +264,17 @@ async function main() {
         { status: 200 },
       );
     }
+    if (url.startsWith("/api/wiki/ls") && url.includes("legacy.html")) {
+      return new Response(
+        JSON.stringify({
+          path: "global/runbooks/legacy.html",
+          kind: "file",
+          mime: "text/html",
+          size: 42,
+        }),
+        { status: 200 },
+      );
+    }
     if (url.startsWith("/api/wiki/ls") && url.includes("global%2Frunbooks%2Fdeploy.md")) {
       return new Response(
         JSON.stringify({
@@ -576,6 +587,42 @@ async function main() {
     await flush();
     check(container.textContent?.includes("Access unavailable") ?? false, "pinned 403 displays access unavailable message");
     mode = "ok";
+
+    // Capture-phase /wiki/... link interception inside .cv-wiki-reader keeps navigation inside Canvas.
+    openWikiView({ mode: "file", path: "global/policies/refund-policy.md", rev: null });
+    await act(async () => {
+      root.render(renderActiveTab());
+    });
+    await flush();
+    await flush();
+    const readerBox = container.querySelector<HTMLDivElement>(".cv-wiki-reader");
+    check(Boolean(readerBox), "renders .cv-wiki-reader container");
+    let bubbleReachedAnchor = false;
+    const probeAnchor = document.createElement("a");
+    probeAnchor.setAttribute("href", "/wiki/global/runbooks/deploy.md#Rollback");
+    probeAnchor.textContent = "Deploy Runbook";
+    probeAnchor.addEventListener("click", () => {
+      bubbleReachedAnchor = true;
+    });
+    readerBox!.appendChild(probeAnchor);
+    await act(async () => {
+      probeAnchor.click();
+    });
+    check(!bubbleReachedAnchor, "onClickCapture intercepts internal /wiki link before child bubble");
+    const navigatedTab = canvasSnapshot().tabs.find((t) => t.id === canvasSnapshot().active);
+    equal(
+      [navigatedTab?.wiki?.path, navigatedTab?.wiki?.section, navigatedTab?.wiki?.rev],
+      ["global/runbooks/deploy.md", "Rollback", null],
+      "internal /wiki link switches Canvas tab in place",
+    );
+
+    // HTML upload (text/html) must render safe download card instead of calling wiki.file() as JSON.
+    openWikiView({ mode: "file", path: "global/runbooks/legacy.html" });
+    await act(async () => {
+      root.render(renderActiveTab());
+    });
+    await flush();
+    check(container.textContent?.includes("Inline preview is disabled for this file type") ?? false, "HTML file renders safe download card");
 
     // pausePrivateReads closes wiki tabs cleanly.
     check(canvasSnapshot().tabs.some((t) => Boolean(t.wiki)), "wiki tab open before pause");

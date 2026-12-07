@@ -14,7 +14,7 @@ import { readRevision } from "../wiki/knowledge";
 import { baseName, breadcrumbs, encodePath } from "../wiki/paths";
 import { extOf, kindLabel, previewKind, type PreviewKind } from "../wiki/preview";
 import { filterHits, groupHits, snippetParts, TYPE_FILTERS, type SearchResult, type TypeFilter } from "../wiki/search";
-import { KindIcon } from "../wiki/shared";
+import { KindIcon, useWikiBlobSource } from "../wiki/shared";
 import WikiReader from "../wiki/WikiReader";
 import WikiSourcePreview from "../wiki/WikiSourcePreview";
 import { makeWikiRef } from "./askRefs";
@@ -58,8 +58,16 @@ type FileLoadState =
   | { state: "error"; access: WikiAccessErrorKind; message: string };
 
 const TEXT_SOURCE_EXT = new Set(["md", "mdx", "markdown", "json", "txt", "log", "yaml", "yml", "toml", "csv", "ts", "tsx", "js", "jsx", "css", "sql", "sh", "py"]);
+const NEVER_INLINE_EXT = new Set(["svg", "svgz", "html", "htm", "xhtml", "xml", "mhtml"]);
+
+function isNeverInline(path: string, mime?: string | null): boolean {
+  const ext = extOf(path);
+  const type = (mime ?? "").toLowerCase();
+  return NEVER_INLINE_EXT.has(ext) || type.includes("svg") || type.includes("html") || type.includes("xml");
+}
 
 function classifyTextMode(path: string, listing: WikiListing): "md" | "json" | "text" | null {
+  if (isNeverInline(path, listing.mime)) return null;
   const pKind = previewKind(path, listing.mime);
   if (pKind === "image" || pKind === "video" || pKind === "pdf") return null;
   const ext = extOf(path);
@@ -75,7 +83,7 @@ const MAX_STEPPER_HITS = 25;
 
 const FILTER_LABELS: Record<TypeFilter, string> = {
   all: "All",
-  pages: "Pages",
+  pages: "Wiki pages",
   images: "Images",
   video: "Video",
   pdf: "PDF",
@@ -791,11 +799,11 @@ function WikiFilePane({
   }, [filePath, view.rev, paused, reloadNonce]);
 
   useEffect(() => {
-    if (fileLoad.state !== "binary") {
+    if (fileLoad.state !== "binary" || fileLoad.kind === "image") {
       setBlobState({ kind: "idle" });
       return;
     }
-    if (fileLoad.kind !== "pdf" && fileLoad.kind !== "image" && fileLoad.kind !== "video") {
+    if (fileLoad.kind !== "pdf" && fileLoad.kind !== "video") {
       setBlobState({
         kind: "download",
         mime: fileLoad.listing.mime,
@@ -838,6 +846,7 @@ function WikiFilePane({
   }, [fileLoad, filePath]);
 
   const handleReaderClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     const anchor = (e.target as HTMLElement | null)?.closest("a[href]");
     if (!(anchor instanceof HTMLAnchorElement)) return;
     const href = anchor.getAttribute("href");
@@ -845,10 +854,12 @@ function WikiFilePane({
     const internal = parseInternalWikiHref(href);
     if (!internal) return;
     e.preventDefault();
+    e.stopPropagation();
     updateWikiView(tabId, {
       mode: "file",
       path: internal.path,
       title: baseName(internal.path),
+      rev: null,
       section: internal.section,
       fromSearch: drill,
     });
@@ -1054,7 +1065,7 @@ function WikiFilePane({
               </div>
             </div>
           ) : fileLoad.kind === "md" ? (
-            <div className="cv-wiki-reader" onClick={handleReaderClick}>
+            <div className="cv-wiki-reader" onClickCapture={handleReaderClick}>
               <WikiReader
                 path={filePath}
                 text={fileLoad.page.text ?? ""}
@@ -1074,7 +1085,9 @@ function WikiFilePane({
               <span>{t(statusText(fileLoad.listing.status)!.text)}</span>
             ) : null}
           </div>
-          {blobState.kind === "loading" ? (
+          {fileLoad.kind === "image" ? (
+            <WikiCanvasImage path={filePath} alt={baseName(filePath)} />
+          ) : blobState.kind === "loading" ? (
             <div className="cv-wiki-loading">{t("Loading preview…")}</div>
           ) : blobState.kind === "error" ? (
             <div className="cv-wiki-notice" data-warn>
@@ -1094,15 +1107,9 @@ function WikiFilePane({
               }}
             />
           ) : blobState.kind === "media" ? (
-            blobState.previewKind === "image" ? (
-              <div className="cv-wiki-mediaframe">
-                <img src={blobState.url} alt={baseName(filePath)} className="cv-wiki-img" />
-              </div>
-            ) : (
-              <div className="cv-wiki-mediaframe">
-                <video src={blobState.url} controls className="cv-wiki-video" />
-              </div>
-            )
+            <div className="cv-wiki-mediaframe">
+              <video src={blobState.url} controls className="cv-wiki-video" />
+            </div>
           ) : (
             <div className="cv-wiki-downloadcard">
               <p className="cv-wiki-muted">
@@ -1122,6 +1129,25 @@ function WikiFilePane({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function WikiCanvasImage({ path, alt }: { path: string; alt: string }) {
+  const t = useTranslate();
+  const { src, error, loading } = useWikiBlobSource(path, "image");
+  if (error) {
+    return (
+      <div className="cv-wiki-notice" data-warn>
+        <IconWarning size={14} />
+        <span>{error}</span>
+      </div>
+    );
+  }
+  if (loading || !src) return <div className="cv-wiki-loading">{t("Loading preview…")}</div>;
+  return (
+    <div className="cv-wiki-mediaframe">
+      <img src={src} alt={alt} className="cv-wiki-img" />
     </div>
   );
 }

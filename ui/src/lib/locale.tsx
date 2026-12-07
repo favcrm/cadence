@@ -6159,5 +6159,7 @@ Object.assign(zhTW, {
   "Quick edit": "快速編輯",
   "This page changed since you opened it. Reload latest before saving.": "此頁面自你開啟後已有變更，請先重新載入最新版本。",
   "Edit wiki page": "編輯 Wiki 頁面",
+  "Wiki pages": "頁面",
+  "Images": "圖片",
   "Inline preview is disabled for this file type. Download to inspect safely.": "此檔案類型不支援內嵌預覽，請下載後檢視。",
 });
