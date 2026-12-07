@@ -852,7 +852,7 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
   const previousFetch = globalThis.fetch;
   try {
     for (const test of [
-      "fast", "cached prior digest", "fast legacy", "older host", "query route", "query changed", "ineligible",
+      "fast", "cached prior digest", "fast legacy", "older host", "query route", "query cleared", "query changed", "ineligible",
       "owner only", "scope changed", "route left", "viewer retired", "session retired",
     ] as const) {
       const surface = document.createElement("div");
@@ -862,8 +862,9 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
       const viewer = { operator: false, readOnly: false, screenReader: true };
       const hint = test === "older host" ? undefined : { appName: "reports", tag: "main" };
       const legacy = test === "older host" || test === "query route";
+      const startsWithQuery = test === "query route" || test === "query cleared";
       const refusedReceipt = test === "scope changed";
-      const beforeReveal = legacy ? [] : refusedReceipt ? ["launch", "revoke"] : ["launch"];
+      const beforeReveal = legacy || startsWithQuery ? [] : refusedReceipt ? ["launch", "revoke"] : ["launch"];
       let revealShell!: () => void;
       const waitForShell = new Promise<void>((resolve) => { revealShell = resolve; });
       const LazyShell = React.lazy(async () => {
@@ -903,16 +904,17 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
         }
         return previousFetch(input, init);
       }) as typeof fetch;
-      const route = (currentViewer: typeof viewer) => React.createElement(ScreenLaunchRoute, {
-        installId: id, hint, viewer: currentViewer, fallback: "Waiting for shell",
+      const route = (currentViewer: typeof viewer, withQuery = false) => React.createElement(ScreenLaunchRoute, {
+        installId: id, hint: withQuery ? undefined : hint, viewer: currentViewer, fallback: "Waiting for shell",
         children: (takeRouteScreenLaunch) => React.createElement(LazyShell, {
-          installId: id, initialTitle: "Reports", viewer: currentViewer, screenLaunch: hint, takeRouteScreenLaunch,
+          installId: id, initialTitle: "Reports", viewer: currentViewer,
+          screenLaunch: withQuery ? undefined : hint, takeRouteScreenLaunch,
         }),
       });
       try {
         await React.act(async () => {
-          navigate(test === "query route" ? "/apps/reports?view=list" : "/apps/reports");
-          launchRoot.render(route(viewer));
+          navigate(startsWithQuery ? "/apps/reports?view=list" : "/apps/reports");
+          launchRoot.render(route(viewer, startsWithQuery));
         });
         equal(surface.textContent, "Waiting for shell", `${test}: the route has not committed its shell`);
         equal(calls, beforeReveal, `${test}: the request does not wait for the lazy shell`);
@@ -922,6 +924,14 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
           equal(calls, ["launch", "revoke"], "leaving before the shell commits releases the unused receipt");
           assert(!surface.querySelector("iframe"), "the departed route never mounts a frame");
           continue;
+        }
+        if (test === "query cleared") {
+          await React.act(async () => {
+            navigate("/apps/reports");
+            launchRoot.render(route(viewer));
+          });
+          equal(surface.textContent, "Waiting for shell", "clearing the query does not release the lazy shell");
+          equal(calls, ["launch"], "the now-eligible primary route starts before the shell");
         }
         if (test === "query changed") {
           await React.act(async () => { navigate("/apps/reports?view=list"); });
@@ -957,6 +967,13 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
             : test === "query changed" ? ["launch", "revoke", "detail", "contexts", "mount"]
             : test === "ineligible" ? ["launch", "detail", "contexts", "mount"] : ["launch"],
           `${test}: startup does not request the same scope or mount twice`);
+        }
+        if (test === "query route") {
+          await React.act(async () => {
+            navigate("/apps/reports");
+            launchRoot.render(route(viewer));
+          });
+          equal(calls, ["detail", "contexts", "mount"], "clearing a query after the shell starts does not launch again");
         }
       } finally {
         await React.act(async () => { launchRoot.unmount(); });

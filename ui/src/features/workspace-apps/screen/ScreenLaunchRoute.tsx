@@ -11,12 +11,14 @@ interface StartedScreenLaunch {
   signal: AbortSignal;
 }
 
-export type TakeRouteScreenLaunch = (href: string, consumer: AbortSignal) => StartedScreenLaunch | null;
+/** A null target marks a shell-owned read without taking a route launch. */
+export type TakeRouteScreenLaunch = (href: string | null, consumer: AbortSignal) => StartedScreenLaunch | null;
 
 interface RouteScreenLaunch {
   href: string;
   hint: ScreenLaunchHint;
   take(consumer: AbortSignal): StartedScreenLaunch | null;
+  abort(): void;
   invalidate(): void;
 }
 
@@ -33,6 +35,7 @@ export function ScreenLaunchRoute({ installId, hint, viewer, fallback, children 
 }) {
   const href = useHref();
   const pending = useRef<RouteScreenLaunch | null>(null);
+  const shellStarted = useRef(false);
   const start = useEffectEvent(() => {
     if (!hint || !mayPrepareScreenLaunch(viewer) || href.includes("?")) return;
     const controller = new AbortController();
@@ -45,9 +48,14 @@ export function ScreenLaunchRoute({ installId, hint, viewer, fallback, children 
     // The shell still receives the rejection when it claims the request.
     void result.catch(() => {});
     const discard = () => { void result.then((launch) => launch?.mount.discard(), () => {}); };
-    signal.addEventListener("abort", discard, { once: true });
     const abort = () => controller.abort();
+    const unlisten = onPrivateReadsPaused(abort);
+    signal.addEventListener("abort", () => {
+      unlisten();
+      discard();
+    }, { once: true });
     let claimed = false;
+    let invalidated = false;
     pending.current = {
       href, hint,
       take(consumer) {
@@ -56,34 +64,38 @@ export function ScreenLaunchRoute({ installId, hint, viewer, fallback, children 
         bindPrivateAbort(controller, consumer);
         return { result, signal };
       },
+      abort,
       invalidate() {
+        if (invalidated) return;
+        invalidated = true;
         // A query change can keep a claimed installation scope, not its frame.
         if (claimed) discard();
         else abort();
       },
     };
-    const unlisten = onPrivateReadsPaused(abort);
-    return () => {
-      unlisten();
-      abort();
-      pending.current = null;
-    };
   });
 
-  // Publish before a cached shell's passive effect. The effect event samples
-  // the committed route; query-only changes do not start a second launch.
-  useLayoutEffect(() => start(), [installId, viewer.operator, viewer.readOnly, viewer.screenReader]);
+  useLayoutEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
+    shellStarted.current = false;
+  }, [installId, viewer.operator, viewer.readOnly, viewer.screenReader]);
+
+  // Recheck when the pending route becomes eligible, but never prelaunch
+  // once the shell owns its scope read (including legacy and query routes).
   const tag = hint?.tag;
   const appName = hint?.appName;
   useLayoutEffect(() => {
     const attempt = pending.current;
     if (attempt && (attempt.href !== href || attempt.hint.tag !== tag || attempt.hint.appName !== appName)) {
-      pending.current = null;
       attempt.invalidate();
+      if (!shellStarted.current) pending.current = null;
     }
-  }, [appName, href, tag]);
+    if (!pending.current && !shellStarted.current) start();
+  }, [appName, href, installId, tag, viewer.operator, viewer.readOnly, viewer.screenReader]);
 
   const take = useCallback<TakeRouteScreenLaunch>((requestedHref, consumer) => {
+    shellStarted.current = true;
     const attempt = pending.current;
     return attempt?.href === requestedHref ? attempt.take(consumer) : null;
   }, []);

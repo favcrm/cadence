@@ -811,6 +811,8 @@ export default function AppShell({
           }
           return launch.scope;
         }
+      } else {
+        takeRouteScreenLaunch?.(null, controller.signal);
       }
       return readAppScopeFresh(installId, controller.signal);
     };
