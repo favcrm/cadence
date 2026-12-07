@@ -40,7 +40,7 @@ use super::protocol::{
     REMOTE_MASTER_STATUS_VERB, REMOTE_SETTINGS_VERB, REMOTE_VERBS,
 };
 use super::reply::{
-    ambiguous_mutation_error, attach_remediation, board_gate_refused, classify, decode_refusal,
+    ambiguous_mutation_error, board_gate_refused, classify_with_refusal, decode_refusal,
     explicit_mutation_uncertainty, is_object_body, message_family_refusal, post_forward_failure,
     refusal_correlation, refusal_error, refusal_fields, tracker_unavailable_before_verb,
     unusable_success_error, Refusal, Verdict,
@@ -1245,7 +1245,6 @@ pub(super) fn call_verb_until_retry(
                     .map_or(String::new(), |c| format!(", {c}"))
             )));
         }
-        let body_snapshot = body.clone();
         let tool_name = arguments.get("tool").and_then(Value::as_str);
         if platform_operation == Some("call")
             && matches!(
@@ -1261,13 +1260,32 @@ pub(super) fn call_verb_until_retry(
             )
             && !(status == 503 && tool_name != Some("board_request_approval_code"))
         {
-            if let Some(error) =
-                app_action_refusal(status, refusal_code.as_deref(), body_snapshot.as_ref())
+            if let Some(error) = app_action_refusal(status, refusal_code.as_deref(), body.as_ref())
             {
                 return Err(error);
             }
         }
-        match classify(status, retry_after, body) {
+        let verdict = classify_with_refusal(status, retry_after, body, |body| {
+            // Older tenants reject the new issue_set field as invalid_request.
+            // Keep the safe code so the command can explain the version boundary.
+            if verb == "issue_set"
+                && status == 400
+                && refusal_code.as_deref() == Some("invalid_request")
+            {
+                return Error::invalid("invalid_request", refusal_error(status, body).to_string());
+            }
+            if let Some(error) = skill_refusal(
+                verb,
+                status,
+                refusal_code.as_deref(),
+                refusal_reason.as_deref(),
+            ) {
+                return error;
+            }
+            message_family_refusal(verb, status, refusal_code.as_deref(), body)
+                .unwrap_or_else(|| refusal_error(status, body))
+        });
+        match verdict {
             Verdict::Done(Err(_e)) if platform_outcome_unknown => {
                 return Err(Error::unknown(format!(
                     "remote platform call returned HTTP {status}{platform_details} — {}",
@@ -1279,29 +1297,6 @@ pub(super) fn call_verb_until_retry(
                     status,
                     unknown_correlation,
                     effect.reconciliation().unwrap_or(RECONCILE_UNKNOWN),
-                ));
-            }
-            Verdict::Done(Err(e)) => {
-                // Older tenant builds reject the new body field as invalid_request.
-                // Preserve that safe code so the CLI can explain the version boundary.
-                if verb == "issue_set"
-                    && status == 400
-                    && refusal_code.as_deref() == Some("invalid_request")
-                {
-                    return Err(Error::invalid("invalid_request", e.to_string()));
-                }
-                if let Some(error) = skill_refusal(
-                    verb,
-                    status,
-                    refusal_code.as_deref(),
-                    refusal_reason.as_deref(),
-                ) {
-                    return Err(error);
-                }
-                return Err(attach_remediation(
-                    message_family_refusal(verb, status, refusal_code.as_deref(), e),
-                    status,
-                    body_snapshot.as_ref(),
                 ));
             }
             Verdict::Done(result) => return result.map(RemoteAnswer::Ok),

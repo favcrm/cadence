@@ -720,14 +720,13 @@ fn every_wiki_copy_refusal_row_is_a_4xx() {
 
 #[test]
 fn a_missing_wiki_page_on_a_hosted_board_is_named_by_code() {
-    let error = message_family_refusal("read", 404, Some("not_found"), reject("generic"));
+    let error = message_family_refusal("read", 404, Some("not_found"), None)
+        .expect("wiki read uses a typed not_found refusal");
     assert_eq!(error.code(), Some("not_found"));
     let text = error.to_string();
     assert!(text.contains("no readable page at that path"), "{text}");
-    assert!(!text.contains("generic"), "{text}");
     // Another verb's 404 keeps the decoded refusal.
-    let other = message_family_refusal("enumerate", 404, Some("not_found"), reject("generic"));
-    assert!(other.to_string().contains("generic"));
+    assert!(message_family_refusal("enumerate", 404, Some("not_found"), None).is_none());
 }
 
 /// CAD-2260: one wiki call against a fake board that authorizes it and then
@@ -1316,6 +1315,7 @@ fn fake_worker(
                     403 => "403 Forbidden",
                     404 => "404 Not Found",
                     409 => "409 Conflict",
+                    429 => "429 Too Many Requests",
                     500 => "500 Internal Server Error",
                     501 => "501 Not Implemented",
                     503 => "503 Service Unavailable",
@@ -2124,7 +2124,8 @@ fn a_verb_a_hosted_workspace_cannot_serve_is_named_plainly() {
     // These two need settings.read before a call is made, so test the mapping.
     for verb in ["master_status", "settings_agents"] {
         let code = Some("container_required");
-        let err = message_family_refusal(verb, 409, code, reject("generic"));
+        let err = message_family_refusal(verb, 409, code, None)
+            .expect("unsupported hosted verb uses a typed container_required refusal");
         assert_eq!(err.code(), code, "{verb}");
         assert!(err.to_string().contains("cannot serve"), "{verb}: {err}");
     }
@@ -11601,16 +11602,59 @@ fn aos872_app_pending_and_grants_verbs_refused_in_agent_mode_and_decoded_with_re
         "{generic_429}"
     );
 
-    let pending_denied = message_family_refusal(
-        "app_pending_approve",
-        403,
-        Some("not_permitted"),
-        reject("generic"),
-    );
+    let pending_denied =
+        message_family_refusal("app_pending_approve", 403, Some("not_permitted"), None)
+            .expect("an app approval permission failure uses a typed refusal");
     assert!(
         pending_denied.to_string().contains("--audit-approve"),
         "{pending_denied}"
     );
+}
+
+#[test]
+fn cad3100_hosted_rate_refusals_render_remediation_once() {
+    let request_id = "12345678-1234-4234-8234-123456789abc";
+    let remediation = "Wait before sending another request.";
+    for (verb, code, typed) in [
+        ("issue_show", "rate_limited", false),
+        ("channel_post", "agent_chain_limit_reached", true),
+    ] {
+        let body = json!({
+            "ok": false,
+            "error": {
+                "code": code,
+                "message": "raw server error",
+                "hop": "board",
+                "request_id": request_id,
+                "details": {
+                    "remediation": remediation,
+                    "retry_after_seconds": 30
+                }
+            }
+        });
+        let args = if typed {
+            Map::from_iter([
+                ("room".into(), json!("room-1")),
+                ("body".into(), json!("synthetic post")),
+                ("client_id".into(), json!("chn-1")),
+            ])
+        } else {
+            Map::new()
+        };
+        let (out, requests) = run(vec![(429, "", body)], verb, args, 10);
+        let err = out.expect_err("rate-limit responses must be refused");
+        let text = err.to_string();
+        assert!(text.contains(code) && text.contains("HTTP 429"), "{text}");
+        assert_eq!(text.matches("retry after 30s").count(), 1, "{text}");
+        assert_eq!(text.matches(remediation).count(), 1, "{text}");
+        assert!(!text.contains("raw server error"), "{text}");
+        if typed {
+            assert_eq!(err.code(), Some(code));
+        } else {
+            assert!(text.contains(request_id), "{text}");
+        }
+        assert_eq!(hits(&requests, "/__platform/cli/call"), 1, "{verb}");
+    }
 }
 
 #[test]
@@ -11936,7 +11980,8 @@ fn cad2713_project_scoped_403_refusals_decode_as_authorization_with_next_action(
 
         if code == "reviewer_read_only" {
             assert!(msg.contains("not a login problem"), "{msg}");
-            let channel_err = message_family_refusal("channel_post", 403, Some(code), err);
+            let channel_err = message_family_refusal("channel_post", 403, Some(code), None)
+                .expect("a read-only reviewer gets channel-specific guidance");
             assert_eq!(channel_err.code(), Some("reviewer_read_only"));
             assert!(
                 channel_err
