@@ -463,6 +463,18 @@ pub(super) fn refusal_message(refusal: Refusal, reason: Option<&str>, status: u1
 }
 
 pub(super) fn classify(status: u16, retry_after: Option<u64>, body: Option<Value>) -> Verdict {
+    classify_with_refusal(status, retry_after, body, |body| {
+        refusal_error(status, body)
+    })
+}
+
+/// Let a command choose the terminal refusal before its message is rendered.
+pub(super) fn classify_with_refusal(
+    status: u16,
+    retry_after: Option<u64>,
+    body: Option<Value>,
+    render_refusal: impl FnOnce(Option<&Value>) -> Error,
+) -> Verdict {
     match status {
         200..=299 => Verdict::Done(body.ok_or_else(|| reject("remote answer was not JSON"))),
         503 => {
@@ -487,10 +499,10 @@ pub(super) fn classify(status: u16, retry_after: Option<u64>, body: Option<Value
                 )))),
                 // CAD-1434: a bare 503 is availability, decoded the same as
                 // every other refusal (no retry, saved login kept).
-                _ => Verdict::Done(Err(refusal_error(status, body.as_ref()))),
+                _ => Verdict::Done(Err(render_refusal(body.as_ref()))),
             }
         }
-        401 | 403 => Verdict::Done(Err(refusal_error(status, body.as_ref()))),
+        401 | 403 => Verdict::Done(Err(render_refusal(body.as_ref()))),
         s if (300..400).contains(&s) => Verdict::Done(Err(reject("remote redirect refused"))),
         409 => {
             // A checked conflict (`{conflict, current_rev, card, error}`
@@ -508,13 +520,13 @@ pub(super) fn classify(status: u16, retry_after: Option<u64>, body: Option<Value
                 {
                     Verdict::Conflict(b)
                 }
-                _ => Verdict::Done(Err(refusal_error(status, body.as_ref()))),
+                _ => Verdict::Done(Err(render_refusal(body.as_ref()))),
             }
         }
         // CAD-1434: 400/413/422/5xx and any other status use the same decoder,
         // so the safe code or availability category is shown, never a bare
         // generic message. None of these retries.
-        _ => Verdict::Done(Err(refusal_error(status, body.as_ref()))),
+        _ => Verdict::Done(Err(render_refusal(body.as_ref()))),
     }
 }
 
@@ -533,20 +545,6 @@ pub(super) fn refusal_error(status: u16, body: Option<&Value>) -> Error {
         Error::unknown(text)
     } else {
         reject(text)
-    }
-}
-
-pub(super) fn attach_remediation(error: Error, status: u16, body: Option<&Value>) -> Error {
-    let Some(hint) = refusal_remediation_suffix(status, body) else {
-        return error;
-    };
-    match error {
-        Error::Structured(mut structured) => {
-            structured.message.push_str(&hint);
-            Error::Structured(structured)
-        }
-        Error::OutcomeUnknown(msg) => Error::unknown(format!("{msg}{hint}")),
-        other => reject(format!("{other}{hint}")),
     }
 }
 
@@ -590,14 +588,13 @@ const PROFILE_WRITE_NOT_PERMITTED: &str = "defining or editing a profile is a li
 /// returns is never shown (a `cli_fail` body can carry arbitrary server
 /// text). Today it covers the `cli_message_*` family, CAD-1999's
 /// `project_new` registry refusals and a wiki `read` of a missing path
-/// (CAD-2260). Unknown or absent codes keep the generic decoded refusal
-/// unchanged.
+/// (CAD-2260). Unknown or absent codes defer to the generic decoder.
 pub(super) fn message_family_refusal(
     verb: &str,
     status: u16,
     code: Option<&str>,
-    base: Error,
-) -> Error {
+    body: Option<&Value>,
+) -> Option<Error> {
     let action: Option<(&'static str, &'static str)> = match (verb, code) {
         ("message_send", Some("recipient_class_unsupported")) => Some((
             "recipient_class_unsupported",
@@ -1075,10 +1072,10 @@ pub(super) fn message_family_refusal(
         )),
         _ => None,
     };
-    match action {
-        Some((wire_code, text)) => {
-            Error::invalid(wire_code, format!("{text} ({wire_code}, HTTP {status})"))
-        }
-        None => base,
+    let (wire_code, text) = action?;
+    let mut message = format!("{text} ({wire_code}, HTTP {status})");
+    if let Some(hint) = refusal_remediation_suffix(status, body) {
+        message.push_str(&hint);
     }
+    Some(Error::invalid(wire_code, message))
 }
