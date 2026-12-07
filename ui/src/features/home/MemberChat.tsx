@@ -43,6 +43,7 @@ import {
   inFlightTurnKey,
   itemMessage,
   lastSeq,
+  newMessageId,
   threadItems,
   visibleWindow,
   WINDOW,
@@ -322,6 +323,17 @@ export default function MemberChat({
   // wired to the canvas and the Browser tab explicitly.
   const conversationId = surface?.conversation ?? null;
   const available = surface?.ok === true;
+  const requestedViews = useRef<{ conversation: string; latest: string; turns: Set<string> } | null>(null);
+  const rememberViewRequest = useCallback((message: string) => {
+    if (!conversationId) return;
+    const current = requestedViews.current;
+    if (current?.conversation === conversationId) {
+      current.turns.add(message);
+      current.latest = message;
+    } else {
+      requestedViews.current = { conversation: conversationId, latest: message, turns: new Set([message]) };
+    }
+  }, [conversationId]);
   const agentSurfaceScope = useAgentSurfaceScope(
     available && loaded && thread.data?.conversation === conversationId && thread.data?.cloudWithheld == null ? conversationId : null,
     true,
@@ -442,8 +454,9 @@ export default function MemberChat({
   }, [conversationId, store, available, feedRevision, applyMemberStreamSnapshot]);
   // A requested view can open beside the chat on a wide layout. All
   // other cards, and all narrow layouts, keep the explicit Open action.
-  const autoOpenViews = !readOnly && typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches;
-  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey, items, loaded, running: null, autoOpen: autoOpenViews ? "views" : false });
+  const localViewRequests = requestedViews.current?.conversation === conversationId ? requestedViews.current : undefined;
+  const autoOpenViews = !readOnly && localViewRequests && typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches;
+  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey, items, loaded, running: null, localViewRequests, autoOpen: autoOpenViews ? "views" : false });
   // Browser activity still follows the last stored item when the feed is down.
   const tail = [...items].reverse().find((i) => !["system", "artifact", "image", "video", "hire", "share", "context_receipt"].includes(i.type));
   const turnOpen = tail !== undefined && tail.type !== "answer" && !(tail.type === "pending" && tail.pending.state === "failed");
@@ -515,10 +528,11 @@ export default function MemberChat({
         if (readOnly || !available || !conversation || conversation !== conversationId) return;
         void sendToAssistant(scope, text, message, undefined, attachments, { refs, conversation }).then(() => engage());
       } else {
+        rememberViewRequest(message);
         void sendToAssistant(scope, text, message, undefined, attachments).then(() => engage());
       }
     },
-    [scope, engage, readOnly, available, conversationId],
+    [scope, engage, readOnly, available, conversationId, rememberViewRequest],
   );
   const surfaceSender = useMemo(() => ({
     canSend: !readOnly && available && conversationId !== null && thread.data?.conversation === conversationId,
@@ -887,8 +901,10 @@ export default function MemberChat({
               mentionCandidates={memberMentionCandidates}
               allowNote
               onNotice={(notice) => setSendNote(displayUiNotice(notice, t))}
-              onSend={({ body, attachments }) =>
-                sendToAssistant(scope, body, undefined, undefined, attachments).then((receipt) => {
+              onSend={({ body, attachments }) => {
+                const message = newMessageId();
+                rememberViewRequest(message);
+                return sendToAssistant(scope, body, message, undefined, attachments).then((receipt) => {
                   // The actual receipt decides the note: a queued-but-
                   // unlaunched send names its cause, never a fake reply.
                   setSendNote(
@@ -898,7 +914,7 @@ export default function MemberChat({
                   );
                   engage();
                 })
-              }
+              }}
               refocusAfterSend
               attach={{
                 enabled: canAttach,

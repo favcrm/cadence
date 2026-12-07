@@ -410,17 +410,13 @@ export function feedCanvas(input: FeedInput): void {
     // but personal Home only opens the first requested view.
     if (input.autoOpen === false || !view.live || !view.operatorTurn || !view.turn || closedTurns.has(view.turn) || (autoOpened.has(view.turn) && (!autoOpenAll || view.placement === undefined))) continue;
     const id = appViewId(view.ref);
-    if (!autoOpenAll && tabs.some((t) => (t.id === active || t.id === id) && t.app?.editable)) continue;
     autoOpened.add(view.turn);
     if (view.here) {
       input.showHere?.(view.ref.route);
       continue;
     }
-    if (autoOpenAll) {
-      if (!tabs.some((t) => t.id === id)) tabs = [...tabs, appTab(id, view.ref)];
-    } else {
-      tabs = upsertAppView(tabs, id, view.ref);
-    }
+    if (tabs.some((t) => (t.id === id || (!autoOpenAll && t.id === active)) && t.app?.editable)) continue;
+    tabs = upsertAppView(tabs, id, view.ref);
     show(id, view.placement);
   }
   for (const record of input.records ?? []) {
@@ -819,8 +815,8 @@ export function closePdfOverlay(): void {
 
 /** The operator closed the drawer: it stays closed for this turn. */
 export function closeDrawer(): void {
-  if (!state.open && !state.pdfOverlay) return;
   closeDrawerFor(currentTurn);
+  if (!state.open && !state.pdfOverlay) return;
   set({ ...state, open: false, pdfOverlay: null });
 }
 

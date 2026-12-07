@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "../src/lib/locale";
 import { appViewId, appViewRef, appViewTitle } from "../src/features/canvas/appView";
-import { canvasSnapshot, closeTab, feedCanvas, openAppView, patchAppViewRoute, resetCanvas, setAppViewEditable, type FeedView } from "../src/features/canvas/canvasStore";
+import { canvasSnapshot, closeDrawer, closeTab, feedCanvas, openAppView, patchAppViewRoute, resetCanvas, setAppViewEditable, type FeedView } from "../src/features/canvas/canvasStore";
 import { feedParts } from "../src/features/canvas/feed";
 import { HOME_VIEW_SCOPE, parseViewRef, viewCardAppView, viewHere } from "../src/features/home/chatCards";
 import { asEntry, mergePage, threadItems } from "../src/features/home/thread";
@@ -139,6 +139,10 @@ const personalView = (key: string, turn: string, project: string) =>
 const first = personalView("first", "m1", "platform");
 const repeat = personalView("repeat", "m1", "later-in-reply");
 const second = personalView("second", "m2", "mobile");
+feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], working: null, turn: "m3", views: [personalView("default-1", "m3", "platform")] });
+feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], working: null, turn: "m4", views: [personalView("default-2", "m4", "mobile")] });
+equal(canvasSnapshot().tabs.find((tab) => tab.id === id)?.app?.route.params, { project: "mobile" }, "the default feed also applies the newer route");
+resetCanvas("c", "k", "home");
 const personal = (views: FeedView[], turn: string) =>
   feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], working: null, turn, views, autoOpen: "views" });
 personal([{ ...first, operatorTurn: false }, { ...repeat, live: false }], "m1");
@@ -149,11 +153,17 @@ equal(canvasSnapshot().tabs.map((tab) => tab.app?.route.params), [{ project: "pl
 personal([requested, second], "m2");
 equal(canvasSnapshot().tabs.map((tab) => tab.app?.route.params), [{ project: "mobile" }], "a later request replaces the scope without adding a tab");
 setAppViewEditable(id, true);
-personal([personalView("edit", "m3", "ignored")], "m3");
+personal([personalView("edit", "m3", "ignored"), { ...card("substitute", other, "m3"), placement: "tab" }], "m3");
 equal([canvasSnapshot().tabs[0].app?.editable, canvasSnapshot().tabs[0].app?.route.params], [true, { project: "mobile" }], "automatic opening does not reset the editing tab");
+equal(canvasSnapshot().tabs.length, 1, "skipping an editable view does not open the reply's second card");
 closeTab(id);
 personal([personalView("closed", "m3", "ignored")], "m3");
 equal(canvasSnapshot().open, false, "dismissing Canvas prevents a late view in that turn from reopening it");
+resetCanvas("c", "k", "home");
+personal([], "pending");
+closeDrawer();
+personal([personalView("browser-dismissed", "pending", "ignored")], "pending");
+equal(canvasSnapshot().open, false, "closing Browser-only Canvas also dismisses a pending view");
 
 // D4: the tab title follows in-frame navigation.
 resetCanvas("c", "k", "app");

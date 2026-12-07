@@ -166,12 +166,13 @@ export function useCanvasFeed(opts: {
   items: ThreadItem[];
   loaded: boolean;
   running: string | null;
-  /** The "views" policy waits for the saved answer, even if the stream is down. */
   autoOpen?: FeedInput["autoOpen"];
+  /** Only replies to sends from this mounted personal chat can auto-open. */
+  localViewRequests?: { latest: string; turns: ReadonlySet<string> } | null;
   /** Where a `view_ref` card opens its tab (the app pane's install and context); default: Home's. */
   viewScope?: ViewScope;
 }): void {
-  const { conversation, surface, composerKey, items, loaded, running, autoOpen } = opts;
+  const { conversation, surface, composerKey, items, loaded, running, autoOpen, localViewRequests } = opts;
   const scopeInstall = opts.viewScope?.installId ?? null;
   const scopeContext = opts.viewScope?.contextId ?? HOME_VIEW_SCOPE.contextId;
   const showHere = opts.viewScope?.showHere;
@@ -186,14 +187,24 @@ export function useCanvasFeed(opts: {
   }, [conversation, items, loaded]);
   useEffect(() => {
     if (mark.current.conversation !== conversation) mark.current = { conversation, seq: null };
-    if (!loaded || conversation === null) return;
-    if (mark.current.seq === null) mark.current.seq = topSeq(items);
-    const parts = feedParts(items, mark.current.seq, running, { installId: scopeInstall, contextId: scopeContext, showHere });
-    if (autoOpen === "views" && parts.views.length > 0) {
-      const answered = new Set<string>();
-      for (const item of items) if (item.type === "answer" && item.entry.message) answered.add(item.entry.message);
-      parts.views = parts.views.filter((view) => !view.live || !view.operatorTurn || (view.turn !== null && answered.has(view.turn)));
+    if (conversation === null || (!loaded && !localViewRequests)) return;
+    if (loaded && mark.current.seq === null) mark.current.seq = topSeq(items);
+    const parts = feedParts(loaded ? items : [], mark.current.seq ?? 0, running, { installId: scopeInstall, contextId: scopeContext, showHere });
+    if (localViewRequests) {
+      parts.turn = localViewRequests.latest;
+      if (parts.views.length > 0) {
+        const answered = new Set<string>();
+        for (const item of items) if (item.type === "answer" && item.entry.message) answered.add(item.entry.message);
+        // Tail reloads can renumber local entries. Use the original send id
+        // as both proof of liveness and the once-per-request identity.
+        parts.views = parts.views.flatMap((view) => {
+          const turn = view.turn;
+          return turn !== null && localViewRequests.turns.has(turn) && answered.has(turn)
+            ? [{ ...view, key: `requested-view:${turn}`, live: true, operatorTurn: true }]
+            : [];
+        });
+      }
     }
     feedCanvas({ conversation, surface, composerKey, autoOpen, showHere, ...parts });
-  }, [conversation, surface, composerKey, items, loaded, running, autoOpen, scopeInstall, scopeContext, showHere]);
+  }, [conversation, surface, composerKey, items, loaded, running, autoOpen, localViewRequests, scopeInstall, scopeContext, showHere]);
 }
