@@ -8,6 +8,7 @@ import { mcpActivityTitle } from "./mcpActivity";
 import { ageText, approvable, askedBy, auditTime, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isLegacyExternalRequest, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
 import type { DecisionNotice, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
 import AccessRequestDrawer from "./AccessRequestDrawer";
+import AgentProfileCreatePreview from "./AgentProfileCreatePreview";
 import { isBatchActive } from "./actionBatch";
 import ActionBatchDrawer, { BatchDetailPane } from "./ActionBatchDrawer";
 import ShareRequestDrawer from "./ShareRequestDrawer";
@@ -270,7 +271,13 @@ function ApprovalsTab({
           {t("Summary")}: <B>{write.cli.summary}</B>
         </p>
       )}
-      {showArguments && (reviewBlocks !== null || write.changes.length > 0 || write.changesComplete) && (
+      {showArguments && write.kind === "agent_profile_propose_create" && write.agentProfileCreate && (
+        <section aria-label={t("Proposed agent")}>
+          <h4 className="rv-h">{t("Proposed agent")}</h4>
+          <AgentProfileCreatePreview key={write.id} proposal={write.agentProfileCreate} />
+        </section>
+      )}
+      {showArguments && write.kind !== "agent_profile_propose_create" && (reviewBlocks !== null || write.changes.length > 0 || write.changesComplete) && (
         <section aria-label={heading}>
           <h4 className="rv-h">{heading}</h4>
           {reviewBlocks !== null ? (
@@ -441,6 +448,7 @@ function OverviewTab({ write, domain, via, t }: { write: StagedWrite; domain: St
               <dt>{t("Kind")}</dt>
               <dd>{
                 write.kind === "create_issue" ? t("Issue proposal")
+                : write.kind === "agent_profile_propose_create" ? t("Propose new agent")
                 : write.kind === "reminder_propose" ? t("Private reminder")
                 : write.customMcp ? t("Custom MCP tool")
                 : write.connected ? t("Connected action")

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import IdToken from "../../../ui/IdToken";
 import { useTranslate } from "../../../lib/locale";
 import StagedWriteDetail, { noticeText } from "../../decisions/StagedWriteDetail";
+import AgentProfileCreatePreview from "../../decisions/AgentProfileCreatePreview";
 import { failureReason, isolate, outcomeOf, sourceLine, titleOf, visible, type StagedWrite } from "../../decisions/stagedWrite";
 import { api } from "../../../lib/api";
 import { customMcpErrorText } from "../../settings/customMcpView";
@@ -255,6 +256,9 @@ export default function ConversationDecisions({
                   <span className="text-micro text-ink-400 num">{batchBadge}</span>
                 </div>
                 {source && <p className="text-label text-ink-300"><bdi>{isolate(source)}</bdi></p>}
+                {write.kind === "agent_profile_propose_create" && write.agentProfileCreate && (
+                  <AgentProfileCreatePreview key={write.id} proposal={write.agentProfileCreate} compact />
+                )}
                 {reviewButton(write, title)}
               </article>
             );
