@@ -10,6 +10,7 @@ import { artifactRef } from "../canvas/feed";
 import { useImageConversation } from "../canvas/imageConversation";
 import { stagedChipView } from "../decisions/stagedRef";
 import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, titleOf, visible, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
+import AgentProfileCreatePreview from "../decisions/AgentProfileCreatePreview";
 import CheckActionStatus from "../decisions/CheckActionStatus";
 import { wikiRevisionHref } from "../wiki/citations";
 import { baseName } from "../wiki/paths";
@@ -349,35 +350,41 @@ function StagedActionCard({ write, source, density }: { write: StagedWrite; sour
   );
   const details = !collapsed && (
     <>
-      {fields.length > 0 && (
-        <dl className="turncard-fields">
-          {fields.map((field, i) => (
-            <div key={`${field.label}-${i}`} className="turncard-field" data-missing={field.missing || undefined} data-removed={field.removed || undefined}>
-              <dt><bdi>{field.label}</bdi></dt>
-              <dd>
-                {field.missing ? t("Not provided") : field.removed ? (
-                  <><del><bdi>{field.value}</bdi></del> <span className="text-ink-500">({t("removed")})</span></>
-                ) : <bdi>{field.value}</bdi>}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {body !== null && (
-        <div className="turncard-message" data-message-kind={preview?.kind ?? "fields"}>
-          {/* The box carries the padding and the bubble; the text inside is what clamps,
-              so a clipped line never shows in the padding. */}
-          <div className="turncard-message-box">
-            <p className="turncard-message-text" data-clamped={clampable && !fullBody ? "" : undefined}>
-              <bdi>{body}</bdi>
-            </p>
-          </div>
-          {clampable && (
-            <button type="button" className="lnk text-label" data-staged-body-toggle aria-expanded={fullBody} onClick={() => setFullBody((v) => !v)}>
-              {fullBody ? t("Show less") : t("Show full message")}
-            </button>
+      {write.kind === "agent_profile_propose_create" && write.agentProfileCreate ? (
+        <AgentProfileCreatePreview key={write.id} proposal={write.agentProfileCreate} compact />
+      ) : (
+        <>
+          {fields.length > 0 && (
+            <dl className="turncard-fields">
+              {fields.map((field, i) => (
+                <div key={`${field.label}-${i}`} className="turncard-field" data-missing={field.missing || undefined} data-removed={field.removed || undefined}>
+                  <dt><bdi>{field.label}</bdi></dt>
+                  <dd>
+                    {field.missing ? t("Not provided") : field.removed ? (
+                      <><del><bdi>{field.value}</bdi></del> <span className="text-ink-500">({t("removed")})</span></>
+                    ) : <bdi>{field.value}</bdi>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           )}
-        </div>
+          {body !== null && (
+            <div className="turncard-message" data-message-kind={preview?.kind ?? "fields"}>
+              {/* The box carries the padding and the bubble; the text inside is what clamps,
+                  so a clipped line never shows in the padding. */}
+              <div className="turncard-message-box">
+                <p className="turncard-message-text" data-clamped={clampable && !fullBody ? "" : undefined}>
+                  <bdi>{body}</bdi>
+                </p>
+              </div>
+              {clampable && (
+                <button type="button" className="lnk text-label" data-staged-body-toggle aria-expanded={fullBody} onClick={() => setFullBody((v) => !v)}>
+                  {fullBody ? t("Show less") : t("Show full message")}
+                </button>
+              )}
+            </div>
+          )}
+        </>
       )}
       {outside > 0 && (
         <p className="turncard-flag" role="note" data-outside-domain={outside}>

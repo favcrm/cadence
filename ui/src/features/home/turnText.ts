@@ -49,6 +49,7 @@ const TOOL_LABELS: Record<string, string> = {
   account_usage: "Check account usage",
   activate_skill: "Load a skill",
   agent_message: "Message an agent",
+  agent_profile_propose_create: "Propose new agent",
   app_skill: "Load a skill",
   read_skill_resource: "Load a skill",
   app_call: "Use an app",
@@ -117,6 +118,7 @@ const SUBJECT_KEYS = ["title", "name", "q", "query", "url", "path", "label", "id
 const SUBJECT_MAX = 60;
 const DETAIL_MAX = 4000;
 const INNER_TOOL_LABELS: Record<string, string> = {
+  agent_profile_propose_create: "Propose new agent",
   reminder_propose: "Propose a reminder",
   reminder_list: "List reminders",
   project_ls: "List projects",
@@ -177,6 +179,12 @@ function innerToolSubject(id: string, args: Record<string, unknown> | null): str
     const trigger = issueId && toStatus ? `${issueId} → ${toStatus}` : issueId || str("at");
     const joined = [trigger, str("text") ? `"${str("text")}"` : ""].filter(Boolean).join(" · ");
     return joined ? clipSubject(joined) : id;
+  }
+  if (bareToolId(id).toLowerCase() === "agent_profile_propose_create") {
+    const alias = str("alias");
+    const name = str("name");
+    const label = name && alias ? `${name} (@${alias.replace(/^@+/, "")})` : alias ? `@${alias.replace(/^@+/, "")}` : name;
+    return clipSubject(label || id);
   }
   const field = [...SUBJECT_KEYS, "issueId", "project", "after", "text"].find((k) => typeof args[k] === "string" && (args[k] as string).trim() !== "");
   return clipSubject(field ? (args[field] as string) : id);

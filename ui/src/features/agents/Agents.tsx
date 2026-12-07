@@ -387,7 +387,9 @@ export default function Agents({
     return shell(
       <RecruitChat
         showDecisions={scopedRoster && operator === true}
+        hosted={hostedBoard}
         hireBlock={hireBlock}
+        onOpenIssue={onOpenIssue}
         onBack={() => setOpen(null)}
       />
     );

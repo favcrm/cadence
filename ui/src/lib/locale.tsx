@@ -2532,6 +2532,13 @@ export function useLocale(): LocaleContextValue {
   return value;
 }
 
+/** Wraps children in LocaleProvider only when one is not already mounted (isolated tests). */
+export function EnsureLocaleProvider({ children }: { children: ReactNode }) {
+  const existing = useContext(LocaleContext);
+  if (existing) return <>{children}</>;
+  return <LocaleProvider>{children}</LocaleProvider>;
+}
+
 export { useTranslate } from "./localeText";
 
 Object.assign(zhTW, {

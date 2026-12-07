@@ -783,6 +783,7 @@ export function deriveReviewBlocks(
     write.kind === "share_request" ||
     write.kind === "access_request" ||
     write.kind === "reminder_propose" ||
+    write.kind === "agent_profile_propose_create" ||
     write.kind === "connected_effect" ||
     write.kind === "cadence_cli" ||
     write.whatsapp != null

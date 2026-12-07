@@ -167,3 +167,19 @@
   .dx-rb-detail-grid { grid-template-columns: minmax(0, 1fr); }
   .dx-rb-table th, .dx-rb-table td, .dx-rb-table tfoot td { padding: 0.4rem 0.42rem; font-size: 0.72rem; }
 }
+
+/* ---- agent_profile_propose_create staged preview ---- */
+.dx-agent-create { display: grid; gap: 0.65rem; min-width: 0; }
+.dx-elevated-warn {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--color-warn) 42%, transparent);
+  background: color-mix(in srgb, var(--color-warn) 10%, var(--color-ink-850));
+  color: var(--color-ink-200);
+  font-size: var(--text-label);
+}
+.dx-elevated-warn-title { margin: 0; color: var(--color-warn); font-size: var(--text-label); font-weight: 600; }
+.dx-elevated-warn-list { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; }
+.dx-elevated-warn-callout { color: var(--color-warn); font-weight: 500; }
