@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef } from "react";
 import { HOME_VIEW_SCOPE, parseIssueRef, parseProjectRef, parseViewRef, recordCardView, viewCardAppView, viewHere, type ViewScope } from "../home/chatCards";
-import { isArtifactPutCall, toolSteps, type ThreadItem } from "../home/thread";
+import { isArtifactPutCall, itemMessage, toolSteps, type ThreadItem } from "../home/thread";
 import { normalizeIssueView, normalizeProjectView } from "./boardView";
 import {
   ARTIFACT_KINDS,
@@ -15,6 +15,7 @@ import {
   type ArtifactRef,
   type FeedCard,
   type FeedIssue,
+  type FeedInput,
   type FeedProject,
   type FeedRecord,
   type FeedView,
@@ -153,6 +154,8 @@ export function topSeq(items: ThreadItem[]): number {
   return top;
 }
 
+const NO_PENDING_DISMISSAL: readonly string[] = [];
+
 /**
  * Feed the canvas from a host's thread. The first loaded page of a
  * conversation is history (its artifacts never open the drawer); anything
@@ -165,12 +168,13 @@ export function useCanvasFeed(opts: {
   items: ThreadItem[];
   loaded: boolean;
   running: string | null;
-  /** Default true. False keeps a card from opening the drawer by itself. */
-  autoOpen?: boolean;
+  autoOpen?: FeedInput["autoOpen"];
+  /** Only replies to sends from this mounted personal chat can auto-open. */
+  localViewRequests?: ReadonlySet<string>;
   /** Where a `view_ref` card opens its tab (the app pane's install and context); default: Home's. */
   viewScope?: ViewScope;
 }): void {
-  const { conversation, surface, composerKey, items, loaded, running, autoOpen } = opts;
+  const { conversation, surface, composerKey, items, loaded, running, autoOpen, localViewRequests } = opts;
   const scopeInstall = opts.viewScope?.installId ?? null;
   const scopeContext = opts.viewScope?.contextId ?? HOME_VIEW_SCOPE.contextId;
   const showHere = opts.viewScope?.showHere;
@@ -185,8 +189,37 @@ export function useCanvasFeed(opts: {
   }, [conversation, items, loaded]);
   useEffect(() => {
     if (mark.current.conversation !== conversation) mark.current = { conversation, seq: null };
-    if (!loaded || conversation === null) return;
-    if (mark.current.seq === null) mark.current.seq = topSeq(items);
-    feedCanvas({ conversation, surface, composerKey, autoOpen, showHere, ...feedParts(items, mark.current.seq, running, { installId: scopeInstall, contextId: scopeContext, showHere }) });
-  }, [conversation, surface, composerKey, items, loaded, running, autoOpen, scopeInstall, scopeContext, showHere]);
+    if (conversation === null || (!loaded && !localViewRequests)) return;
+    if (loaded && mark.current.seq === null) mark.current.seq = topSeq(items);
+    const parts = feedParts(loaded ? items : [], mark.current.seq ?? 0, localViewRequests ? null : running, { installId: scopeInstall, contextId: scopeContext, showHere });
+    let pendingDismissal: string[] | undefined;
+    if (localViewRequests) {
+      const answered = new Set<string>();
+      for (const item of items) if (item.type === "answer" && item.entry.message) answered.add(item.entry.message);
+      // With no verified active ID, closing must suppress every unresolved
+      // local send already present. Canceled sends may never have a result.
+      parts.turn = running !== null && !answered.has(running) ? running : null;
+      if (parts.turn === null) {
+        for (const item of items) {
+          if (item.type !== "operator" &&
+              !(item.type === "pending" && (item.pending.state !== "failed" || item.pending.delivery === "unconfirmed"))) continue;
+          const turn = itemMessage(item);
+          if (turn !== null && localViewRequests.has(turn) && !answered.has(turn)) {
+            (pendingDismissal ??= []).push(turn);
+          }
+        }
+      }
+      // Tail reloads can renumber local entries. Use the original send id
+      // as both proof of liveness and the once-per-request identity.
+      parts.views = parts.views.flatMap((view) => {
+        const turn = view.turn;
+        return turn !== null && localViewRequests.has(turn) && answered.has(turn)
+          ? [{ ...view, key: `requested-view:${turn}`, live: true, operatorTurn: true }]
+          : [];
+      });
+    }
+    feedCanvas({ conversation, surface, composerKey, autoOpen, showHere, ...parts,
+      pendingDismissal: localViewRequests ? pendingDismissal ?? NO_PENDING_DISMISSAL : undefined,
+    });
+  }, [conversation, surface, composerKey, items, loaded, running, autoOpen, localViewRequests, scopeInstall, scopeContext, showHere]);
 }
