@@ -11231,6 +11231,21 @@ fn channel_verbs_scopes_effects_assistant_allowlist_and_post_receipt() {
         assert_ne!(err.kind(), "unknown", "{verb} {status} {code}: {err}");
         assert_eq!(hits(&requests, "/__platform/cli/call"), 1);
     }
+
+    let (out, requests) = run(
+        vec![(409, "", refusal("reviewer_read_only"))],
+        "channel_post",
+        post_args,
+        10,
+    );
+    let msg = out
+        .expect_err("409 is not a reviewer permission refusal")
+        .to_string();
+    assert!(
+        msg.contains("HTTP 409") && !msg.contains("reviewer_read_only"),
+        "{msg}"
+    );
+    assert_eq!(hits(&requests, "/__platform/cli/call"), 1);
 }
 
 #[test]
@@ -11563,9 +11578,18 @@ fn aos872_app_pending_and_grants_verbs_refused_in_agent_mode_and_decoded_with_re
     assert_eq!(err_413.code(), Some("payload_too_large"));
     assert!(err_413.to_string().contains("Split batch"), "{err_413}");
 
-    let grant_forbidden = app_action_refusal(403, Some("grant_forbidden"), None)
-        .expect("403 grant_forbidden decodes");
+    let grant_forbidden = app_action_refusal(
+        403,
+        Some("grant_forbidden"),
+        Some(&json!({"error": {"remediation": "do-not-print", "retry_after_seconds": 30}})),
+    )
+    .expect("403 grant_forbidden decodes");
     assert_eq!(grant_forbidden.code(), Some("grant_forbidden"));
+    let msg = grant_forbidden.to_string();
+    assert!(
+        !msg.contains("do-not-print") && !msg.contains("retry after"),
+        "{msg}"
+    );
 
     let generic_429 = refusal_error(429, Some(&rate_body));
     assert!(
@@ -11837,5 +11861,135 @@ fn team_invite_accepts_valid_project_grants_and_rejects_malformed_predispatch() 
         let err = team_argument_shape("team_invite", bad.as_object().unwrap())
             .expect_err("malformed project_grants must be refused pre-dispatch");
         assert_eq!(err.kind(), "rejected", "{bad}: {err}");
+    }
+}
+
+#[test]
+fn cad2713_project_scoped_403_refusals_decode_as_authorization_with_next_action() {
+    use super::reply::{
+        decode_refusal, message_family_refusal, refusal_error, refusal_message, Refusal,
+    };
+
+    let cases = [
+        ("reviewer_not_bound", "preserving the existing reviewers"),
+        ("identity_unattested", "preserving the existing identities"),
+        (
+            "project_not_authorized",
+            "check the `--project` key and project status",
+        ),
+        (
+            "project_mismatch",
+            "check the `--project` key and issue/project match",
+        ),
+        ("not_selected", "GitHub settings"),
+        (
+            "reviewer_read_only",
+            "ask a workspace member authorized for this action",
+        ),
+    ];
+
+    for (code, needle) in cases {
+        let body = json!({
+            "ok": false,
+            "error": {
+                "code": code,
+                "message": "raw server text do-not-print",
+                "details": {
+                    "remediation": "server remediation do-not-print",
+                    "retry_after_seconds": 30
+                }
+            }
+        });
+
+        let (refusal, reason) = decode_refusal(403, Some(&body));
+        assert_eq!(refusal, Refusal::Authorization, "{code}");
+        assert_eq!(reason.as_deref(), Some(code), "{code}");
+
+        let (out, requests) = run(vec![(403, "", body.clone())], "issue_show", Map::new(), 10);
+        assert_eq!(hits(&requests, "/__platform/cli/call"), 1, "{code}");
+        let err = out.expect_err("403 must be a terminal refusal");
+        assert_eq!(err.kind(), "rejected", "{code}: {err}");
+        let msg = err.to_string();
+        for required in [
+            "authorization",
+            "HTTP 403",
+            code,
+            needle,
+            "Nothing was retried",
+        ] {
+            assert!(msg.contains(required), "{code} ({required}): {msg}");
+        }
+        if matches!(code, "reviewer_not_bound" | "identity_unattested") {
+            assert!(msg.contains("--org <workspace>"), "{code}: {msg}");
+        }
+        for forbidden in [
+            "cadence login",
+            "re-login",
+            "expired",
+            "retry later",
+            "retry after",
+            "unknown",
+            "do-not-print",
+        ] {
+            assert!(!msg.contains(forbidden), "{code} ({forbidden}): {msg}");
+        }
+
+        if code == "reviewer_read_only" {
+            assert!(msg.contains("not a login problem"), "{msg}");
+            let channel_err = message_family_refusal("channel_post", 403, Some(code), err);
+            assert_eq!(channel_err.code(), Some("reviewer_read_only"));
+            assert!(
+                channel_err
+                    .to_string()
+                    .contains("ask a workspace member who can post"),
+                "{channel_err}"
+            );
+        }
+
+        for (status, expected) in [
+            (401, Refusal::Unknown),
+            (409, Refusal::Unknown),
+            (500, Refusal::Availability),
+        ] {
+            assert_eq!(
+                decode_refusal(status, Some(&body)),
+                (expected, None),
+                "{code} on {status}"
+            );
+            let msg = refusal_error(status, Some(&body)).to_string();
+            assert!(!msg.contains(code), "{code} leaked on {status}: {msg}");
+            assert!(!msg.contains(needle), "{code} next step on {status}: {msg}");
+        }
+        let direct_401 = refusal_message(Refusal::Authorization, Some(code), 401);
+        assert!(
+            !direct_401.contains(needle),
+            "{code} direct 401 should use generic guidance: {direct_401}"
+        );
+    }
+
+    // Unlisted 403 codes and free-form server text still stay hidden.
+    let body = json!({
+        "ok": false,
+        "error": {
+            "code": "unlisted_project_secret",
+            "message": "raw server prose do-not-print",
+            "remediation": "server remediation do-not-print",
+            "retry_after_seconds": 30
+        }
+    });
+    assert_eq!(decode_refusal(403, Some(&body)), (Refusal::Unknown, None));
+    let (out, requests) = run(vec![(403, "", body)], "issue_show", Map::new(), 10);
+    assert_eq!(hits(&requests, "/__platform/cli/call"), 1);
+    let msg = out
+        .expect_err("unknown 403 must be a terminal refusal")
+        .to_string();
+    assert!(msg.contains("unknown") && msg.contains("HTTP 403"), "{msg}");
+    for hidden in [
+        "unlisted_project_secret",
+        "raw server prose",
+        "retry after",
+        "do-not-print",
+    ] {
+        assert!(!msg.contains(hidden), "{msg}");
     }
 }

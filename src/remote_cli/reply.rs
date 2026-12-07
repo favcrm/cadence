@@ -176,6 +176,40 @@ const SAFE_APP_AUTH_CODES: &[&str] = &[
     "challenge_invalid",
 ];
 
+/// CAD-2713: the allowlist and next steps for project-scoped HTTP 403 refusals.
+fn project_scoped_403_next_action(code: &str) -> Option<&'static str> {
+    match code {
+        "reviewer_not_bound" => Some(
+            "this principal is not bound as a reviewer for the project — ask the workspace owner \
+             to check `cadence --org <workspace> audit reviewers --project <key>` for the workspace \
+             that refused the call, then add the principal while preserving the existing reviewers",
+        ),
+        "identity_unattested" => Some(
+            "this principal's GitHub login is not attested — ask the workspace owner to check \
+             `cadence --org <workspace> audit identities` for the workspace that refused the call, \
+             then attest the login while preserving the existing identities",
+        ),
+        "project_not_authorized" => Some(
+            "the target issue/project is not authorized for this operation or the project is \
+             archived — check the `--project` key and project status",
+        ),
+        "project_mismatch" => Some(
+            "the issue does not belong to the requested project or the project is archived — \
+             check the `--project` key and issue/project match",
+        ),
+        "not_selected" => Some(
+            "this repository is not selected for the project — ask the workspace owner to select \
+             the repo for this project in the board's GitHub settings (GitHub App project repo \
+             plus workspace authorization)",
+        ),
+        "reviewer_read_only" => Some(
+            "reviewer credentials cannot perform tracker writes; this is not a login problem — \
+             ask a workspace member authorized for this action to make the change",
+        ),
+        _ => None,
+    }
+}
+
 fn safe_month_token(v: Option<&str>) -> Option<&str> {
     v.filter(|s| {
         s.len() == 7
@@ -200,7 +234,11 @@ fn safe_remediation_text(v: Option<&str>) -> Option<String> {
 /// Extract bounded, sanitized remediation hints from a typed refusal envelope
 /// (`remediation`, `latest_closed`, `earliest_open_month`, `retry_after_seconds`)
 /// so arbitrary untrusted server prose never reaches the terminal raw.
-pub(super) fn refusal_remediation_suffix(body: Option<&Value>) -> Option<String> {
+pub(super) fn refusal_remediation_suffix(status: u16, body: Option<&Value>) -> Option<String> {
+    // A 403 uses local authorization guidance, never a server hint to retry.
+    if status == 403 {
+        return None;
+    }
     let body = body?;
     let err = body.get("error");
     let field_str = |key: &str| {
@@ -284,6 +322,10 @@ pub(super) fn decode_refusal(status: u16, body: Option<&Value>) -> (Refusal, Opt
     }
     let known_reason =
         reason.filter(|r| POLICY_REASONS.contains(r) || ENVELOPE_REASONS.contains(r));
+    let project_code = code.filter(|code| project_scoped_403_next_action(code).is_some());
+    if let Some(code) = project_code.filter(|_| status == 403 && known_reason.is_none()) {
+        return (Refusal::Authorization, Some(code.to_owned()));
+    }
     let category = match status {
         // Explicit post-effect uncertainty was handled above.
         500..=599 => Refusal::Availability,
@@ -317,7 +359,7 @@ pub(super) fn decode_refusal(status: u16, body: Option<&Value>) -> (Refusal, Opt
     // safe `error.code` on a non-auth refusal (a payload-size or validation code).
     // Auth-class codes are never shown as a free reason.
     let shown = match status {
-        400 | 404 | 409 | 413 | 422 | 429 => code.map(str::to_owned),
+        400 | 404 | 409 | 413 | 422 | 429 if project_code.is_none() => code.map(str::to_owned),
         403 if code == Some(CONTAINER_SCOPE_CODE) => Some(CONTAINER_SCOPE_CODE.to_owned()),
         403 if code.is_some_and(|c| SAFE_APP_AUTH_CODES.contains(&c)) => code.map(str::to_owned),
         403 if category == Refusal::Authentication
@@ -345,11 +387,20 @@ pub(super) fn refusal_message(refusal: Refusal, reason: Option<&str>, status: u1
         Refusal::Authentication => format!(
             "the remote session ended ({category}, HTTP {status}{code}) — run `cadence login` again once"
         ),
-        Refusal::Authorization => format!(
-            "the remote refused this action as not permitted ({category}, HTTP {status}{code}); \
-             a new login does not grant it — check the workspace role and target path (see \
-             docs/REMOTE-AUTH.md, read-only diagnosis), then ask the owner. Nothing was retried"
-        ),
+        Refusal::Authorization => match reason
+            .filter(|_| status == 403)
+            .and_then(project_scoped_403_next_action)
+        {
+            Some(next_action) => format!(
+                "the remote refused this action as not permitted ({category}, HTTP {status}{code}); \
+                 {next_action}. Nothing was retried"
+            ),
+            None => format!(
+                "the remote refused this action as not permitted ({category}, HTTP {status}{code}); \
+                 a new login does not grant it — check the workspace role and target path (see \
+                 docs/REMOTE-AUTH.md, read-only diagnosis), then ask the owner. Nothing was retried"
+            ),
+        },
         Refusal::Uncertain => format!(
             "the remote did not confirm why it refused the credential ({category}, HTTP {status}{code}); \
              it may or may not be expired — run the read-only diagnosis in docs/REMOTE-AUTH.md \
@@ -442,7 +493,7 @@ pub(super) fn refusal_error(status: u16, body: Option<&Value>) -> Error {
     if let Some(correlation) = refusal_correlation(body) {
         text.push_str(&correlation);
     }
-    if let Some(hint) = refusal_remediation_suffix(body) {
+    if let Some(hint) = refusal_remediation_suffix(status, body) {
         text.push_str(&hint);
     }
     if refusal == Refusal::MutationUncertain {
@@ -452,8 +503,8 @@ pub(super) fn refusal_error(status: u16, body: Option<&Value>) -> Error {
     }
 }
 
-pub(super) fn attach_remediation(error: Error, body: Option<&Value>) -> Error {
-    let Some(hint) = refusal_remediation_suffix(body) else {
+pub(super) fn attach_remediation(error: Error, status: u16, body: Option<&Value>) -> Error {
+    let Some(hint) = refusal_remediation_suffix(status, body) else {
         return error;
     };
     match error {
@@ -604,9 +655,10 @@ pub(super) fn message_family_refusal(
             "dm_not_supported",
             "channel tools do not access direct-message rooms — use a shared channel room id",
         )),
-        ("channel_post", Some("reviewer_read_only")) => Some((
+        ("channel_post", Some("reviewer_read_only")) if status == 403 => Some((
             "reviewer_read_only",
-            "a read-only reviewer session cannot post to channels; nothing was sent",
+            "a read-only reviewer session cannot post to channels; nothing was sent — ask a \
+             workspace member who can post in this channel to send the message",
         )),
         ("channel_read" | "channel_post", Some("not_member")) => Some((
             "not_member",
