@@ -244,6 +244,8 @@ export interface FeedInput {
   working: Working | null;
   /** The turn in flight, if any — a close is remembered against it. */
   turn: string | null;
+  /** Outstanding local requests when the active turn cannot be identified. */
+  pendingDismissal?: readonly string[];
   /** Default true; false keeps every card manual; "views" opens app views only. */
   autoOpen?: boolean | "views";
 }
@@ -255,6 +257,7 @@ let seen = new Set<string>();
 let closedTurns = new Set<string>();
 let autoOpened = new Set<string>();
 let currentTurn: string | null = null;
+let pendingDismissal: readonly string[] | undefined;
 
 function emptyState(
   conversation: string | null = null,
@@ -314,6 +317,7 @@ export function resetCanvas(
   closedTurns = new Set();
   autoOpened = new Set();
   currentTurn = null;
+  pendingDismissal = undefined;
   set(emptyState(conversation, composerKey, surface));
 }
 
@@ -372,6 +376,7 @@ function present(_tabs: CanvasTab[], _active: string | null, _lastOpened: string
 export function feedCanvas(input: FeedInput): void {
   if (input.conversation !== state.conversation) resetCanvas(input.conversation, input.composerKey, input.surface);
   currentTurn = input.turn;
+  pendingDismissal = input.pendingDismissal;
   const autoOpenAll = input.autoOpen === undefined || input.autoOpen === true;
   let tabs = state.tabs;
   let open = state.open;
@@ -791,7 +796,7 @@ export function closeTab(id: string): void {
   const tabs = state.tabs.filter((t) => t.id !== id);
   if (tabs.length === 0) {
     const kept = [...emptiedListeners].some((l) => l());
-    if (!kept) closeDrawerFor(currentTurn);
+    if (!kept) rememberDismissal();
     set({ ...state, tabs, active: null, open: false });
     return;
   }
@@ -800,8 +805,9 @@ export function closeTab(id: string): void {
 }
 
 
-function closeDrawerFor(turn: string | null): void {
-  if (turn) closedTurns.add(turn);
+function rememberDismissal(): void {
+  if (currentTurn !== null) closedTurns.add(currentTurn);
+  else if (pendingDismissal) for (const turn of pendingDismissal) closedTurns.add(turn);
 }
 
 export function openPdfOverlay(doc: PdfOverlayDoc): void {
@@ -813,9 +819,9 @@ export function closePdfOverlay(): void {
   set({ ...state, pdfOverlay: null });
 }
 
-/** The operator closed the drawer: it stays closed for this turn. */
+/** Keep the drawer closed for the active turn, or for already pending requests. */
 export function closeDrawer(): void {
-  closeDrawerFor(currentTurn);
+  rememberDismissal();
   if (!state.open && !state.pdfOverlay) return;
   set({ ...state, open: false, pdfOverlay: null });
 }

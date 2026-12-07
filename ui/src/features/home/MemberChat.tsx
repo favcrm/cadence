@@ -663,7 +663,8 @@ export default function MemberChat({
   // other cards, and all narrow layouts, keep the explicit Open action.
   const localViewRequests = requestedViews.current?.conversation === conversationId ? requestedViews.current?.turns : undefined;
   const autoOpenViews = !readOnly && localViewRequests && typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches;
-  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey, items, loaded, running: localViewRequests && !replied ? message : null, localViewRequests, autoOpen: autoOpenViews ? "views" : false });
+  const verifiedCanvasTurn = localViewRequests && !replied && activity?.state === "working" ? activity.message : null;
+  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey, items, loaded, running: verifiedCanvasTurn, localViewRequests, autoOpen: autoOpenViews ? "views" : false });
   const runningUnnamed = workingItem !== null && running === null;
   const openingItem = workingItem !== null && inFlightTurnKey(shown, running, runningUnnamed) === null
     ? workingItem

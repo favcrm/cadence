@@ -165,6 +165,16 @@ closeDrawer();
 personal([personalView("browser-dismissed", "pending", "ignored")], "pending");
 equal(canvasSnapshot().open, false, "closing Browser-only Canvas also dismisses a pending view");
 
+// Closing the last app tab records the same pending requests as closing the drawer.
+resetCanvas("c", "k", "home");
+openAppView(home);
+feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], working: null, turn: null, pendingDismissal: ["canceled", "m2"], autoOpen: "views" });
+closeTab(id);
+personal([second], "m2");
+equal(canvasSnapshot().open, false, "a retained canceled request does not let a pending view reopen the last closed tab");
+personal([second, personalView("after-dismissal", "m3", "new")], "m3");
+equal(canvasSnapshot().tabs.map((tab) => tab.app?.route.params), [{ project: "new" }], "a request sent after closing the last tab can reopen Canvas");
+
 // D4: the tab title follows in-frame navigation.
 resetCanvas("c", "k", "app");
 openAppView(home);
