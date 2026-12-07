@@ -151,12 +151,27 @@ pub use pi_launch::{
 pub(crate) use pi_launch::{pi_master_env_scrub, pi_worker_env_scrub};
 
 /// Pi's display form of a provider HTTP error (`formatProviderError`):
-/// `400 {…}` or `400: {…}`. Anything that is not that JSON body is
-/// absent — a rate limit or a bare status is not a history refusal.
+/// `400 {…}`, `400: {…}`, `422 {…}`, or `422: {…}`. Anything that is not
+/// that JSON body is absent — a rate limit or a bare status is not a history refusal.
 fn provider_error_body(error: &str) -> Option<Value> {
-    let rest = error.trim_start().strip_prefix("400")?;
+    let trimmed = error.trim_start();
+    let rest = trimmed
+        .strip_prefix("400")
+        .or_else(|| trimmed.strip_prefix("422"))?;
     let rest = rest.strip_prefix(':').unwrap_or(rest).trim();
     serde_json::from_str(rest).ok()
+}
+
+/// Retry at most once on an empty master assistant completion when no tool
+/// ran (`!acc.tools`) and `stopReason` was neither `aborted` nor `error`,
+/// preserving the CAD-1076 side-effect boundary.
+fn empty_reply_retryable(acc: &TurnAcc, master: bool) -> bool {
+    master
+        && !acc.tools
+        && acc.error.is_none()
+        && acc.stop.is_some()
+        && !matches!(acc.stop.as_deref(), Some("aborted" | "error"))
+        && acc.text.as_deref().map(str::trim).unwrap_or("").is_empty()
 }
 
 /// CAD-1076: the provider refused the request itself — HTTP 400 whose
@@ -226,7 +241,8 @@ fn settle_pi_turn(acc: &mut TurnAcc, master: bool, interrupted_here: bool) -> Pi
     // for a serialized-body refusal: a fresh prompt would replay
     // work that already ran.
     let reset_session =
-        status == "failed" && !acc.tools && master && body.as_ref().is_some_and(history_rejected);
+        (status == "failed" && !acc.tools && master && body.as_ref().is_some_and(history_rejected))
+            || empty_reply_retryable(acc, master);
     let limited = match error.take() {
         Some(original)
             if status == "failed"
@@ -3018,5 +3034,36 @@ mod cad1814_tests {
             .map(|(_, v)| v.clone())
             .expect("CADENCE_AUTH_DIR always injected for reviewer");
         assert!(injected.ends_with("/empty-auth"), "{injected}");
+    }
+
+    #[test]
+    fn cad3084_parses_422_and_allows_empty_reply_retry_only_before_tools() {
+        let parsed =
+            provider_error_body(r#"422: {"code":"invalid_request","message":"malformed block"}"#)
+                .expect("422 error body parses");
+        assert!(history_rejected(&parsed));
+
+        let mut empty_master = TurnAcc {
+            text: Some("   ".into()),
+            stop: Some("stop".into()),
+            error: None,
+            tools: false,
+        };
+        assert!(empty_reply_retryable(&empty_master, true));
+        assert!(!empty_reply_retryable(&empty_master, false));
+        let settled = settle_pi_turn(&mut empty_master, true, false);
+        assert!(settled.reset_session);
+
+        let mut after_tool = TurnAcc {
+            text: None,
+            stop: Some("stop".into()),
+            error: None,
+            tools: true,
+        };
+        assert!(!empty_reply_retryable(&after_tool, true));
+        assert!(!settle_pi_turn(&mut after_tool, true, false).reset_session);
+
+        let no_stop = TurnAcc::default();
+        assert!(!empty_reply_retryable(&no_stop, true));
     }
 }

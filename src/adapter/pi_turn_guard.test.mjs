@@ -341,3 +341,72 @@ test("ephemeral meter and silence-budget progress nudges attach without mutating
   assert.ok(afterTail.includes("[cadence-meter] turn 6"), afterTail);
   assert.ok(!afterTail.includes("[cadence-progress]"), "progress nudge resets after visible text");
 });
+
+test("hysteresis pruning keeps KV-cache prefix identical across turns until trigger", () => {
+  handlers.get("session_start").forEach(fn => fn());
+  const base = [system(), user("objective")];
+  for (let i = 0; i < 45; i += 1) base.push(...round(i, 1));
+  assert.equal(base.length, 92, "just above PRUNE_TRIGGER (90)");
+  const first = project(base);
+  assert.ok(first.length <= 70, `batch prune drops window to <= 70, got ${first.length}`);
+  assert.deepEqual(gateway(first), { status: 200, answer: "(answered)" });
+
+  const next = [...base, ...round(45, 1)];
+  const second = project(next);
+  assert.equal(
+    first[2]?.content?.[0]?.text,
+    second[2]?.content?.[0]?.text,
+    "first non-anchored retained message (prefix cut) stays identical across subsequent turn",
+  );
+  assert.deepEqual(
+    second.slice(0, first.length - 1).map(m => m.role + ":" + (m.toolCallId ?? m.content?.[0]?.text ?? "")),
+    first.slice(0, first.length - 1).map(m => m.role + ":" + (m.toolCallId ?? m.content?.[0]?.text ?? "")),
+    "retained prefix before new round is unchanged for cache stability",
+  );
+});
+
+test("cross-model foreign thinking blocks stripped and last_good rolls back pre-tool 422", () => {
+  handlers.get("session_start").forEach(fn => fn());
+  const initial = [
+    system(),
+    user("start"),
+    {
+      role: "assistant",
+      model: "claude-opus-4",
+      content: [
+        { type: "thinking", thinking: "secret thought", thinkingSignature: "sig-opus" },
+        { type: "text", text: "first step" },
+      ],
+    },
+    user("continue"),
+    {
+      role: "assistant",
+      model: "gpt-5.4",
+      content: [{ type: "text", text: "switched model" }],
+    },
+  ];
+  const out = project(initial);
+  const opusMsg = out.find(m => m.model === "claude-opus-4");
+  assert.ok(
+    !opusMsg.content.some(b => b.type === "thinking"),
+    "foreign model thinking block with signature stripped after model switch",
+  );
+  handlers.get("turn_end").forEach(fn => fn({ message: { stopReason: "stop" } }));
+
+  (handlers.get("agent_start") ?? []).forEach(fn => fn());
+  const withPoison = [
+    ...initial,
+    { role: "assistant", content: [{ type: "image", data: "", mimeType: "image/png" }] },
+    user("retry me"),
+  ];
+  project(withPoison);
+  handlers.get("turn_end").forEach(fn =>
+    fn({ message: { stopReason: "error", errorMessage: "422 invalid_request bad image" } }),
+  );
+  const rolledBack = project([...withPoison, user("clean follow-up")]);
+  assert.ok(
+    !rolledBack.some(m => Array.isArray(m.content) && m.content.some(b => b.type === "image" || String(b.text ?? "").includes("malformed attachment"))),
+    "pre-tool 422 rollback dropped the poisoned turn while keeping last_good history + tail user",
+  );
+  assert.equal(rolledBack.at(-1).content[0].text, "clean follow-up");
+});
