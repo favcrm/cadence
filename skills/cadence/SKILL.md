@@ -434,22 +434,9 @@ a recreated workspace does not need a manual org-registry edit.
 
 ## Who owns what
 
-- **System (this protocol):** identity, reporting, peers, and staying inside
-  the task's acceptance and scope. Coordination only; it adds no stage.
-- **Workspace (its repo or docs):** the procedures for its domain, such as
-  software review, CI, merge and release, or business drafting and approval.
-  Read the workspace's own rules (its instructions files, a domain skill) and follow them.
-- **Task (ticket or kickoff):** the observable outcome, acceptance, exclusions
-  and checkpoint. Work to it; do not invent extra stages.
-
-Examples of the same loop:
-
-- *Software:* acceptance met, required checks green, required review passed,
-  then stop. Repo rules decide the review and merge path.
-- *Proposal:* brief and facts confirmed, draft written, approval obtained where
-  the workspace requires it, then delivered. Do not add review rounds the task does not need.
-- *Quotation:* approved inputs and calculation, approval where required, then
-  issued. Do not invent prices or send externally without authority.
+- **System (this protocol):** identity, reporting, peer routing, and staying in scope.
+- **Workspace (repo/docs/skills):** domain procedures (review, CI, merge, release, approval). Read the workspace's own instructions first.
+- **Task (ticket/kickoff):** observable outcome, acceptance criteria, exclusions, and checkpoint. Work to the spec without inventing extra stages.
 
 ## Dispatching work (PMs)
 
@@ -788,96 +775,12 @@ Workspace Wiki ACLs.
 
 ## Development and reflection
 
-Use the project's instructions and existing task/spec as the source of intent.
-Scale this loop to the change; a small fix can use a short issue comment instead
-of another plan document. These are operating instructions, not a claim that
-Cadence schedules retrospectives or enforces all memory checks automatically.
+Scale the planning loop to the change; use the project's instructions, existing ticket/spec, and `cadence memory match --turn` (`memory_match` on Codex) at task start, on scope change, and before repeating a failed approach. After compaction, retrieve exact earlier facts via `cadence thread search "<phrase>"` (`thread_search` on Codex) instead of guessing; inspect sources before trusting proposed/stale memory.
 
-Before dispatch or resuming changed scope:
-
-- **Requirements:** identify the user/use case, desired observable outcome,
-  boundaries and material unknowns. Give the reviewer concrete pass/fail
-  examples; "tests pass" alone is not product acceptance. Include failure,
-  empty, blocked or recovery behavior when relevant. Resolve consequential
-  ambiguity; proceed with reversible independent work under stated assumptions.
-- **Context and memory:** read relevant project design/ADRs and match memory in
-  the explicit project (`cadence memory match --project <project> ...`; inspect
-  `--help` for issue/path/component axes). While you work an assigned task,
-  `cadence memory match --turn` (the `memory_match` tool on Codex) returns that
-  task's lessons; run it at the start, on a scope change, and before repeating
-  a failed approach. After a compaction, find an exact fact from earlier in
-  your own conversation with `cadence thread search "<phrase>"` (the
-  `thread_search` tool on Codex) rather than guessing; say so if it is not
-  found. Inspect sources, scope and applicable
-  versions before using accepted lessons. Proposed, stale or contradicted
-  lessons are hypotheses, not instructions. Record missing or conflicting
-  evidence without borrowing another project's memory implicitly.
-- **Plan:** record acceptance end to end as one increment: one ticket and,
-  where a PR is needed, one per affected repository. Split only for an
-  independently usable outcome or a necessary rollout boundary. Name
-  dependencies, touched areas, writers, the result route and validation.
-  Include rollout/recovery and cleanup ownership when they are in scope. Link
-  existing plans instead of copying them; revise the brief when scope changes.
-- **Kickoff:** name the inputs, checks and expected evidence. For repo work,
-  include the actual integration base, CI status, known flaky tests and PRs
-  about to land; require a fetch before push. Explain why each rule matters.
-  For each acceptance item name what produces the output, distinguish
-  measured from target values, and identify existing checks by tracing
-  callers of what changed.
-
-During implementation and handoff:
-
-- Inspect existing behavior and relevant lessons, then implement within the
-  agreed boundary. Send blockers immediately and evidence at meaningful stage
-  changes; avoid repeated unchanged status turns. Direct results to the role
-  that can act, with PM visibility of exceptions and progress.
-- Follow the project's configured resource and admission rules for **focused
-  tests as well as full suites**. If required admission is refused or
-  unavailable, report the blocker and use an authorized runner or CI. A direct
-  local command, an advisory alias or an unused slot is not admission, and a
-  run that skipped it is never an admitted gate. Reuse eligible evidence and
-  avoid duplicate full suites.
-- Self-check before handoff, including a simplification pass over your own
-  diff (dead code, duplication, abstractions the change does not need; your
-  changed lines only, no behaviour change). List checks run, skipped and
-  limitations. For a PR, follow "Review and delivery" below.
-- Make review converge. First inspect the complete change against acceptance;
-  verify each blocking finding with a concrete failure scenario and source
-  evidence before sending it to the author. Report the class of bug and all
-  known affected instances together, not one instance per round.
-- Send fixes to the same reviewer with the previously reviewed head, new head,
-  prior findings and fix evidence in the existing handoff. Re-review the delta
-  and affected dependencies; widen for changed assumptions or new risks. If
-  the prior review is unavailable, do a complete first pass. Do not repeat
-  resolved findings unless new evidence shows the fix is incomplete. Issue a
-  fresh review of the actual head; reuse only evidence still valid for it.
-- After a third blocked review round, escalate the remaining failure scenarios
-  and the proposed approach to the PM or operator instead of looping blindly.
-  Escalation is not PASS and never waives required checks or approvals.
-- Acceptance maps each promised outcome to evidence. Keep implemented,
-  reviewed, merged, installed and operationally verified distinct. A moving
-  head or changed integration tree needs evidence revalidation; passing CI
-  does not itself authorize a merge, deployment, cleanup or message replay.
-- Close on the outcome, not on the last step you performed. Name the point
-  where the work takes effect (a build installed and running, a proposal sent,
-  a quotation issued, a page published) and say on its own line whether it is
-  met, with evidence, or not yet and who owns the next step. Merged, approved
-  or drafted is not in effect, and `done` on a ticket does not say that it is.
-
-Reconcile the ticket against the verified outcome and the project's rules.
-Delete your scratch and stop the processes you started. Close an abandoned
-PR with a link to its replacement. If a Cadence lane was created, release
-it after merge with `issue finish <ID> --worktree <path>` (pass `--org <org>`
-for hosted). If the release guard refuses, record the exact reason and next
-owner; do not force it or work around it with manual removal.
-
-At a completed increment, QA revision, incident or repeated blocker, append a
-compact reflection to the existing task: **expected outcome; observed evidence;
-cause or unresolved hypothesis; correction; reusable lesson or no lesson; next
-owner/action.** Include what worked. Review requirement ambiguity, plan and
-ownership quality, implementation/resource practice, QA misses or false alarms,
-and acceptance gaps only where evidence warrants it. Do not generate a generic
-checklist report for every trivial edit or spend model turns on empty retros.
+- **Admission & self-check:** use configured build/test admission (`build-slot` / Boat) rather than bypassing gates; never report skipped runs as admitted. Do a focused diff check (dead code, duplication, exact acceptance vs. observed checks and limits) before handoff. Keep `implemented`, `reviewed`, `merged`, `installed`, and `in effect` distinct.
+- **Convergent review:** inspect the full change against acceptance, report each blocking defect class together with concrete evidence, and send `REVISE` fixes back to the same reviewer naming old head, new head, and fix evidence. Escalate to the PM/operator after a third blocked round (escalation never waives checks or approvals).
+- **Closeout & lane cleanup:** reconcile the ticket against the verified finish line, remove scratch files/processes, close abandoned PRs with replacement links, and release finished Cadence worktrees via `issue finish <ID> --worktree <path>` (add `--org <org>` for hosted); record any refusal rather than forcing removal.
+- **Reflection (only at real increments/incidents/blockers):** append **expected outcome; observed evidence; cause or hypothesis; correction; lesson or none; next owner/action** — skip boilerplate retros on trivial edits.
 
 ## Review and delivery
 
