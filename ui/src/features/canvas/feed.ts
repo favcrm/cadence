@@ -191,12 +191,12 @@ function completedViewRequests(items: ThreadItem[], localRequests: ReadonlySet<s
           (request !== undefined || !completed.has(entry.message)))) request = null;
     } else if (item.type !== "pending") {
       const turn = item.entry.message;
-      if (turn == null ? item.type === "view" : turn !== request && (request !== undefined || !completed.has(turn))) request = null;
+      if (turn == null ? (item.type === "view" || item.type === "wiki") : turn !== request && (request !== undefined || !completed.has(turn))) request = null;
     }
     // The hosted projection can put reasoning and earlier text parts of
     // the same final message between its view and saved completion.
     if (item.type !== "thinking" && item.type !== "commentary") {
-      precedingView = item.type === "view" ? item.entry.message ?? null : null;
+      precedingView = item.type === "view" || item.type === "wiki" ? item.entry.message ?? null : null;
     }
   }
   return completed;
@@ -260,6 +260,12 @@ export function useCanvasFeed(opts: {
         const turn = view.turn;
         return turn !== null && localViewRequests.has(turn) && answered.has(turn)
           ? [{ ...view, key: `requested-view:${turn}`, live: true, operatorTurn: true }]
+          : [];
+      });
+      parts.wikis = parts.wikis.flatMap((wikiItem) => {
+        const turn = wikiItem.turn;
+        return turn !== null && localViewRequests.has(turn) && answered.has(turn)
+          ? [{ ...wikiItem, key: `requested-wiki:${turn}:${wikiItem.ref.mode}:${wikiItem.ref.path ?? wikiItem.ref.query ?? ""}`, live: true, operatorTurn: true }]
           : [];
       });
     }

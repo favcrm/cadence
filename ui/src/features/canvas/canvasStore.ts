@@ -478,8 +478,9 @@ export function feedCanvas(input: FeedInput): void {
   for (const wikiItem of input.wikis ?? []) {
     if (seen.has(wikiItem.key) || held(wikiItem)) continue;
     seen.add(wikiItem.key);
-    if (!autoOpenAll || !wikiItem.live || !wikiItem.operatorTurn || !wikiItem.turn || autoOpened.has(wikiItem.turn) || closedTurns.has(wikiItem.turn)) continue;
+    if (input.autoOpen === false || !wikiItem.live || !wikiItem.operatorTurn || !wikiItem.turn || closedTurns.has(wikiItem.turn) || autoOpened.has(wikiItem.turn)) continue;
     autoOpened.add(wikiItem.turn);
+    if (!autoOpenAll && open && tabs.some((t) => t.id === active && t.app?.editable)) continue;
     const id = wikiViewId(wikiItem.ref);
     tabs = tabs.some((t) => t.id === id)
       ? tabs.map((t) => (t.id === id && t.wiki ? { ...t, title: wikiItem.ref.title, wiki: wikiItem.ref } : t))
