@@ -5300,6 +5300,101 @@ button.refchip:hover {
   .composer-hint { display: none; }
 }
 
+/* CAD-3098: shared Attach/Send/Stop controls used by both Home and AppShell
+   composers. Kept here so cold Home loads (<1024px) size them without waiting
+   for the lazy app-shell.css chunk. */
+.app-chat-attach {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-ink-400);
+}
+.app-chat-attach:hover:not(:disabled) {
+  background: var(--color-ink-800);
+  color: var(--color-ink-100);
+}
+.app-chat-attach:disabled {
+  opacity: 0.45;
+}
+.app-chat-attach:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.app-chat-attach svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.app-chat-send {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: var(--color-ink-200);
+  color: var(--color-ink-950);
+  transition: background 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
+}
+.app-chat-send:hover:not(:disabled) {
+  background: var(--color-ink-100);
+  transform: translateY(-1px);
+}
+.app-chat-send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.app-chat-send:disabled {
+  background: var(--color-ink-600);
+  color: var(--color-ink-500);
+  opacity: 0.6;
+}
+.app-chat-send:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+.app-chat-send svg {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* CAD-1880: the running turn's Stop in the send slot. Declared after every
+   Send rule so its danger tint and solid glyph win the cascade. */
+.app-chat-stop {
+  border-color: color-mix(in srgb, var(--color-fail) 45%, transparent);
+  background: transparent;
+  color: var(--color-fail);
+}
+.app-chat-stop:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-fail) 12%, transparent);
+  color: var(--color-fail);
+}
+.app-chat-stop svg {
+  fill: currentColor;
+  stroke: none;
+}
+@media (max-width: 1023.98px) {
+  .app-chat-send,
+  .app-chat-attach {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+
 /* Narrow Home keeps the transcript unmasked and puts Latest in the header.
    Only the dock's content catches input; the measured height still reserves
    space for the last message, the safe area and the floating Needs-you. */

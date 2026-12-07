@@ -552,39 +552,6 @@
   color: var(--color-ink-500);
 }
 
-/* Icon-only Attach (CAD-1168 slice 2 wired it to /api/chat/upload).
-   Mock: .attach-button. */
-.app-chat-attach {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--color-ink-400);
-}
-
-.app-chat-attach:hover:not(:disabled) {
-  background: var(--color-ink-800);
-  color: var(--color-ink-100);
-}
-
-.app-chat-attach:disabled {
-  opacity: 0.45;
-}
-
-.app-chat-attach svg {
-  width: 1.05rem;
-  height: 1.05rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 /* The queued-attachment chips above the composer (CAD-1462 finishes
    CAD-1419's approved geometry): compact, bounded, wrapping pills —
    the icon slot, name and `size · kind` on ONE line, the refusal
@@ -948,81 +915,14 @@ button.sentchip:focus-visible {
   stroke-linecap: round;
 }
 
-.app-chat-remove:focus-visible,
-.app-chat-attach:focus-visible {
+.app-chat-remove:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-}
-
-/* Circular up-arrow Send. Mock: .send — a monochrome disc: the lightest
-   ink on dark, the darkest on light, so both themes follow the tokens. */
-.app-chat-send {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  margin-left: auto;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 50%;
-  background: var(--color-ink-200);
-  color: var(--color-ink-950);
-  transition: background 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
-}
-
-.app-chat-send:hover:not(:disabled) {
-  background: var(--color-ink-100);
-  transform: translateY(-1px);
-}
-
-.app-chat-send:active:not(:disabled) {
-  transform: scale(0.94);
-}
-
-.app-chat-send:disabled {
-  background: var(--color-ink-600);
-  color: var(--color-ink-500);
-  opacity: 0.6;
-}
-
-.app-chat-send:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 3px;
-}
-
-.app-chat-send svg {
-  width: 1rem;
-  height: 1rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* CAD-1880: the running turn's Stop in the send slot. Declared after every
-   Send rule so its danger tint and solid glyph win the cascade. */
-.app-chat-stop {
-  border-color: color-mix(in srgb, var(--color-fail) 45%, transparent);
-  background: transparent;
-  color: var(--color-fail);
-}
-
-.app-chat-stop:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-fail) 12%, transparent);
-  color: var(--color-fail);
-}
-
-.app-chat-stop svg {
-  fill: currentColor;
-  stroke: none;
 }
 
 @media (max-width: 1023.98px) {
   /* Mock's mobile rule: 44px touch targets and a 16px box (no iOS
      focus zoom). */
-  .app-chat-send,
-  .app-chat-attach,
   .app-chat-remove,
   .app-chat-chip-slot {
     width: 2.75rem;
