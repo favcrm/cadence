@@ -77,7 +77,7 @@ fn verb_for(command: &Commands, command_path: Option<&str>) -> Result<Built> {
         Commands::Status {
             group, all, watch, ..
         } => utility::status(group.as_deref(), *all, *watch),
-        Commands::Team { action } => Ok(team::build(action)),
+        Commands::Team { action } => team::build(action),
         Commands::Wiki { action } => wiki_for(action, command_path),
         Commands::WorkspaceSkill { action } => super::workspace_skill::request(action),
         Commands::Send {

@@ -1,5 +1,7 @@
 //! Hosted workspace team requests and receipts.
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value};
 
 use super::{nonempty_text, reject, trim_tenant_text};
@@ -114,7 +116,7 @@ fn lowercase_chars(text: &str) -> impl Iterator<Item = char> + '_ {
 /// `owner`/`member` is refused before a credential is loaded. `role` here
 /// is the requested target role, never caller authority.
 pub(super) fn team_argument_shape(verb: &str, arguments: &Map<String, Value>) -> Result<()> {
-    let allowed: &[&str] = match verb {
+    let required: &[&str] = match verb {
         "team_list" | "team_invites" => &[],
         "team_invite" => &["email", "role"],
         "team_revoke_invite" => &["invite_id"],
@@ -122,15 +124,19 @@ pub(super) fn team_argument_shape(verb: &str, arguments: &Map<String, Value>) ->
         "team_remove" => &["user_id"],
         _ => return Ok(()),
     };
+    let optional: &[&str] = match verb {
+        "team_invite" => &["project_grants"],
+        _ => &[],
+    };
     if let Some(key) = arguments
         .keys()
-        .find(|key| !allowed.contains(&key.as_str()))
+        .find(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
     {
         return Err(reject(format!(
             "team {verb} argument '{key}' is not allowed - never sent"
         )));
     }
-    for key in allowed {
+    for key in required {
         let Some(value) = arguments.get(*key) else {
             return Err(reject(format!("team {verb} requires {key} - never sent")));
         };
@@ -144,6 +150,73 @@ pub(super) fn team_argument_shape(verb: &str, arguments: &Map<String, Value>) ->
         };
         if *key == "role" && text != "owner" && text != "member" {
             return Err(reject("team role must be owner or member - never sent"));
+        }
+    }
+    if verb == "team_invite" {
+        if let Some(grants_value) = arguments.get("project_grants") {
+            validate_project_grants(grants_value)?;
+        }
+    }
+    Ok(())
+}
+
+fn is_valid_project_slug(slug: &str) -> bool {
+    let bytes = slug.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes[1..]
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+}
+
+fn validate_project_grants(value: &Value) -> Result<()> {
+    let Some(items) = value.as_array() else {
+        return Err(reject(
+            "team team_invite project_grants must be an array - never sent",
+        ));
+    };
+    if items.is_empty() || items.len() > 50 {
+        return Err(reject(
+            "team team_invite project_grants must contain 1..=50 entries - never sent",
+        ));
+    }
+    let mut seen = HashSet::with_capacity(items.len());
+    for entry in items {
+        let Some(obj) = entry.as_object() else {
+            return Err(reject(
+                "team team_invite project_grants entry must be an object - never sent",
+            ));
+        };
+        if obj.len() != 2 || !obj.contains_key("project") || !obj.contains_key("role") {
+            return Err(reject(
+                "team team_invite project_grants entry must contain only project and role - never sent",
+            ));
+        }
+        let Some(project) = obj.get("project").and_then(Value::as_str) else {
+            return Err(reject(
+                "team team_invite project_grants project must be a string - never sent",
+            ));
+        };
+        if project.chars().any(|c| c.is_control()) || !is_valid_project_slug(project) {
+            return Err(reject(
+                "team team_invite project_grants project must be a valid project slug - never sent",
+            ));
+        }
+        if !seen.insert(project) {
+            return Err(reject(
+                "team team_invite project_grants must not repeat a project - never sent",
+            ));
+        }
+        let Some(role) = obj.get("role").and_then(Value::as_str) else {
+            return Err(reject(
+                "team team_invite project_grants role must be a string - never sent",
+            ));
+        };
+        if !matches!(role, "owner" | "member" | "viewer") {
+            return Err(reject(
+                "team team_invite project_grants role must be owner, member, or viewer - never sent",
+            ));
         }
     }
     Ok(())
