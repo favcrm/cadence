@@ -28,6 +28,37 @@ export interface LaneProvider {
   efforts: string[];
 }
 
+export interface TurnSnapshot {
+  message_id: string;
+  alias: string;
+  before_sha: string;
+  after_sha: string;
+  files_changed: number;
+  insertions: number;
+  deletions: number;
+  created_at: number;
+}
+
+export interface LaneSnapshotsPayload {
+  issue: string;
+  worktree: string | null;
+  snapshots: TurnSnapshot[];
+}
+
+export interface LaneSnapshotDiffPayload {
+  issue: string;
+  from: string;
+  to?: string | null;
+  diff: string;
+}
+
+export interface LaneSnapshotUndoPayload {
+  issue: string;
+  restored_to: string;
+  restored_files: number;
+  removed_files: number;
+}
+
 export interface LanePayload {
   issue: string;
   lane: LaneView | null;

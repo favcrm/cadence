@@ -15,6 +15,7 @@ import {
   unfenceReady,
   type LaneProvider,
   type LaneView,
+  type TurnSnapshot,
 } from "./lane";
 
 export type { LanePayload, LanePr, LaneProvider, LaneView } from "./lane";
@@ -57,6 +58,13 @@ export function LaneCard({
   const [dialog, setDialog] = useState<"interrupt" | "unfence" | "reassign" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [snapshotsOpen, setSnapshotsOpen] = useState(false);
+  const [snapshotsLoading, setSnapshotsLoading] = useState(false);
+  const [snapshots, setSnapshots] = useState<TurnSnapshot[] | null>(null);
+  const [selectedSnapshot, setSelectedSnapshot] = useState<TurnSnapshot | null>(null);
+  const [snapshotDiff, setSnapshotDiff] = useState<string | null>(null);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
+  const [conflictTarget, setConflictTarget] = useState<string | null>(null);
 
   if (!lane) {
     return (
@@ -192,6 +200,131 @@ export function LaneCard({
           onSubmit={(draft) => run(() => api.laneReassign(issue, reassignBody(draft)))}
         />
       )}
+      <div className="mt-3 border-t border-ink-700 pt-2" data-testid="lane-snapshots">
+        <button
+          type="button"
+          className="text-xs text-ink-300 hover:text-ink"
+          onClick={async () => {
+            const next = !snapshotsOpen;
+            setSnapshotsOpen(next);
+            if (!next || snapshots !== null) return;
+            setSnapshotsLoading(true);
+            setSnapshotError(null);
+            try {
+              const res = await api.laneSnapshots(issue);
+              setSnapshots(res.snapshots);
+            } catch (e) {
+              setSnapshotError(e instanceof ApiError ? e.message : "failed to load snapshots");
+            } finally {
+              setSnapshotsLoading(false);
+            }
+          }}
+        >
+          {snapshotsOpen ? "Hide turn snapshots" : "Turn snapshots"}
+        </button>
+        {snapshotsOpen && (
+          <div className="mt-2 space-y-2 text-xs">
+            {snapshotsLoading && <p className="text-ink-300">Loading snapshots…</p>}
+            {snapshotError && (
+              <p className="text-fail" data-testid="lane-snapshot-error">
+                {snapshotError}
+              </p>
+            )}
+            {conflictTarget && (
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={busy || writeBlock != null || lane.state === "busy"}
+                  onClick={async () => {
+                    setSnapshotError(null);
+                    setBusy(true);
+                    try {
+                      await api.laneSnapshotUndo(issue, conflictTarget, true);
+                      setConflictTarget(null);
+                      const refreshed = await api.laneSnapshots(issue);
+                      setSnapshots(refreshed.snapshots);
+                      onChanged?.();
+                    } catch (e) {
+                      setSnapshotError(e instanceof ApiError ? e.message : "force undo failed");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Force undo
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConflictTarget(null)} disabled={busy}>
+                  Cancel
+                </Button>
+              </div>
+            )}
+            {!snapshotsLoading && snapshots && snapshots.length === 0 && (
+              <p className="text-ink-300">No turn snapshots recorded.</p>
+            )}
+            {snapshots && snapshots.length > 0 && (
+              <ul className="space-y-1">
+                {snapshots.slice().reverse().map((snap) => (
+                  <li key={`${snap.message_id}-${snap.after_sha}`} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="num">
+                      {snap.message_id} · {snap.after_sha.slice(0, 7)} ({snap.files_changed}f +{snap.insertions}/-{snap.deletions})
+                    </span>
+                    <span className="inline-flex gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={async () => {
+                          setSelectedSnapshot(snap);
+                          setSnapshotError(null);
+                          setSnapshotDiff(null);
+                          try {
+                            const res = await api.laneSnapshotDiff(issue, snap.before_sha, snap.after_sha);
+                            setSnapshotDiff(res.diff || "(empty diff)");
+                          } catch (e) {
+                            setSnapshotError(e instanceof ApiError ? e.message : "diff failed");
+                          }
+                        }}
+                      >
+                        Diff
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy || writeBlock != null || lane.state === "busy"}
+                        onClick={async () => {
+                          setSnapshotError(null);
+                          setConflictTarget(null);
+                          setBusy(true);
+                          try {
+                            await api.laneSnapshotUndo(issue, snap.message_id, false);
+                            onChanged?.();
+                          } catch (e) {
+                            const msg = e instanceof ApiError ? e.message : "undo failed";
+                            setSnapshotError(msg);
+                            if (msg.toLowerCase().includes("conflict")) {
+                              setConflictTarget(snap.message_id);
+                            }
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        Undo
+                      </Button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {selectedSnapshot && snapshotDiff !== null && (
+              <pre className="max-h-60 overflow-auto rounded border border-ink-700 bg-ink-850 p-2 text-[11px]" data-testid="lane-snapshot-diff">
+                {snapshotDiff}
+              </pre>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

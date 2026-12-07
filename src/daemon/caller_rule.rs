@@ -883,6 +883,15 @@ pub(crate) const RULES: &[(&str, Rule)] = &[
         "lane_reassign",
         Rule::Handler("operator_connection (CAD-608)"),
     ),
+    ("lane_snapshots", Rule::Handler("agent_caller + issue project")),
+    (
+        "lane_snapshot_diff",
+        Rule::Handler("agent_caller + issue project"),
+    ),
+    (
+        "lane_snapshot_undo",
+        Rule::Handler("operator_connection (CAD-3086)"),
+    ),
     ("app_workspace_migration_recover", Rule::Handler("operator_connection (CAD-667)")),
     ("app_chat_descriptor", Rule::Handler("operator_connection (CAD-1110)")),
     ("app_assistant_actions", Rule::Handler("scoped_chat_assistant: connection-derived agent and live turn (CAD-1184)")),

@@ -615,7 +615,18 @@ pub fn release(repo: &Path, path: &Path, reason: &str) -> Result<()> {
     record.state = "released".into();
     record.release_reason = Some(reason.to_string());
     record.updated_at = time::now_epoch();
-    write_ledger(&dir, &ledger)
+    write_ledger(&dir, &ledger)?;
+    if let Some(state_dir) = std::env::var_os("CADENCE_STATE_DIR")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        let _ = crate::turn_snapshot::remove_worktree_store(&state_dir, path);
+    }
+    let repo_state = root.join(".cadence");
+    if repo_state.is_dir() {
+        let _ = crate::turn_snapshot::remove_worktree_store(&repo_state, path);
+    }
+    Ok(())
 }
 
 /// Explicitly adopt a pre-existing linked checkout. The caller must already
