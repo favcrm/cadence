@@ -5,7 +5,8 @@ import type { TextAssistContext } from "../features/workspace-apps/screen/screen
 
 const PATH = "/api/text-assist";
 const PURPOSES = ["chat", "whatsapp_reply", "summary", "content_draft"] as const;
-export type TextAssistPurpose = (typeof PURPOSES)[number];
+/** `channels` is served by the room route and is never part of discovery. */
+export type TextAssistPurpose = (typeof PURPOSES)[number] | "channels";
 export type TextAssistCompletion = { request_id: string; completion: string };
 
 type Input = {
@@ -37,6 +38,11 @@ export function subscribeTextAssist(listener: () => void): () => void {
 
 export function textAssistAvailable(purpose: TextAssistPurpose): boolean {
   return optedIn && purposes.has(purpose) && (purpose === "chat" || contextVersion === 3);
+}
+
+/** The room route answers its own capability, so Channels only needs the preference. */
+export function textAssistOn(): boolean {
+  return optedIn;
 }
 
 const preference = () => optedIn;
@@ -96,6 +102,39 @@ onPrivateSessionReset(() => {
   notify();
   if (optedIn) ensureTextAssist();
 });
+
+/**
+ * Channels posts to the room route: discovery never lists `channels`, and room
+ * membership—not workspace membership—authorizes the suggestion.
+ */
+export async function requestRoomTextAssist(
+  roomId: string,
+  input: { request_id: string; draft: string; locale: "en" | "zh-HK" },
+  signal: AbortSignal,
+): Promise<TextAssistCompletion | null> {
+  if (!optedIn || signal.aborted) return null;
+  const epoch = session.signal;
+  try {
+    return await withPrivateOperation(async operation => {
+      const response = await privateFetch(`/api/human-threads/rooms/${encodeURIComponent(roomId)}/assist`, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { ...sessionHeaders(), "Content-Type": "application/json", "X-Cadence-Board": "1" },
+        body: JSON.stringify({ request_id: input.request_id, draft: input.draft, locale: input.locale }),
+        signal,
+      }, operation);
+      if (response.status !== 200 || epoch.aborted) return null;
+      const value: unknown = await response.json();
+      operation.assertCurrent();
+      if (epoch.aborted || typeof value !== "object" || value === null || !("suggestion" in value)) return null;
+      const { suggestion } = value;
+      return typeof suggestion === "string" && suggestion.trim() && suggestion.length <= 2000
+        ? { request_id: input.request_id, completion: suggestion }
+        : null;
+    }, epoch);
+  } catch {
+    return null;
+  }
+}
 
 export async function requestTextAssist(input: Input, signal: AbortSignal): Promise<TextAssistCompletion | null> {
   if (!textAssistAvailable(input.purpose) || signal.aborted) return null;

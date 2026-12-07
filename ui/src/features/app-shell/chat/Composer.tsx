@@ -15,6 +15,7 @@ import type { ThreadRef } from "../../../lib/types";
 import { useLocale } from "../../../lib/locale";
 import { onPrivateSessionReset } from "../../../lib/privateSession";
 import { useTextAssist } from "../../../lib/useTextAssist";
+import { requestRoomTextAssist, type TextAssistPurpose } from "../../../lib/textAssist";
 import { parseSlash, SLASH_COMMANDS, slashMatches, WORKSPACE_SKILLS_COMMAND, type SlashCommand } from "../../home/master";
 import type { PendingAttachment } from "../../home/thread";
 import WorkspaceSkillPicker from "../../home/WorkspaceSkillPicker";
@@ -183,6 +184,9 @@ export interface ComposerProps {
   modelControls?: ReactNode;
   /** Hosted assistant drafts can opt in; human-to-human threads do not. */
   textAssist?: boolean;
+  /** Which assist contract this composer uses; Channels reaches its room route. */
+  textAssistPurpose?: TextAssistPurpose;
+  textAssistRoomId?: string;
 }
 
 const PASTE_MIME_EXT: Record<string, string> = {
@@ -491,6 +495,8 @@ export default function Composer({
   allowEmptyWithAttachments = false,
   modelControls,
   textAssist = false,
+  textAssistPurpose = "chat",
+  textAssistRoomId,
 }: ComposerProps) {
   const { t, locale } = useLocale();
   const compact = density === "compact";
@@ -642,9 +648,12 @@ export default function Composer({
         : selectableMentionIndices[0]!;
   const assist = useTextAssist({
     editor: box,
-    purpose: "chat",
+    purpose: textAssistPurpose,
     scope: key,
     draft,
+    request: textAssistRoomId
+      ? (input, signal) => requestRoomTextAssist(textAssistRoomId, input, signal)
+      : undefined,
     enabled: textAssist && !disabled && !silent && !activeMention && !skillPickerOpen &&
       !draft.trimStart().startsWith("/") && !refs.length && !attachItems.length && !libraryImage,
   });

@@ -1552,6 +1552,9 @@ export function HumanRoomTimeline({
               destination: { humanRoom: id },
             }}
             allowEmptyWithAttachments
+            textAssist
+            textAssistPurpose="channels"
+            textAssistRoomId={id}
             onSend={({ body, attachments }) => {
               submitPostBody(body, (attachments ?? []).map((att) => att.id));
             }}
