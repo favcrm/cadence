@@ -163,10 +163,12 @@ function completedViewRequests(items: ThreadItem[], localRequests: ReadonlySet<s
   let precedingView: string | null = null;
   for (const item of items) {
     if (item.type === "answer") {
-      // Hosted results may carry no message ID. Only a matching view at
-      // the end of a single locally submitted turn can identify that reply.
-      const turn = item.entry.message ?? (precedingView === request ? precedingView : null);
-      if (turn !== null) completed.add(turn);
+      // A hosted result may be untagged. Infer only a successful reply
+      // trailing its matching view, not a terminal error after a tool ran.
+      const { message, payload } = item.entry;
+      if (message) completed.add(message);
+      else if (precedingView !== null && precedingView === request && payload?.status !== "failed" &&
+               !(typeof payload?.error === "string" && payload.error.trim())) completed.add(precedingView);
       request = undefined;
     } else if (item.type === "operator") {
       const turn = item.entry.message ?? null;
@@ -174,12 +176,17 @@ function completedViewRequests(items: ThreadItem[], localRequests: ReadonlySet<s
     } else if (item.type === "system") {
       request = null;
     } else if (item.type === "tools") {
-      if (item.entries.some((entry) => entry.message != null && entry.message !== request && !completed.has(entry.message))) request = null;
+      if (item.entries.some((entry) => entry.message != null && entry.message !== request &&
+          (request !== undefined || !completed.has(entry.message)))) request = null;
     } else if (item.type !== "pending") {
       const turn = item.entry.message;
-      if (turn == null ? item.type === "view" : turn !== request && !completed.has(turn)) request = null;
+      if (turn == null ? item.type === "view" : turn !== request && (request !== undefined || !completed.has(turn))) request = null;
     }
-    precedingView = item.type === "view" ? item.entry.message ?? null : null;
+    // The hosted projection can put reasoning and earlier text parts of
+    // the same final message between its view and saved completion.
+    if (item.type !== "thinking" && item.type !== "commentary") {
+      precedingView = item.type === "view" ? item.entry.message ?? null : null;
+    }
   }
   return completed;
 }

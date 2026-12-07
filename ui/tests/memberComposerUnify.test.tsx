@@ -543,7 +543,7 @@ async function main(): Promise<void> {
     await React.act(async () => { nativeRoot.unmount(); });
   }
 
-  // CAD-3089: replay the hosted operator → tools → tagged view → untagged result.
+  // CAD-3089: replay the hosted operator → tools → tagged view → untagged final message.
   const { canvasSnapshot: memberCanvas, resetCanvas: clearMemberCanvas } =
     require<typeof CanvasStoreModule>("../src/features/canvas/canvasStore");
   const viewScope = "sess_canvas_reply:user_member";
@@ -576,7 +576,11 @@ async function main(): Promise<void> {
     ];
     await React.act(async () => { await memberThreadStore(viewScope).refresh(); });
     assert(!memberCanvas().open, "the app view stays unopened before its completion");
-    historyEntries = [...historyEntries, { id: "csrid_release_result", role: "agent", kind: "turn_result", text: "Release view ready" }];
+    historyEntries = [...historyEntries,
+      { id: "csrid_release_thinking", role: "agent", kind: "thinking", text: "Check the returned view scope." },
+      { id: "csrid_release_comment", role: "agent", kind: "assistant_text", text: "The requested dashboard is read-only." },
+      { id: "csrid_release_result", role: "agent", kind: "turn_result", text: "Release view ready" },
+    ];
     await React.act(async () => { await memberThreadStore(viewScope).refresh(); });
     const view = memberCanvas();
     assert(view.open && JSON.stringify(view.tabs.find((tab) => tab.id === view.active)?.app?.route.params) ===
