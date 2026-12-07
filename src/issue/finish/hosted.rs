@@ -155,9 +155,10 @@ pub fn release_hosted_lane(
     }
     let deleted_branch = delete_branch_at(root, branch, &tip);
     let warning = lifecycle
-        .released(&format!(
-            "hosted lane released; branch {branch} merged by {how}"
-        ))
+        .released_with_state_dir(
+            &format!("hosted lane released; branch {branch} merged by {how}"),
+            Some(state_dir),
+        )
         .err()
         .map(|e| e.to_string());
     Ok(json!({

@@ -20,6 +20,7 @@ use crate::worktree;
 pub struct ReleaseGuard {
     root: PathBuf,
     dir: PathBuf,
+    worktree_path: PathBuf,
     key: Option<String>,
     _lock: LedgerLock,
 }
@@ -56,7 +57,17 @@ impl ReleaseGuard {
     }
 
     pub fn released(&mut self, reason: &str) -> Result<()> {
-        self.finish("released", reason)
+        self.released_with_state_dir(reason, None)
+    }
+
+    pub fn released_with_state_dir(
+        &mut self,
+        reason: &str,
+        state_dir: Option<&Path>,
+    ) -> Result<()> {
+        self.finish("released", reason)?;
+        super::cleanup_snapshot_stores(&self.root, &self.worktree_path, state_dir);
+        Ok(())
     }
 
     pub fn retained(&mut self, reason: &str) -> Result<()> {
@@ -169,6 +180,7 @@ fn begin_release_transaction(
         return Ok(ReleaseGuard {
             root,
             dir,
+            worktree_path: PathBuf::from(&key),
             key: None,
             _lock: lock,
         });
@@ -191,6 +203,7 @@ fn begin_release_transaction(
         return Ok(ReleaseGuard {
             root,
             dir,
+            worktree_path: PathBuf::from(&key),
             key: None,
             _lock: lock,
         });
@@ -215,6 +228,7 @@ fn begin_release_transaction(
     Ok(ReleaseGuard {
         root,
         dir,
+        worktree_path: PathBuf::from(&key),
         key: Some(key),
         _lock: lock,
     })
@@ -466,4 +480,197 @@ pub fn begin_target_reclaim(
     let (_dir, lock) = LedgerLock::acquire(&root)?;
     validate_target_reclaim_at_root(&root, path, issue, branch)?;
     Ok(ReclaimGuard { _lock: lock })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{activate, begin, new_record, release_with_state_dir, CheckoutSpec};
+    use super::*;
+    use crate::turn_snapshot;
+    use std::process::Command;
+
+    fn run_git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn setup_repo_and_worktree(tmp: &Path) -> (PathBuf, PathBuf, PathBuf, String) {
+        let state_dir = tmp.join("state");
+        let repo = tmp.join("repo");
+        let wt = tmp.join("wt-lane");
+        fs::create_dir_all(&state_dir).unwrap();
+        fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init", "-b", "main"]);
+        run_git(&repo, &["config", "user.email", "t@t"]);
+        run_git(&repo, &["config", "user.name", "t"]);
+        fs::write(repo.join("app.txt"), "v0\n").unwrap();
+        run_git(&repo, &["add", "app.txt"]);
+        run_git(&repo, &["commit", "-m", "init"]);
+        let sha = run_git(&repo, &["rev-parse", "HEAD"]);
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "cadence/test-gc",
+                wt.to_str().unwrap(),
+            ],
+        );
+        let canon_wt = wt.canonicalize().unwrap();
+        let before = turn_snapshot::capture_before(&state_dir, &canon_wt, "w1", "m-1").unwrap();
+        fs::write(canon_wt.join("app.txt"), "v1\n").unwrap();
+        turn_snapshot::capture_after(&state_dir, &canon_wt, "w1", "m-1", &before).unwrap();
+        (state_dir, repo, canon_wt, sha)
+    }
+
+    fn count_snapshot_stores(state_dir: &Path) -> usize {
+        let root = state_dir.join("turn-snapshots");
+        if !root.exists() {
+            return 0;
+        }
+        fs::read_dir(root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_dir())
+            .count()
+    }
+
+    #[test]
+    fn released_with_state_dir_removes_turn_snapshot_store_after_worktree_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state_dir, repo, wt, sha) = setup_repo_and_worktree(tmp.path());
+        assert_eq!(count_snapshot_stores(&state_dir), 1);
+
+        let record = new_record(CheckoutSpec {
+            repo: &repo,
+            purpose: "development",
+            tool: "cadence",
+            owner: "w1",
+            path: &wt,
+            branch: Some("cadence/test-gc"),
+            pinned_sha: &sha,
+            issue: Some("CAD-3092"),
+        });
+        begin(&repo, record.clone()).unwrap();
+        activate(&repo, record).unwrap();
+
+        let mut guard = begin_release(
+            &repo,
+            &wt,
+            "CAD-3092",
+            Some("cadence/test-gc"),
+            "issue finish CAD-3092",
+        )
+        .unwrap();
+        run_git(
+            &repo,
+            &["worktree", "remove", "--force", wt.to_str().unwrap()],
+        );
+        assert!(!wt.exists());
+
+        guard
+            .released_with_state_dir("finished", Some(&state_dir))
+            .unwrap();
+        assert_eq!(
+            count_snapshot_stores(&state_dir),
+            0,
+            "snapshot store must be removed after pre-removal canonical worktree release"
+        );
+    }
+
+    #[test]
+    fn retained_and_cleanup_failed_keep_turn_snapshot_store() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state_dir, repo, wt, sha) = setup_repo_and_worktree(tmp.path());
+        assert_eq!(count_snapshot_stores(&state_dir), 1);
+
+        let record = new_record(CheckoutSpec {
+            repo: &repo,
+            purpose: "development",
+            tool: "cadence",
+            owner: "w1",
+            path: &wt,
+            branch: Some("cadence/test-gc"),
+            pinned_sha: &sha,
+            issue: Some("CAD-3092"),
+        });
+        begin(&repo, record.clone()).unwrap();
+        activate(&repo, record).unwrap();
+
+        let mut retain_guard = begin_release(
+            &repo,
+            &wt,
+            "CAD-3092",
+            Some("cadence/test-gc"),
+            "retain check",
+        )
+        .unwrap();
+        retain_guard.retained("keep for inspection").unwrap();
+        drop(retain_guard);
+        assert_eq!(count_snapshot_stores(&state_dir), 1);
+
+        let tmp2 = tempfile::tempdir().unwrap();
+        let (state_dir2, repo2, wt2, sha2) = setup_repo_and_worktree(tmp2.path());
+        assert_eq!(count_snapshot_stores(&state_dir2), 1);
+
+        let record2 = new_record(CheckoutSpec {
+            repo: &repo2,
+            purpose: "development",
+            tool: "cadence",
+            owner: "w1",
+            path: &wt2,
+            branch: Some("cadence/test-gc"),
+            pinned_sha: &sha2,
+            issue: Some("CAD-3092"),
+        });
+        begin(&repo2, record2.clone()).unwrap();
+        activate(&repo2, record2).unwrap();
+
+        let mut fail_guard = begin_release(
+            &repo2,
+            &wt2,
+            "CAD-3092",
+            Some("cadence/test-gc"),
+            "cleanup check",
+        )
+        .unwrap();
+        fail_guard.cleanup_failed("remove failed").unwrap();
+        drop(fail_guard);
+        assert_eq!(count_snapshot_stores(&state_dir2), 1);
+    }
+
+    #[test]
+    fn release_with_state_dir_removes_turn_snapshot_store_without_env() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state_dir, repo, wt, sha) = setup_repo_and_worktree(tmp.path());
+        assert_eq!(count_snapshot_stores(&state_dir), 1);
+
+        let record = new_record(CheckoutSpec {
+            repo: &repo,
+            purpose: "development",
+            tool: "cadence",
+            owner: "w1",
+            path: &wt,
+            branch: Some("cadence/test-gc"),
+            pinned_sha: &sha,
+            issue: Some("CAD-3092"),
+        });
+        begin(&repo, record.clone()).unwrap();
+        activate(&repo, record).unwrap();
+
+        release_with_state_dir(&repo, &wt, "checkout released", &state_dir).unwrap();
+        assert_eq!(count_snapshot_stores(&state_dir), 0);
+    }
 }

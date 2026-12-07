@@ -47,7 +47,7 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
                 Ok(0)
             }
             CheckoutAction::Release { repo, path, reason } => {
-                crate::worktree::lifecycle::release(repo, path, reason)?;
+                crate::worktree::lifecycle::release_with_state_dir(repo, path, reason, state_dir)?;
                 print_json(&json!({"path": path, "state": "released", "reason": reason,
                     "deletion": "not-performed"}));
                 Ok(0)

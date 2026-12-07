@@ -313,6 +313,7 @@ fn begin_finish_release(
 }
 
 fn remove_worktree_and_branch(
+    state_dir: &Path,
     target: &Target,
     probe: &FinishProbe,
     force: bool,
@@ -408,7 +409,11 @@ fn remove_worktree_and_branch(
     } else {
         lifecycle_release
             .take()
-            .and_then(|mut release| release.released(&disposition).err())
+            .and_then(|mut release| {
+                release
+                    .released_with_state_dir(&disposition, Some(state_dir))
+                    .err()
+            })
             .map(|e| e.to_string())
     };
     Ok(RemovalOutcome {
@@ -488,7 +493,11 @@ fn commit_closed_refs(
     let lifecycle_warning = if refs_only {
         lifecycle_release
             .take()
-            .and_then(|mut release| release.released(&removal.disposition).err())
+            .and_then(|mut release| {
+                release
+                    .released_with_state_dir(&removal.disposition, Some(ctx.state_dir))
+                    .err()
+            })
             .map(|e| e.to_string())
     } else {
         removal.release_warning.clone()
@@ -698,6 +707,7 @@ pub(crate) fn run(
     crate::issue::lockseam::outside_lock("finish-remove");
 
     let removal = remove_worktree_and_branch(
+        ctx.state_dir,
         &target,
         &probe,
         force,
