@@ -1,7 +1,270 @@
 // CAD-1015: loaded first by the owned RPC adapter. Plain JavaScript is
 // intentional: the same implementation is exercised by node:test and Pi.
 // No socket, credential access, timers, model calls or resource side effects.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { VERSION } from "@earendil-works/pi-coding-agent";
+
+const TOOL_OUTPUT_MAX_CHARS = 32000;
+const SILENT_TURNS_THRESHOLD = 5;
+const SILENT_MS_THRESHOLD = 60_000;
+const MAX_PROGRESS_REMINDERS = 3;
+
+const truncateMiddle = (text, limit = TOOL_OUTPUT_MAX_CHARS, spillPath = null) => {
+  if (typeof text !== "string" || text.length <= limit) return text;
+  const markerFor = omitted =>
+    spillPath
+      ? `\n…[${omitted} chars omitted; full output: ${spillPath}]…\n`
+      : `\n…[${omitted} chars omitted]…\n`;
+  let marker = markerFor(text.length);
+  let budget = Math.max(0, limit - marker.length);
+  if (budget === 0) {
+    return marker.length <= limit ? marker : marker.slice(0, limit);
+  }
+  let headLen = Math.floor(budget / 2);
+  let tailLen = budget - headLen;
+  let omitted = Math.max(0, text.length - headLen - tailLen);
+  marker = markerFor(omitted);
+  budget = Math.max(0, limit - marker.length);
+  headLen = Math.floor(budget / 2);
+  tailLen = budget - headLen;
+  omitted = Math.max(0, text.length - headLen - tailLen);
+  marker = markerFor(omitted);
+  while (headLen + marker.length + tailLen > limit && (headLen > 0 || tailLen > 0)) {
+    if (tailLen >= headLen) tailLen -= 1;
+    else headLen -= 1;
+    omitted = Math.max(0, text.length - headLen - tailLen);
+    marker = markerFor(omitted);
+  }
+  return text.slice(0, headLen) + marker + text.slice(text.length - tailLen);
+};
+
+const isValidImageBlock = block =>
+  typeof block?.data === "string" &&
+  block.data.trim().length > 0 &&
+  typeof block?.mimeType === "string" &&
+  block.mimeType.trim().length > 0;
+
+const sanitizeContent = (content, role) => {
+  if (!Array.isArray(content)) return content;
+  const cleaned = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "thinking" && !String(block.thinking ?? "").trim()) continue;
+    if (block.type === "image" && !isValidImageBlock(block)) {
+      cleaned.push({ type: "text", text: "[image omitted: malformed attachment]" });
+      continue;
+    }
+    if (role === "toolResult" && block.type === "text" && typeof block.text === "string" && block.text.length > TOOL_OUTPUT_MAX_CHARS) {
+      cleaned.push({ ...block, text: truncateMiddle(block.text, TOOL_OUTPUT_MAX_CHARS, null) });
+      continue;
+    }
+    cleaned.push(block);
+  }
+  return cleaned;
+};
+
+const repairToolPairs = list => {
+  const out = [];
+  const pending = new Set();
+  let openAssistantIdx = -1;
+  const closeDangling = () => {
+    if (pending.size === 0 || openAssistantIdx < 0) {
+      pending.clear();
+      openAssistantIdx = -1;
+      return;
+    }
+    const prev = out[openAssistantIdx];
+    const keptCalls = Array.isArray(prev.toolCalls)
+      ? prev.toolCalls.filter(call => call?.id && !pending.has(call.id))
+      : [];
+    const next = { ...prev };
+    if (keptCalls.length > 0) {
+      next.toolCalls = keptCalls;
+    } else {
+      delete next.toolCalls;
+      if (!Array.isArray(next.content) || next.content.every(block => blank(block))) {
+        next.content = [{ type: "text", text: "(interrupted tool call)" }];
+      }
+    }
+    out[openAssistantIdx] = next;
+    pending.clear();
+    openAssistantIdx = -1;
+  };
+  for (const message of list) {
+    if (!message || typeof message !== "object") continue;
+    if (message.role === "assistant") {
+      closeDangling();
+      const calls = Array.isArray(message.toolCalls) ? message.toolCalls.filter(c => c?.id) : [];
+      if (calls.length > 0) {
+        for (const call of calls) pending.add(call.id);
+        openAssistantIdx = out.length;
+        out.push({ ...message, toolCalls: calls });
+      } else {
+        out.push(message);
+      }
+    } else if (message.role === "toolResult") {
+      if (message.toolCallId && pending.has(message.toolCallId)) {
+        pending.delete(message.toolCallId);
+        out.push(message);
+        if (pending.size === 0) openAssistantIdx = -1;
+      }
+    } else {
+      closeDangling();
+      out.push(message);
+    }
+  }
+  closeDangling();
+  return out;
+};
+
+const sanitizeMessages = messages => {
+  const normalized = (Array.isArray(messages) ? messages : []).map(message => {
+    if (!message || typeof message !== "object") return message;
+    const cleaned = sanitizeContent(message.content, message.role);
+    return cleaned === message.content ? message : { ...message, content: cleaned };
+  });
+  return repairToolPairs(nonEmpty(normalized));
+};
+
+const hasVisibleAssistantText = message => {
+  if (!message || message.role !== "assistant") return false;
+  if (typeof message.content === "string") return message.content.trim().length > 0;
+  if (!Array.isArray(message.content)) return false;
+  return message.content.some(block => block?.type === "text" && String(block.text ?? "").trim().length > 0);
+};
+
+const appendFooterToMessage = (message, footer) => {
+  if (!footer) return message;
+  if (typeof message.content === "string") {
+    return { ...message, content: `${message.content}\n\n${footer}` };
+  }
+  if (Array.isArray(message.content)) {
+    return { ...message, content: [...message.content, { type: "text", text: `\n\n${footer}` }] };
+  }
+  return message;
+};
+
+const createHarnessState = () => {
+  let startedAt = Date.now();
+  let spillSeq = 0;
+  let lastUserRef = null;
+  let silentSinceMs = Date.now();
+  let remindersSent = 0;
+  let lastObservedAssistantCount = 0;
+
+  const reset = () => {
+    startedAt = Date.now();
+    lastUserRef = null;
+    silentSinceMs = Date.now();
+    remindersSent = 0;
+    lastObservedAssistantCount = 0;
+  };
+
+  const spillToolResult = event => {
+    const content = event?.content;
+    if (!Array.isArray(content)) return undefined;
+    let changed = false;
+    const outDir = (process.env.CADENCE_PI_OUTPUT_DIR ?? "").trim();
+    const nextContent = content.map(block => {
+      if (block?.type !== "text" || typeof block.text !== "string" || block.text.length <= TOOL_OUTPUT_MAX_CHARS) {
+        return block;
+      }
+      changed = true;
+      let spillPath = null;
+      if (outDir) {
+        try {
+          mkdirSync(outDir, { recursive: true, mode: 0o700 });
+          spillSeq += 1;
+          const filePath = join(outDir, `out-${spillSeq}.txt`);
+          writeFileSync(filePath, block.text, { encoding: "utf8", mode: 0o600 });
+          spillPath = filePath;
+        } catch {
+          spillPath = null;
+        }
+      }
+      return { ...block, text: truncateMiddle(block.text, TOOL_OUTPUT_MAX_CHARS, spillPath) };
+    });
+    return changed ? { content: nextContent } : undefined;
+  };
+
+  const attachMeterAndProgress = (projected, fullSanitized) => {
+    const dropped = Math.max(0, fullSanitized.length - projected.length);
+    const assistants = fullSanitized.filter(m => m?.role === "assistant");
+    if (assistants.length === 0 && dropped === 0) return projected;
+
+    let inTokens = 0;
+    let cachedTokens = 0;
+    let outTokens = 0;
+    let costUsd = 0;
+    let lastContextTokens = 0;
+    for (const msg of assistants) {
+      const u = msg.usage;
+      if (!u || typeof u !== "object") continue;
+      const inp = Number(u.input ?? u.input_tokens ?? 0) || 0;
+      const cached = Number(u.cacheRead ?? u.cache_read ?? u.cached_tokens ?? 0) || 0;
+      const out = Number(u.output ?? u.output_tokens ?? 0) || 0;
+      const total = Number(u.totalTokens ?? (inp + cached + out)) || 0;
+      const cost = Number(u.cost?.total ?? u.cost_usd ?? 0) || 0;
+      inTokens += inp;
+      cachedTokens += cached;
+      outTokens += out;
+      costUsd += cost;
+      if (total > 0) lastContextTokens = total;
+    }
+
+    const parts = [`turn ${assistants.length}`, `messages ${projected.length}/${MESSAGES_MAX}`];
+    if (lastContextTokens > 0) parts.push(`context ${lastContextTokens.toLocaleString("en-US")} tokens`);
+    if (inTokens > 0 || outTokens > 0) {
+      parts.push(`in ${inTokens.toLocaleString("en-US")} (cached ${cachedTokens.toLocaleString("en-US")}) out ${outTokens.toLocaleString("en-US")}`);
+    }
+    if (costUsd > 0) parts.push(`$${costUsd.toFixed(2)}`);
+    const elapsedMin = (Date.now() - startedAt) / 60_000;
+    if (elapsedMin >= 0.1) parts.push(`${elapsedMin.toFixed(1)} min`);
+    if (dropped > 0) parts.push(`windowed (${dropped} dropped)`);
+    let footer = `[cadence-meter] ${parts.join(" | ")}`;
+
+    // Silence-budget progress nudge: count consecutive tool-only assistant turns since last user message or visible text.
+    const lastUserIdx = fullSanitized.findLastIndex(m => m?.role === "user");
+    const currentUserRef = lastUserIdx >= 0 ? fullSanitized[lastUserIdx] : null;
+    if (currentUserRef !== lastUserRef) {
+      lastUserRef = currentUserRef;
+      remindersSent = 0;
+      silentSinceMs = Date.now();
+    }
+    if (assistants.length < lastObservedAssistantCount) {
+      remindersSent = 0;
+    }
+    lastObservedAssistantCount = assistants.length;
+    let silentTurns = 0;
+    for (let i = fullSanitized.length - 1; i > lastUserIdx; i -= 1) {
+      const msg = fullSanitized[i];
+      if (msg?.role !== "assistant") continue;
+      if (hasVisibleAssistantText(msg)) break;
+      if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) silentTurns += 1;
+    }
+    if (silentTurns === 0) {
+      silentSinceMs = Date.now();
+    } else if (
+      remindersSent < MAX_PROGRESS_REMINDERS &&
+      (silentTurns >= SILENT_TURNS_THRESHOLD || Date.now() - silentSinceMs >= SILENT_MS_THRESHOLD)
+    ) {
+      remindersSent += 1;
+      silentSinceMs = Date.now();
+      footer += "\n[cadence-progress] Update the user in one brief sentence with your next finding, plan change, or blocker alongside your next tool call.";
+    }
+
+    // Attach only to the newest toolResult so the opening system/bootstrap and
+    // newest user message remain byte-identical.
+    const tailIdx = projected.findLastIndex(m => m?.role === "toolResult");
+    if (tailIdx < 0) return projected;
+    const next = projected.slice();
+    next[tailIdx] = appendFooterToMessage(next[tailIdx], footer);
+    return next;
+  };
+
+  return { reset, spillToolResult, attachMeterAndProgress };
+};
 
 // CAD-1076: never hand the provider an empty text block. A command that
 // printed nothing, an empty prompt or blank text becomes one stable
@@ -91,11 +354,21 @@ const windowed = (messages, pinned = []) => {
 };
 
 export default function install(pi) {
+  const harness = createHarnessState();
+  pi.on("tool_result", event => harness.spillToolResult(event));
+
   // These semantics were verified on this exact runtime: awaited lifecycle
   // boundaries and synchronous streaming custom-message queue admission.
   // An upgrade must be validated, not silently granted this capability.
   if (VERSION !== "1.0.0") {
-    pi.on("context", event => ({ messages: windowed(nonEmpty(event.messages)) }));
+    pi.on("session_start", harness.reset);
+    pi.on("session_shutdown", harness.reset);
+    pi.on("session_before_switch", harness.reset);
+    pi.on("context", event => {
+      const sanitized = sanitizeMessages(event.messages);
+      const projected = windowed(sanitized);
+      return { messages: harness.attachMeterAndProgress(projected, sanitized) };
+    });
     return;
   }
   let pending = null;
@@ -108,6 +381,7 @@ export default function install(pi) {
     current = null;
     accepting = false;
     seen.clear();
+    harness.reset();
   };
   pi.on("session_start", reset);
   pi.on("session_shutdown", reset);
@@ -131,15 +405,17 @@ export default function install(pi) {
   // or history. The adapter clears the queue before dispatching a successor;
   // this projection also excludes old guidance from every later model input.
   pi.on("context", event => {
-    const projected = nonEmpty(Array.isArray(event.messages) ? event.messages.filter(message =>
+    const filtered = Array.isArray(event.messages) ? event.messages.filter(message =>
       message.role !== "custom" || message.customType !== "cadence-turn-guidance"
-      || (current !== null && message.details?.turn === current)) : []);
+      || (current !== null && message.details?.turn === current)) : [];
+    const sanitized = sanitizeMessages(filtered);
     // The current turn's guidance is authoritative too: pin it, so a turn
     // longer than the window cannot drop the constraints the operator set for
     // work that is still running. Nothing stale is pinned — the filter above
     // admits only this turn's guidance.
-    return { messages: windowed(projected, projected.filter(message =>
-      message.role === "custom" && message.customType === "cadence-turn-guidance")) };
+    const projected = windowed(sanitized, sanitized.filter(message =>
+      message.role === "custom" && message.customType === "cadence-turn-guidance"));
+    return { messages: harness.attachMeterAndProgress(projected, sanitized) };
   });
 
   const receipt = (operation, request, turn, outcome, reason = null) => {
