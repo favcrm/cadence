@@ -11,7 +11,7 @@ import { safeWikiPath, wikiRevisionHref } from "../wiki/citations";
 import { relTime } from "../wiki/history";
 import { statusText, whoLabel } from "../wiki/hosted";
 import { readRevision } from "../wiki/knowledge";
-import { baseName, breadcrumbs, encodePath } from "../wiki/paths";
+import { baseName, breadcrumbs, encodePath, parentPath } from "../wiki/paths";
 import { extOf, kindLabel, previewKind, type PreviewKind } from "../wiki/preview";
 import { filterHits, groupHits, snippetParts, TYPE_FILTERS, type SearchResult, type TypeFilter } from "../wiki/search";
 import { KindIcon, useWikiBlobSource } from "../wiki/shared";
@@ -200,7 +200,7 @@ export default function WikiViewBody({
               <button
                 type="button"
                 className="cv-wiki-crumb"
-                onClick={() => updateWikiView(tabId, { mode: "search", query: "", title: t("Wiki search") })}
+                onClick={() => updateWikiView(tabId, { mode: "folder", path: "", title: t("Wiki") })}
               >
                 <IconWiki size={13} />
                 <span>{t("Wiki")}</span>
@@ -637,6 +637,7 @@ function WikiFolderPane({
 
   const listing = state.listing!;
   const entries = listing.entries ?? [];
+  const upPath = folderPath ? parentPath(folderPath) : null;
 
   return (
     <div className="cv-wiki-folderpane">
@@ -653,16 +654,57 @@ function WikiFolderPane({
         <button
           type="button"
           className="btn btn-ghost"
-          onClick={() => updateWikiView(tabId, { mode: "search", query: "", scope: folderPath, title: `Search ${baseName(folderPath)}` })}
+          onClick={() =>
+            updateWikiView(tabId, {
+              mode: "search",
+              query: "",
+              scope: folderPath || undefined,
+              title: folderPath ? `Search ${baseName(folderPath)}` : t("Wiki search"),
+            })
+          }
         >
-          <IconSearch size={13} /> {t("Search this folder")}
+          <IconSearch size={13} /> {folderPath ? t("Search this folder") : t("Search wiki")}
         </button>
       </div>
 
-      {entries.length === 0 ? (
-        <p className="cv-wiki-empty">{t("This folder is empty.")}</p>
-      ) : (
+      {upPath !== null || entries.length > 0 ? (
         <ul className="cv-wiki-entrylist" aria-label={t("Folder contents")}>
+          {upPath !== null ? (
+            <li key="..">
+              <button
+                type="button"
+                className="cv-wiki-entryrow cv-wiki-uprow"
+                data-wiki-up=""
+                aria-label={upPath ? t("Up to {path}").replace("{path}", upPath) : t("Up to Wiki")}
+                onClick={() =>
+                  updateWikiView(tabId, {
+                    mode: "folder",
+                    path: upPath,
+                    title: upPath ? `${baseName(upPath)}/` : t("Wiki"),
+                  })
+                }
+              >
+                <span className="cv-wiki-entryleft">
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden
+                  >
+                    <path d="M6.5 3.5 3 7l3.5 3.5" />
+                    <path d="M3 7h6.5a3.5 3.5 0 0 1 3.5 3.5V12" />
+                  </svg>
+                  <span className="cv-wiki-entryname">..</span>
+                </span>
+                <span className="cv-wiki-entrymeta">{upPath || t("Wiki")}</span>
+              </button>
+            </li>
+          ) : null}
           {entries.map((entry) => (
             <li key={entry.path}>
               <button
@@ -672,7 +714,7 @@ function WikiFolderPane({
                   updateWikiView(tabId, {
                     mode: entry.kind === "dir" ? "folder" : "file",
                     path: entry.path,
-                    title: entry.name,
+                    title: entry.kind === "dir" ? `${entry.name}/` : entry.name,
                   })
                 }
               >
@@ -689,7 +731,11 @@ function WikiFolderPane({
             </li>
           ))}
         </ul>
-      )}
+      ) : null}
+
+      {entries.length === 0 ? (
+        <p className="cv-wiki-empty">{t("This folder is empty.")}</p>
+      ) : null}
     </div>
   );
 }

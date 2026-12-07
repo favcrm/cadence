@@ -1201,6 +1201,15 @@
   gap: 10px;
 }
 
+.cv-wiki-uprow {
+  background: transparent;
+  color: var(--color-ink-300);
+}
+
+.cv-wiki-uprow .cv-wiki-entryname {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+}
+
 .wikihit-top {
   display: flex;
   flex-wrap: wrap;
