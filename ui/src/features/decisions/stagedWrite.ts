@@ -904,7 +904,7 @@ function parseAgentProfileCreateProposal(input: Record<string, unknown>, rowReas
         const s = str(item);
         if (s) knowledgeFiles.push({ path: visible(s.trim()), summary: null });
       } else if (isRecord(item)) {
-        const path = str(item.path) ?? str(item.name) ?? str(item.title);
+        const path = str(item.filename) ?? str(item.path) ?? str(item.name) ?? str(item.title);
         if (!path) continue;
         const content = str(item.summary) ?? str(item.description);
         knowledgeFiles.push({

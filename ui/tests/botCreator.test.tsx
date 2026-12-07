@@ -177,12 +177,20 @@ async function main() {
       responsibilities: "Draft overdue invoice follow-ups.",
       enabled_tools: [],
       allowed_apps: ["accounting"],
+      knowledge_files: [
+        { filename: "smoke-faq.md", content: "# Smoke FAQ\n\nReversible E2E." },
+      ],
     },
   });
   const customProposal = customParsed?.agentProfileCreate;
   assert(customParsed !== null && customProposal !== undefined, "parses custom create row");
   eq(customProposal!.catalogue, null, "custom row has null catalogue");
   eq(customProposal!.allowedApps, ["accounting"], "falls back to allowed_apps when app_links omitted");
+  eq(
+    customProposal!.knowledgeFiles,
+    [{ path: "smoke-faq.md", summary: null }],
+    "parses object knowledge_files entries with filename",
+  );
 
   // ---- 2. turnText labels & subject ----
   eq(toolLabel("agent_profile_propose_create"), "Propose new agent", "toolLabel maps agent_profile_propose_create");
@@ -245,6 +253,19 @@ async function main() {
     });
     const detailsAfter = host.querySelector("details.rc-hire-adv") as HTMLDetailsElement | null;
     assert(detailsAfter !== null && detailsAfter.open, "preserves details.rc-hire-adv open state across re-renders");
+
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          EnsureLocaleProvider,
+          null,
+          React.createElement(AgentProfileCreatePreview, { proposal: customProposal! }),
+        ),
+      );
+    });
+    const customChips = text(host.querySelector("[data-agent-create-chips]"));
+    assert(customChips.includes("1 knowledge file"), "renders 1 knowledge file pill for filename entries");
+    assert(text(host).includes("smoke-faq.md"), "renders parsed knowledge file path inside details");
 
     // Verify TurnStagedCards integrates preview cleanly
     const decisionsSnap = {
