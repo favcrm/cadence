@@ -323,15 +323,14 @@ export default function MemberChat({
   // wired to the canvas and the Browser tab explicitly.
   const conversationId = surface?.conversation ?? null;
   const available = surface?.ok === true;
-  const requestedViews = useRef<{ conversation: string; latest: string; turns: Set<string> } | null>(null);
+  const requestedViews = useRef<{ conversation: string; turns: Set<string> } | null>(null);
   const rememberViewRequest = useCallback((message: string) => {
     if (!conversationId) return;
     const current = requestedViews.current;
     if (current?.conversation === conversationId) {
       current.turns.add(message);
-      current.latest = message;
     } else {
-      requestedViews.current = { conversation: conversationId, latest: message, turns: new Set([message]) };
+      requestedViews.current = { conversation: conversationId, turns: new Set([message]) };
     }
   }, [conversationId]);
   const agentSurfaceScope = useAgentSurfaceScope(
@@ -452,11 +451,6 @@ export default function MemberChat({
       stream.close();
     };
   }, [conversationId, store, available, feedRevision, applyMemberStreamSnapshot]);
-  // A requested view can open beside the chat on a wide layout. All
-  // other cards, and all narrow layouts, keep the explicit Open action.
-  const localViewRequests = requestedViews.current?.conversation === conversationId ? requestedViews.current : undefined;
-  const autoOpenViews = !readOnly && localViewRequests && typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches;
-  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey, items, loaded, running: null, localViewRequests, autoOpen: autoOpenViews ? "views" : false });
   // Browser activity still follows the last stored item when the feed is down.
   const tail = [...items].reverse().find((i) => !["system", "artifact", "image", "video", "hire", "share", "context_receipt"].includes(i.type));
   const turnOpen = tail !== undefined && tail.type !== "answer" && !(tail.type === "pending" && tail.pending.state === "failed");
@@ -526,6 +520,7 @@ export default function MemberChat({
     (message: string, text: string, refs?: ThreadRef[], attachments?: PendingAttachment[], conversation?: string) => {
       if (refs?.some((ref) => ref.kind === "surface")) {
         if (readOnly || !available || !conversation || conversation !== conversationId) return;
+        rememberViewRequest(message);
         void sendToAssistant(scope, text, message, undefined, attachments, { refs, conversation }).then(() => engage());
       } else {
         rememberViewRequest(message);
@@ -539,9 +534,10 @@ export default function MemberChat({
     draftScope: scope,
     send: (text: string, message: string, ref: ThreadRef) => {
       if (readOnly || !available || !conversationId || store.get().data?.conversation !== conversationId) return;
+      rememberViewRequest(message);
       void sendToAssistant(scope, text, message, undefined, undefined, { refs: [ref], conversation: conversationId }).then(() => engage());
     },
-  }), [readOnly, available, conversationId, thread.data?.conversation, store, scope, engage]);
+  }), [readOnly, available, conversationId, thread.data?.conversation, store, scope, engage, rememberViewRequest]);
   const onDiscard = useCallback(
     (message: string) => memberWrite(store, (s) => ({ ...(s ?? { exists: true, entries: [], pending: [] }), pending: (s?.pending ?? []).filter((p) => p.message !== message) })),
     [store],
@@ -663,6 +659,11 @@ export default function MemberChat({
     setActivityFeed({ revision: feedRevision, turn: { ...activity, sendMessage: message } });
   }
   const running = workingItem === null ? null : itemMessage(workingItem);
+  // A requested view can open beside the chat on a wide layout. All
+  // other cards, and all narrow layouts, keep the explicit Open action.
+  const localViewRequests = requestedViews.current?.conversation === conversationId ? requestedViews.current?.turns : undefined;
+  const autoOpenViews = !readOnly && localViewRequests && typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches;
+  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey, items, loaded, running: localViewRequests && !replied ? message : null, localViewRequests, autoOpen: autoOpenViews ? "views" : false });
   const runningUnnamed = workingItem !== null && running === null;
   const openingItem = workingItem !== null && inFlightTurnKey(shown, running, runningUnnamed) === null
     ? workingItem
