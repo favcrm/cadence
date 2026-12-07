@@ -9,6 +9,7 @@ const TOOL_OUTPUT_MAX_CHARS = 32000;
 const SILENT_TURNS_THRESHOLD = 5;
 const SILENT_MS_THRESHOLD = 60_000;
 const MAX_PROGRESS_REMINDERS = 3;
+const PRUNE_TARGET = 70;
 
 const truncateMiddle = (text, limit = TOOL_OUTPUT_MAX_CHARS, spillPath = null) => {
   if (typeof text !== "string" || text.length <= limit) return text;
@@ -45,23 +46,35 @@ const isValidImageBlock = block =>
   typeof block?.mimeType === "string" &&
   block.mimeType.trim().length > 0;
 
-const sanitizeContent = (content, role) => {
+const sanitizeContent = (content, role, stripForeignThinking = false) => {
   if (!Array.isArray(content)) return content;
   const cleaned = [];
+  let modified = false;
   for (const block of content) {
-    if (!block || typeof block !== "object") continue;
-    if (block.type === "thinking" && !String(block.thinking ?? "").trim()) continue;
+    if (!block || typeof block !== "object") {
+      modified = true;
+      continue;
+    }
+    if (block.type === "thinking") {
+      const emptyThinking = !String(block.thinking ?? "").trim();
+      if (emptyThinking || stripForeignThinking) {
+        modified = true;
+        continue;
+      }
+    }
     if (block.type === "image" && !isValidImageBlock(block)) {
       cleaned.push({ type: "text", text: "[image omitted: malformed attachment]" });
+      modified = true;
       continue;
     }
     if (role === "toolResult" && block.type === "text" && typeof block.text === "string" && block.text.length > TOOL_OUTPUT_MAX_CHARS) {
       cleaned.push({ ...block, text: truncateMiddle(block.text, TOOL_OUTPUT_MAX_CHARS, null) });
+      modified = true;
       continue;
     }
     cleaned.push(block);
   }
-  return cleaned;
+  return modified ? cleaned : content;
 };
 
 const repairToolPairs = list => {
@@ -118,13 +131,46 @@ const repairToolPairs = list => {
   return out;
 };
 
+const msgCutKey = message => {
+  if (!message || typeof message !== "object") return null;
+  const callIds = Array.isArray(message.toolCalls) ? message.toolCalls.map(c => c?.id ?? "") : [];
+  return JSON.stringify([message.role ?? "", callIds, message.toolCallId ?? "", message.content ?? ""]);
+};
+const msgModelKey = message => {
+  const model = message?.model ?? message?.provider ?? message?.api;
+  return typeof model === "string" && model.trim() ? model.trim() : null;
+};
+
 const sanitizeMessages = messages => {
-  const normalized = (Array.isArray(messages) ? messages : []).map(message => {
+  const raw = Array.isArray(messages) ? messages : [];
+  let latestModel = null;
+  for (let i = raw.length - 1; i >= 0; i -= 1) {
+    if (raw[i]?.role === "assistant") {
+      latestModel = msgModelKey(raw[i]);
+      if (latestModel) break;
+    }
+  }
+  const normalized = raw.map(message => {
     if (!message || typeof message !== "object") return message;
-    const cleaned = sanitizeContent(message.content, message.role);
+    const mKey = message.role === "assistant" ? msgModelKey(message) : null;
+    const foreignThinking = Boolean(latestModel && mKey && mKey !== latestModel);
+    const cleaned = sanitizeContent(message.content, message.role, foreignThinking);
     return cleaned === message.content ? message : { ...message, content: cleaned };
   });
   return repairToolPairs(nonEmpty(normalized));
+};
+
+const isRecoverableHistoryError = errorText => {
+  const lower = String(errorText ?? "").toLowerCase();
+  if (!lower) return false;
+  return (
+    lower.includes("400") ||
+    lower.includes("422") ||
+    lower.includes("invalid_request") ||
+    lower.includes("thinking") ||
+    lower.includes("signature") ||
+    lower.includes("image")
+  );
 };
 
 const hasVisibleAssistantText = message => {
@@ -152,6 +198,11 @@ const createHarnessState = () => {
   let silentSinceMs = Date.now();
   let remindersSent = 0;
   let lastObservedAssistantCount = 0;
+  let stableCutKey = null;
+  let lastGoodMessages = null;
+  let lastProjected = null;
+  let hadToolInTurn = false;
+  let rollbackNextContext = false;
 
   const reset = () => {
     startedAt = Date.now();
@@ -159,9 +210,50 @@ const createHarnessState = () => {
     silentSinceMs = Date.now();
     remindersSent = 0;
     lastObservedAssistantCount = 0;
+    stableCutKey = null;
+    lastGoodMessages = null;
+    lastProjected = null;
+    hadToolInTurn = false;
+    rollbackNextContext = false;
+  };
+
+  const markTurnStart = () => {
+    hadToolInTurn = false;
+  };
+
+  const noteTurnEnd = event => {
+    const msg = event?.message;
+    const stopReason = msg?.stopReason ?? event?.stopReason ?? null;
+    const errText = event?.error ?? msg?.errorMessage ?? msg?.error ?? "";
+    const wasToolTurn = hadToolInTurn;
+    hadToolInTurn = false;
+    if ((stopReason === "error" || isRecoverableHistoryError(errText)) && !wasToolTurn && lastGoodMessages) {
+      rollbackNextContext = true;
+    } else if (stopReason !== "error" && !errText && lastProjected) {
+      lastGoodMessages = lastProjected;
+    }
+  };
+
+  const applyRollbackIfDue = rawMessages => {
+    const list = Array.isArray(rawMessages) ? rawMessages : [];
+    if (!rollbackNextContext || !lastGoodMessages) return list;
+    rollbackNextContext = false;
+    const tailUser = list.findLast(m => m?.role === "user");
+    const lastGoodTail = lastGoodMessages.at(-1);
+    const hasTail = tailUser && lastGoodTail === tailUser;
+    return hasTail || !tailUser ? lastGoodMessages : [...lastGoodMessages, tailUser];
+  };
+
+  const projectWindow = (messages, pinned = []) => {
+    const res = windowed(messages, pinned, stableCutKey);
+    stableCutKey = res.cutKey;
+    lastProjected = res.messages;
+    if (lastGoodMessages === null) lastGoodMessages = res.messages;
+    return res.messages;
   };
 
   const spillToolResult = event => {
+    hadToolInTurn = true;
     const content = event?.content;
     if (!Array.isArray(content)) return undefined;
     let changed = false;
@@ -263,7 +355,7 @@ const createHarnessState = () => {
     return next;
   };
 
-  return { reset, spillToolResult, attachMeterAndProgress };
+  return { reset, markTurnStart, noteTurnEnd, applyRollbackIfDue, spillToolResult, projectWindow, attachMeterAndProgress };
 };
 
 // CAD-1076: never hand the provider an empty text block. A command that
@@ -294,14 +386,13 @@ const nonEmpty = messages => (Array.isArray(messages) ? messages : []).map(messa
 const MESSAGES_MAX = 100;
 const MESSAGES_KEEP = MESSAGES_MAX - 10;
 
-// Keep the opening messages, the newest user message and the current turn's
-// guidance, plus the newest window, dropping whole older messages. The window
-// never opens on a tool result and never crosses the published maximum: a
-// result is kept with the assistant call that produced it, and a round the
-// maximum cannot carry is left out whole rather than sent in part.
-const windowed = (messages, pinned = []) => {
+// Prefix-stable hysteresis windowing: pass through until `MESSAGES_KEEP`,
+// then batch-prune older rounds down to `PRUNE_TARGET` and reuse that cut
+// boundary across subsequent turns so KV-cache prefixes stay unchanged while
+// never crossing `MESSAGES_MAX` or splitting tool call/result pairs.
+const windowed = (messages, pinned = [], stableCutKey = null) => {
   const list = Array.isArray(messages) ? messages : [];
-  if (list.length <= MESSAGES_KEEP) return list;
+  if (list.length <= MESSAGES_KEEP) return { messages: list, cutKey: null };
   let head = 0;
   while (head < list.length && ["system", "developer"].includes(list[head]?.role)) head += 1;
   // The opening message (the master's bootstrap, a worker's task), the newest
@@ -316,7 +407,23 @@ const windowed = (messages, pinned = []) => {
       break;
     }
   }
-  const room = Math.max(MESSAGES_KEEP - head - anchored.size, 1);
+  const carriedFor = cutIdx => [...anchored]
+    .filter(message => list.indexOf(message) >= head && list.indexOf(message) < cutIdx)
+    .sort((a, b) => list.indexOf(a) - list.indexOf(b));
+
+  const cutIdx = stableCutKey ? list.findIndex(m => msgCutKey(m) === stableCutKey) : -1;
+  if (cutIdx >= head && list[cutIdx]?.role !== "toolResult") {
+    const carried = carriedFor(cutIdx);
+    const total = head + carried.length + (list.length - cutIdx);
+    if (total <= MESSAGES_KEEP) {
+      return {
+        messages: [...list.slice(0, head), ...carried, ...list.slice(cutIdx)],
+        cutKey: stableCutKey,
+      };
+    }
+  }
+
+  const target = Math.max(PRUNE_TARGET - head - anchored.size, 1);
   const hard = Math.max(MESSAGES_MAX - head - anchored.size, 2);
   // The unit that ends at `end`: a run of results comes with the call that
   // produced it, and a run whose call is gone is not whole and never kept.
@@ -335,9 +442,9 @@ const windowed = (messages, pinned = []) => {
   while (start > head) {
     const unit = unitEndingAt(start);
     const size = start - unit.start;
-    // The newest unit may spend the margin up to the published maximum; the
-    // older ones stay inside the window.
-    if (unit.whole && used + size <= (used === 0 ? hard : room)) {
+    // Batch down to `target` (PRUNE_TARGET), while letting a single newest
+    // round use the `hard` margin up to `MESSAGES_MAX`.
+    if (unit.whole && used + size <= (used === 0 ? hard : target)) {
       start = unit.start;
       used += size;
       continue;
@@ -347,10 +454,12 @@ const windowed = (messages, pinned = []) => {
     end = unit.start;
     start = unit.start;
   }
-  const carried = [...anchored]
-    .filter(message => list.indexOf(message) >= head && list.indexOf(message) < start)
-    .sort((a, b) => list.indexOf(a) - list.indexOf(b));
-  return [...list.slice(0, head), ...carried, ...list.slice(start, end)];
+  const carried = carriedFor(start);
+  const cutKey = start < end ? msgCutKey(list[start]) : null;
+  return {
+    messages: [...list.slice(0, head), ...carried, ...list.slice(start, end)],
+    cutKey,
+  };
 };
 
 export default function install(pi) {
@@ -364,9 +473,12 @@ export default function install(pi) {
     pi.on("session_start", harness.reset);
     pi.on("session_shutdown", harness.reset);
     pi.on("session_before_switch", harness.reset);
+    pi.on("turn_end", harness.noteTurnEnd);
+    pi.on("agent_end", harness.noteTurnEnd);
     pi.on("context", event => {
-      const sanitized = sanitizeMessages(event.messages);
-      const projected = windowed(sanitized);
+      const recovered = harness.applyRollbackIfDue(event.messages);
+      const sanitized = sanitizeMessages(recovered);
+      const projected = harness.projectWindow(sanitized);
       return { messages: harness.attachMeterAndProgress(projected, sanitized) };
     });
     return;
@@ -393,27 +505,35 @@ export default function install(pi) {
       pending = null;
     }
     accepting = false;
+    harness.markTurnStart();
   });
   pi.on("turn_start", () => { accepting = current !== null; });
   // Closing admission at turn_end, not only agent_settled, prevents input
   // during the final asynchronous listener/drain window. Load this guard
   // before other extensions whose turn_end handlers might yield to I/O.
-  pi.on("turn_end", () => { accepting = false; });
-  pi.on("agent_end", () => { accepting = false; });
+  pi.on("turn_end", event => {
+    accepting = false;
+    harness.noteTurnEnd(event);
+  });
+  pi.on("agent_end", event => {
+    accepting = false;
+    harness.noteTurnEnd(event);
+  });
   pi.on("agent_settled", reset);
   // Cancellation may leave an accepted message unconsumed in the core queue
   // or history. The adapter clears the queue before dispatching a successor;
   // this projection also excludes old guidance from every later model input.
   pi.on("context", event => {
-    const filtered = Array.isArray(event.messages) ? event.messages.filter(message =>
+    const recovered = harness.applyRollbackIfDue(event.messages);
+    const filtered = recovered.filter(message =>
       message.role !== "custom" || message.customType !== "cadence-turn-guidance"
-      || (current !== null && message.details?.turn === current)) : [];
+      || (current !== null && message.details?.turn === current));
     const sanitized = sanitizeMessages(filtered);
     // The current turn's guidance is authoritative too: pin it, so a turn
     // longer than the window cannot drop the constraints the operator set for
     // work that is still running. Nothing stale is pinned — the filter above
     // admits only this turn's guidance.
-    const projected = windowed(sanitized, sanitized.filter(message =>
+    const projected = harness.projectWindow(sanitized, sanitized.filter(message =>
       message.role === "custom" && message.customType === "cadence-turn-guidance"));
     return { messages: harness.attachMeterAndProgress(projected, sanitized) };
   });
