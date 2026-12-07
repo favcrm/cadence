@@ -510,6 +510,28 @@ export interface MemberAssistantMemoryUndoResult {
   applies: "next_turn";
 }
 
+export type MorningBriefScheduleDays = "weekdays" | "daily";
+
+export interface MemberAssistantMorningBrief {
+  enabled: boolean;
+  time: string;
+  days: MorningBriefScheduleDays;
+  timezone: string;
+  is_default: boolean;
+  next_due_at: number | null;
+  last_sent_date: string | null;
+}
+
+export interface MemberAssistantMorningBriefResult {
+  brief: MemberAssistantMorningBrief;
+}
+
+export interface MemberAssistantMorningBriefSetRequest {
+  enabled?: boolean;
+  time?: string;
+  days?: MorningBriefScheduleDays;
+}
+
 export { ApiError } from "./apiError";
 
 const conditional = new ConditionalGet(
@@ -1422,6 +1444,14 @@ export const api = {
    *  one `.memory-history.jsonl` change. */
   memberAssistMemoryUndo: (history_id: string) =>
     post<MemberAssistantMemoryUndoResult>(`/api/member-assistant/memory-undo`, { history_id }),
+  /** CAD-3091: `POST /api/member-assistant/morning-brief-get` — read the
+   *  signed-in user's Daily Morning Brief preference. */
+  memberAssistMorningBriefGet: () =>
+    post<MemberAssistantMorningBriefResult>(`/api/member-assistant/morning-brief-get`, {}),
+  /** CAD-3091: `POST /api/member-assistant/morning-brief-set` — update the
+   *  signed-in user's Daily Morning Brief preference. */
+  memberAssistMorningBriefSet: (body: MemberAssistantMorningBriefSetRequest) =>
+    post<MemberAssistantMorningBriefResult>(`/api/member-assistant/morning-brief-set`, body),
   /** `GET /api/app-installations/<id>/chat-descriptor` (CAD-1110): the installed
    *  package's `app-chat.json`, pinned to the digest its install consented to. A
    *  404 means no descriptor (plain shared chat). */

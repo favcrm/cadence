@@ -717,16 +717,16 @@ async function main() {
   const servedHost = document.createElement("div");
   document.body.append(servedHost);
   const servedRoot = createRoot(servedHost);
-  const mountServed = async (alias: string, section: typeof tab, roster: typeof state, operator = true) => {
+  const mountServed = async (alias: string, section: typeof tab, roster: typeof state, operator = true, hostedBoard = true) => {
     await React.act(() =>
       servedRoot.render(
         React.createElement(NavigationProvider, {
           adapter: hostNavigation,
           children: React.createElement(LocaleProvider, null, React.createElement(Agents, {
-            key: `${alias}:${section}:${roster.status}:${operator}`,
+            key: `${alias}:${section}:${roster.status}:${operator}:${hostedBoard}`,
             operator,
             onRetryAccess: () => {},
-            hostedBoard: true,
+            hostedBoard,
             state: roster,
             issues: issueState,
             open: alias,
@@ -799,7 +799,13 @@ async function main() {
   await mountServed("dev", "history", liveRoster);
   assert(servedHost.textContent?.includes(NOT_RECORDED), "a known agent's history says it isn't recorded");
   assert(!servedHost.querySelector(".rc-cats"), "no filters over a history the board doesn't keep");
-  await mountServed("dev", "settings", liveRoster);
+  await mountServed("dev", "settings", liveRoster, true, true);
+  assert(
+    !servedHost.querySelector("button[aria-label='Agent settings']") &&
+      !document.querySelector("[data-drawer='agent-settings']"),
+    "hosted boards omit the dead Agent settings gear and drawer",
+  );
+  await mountServed("dev", "settings", liveRoster, true, false);
   assert(document.querySelector("[data-drawer='agent-settings']")?.textContent?.includes("doesn’t report runtime details"), "the runtime section says what is actually missing");
   assert(!servedHost.querySelector("main.agents-page button:disabled"), "nothing on the page is a disabled promise");
   // A 501 for another reason, such as an outdated daemon, is an ordinary failure.
@@ -868,13 +874,13 @@ async function main() {
   rolesPayload = null;
   // A failed read inside the gear drawer recovers there: the page's Retry is behind its scrim.
   const gearDrawer = () => document.querySelector("[data-drawer='agent-settings']");
-  await mountServed("dev", "settings", liveRoster);
+  await mountServed("dev", "settings", liveRoster, true, false);
   assert(gearDrawer()?.textContent?.includes("Access unavailable"), "a failed access read says so");
   accessPayload = { grants: [], connections: [], custody: null };
   await clickRetry(gearDrawer());
   assert(gearDrawer()?.textContent?.includes("holds no connection grants"), "Retry re-reads connection access");
   failDetail = true;
-  await mountServed("stopped", "settings", liveRoster);
+  await mountServed("stopped", "settings", liveRoster, true, false);
   assert(!gearDrawer()?.textContent?.includes("No callable capability"), "a failed detail read is not an empty capability list");
   failDetail = false;
   await clickRetry(gearDrawer());

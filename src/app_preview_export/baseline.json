@@ -25,7 +25,7 @@
     },
     {
       "path": "ui/src/lib/api.ts",
-      "sha256": "1136a73384706f31245311ba43c820e486b9b39f50945b96786731e1f424ae41"
+      "sha256": "df89ca1169e40ab5a8b5594db9461051e557ac3c96158063818b3a61f16c35d0"
     },
     {
       "path": "ui/src/lib/conditionalGet.ts",

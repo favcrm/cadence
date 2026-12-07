@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import { navigate } from "../../lib/useLocation";
+import { requestComposerFocus, setComposerDraft } from "../app-shell/chat/composerStore";
 import Button from "../../ui/Button";
 import { IconSettings } from "../../ui/icons";
 import { WriteGate } from "../auth/WriteGate";
@@ -253,6 +254,27 @@ export default function AgentPage({
     setRetry((r) => r + 1);
     if (!observed) onRetryRoster();
   };
+  const isMaster = companyMaster || alias === MASTER;
+  const showHomeCta = isMaster && !hired && !mailbox;
+  const showChannelsCta = !isMaster && !mailbox && Boolean(profile && isShareableAgent(profile));
+  const showHandle = !isMaster && !mailbox && (hired !== undefined || Boolean(profile && isShareableAgent(profile)));
+  const unknownOverview501 = section === "overview" && rosterLoaded && !hired && !profile && notServed;
+  const writable = operator === true && boardBlock === null && !rosterStale;
+  const guidedSetupPrompt = (doc.draft ?? doc.served ?? "").trim()
+    ? t("Help me review and refine our Company Master instructions.")
+    : t("Help me set up our Company Master instructions step by step — ask me about our business, tone, and approval boundaries.");
+  const onGuidedSetup =
+    showHomeCta && writable
+      ? () => {
+          setComposerDraft("home", guidedSetupPrompt);
+          navigate("/");
+          requestComposerFocus("home");
+          if (typeof requestAnimationFrame === "function") {
+            requestAnimationFrame(() => requestComposerFocus("home"));
+          }
+        }
+      : undefined;
+
   const otherAliases = profiles
     .map((p) => p.alias)
     .filter((other) => other.trim().toLowerCase() !== alias.trim().toLowerCase());
@@ -274,7 +296,7 @@ export default function AgentPage({
       navigate(`/agents/${encodeURIComponent(nextAlias)}`);
     },
     operator: operator === true,
-    writable: operator === true && boardBlock === null && !rosterStale,
+    writable,
     // Why the page is read-only, from what it already knows; null when it isn't.
     readOnlyReason:
       operator === false
@@ -292,6 +314,10 @@ export default function AgentPage({
     roleRead: roles.data || (hired && !hired.catalogue) ? "read" : roles.error ? "failed" : "reading",
     retryRole: roles.retry,
     doc,
+    instructionsPlaceholder: showHomeCta
+      ? t("Write shared rules, tone, and approval boundaries for your workspace…")
+      : t("Write role instructions, workflow steps, and boundaries for this agent…"),
+    onGuidedSetup,
   };
 
   const cloudCards = (
@@ -402,11 +428,6 @@ export default function AgentPage({
     : [categoryText ?? a?.role ?? observed?.role ?? t("Agent"), badge?.label, t("runs on {where}").replace("{where}", () => where)]
         .filter(Boolean)
         .join(" · ");
-  const isMaster = companyMaster || alias === MASTER;
-  const showHomeCta = isMaster && !hired && !mailbox;
-  const showChannelsCta = !isMaster && !mailbox && Boolean(profile && isShareableAgent(profile));
-  const showHandle = !isMaster && !mailbox && (hired !== undefined || Boolean(profile && isShareableAgent(profile)));
-  const unknownOverview501 = section === "overview" && rosterLoaded && !hired && !profile && notServed;
 
   return (
     <main className="agents-page px-4 lg:px-8 pt-6 pb-9 w-full">
@@ -422,18 +443,38 @@ export default function AgentPage({
           size={48}
         />
         <div className="min-w-0">
-          <h1>{alias}</h1>
-          <div className="ap-sub">
-            {showHandle && (
-              <>
-                <span className="num" data-agent-handle="">@{alias}</span>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
-            <span>{manageSubline}</span>
-          </div>
+          {isMaster && boardIsHosted ? (
+            <>
+              <div className="ap-hero-title-row">
+                <h1>{t("Company Master")}</h1>
+                <span className="sk-owner-chip">{t("Company · Owners only")}</span>
+                {lifecycle === "active" && (
+                  <span className="ap-running-pill" role="status">
+                    <span className="rc-dot" aria-hidden="true" />
+                    {t("Running")}
+                  </span>
+                )}
+              </div>
+              <div className="ap-sub">
+                <span>{t("Shared company rules, tone, and approval guardrails for your workspace.")}</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <h1>{alias}</h1>
+              <div className="ap-sub">
+                {showHandle && (
+                  <>
+                    <span className="num" data-agent-handle="">@{alias}</span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
+                <span>{manageSubline}</span>
+              </div>
+            </>
+          )}
         </div>
-        {(showHomeCta || showChannelsCta || (!isCloud && !mailbox)) && (
+        {(showHomeCta || showChannelsCta || (!boardIsHosted && !isCloud && !mailbox)) && (
           <div className="ap-acts">
             {showHomeCta && (
               <Button variant="primary" size="sm" href="/">
@@ -445,7 +486,7 @@ export default function AgentPage({
                 {t("Mention in channel")}
               </Button>
             )}
-            {!isCloud && !mailbox && (
+            {!boardIsHosted && !isCloud && !mailbox && (
               <Button variant="ghost" size="sm" aria-label={t("Agent settings")} title={t("Settings")} onClick={() => setGear(true)}>
                 <IconSettings />
               </Button>
@@ -537,7 +578,7 @@ export default function AgentPage({
               <AgentTabBody key={`${alias}:${section}`} tab={section} c={ctx} />
             )}
           </div>
-          {(gear || tab === "settings") && (
+          {!boardIsHosted && (gear || tab === "settings") && (
             <AgentSettingsDrawer
               c={ctx}
               onClose={() => {
