@@ -5,6 +5,7 @@
 //! variant fails compilation until it is assigned to one family.
 
 use super::*;
+use crate::cli::commands::WorktreeAction;
 
 mod admin;
 mod agents;
@@ -1046,7 +1047,67 @@ fn try_run_offline_local_command(cli: &Cli) -> Result<Option<i32>> {
     {
         return app::run_inspect(source, *json).map(Some);
     }
+    if let Commands::Worktree { action } = &cli.command {
+        let state_dir = match cli.state_dir.clone() {
+            Some(dir) => dir,
+            None => cadence_agent::home::state_dir()?,
+        };
+        return run_worktree_snapshots(&state_dir, action).map(Some);
+    }
     Ok(None)
+}
+
+pub(super) fn run_worktree_snapshots(state_dir: &Path, action: &WorktreeAction) -> Result<i32> {
+    let resolve_wd = |opt: Option<&PathBuf>| -> Result<PathBuf> {
+        match opt {
+            Some(p) => Ok(p.clone()),
+            None => std::env::current_dir().map_err(Into::into),
+        }
+    };
+    match action {
+        WorktreeAction::Snapshots { workdir, json } => {
+            let wd = resolve_wd(workdir.as_ref())?;
+            let records = cadence_agent::turn_snapshot::list(state_dir, &wd)?;
+            if *json {
+                print_json(&json!({ "workdir": wd, "snapshots": records }));
+            } else if records.is_empty() {
+                print_line("no turn snapshots recorded");
+            } else {
+                for r in &records {
+                    print_line(&format!(
+                        "{}  {}  {} files (+{} -{})  {}..{}",
+                        r.message_id,
+                        r.alias,
+                        r.files_changed,
+                        r.insertions,
+                        r.deletions,
+                        &r.before_sha[..r.before_sha.len().min(8)],
+                        &r.after_sha[..r.after_sha.len().min(8)],
+                    ));
+                }
+            }
+            Ok(0)
+        }
+        WorktreeAction::SnapshotDiff { turn_id, workdir } => {
+            let wd = resolve_wd(workdir.as_ref())?;
+            let patch = cadence_agent::turn_snapshot::diff(state_dir, &wd, turn_id)?;
+            print_text(&patch);
+            Ok(0)
+        }
+        WorktreeAction::SnapshotUndo {
+            turn_id,
+            workdir,
+            force,
+        } => {
+            let wd = resolve_wd(workdir.as_ref())?;
+            let out = cadence_agent::turn_snapshot::undo(state_dir, &wd, turn_id, *force)?;
+            print_line(&format!(
+                "undid {} (restored {}, removed {})",
+                out.message_id, out.restored_files, out.removed_files
+            ));
+            Ok(0)
+        }
+    }
 }
 
 fn resolve_cli_org(cli: &Cli, tracker: Option<PathBuf>) -> Result<org::Resolved> {
@@ -1256,6 +1317,7 @@ pub(crate) fn dispatch(state_dir: PathBuf, command: Commands) -> Result<i32> {
         | Commands::Session { .. }
         | Commands::Audit { .. }
         | Commands::Approve { .. }
-        | Commands::Overview { .. } => issues::dispatch(state_dir, command),
+        | Commands::Overview { .. }
+        | Commands::Worktree { .. } => issues::dispatch(state_dir, command),
     }
 }
