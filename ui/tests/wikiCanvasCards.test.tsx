@@ -469,6 +469,35 @@ async function main() {
       );
     }
     if (url.startsWith("/api/wiki/ls")) {
+      const lsPath = new URL(url, "http://localhost").searchParams.get("path") ?? "";
+      if (lsPath === "global/empty") {
+        return new Response(
+          JSON.stringify({ path: "global/empty", kind: "dir", writable: true, entries: [] }),
+          { status: 200 },
+        );
+      }
+      if (lsPath === "global") {
+        return new Response(
+          JSON.stringify({
+            path: "global",
+            kind: "dir",
+            writable: true,
+            entries: [{ name: "runbooks", path: "global/runbooks", kind: "dir" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (lsPath === "") {
+        return new Response(
+          JSON.stringify({
+            path: "",
+            kind: "dir",
+            writable: true,
+            entries: [{ name: "global", path: "global", kind: "dir" }],
+          }),
+          { status: 200 },
+        );
+      }
       return new Response(
         JSON.stringify({
           path: "global/runbooks",
@@ -710,7 +739,7 @@ async function main() {
     });
     equal(canvasSnapshot().tabs.find((t) => t.id === canvasSnapshot().active)?.wiki?.mode, "search", "Escape steps back from drill-in file to search");
 
-    // Folder mode lists children and supports Cite in chat inside WikiViewBody.
+    // Folder mode lists back-to-upper-folder (`..`) as first item and supports Cite in chat inside WikiViewBody.
     setComposerRefs("home", []);
     openWikiView({ mode: "folder", path: "global/runbooks" });
     await act(async () => {
@@ -718,12 +747,55 @@ async function main() {
     });
     await flush();
     check(container.textContent?.includes("deploy.md") ?? false, "folder mode renders deploy.md entry");
+    const folderRows = container.querySelectorAll('ul[aria-label="Folder contents"] > li');
+    check(folderRows.length === 2, "folder mode renders '..' plus child row");
+    const firstUpBtn = folderRows[0]?.querySelector("button[data-wiki-up]") as HTMLButtonElement | null;
+    check(Boolean(firstUpBtn), "first item in non-root folder list is '..' back-to-upper button");
+    check(
+      Boolean(firstUpBtn?.textContent?.includes("..") && firstUpBtn?.textContent?.includes("global")),
+      "first '..' row shows parent folder label",
+    );
     const bodyCiteBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("Cite in chat"));
     check(Boolean(bodyCiteBtn), "WikiViewBody renders Cite in chat button");
     await act(async () => {
       bodyCiteBtn!.click();
     });
     check(composerDraftState("home").refs.some((r) => r.kind === "wiki" && r.id.includes("global/runbooks")), "WikiViewBody Cite in chat attaches folder wiki ref");
+
+    // Clicking '..' in nested folder goes to parent (`global`), then again goes to Wiki root (`""`).
+    await act(async () => {
+      firstUpBtn!.click();
+      root.render(renderActiveTab());
+    });
+    await flush();
+    equal(canvasSnapshot().tabs.find((t) => t.id === canvasSnapshot().active)?.wiki?.path, "global", "clicking '..' in global/runbooks navigates up to global");
+    const globalUpBtn = container.querySelector('ul[aria-label="Folder contents"] > li:first-child button[data-wiki-up]') as HTMLButtonElement | null;
+    check(Boolean(globalUpBtn?.textContent?.includes("Wiki")), "top-level folder '..' row targets Wiki root");
+    await act(async () => {
+      globalUpBtn!.click();
+      root.render(renderActiveTab());
+    });
+    await flush();
+    equal(canvasSnapshot().tabs.find((t) => t.id === canvasSnapshot().active)?.wiki?.path, "", "clicking '..' in global navigates up to Wiki root");
+    equal(container.querySelector("button[data-wiki-up]"), null, "Wiki root folder list omits '..' row");
+    check(container.textContent?.includes("Search wiki") ?? false, "Wiki root folder bar offers Search wiki");
+
+    // Empty subfolder keeps '..' row as first item above the empty message, and Wiki breadcrumb returns to root folder.
+    openWikiView({ mode: "folder", path: "global/empty" });
+    await act(async () => {
+      root.render(renderActiveTab());
+    });
+    await flush();
+    check(Boolean(container.querySelector("button[data-wiki-up]")), "empty subfolder renders '..' row");
+    check(container.textContent?.includes("This folder is empty.") ?? false, "empty subfolder still renders empty message");
+    const rootCrumb = container.querySelector("nav.cv-wiki-crumbs button.cv-wiki-crumb") as HTMLButtonElement | null;
+    await act(async () => {
+      rootCrumb!.click();
+      root.render(renderActiveTab());
+    });
+    await flush();
+    equal(canvasSnapshot().tabs.find((t) => t.id === canvasSnapshot().active)?.wiki?.mode, "folder", "Wiki breadcrumb stays in folder mode at root");
+    equal(canvasSnapshot().tabs.find((t) => t.id === canvasSnapshot().active)?.wiki?.path, "", "Wiki breadcrumb navigates to root path");
 
     // Pinned-rev read goes straight to /api/wiki/file?at=... (no wiki.ls lookup) and honors 404/403 historical errors.
     lsCallsForPinned = 0;
