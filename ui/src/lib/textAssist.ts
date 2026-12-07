@@ -23,6 +23,7 @@ let purposes: ReadonlySet<TextAssistPurpose> = new Set();
 let contextVersion = 0;
 let session = new AbortController();
 let discovering = false;
+let discovered = false;
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -49,11 +50,12 @@ function resetDiscovery(): void {
   session = new AbortController();
   purposes = new Set();
   contextVersion = 0;
+  discovered = false;
 }
 
 /** Runs the one discovery request for this session; safe to call on every mount. */
 export function ensureTextAssist(): void {
-  if (!optedIn || discovering) return;
+  if (!optedIn || discovering || discovered) return;
   discovering = true;
   const { signal } = session;
   void withPrivateOperation(async operation => {
@@ -67,6 +69,7 @@ export function ensureTextAssist(): void {
     if (value.purposes.some(purpose => !PURPOSES.includes(purpose))) return;
     contextVersion = "context_version" in value && value.context_version === 3 ? 3 : 0;
     purposes = new Set(value.purposes as TextAssistPurpose[]);
+    discovered = true;
     notify();
   }, signal)
     .catch(() => {}) // An unavailable or older board leaves the editor unchanged.
