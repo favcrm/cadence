@@ -476,6 +476,24 @@
   gap: 0.5rem;
 }
 
+.app-chat-list-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.app-chat-list-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  padding-bottom: 0.75rem;
+}
+
 .app-chat-list {
   /* Keep visually hidden labels in offscreen messages inside this scroller. */
   position: relative;
@@ -484,11 +502,7 @@
      line (a trace summary) truncates instead of widening the list. */
   grid-template-columns: minmax(0, 1fr);
   gap: 0.875rem;
-  flex: 1;
-  min-height: 0;
-  max-height: none;
   align-content: start;
-  overflow-y: auto;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1439,7 +1453,7 @@ button.sentchip:focus-visible {
   }
 }
 .app-chat-jump {
-  align-self: center;
+  bottom: 0.65rem;
 }
 
 /* Generic durable app-assistant activity and consent controls. */
