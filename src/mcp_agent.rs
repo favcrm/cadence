@@ -12,7 +12,7 @@
 //! own running turn's conversation (CAD-2663). The other tools still run the Cadence
 //! CLI as children of this process, which keeps the same enrolled ancestry.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::Command;
@@ -77,9 +77,14 @@ pub fn run(state_dir: &Path) -> Result<i32> {
             }
             Some("tools/list") => {
                 let list = discovered.get_or_insert_with(|| platform_tools(state_dir));
-                let advertised = match resolve_active_bundle_tools_policy(state_dir, &alias) {
+                let filtered = match resolve_active_bundle_tools_policy(state_dir, &alias) {
                     Ok(policy) => filter_tools_by_policy(tools(&*list), policy.as_ref()),
                     Err(_) => filter_tools_to_self_only(tools(&*list)),
+                };
+                let advertised = if env_all_tools_enabled() {
+                    filtered
+                } else {
+                    compact_advertised_tools(&filtered)
                 };
                 json!({"jsonrpc":"2.0","id":id,"result":{"tools":advertised}})
             }
@@ -92,45 +97,18 @@ pub fn run(state_dir: &Path) -> Result<i32> {
                     .pointer("/params/arguments")
                     .cloned()
                     .unwrap_or(json!({}));
-                let policy_check = if name == "self" {
-                    Ok(())
-                } else {
-                    resolve_active_bundle_tools_policy(state_dir, &alias).and_then(|policy| {
-                        let is_platform_tool = !STATIC_TOOL_NAMES.contains(&name);
-                        check_tool_call_policy(name, &args, is_platform_tool, policy.as_ref())
-                    })
-                };
-                let result = match policy_check {
-                    Err(error) => Err(error),
-                    Ok(()) if name == "delivery_request_enqueue" => {
-                        execute_delivery_request_enqueue(
-                            state_dir,
-                            &alias,
-                            &args,
-                            elicitation_url_supported,
-                            &mut next_server_rpc_id,
-                            &mut stdout,
-                            &mut pending_inbound,
-                            &rx_line,
-                        )
-                    }
-                    Ok(()) if is_private_app_tool(name) => parse_private_app_call(name, &args)
-                        .and_then(|call| execute_private_app_call(state_dir, &alias, call)),
-                    Ok(()) if is_hosted_app_tool(name) => parse_hosted_app_call(name, &args)
-                        .and_then(|call| execute_hosted_app_call(state_dir, &alias, call)),
-                    Ok(()) => {
-                        if let Some(parse) = rpc_tool(name) {
-                            parse(&args).and_then(|(method, params)| {
-                                crate::client::rpc(state_dir, method, params)
-                                    .map(|out| out.to_string())
-                            })
-                        } else {
-                            let list = discovered.get_or_insert_with(|| platform_tools(state_dir));
-                            command_args(name, &args, &*list)
-                                .and_then(|argv| invoke(state_dir, &alias, &argv))
-                        }
-                    }
-                };
+                let result = dispatch_tools_call(
+                    state_dir,
+                    &alias,
+                    name,
+                    &args,
+                    &mut discovered,
+                    elicitation_url_supported,
+                    &mut next_server_rpc_id,
+                    &mut stdout,
+                    &mut pending_inbound,
+                    &rx_line,
+                );
                 match result {
                     Ok(text) => json!({"jsonrpc":"2.0","id":id,"result":{
                         "content":[{"type":"text","text":text}]
@@ -579,6 +557,402 @@ fn check_tool_call_policy(
         }
     }
     Ok(())
+}
+
+fn env_all_tools_enabled() -> bool {
+    std::env::var("CADENCE_MCP_ALL_TOOLS").is_ok_and(|value| {
+        matches!(
+            value.trim(),
+            "1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON"
+        )
+    })
+}
+
+fn find_tools_definition() -> Value {
+    json!({
+        "name": "find_tools",
+        "description": "Discover Cadence MCP tools permitted for this turn. Call with no arguments for a grouped overview, query to search by keyword, or id for one tool's full inputSchema. Run discovered tools with use_tool.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "maxLength": 200},
+                "id": {"type": "string", "maxLength": 200}
+            },
+            "additionalProperties": false
+        }
+    })
+}
+
+fn use_tool_definition() -> Value {
+    json!({
+        "name": "use_tool",
+        "description": "Execute one Cadence MCP tool discovered via find_tools by its exact id. args: JSON object matching the tool's inputSchema (a JSON object string is also accepted).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "maxLength": 200},
+                "args": {"type": ["object", "string"]}
+            },
+            "required": ["id"],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn compact_advertised_tools(filtered_catalog: &Value) -> Value {
+    let items = filtered_catalog
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let self_tool = items
+        .iter()
+        .find(|entry| entry.get("name").and_then(Value::as_str) == Some("self"))
+        .cloned();
+    let has_other = items.iter().any(|entry| {
+        entry
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| name != "self")
+    });
+    let mut advertised = Vec::new();
+    if let Some(tool) = self_tool {
+        advertised.push(tool);
+    }
+    if has_other {
+        advertised.push(find_tools_definition());
+        advertised.push(use_tool_definition());
+    }
+    Value::Array(advertised)
+}
+
+fn tool_group_label(name: &str, is_platform_tool: bool) -> &'static str {
+    if let Some(group) = tool_groups_for_mcp_tool(name, is_platform_tool)
+        .first()
+        .copied()
+    {
+        return group;
+    }
+    match name {
+        "self" => "identity",
+        "workspace_skill_show" => "skills",
+        "memory_match" | "memory_propose" | "thread_search" => "memory",
+        _ => "general",
+    }
+}
+
+fn catalog_summary(description: &str) -> String {
+    let normalized = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    let first_sentence = normalized
+        .split_once(". ")
+        .map(|(head, _)| head)
+        .unwrap_or(normalized.as_str());
+    let mut chars = first_sentence.chars();
+    let prefix: String = chars.by_ref().take(140).collect();
+    if chars.next().is_some() {
+        format!("{prefix}...")
+    } else {
+        prefix
+    }
+}
+
+fn execute_find_tools(args: &Value, filtered_catalog: &Value) -> Result<String> {
+    let obj = args
+        .as_object()
+        .ok_or_else(|| Error::rejected("find_tools arguments must be an object"))?;
+    if let Some(key) = obj.keys().find(|k| !matches!(k.as_str(), "query" | "id")) {
+        return Err(Error::rejected(format!(
+            "unexpected find_tools argument '{key}'"
+        )));
+    }
+    let parse_opt = |key: &str| -> Result<Option<&str>> {
+        match obj.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(text)) => {
+                if text.chars().count() > 200 {
+                    return Err(Error::rejected(format!(
+                        "find_tools '{key}' exceeds 200 characters"
+                    )));
+                }
+                Ok(Some(text.as_str()))
+            }
+            Some(_) => Err(Error::rejected(format!(
+                "find_tools '{key}' must be a string"
+            ))),
+        }
+    };
+    let query = parse_opt("query")?;
+    let id = parse_opt("id")?;
+    if query.is_some() && id.is_some() {
+        return Err(Error::rejected("Pass a query or an id, not both."));
+    }
+
+    let items: Vec<&Value> = filtered_catalog
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|entry| {
+            entry
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n != "find_tools" && n != "use_tool")
+        })
+        .collect();
+
+    if let Some(raw_id) = id {
+        let wanted = raw_id.trim();
+        if wanted.is_empty() {
+            return Err(Error::rejected("find_tools id must not be empty"));
+        }
+        let found = items
+            .into_iter()
+            .find(|entry| entry.get("name").and_then(Value::as_str) == Some(wanted))
+            .ok_or_else(|| Error::rejected(format!("tool '{wanted}' is not available")))?;
+        return Ok(json!({ "tool": found }).to_string());
+    }
+
+    if let Some(raw_query) = query.map(str::trim).filter(|q| !q.is_empty()) {
+        let terms: Vec<String> = raw_query
+            .to_ascii_lowercase()
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .filter(|part| !part.is_empty())
+            .take(12)
+            .map(str::to_string)
+            .collect();
+        if terms.is_empty() {
+            return Err(Error::rejected(
+                "find_tools query must include searchable terms",
+            ));
+        }
+        let mut all_hits: Vec<(usize, &str, Value)> = Vec::new();
+        let mut any_hits: Vec<(usize, &str, Value)> = Vec::new();
+        for entry in &items {
+            let Some(name) = entry.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let desc = entry
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let is_platform = !STATIC_TOOL_NAMES.contains(&name);
+            let group = tool_group_label(name, is_platform);
+            let haystack = format!("{name} {group} {desc}").to_ascii_lowercase();
+            let score = terms
+                .iter()
+                .filter(|term| haystack.contains(term.as_str()))
+                .count();
+            if score == 0 {
+                continue;
+            }
+            let row = json!({
+                "id": name,
+                "group": group,
+                "summary": catalog_summary(desc),
+            });
+            if score == terms.len() {
+                all_hits.push((score, name, row));
+            } else {
+                any_hits.push((score, name, row));
+            }
+        }
+        let mut selected = if !all_hits.is_empty() {
+            all_hits
+        } else {
+            any_hits
+        };
+        selected.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+        let matches: Vec<Value> = selected
+            .into_iter()
+            .take(20)
+            .map(|(_, _, row)| row)
+            .collect();
+        return Ok(json!({
+            "matches": matches,
+            "total_available": items.len(),
+            "hint": "Call find_tools with id for the full inputSchema, then run it with use_tool."
+        })
+        .to_string());
+    }
+
+    let mut groups: BTreeMap<&'static str, Vec<Value>> = BTreeMap::new();
+    let mut total = 0usize;
+    for entry in items {
+        let Some(name) = entry.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let desc = entry
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let is_platform = !STATIC_TOOL_NAMES.contains(&name);
+        let group = tool_group_label(name, is_platform);
+        groups.entry(group).or_default().push(json!({
+            "id": name,
+            "summary": catalog_summary(desc),
+        }));
+        total += 1;
+    }
+    Ok(json!({
+        "groups": groups,
+        "total": total,
+        "hint": "Call find_tools with query to search or id for the full inputSchema, then run it with use_tool."
+    })
+    .to_string())
+}
+
+fn parse_use_tool_args(args: &Value) -> Result<(String, Value)> {
+    let obj = args
+        .as_object()
+        .ok_or_else(|| Error::rejected("use_tool arguments must be an object"))?;
+    if let Some(key) = obj.keys().find(|k| !matches!(k.as_str(), "id" | "args")) {
+        return Err(Error::rejected(format!(
+            "unexpected use_tool argument '{key}'"
+        )));
+    }
+    let raw_id = obj
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Error::rejected("use_tool requires non-empty string 'id'"))?;
+    if raw_id.chars().count() > 200 {
+        return Err(Error::rejected("use_tool 'id' exceeds 200 characters"));
+    }
+    if matches!(raw_id, "find_tools" | "use_tool") {
+        return Err(Error::rejected(
+            "use_tool cannot invoke discovery meta-tools",
+        ));
+    }
+    let inner_args = match obj.get("args") {
+        None | Some(Value::Null) => json!({}),
+        Some(Value::Object(_)) => obj["args"].clone(),
+        Some(Value::String(raw)) => {
+            let parsed: Value = serde_json::from_str(raw)
+                .map_err(|_| Error::rejected("use_tool args string must be valid JSON"))?;
+            if !parsed.is_object() {
+                return Err(Error::rejected("use_tool args must be a JSON object"));
+            }
+            parsed
+        }
+        Some(_) => return Err(Error::rejected("use_tool args must be a JSON object")),
+    };
+    Ok((raw_id.to_string(), inner_args))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_tools_call(
+    state_dir: &Path,
+    alias: &str,
+    name: &str,
+    args: &Value,
+    discovered: &mut Option<Vec<PlatformTool>>,
+    elicitation_url_supported: bool,
+    next_server_rpc_id: &mut u64,
+    stdout: &mut impl Write,
+    pending_inbound: &mut VecDeque<String>,
+    rx_line: &mpsc::Receiver<String>,
+) -> Result<String> {
+    match name {
+        "find_tools" => {
+            let policy = resolve_active_bundle_tools_policy(state_dir, alias)?;
+            let list = discovered.get_or_insert_with(|| platform_tools(state_dir));
+            let filtered = filter_tools_by_policy(tools(list), policy.as_ref());
+            execute_find_tools(args, &filtered)
+        }
+        "use_tool" => {
+            let policy = resolve_active_bundle_tools_policy(state_dir, alias)?;
+            let (target_name, target_args) = parse_use_tool_args(args)?;
+            execute_tool_call(
+                state_dir,
+                alias,
+                &target_name,
+                &target_args,
+                policy.as_ref(),
+                discovered,
+                elicitation_url_supported,
+                next_server_rpc_id,
+                stdout,
+                pending_inbound,
+                rx_line,
+            )
+        }
+        "self" => execute_tool_call(
+            state_dir,
+            alias,
+            name,
+            args,
+            None,
+            discovered,
+            elicitation_url_supported,
+            next_server_rpc_id,
+            stdout,
+            pending_inbound,
+            rx_line,
+        ),
+        _ => {
+            let policy = resolve_active_bundle_tools_policy(state_dir, alias)?;
+            execute_tool_call(
+                state_dir,
+                alias,
+                name,
+                args,
+                policy.as_ref(),
+                discovered,
+                elicitation_url_supported,
+                next_server_rpc_id,
+                stdout,
+                pending_inbound,
+                rx_line,
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_tool_call(
+    state_dir: &Path,
+    alias: &str,
+    name: &str,
+    args: &Value,
+    policy: Option<&BundleToolsPolicy>,
+    discovered: &mut Option<Vec<PlatformTool>>,
+    elicitation_url_supported: bool,
+    next_server_rpc_id: &mut u64,
+    stdout: &mut impl Write,
+    pending_inbound: &mut VecDeque<String>,
+    rx_line: &mpsc::Receiver<String>,
+) -> Result<String> {
+    if name != "self" {
+        let is_platform_tool = !STATIC_TOOL_NAMES.contains(&name);
+        check_tool_call_policy(name, args, is_platform_tool, policy)?;
+    }
+    if name == "delivery_request_enqueue" {
+        return execute_delivery_request_enqueue(
+            state_dir,
+            alias,
+            args,
+            elicitation_url_supported,
+            next_server_rpc_id,
+            stdout,
+            pending_inbound,
+            rx_line,
+        );
+    }
+    if is_private_app_tool(name) {
+        return parse_private_app_call(name, args)
+            .and_then(|call| execute_private_app_call(state_dir, alias, call));
+    }
+    if is_hosted_app_tool(name) {
+        return parse_hosted_app_call(name, args)
+            .and_then(|call| execute_hosted_app_call(state_dir, alias, call));
+    }
+    if let Some(parse) = rpc_tool(name) {
+        return parse(args)
+            .and_then(|(method, params)| crate::client::rpc(state_dir, method, params))
+            .map(|out| out.to_string());
+    }
+    let list = discovered.get_or_insert_with(|| platform_tools(state_dir));
+    command_args(name, args, list).and_then(|argv| invoke(state_dir, alias, &argv))
 }
 
 /// Resolve active turn `BundleToolsPolicy` from held hosted kickoff bindings.
@@ -4487,5 +4861,149 @@ mod tests {
             &json!({"alias": "coder1", "running": [{"id": "msg-guard-1"}]})
         )
         .is_err());
+    }
+
+    #[test]
+    fn compact_discovery_hides_full_list_and_respects_bundle_policy() {
+        let generated = vec![PlatformTool {
+            name: "stripe_charges_list".into(),
+            platform: "stripe".into(),
+            tool: "charges_list".into(),
+            description: "List charges".into(),
+            effect: "read".into(),
+            connected_read: true,
+        }];
+        let all_tools = tools(&generated);
+
+        // Unrestricted catalog collapses to [self, find_tools, use_tool].
+        let unrestricted = filter_tools_by_policy(all_tools.clone(), None);
+        let compact = compact_advertised_tools(&unrestricted);
+        let compact_names: Vec<&str> = compact
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e.get("name").and_then(Value::as_str))
+            .collect();
+        assert_eq!(compact_names, vec!["self", "find_tools", "use_tool"]);
+
+        // Fail-closed self-only catalog stays strictly ["self"].
+        let deny_all = BundleToolsPolicy::deny_all_mcp();
+        let denied_filtered = filter_tools_by_policy(all_tools.clone(), Some(&deny_all));
+        let denied_compact = compact_advertised_tools(&denied_filtered);
+        let denied_names: Vec<&str> = denied_compact
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e.get("name").and_then(Value::as_str))
+            .collect();
+        assert_eq!(denied_names, vec!["self"]);
+
+        // Filtered find_tools overview/query/id never leak disallowed tools.
+        let policy = BundleToolsPolicy {
+            allowed_apps: Some(vec![]),
+            enabled_tools: vec![],
+            disabled_tools: vec!["wiki".into(), "catalog".into()],
+        };
+        let filtered = filter_tools_by_policy(all_tools, Some(&policy));
+        let overview: Value =
+            serde_json::from_str(&execute_find_tools(&json!({}), &filtered).unwrap()).unwrap();
+        assert!(overview["groups"].get("wiki").is_none());
+        assert!(overview["groups"].get("catalog").is_none());
+        assert!(overview["groups"].get("apps").is_none());
+        assert!(overview["groups"].get("board").is_some());
+
+        let search: Value = serde_json::from_str(
+            &execute_find_tools(&json!({"query": "issue"}), &filtered).unwrap(),
+        )
+        .unwrap();
+        let match_ids: Vec<&str> = search["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["id"].as_str())
+            .collect();
+        assert!(match_ids.contains(&"issue_show"));
+        assert!(!match_ids.contains(&"issue_deliverable_submit"));
+        assert!(!match_ids.contains(&"wiki_search"));
+
+        let detail: Value = serde_json::from_str(
+            &execute_find_tools(&json!({"id": "issue_show"}), &filtered).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(detail["tool"]["name"], "issue_show");
+        assert!(detail["tool"]["inputSchema"].is_object());
+        assert!(execute_find_tools(&json!({"id": "wiki_search"}), &filtered).is_err());
+        assert!(execute_find_tools(&json!({"id": "issue_deliverable_submit"}), &filtered).is_err());
+        assert!(
+            execute_find_tools(&json!({"query": "issue", "id": "issue_show"}), &filtered).is_err()
+        );
+    }
+
+    #[test]
+    fn use_tool_parses_args_and_rejects_recursive_or_disallowed_calls() {
+        assert_eq!(
+            parse_use_tool_args(&json!({"id": "issue_show", "args": {"id": "CAD-1"}})).unwrap(),
+            ("issue_show".to_string(), json!({"id": "CAD-1"}))
+        );
+        assert_eq!(
+            parse_use_tool_args(&json!({"id": "issue_show", "args": "{\"id\":\"CAD-2\"}"}))
+                .unwrap(),
+            ("issue_show".to_string(), json!({"id": "CAD-2"}))
+        );
+        assert_eq!(
+            parse_use_tool_args(&json!({"id": "self"})).unwrap(),
+            ("self".to_string(), json!({}))
+        );
+        assert!(parse_use_tool_args(&json!({"id": "find_tools"})).is_err());
+        assert!(parse_use_tool_args(&json!({"id": "use_tool"})).is_err());
+        assert!(parse_use_tool_args(&json!({"id": "issue_show", "args": "[1,2]"})).is_err());
+
+        // execute_tool_call enforces BundleToolsPolicy identically for use_tool targets.
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::sync_channel::<String>(1);
+        drop(tx);
+        let mut discovered = Some(Vec::new());
+        let mut next_id = 1u64;
+        let mut stdout: Vec<u8> = Vec::new();
+        let mut pending = VecDeque::new();
+        let policy = BundleToolsPolicy {
+            allowed_apps: None,
+            enabled_tools: vec![],
+            disabled_tools: vec!["wiki".into()],
+        };
+        let err_wiki = execute_tool_call(
+            dir.path(),
+            "coder1",
+            "wiki_search",
+            &json!({"q": "cadence"}),
+            Some(&policy),
+            &mut discovered,
+            false,
+            &mut next_id,
+            &mut stdout,
+            &mut pending,
+            &rx,
+        )
+        .unwrap_err();
+        assert!(err_wiki.to_string().contains("disabled"), "{err_wiki}");
+
+        let err_write = execute_tool_call(
+            dir.path(),
+            "coder1",
+            "issue_deliverable_submit",
+            &json!({"id": "CAD-1", "summary": "done"}),
+            Some(&policy),
+            &mut discovered,
+            false,
+            &mut next_id,
+            &mut stdout,
+            &mut pending,
+            &rx,
+        )
+        .unwrap_err();
+        assert!(
+            err_write.to_string().contains("cadence_writes"),
+            "{err_write}"
+        );
     }
 }
