@@ -1582,6 +1582,102 @@ fn domain_409_codes_preserve_domain_refusal_instead_of_container_required() {
     );
 }
 
+#[test]
+fn cad3097_hosted_conflict_diagnostics_give_a_next_action_without_replay() {
+    use clap::Parser;
+
+    let env = ScopedEnv::new();
+    let refusal = Arc::new(Mutex::new((409, "gate_refused", true)));
+    let stub_refusal = Arc::clone(&refusal);
+    let server = StubRelayServer::start(
+        None,
+        Arc::new(move |_verb, _args| {
+            let (status, code, local_guidance) = *stub_refusal.lock().unwrap();
+            let mut body = json!({
+                "ok": false,
+                "error": {"code": code, "message": "raw server detail"}
+            });
+            if local_guidance {
+                body["error"]["details"] = json!({
+                    "remediation": "send the same request again",
+                    "retry_after_seconds": 1
+                });
+            }
+            HttpReply::json(status, body)
+        }),
+    );
+    let endpoint = server.endpoint();
+    env.write_credential(
+        &endpoint,
+        TEST_SUBJECT,
+        TEST_ISSUER,
+        &["cli.read", "cli.write", "audit.approve"],
+    );
+    let target = target_with(&endpoint, None);
+    let pr = format!("pr:{TEST_REPO}#{TEST_PR}@{HEAD_A}");
+
+    for (status, code, guidance) in [
+        (
+            409,
+            "gate_refused",
+            Some("cadence --org <workspace> delivery check"),
+        ),
+        (409, "head_moved", Some("read the current head from GitHub")),
+        (409, "target_changed", Some("pin its current revision")),
+        (
+            409,
+            "enqueue_in_progress",
+            Some("do not enqueue again while it is pending"),
+        ),
+        (409, "unlisted_delivery_conflict", None),
+        (400, "head_moved", None),
+    ] {
+        *refusal.lock().unwrap() = (status, code, guidance.is_some());
+        let cmd = if code == "target_changed" {
+            crate::cli::Cli::try_parse_from([
+                "cadence",
+                "issue",
+                "review",
+                "request",
+                TEST_ISSUE,
+                "--target",
+                pr.as_str(),
+            ])
+            .unwrap()
+            .command
+        } else {
+            cmd_delivery_enqueue()
+        };
+        let err = run_cmd(target.clone(), cmd).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains(code) && msg.contains(&format!("HTTP {status}")),
+            "{msg}"
+        );
+        if let Some(guidance) = guidance {
+            assert!(
+                msg.contains(guidance) && msg.contains("Nothing was retried"),
+                "{msg}"
+            );
+            assert!(!msg.contains("did not match a known refusal"), "{msg}");
+        } else {
+            assert!(msg.contains("did not match a known refusal"), "{msg}");
+        }
+        for hidden in [
+            "raw server detail",
+            "send the same request again",
+            "retry after",
+        ] {
+            assert!(!msg.contains(hidden), "{msg}");
+        }
+        assert_eq!(
+            server.take_calls().len(),
+            1,
+            "{code}: refusal must not replay"
+        );
+    }
+}
+
 // ---- Scenario 4: Unreachable / HTTP 503 fail-closed (no local SQLite/git-notes fallback) ----
 
 fn has_local_store_artifacts(root: &Path) -> bool {

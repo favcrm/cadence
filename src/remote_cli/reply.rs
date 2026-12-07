@@ -210,6 +210,38 @@ fn project_scoped_403_next_action(code: &str) -> Option<&'static str> {
     }
 }
 
+/// A definite hosted delivery or review conflict gets local guidance, never a replay.
+fn hosted_conflict_next_action(status: u16, code: Option<&str>) -> Option<&'static str> {
+    if status != 409 {
+        return None;
+    }
+    match code? {
+        "gate_refused" => Some(
+            "the PR did not pass the delivery gate — inspect the reasons with \
+             `cadence --org <workspace> delivery check --project <key> --issue <id> \
+             --repo <owner/repo> --pr <number> --head <sha>` using the original workspace and head",
+        ),
+        "head_moved" => Some(
+            "the PR head changed — read the current head from GitHub and check that exact SHA \
+             before making a new request; the old approval does not apply",
+        ),
+        "target_changed" => Some(
+            "the pinned target changed or is no longer eligible — re-read the linked PR or \
+             artifact and pin its current revision; do not reuse approval for the old target",
+        ),
+        "enqueue_in_progress" => Some(
+            "an enqueue is already in progress — check the GitHub merge queue entry and the \
+             recorded approval for this exact head; do not enqueue again while it is pending",
+        ),
+        "review_cancel_required" => Some(
+            "the review attempt is not revoked — inspect it with `cadence issue review-assignments`. \
+             If it failed without filing a verdict, use `cadence issue cancel-review` for the exact \
+             assignment and generation before retrying",
+        ),
+        _ => None,
+    }
+}
+
 fn safe_month_token(v: Option<&str>) -> Option<&str> {
     v.filter(|s| {
         s.len() == 7
@@ -235,8 +267,10 @@ fn safe_remediation_text(v: Option<&str>) -> Option<String> {
 /// (`remediation`, `latest_closed`, `earliest_open_month`, `retry_after_seconds`)
 /// so arbitrary untrusted server prose never reaches the terminal raw.
 pub(super) fn refusal_remediation_suffix(status: u16, body: Option<&Value>) -> Option<String> {
-    // A 403 uses local authorization guidance, never a server hint to retry.
-    if status == 403 {
+    // These refusals have local guidance. A server hint must not contradict it.
+    if status == 403
+        || (status == 409 && hosted_conflict_next_action(status, refusal_fields(body).0).is_some())
+    {
         return None;
     }
     let body = body?;
@@ -415,17 +449,16 @@ pub(super) fn refusal_message(refusal: Refusal, reason: Option<&str>, status: u1
             "the remote is unavailable ({category}, HTTP {status}{code}) — retry later; \
              saved credentials are kept"
         ),
-        Refusal::Unknown if status == 409 && reason == Some("review_cancel_required") => {
-            "the review attempt is not revoked (HTTP 409, review_cancel_required) — inspect it with \
-             `cadence issue review-assignments`. If it failed without filing a verdict, use \
-             `cadence issue cancel-review` for the exact assignment and generation before retrying. \
-             Nothing was retried"
-                .into()
-        }
-        Refusal::Unknown => format!(
-            "the remote refused the request ({category}, HTTP {status}{code}); it did not match \
-             a known refusal, so nothing was retried"
-        ),
+        Refusal::Unknown => match hosted_conflict_next_action(status, reason) {
+            Some(next_action) => format!(
+                "the remote refused the request (HTTP {status}{code}) — {next_action}. \
+                 Nothing was retried"
+            ),
+            None => format!(
+                "the remote refused the request ({category}, HTTP {status}{code}); it did not match \
+                 a known refusal, so nothing was retried"
+            ),
+        },
     }
 }
 
