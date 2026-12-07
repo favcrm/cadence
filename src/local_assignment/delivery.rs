@@ -1412,6 +1412,12 @@ fn render_task_bundle_markdown_inner(
     context_sidecars: Option<&ContextSidecars>,
 ) -> String {
     use std::fmt::Write as _;
+    let style = crate::briefing::resolve_prompt_style(
+        bundle
+            .pointer("/profile/prompt_style")
+            .and_then(Value::as_str),
+        bundle.pointer("/profile/model").and_then(Value::as_str),
+    );
     let mut out = String::new();
     let assignment_kind = bundle
         .get("assignment_kind")
@@ -1560,10 +1566,19 @@ fn render_task_bundle_markdown_inner(
         let soul = company.get("soul").and_then(Value::as_str).unwrap_or("");
         if avail && (!summary.trim().is_empty() || !soul.trim().is_empty()) {
             if let Some(path) = context_sidecars.and_then(|c| c.company_path.as_ref()) {
+                if style == crate::briefing::PromptStyle::Minimal {
+                    let _ = writeln!(out, "- file: `{}`", path.display());
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "- Progressive disclosure: open company context only when company policy, brand, or business tone applies -> `{}`",
+                        path.display()
+                    );
+                }
+            } else if style == crate::briefing::PromptStyle::Minimal {
                 let _ = writeln!(
                     out,
-                    "- Progressive disclosure: open company context only when company policy, brand, or business tone applies -> `{}`",
-                    path.display()
+                    "- fetch: `cadence --org {org} issue bundle {issue_id} --json`"
                 );
             } else {
                 let _ = writeln!(
@@ -1598,10 +1613,19 @@ fn render_task_bundle_markdown_inner(
         if prior.is_empty() {
             let _ = writeln!(out, "- (none)");
         } else {
-            let _ = writeln!(
-                out,
-                "- Progressive disclosure: open a prior review report when addressing a REVISE or checking earlier findings (or run `cadence --org {org} audit verdicts --project {project_key} --issue {issue_id} --body`)."
-            );
+            if style == crate::briefing::PromptStyle::Guided {
+                let _ = writeln!(
+                    out,
+                    "- Progressive disclosure: open a prior review report when addressing a REVISE or checking earlier findings (or run `cadence --org {org} audit verdicts --project {project_key} --issue {issue_id} --body`)."
+                );
+            } else if context_sidecars
+                .is_none_or(|c| c.prior_review_paths.iter().all(Option::is_none))
+            {
+                let _ = writeln!(
+                    out,
+                    "- fetch: `cadence --org {org} audit verdicts --project {project_key} --issue {issue_id} --body`"
+                );
+            }
             for (idx, item) in prior.iter().enumerate() {
                 let rid = item.get("reviewId").and_then(Value::as_str).unwrap_or("");
                 let slot = item.get("slot").and_then(Value::as_str).unwrap_or("");
@@ -1652,10 +1676,17 @@ fn render_task_bundle_markdown_inner(
             items.len()
         );
         if !items.is_empty() {
-            let _ = writeln!(
-                out,
-                "- Progressive disclosure: load a skill only when needed by reading its local file or running `cadence --org {org} workspace-skill show <name>`."
-            );
+            if style == crate::briefing::PromptStyle::Guided {
+                let _ = writeln!(
+                    out,
+                    "- Progressive disclosure: load a skill only when needed by reading its local file or running `cadence --org {org} workspace-skill show <name>`."
+                );
+            } else if sidecars.is_none_or(|list| list.iter().all(|e| e.sidecar_path.is_none())) {
+                let _ = writeln!(
+                    out,
+                    "- load: `cadence --org {org} workspace-skill show <name>`"
+                );
+            }
             for (idx, skill) in items.iter().enumerate() {
                 let name = skill.get("name").and_then(Value::as_str).unwrap_or("skill");
                 let raw_desc = skill
@@ -1697,10 +1728,20 @@ fn render_task_bundle_markdown_inner(
     );
     if let Some(memory) = bundle.get("memory").and_then(Value::as_object) {
         let _ = writeln!(out, "- untrusted: true");
-        let _ = writeln!(
-            out,
-            "- Progressive disclosure: open a memory file only when its path or topic applies to this task, or refresh via `cadence --org {org} wiki cat <path> --meta`."
-        );
+        if style == crate::briefing::PromptStyle::Guided {
+            let _ = writeln!(
+                out,
+                "- Progressive disclosure: open a memory file only when its path or topic applies to this task, or refresh via `cadence --org {org} wiki cat <path> --meta`."
+            );
+        } else if context_sidecars.is_none_or(|c| {
+            c.profile_memory_paths.iter().all(Option::is_none)
+                && c.project_memory_paths.iter().all(Option::is_none)
+        }) {
+            let _ = writeln!(
+                out,
+                "- refresh: `cadence --org {org} wiki cat <path> --meta`"
+            );
+        }
         if let Some(profile_mem) = memory.get("profile") {
             render_memory_area_markdown(
                 &mut out,
@@ -1831,23 +1872,46 @@ fn review_kickoff_line(
                 target.org, review.review_id, kickoff.worktree
             )
         });
-    let mut line = format!(
-        "Review Cadence ticket {} (job {}). Use `cadence --org {}` explicitly (never change global org selection; your reviewer credential is assignment-scoped). Run immediately: (1) `cadence --org {} issue claim {} --harness {} --session-id {}`; (2) inspect the target via {inspect_step}; (3) submit your verdict via `cadence --org {} issue review submit {} --decision <pass|revise|blocked> --text <markdown>`.",
-        kickoff.issue_id,
-        review.review_id,
-        target.org,
-        target.org,
-        review.review_id,
-        harness,
-        kickoff.alias,
-        target.org,
-        review.review_id,
+    let style = crate::briefing::resolve_prompt_style(
+        task_bundle.and_then(|b| b.pointer("/profile/prompt_style").and_then(Value::as_str)),
+        task_bundle.and_then(|b| b.pointer("/profile/model").and_then(Value::as_str)),
     );
+    let mut line = if style == crate::briefing::PromptStyle::Minimal {
+        format!(
+            "Review {} (job {}). Use `cadence --org {}`. (1) `cadence --org {} issue claim {} --harness {} --session-id {}`; (2) inspect {inspect_step}; (3) `cadence --org {} issue review submit {} --decision <pass|revise|blocked> --text <markdown>`.",
+            kickoff.issue_id,
+            review.review_id,
+            target.org,
+            target.org,
+            review.review_id,
+            harness,
+            kickoff.alias,
+            target.org,
+            review.review_id,
+        )
+    } else {
+        format!(
+            "Review Cadence ticket {} (job {}). Use `cadence --org {}` explicitly (never change global org selection; your reviewer credential is assignment-scoped). Run immediately: (1) `cadence --org {} issue claim {} --harness {} --session-id {}`; (2) inspect the target via {inspect_step}; (3) submit your verdict via `cadence --org {} issue review submit {} --decision <pass|revise|blocked> --text <markdown>`.",
+            kickoff.issue_id,
+            review.review_id,
+            target.org,
+            target.org,
+            review.review_id,
+            harness,
+            kickoff.alias,
+            target.org,
+            review.review_id,
+        )
+    };
     if let Some(note) = note_path {
-        line.push_str(&format!(
-            " Read {} for the Task Bundle (profile, tools, project, ticket, company, prior_reviews, untrusted skills/memory, subagent_policy).",
-            note.display()
-        ));
+        if style == crate::briefing::PromptStyle::Minimal {
+            line.push_str(&format!(" Task Bundle: {}.", note.display()));
+        } else {
+            line.push_str(&format!(
+                " Read {} for the Task Bundle (profile, tools, project, ticket, company, prior_reviews, untrusted skills/memory, subagent_policy).",
+                note.display()
+            ));
+        }
     }
     if let Some(bundle) = task_bundle {
         if let Some(mode) = bundle
@@ -1905,14 +1969,35 @@ fn kickoff_line(
     } else {
         "Start Cadence ticket"
     };
-    let mut line = format!(
-        "{lead} {} ({title}). Read {} for the hydrated Task Bundle (profile, tools, ticket, skills, memory, company context; refresh anytime with `cadence --org {org} issue bundle {}`). Use `--org {org}` explicitly for hosted ticket/wiki actions, verify organization_id and audience, and do not change global org selection. Worktree: {}. Managed endpoints end their final answer with SHA:<40-or-64-lowercase-hex>; PTY endpoints report via cadence message result {} --token <turn_id> --text '<summary>' --sha <40-or-64-lowercase-hex>.",
-        kickoff.issue_id,
-        note.display(),
-        kickoff.issue_id,
-        kickoff.worktree,
-        kickoff.message_id
+    let style = crate::briefing::resolve_prompt_style(
+        kickoff
+            .task_bundle
+            .as_ref()
+            .and_then(|b| b.pointer("/profile/prompt_style").and_then(Value::as_str)),
+        kickoff
+            .task_bundle
+            .as_ref()
+            .and_then(|b| b.pointer("/profile/model").and_then(Value::as_str)),
     );
+    let mut line = if style == crate::briefing::PromptStyle::Minimal {
+        format!(
+            "{lead} {} ({title}). Task Bundle: {} (refresh: `cadence --org {org} issue bundle {}`). Use `--org {org}`. Worktree: {}. Report: managed `SHA:<40-or-64-lowercase-hex>`; PTY `cadence message result {} --token <turn_id> --text '<summary>' --sha <40-or-64-lowercase-hex>`.",
+            kickoff.issue_id,
+            note.display(),
+            kickoff.issue_id,
+            kickoff.worktree,
+            kickoff.message_id
+        )
+    } else {
+        format!(
+            "{lead} {} ({title}). Read {} for the hydrated Task Bundle (profile, tools, ticket, skills, memory, company context; refresh anytime with `cadence --org {org} issue bundle {}`). Use `--org {org}` explicitly for hosted ticket/wiki actions, verify organization_id and audience, and do not change global org selection. Worktree: {}. Managed endpoints end their final answer with SHA:<40-or-64-lowercase-hex>; PTY endpoints report via cadence message result {} --token <turn_id> --text '<summary>' --sha <40-or-64-lowercase-hex>.",
+            kickoff.issue_id,
+            note.display(),
+            kickoff.issue_id,
+            kickoff.worktree,
+            kickoff.message_id
+        )
+    };
     if let Some(bundle) = kickoff.task_bundle.as_ref() {
         let kind = bundle
             .get("assignment_kind")
@@ -3005,5 +3090,109 @@ mod tests {
                 .err()
                 .expect("symlinked -context dir must be refused");
         assert!(sym_err.to_string().contains("symlink"), "{sym_err}");
+    }
+
+    #[test]
+    fn minimal_prompt_style_trims_bundle_and_kickoffs_while_keeping_contracts() {
+        let dir = tempfile::tempdir().unwrap();
+        let make_bundle = |model: &str| {
+            json!({
+                "schema_version": "cadence-task-bundle.v1",
+                "assignment_kind": "worker",
+                "assignment_id": "hla_tier1",
+                "organization_id": "org_1",
+                "project": "cadence",
+                "issue_id": "CAD-3080",
+                "profile": { "id": "ap_dev", "revision": 1, "name": "Dev", "role": "developer", "model": model, "skills": ["cadence"] },
+                "context": {
+                    "project": { "key": "cadence", "name": "Cadence", "preset": "software", "goal": "Ship" },
+                    "ticket": { "id": "CAD-3080", "title": "Tier prompts", "status": "doing", "acceptance": { "done": 0, "total": 1 } },
+                    "company": { "available": true, "summary": "Co summary", "soul": "Co soul" },
+                    "prior_reviews": [{ "reviewId": "rev_1", "slot": "standards", "decision": "revise", "report": "Fix nit" }]
+                },
+                "skills": { "untrusted": true, "truncated": false, "skills": [{ "name": "cadence", "description": "Use cadence", "skill_md": "# Skill", "references": [] }] },
+                "memory": {
+                    "untrusted": true,
+                    "profile": { "available": true, "pages": [{ "path": "agents/ap_dev/memory/m.md", "rev": "r1", "text": "Memo" }] },
+                    "project": { "available": true, "pages": [{ "path": "projects/cadence/memory/r.md", "rev": "r2", "text": "Rule" }] }
+                },
+                "subagent_policy": { "allowed": false, "mode": "disabled", "max_depth": 0 }
+            })
+        };
+        let guided_bundle = make_bundle("claude-sonnet-4-5");
+        let minimal_bundle = make_bundle("claude-opus-4-6");
+        let guided_saved =
+            write_session_task_bundle(dir.path(), "demo-org", "hla_guided", &guided_bundle)
+                .unwrap();
+        let minimal_saved =
+            write_session_task_bundle(dir.path(), "demo-org", "hla_minimal", &minimal_bundle)
+                .unwrap();
+        let guided_md = fs::read_to_string(&guided_saved.path).unwrap();
+        let minimal_md = fs::read_to_string(&minimal_saved.path).unwrap();
+        assert!(
+            minimal_md.len() < guided_md.len(),
+            "minimal={} should be shorter than guided={}",
+            minimal_md.len(),
+            guided_md.len()
+        );
+        for required in [
+            "CAD-3080",
+            "- org: demo-org",
+            "untrusted: true",
+            "company.md",
+            "prior-review-rev_1.md",
+            "## Subagent Policy",
+        ] {
+            assert!(
+                minimal_md.contains(required),
+                "minimal bundle missing {required}"
+            );
+        }
+
+        let ko_guided = Kickoff {
+            alias: "coder1",
+            issue_id: "CAD-3080",
+            assignment_id: "hla_guided",
+            worktree: "/tmp/wt",
+            message_id: "msg-1",
+            claim_id: "hlc_1",
+            generation: 1,
+            organization_id: "org_1",
+            audience: "https://acme.example",
+            subject_id: Some("sub_1"),
+            issuer: Some("https://auth.example"),
+            profile_id: None,
+            action: "start",
+            note: None,
+            review: None,
+            task_bundle: Some(guided_bundle),
+        };
+        let ko_minimal = Kickoff {
+            alias: "coder1",
+            issue_id: "CAD-3080",
+            assignment_id: "hla_minimal",
+            worktree: "/tmp/wt",
+            message_id: "msg-1",
+            claim_id: "hlc_1",
+            generation: 1,
+            organization_id: "org_1",
+            audience: "https://acme.example",
+            subject_id: Some("sub_1"),
+            issuer: Some("https://auth.example"),
+            profile_id: None,
+            action: "start",
+            note: None,
+            review: None,
+            task_bundle: Some(minimal_bundle),
+        };
+        let ctx = json!({"issue_title": "Tier prompts"});
+        let line_guided =
+            kickoff_line(&ko_guided, "demo-org", &guided_saved.path, &ctx, None).unwrap();
+        let line_minimal =
+            kickoff_line(&ko_minimal, "demo-org", &minimal_saved.path, &ctx, None).unwrap();
+        assert!(line_minimal.len() < line_guided.len());
+        assert!(line_minimal.contains("--org demo-org"));
+        assert!(line_minimal.contains("SHA:<40-or-64-lowercase-hex>"));
+        assert!(line_minimal.contains("cadence message result msg-1"));
     }
 }
