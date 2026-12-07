@@ -1241,7 +1241,7 @@
 }
 
 .wikihit-snippet mark {
-  background: var(--color-accent-100, rgba(99, 102, 241, 0.18));
+  background: var(--color-accent-100, var(--color-surface-200, var(--color-surface-100)));
   color: var(--color-ink-900);
   border-radius: 2px;
   padding: 0 2px;
@@ -1366,11 +1366,16 @@
   border-color: var(--color-accent-500, var(--color-line-strong));
 }
 
+.cv-wiki-searchbox:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent-500, var(--color-ink-700));
+  outline-offset: 1px;
+}
+
 .cv-wiki-searchbox input {
   flex: 1;
   min-width: 0;
   border: none;
-  outline: none;
+  outline: 2px solid transparent;
   background: transparent;
   color: var(--color-ink-900);
   font: inherit;

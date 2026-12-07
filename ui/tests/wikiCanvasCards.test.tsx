@@ -76,8 +76,11 @@ async function main() {
   const { WriteGate } = require("../src/features/auth/WriteGate") as typeof import("../src/features/auth/WriteGate");
   const { composerDraftState, setComposerRefs } = require("../src/features/app-shell/chat/composerStore") as typeof import("../src/features/app-shell/chat/composerStore");
   const { WikiError } = require("../src/features/wiki/api") as typeof import("../src/features/wiki/api");
+  const { wikiRevisionHref } = require("../src/features/wiki/citations") as typeof import("../src/features/wiki/citations");
+  const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof import("../screen-ui/src/navigation");
   const { parseWikiRef, plainText } = require("../src/features/home/chatCards") as typeof import("../src/features/home/chatCards");
   const { asEntry, mergePage, threadItems } = require("../src/features/home/thread") as typeof import("../src/features/home/thread");
+  const { TurnSources } = require("../src/features/home/TurnRichCards") as typeof import("../src/features/home/TurnRichCards");
   const { WikiCard } = require("../src/features/home/WikiCard") as typeof import("../src/features/home/WikiCard");
   const WikiViewBody = (require("../src/features/canvas/WikiViewBody") as typeof import("../src/features/canvas/WikiViewBody")).default;
   const {
@@ -140,10 +143,6 @@ async function main() {
 
   const invalidWiki = readFixture("wiki-ref-invalid") as { case: string; entry: Record<string, unknown> }[];
   for (const { case: name, entry } of invalidWiki) {
-    if (name === "unknown entry key") {
-      check("html" in entry && !("html" in entryOf(entry)), "wire strips unknown wiki_ref entry key");
-      continue;
-    }
     equal(parseWikiRef(entryOf(entry)), null, `rejects wiki_ref invalid fixture: ${name}`);
   }
 
@@ -208,11 +207,19 @@ async function main() {
   let mode: "ok" | "denied" | "missing" | "conflict" = "ok";
   let savedText = "# Deploy Runbook\n\nInitial steps.";
   let saveAttempts = 0;
+  let lsCallsForPinned = 0;
+  const pinnedFileCalls: string[] = [];
 
   const origFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
+    if (url.startsWith("/api/wiki/ls") && url.includes("pinned-check.md")) {
+      lsCallsForPinned += 1;
+    }
+    if (url.startsWith("/api/wiki/file") && url.includes("pinned-check.md")) {
+      pinnedFileCalls.push(url);
+    }
     if (mode === "denied") {
       return new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 });
     }
@@ -298,12 +305,16 @@ async function main() {
       );
     }
     if (url.startsWith("/api/wiki/file") && method === "GET") {
+      const parsedUrl = new URL(url, "http://localhost");
+      const at = parsedUrl.searchParams.get("at");
+      const reqPath = parsedUrl.searchParams.get("path") ?? "global/runbooks/deploy.md";
       return new Response(
         JSON.stringify({
-          path: url.includes("tokens.md") ? "global/security/tokens.md" : "global/runbooks/deploy.md",
+          path: reqPath,
           kind: "page",
-          text: savedText,
-          rev: "rev-live-1",
+          text: at ? `Pinned at ${at}` : savedText,
+          rev: at ?? "rev-live-1",
+          historical: Boolean(at),
           mtime: "2026-12-07T02:00:00Z",
         }),
         { status: 200 },
@@ -346,23 +357,50 @@ async function main() {
     resetCanvas("c", "home", "home");
     setComposerRefs("home", []);
 
-    // 4a. WikiCard (file + search + invalid fallback), Open in canvas & Cite in chat.
+    // 4a. WikiCard (file + search + invalid fallback), Open in canvas, Cite in chat, and TurnSources inline Canvas click.
+    let externalNav = "";
+    const nav = {
+      href: (href: string) => href,
+      navigate: (href: string) => { externalNav = href; },
+      modifiedClicks: "browser" as const,
+    };
+    const pinnedRev = "ab".repeat(32);
     await act(async () => {
       root.render(
         React.createElement(
           LocaleProvider,
           null,
-          React.createElement(
-            React.Fragment,
-            null,
-            React.createElement(WikiCard, { entry: entryOf(validFile) }),
-            React.createElement(WikiCard, { entry: entryOf(validSearch) }),
-            React.createElement(WikiCard, { entry: entryOf(invalidWiki[0]!.entry) }),
-          ),
+          React.createElement(NavigationProvider, {
+            adapter: nav,
+            children: React.createElement(
+              React.Fragment,
+              null,
+              React.createElement(WikiCard, { entry: entryOf(validFile) }),
+              React.createElement(WikiCard, { entry: entryOf(validSearch) }),
+              React.createElement(WikiCard, { entry: entryOf(invalidWiki[0]!.entry) }),
+              React.createElement(TurnSources, {
+                sources: [{ kind: "wiki", key: "wiki:global/runbooks/deploy.md", label: "deploy.md", target: "global/runbooks/deploy.md", revision: pinnedRev }],
+                artifacts: [],
+              }),
+            ),
+          }),
         ),
       );
     });
     await flush();
+
+    const wikiChip = container.querySelector<HTMLAnchorElement>('a[data-source-kind="wiki"]');
+    check(Boolean(wikiChip), "TurnSources renders anchor for wiki source chip");
+    equal(wikiChip!.getAttribute("href"), wikiRevisionHref("global/runbooks/deploy.md", { at: pinnedRev }), "wiki chip retains canonical revision href");
+    await act(async () => {
+      wikiChip!.click();
+    });
+    equal(externalNav, "", "primary click on wiki chip opens Canvas without navigating away");
+    equal(
+      [canvasSnapshot().open, canvasSnapshot().tabs.at(-1)?.wiki?.path, canvasSnapshot().tabs.at(-1)?.wiki?.rev],
+      [true, "global/runbooks/deploy.md", pinnedRev],
+      "wiki chip primary click opens pinned file in Canvas",
+    );
 
     check(container.textContent?.includes("refund-policy.md") ?? false, "WikiCard shows file title");
     check(container.textContent?.includes("Open in canvas") ?? false, "WikiCard shows Open in canvas button");
@@ -509,6 +547,35 @@ async function main() {
       bodyCiteBtn!.click();
     });
     check(composerDraftState("home").refs.some((r) => r.kind === "wiki" && r.id.includes("global/runbooks")), "WikiViewBody Cite in chat attaches folder wiki ref");
+
+    // Pinned-rev read goes straight to /api/wiki/file?at=... (no wiki.ls lookup) and honors 404/403 historical errors.
+    lsCallsForPinned = 0;
+    pinnedFileCalls.length = 0;
+    const pinnedTestRev = "cd".repeat(32);
+    openWikiView({ mode: "file", path: "global/runbooks/pinned-check.md", rev: pinnedTestRev });
+    await act(async () => {
+      root.render(renderActiveTab());
+    });
+    await flush();
+    equal(lsCallsForPinned, 0, "pinned revision read skips live wiki.ls");
+    check(pinnedFileCalls.some((u) => u.includes(`at=${pinnedTestRev}`)), "pinned revision read requests ?at=<rev>");
+
+    mode = "missing";
+    openWikiView({ mode: "file", path: "global/runbooks/pinned-missing.md", rev: pinnedTestRev });
+    await act(async () => {
+      root.render(renderActiveTab());
+    });
+    await flush();
+    check(container.textContent?.includes("This revision is unavailable") ?? false, "pinned 404 displays revision unavailable message");
+
+    mode = "denied";
+    openWikiView({ mode: "file", path: "global/runbooks/pinned-denied.md", rev: pinnedTestRev });
+    await act(async () => {
+      root.render(renderActiveTab());
+    });
+    await flush();
+    check(container.textContent?.includes("Access unavailable") ?? false, "pinned 403 displays access unavailable message");
+    mode = "ok";
 
     // pausePrivateReads closes wiki tabs cleanly.
     check(canvasSnapshot().tabs.some((t) => Boolean(t.wiki)), "wiki tab open before pause");

@@ -749,6 +749,19 @@ function WikiFilePane({
     setFileLoad({ state: "loading" });
 
     (async () => {
+      if (view.rev) {
+        const page = await readRevision(filePath, view.rev);
+        if (!alive) return;
+        const ext = extOf(filePath);
+        const textMode: "md" | "json" | "text" =
+          ext === "json"
+            ? "json"
+            : ext === "md" || ext === "mdx" || ext === "markdown" || page.kind === "page"
+              ? "md"
+              : "text";
+        setFileLoad({ state: "text", page, kind: textMode });
+        return;
+      }
       const listing = await wiki.ls(filePath);
       if (!alive) return;
       if (listing.kind === "dir") {
@@ -757,7 +770,7 @@ function WikiFilePane({
       }
       const textMode = classifyTextMode(filePath, listing);
       if (textMode) {
-        const page = view.rev ? await readRevision(filePath, view.rev) : await wiki.file(filePath);
+        const page = await wiki.file(filePath);
         if (!alive) return;
         setFileLoad({ state: "text", page, listing, kind: textMode });
       } else {
@@ -968,11 +981,15 @@ function WikiFilePane({
           <IconWarning size={14} />
           <div className="cv-wiki-errorstack">
             <p>
-              {fileLoad.access === "denied"
-                ? t("You don't have read access to this wiki file.")
-                : fileLoad.access === "missing"
-                  ? t("This wiki file was moved or removed.")
-                  : fileLoad.message}
+              {view.rev && fileLoad.access === "missing"
+                ? t("This revision is unavailable")
+                : view.rev && fileLoad.access === "denied"
+                  ? t("Access unavailable")
+                  : fileLoad.access === "denied"
+                    ? t("You don't have read access to this wiki file.")
+                    : fileLoad.access === "missing"
+                      ? t("This wiki file was moved or removed.")
+                      : fileLoad.message}
             </p>
             <button
               type="button"

@@ -6,6 +6,7 @@ import type * as MdModule from "../src/ui/Md";
 import type * as NavigationModule from "../screen-ui/src/navigation";
 import { assertCondition, assertEqual, installHostedDom } from "./hostedDom.fixture";
 import { asEntry } from "../src/features/home/thread";
+import { canvasSnapshot, resetCanvas } from "../src/features/canvas/canvasStore";
 import { turnSources } from "../src/features/home/turnCards";
 import { locationHref, readLocation, type Route } from "../src/lib/router";
 
@@ -105,12 +106,20 @@ async function main() {
       const chip = [...host.querySelectorAll<HTMLAnchorElement>('a[data-source-kind="wiki"]')]
         .find((link) => link.title === `${expectedPath} @ rev ${rev}`);
       assertCondition(chip, "chip names the returned canonical path and revision");
-      await act(async () => chip.click());
-      const href = new URL(destination, win.location.href);
+      const hrefAttr = chip.getAttribute("href") ?? "";
+      const href = new URL(hrefAttr, win.location.href);
       const { route } = readLocation(href.pathname, href.search);
-      assertCondition(route.screen === "wiki", "chip opens the Wiki reader");
+      assertCondition(route.screen === "wiki", "chip carries the canonical Wiki reader URL");
       assertEqual(route.path, expectedPath, "router decodes the canonical path without changing it");
       assertEqual(route.at, rev, "chip keeps the entire historical selector");
+      resetCanvas("c", "home", "home");
+      destination = "";
+      await act(async () => chip.click());
+      assertEqual(destination, "", "primary click opens Wiki inline in Canvas without leaving chat");
+      const activeTab = canvasSnapshot().tabs.find((tab) => tab.id === canvasSnapshot().active);
+      assertEqual(canvasSnapshot().open, true, "primary click opens Canvas drawer");
+      assertEqual(activeTab?.wiki?.path, expectedPath, "Canvas opens exact canonical Wiki path");
+      assertEqual(activeTab?.wiki?.rev, rev, "Canvas preserves pinned historical selector");
       await act(async () => root.render(wrap(createElement(Wiki, {
         route, navHref, readOnly: true, actor: "demo", onToast: () => {}, hosted: true,
       }))));

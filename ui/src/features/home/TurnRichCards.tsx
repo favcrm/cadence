@@ -5,13 +5,14 @@ import Link from "../../ui/Link";
 import SafeLink from "../../ui/SafeLink";
 import { AppActivityTranscriptContext, StagedSourceContext, type StagedSource } from "../../ui/StagedChip";
 import { TurnCard, type CardDensity, type CardTone } from "../../ui/TurnCard";
-import { openArtifact, openProjectView } from "../canvas/canvasStore";
+import { openArtifact, openProjectView, openWikiView } from "../canvas/canvasStore";
 import { artifactRef } from "../canvas/feed";
 import { useImageConversation } from "../canvas/imageConversation";
 import { stagedChipView } from "../decisions/stagedRef";
 import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, titleOf, visible, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
 import CheckActionStatus from "../decisions/CheckActionStatus";
 import { wikiRevisionHref } from "../wiki/citations";
+import { baseName } from "../wiki/paths";
 import { openAttachmentInTab } from "./AttachmentMedia";
 import type { ThreadEntry } from "./thread";
 import {
@@ -85,7 +86,24 @@ function SourceChip({
   const attrs = { className: "turnsource", "data-source-kind": source.kind, title: tip };
   switch (source.kind) {
     case "wiki":
-      return <Link {...attrs} href={wikiRevisionHref(source.target, { at: source.revision })}>{body}</Link>;
+      return (
+        <Link
+          {...attrs}
+          href={wikiRevisionHref(source.target, { at: source.revision })}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            openWikiView({
+              mode: "file",
+              path: source.target,
+              title: baseName(source.target),
+              rev: source.revision,
+            });
+          }}
+        >
+          {body}
+        </Link>
+      );
     case "app":
       // The app screen opens a record from `?record=` when the id is one it accepts.
       return source.app && APP_RECORD_ID.test(source.target) ? (
