@@ -13,6 +13,7 @@ import AppLoadingSurface from "../workspace-apps/AppLoadingSurface";
 import { chatScreenFor } from "./chatScreen";
 import { screenTag } from "../workspace-apps/screen/screenProjection";
 import { readScreenLaunch, ScreenLaunchError, type PreparedScreenMount } from "../workspace-apps/screen/screenMount";
+import { mayPrepareScreenLaunch, type ScreenLaunchHint, type TakeRouteScreenLaunch } from "../workspace-apps/screen/ScreenLaunchRoute";
 import ScreenUnavailable from "../workspace-apps/screen/ScreenUnavailable";
 import { isSocialContent } from "../workspace-apps/socialContentSupport";
 import { readReturnDrawer, withoutConnectParams, withoutReturnDrawer } from "../workspace-apps/socialConnect";
@@ -159,6 +160,7 @@ export default function AppShell({
   installId,
   initialTitle,
   screenLaunch,
+  takeRouteScreenLaunch,
   viewer,
   children,
   onInstallation,
@@ -168,7 +170,8 @@ export default function AppShell({
   /** Optional known app title from the board's installation list so breadcrumbs and loading states stay named immediately. */
   initialTitle?: string;
   /** From the installed-app index; only the response supplies a fresh scope. */
-  screenLaunch?: { tag: string; appName: string };
+  screenLaunch?: ScreenLaunchHint;
+  takeRouteScreenLaunch?: TakeRouteScreenLaunch;
   viewer: Viewer;
   header?: AppShellHeaderTargets;
   /** Installed screen receives only the trusted native chat handoff and
@@ -792,9 +795,13 @@ export default function AppShell({
     const launchHref = hrefRef.current;
     let ownedMount: PreparedScreenMount | undefined;
     const readScope = async (): Promise<[Installation, AppContext[]]> => {
-      const mayPrepare = (viewer.operator === true && !viewer.readOnly) || viewer.screenReader === true;
-      if (hint && mayPrepare && !launchHref.includes("?")) {
-        const launch = await readScreenLaunch({ installId, ...hint }, controller.signal);
+      if (hint && mayPrepareScreenLaunch(viewer) && !launchHref.includes("?")) {
+        // A replayed effect must not take the committed route's only receipt.
+        await Promise.resolve();
+        controller.signal.throwIfAborted();
+        const early = takeRouteScreenLaunch?.(launchHref, controller.signal);
+        const launch = await (early?.result ?? readScreenLaunch({ installId, ...hint }, controller.signal));
+        early?.signal.throwIfAborted();
         if (launch) {
           if (isCurrent() && hrefRef.current === launchHref) {
             ownedMount = launch.mount;
@@ -855,7 +862,7 @@ export default function AppShell({
       if (preparedMount.current?.key === receiptKey) preparedMount.current = null;
       controller.abort();
     };
-  }, [installId, receiptKey, screenViewer, viewer.operator, viewer.readOnly, viewer.screenReader]);
+  }, [installId, receiptKey, screenViewer, takeRouteScreenLaunch, viewer.operator, viewer.readOnly, viewer.screenReader]);
 
   // CAD-1519/CAD-1702: an app that mounts a screen (including Social's
   // native workspace) and has no active context gets its General context on

@@ -826,6 +826,8 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
   const base = `/api/app-installations/${id}`;
   const mount = `${base}/screens/main/mount`;
   const { dropWorkspaceAppSnapshot, writeWorkspaceAppSnapshot } = require("../src/features/workspace-apps/workspaceApps") as typeof import("../src/features/workspace-apps/workspaceApps");
+  const { ScreenLaunchRoute } = require("../src/features/workspace-apps/screen/ScreenLaunchRoute") as typeof import("../src/features/workspace-apps/screen/ScreenLaunchRoute");
+  const { pausePrivateReads, allowPrivateReads } = require("../src/lib/privateSession") as typeof import("../src/lib/privateSession");
   const digest = `sha256:${"a".repeat(64)}`;
   const installation: Parameters<typeof writeWorkspaceAppSnapshot>[1]["installation"] = {
     ...generic, install_id: id, digest, executable: true, capabilities: {},
@@ -849,11 +851,27 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
   };
   const previousFetch = globalThis.fetch;
   try {
-    for (const test of ["fast", "cached prior digest", "fast legacy", "older host", "ineligible", "owner only", "scope changed"] as const) {
+    for (const test of [
+      "fast", "cached prior digest", "fast legacy", "older host", "query route", "query changed", "ineligible",
+      "owner only", "scope changed", "route left", "viewer retired", "session retired",
+    ] as const) {
       const surface = document.createElement("div");
       document.body.append(surface);
       const launchRoot = createRoot(surface);
       const calls: string[] = [];
+      const viewer = { operator: false, readOnly: false, screenReader: true };
+      const hint = test === "older host" ? undefined : { appName: "reports", tag: "main" };
+      const legacy = test === "older host" || test === "query route";
+      const refusedReceipt = test === "scope changed";
+      const beforeReveal = legacy ? [] : refusedReceipt ? ["launch", "revoke"] : ["launch"];
+      let revealShell!: () => void;
+      const waitForShell = new Promise<void>((resolve) => { revealShell = resolve; });
+      const LazyShell = React.lazy(async () => {
+        await waitForShell;
+        return { default: AppShell };
+      });
+      let pendingSignal: AbortSignal | null | undefined;
+      let finishMount: (() => void) | undefined;
       if (test === "cached prior digest") {
         writeWorkspaceAppSnapshot(id, {
           installation: { ...installation, digest: `sha256:${"c".repeat(64)}` },
@@ -868,26 +886,62 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
           if (!negotiated) return json(receipt, 201);
           if (test === "ineligible") return json({ code: "screen_launch_scope_unavailable" }, 409);
           if (test === "owner only") return json({ error: { code: "owner_required" } }, 403);
-          return json({
+          const response = json({
             scope: { installation, contexts },
             receipt: test === "fast legacy" ? legacyReceipt
               : test === "scope changed" ? { ...receipt, context_id: "other" } : receipt,
           }, 201);
+          if (test !== "session retired" && test !== "viewer retired") return response;
+          pendingSignal = init?.signal;
+          return new Promise<Response>((resolve) => { finishMount = () => resolve(response); });
         }
         if (path === base) { calls.push("detail"); return json(installation); }
         if (path === `${base}/contexts`) { calls.push("contexts"); return json({ contexts }); }
+        if (path === "/api/app-screen-tools/revoke" && JSON.parse(String(init?.body)).action_token === receipt.action_token) {
+          calls.push("revoke");
+          return json({ revoked: true });
+        }
         return previousFetch(input, init);
       }) as typeof fetch;
+      const route = (currentViewer: typeof viewer) => React.createElement(ScreenLaunchRoute, {
+        installId: id, hint, viewer: currentViewer, fallback: "Waiting for shell",
+        children: (takeRouteScreenLaunch) => React.createElement(LazyShell, {
+          installId: id, initialTitle: "Reports", viewer: currentViewer, screenLaunch: hint, takeRouteScreenLaunch,
+        }),
+      });
       try {
         await React.act(async () => {
-          navigate("/apps/reports");
-          launchRoot.render(React.createElement(AppShell, {
-            installId: id,
-            initialTitle: "Reports",
-            viewer: { operator: false, readOnly: false, screenReader: true },
-            screenLaunch: test === "older host" ? undefined : { appName: "reports", tag: "main" },
-          }));
+          navigate(test === "query route" ? "/apps/reports?view=list" : "/apps/reports");
+          launchRoot.render(route(viewer));
         });
+        equal(surface.textContent, "Waiting for shell", `${test}: the route has not committed its shell`);
+        equal(calls, beforeReveal, `${test}: the request does not wait for the lazy shell`);
+        if (test === "route left") {
+          await React.act(async () => { launchRoot.render(null); });
+          await React.act(async () => { revealShell(); });
+          equal(calls, ["launch", "revoke"], "leaving before the shell commits releases the unused receipt");
+          assert(!surface.querySelector("iframe"), "the departed route never mounts a frame");
+          continue;
+        }
+        if (test === "query changed") {
+          await React.act(async () => { navigate("/apps/reports?view=list"); });
+          equal(calls, ["launch", "revoke"], "retargeting before the shell commits releases the unused receipt");
+        }
+        if (test === "session retired" || test === "viewer retired") {
+          await React.act(async () => {
+            if (test === "session retired") pausePrivateReads();
+            else launchRoot.render(route({ ...viewer, screenReader: false }));
+          });
+          await React.act(async () => {
+            finishMount?.();
+            revealShell();
+          });
+          assert(pendingSignal?.aborted, `${test}: the route request was aborted`);
+          equal(calls, ["launch"], `${test}: the late response does not start another request`);
+          assert(!surface.querySelector("iframe"), `${test}: the late response never mounts a frame`);
+          continue;
+        }
+        await React.act(async () => { revealShell(); });
         const frame = () => surface.querySelector<HTMLIFrameElement>("iframe");
         if (test === "owner only" || test === "scope changed") {
           const pane = surface.querySelector("[data-screen-pane]");
@@ -895,16 +949,18 @@ equal(reads.filter((p) => p === "/api/app-installations/install-second/contexts"
           assert(pane?.textContent?.includes(error), `${test}: use the existing screen failure presenter`);
           equal(Boolean(pane?.querySelector("button")), test !== "owner only", `${test}: only offer useful recovery actions`);
           assert(!frame(), `${test}: no frame`);
-          equal(calls, ["launch"], `${test}: no second request to bypass the result`);
+          equal(calls, beforeReveal, `${test}: no second request to bypass the result`);
         } else {
           equal(new URL(frame()?.src ?? location.href).pathname, receipt.mount, `${test}: the receipt's frame is mounted`);
           equal(frame()?.getAttribute("sandbox"), "allow-scripts", `${test}: the frame stays sandboxed`);
-          equal(calls, test === "older host" ? ["detail", "contexts", "mount"]
+          equal(calls, legacy ? ["detail", "contexts", "mount"]
+            : test === "query changed" ? ["launch", "revoke", "detail", "contexts", "mount"]
             : test === "ineligible" ? ["launch", "detail", "contexts", "mount"] : ["launch"],
           `${test}: startup does not request the same scope or mount twice`);
         }
       } finally {
         await React.act(async () => { launchRoot.unmount(); });
+        if (test === "session retired") allowPrivateReads();
         surface.remove();
         dropWorkspaceAppSnapshot(id);
       }
