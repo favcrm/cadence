@@ -1300,6 +1300,7 @@ pub(super) fn call_verb_until_retry(
                 }
                 return Err(attach_remediation(
                     message_family_refusal(verb, status, refusal_code.as_deref(), e),
+                    status,
                     body_snapshot.as_ref(),
                 ));
             }

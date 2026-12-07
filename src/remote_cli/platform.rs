@@ -564,7 +564,7 @@ pub(super) fn app_action_refusal(
         _ => return None,
     };
     let mut full = message.to_owned();
-    if let Some(hint) = refusal_remediation_suffix(body) {
+    if let Some(hint) = refusal_remediation_suffix(status, body) {
         full.push_str(&hint);
     }
     Some(Error::invalid(code, full))
