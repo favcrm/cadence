@@ -244,7 +244,7 @@ export interface FeedInput {
   working: Working | null;
   /** The turn in flight, if any — a close is remembered against it. */
   turn: string | null;
-  /** Outstanding local requests when the active turn cannot be identified. */
+  /** Personal chat's unresolved requests when no active turn is verified; present even if empty. */
   pendingDismissal?: readonly string[];
   /** Default true; false keeps every card manual; "views" opens app views only. */
   autoOpen?: boolean | "views";
@@ -420,7 +420,7 @@ export function feedCanvas(input: FeedInput): void {
       input.showHere?.(view.ref.route);
       continue;
     }
-    if (tabs.some((t) => (t.id === id || (!autoOpenAll && t.id === active)) && t.app?.editable)) continue;
+    if (tabs.some((t) => (t.id === id || (!autoOpenAll && open && t.id === active)) && t.app?.editable)) continue;
     tabs = upsertAppView(tabs, id, view.ref);
     show(id, view.placement);
   }
@@ -821,9 +821,9 @@ export function closePdfOverlay(): void {
 
 /** Keep the drawer closed for the active turn, or for already pending requests. */
 export function closeDrawer(): void {
-  rememberDismissal();
-  if (!state.open && !state.pdfOverlay) return;
-  set({ ...state, open: false, pdfOverlay: null });
+  const open = state.open || state.pdfOverlay !== null;
+  if (open || pendingDismissal !== undefined) rememberDismissal();
+  if (open) set({ ...state, open: false, pdfOverlay: null });
 }
 
 /** Show the drawer again over the tabs it already holds (the Browser tab

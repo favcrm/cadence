@@ -154,6 +154,8 @@ export function topSeq(items: ThreadItem[]): number {
   return top;
 }
 
+const NO_PENDING_DISMISSAL: readonly string[] = [];
+
 /**
  * Feed the canvas from a host's thread. The first loaded page of a
  * conversation is history (its artifacts never open the drawer); anything
@@ -196,10 +198,11 @@ export function useCanvasFeed(opts: {
       for (const item of items) if (item.type === "answer" && item.entry.message) answered.add(item.entry.message);
       // With no verified active ID, closing must suppress every unresolved
       // local send already present. Canceled sends may never have a result.
-      parts.turn = running !== null && localViewRequests.has(running) && !answered.has(running) ? running : null;
+      parts.turn = running !== null && !answered.has(running) ? running : null;
       if (parts.turn === null) {
         for (const item of items) {
-          if (item.type !== "operator" && !(item.type === "pending" && item.pending.state !== "failed")) continue;
+          if (item.type !== "operator" &&
+              !(item.type === "pending" && (item.pending.state !== "failed" || item.pending.delivery === "unconfirmed"))) continue;
           const turn = itemMessage(item);
           if (turn !== null && localViewRequests.has(turn) && !answered.has(turn)) {
             (pendingDismissal ??= []).push(turn);
@@ -215,6 +218,8 @@ export function useCanvasFeed(opts: {
           : [];
       });
     }
-    feedCanvas({ conversation, surface, composerKey, autoOpen, showHere, ...parts, pendingDismissal });
+    feedCanvas({ conversation, surface, composerKey, autoOpen, showHere, ...parts,
+      pendingDismissal: localViewRequests ? pendingDismissal ?? NO_PENDING_DISMISSAL : undefined,
+    });
   }, [conversation, surface, composerKey, items, loaded, running, autoOpen, localViewRequests, scopeInstall, scopeContext, showHere]);
 }

@@ -144,7 +144,7 @@ feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], wo
 equal(canvasSnapshot().tabs.find((tab) => tab.id === id)?.app?.route.params, { project: "mobile" }, "the default feed also applies the newer route");
 resetCanvas("c", "k", "home");
 const personal = (views: FeedView[], turn: string) =>
-  feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], working: null, turn, views, autoOpen: "views" });
+  feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], working: null, turn, views, autoOpen: "views", pendingDismissal: [] });
 personal([{ ...first, operatorTurn: false }, { ...repeat, live: false }], "m1");
 equal(canvasSnapshot().open, false, "unsolicited and historical views stay manual");
 const requested = personalView("requested", "m1", "platform");
@@ -164,6 +164,21 @@ personal([], "pending");
 closeDrawer();
 personal([personalView("browser-dismissed", "pending", "ignored")], "pending");
 equal(canvasSnapshot().open, false, "closing Browser-only Canvas also dismisses a pending view");
+
+resetCanvas("c", "k", "home");
+feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], working: null, turn: "pending" });
+closeDrawer();
+feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], working: null, turn: "pending", views: [personalView("legacy-browser", "pending", "legacy")] });
+equal(canvasSnapshot().open, true, "a legacy host's Browser-only close does not dismiss its pending Canvas view");
+
+resetCanvas("c", "k", "home");
+openAppView(home);
+setAppViewEditable(id, true);
+personal([], "external-turn");
+closeDrawer();
+personal([card("new-target", other, "later-request")], "later-request");
+equal(canvasSnapshot().active, appViewId(other), "an unrelated hidden edit tab does not block a new requested view");
+equal(canvasSnapshot().tabs.find((tab) => tab.id === id)?.app?.editable, true, "the hidden edited tab is preserved");
 
 // Closing the last app tab records the same pending requests as closing the drawer.
 resetCanvas("c", "k", "home");
