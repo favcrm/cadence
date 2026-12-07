@@ -569,7 +569,41 @@ pub fn transition(repo: &Path, path: &Path, state: &str, reason: Option<&str>) -
     write_ledger(&dir, &ledger)
 }
 
+pub(super) fn cleanup_snapshot_stores(
+    root: &Path,
+    worktree_path: &Path,
+    explicit_state_dir: Option<&Path>,
+) {
+    if let Some(state_dir) = explicit_state_dir.filter(|p| !p.as_os_str().is_empty()) {
+        let _ = crate::turn_snapshot::remove_worktree_store(state_dir, worktree_path);
+    } else if let Ok(state_dir) = crate::home::state_dir() {
+        let _ = crate::turn_snapshot::remove_worktree_store(&state_dir, worktree_path);
+    }
+    let repo_state = root.join(".cadence");
+    if repo_state.is_dir() {
+        let _ = crate::turn_snapshot::remove_worktree_store(&repo_state, worktree_path);
+    }
+}
+
 pub fn release(repo: &Path, path: &Path, reason: &str) -> Result<()> {
+    release_in_state_dir(repo, path, reason, None)
+}
+
+pub fn release_with_state_dir(
+    repo: &Path,
+    path: &Path,
+    reason: &str,
+    state_dir: &Path,
+) -> Result<()> {
+    release_in_state_dir(repo, path, reason, Some(state_dir))
+}
+
+fn release_in_state_dir(
+    repo: &Path,
+    path: &Path,
+    reason: &str,
+    state_dir: Option<&Path>,
+) -> Result<()> {
     if reason.trim().is_empty() {
         return Err(Error::rejected("checkout release requires a reason"));
     }
@@ -600,6 +634,7 @@ pub fn release(repo: &Path, path: &Path, reason: &str) -> Result<()> {
         )));
     }
     if record.state == "released" {
+        cleanup_snapshot_stores(&root, Path::new(&key), state_dir);
         return Ok(());
     }
     if !matches!(
@@ -616,16 +651,7 @@ pub fn release(repo: &Path, path: &Path, reason: &str) -> Result<()> {
     record.release_reason = Some(reason.to_string());
     record.updated_at = time::now_epoch();
     write_ledger(&dir, &ledger)?;
-    if let Some(state_dir) = std::env::var_os("CADENCE_STATE_DIR")
-        .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty())
-    {
-        let _ = crate::turn_snapshot::remove_worktree_store(&state_dir, path);
-    }
-    let repo_state = root.join(".cadence");
-    if repo_state.is_dir() {
-        let _ = crate::turn_snapshot::remove_worktree_store(&repo_state, path);
-    }
+    cleanup_snapshot_stores(&root, Path::new(&key), state_dir);
     Ok(())
 }
 
