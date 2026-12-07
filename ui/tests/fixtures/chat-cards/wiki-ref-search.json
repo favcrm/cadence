@@ -1,0 +1,13 @@
+{
+  "role": "agent",
+  "kind": "wiki_ref",
+  "text": "Searched wiki for SLA refund",
+  "payload": {
+    "v": 1,
+    "mode": "search",
+    "query": "SLA refund",
+    "title": "SLA refund",
+    "scope": "global/policies",
+    "filter": "pages"
+  }
+}

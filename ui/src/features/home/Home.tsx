@@ -25,6 +25,7 @@ import {
   SLASH_COMMANDS,
   START_COMMAND,
   RESUME_COMMAND,
+  WIKI_COMMAND,
   turnState,
   type MasterStatus,
   type TurnState,
@@ -74,7 +75,7 @@ import { useConversationDestination } from "../app-shell/chat/conversationNaviga
 import MemberChat from "./MemberChat";
 import { useHostedTemplateReview, type HostedTemplateList, type HostedTemplateRail } from "../templates/HostedTemplateReview";
 import { consumeCanvasTemplateReview, onCanvasTemplateReview } from "../templates/canvasTemplateDraft";
-import { closeDrawer as closeCanvas } from "../canvas/canvasStore";
+import { closeDrawer as closeCanvas, openWikiView } from "../canvas/canvasStore";
 import { useSendHandoff } from "./sendHandoff";
 import { memberScope } from "./memberThread";
 import { AgentSurfaceScopeContext, useAgentSurfaceScope } from "./surfaceCanvas";
@@ -685,6 +686,7 @@ export default function Home({
   credentialRequestsEnabled = true,
   templateReviewEnabled = false,
   templateReviewCanApprove = false,
+  wikiEnabled = false,
   streamHealthy = false,
   workspaceEmpty = false,
   deepLinkActionId = null,
@@ -698,6 +700,7 @@ export default function Home({
   credentialRequestsEnabled?: boolean;
   templateReviewEnabled?: boolean;
   templateReviewCanApprove?: boolean;
+  wikiEnabled?: boolean;
   streamHealthy?: boolean;
   deepLinkActionId?: string | null;
   onClearDeepLinkAction?: () => void;
@@ -783,6 +786,7 @@ export default function Home({
           onOpenIssue={onOpenIssue}
           decisions={decisions && operator === true && !viewerIsMember}
           documentFollowUps={documentFollowUps}
+          wikiEnabled={wikiEnabled}
           templateRail={review.rail}
           templateCount={review.pendingCount}
           templateList={review.templateList}
@@ -821,6 +825,7 @@ export default function Home({
         templateList={review.templateList}
         streamHealthy={streamHealthy}
         workspaceEmpty={workspaceEmpty}
+        wikiEnabled={wikiEnabled}
         deepLinkActionId={deepLinkActionId}
         onClearDeepLinkAction={onClearDeepLinkAction}
       />
@@ -855,6 +860,7 @@ function MasterHome({
   templateList,
   streamHealthy = false,
   workspaceEmpty = false,
+  wikiEnabled = false,
   deepLinkActionId = null,
   onClearDeepLinkAction,
 }: {
@@ -863,6 +869,7 @@ function MasterHome({
   hosted?: boolean | null;
   viewerSub?: string | null;
   supportWorkspaceId?: string;
+  wikiEnabled?: boolean;
   credentialRequestsEnabled?: boolean;
   templateRail?: HostedTemplateRail;
   templateCount?: number;
@@ -942,7 +949,10 @@ function MasterHome({
   });
   const master = modelState.state;
   const modelLoading = preparing || (master.data === null && master.status !== "failed");
-  const offered = modelState.offered;
+  const offered = useMemo(
+    () => (wikiEnabled ? [...modelState.offered, WIKI_COMMAND] : modelState.offered),
+    [modelState.offered, wikiEnabled],
+  );
   const showToolApprovals = hosted === true && decisions;
   const items = useMemo(() => threadItems(thread.data, showToolApprovals), [thread.data, showToolApprovals]);
   const loaded = thread.data !== null;
@@ -1513,6 +1523,22 @@ function MasterHome({
         setCmds((c) => [...c, { id, name, ok: true, text: t(helpText(offered)) }]);
         return arg ? false : undefined;
       }
+      if (name === "wiki") {
+        if (!wikiEnabled) {
+          setCmds((c) => [
+            ...c,
+            { id, name, unavailable: true, text: t("This command isn't available in this workspace. `/help` lists what is.") },
+          ]);
+          return arg ? false : undefined;
+        }
+        const query = arg.trim();
+        openWikiView({
+          mode: "search",
+          query,
+          title: query ? `“${query}”` : t("Wiki search"),
+        });
+        return;
+      }
       const known = SLASH_COMMANDS.find((c) => c.name === name);
       if (!known) {
         setCmds((c) => [
@@ -1562,7 +1588,7 @@ function MasterHome({
           ),
         );
     },
-    [offered, t, handBackWithdrawn],
+    [offered, t, handBackWithdrawn, wikiEnabled],
   );
 
   const runTurnCommand = useCallback((command: "stop" | "cancel", message: string) => {

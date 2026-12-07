@@ -28,6 +28,7 @@ import { MeetingCaptureCard } from "./MeetingCaptureCard";
 import { ProjectCard } from "./ProjectCard";
 import { RecordCard } from "./RecordCard";
 import { ViewCard } from "./ViewCard";
+import { WikiCard } from "./WikiCard";
 import { AccessRequestCard } from "./AccessRequestCard";
 import { ShareRequestCard } from "./ShareRequestCard";
 import { ACTION_MARK } from "./formModel";
@@ -789,6 +790,8 @@ export function ThreadItemView({
       return <ProjectCard entry={item.entry} density={density} />;
     case "issue":
       return <IssueCard entry={item.entry} density={density} />;
+    case "wiki":
+      return <WikiCard entry={item.entry} density={density} />;
     case "business_card":
       return <BusinessCardEntry entry={item.entry} readOnly={readOnly} />;
     case "meeting_capture":
@@ -1889,6 +1892,8 @@ export function ThreadTurn({
               <div key={item.key} data-item-key={item.key} {...fadeProps}><ProjectCard entry={item.entry} density={density} /></div>
             ) : item.type === "issue" ? (
               <div key={item.key} data-item-key={item.key} {...fadeProps}><IssueCard entry={item.entry} density={density} /></div>
+            ) : item.type === "wiki" ? (
+              <div key={item.key} data-item-key={item.key} {...fadeProps}><WikiCard entry={item.entry} density={density} /></div>
             ) : item.type === "business_card" ? (
               <div key={item.key} data-item-key={item.key} {...fadeProps}><BusinessCardEntry entry={item.entry} readOnly={readOnly} /></div>
             ) : item.type === "incoming_delivery" ? (

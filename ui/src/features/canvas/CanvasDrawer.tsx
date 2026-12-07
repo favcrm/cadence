@@ -3,7 +3,7 @@ import { tabbable } from "tabbable";
 import { useTranslate } from "../../lib/locale";
 import { onPrivateReadsPaused, privateReadsAllowed } from "../../lib/privateSession";
 import { navigate, useHref } from "../../lib/useLocation";
-import { IconClose, IconThreads } from "../../ui/icons";
+import { IconClose, IconSearch, IconThreads } from "../../ui/icons";
 import { AppGlyph } from "../explorer/shared";
 import { WriteGate } from "../auth/WriteGate";
 import { requestComposerFocus, setComposerRefs } from "../app-shell/chat/composerStore";
@@ -25,6 +25,7 @@ import ProjectViewBody from "./ProjectViewBody";
 import RecordViewBody from "./RecordViewBody";
 import IncomingDeliveryBody from "./IncomingDeliveryBody";
 import TranscriptViewBody from "./TranscriptViewBody";
+import WikiViewBody from "./WikiViewBody";
 import { jumpToTranscriptTimestamp, minutesSessionId, syncMinutesMarkers } from "../home/meetingCaptureStore";
 import { findWorksApp } from "./worksApp";
 import WorkbookPreview from "./workbook/WorkbookPreview";
@@ -50,6 +51,7 @@ import {
   drawerLayout,
   focusTab,
   openIssueView,
+  openWikiView,
   readWidth,
   selectVersion,
   transcriptViewId,
@@ -547,11 +549,13 @@ export default function CanvasDrawer({
   hosted = false,
   templateReviewEnabled = false,
   milestonesEnabled = true,
+  wikiEnabled = false,
   hidden = false,
 }: {
   hosted?: boolean;
   templateReviewEnabled?: boolean;
   milestonesEnabled?: boolean;
+  wikiEnabled?: boolean;
   hidden?: boolean;
 }) {
   const t = useTranslate();
@@ -946,7 +950,19 @@ export default function CanvasDrawer({
                 data-active={on || undefined}
               >
                 <button type="button" role="tab" aria-selected={on} className="cv-tab-label" onClick={() => focusTab(x.id)}>
-                  {x.app ? <span className="cv-mark"><AppGlyph name={x.app.appLabel ?? x.app.tag} size="xs" /></span> : x.transcript ? <span className="cv-tab-kind num">REC</span> : x.project ? <span className="cv-tab-kind num">PRJ</span> : x.issue ? <span className="cv-tab-kind num">ISS</span> : null}
+                  {x.app ? (
+                    <span className="cv-mark"><AppGlyph name={x.app.appLabel ?? x.app.tag} size="xs" /></span>
+                  ) : x.transcript ? (
+                    <span className="cv-tab-kind num">REC</span>
+                  ) : x.project ? (
+                    <span className="cv-tab-kind num">PRJ</span>
+                  ) : x.issue ? (
+                    <span className="cv-tab-kind num">ISS</span>
+                  ) : x.wiki ? (
+                    <span className="cv-tab-kind num">
+                      {x.wiki.mode === "search" ? "FIND" : x.wiki.mode === "folder" ? "DIR" : "WIKI"}
+                    </span>
+                  ) : null}
                   <span className="cv-tab-title">{x.title}</span>
                 </button>
                 <button type="button" className="cv-tab-close" aria-label={`${t("Close")} ${x.title}`} onClick={() => {
@@ -976,6 +992,17 @@ export default function CanvasDrawer({
                 <IconClose size={10} />
               </button>
             </span>
+          ) : null}
+          {wikiEnabled ? (
+            <button
+              type="button"
+              className="cv-iconbtn cv-wiki-tabadd"
+              aria-label={t("Search Wiki in canvas")}
+              title={t("Search Wiki in canvas")}
+              onClick={() => openWikiView({ mode: "search", query: "" })}
+            >
+              <IconSearch size={12} />
+            </button>
           ) : null}
         </div>
         <div className="cv-tabactions" ref={setTabActions} />
@@ -1111,6 +1138,19 @@ export default function CanvasDrawer({
                 key={x.id}
                 tabId={x.id}
                 view={x.issue}
+                composerKey={canvas.composerKey}
+                sheet={sheet}
+                expanded={expanded}
+                canExpand={canExpand}
+                onExpand={() => setExpanded((v) => !v)}
+                onClose={closeAll}
+                onPaneClose={paneClose}
+              />
+            ) : x.wiki ? (
+              <WikiViewBody
+                key={x.id}
+                tabId={x.id}
+                view={x.wiki}
                 composerKey={canvas.composerKey}
                 sheet={sheet}
                 expanded={expanded}

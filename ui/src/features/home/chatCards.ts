@@ -3,6 +3,7 @@ import { placementOf, type Placement } from "../canvas/canvasLayout";
 import { routeParams, withParams, type RouteParams } from "../workspace-apps/screen/routeParams";
 import { recordViewId, type RecordViewRef } from "../canvas/recordView";
 import { validateCustomMcpUrlInput } from "../settings/customMcpView";
+import { safeRevision, safeWikiPath } from "../wiki/citations";
 import type { ThreadEntry } from "./thread";
 
 /**
@@ -839,5 +840,115 @@ export function parseAppInstallRef(entry: ThreadEntry): AppInstallCardModel | nu
     appLabel: app_label.trim(),
     ...(hasReason ? { reason: (reason as string).trim() } : {}),
     ownerOnly: true,
+  };
+}
+
+// ---- wiki_ref (CAD-3082; agenticos-v2 AOS-902) ----
+
+export const WIKI_REF_MODES = ["file", "folder", "search"] as const;
+export const WIKI_REF_FILTERS = ["all", "pages", "images", "video", "pdf"] as const;
+export type WikiRefMode = (typeof WIKI_REF_MODES)[number];
+export type WikiRefFilter = (typeof WIKI_REF_FILTERS)[number];
+
+export type WikiCardModel =
+  | {
+      mode: "file";
+      path: string;
+      title: string;
+      rev?: string;
+      section?: string;
+      page?: number;
+    }
+  | {
+      mode: "folder";
+      path: string;
+      title: string;
+    }
+  | {
+      mode: "search";
+      query: string;
+      title: string;
+      scope?: string;
+      filter?: WikiRefFilter;
+    };
+
+function safeWikiCardPath(value: unknown): string | null {
+  if (typeof value !== "string" || value.length < 1 || value.length > 200) return null;
+  return safeWikiPath(value);
+}
+
+/** Strict like the contract: unknown keys, bad paths/revisions or invalid filters yield null. */
+export function parseWikiRef(entry: ThreadEntry): WikiCardModel | null {
+  const p = payloadOf(entry, "wiki_ref");
+  if (!p) return null;
+  const { mode, title } = p;
+  if (typeof mode !== "string" || !(WIKI_REF_MODES as readonly string[]).includes(mode)) return null;
+  if (!plainField(title, 200) || title.trim() === "") return null;
+  if (mode === "file") {
+    const optional = ["rev", "section", "page"].filter((key) =>
+      Object.prototype.hasOwnProperty.call(p, key),
+    );
+    if (!exactKeys(p, ["v", "mode", "path", "title", ...optional])) return null;
+    const path = safeWikiCardPath(p.path);
+    if (!path) return null;
+    let rev: string | undefined;
+    if (optional.includes("rev")) {
+      if (typeof p.rev !== "string") return null;
+      const checkedRev = safeRevision(p.rev);
+      if (!checkedRev) return null;
+      rev = checkedRev;
+    }
+    let section: string | undefined;
+    if (optional.includes("section")) {
+      if (!plainField(p.section, 120) || p.section.trim() === "") return null;
+      section = p.section.trim();
+    }
+    let page: number | undefined;
+    if (optional.includes("page")) {
+      if (typeof p.page !== "number" || !Number.isInteger(p.page) || p.page < 1 || p.page > 999_999) {
+        return null;
+      }
+      page = p.page;
+    }
+    return {
+      mode: "file",
+      path,
+      title: title.trim(),
+      ...(rev !== undefined ? { rev } : {}),
+      ...(section !== undefined ? { section } : {}),
+      ...(page !== undefined ? { page } : {}),
+    };
+  }
+  if (mode === "folder") {
+    if (!exactKeys(p, ["v", "mode", "path", "title"])) return null;
+    const path = safeWikiCardPath(p.path);
+    if (!path) return null;
+    return { mode: "folder", path, title: title.trim() };
+  }
+  const optional = ["scope", "filter"].filter((key) =>
+    Object.prototype.hasOwnProperty.call(p, key),
+  );
+  if (!exactKeys(p, ["v", "mode", "query", "title", ...optional])) return null;
+  const { query, scope, filter } = p;
+  if (!plainField(query, 256) || query.trim() === "") return null;
+  let validScope: string | undefined;
+  if (optional.includes("scope")) {
+    const checkedScope = safeWikiCardPath(scope);
+    if (!checkedScope) return null;
+    validScope = checkedScope;
+  }
+  let validFilter: WikiRefFilter | undefined;
+  if (optional.includes("filter")) {
+    if (typeof filter !== "string" || !(WIKI_REF_FILTERS as readonly string[]).includes(filter)) {
+      return null;
+    }
+    validFilter = filter as WikiRefFilter;
+  }
+  return {
+    mode: "search",
+    query: query.trim(),
+    title: title.trim(),
+    ...(validScope !== undefined ? { scope: validScope } : {}),
+    ...(validFilter !== undefined ? { filter: validFilter } : {}),
   };
 }
