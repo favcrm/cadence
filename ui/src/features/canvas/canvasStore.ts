@@ -42,13 +42,20 @@ import {
   type IssueViewRef,
   type ProjectViewRef,
 } from "./boardView";
-import type { IssueRefTab, ProjectRefFilter, ProjectRefSection } from "../home/chatCards";
+import {
+  normalizeWikiView,
+  wikiViewId,
+  type WikiSearchDrillContext,
+  type WikiViewRef,
+} from "./wikiView";
+import type { IssueRefTab, ProjectRefFilter, ProjectRefSection, WikiRefFilter } from "../home/chatCards";
+import type { TypeFilter } from "../wiki/search";
 import { isCurrentAgentSurface, onAgentSurfaceScopeChange, type AgentSurfaceView } from "../home/surfaceCanvas";
 import { clearSavedLayouts, TABS_LAYOUT, type PaneLayout, type Placement } from "./canvasLayout";
 
 export type ArtifactKind = "md" | "pdf" | "html" | "image" | "csv" | "docx" | "xlsx" | "pptx";
 /** A tab's kind includes views that are not versioned artifacts. */
-export type TabKind = ArtifactKind | "app" | "record" | "workbook" | "project" | "issue" | "transcript" | "incoming_delivery" | "agent_surface";
+export type TabKind = ArtifactKind | "app" | "record" | "workbook" | "project" | "issue" | "wiki" | "transcript" | "incoming_delivery" | "agent_surface";
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["md", "pdf", "html", "image", "csv", "docx", "xlsx", "pptx"];
 
 export interface TranscriptViewRef {
@@ -99,6 +106,8 @@ export interface CanvasTab {
   project?: ProjectViewRef;
   /** Set exactly for an issue view. */
   issue?: IssueViewRef;
+  /** Set exactly for a wiki view (CAD-3082). */
+  wiki?: WikiViewRef;
   /** Set exactly for a live meeting transcript view (CAD-2924). */
   transcript?: TranscriptViewRef;
   incomingDelivery?: IncomingDelivery;
@@ -131,6 +140,7 @@ export const isArtifactTab = (tab: CanvasTab): tab is ArtifactTab =>
   tab.kind !== "workbook" &&
   tab.kind !== "project" &&
   tab.kind !== "issue" &&
+  tab.kind !== "wiki" &&
   tab.kind !== "transcript" &&
   tab.kind !== "incoming_delivery" &&
   tab.kind !== "agent_surface";
@@ -226,6 +236,15 @@ export interface FeedIssue {
   turn: string | null;
 }
 
+/** A `wiki_ref` card in the conversation (CAD-3082). */
+export interface FeedWiki {
+  key: string;
+  ref: WikiViewRef;
+  live: boolean;
+  operatorTurn: boolean;
+  turn: string | null;
+}
+
 export interface FeedInput {
   conversation: string | null;
   surface: Surface;
@@ -239,6 +258,8 @@ export interface FeedInput {
   projects?: FeedProject[];
   /** `issue_ref` cards (CAD-2913); absent: none. */
   issues?: FeedIssue[];
+  /** `wiki_ref` cards (CAD-3082); absent: none. */
+  wikis?: FeedWiki[];
   /** Moves the live app page to a route (CAD-2512). */
   showHere?: (route: AppViewRef["route"]) => void;
   working: Working | null;
@@ -446,6 +467,17 @@ export function feedCanvas(input: FeedInput): void {
       : [...tabs, issueTab(id, issue.ref)];
     show(id);
   }
+  for (const wikiItem of input.wikis ?? []) {
+    if (seen.has(wikiItem.key) || held(wikiItem)) continue;
+    seen.add(wikiItem.key);
+    if (input.autoOpen === false || !wikiItem.live || !wikiItem.operatorTurn || !wikiItem.turn || autoOpened.has(wikiItem.turn) || closedTurns.has(wikiItem.turn)) continue;
+    autoOpened.add(wikiItem.turn);
+    const id = wikiViewId(wikiItem.ref);
+    tabs = tabs.some((t) => t.id === id)
+      ? tabs.map((t) => (t.id === id && t.wiki ? { ...t, title: wikiItem.ref.title, wiki: wikiItem.ref } : t))
+      : [...tabs, wikiTab(id, wikiItem.ref)];
+    show(id);
+  }
   if (tabs.length === 0) {
     open = false;
     active = null;
@@ -512,6 +544,10 @@ function projectTab(id: string, ref: ProjectViewRef): CanvasTab {
 
 function issueTab(id: string, ref: IssueViewRef): CanvasTab {
   return { id, kind: "issue", title: ref.title, issue: ref, latest: 1, selected: 1, follow: false, versions: {}, turn: null };
+}
+
+function wikiTab(id: string, ref: WikiViewRef): CanvasTab {
+  return { id, kind: "wiki", title: ref.title, wiki: ref, latest: 1, selected: 1, follow: false, versions: {}, turn: null };
 }
 
 function transcriptTab(id: string, ref: TranscriptViewRef): CanvasTab {
@@ -607,6 +643,67 @@ export function openIssueView(input: {
   set({ ...state, tabs, ...present(tabs, state.active, state.lastOpened, state.layout, id), lastOpened: id, open: true });
   artifactFocused("user");
   return true;
+}
+
+/** Open (or focus) a wiki file, folder, or search inside the Canvas drawer (CAD-3082). */
+export function openWikiView(input: {
+  mode: WikiViewRef["mode"];
+  path?: string | null;
+  title?: string;
+  rev?: string | null;
+  section?: string | null;
+  page?: number | null;
+  query?: string | null;
+  scope?: string | null;
+  filter?: WikiRefFilter | TypeFilter | null;
+  fromSearch?: WikiSearchDrillContext | null;
+}): boolean {
+  const ref = normalizeWikiView(input);
+  if (!ref) return false;
+  const id = wikiViewId(ref);
+  const tabs = state.tabs.some((t) => t.id === id)
+    ? state.tabs.map((t) => {
+        if (t.id !== id || !t.wiki) return t;
+        const next: WikiViewRef =
+          ref.mode === "search"
+            ? {
+                ...t.wiki,
+                mode: "search",
+                title: input.title?.trim() || ref.title,
+                query: input.query !== undefined ? ref.query : t.wiki.query,
+                scope: input.scope !== undefined ? ref.scope : t.wiki.scope,
+                filter: input.filter !== undefined ? ref.filter : t.wiki.filter,
+              }
+            : ref.mode === "folder"
+              ? { ...t.wiki, mode: "folder", path: ref.path, title: ref.title }
+              : {
+                  ...t.wiki,
+                  mode: "file",
+                  path: ref.path,
+                  title: input.title?.trim() ? ref.title : t.wiki.title,
+                  rev: input.rev !== undefined ? ref.rev : t.wiki.rev,
+                  section: input.section !== undefined ? ref.section : t.wiki.section,
+                  page: input.page !== undefined ? ref.page : t.wiki.page,
+                  fromSearch: input.fromSearch !== undefined ? ref.fromSearch : t.wiki.fromSearch,
+                };
+        return { ...t, title: next.title, wiki: next };
+      })
+    : [...state.tabs, wikiTab(id, ref)];
+  set({ ...state, tabs, ...present(tabs, state.active, state.lastOpened, state.layout, id), lastOpened: id, open: true });
+  artifactFocused("user");
+  return true;
+}
+
+/** Update an existing wiki tab in place (e.g. search filter, pinned rev cleared, folder browse). */
+export function updateWikiView(tabId: string, patch: Partial<WikiViewRef>): void {
+  set({
+    ...state,
+    tabs: state.tabs.map((t) => {
+      if (t.id !== tabId || !t.wiki) return t;
+      const next: WikiViewRef = { ...t.wiki, ...patch };
+      return { ...t, title: next.title, wiki: next };
+    }),
+  });
 }
 
 export function setProjectViewSection(tabId: string, section: ProjectRefSection): void {
@@ -838,7 +935,7 @@ onAgentSurfaceScopeChange(() => {
 // An uncertain session pauses reads immediately, even before an identity reset.
 onPrivateReadsPaused(() => {
   if (state.pdfOverlay) closePdfOverlay();
-  for (const tab of state.tabs) if (tab.workbook || tab.agentSurface) closeTab(tab.id);
+  for (const tab of state.tabs) if (tab.workbook || tab.agentSurface || tab.wiki) closeTab(tab.id);
 });
 
 // A confirmed identity change drops this conversation's tabs: titles and
@@ -878,7 +975,7 @@ function defaultRange(kind: TabKind): [number, number, number] {
   // The sheet scrolls horizontally, so its default can leave room for chat at 1024px.
   if (kind === "workbook") return [0.45, MIN_WIDTH, 960];
   if (kind === "transcript") return [0.48, 480, 820];
-  return kind === "app" || kind === "html" || kind === "csv" || kind === "pdf" || kind === "project" || kind === "issue"
+  return kind === "app" || kind === "html" || kind === "csv" || kind === "pdf" || kind === "project" || kind === "issue" || kind === "wiki"
     ? [0.55, 560, 960]
     : [0.45, 480, 760];
 }

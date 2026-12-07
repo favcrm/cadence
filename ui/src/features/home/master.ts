@@ -93,6 +93,13 @@ export const WORKSPACE_SKILLS_COMMAND: SlashCommand = {
   kind: "read",
 };
 
+export const WIKI_COMMAND: SlashCommand = {
+  name: "wiki",
+  arg: "[query]",
+  blurb: "Search or inspect Wiki files in the Canvas",
+  kind: "read",
+};
+
 /** Native boards offer `/permissions`; hosted Home has its local `/skills`
  *  command, `/help` and the other verbs the board advertises. */
 export function offeredCommands(

@@ -1709,6 +1709,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             operator={meta?.operator === true}
             templateReviewEnabled={templateReviewEnabled}
             templateReviewCanApprove={templateReviewCanApprove}
+            wikiEnabled={wikiAvailable(meta)}
             overview={overviewState}
             managedDelivery={managedDelivery}
             documentFollowUps={documentFollowUps}
@@ -2402,6 +2403,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       <RouteErrorBoundary resetKey={href} onReload={reload}>
         <Suspense fallback={null}>
           <CanvasDrawer hosted={hostedBoard} templateReviewEnabled={templateReviewEnabled} milestonesEnabled={milestonesReady}
+            wikiEnabled={wikiAvailable(meta)}
             hidden={wikiHidesChatCanvas(route, wikiAgentEmail)} />
         </Suspense>
       </RouteErrorBoundary>

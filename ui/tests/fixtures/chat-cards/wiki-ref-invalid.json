@@ -1,0 +1,161 @@
+[
+  {
+    "case": "wrong role",
+    "entry": {
+      "role": "operator",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "file",
+        "path": "global/guide.md",
+        "title": "guide.md"
+      }
+    }
+  },
+  {
+    "case": "unknown mode",
+    "entry": {
+      "role": "agent",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "trash",
+        "path": "global/guide.md",
+        "title": "guide.md"
+      }
+    }
+  },
+  {
+    "case": "path traversal",
+    "entry": {
+      "role": "agent",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "file",
+        "path": "global/../secrets.md",
+        "title": "secrets.md"
+      }
+    }
+  },
+  {
+    "case": "unknown root",
+    "entry": {
+      "role": "agent",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "file",
+        "path": "private/secret.md",
+        "title": "secret.md"
+      }
+    }
+  },
+  {
+    "case": "encoded path separator",
+    "entry": {
+      "role": "agent",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "file",
+        "path": "global/guide%2fsecret.md",
+        "title": "guide.md"
+      }
+    }
+  },
+  {
+    "case": "invalid revision",
+    "entry": {
+      "role": "agent",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "file",
+        "path": "global/guide.md",
+        "title": "guide.md",
+        "rev": "rev-1"
+      }
+    }
+  },
+  {
+    "case": "page below 1",
+    "entry": {
+      "role": "agent",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "file",
+        "path": "global/sla.pdf",
+        "title": "sla.pdf",
+        "page": 0
+      }
+    }
+  },
+  {
+    "case": "leaked extra body field",
+    "entry": {
+      "role": "agent",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "file",
+        "path": "global/guide.md",
+        "title": "guide.md",
+        "body": "never allowed"
+      }
+    }
+  },
+  {
+    "case": "empty search query",
+    "entry": {
+      "role": "agent",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "search",
+        "query": "",
+        "title": "Search"
+      }
+    }
+  },
+  {
+    "case": "invalid search filter",
+    "entry": {
+      "role": "agent",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "search",
+        "query": "sla",
+        "title": "sla",
+        "filter": "audio"
+      }
+    }
+  },
+  {
+    "case": "invalid search scope",
+    "entry": {
+      "role": "agent",
+      "kind": "wiki_ref",
+      "text": "bad",
+      "payload": {
+        "v": 1,
+        "mode": "search",
+        "query": "sla",
+        "title": "sla",
+        "scope": "etc/passwd"
+      }
+    }
+  }
+]

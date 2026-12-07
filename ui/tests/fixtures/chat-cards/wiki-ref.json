@@ -1,0 +1,14 @@
+{
+  "role": "agent",
+  "kind": "wiki_ref",
+  "text": "Opened global/policies/refund-policy.md in the canvas",
+  "payload": {
+    "v": 1,
+    "mode": "file",
+    "path": "global/policies/refund-policy.md",
+    "title": "refund-policy.md",
+    "rev": "fnv1a:0123456789abcdef",
+    "section": "Exceptions",
+    "page": 4
+  }
+}

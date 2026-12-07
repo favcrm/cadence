@@ -18,7 +18,7 @@ import Conversation from "../app-shell/chat/Conversation";
 import { appendComposerDraft } from "./composerFill";
 import ConversationIdCopy from "./ConversationIdCopy";
 import { tailTop } from "./dock";
-import { fmtCommandResult, helpSummary, SLASH_COMMANDS } from "./master";
+import { fmtCommandResult, helpSummary, SLASH_COMMANDS, WIKI_COMMAND } from "./master";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
 import { conversationDecisions, homeDecisions } from "../decisions/useDecisions";
 import ConversationDecisions from "../app-shell/chat/ConversationDecisions";
@@ -49,6 +49,7 @@ import {
   type PendingAttachment,
 } from "./thread";
 import { ImageConversation } from "../canvas/imageConversation";
+import { openWikiView } from "../canvas/canvasStore";
 import { useCanvasFeed } from "../canvas/feed";
 import { BrowserCard, BrowserHeaderToggle } from "../canvas/BrowserPanel";
 import { useBrowserFeed } from "../canvas/browserStore";
@@ -121,6 +122,7 @@ export default function MemberChat({
   onOpenIssue,
   decisions = false,
   documentFollowUps,
+  wikiEnabled = false,
   templateRail,
   templateCount,
   templateList,
@@ -137,6 +139,7 @@ export default function MemberChat({
   onOpenIssue: (id: string) => void;
   decisions?: boolean;
   documentFollowUps?: DocumentFollowUpState;
+  wikiEnabled?: boolean;
   templateRail?: HostedTemplateRail;
   templateCount?: number;
   templateList?: HostedTemplateList;
@@ -337,7 +340,7 @@ export default function MemberChat({
   const composerKey = `member-assist:${scope}`;
   const {
     state: memberModelState,
-    offered: memberCommands,
+    offered: rawMemberCommands,
     canStop: memberCanStop,
     refresh: refreshMemberModelState,
     applyStreamSnapshot: applyMemberStreamSnapshot,
@@ -352,6 +355,10 @@ export default function MemberChat({
     requireConversation: true,
     excludeCommands: ["new"],
   });
+  const memberCommands = useMemo(
+    () => (wikiEnabled ? [...rawMemberCommands, WIKI_COMMAND] : rawMemberCommands),
+    [rawMemberCommands, wikiEnabled],
+  );
 
   const attachDestination: AttachDestination | undefined =
     !readOnly && conversationId !== null ? { conversation: conversationId } : undefined;
@@ -826,6 +833,20 @@ export default function MemberChat({
                 if (name === "help") {
                   setSendNote(helpSummary(memberCommands));
                   return arg ? false : undefined;
+                }
+                if (name === "wiki") {
+                  if (!wikiEnabled) {
+                    setSendNote(t("This command isn't available in this workspace. `/help` lists what is."));
+                    return arg ? false : undefined;
+                  }
+                  const query = arg.trim();
+                  setSendNote(null);
+                  openWikiView({
+                    mode: "search",
+                    query,
+                    title: query ? `“${query}”` : t("Wiki search"),
+                  });
+                  return;
                 }
                 if (name === "skills") {
                   setSendNote(t("Choose a skill from the /skills menu."));

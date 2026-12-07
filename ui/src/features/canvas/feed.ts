@@ -5,9 +5,10 @@
  * parsed from message text, tool output or URLs.
  */
 import { useEffect, useRef } from "react";
-import { HOME_VIEW_SCOPE, parseIssueRef, parseProjectRef, parseViewRef, recordCardView, viewCardAppView, viewHere, type ViewScope } from "../home/chatCards";
+import { HOME_VIEW_SCOPE, parseIssueRef, parseProjectRef, parseViewRef, parseWikiRef, recordCardView, viewCardAppView, viewHere, type ViewScope } from "../home/chatCards";
 import { isArtifactPutCall, toolSteps, type ThreadItem } from "../home/thread";
 import { normalizeIssueView, normalizeProjectView } from "./boardView";
+import { normalizeWikiView } from "./wikiView";
 import {
   ARTIFACT_KINDS,
   feedCanvas,
@@ -18,6 +19,7 @@ import {
   type FeedProject,
   type FeedRecord,
   type FeedView,
+  type FeedWiki,
   type Surface,
   type Working,
 } from "./canvasStore";
@@ -55,6 +57,7 @@ export interface FeedParts {
   records: FeedRecord[];
   projects: FeedProject[];
   issues: FeedIssue[];
+  wikis: FeedWiki[];
   working: Working | null;
   turn: string | null;
 }
@@ -82,6 +85,7 @@ export function feedParts(items: ThreadItem[], liveAfter: number, running: strin
   const records: FeedRecord[] = [];
   const projects: FeedProject[] = [];
   const issues: FeedIssue[] = [];
+  const wikis: FeedWiki[] = [];
   for (const item of items) {
     if (item.type === "record") {
       const ref = recordCardView(item.entry);
@@ -108,6 +112,13 @@ export function feedParts(items: ThreadItem[], liveAfter: number, running: strin
       const ref = model ? normalizeIssueView(model) : null;
       const message = item.entry.message ?? null;
       if (ref) issues.push({ key: `issue:${item.key}`, ref, live: item.entry.seq > liveAfter, operatorTurn: message !== null && operatorTurns.has(message), turn: message });
+      continue;
+    }
+    if (item.type === "wiki") {
+      const model = parseWikiRef(item.entry);
+      const ref = model ? normalizeWikiView(model) : null;
+      const message = item.entry.message ?? null;
+      if (ref) wikis.push({ key: `wiki:${item.key}`, ref, live: item.entry.seq > liveAfter, operatorTurn: message !== null && operatorTurns.has(message), turn: message });
       continue;
     }
     if (item.type !== "artifact") continue;
@@ -139,7 +150,7 @@ export function feedParts(items: ThreadItem[], liveAfter: number, running: strin
     }
     working = { turn, updating: [...updating] };
   }
-  return { cards, views, records, projects, issues, working, turn };
+  return { cards, views, records, projects, issues, wikis, working, turn };
 }
 
 /** The highest stored seq among the items — the mount watermark. */
