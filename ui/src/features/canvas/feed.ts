@@ -156,6 +156,34 @@ export function topSeq(items: ThreadItem[]): number {
 
 const NO_PENDING_DISMISSAL: readonly string[] = [];
 
+function completedViewRequests(items: ThreadItem[], localRequests: ReadonlySet<string>): Set<string> {
+  const completed = new Set<string>();
+  // undefined: no stored send since the previous result; null: ambiguous or foreign.
+  let request: string | null | undefined;
+  let precedingView: string | null = null;
+  for (const item of items) {
+    if (item.type === "answer") {
+      // Hosted results may carry no message ID. Only a matching view at
+      // the end of a single locally submitted turn can identify that reply.
+      const turn = item.entry.message ?? (precedingView === request ? precedingView : null);
+      if (turn !== null) completed.add(turn);
+      request = undefined;
+    } else if (item.type === "operator") {
+      const turn = item.entry.message ?? null;
+      request = turn !== null && localRequests.has(turn) && (request === undefined || request === turn) ? turn : null;
+    } else if (item.type === "system") {
+      request = null;
+    } else if (item.type === "tools") {
+      if (item.entries.some((entry) => entry.message != null && entry.message !== request && !completed.has(entry.message))) request = null;
+    } else if (item.type !== "pending") {
+      const turn = item.entry.message;
+      if (turn == null ? item.type === "view" : turn !== request && !completed.has(turn)) request = null;
+    }
+    precedingView = item.type === "view" ? item.entry.message ?? null : null;
+  }
+  return completed;
+}
+
 /**
  * Feed the canvas from a host's thread. The first loaded page of a
  * conversation is history (its artifacts never open the drawer); anything
@@ -194,8 +222,7 @@ export function useCanvasFeed(opts: {
     const parts = feedParts(loaded ? items : [], mark.current.seq ?? 0, localViewRequests ? null : running, { installId: scopeInstall, contextId: scopeContext, showHere });
     let pendingDismissal: string[] | undefined;
     if (localViewRequests) {
-      const answered = new Set<string>();
-      for (const item of items) if (item.type === "answer" && item.entry.message) answered.add(item.entry.message);
+      const answered = completedViewRequests(items, localViewRequests);
       // With no verified active ID, closing must suppress every unresolved
       // local send already present. Canceled sends may never have a result.
       parts.turn = running !== null && !answered.has(running) ? running : null;
