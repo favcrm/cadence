@@ -12,12 +12,30 @@ const MAX_PROGRESS_REMINDERS = 3;
 
 const truncateMiddle = (text, limit = TOOL_OUTPUT_MAX_CHARS, spillPath = null) => {
   if (typeof text !== "string" || text.length <= limit) return text;
-  const headLen = Math.floor(limit / 2);
-  const tailLen = limit - headLen;
-  const omitted = text.length - headLen - tailLen;
-  const marker = spillPath
-    ? `\n…[${omitted} chars omitted; full output: ${spillPath}]…\n`
-    : `\n…[${omitted} chars omitted]…\n`;
+  const markerFor = omitted =>
+    spillPath
+      ? `\n…[${omitted} chars omitted; full output: ${spillPath}]…\n`
+      : `\n…[${omitted} chars omitted]…\n`;
+  let marker = markerFor(text.length);
+  let budget = Math.max(0, limit - marker.length);
+  if (budget === 0) {
+    return marker.length <= limit ? marker : marker.slice(0, limit);
+  }
+  let headLen = Math.floor(budget / 2);
+  let tailLen = budget - headLen;
+  let omitted = Math.max(0, text.length - headLen - tailLen);
+  marker = markerFor(omitted);
+  budget = Math.max(0, limit - marker.length);
+  headLen = Math.floor(budget / 2);
+  tailLen = budget - headLen;
+  omitted = Math.max(0, text.length - headLen - tailLen);
+  marker = markerFor(omitted);
+  while (headLen + marker.length + tailLen > limit && (headLen > 0 || tailLen > 0)) {
+    if (tailLen >= headLen) tailLen -= 1;
+    else headLen -= 1;
+    omitted = Math.max(0, text.length - headLen - tailLen);
+    marker = markerFor(omitted);
+  }
   return text.slice(0, headLen) + marker + text.slice(text.length - tailLen);
 };
 

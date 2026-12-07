@@ -233,6 +233,7 @@ test("oversized tool_result text spills to CADENCE_PI_OUTPUT_DIR and truncates m
     });
     assert.ok(res?.content?.[0]?.text, "truncated content returned");
     const shown = res.content[0].text;
+    assert.ok(shown.length <= 32000, "spilled text stays within 32000 chars");
     assert.ok(shown.length < big.length, "output was truncated");
     assert.ok(shown.startsWith("A".repeat(100)), "head preserved");
     assert.ok(shown.endsWith("Z".repeat(100)), "tail preserved");
@@ -241,10 +242,22 @@ test("oversized tool_result text spills to CADENCE_PI_OUTPUT_DIR and truncates m
     assert.ok(match, "spill path regex matched");
     assert.equal(readFileSync(match[1], "utf8"), big, "full output written to disk");
 
+    const projected = project([
+      system(),
+      user("run"),
+      { role: "assistant", content: [], toolCalls: [{ id: "call-big", name: "bash" }] },
+      { role: "toolResult", toolCallId: "call-big", content: res.content },
+    ]);
+    const projectedTool = projected.find(m => m.role === "toolResult");
+    const projectedText = projectedTool?.content?.[0]?.text ?? "";
+    assert.ok(projectedText.length <= 32000, "projected spilled toolResult stays within 32000 chars");
+    assert.ok(projectedText.includes(`full output: ${match[1]}`), "sanitizeContent preserves spill path");
+
     delete process.env.CADENCE_PI_OUTPUT_DIR;
     const noSpill = toolResultHandlers.at(-1)({
       content: [{ type: "text", text: big }],
     });
+    assert.ok(noSpill.content[0].text.length <= 32000, "unspilled truncated text stays within 32000 chars");
     assert.ok(noSpill.content[0].text.includes("chars omitted]"), "falls back cleanly without env");
     assert.ok(!noSpill.content[0].text.includes("full output:"), "no path when env unset");
   } finally {
