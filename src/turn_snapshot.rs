@@ -860,4 +860,35 @@ mod tests {
         assert!(remove_worktree_store(&state, &repo).unwrap());
         assert!(!remove_worktree_store(&state, &repo).unwrap());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_worktree_store_refuses_symlinks_and_leaves_target_intact() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let repo = tmp.path().join("repo");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let sentinel = outside.join("sentinel.txt");
+        std::fs::write(&sentinel, "keep").unwrap();
+
+        // Case A: symlinked turn-snapshots/ root must be refused without touching target.
+        let root_snapshots = state.join("turn-snapshots");
+        std::os::unix::fs::symlink(&outside, &root_snapshots).unwrap();
+        let err = remove_worktree_store(&state, &repo).unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "keep");
+
+        // Case B: symlinked per-worktree store entry must be refused without touching target.
+        std::fs::remove_file(&root_snapshots).unwrap();
+        std::fs::create_dir_all(&root_snapshots).unwrap();
+        let canonical = std::fs::canonicalize(&repo).unwrap();
+        let store_entry = store_dir_for(&state, &canonical);
+        std::os::unix::fs::symlink(&outside, &store_entry).unwrap();
+        let err = remove_worktree_store(&state, &repo).unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "keep");
+    }
 }

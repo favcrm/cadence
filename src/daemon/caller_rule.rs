@@ -2481,4 +2481,20 @@ mod tests {
         assert!(!rule_of("update_drain").unwrap().checks_connection());
         assert!(!rule_of("update_status").unwrap().checks_connection());
     }
+
+    #[test]
+    fn lane_snapshot_undo_is_operator_only_and_reads_are_project_scoped() {
+        assert_eq!(
+            rule_of("lane_snapshot_undo"),
+            Some(Rule::Handler("operator_connection (CAD-3086)"))
+        );
+        assert_eq!(
+            rule_of("lane_snapshots"),
+            Some(Rule::Handler("agent_caller + issue project"))
+        );
+        assert_eq!(
+            rule_of("lane_snapshot_diff"),
+            Some(Rule::Handler("agent_caller + issue project"))
+        );
+    }
 }

@@ -931,4 +931,55 @@ mod tests {
         assert_eq!(cost_label("pi", "devin/deepseek-v4"), "Paid");
         assert_eq!(cost_label("fake", ""), "");
     }
+
+    #[cfg(feature = "test-seam")]
+    #[test]
+    fn lane_snapshot_undo_refuses_agent_and_unproven_callers() {
+        let dir = tempfile::tempdir().unwrap();
+        let pm_dir = dir.path().join("pm");
+        crate::issue::Pm::init(&pm_dir).unwrap();
+        let opts = crate::daemon::ServeOptions {
+            provider_env: crate::adapter::ProviderEnv::refusing_providers(),
+            ..Default::default()
+        };
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm_dir.to_str().unwrap());
+        opts.provider_env
+            .set("CADENCE_HOME", dir.path().to_str().unwrap());
+        let shared = Shared::new(dir.path(), &opts).unwrap();
+        let cwd = dir.path().to_str().unwrap().to_string();
+        shared
+            .store
+            .register_agent(&crate::store::NewAgent {
+                alias: "w1",
+                provider: "claude",
+                endpoint_kind: "managed",
+                role: "worker",
+                cwd: &cwd,
+                sandbox: "read-only",
+                instructions: None,
+                params: None,
+                team_role: None,
+                model_policy: None,
+            })
+            .unwrap();
+
+        for who in [
+            crate::test_seam::Asserted::Agent("w1".into()),
+            crate::test_seam::Asserted::Unproven,
+        ] {
+            let err = crate::test_seam::scoped(who, || {
+                shared.dispatch(
+                    "lane_snapshot_undo",
+                    &json!({"issue": "CAD-1", "to": "latest"}),
+                    std::process::id(),
+                )
+            })
+            .expect_err("non-operator caller must be refused on lane_snapshot_undo");
+            assert!(
+                err.to_string().contains("operator"),
+                "unexpected refusal message: {err}"
+            );
+        }
+    }
 }
