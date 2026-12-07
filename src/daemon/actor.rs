@@ -1022,6 +1022,31 @@ impl Shared {
                     // notice — the stored body still faces the
                     // endpoint's own screen (a pty profile's
                     // literal-only checks) before it may deliver.
+                    let snapshot_workdir = if !nudge && lane.agent.role == "worker" {
+                        lane.agent
+                            .params
+                            .as_ref()
+                            .and_then(|p| p.get("workdir"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                (!lane.agent.cwd.trim().is_empty())
+                                    .then_some(lane.agent.cwd.as_str())
+                            })
+                            .map(std::path::PathBuf::from)
+                    } else {
+                        None
+                    };
+                    let snapshot_before = snapshot_workdir.as_deref().and_then(|wd| {
+                        cadence_agent::turn_snapshot::capture_before(
+                            &self.state_dir,
+                            wd,
+                            alias,
+                            &message.id,
+                        )
+                        .ok()
+                    });
                     let outcome =
                         self.admit_app_submission(&message)
                             .and_then(|()| lane.adapter.check_body(&message.body))
@@ -1106,6 +1131,28 @@ impl Shared {
                             });
                     lane.adapter.set_unclaimed_ok(false);
                     lane.adapter.set_steer_ok(false);
+                    if let (Some(wd), Some(before_sha)) =
+                        (snapshot_workdir.as_deref(), snapshot_before.as_deref())
+                    {
+                        if let Ok(rec) = cadence_agent::turn_snapshot::capture_after(
+                            &self.state_dir,
+                            wd,
+                            alias,
+                            &message.id,
+                            before_sha,
+                        ) {
+                            let _ = self.store.event_public(
+                                alias,
+                                "cadence/turn_snapshot",
+                                json!({
+                                    "message": message.id,
+                                    "before_sha": rec.before_sha,
+                                    "after_sha": rec.after_sha,
+                                    "files_changed": rec.files_changed,
+                                }),
+                            );
+                        }
+                    }
                     // CAD-250: an unconfirmed nudge paste ends `unknown`,
                     // but a nudge belongs to no turn — it never fences the
                     // agent, never retries, never touches the held turn.

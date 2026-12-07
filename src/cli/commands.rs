@@ -1957,6 +1957,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: AssistAction,
     },
+    /// Inspect or undo per-turn shadow-git worktree snapshots.
+    Worktree {
+        #[command(subcommand)]
+        action: WorktreeAction,
+    },
 }
 
 /// Workspace role requested for an invite or a role change. This is the
@@ -2051,6 +2056,40 @@ pub(crate) enum TeamAction {
     Remove {
         /// Member user id from `team list`.
         user_id: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum WorktreeAction {
+    /// List per-turn shadow-git snapshots recorded for a worktree.
+    Snapshots {
+        /// Worktree directory (defaults to current working directory).
+        #[arg(long)]
+        workdir: Option<PathBuf>,
+        /// Print JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the unified diff recorded for one turn snapshot (`latest` or message id).
+    #[command(name = "snapshot-diff")]
+    SnapshotDiff {
+        /// Turn selector (`latest` or message id).
+        turn_id: String,
+        /// Worktree directory (defaults to current working directory).
+        #[arg(long)]
+        workdir: Option<PathBuf>,
+    },
+    /// Restore worktree files changed in one turn snapshot (`latest` or message id).
+    #[command(name = "snapshot-undo")]
+    SnapshotUndo {
+        /// Turn selector (`latest` or message id).
+        turn_id: String,
+        /// Worktree directory (defaults to current working directory).
+        #[arg(long)]
+        workdir: Option<PathBuf>,
+        /// Overwrite files modified after the turn snapshot.
+        #[arg(long)]
+        force: bool,
     },
 }
 
