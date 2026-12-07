@@ -88,6 +88,7 @@ import { isPrintPath } from "./features/print/printRequest";
 import { useHomeUnread } from "./features/app-shell/chat/homeUnread";
 import { AssistantUnreadProbes } from "./features/app-shell/chat/unreadShell";
 import { WhatsAppUnreadProbes } from "./features/app-shell/WhatsAppUnreadProbes";
+import { ScreenLaunchRoute } from "./features/workspace-apps/screen/ScreenLaunchRoute";
 import { cache, onIssueUnavailable, resources, type MyWorkList } from "./lib/resources";
 import { useMaybeResource, useResource } from "./lib/useResource";
 import { useDeferredOverview } from "./lib/useDeferredOverview";
@@ -2559,14 +2560,22 @@ function WorkspaceAppEntry({
     return <LegacyAppRedirect href={canonicalPath + pinnedSearch + location.hash} />;
   }
   const launchTag = screenLaunchScope && !search ? primaryScreenLaunch(installation) : null;
+  const screenLaunch = launchTag ? { tag: launchTag, appName: installation.name } : undefined;
   return (
     <RouteErrorBoundary resetKey={`${installation.install_id}:${appKey}:${search}`} onReload={reloadWithDraft}>
-    <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t("Loading apps…")} /></div>}>
+    <ScreenLaunchRoute
+      installId={installation.install_id}
+      hint={screenLaunch}
+      viewer={viewer}
+      fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t("Loading apps…")} /></div>}
+    >
+    {(takeRouteScreenLaunch) => (
     <AppShell
       key={installation.install_id}
       installId={installation.install_id}
       initialTitle={installation.title || installation.name}
-      screenLaunch={launchTag ? { tag: launchTag, appName: installation.name } : undefined}
+      screenLaunch={screenLaunch}
+      takeRouteScreenLaunch={takeRouteScreenLaunch}
       viewer={viewer}
       onInstallation={onInstallation}
       header={header}
@@ -2593,7 +2602,8 @@ function WorkspaceAppEntry({
         />
       )}
     </AppShell>
-    </Suspense>
+    )}
+    </ScreenLaunchRoute>
     </RouteErrorBoundary>
   );
 }
