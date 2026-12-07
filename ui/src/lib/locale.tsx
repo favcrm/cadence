@@ -3315,6 +3315,9 @@ Object.assign(zhTW, {
   "Previous image": "上一張圖片",
   "Next image": "下一張圖片",
   "Open in new tab": "在新分頁開啟",
+  "Open video editor?": "要開啟影片編輯器嗎？",
+  "Open this project in the video editor in a new tab.": "此專案將在新分頁的影片編輯器中開啟。",
+  "Open editor": "開啟編輯器",
   "A preview is not available yet. Open in a new tab or use Download.": "目前尚未提供內嵌預覽，請在新分頁開啟或下載。",
   // CAD-2433: operator-side PDF page images.
   "Attach pages as images": "將頁面附加為圖片",
