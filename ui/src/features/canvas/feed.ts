@@ -15,6 +15,7 @@ import {
   type ArtifactRef,
   type FeedCard,
   type FeedIssue,
+  type FeedInput,
   type FeedProject,
   type FeedRecord,
   type FeedView,
@@ -165,8 +166,8 @@ export function useCanvasFeed(opts: {
   items: ThreadItem[];
   loaded: boolean;
   running: string | null;
-  /** Default true. False keeps a card from opening the drawer by itself. */
-  autoOpen?: boolean;
+  /** The "views" policy waits for the saved answer, even if the stream is down. */
+  autoOpen?: FeedInput["autoOpen"];
   /** Where a `view_ref` card opens its tab (the app pane's install and context); default: Home's. */
   viewScope?: ViewScope;
 }): void {
@@ -187,6 +188,12 @@ export function useCanvasFeed(opts: {
     if (mark.current.conversation !== conversation) mark.current = { conversation, seq: null };
     if (!loaded || conversation === null) return;
     if (mark.current.seq === null) mark.current.seq = topSeq(items);
-    feedCanvas({ conversation, surface, composerKey, autoOpen, showHere, ...feedParts(items, mark.current.seq, running, { installId: scopeInstall, contextId: scopeContext, showHere }) });
+    const parts = feedParts(items, mark.current.seq, running, { installId: scopeInstall, contextId: scopeContext, showHere });
+    if (autoOpen === "views" && parts.views.length > 0) {
+      const answered = new Set<string>();
+      for (const item of items) if (item.type === "answer" && item.entry.message) answered.add(item.entry.message);
+      parts.views = parts.views.filter((view) => !view.live || !view.operatorTurn || (view.turn !== null && answered.has(view.turn)));
+    }
+    feedCanvas({ conversation, surface, composerKey, autoOpen, showHere, ...parts });
   }, [conversation, surface, composerKey, items, loaded, running, autoOpen, scopeInstall, scopeContext, showHere]);
 }

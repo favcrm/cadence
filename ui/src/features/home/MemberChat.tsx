@@ -440,9 +440,10 @@ export default function MemberChat({
       stream.close();
     };
   }, [conversationId, store, available, feedRevision, applyMemberStreamSnapshot]);
-  // Auto-open is off here: an artifact opens the drawer when the person asks,
-  // so on a phone the drawer never covers the chat they are reading.
-  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey: `member-assist:${scope}`, items, loaded, running: null, autoOpen: false });
+  // A requested view can open beside the chat on a wide layout. All
+  // other cards, and all narrow layouts, keep the explicit Open action.
+  const autoOpenViews = !readOnly && typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches;
+  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey, items, loaded, running: null, autoOpen: autoOpenViews ? "views" : false });
   // Browser activity still follows the last stored item when the feed is down.
   const tail = [...items].reverse().find((i) => !["system", "artifact", "image", "video", "hire", "share", "context_receipt"].includes(i.type));
   const turnOpen = tail !== undefined && tail.type !== "answer" && !(tail.type === "pending" && tail.pending.state === "failed");

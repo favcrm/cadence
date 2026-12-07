@@ -6,8 +6,8 @@
  * Rules (the ticket's):
  * - the drawer opens by itself only for the FIRST artifact of a turn the
  *   operator started, and only when that artifact arrives live, and only on a
- *   host that has not turned auto-open off (`FeedInput.autoOpen`: the member
- *   chat does, so the drawer never covers the chat on a phone), and only
+ *   host that allows artifact auto-open (`FeedInput.autoOpen`; personal
+ *   Home may opt into app views only, never artifacts), and only
  *   once that turn is no longer the one in flight (CAD-2548: the thread shows
  *   its cards with the answer, so the drawer waits for it too);
  * - a drawer the operator closed stays closed for the rest of that turn;
@@ -244,8 +244,8 @@ export interface FeedInput {
   working: Working | null;
   /** The turn in flight, if any — a close is remembered against it. */
   turn: string | null;
-  /** Default true. False: no card ever opens the drawer by itself. */
-  autoOpen?: boolean;
+  /** Default true; false keeps every card manual; "views" opens app views only. */
+  autoOpen?: boolean | "views";
 }
 
 const listeners = new Set<() => void>();
@@ -372,6 +372,7 @@ function present(_tabs: CanvasTab[], _active: string | null, _lastOpened: string
 export function feedCanvas(input: FeedInput): void {
   if (input.conversation !== state.conversation) resetCanvas(input.conversation, input.composerKey, input.surface);
   currentTurn = input.turn;
+  const autoOpenAll = input.autoOpen === undefined || input.autoOpen === true;
   let tabs = state.tabs;
   let open = state.open;
   let active = state.active;
@@ -396,7 +397,7 @@ export function feedCanvas(input: FeedInput): void {
     if (tabs.some((t) => t.id === ref.id)) {
       tabs = tabs.map((t) => (t.id === ref.id && !t.app ? withVersion(t, ref, card.turn) : t));
     }
-    if (input.autoOpen !== false && card.live && !held(card) && card.operatorTurn && card.turn && !autoOpened.has(card.turn) && !closedTurns.has(card.turn)) {
+    if (autoOpenAll && card.live && !held(card) && card.operatorTurn && card.turn && !autoOpened.has(card.turn) && !closedTurns.has(card.turn)) {
       autoOpened.add(card.turn);
       if (!tabs.some((t) => t.id === ref.id)) tabs = [...tabs, newTab(ref, card.turn)];
       show(ref.id);
@@ -405,21 +406,27 @@ export function feedCanvas(input: FeedInput): void {
   for (const view of input.views ?? []) {
     if (seen.has(view.key) || held(view)) continue;
     seen.add(view.key);
-    // An explicit placement is Nova opening that view on purpose, so it is not the turn's one auto-open.
-    if (input.autoOpen === false || !view.live || !view.operatorTurn || !view.turn || closedTurns.has(view.turn) || (autoOpened.has(view.turn) && view.placement === undefined)) continue;
+    // Legacy placement may override the default policy's once-per-turn rule,
+    // but personal Home only opens the first requested view.
+    if (input.autoOpen === false || !view.live || !view.operatorTurn || !view.turn || closedTurns.has(view.turn) || (autoOpened.has(view.turn) && (!autoOpenAll || view.placement === undefined))) continue;
+    const id = appViewId(view.ref);
+    if (!autoOpenAll && tabs.some((t) => (t.id === active || t.id === id) && t.app?.editable)) continue;
     autoOpened.add(view.turn);
     if (view.here) {
       input.showHere?.(view.ref.route);
       continue;
     }
-    const id = appViewId(view.ref);
-    if (!tabs.some((t) => t.id === id)) tabs = [...tabs, appTab(id, view.ref)];
+    if (autoOpenAll) {
+      if (!tabs.some((t) => t.id === id)) tabs = [...tabs, appTab(id, view.ref)];
+    } else {
+      tabs = upsertAppView(tabs, id, view.ref);
+    }
     show(id, view.placement);
   }
   for (const record of input.records ?? []) {
     if (seen.has(record.key) || held(record)) continue;
     seen.add(record.key);
-    if (input.autoOpen === false || !record.live || !record.operatorTurn || !record.turn || autoOpened.has(record.turn) || closedTurns.has(record.turn)) continue;
+    if (!autoOpenAll || !record.live || !record.operatorTurn || !record.turn || autoOpened.has(record.turn) || closedTurns.has(record.turn)) continue;
     autoOpened.add(record.turn);
     if (!tabs.some((t) => t.id === record.ref.id)) tabs = [...tabs, recordTab(record.ref)];
     show(record.ref.id);
@@ -427,7 +434,7 @@ export function feedCanvas(input: FeedInput): void {
   for (const project of input.projects ?? []) {
     if (seen.has(project.key) || held(project)) continue;
     seen.add(project.key);
-    if (input.autoOpen === false || !project.live || !project.operatorTurn || !project.turn || autoOpened.has(project.turn) || closedTurns.has(project.turn)) continue;
+    if (!autoOpenAll || !project.live || !project.operatorTurn || !project.turn || autoOpened.has(project.turn) || closedTurns.has(project.turn)) continue;
     autoOpened.add(project.turn);
     const id = projectViewId(project.ref.project);
     tabs = tabs.some((t) => t.id === id)
@@ -438,7 +445,7 @@ export function feedCanvas(input: FeedInput): void {
   for (const issue of input.issues ?? []) {
     if (seen.has(issue.key) || held(issue)) continue;
     seen.add(issue.key);
-    if (input.autoOpen === false || !issue.live || !issue.operatorTurn || !issue.turn || autoOpened.has(issue.turn) || closedTurns.has(issue.turn)) continue;
+    if (!autoOpenAll || !issue.live || !issue.operatorTurn || !issue.turn || autoOpened.has(issue.turn) || closedTurns.has(issue.turn)) continue;
     autoOpened.add(issue.turn);
     const id = issueViewId(issue.ref.issue);
     tabs = tabs.some((t) => t.id === id)
@@ -721,36 +728,30 @@ function openValidatedAppView(input: unknown, editable: boolean, placement?: Pla
   if (!base) return false;
   const ref = editable ? { ...base, editable: true as const } : base;
   const id = appViewId(ref);
-  // An open tab that moved inside its frame goes back to the card's own route;
-  // chat card opens (`editable: false`) always strip any prior edit flag.
-  const tabs = state.tabs.some((t) => t.id === id)
-    ? state.tabs.map((t) => {
-        if (t.id !== id || !t.app) return t;
-        const nextEditable = editable ? true : undefined;
-        if (
-          sameRoute(t.app.route, ref.route) &&
-          t.app.viewId === ref.viewId &&
-          t.app.editable === nextEditable
-        )
-          return t;
-        // The declared view (CAD-2710) travels with the route: two views can share a section and record.
-        const { viewId: _viewId, viewLabel: _viewLabel, editable: _editable, ...rest } = t.app;
-        return {
-          ...t,
-          title: ref.title,
-          app: {
-            ...rest,
-            route: ref.route,
-            ...(ref.viewId === undefined ? {} : { viewId: ref.viewId }),
-            ...(ref.viewLabel === undefined ? {} : { viewLabel: ref.viewLabel }),
-            ...(editable ? { editable: true as const } : {}),
-          },
-        };
-      })
-    : [...state.tabs, appTab(id, ref)];
+  const tabs = upsertAppView(state.tabs, id, ref);
   set({ ...state, tabs, ...present(tabs, state.active, state.lastOpened, state.layout, id, placement), lastOpened: id, open: true });
   artifactFocused("user");
   return true;
+}
+
+/** Reopening a view supplies its route and view identity, not a second tab. */
+function upsertAppView(tabs: CanvasTab[], id: string, ref: AppViewRef): CanvasTab[] {
+  const current = tabs.find((tab) => tab.id === id);
+  if (!current) return [...tabs, appTab(id, ref)];
+  if (!current.app || (sameRoute(current.app.route, ref.route) && current.app.viewId === ref.viewId && current.app.editable === ref.editable)) return tabs;
+  const { viewId: _viewId, viewLabel: _viewLabel, editable: _editable, ...rest } = current.app;
+  const { route, viewId, viewLabel, editable } = ref;
+  const next = {
+    ...current,
+    title: ref.title,
+    app: {
+      ...rest, route,
+      ...(viewId === undefined ? {} : { viewId }),
+      ...(viewLabel === undefined ? {} : { viewLabel }),
+      ...(editable === undefined ? {} : { editable }),
+    },
+  };
+  return tabs.map((tab) => tab === current ? next : tab);
 }
 
 /** Toggle editable mode on an existing app tab in place. */

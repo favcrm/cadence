@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "../src/lib/locale";
 import { appViewId, appViewRef, appViewTitle } from "../src/features/canvas/appView";
-import { canvasSnapshot, closeTab, feedCanvas, openAppView, patchAppViewRoute, resetCanvas } from "../src/features/canvas/canvasStore";
+import { canvasSnapshot, closeTab, feedCanvas, openAppView, patchAppViewRoute, resetCanvas, setAppViewEditable, type FeedView } from "../src/features/canvas/canvasStore";
 import { feedParts } from "../src/features/canvas/feed";
 import { HOME_VIEW_SCOPE, parseViewRef, viewCardAppView, viewHere } from "../src/features/home/chatCards";
 import { asEntry, mergePage, threadItems } from "../src/features/home/thread";
@@ -105,7 +105,7 @@ const state = mergePage(null, {
 const items = threadItems(state);
 check(items.filter((i) => i.type === "view").length === 2, "view_ref becomes a view item");
 
-// Auto-open: history never opens; a live card of an operator turn opens once per turn; a close sticks for the turn; no auto-open on the member chat.
+// Auto-open: history never opens; a live card of an operator turn opens once per turn; a close sticks; manual-only mode never auto-opens.
 const live = (autoOpen: boolean | undefined, liveAfter: number, from: number) => {
   const parts = feedParts(items.slice(0, from), liveAfter, null);
   feedCanvas({ conversation: "c", surface: "home", composerKey: "k", autoOpen, ...parts });
@@ -115,7 +115,7 @@ live(undefined, 4, 2);
 equal([canvasSnapshot().tabs.length, canvasSnapshot().open], [0, false], "history card opens nothing");
 resetCanvas("c", "k", "home");
 live(false, 0, 2);
-equal([canvasSnapshot().tabs.length, canvasSnapshot().open], [0, false], "member chat never auto-opens");
+equal([canvasSnapshot().tabs.length, canvasSnapshot().open], [0, false], "manual-only mode never auto-opens");
 resetCanvas("c", "k", "home");
 live(undefined, 0, 2);
 const id = appViewId(home!);
@@ -131,6 +131,29 @@ feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], wo
 equal(canvasSnapshot().tabs.map((t) => t.id), [id], "one auto-open per operator turn");
 feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], working: null, turn: "m2", views: [card("a", home!, "m1"), card("b", other, "m1"), card("c", other, "m2")] });
 equal([canvasSnapshot().tabs.length, canvasSnapshot().active], [2, appViewId(other)], "the next operator turn opens again");
+
+// Personal Home opens only its first live requested app view, even with placement.
+resetCanvas("c", "k", "home");
+const personalView = (key: string, turn: string, project: string) =>
+  ({ ...card(key, { ...home!, route: { ...home!.route, params: { project } } }, turn), placement: "tab" as const });
+const first = personalView("first", "m1", "platform");
+const repeat = personalView("repeat", "m1", "later-in-reply");
+const second = personalView("second", "m2", "mobile");
+const personal = (views: FeedView[], turn: string) =>
+  feedCanvas({ conversation: "c", surface: "home", composerKey: "k", cards: [], working: null, turn, views, autoOpen: "views" });
+personal([{ ...first, operatorTurn: false }, { ...repeat, live: false }], "m1");
+equal(canvasSnapshot().open, false, "unsolicited and historical views stay manual");
+const requested = personalView("requested", "m1", "platform");
+personal([requested, personalView("another", "m1", "later-in-reply")], "m1");
+equal(canvasSnapshot().tabs.map((tab) => tab.app?.route.params), [{ project: "platform" }], "the first app view keeps its own scope");
+personal([requested, second], "m2");
+equal(canvasSnapshot().tabs.map((tab) => tab.app?.route.params), [{ project: "mobile" }], "a later request replaces the scope without adding a tab");
+setAppViewEditable(id, true);
+personal([personalView("edit", "m3", "ignored")], "m3");
+equal([canvasSnapshot().tabs[0].app?.editable, canvasSnapshot().tabs[0].app?.route.params], [true, { project: "mobile" }], "automatic opening does not reset the editing tab");
+closeTab(id);
+personal([personalView("closed", "m3", "ignored")], "m3");
+equal(canvasSnapshot().open, false, "dismissing Canvas prevents a late view in that turn from reopening it");
 
 // D4: the tab title follows in-frame navigation.
 resetCanvas("c", "k", "app");
