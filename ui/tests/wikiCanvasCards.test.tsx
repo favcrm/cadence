@@ -202,6 +202,10 @@ async function main() {
   feedCanvas({ conversation: "c", surface: "home", composerKey: "k", ...feedParts(items.slice(0, 2), 0, null) });
   equal(canvasSnapshot().open, false, "closed wiki tab does not reopen for same turn");
 
+  resetCanvas("c2", "k2", "home");
+  feedCanvas({ conversation: "c2", surface: "home", composerKey: "k2", autoOpen: "views", ...feedParts(items.slice(0, 2), 0, null) });
+  equal([canvasSnapshot().tabs.length, canvasSnapshot().open], [0, false], "autoOpen: views does not auto-open wiki_ref card");
+
   // 4. Component rendering tests: WikiCard, WikiViewBody (search -> drill -> edit -> conflict), SourceChip.
   allowPrivateReads();
   let mode: "ok" | "denied" | "missing" | "conflict" = "ok";

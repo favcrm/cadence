@@ -293,6 +293,7 @@ pub fn send_row_gate_take(gate: &test_seam::SendRowGate) {
     gate.take();
 }
 pub mod thread_search;
+pub mod turn_snapshot;
 pub mod ui;
 /// Release path parsing shared with [`master::confine`] and `cadence-ops::upgrade`.
 pub mod upgrade {

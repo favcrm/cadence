@@ -35,6 +35,8 @@ import {
   type StagedWorksImportFile,
 } from "./screenFileDownload";
 import { createScreenVideoExport } from "./screenVideoExport";
+import { createScreenVideoEditor } from "./screenVideoEditor";
+import { WorkspaceDialog } from "../WorkspaceDialog";
 import { create as createDocument } from "../../documents/documentsClient";
 import { readOnlyReceipt } from "./screenReadOnly";
 import { RECORD_CALL_VERBS, RECORD_SLOT_VERBS, WHATSAPP_COMPOSE_HASH, type RecordCallVerb, type RecordSlotVerb, type ScreenNavigation, type ScreenRoute, type ScreenPresentationMode, type ScreenDrawerSize, type WhatsAppComposeProvider, type WhatsAppReplyBounds } from "./screenProtocol";
@@ -134,7 +136,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export default function ScreenOutlet({ projection, fallback, renderFailure, onRefreshScope, loadAsset, actions, onMounted, onToolInvoked, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, presentation, readOnly = false, allowCrmLinkage = false, route, surfaceRole = "primary", drawerSurface, drawerSize, drawerTarget, parentActionToken, drawerContext, restoreDrawer, onRestoreDrawerConsumed, socialSources, socialVisit, suppressLoadingOverlay = false, onStateChange, preparedMount }: {
+export default function ScreenOutlet({ projection, fallback, renderFailure, onRefreshScope, loadAsset, actions, onMounted, onToolInvoked, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, presentation, readOnly = false, allowCrmLinkage = false, allowVideoEditor = false, route, surfaceRole = "primary", drawerSurface, drawerSize, drawerTarget, parentActionToken, drawerContext, restoreDrawer, onRestoreDrawerConsumed, socialSources, socialVisit, suppressLoadingOverlay = false, onStateChange, preparedMount }: {
   projection: ScreenPush; fallback: ReactNode;
   /** Render the specific pane for a mount failure; absent keeps `fallback`. */
   renderFailure?: ScreenFailurePane;
@@ -165,6 +167,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   readOnly?: boolean;
   /** The full-page shell authorizes CRM linkage for its current owner only. */
   allowCrmLinkage?: boolean;
+  /** Only the current full-page operator may ask the host to probe the editor. */
+  allowVideoEditor?: boolean;
   /** CAD-2471 — where this frame opens, held by its owner. Absent, the route
    *  comes from the board URL (the full-page app); present, the board URL is
    *  never consulted. */
@@ -244,6 +248,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   } | null>(null);
   const whatsappRevision = useRef(0);
   const [link, setLink] = useState<string | null>(null);
+  const [editorLink, setEditorLink] = useState<string | null>(null);
   const [audioModal, setAudioModal] = useState<{
     key: number;
     mode: ScreenAudioMode;
@@ -305,6 +310,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   const primary = surfaceRole === "primary";
   const videoExportAllowed = useRef(false);
   videoExportAllowed.current = primary && !readOnly && projection.installation.name === "video-studio";
+  const videoEditorAllowed = useRef(false);
+  videoEditorAllowed.current = primary && !readOnly && allowVideoEditor && projection.installation.name === "video-studio";
   // The one place the two overlay verbs act. Kept in a ref so the mount
   // effect (scoped to the frame identity) always calls the current
   // callbacks without restarting the frame.
@@ -343,7 +350,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   useLayoutEffect(() => {
     retireSelection.current();
     channel.current?.cancelTextAssist();
-  }, [readOnly, surfaceRole, presentation]);
+    setEditorLink(null);
+  }, [readOnly, surfaceRole, presentation, allowVideoEditor]);
   // SOC-55 — the drawer child's own open context. It is host-local data,
   // never authority; a closed/reopened drawer gets a new mount and a fresh
   // value.
@@ -357,7 +365,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     if (drawerTarget) { hadDrawerTarget.current = true; return; }
     if (hadDrawerTarget.current) { hadDrawerTarget.current = false; setOverlay(null); setOverlayContext(null); setOverlaySize(undefined); }
   }, [drawerTarget]);
-  const scope = JSON.stringify([projection.install_id, projection.digest, projection.tag, projection.context_id, allowCrmLinkage]);
+  const scope = JSON.stringify([projection.install_id, projection.digest, projection.tag, projection.context_id, allowCrmLinkage, allowVideoEditor]);
   const latestScope = useRef(scope);
   latestScope.current = scope;
   // A connect that left the board returns with the surface it was started from. The hint is
@@ -395,7 +403,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   useLayoutEffect(() => {
     const generation = privateSessionGeneration();
     const controller = new AbortController();
-    const unsubscribe = onPrivateReadsPaused(() => controller.abort());
+    const unsubscribe = onPrivateReadsPaused(() => { setEditorLink(null); controller.abort(); });
     let operation: PrivateOperation | null = null;
     try {
       operation = beginPrivateOperation(controller.signal);
@@ -510,7 +518,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
     };
     setState("loading");
     setFailure(null);
-    setSlot(null); setLink(null); setPreview(null); setRemoteImages([]); setAudioModal(null);
+    setSlot(null); setLink(null); setEditorLink(null); setPreview(null); setRemoteImages([]); setAudioModal(null);
     setWhatsAppReply(null);
     // A new frame identity cannot keep the old identity's drawer.
     setOverlay(null);
@@ -531,6 +539,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
       navigationCallbacks.current.onNavigation?.(null);
       setPreview(null);
       setSlot(null);
+      setEditorLink(null);
       setAudioModal(null);
       setState("fallback");
       setOverlay(null);
@@ -565,7 +574,15 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
       mounted.current?.host_contract === "screen-records.v1" &&
       !!mounted.current.action_token, triggerFileSave,
     );
+    const videoEditorMessage = createScreenVideoEditor({
+      installId: projection.install_id,
+      signal: controller.signal,
+      current: () => isCurrent() && videoExportReady && !!owned && channel.current === owned && !!mounted.current,
+      available: () => videoEditorAllowed.current,
+      show: setEditorLink,
+    });
     const onMessage = (event: MessageEvent) => {
+      if (videoEditorMessage(event, activeFrameWindow)) return;
       if (videoExportMessage(event, activeFrameWindow)) return;
       if (handleScreenFileDownloadMessage(event, activeFrameWindow, isCurrent, triggerFileSave)) return;
       if (
@@ -1216,7 +1233,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
       activeFrameWindow = null;
       owned?.close();
       channel.current = null;
-      setSlot(null); setLink(null); setPreview(null); setAudioModal(null);
+      setSlot(null); setLink(null); setEditorLink(null); setPreview(null); setAudioModal(null);
       setWhatsAppReply(null);
       container.current?.replaceChildren();
       // A primary's retirement takes its child drawer with it; the shell
@@ -1387,6 +1404,17 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
       <ScreenSlotLayer view={slot} link={link} onDismissLink={() => setLink(null)}
         onTap={(token, trusted, at, input) => { channel.current?.tapSlot(token, trusted, at, input); }}
         onCancel={token => channel.current?.cancelSlot(token)} />
+      {editorLink && videoEditorAllowed.current && state === "ready" && (
+        <WorkspaceDialog title={t("Open video editor?")} className="wa-confirm" onClose={() => setEditorLink(null)}>
+          <div className="wa-stack">
+            <p>{t("Open this project in the video editor in a new tab.")}</p>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <Button onClick={() => setEditorLink(null)}>{t("Cancel")}</Button>
+              <a className="btn btn-primary" href={editorLink} target="_blank" rel="noopener noreferrer">{t("Open editor")}</a>
+            </div>
+          </div>
+        </WorkspaceDialog>
+      )}
       {screenPdfOverlay ? (
         <PdfOverlayDrawer
           title={screenPdfOverlay.title}

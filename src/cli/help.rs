@@ -151,6 +151,7 @@ const ADVANCED: &[&str] = &[
     "topic",
     "web",
     "workflow",
+    "worktree",
     // Off the default help. Still listed by `help operator` / `help all`
     // and still found by `cadence commands`. Canonical paths: `message send`,
     // `agent join`, `issue epic`. `dispatch` stays this root verb.

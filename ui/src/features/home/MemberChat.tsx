@@ -43,6 +43,7 @@ import {
   inFlightTurnKey,
   itemMessage,
   lastSeq,
+  newMessageId,
   threadItems,
   visibleWindow,
   WINDOW,
@@ -325,6 +326,16 @@ export default function MemberChat({
   // wired to the canvas and the Browser tab explicitly.
   const conversationId = surface?.conversation ?? null;
   const available = surface?.ok === true;
+  const requestedViews = useRef<{ conversation: string; turns: Set<string> } | null>(null);
+  const rememberViewRequest = useCallback((message: string) => {
+    if (!conversationId) return;
+    const current = requestedViews.current;
+    if (current?.conversation === conversationId) {
+      current.turns.add(message);
+    } else {
+      requestedViews.current = { conversation: conversationId, turns: new Set([message]) };
+    }
+  }, [conversationId]);
   const agentSurfaceScope = useAgentSurfaceScope(
     available && loaded && thread.data?.conversation === conversationId && thread.data?.cloudWithheld == null ? conversationId : null,
     true,
@@ -447,9 +458,6 @@ export default function MemberChat({
       stream.close();
     };
   }, [conversationId, store, available, feedRevision, applyMemberStreamSnapshot]);
-  // Auto-open is off here: an artifact opens the drawer when the person asks,
-  // so on a phone the drawer never covers the chat they are reading.
-  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey: `member-assist:${scope}`, items, loaded, running: null, autoOpen: false });
   // Browser activity still follows the last stored item when the feed is down.
   const tail = [...items].reverse().find((i) => !["system", "artifact", "image", "video", "hire", "share", "context_receipt"].includes(i.type));
   const turnOpen = tail !== undefined && tail.type !== "answer" && !(tail.type === "pending" && tail.pending.state === "failed");
@@ -519,21 +527,24 @@ export default function MemberChat({
     (message: string, text: string, refs?: ThreadRef[], attachments?: PendingAttachment[], conversation?: string) => {
       if (refs?.some((ref) => ref.kind === "surface")) {
         if (readOnly || !available || !conversation || conversation !== conversationId) return;
+        rememberViewRequest(message);
         void sendToAssistant(scope, text, message, undefined, attachments, { refs, conversation }).then(() => engage());
       } else {
+        rememberViewRequest(message);
         void sendToAssistant(scope, text, message, undefined, attachments).then(() => engage());
       }
     },
-    [scope, engage, readOnly, available, conversationId],
+    [scope, engage, readOnly, available, conversationId, rememberViewRequest],
   );
   const surfaceSender = useMemo(() => ({
     canSend: !readOnly && available && conversationId !== null && thread.data?.conversation === conversationId,
     draftScope: scope,
     send: (text: string, message: string, ref: ThreadRef) => {
       if (readOnly || !available || !conversationId || store.get().data?.conversation !== conversationId) return;
+      rememberViewRequest(message);
       void sendToAssistant(scope, text, message, undefined, undefined, { refs: [ref], conversation: conversationId }).then(() => engage());
     },
-  }), [readOnly, available, conversationId, thread.data?.conversation, store, scope, engage]);
+  }), [readOnly, available, conversationId, thread.data?.conversation, store, scope, engage, rememberViewRequest]);
   const onDiscard = useCallback(
     (message: string) => memberWrite(store, (s) => ({ ...(s ?? { exists: true, entries: [], pending: [] }), pending: (s?.pending ?? []).filter((p) => p.message !== message) })),
     [store],
@@ -655,6 +666,12 @@ export default function MemberChat({
     setActivityFeed({ revision: feedRevision, turn: { ...activity, sendMessage: message } });
   }
   const running = workingItem === null ? null : itemMessage(workingItem);
+  // A requested view can open beside the chat on a wide layout. All
+  // other cards, and all narrow layouts, keep the explicit Open action.
+  const localViewRequests = requestedViews.current?.conversation === conversationId ? requestedViews.current?.turns : undefined;
+  const autoOpenViews = !readOnly && localViewRequests && typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches;
+  const verifiedCanvasTurn = localViewRequests && !replied && activity?.state === "working" ? activity.message : null;
+  useCanvasFeed({ conversation: conversationId, surface: "home", composerKey, items, loaded, running: verifiedCanvasTurn, localViewRequests, autoOpen: autoOpenViews ? "views" : false });
   const runningUnnamed = workingItem !== null && running === null;
   const openingItem = workingItem !== null && inFlightTurnKey(shown, running, runningUnnamed) === null
     ? workingItem
@@ -907,8 +924,10 @@ export default function MemberChat({
               mentionCandidates={memberMentionCandidates}
               allowNote
               onNotice={(notice) => setSendNote(displayUiNotice(notice, t))}
-              onSend={({ body, attachments }) =>
-                sendToAssistant(scope, body, undefined, undefined, attachments).then((receipt) => {
+              onSend={({ body, attachments }) => {
+                const message = newMessageId();
+                rememberViewRequest(message);
+                return sendToAssistant(scope, body, message, undefined, attachments).then((receipt) => {
                   // The actual receipt decides the note: a queued-but-
                   // unlaunched send names its cause, never a fake reply.
                   setSendNote(
@@ -918,7 +937,7 @@ export default function MemberChat({
                   );
                   engage();
                 })
-              }
+              }}
               refocusAfterSend
               attach={{
                 enabled: canAttach,
