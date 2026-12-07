@@ -1789,6 +1789,12 @@ impl PiAdapter {
                 "XDG_CACHE_HOME".to_string(),
                 cache_dir.to_string_lossy().to_string(),
             ));
+            let tool_out_dir = cache_dir.join("tool-out");
+            ensure_private_dir(&tool_out_dir)?;
+            env.push((
+                "CADENCE_PI_OUTPUT_DIR".to_string(),
+                tool_out_dir.to_string_lossy().to_string(),
+            ));
             if !master && want.starts_with("devin/") {
                 self.seed_devin_worker_catalog(&cache_dir, want)?;
             }

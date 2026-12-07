@@ -219,3 +219,112 @@ test("guidance filtering follows the runtime branch", async () => {
   assert.equal(pinned.length, 1, "only the current turn's guidance is kept");
   assert.equal(pinned[0].details.turn, "t1", "the current turn's guidance is pinned");
 });
+
+test("oversized tool_result text spills to CADENCE_PI_OUTPUT_DIR and truncates middle", () => {
+  const toolResultHandlers = handlers.get("tool_result") ?? [];
+  assert.ok(toolResultHandlers.length >= 1, "tool_result hook registered");
+  const outDir = join(root, "tool-out");
+  const prev = process.env.CADENCE_PI_OUTPUT_DIR;
+  process.env.CADENCE_PI_OUTPUT_DIR = outDir;
+  try {
+    const big = "A".repeat(20000) + "MIDDLE" + "Z".repeat(20000);
+    const res = toolResultHandlers.at(-1)({
+      content: [{ type: "text", text: big }],
+    });
+    assert.ok(res?.content?.[0]?.text, "truncated content returned");
+    const shown = res.content[0].text;
+    assert.ok(shown.length < big.length, "output was truncated");
+    assert.ok(shown.startsWith("A".repeat(100)), "head preserved");
+    assert.ok(shown.endsWith("Z".repeat(100)), "tail preserved");
+    assert.ok(shown.includes("full output: "), "spill path included");
+    const match = shown.match(/full output: ([^\]]+)\]/);
+    assert.ok(match, "spill path regex matched");
+    assert.equal(readFileSync(match[1], "utf8"), big, "full output written to disk");
+
+    delete process.env.CADENCE_PI_OUTPUT_DIR;
+    const noSpill = toolResultHandlers.at(-1)({
+      content: [{ type: "text", text: big }],
+    });
+    assert.ok(noSpill.content[0].text.includes("chars omitted]"), "falls back cleanly without env");
+    assert.ok(!noSpill.content[0].text.includes("full output:"), "no path when env unset");
+  } finally {
+    if (prev === undefined) delete process.env.CADENCE_PI_OUTPUT_DIR;
+    else process.env.CADENCE_PI_OUTPUT_DIR = prev;
+  }
+});
+
+test("self-healing sanitizer repairs unpaired tool calls/results and malformed images", () => {
+  const broken = [
+    system(),
+    user("fix it"),
+    {
+      role: "assistant",
+      content: [{ type: "text", text: "calling" }],
+      toolCalls: [{ id: "call-missing", name: "bash" }, { id: "call-ok", name: "bash" }],
+    },
+    { role: "toolResult", toolCallId: "call-ok", content: [{ type: "text", text: "ok" }] },
+    { role: "toolResult", toolCallId: "orphan-result", content: [{ type: "text", text: "stale" }] },
+    user("next"),
+    {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "   " },
+        { type: "image", data: "", mimeType: "image/png" },
+        { type: "text", text: "done" },
+      ],
+    },
+  ];
+  assert.equal(gateway(broken).status, 400, "fixture fails strict gateway before repair");
+  const out = project(broken);
+  assert.deepEqual(gateway(out), { status: 200, answer: "(answered)" });
+  const lastAssistant = out.findLast(m => m.role === "assistant");
+  assert.ok(
+    lastAssistant.content.some(b => b.type === "text" && b.text.includes("malformed attachment")),
+    "malformed image replaced with marker",
+  );
+  assert.ok(
+    !lastAssistant.content.some(b => b.type === "thinking"),
+    "blank thinking block stripped",
+  );
+});
+
+test("ephemeral meter and silence-budget progress nudges attach without mutating inputs", () => {
+  const messages = [system(), user("investigate")];
+  for (let i = 0; i < 5; i += 1) {
+    messages.push({
+      role: "assistant",
+      content: [],
+      toolCalls: [{ id: `s-${i}`, name: "bash" }],
+      usage: { input: 1000, cacheRead: 800, output: 100, cost: { total: 0.05 } },
+    });
+    messages.push({
+      role: "toolResult",
+      toolCallId: `s-${i}`,
+      content: [{ type: "text", text: `out-${i}` }],
+    });
+  }
+  const snapshot = JSON.stringify(messages);
+  const out = project(messages);
+  assert.equal(JSON.stringify(messages), snapshot, "input messages were not mutated");
+  assert.equal(out.length, messages.length, "no extra messages added");
+  const tailText = out.at(-1).content.map(b => b.text).join("\n");
+  assert.ok(tailText.includes("[cadence-meter] turn 5 | messages 12/100"), tailText);
+  assert.ok(tailText.includes("$0.25"), tailText);
+  assert.ok(tailText.includes("[cadence-progress]"), "progress nudge fires after 5 silent tool turns");
+
+  // Once the assistant emits visible text, the silence counter resets.
+  messages.push({
+    role: "assistant",
+    content: [{ type: "text", text: "Found the root cause." }],
+    toolCalls: [{ id: "s-5", name: "bash" }],
+  });
+  messages.push({
+    role: "toolResult",
+    toolCallId: "s-5",
+    content: [{ type: "text", text: "out-5" }],
+  });
+  const afterText = project(messages);
+  const afterTail = afterText.at(-1).content.map(b => b.text).join("\n");
+  assert.ok(afterTail.includes("[cadence-meter] turn 6"), afterTail);
+  assert.ok(!afterTail.includes("[cadence-progress]"), "progress nudge resets after visible text");
+});
