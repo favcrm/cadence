@@ -76,8 +76,8 @@ export default function Preferences({ organizationDefault = true }: { organizati
       {isHostedUser && <section className="border-t border-ink-700" aria-labelledby={`${id}-suggestions-heading`}>
         <SettingsFieldRow headingId={`${id}-suggestions-heading`}
           title={zh ? "文字建議" : "Text suggestions"}
-          hint={zh ? "只在今次登入期間啟用。暫停輸入時，會將草稿和已獲授權的相關內容交給模型。按 Tab 採用建議，按 Esc 關閉。"
-            : "For this session only. When you pause, the model receives your draft and any authorized context. Tab accepts a suggestion; Escape dismisses it."}>
+          hint={zh ? "今次登入預設開啟。暫停輸入時，會將草稿和已獲授權的相關內容交給模型。按 Tab 採用建議，按 Esc 關閉；關閉後不再發出請求。"
+            : "On by default for this session. When you pause, the model receives your draft and any authorized context. Tab accepts a suggestion; Escape dismisses it. Turn off to stop requests."}>
           <Select id={`${id}-suggestions`} aria-label={zh ? "文字建議" : "Text suggestions"}
             full value={suggestions ? "on" : "off"} onChange={value => setTextAssistPreference(value === "on")}
             options={[{ value: "off", label: zh ? "關閉" : "Off" }, { value: "on", label: zh ? "啟用" : "On" }]} />
