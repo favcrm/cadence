@@ -1145,15 +1145,15 @@ impl Shared {
                             });
                     lane.adapter.set_unclaimed_ok(false);
                     lane.adapter.set_steer_ok(false);
-                    if let (Some(wd), Some(before_sha)) =
-                        (snapshot_workdir.as_deref(), snapshot_before.as_deref())
+                    if let (Some(wd), Some(before)) =
+                        (snapshot_workdir.as_deref(), snapshot_before.as_ref())
                     {
                         if let Ok(rec) = cadence_agent::turn_snapshot::capture_after(
                             &self.state_dir,
                             wd,
                             alias,
                             &message.id,
-                            before_sha,
+                            before,
                         ) {
                             let _ = self.store.event_public(
                                 alias,
