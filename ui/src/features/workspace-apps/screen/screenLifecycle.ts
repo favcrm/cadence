@@ -5,8 +5,9 @@ import { ASSET_BYTES_MAX, ASSET_DATA_URL, MEDIA_ARTIFACT_MAX_BYTES, ORIGINAL_DOW
   type ScreenSectionI18n,
   type ActionResult, type AssetReply, type AudioRequest, type AudioSessionEvent, type AudioSessionRequest, type CallRequest, type CallVerb, type ChildToHost, type MediaVerb, type ReplyMessage, type ScreenAudioMode, type ScreenAudioSessionSnapshot, type ScreenPush,
   type ScreenDrawerVerb, type ScreenDrawerSize, type ScreenPresentation, type ScreenPresentationMode, type ScreenSurface, type ScreenSurfaceRole, type Shape, type SlotRequest, type ToolRequest } from "./screenProtocol";
-import { SCREEN_WHATSAPP_COMPOSE_V1, SCREEN_WHATSAPP_MEDIA_V1, SCREEN_WHATSAPP_PDF_PREVIEW_V1, SCREEN_WHATSAPP_REPLY_AVAILABILITY_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V2, SCREEN_WHATSAPP_UX_V1, WHATSAPP_REPLY_INSET_MAX, type WhatsAppComposeProvider, type WhatsAppDraftsMessage, type WhatsAppMediaReply, type WhatsAppMediaRequest, type WhatsAppOpenThreadMessage, type WhatsAppOutboundEchoMessage, type WhatsAppReplyAvailability, type WhatsAppReplyBounds } from "./screenProtocol";
+import { SCREEN_WHATSAPP_COMPOSE_V1, SCREEN_WHATSAPP_MEDIA_V1, SCREEN_WHATSAPP_PDF_PREVIEW_V1, SCREEN_WHATSAPP_REPLY_AVAILABILITY_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V1, SCREEN_WHATSAPP_REPLY_LAYOUT_V2, SCREEN_WHATSAPP_TRANSCRIBE_V1, SCREEN_WHATSAPP_UX_V1, WHATSAPP_REPLY_INSET_MAX, type ScreenAudioLanguage, type WhatsAppComposeProvider, type WhatsAppDraftsMessage, type WhatsAppMediaReply, type WhatsAppMediaRequest, type WhatsAppMediaTranscribeReply, type WhatsAppMediaTranscribeRequest, type WhatsAppOpenThreadMessage, type WhatsAppOutboundEchoMessage, type WhatsAppReplyAvailability, type WhatsAppReplyBounds } from "./screenProtocol";
 import type { WhatsAppMediaDownloadResult } from "./screenServices";
+import type { WhatsAppMediaTranscribeResult } from "./whatsappMediaTranscribe";
 import type { TextAssistContext } from "./screenProtocol";
 import { SlotController, type Planner, type SlotView } from "./screenSlot";
 import { isPlainJsonObject, parseLocaleEntries } from "../appLocale";
@@ -77,6 +78,14 @@ export interface ScreenActions {
   ): Promise<WhatsAppMediaDownloadResult>;
   onWhatsAppMediaSave?(bytes: ArrayBuffer, mimeType: string, fileName: string): void;
   onWhatsAppPdfPreview?(conversationId: string, messageId: string, provider?: WhatsAppComposeProvider): void;
+  onWhatsAppMediaTranscribe?(args: {
+    conversationId: string;
+    messageId: string;
+    provider: WhatsAppComposeProvider;
+    language?: ScreenAudioLanguage;
+    actionToken: string;
+    signal: AbortSignal;
+  }): Promise<WhatsAppMediaTranscribeResult>;
   onWhatsAppThreadUnread?(conversationId: string, provider: WhatsAppComposeProvider, unread: boolean): void;
   /** CAD-1177: invoke one declared tool alias under the operator's own
    *  session + this mount's server-bound action context. Absent (no tool
@@ -275,6 +284,7 @@ export abstract class FrameChannel {
   protected whatsappReplyLayout(_nomination: number, _bounds: WhatsAppReplyBounds | null): void { this.close(true); }
   protected whatsappReplyInsetReady(_nomination: number, _seq: number, _px: number): void { this.close(true); }
   protected whatsappMedia(_request: WhatsAppMediaRequest): void { this.close(true); }
+  protected whatsappMediaTranscribe(_request: WhatsAppMediaTranscribeRequest): void { this.close(true); }
   protected whatsappPdfPreview(_conversationId: string, _messageId: string, _provider?: WhatsAppComposeProvider): void { this.close(true); }
   protected whatsappThreadUnread(_conversationId: string, _provider: WhatsAppComposeProvider, _unread: boolean): void { this.close(true); }
   /** screen.v2 host-mediated audio capture/upload: a frame kind without it closes. */
@@ -336,6 +346,10 @@ export abstract class FrameChannel {
       if (child.op === "whatsapp-media") {
         if (!this.ready) { this.close(true); return; }
         this.whatsappMedia(child);
+      }
+      if (child.op === "whatsapp-media-transcribe") {
+        if (!this.ready) { this.close(true); return; }
+        this.whatsappMediaTranscribe(child);
       }
       if (child.op === "whatsapp-pdf-preview") {
         if (!this.ready) { this.close(true); return; }
@@ -825,6 +839,8 @@ export class ScreenChannel extends FrameChannel {
   private audioSessionRetire = new Set<AbortController>();
   private wantsWhatsAppMedia = false;
   private whatsappMediaRetire = new Set<AbortController>();
+  private wantsWhatsAppTranscribe = false;
+  private whatsappTranscribeRetire = new Set<AbortController>();
   protected whatsappMedia(request: WhatsAppMediaRequest): void {
     const download = this.actions?.onWhatsAppMediaDownload;
     if (!this.wantsWhatsAppMedia || !download) {
@@ -900,6 +916,89 @@ export class ScreenChannel extends FrameChannel {
           },
           [result.bytes],
         );
+      });
+  }
+  protected whatsappMediaTranscribe(request: WhatsAppMediaTranscribeRequest): void {
+    const transcribe = this.actions?.onWhatsAppMediaTranscribe;
+    if (!this.wantsWhatsAppTranscribe || !transcribe) {
+      this.close(true);
+      return;
+    }
+    const reply = (message: WhatsAppMediaTranscribeReply) => {
+      if (!this.closed) this.port?.postMessage(message);
+    };
+    const token = this.receipt.action_token;
+    if (!token || !this.hasBaseActions()) {
+      reply({
+        v: 2,
+        op: "whatsapp-media-transcribe-reply",
+        id: request.id,
+        ok: false,
+        refusal: { code: "unavailable", text: "Audio transcription is unavailable on this screen." },
+      });
+      return;
+    }
+    if (this.whatsappTranscribeRetire.size >= 2) {
+      reply({
+        v: 2,
+        op: "whatsapp-media-transcribe-reply",
+        id: request.id,
+        ok: false,
+        refusal: { code: "busy", text: "Too many transcriptions in progress." },
+      });
+      return;
+    }
+    const retire = new AbortController();
+    this.whatsappTranscribeRetire.add(retire);
+    void transcribe({
+      conversationId: request.conversation_id,
+      messageId: request.message_id,
+      provider: request.provider ?? "linked",
+      ...(request.language !== undefined ? { language: request.language } : {}),
+      actionToken: token,
+      signal: retire.signal,
+    })
+      .catch((): WhatsAppMediaTranscribeResult => ({
+        ok: false,
+        refusal: { code: "failed", text: "Audio transcription failed." },
+      }))
+      .then((result) => {
+        this.whatsappTranscribeRetire.delete(retire);
+        if (this.closed) return;
+        if (!result.ok) {
+          const safeRefusal = parseActionRefusal(result.refusal) ?? {
+            code: "failed",
+            text: "Audio transcription failed.",
+          };
+          reply({
+            v: 2,
+            op: "whatsapp-media-transcribe-reply",
+            id: request.id,
+            ok: false,
+            refusal: safeRefusal,
+          });
+          return;
+        }
+        const message: WhatsAppMediaTranscribeReply = {
+          v: 2,
+          op: "whatsapp-media-transcribe-reply",
+          id: request.id,
+          ok: true,
+          text: result.text,
+          duration_seconds: result.durationSeconds,
+          sha256: result.sha256,
+        };
+        if (jsonBytes(message) > AUDIO_REPLY_BYTES_MAX) {
+          reply({
+            v: 2,
+            op: "whatsapp-media-transcribe-reply",
+            id: request.id,
+            ok: false,
+            refusal: { code: "too_large", text: "That transcript is too large to return." },
+          });
+          return;
+        }
+        reply(message);
       });
   }
   sendAudioSessionEvent(state: ScreenAudioSessionSnapshot): void {
@@ -1027,6 +1126,8 @@ export class ScreenChannel extends FrameChannel {
     this.audioSessionRetire.clear();
     for (const retire of this.whatsappMediaRetire) retire.abort();
     this.whatsappMediaRetire.clear();
+    for (const retire of this.whatsappTranscribeRetire) retire.abort();
+    this.whatsappTranscribeRetire.clear();
     this.actions?.disposeAudioSession?.();
     this.audioRetire?.abort();
     this.audioRetire = null;
@@ -1069,6 +1170,10 @@ export class ScreenChannel extends FrameChannel {
     if (wantsWhatsAppPdfPreview && (!records || !admitsWhatsAppMediaDownload(this.receipt) ||
         this.projection.installation.name !== "waba" || !this.actions?.onWhatsAppPdfPreview)) return false;
     this.wantsWhatsAppPdfPreview = wantsWhatsAppPdfPreview;
+    const wantsWhatsAppTranscribe = accepts.includes(SCREEN_WHATSAPP_TRANSCRIBE_V1);
+    if (wantsWhatsAppTranscribe && (!records || !admitsWhatsAppMediaDownload(this.receipt) ||
+        this.projection.installation.name !== "waba" || !this.actions?.onWhatsAppMediaTranscribe)) return false;
+    this.wantsWhatsAppTranscribe = wantsWhatsAppTranscribe;
     const wantsWhatsAppUx = accepts.includes(SCREEN_WHATSAPP_UX_V1);
     if (wantsWhatsAppUx && (!records || this.surfaceRole !== "primary" ||
         this.projection.installation.name !== "waba" || !this.actions?.onWhatsAppThreadUnread)) return false;

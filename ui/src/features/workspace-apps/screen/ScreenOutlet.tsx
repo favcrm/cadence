@@ -12,6 +12,7 @@ import ScreenSlotLayer from "./ScreenSlotLayer";
 import ScreenAudioModal from "./ScreenAudioModal";
 import CustomerSharing from "./CustomerSharing";
 import { createScreenAudioSession, type ScreenAudioSessionController } from "./screenAudioSession";
+import { transcribeWhatsAppMedia } from "./whatsappMediaTranscribe";
 import { parseDraftImageRef, parseUploadImageRef, SOCIAL_SOURCES_INVALIDATED, textAssistMatchesSelection, type ActionResult, type AudioSessionRequest, type ScreenAudioMode, type ScreenPush, type ScreenSurfaceRole } from "./screenProtocol";
 import { DrawerRestorer } from "./drawerRestore";
 import { SourcesInvalidator } from "./sourcesInvalidation";
@@ -865,6 +866,7 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
         if (mediaDownloadServices) {
           mountQuery.set("wa_media_download", "1");
           mountQuery.set("wa_pdf_preview", "1");
+          if (!readOnly && actionToken) mountQuery.set("wa_media_transcribe", "1");
         }
         if (whatsappUxEnabled) mountQuery.set("wa_ux", "1");
         if (crmLinkage) mountQuery.set("wa_crm_link", "1");
@@ -980,6 +982,20 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
               ) =>
                 mediaDownloadServices.downloadWhatsAppMedia(conversationId, messageId, signal, provider),
               onWhatsAppMediaSave: triggerFileSave,
+              ...(!readOnly && actionToken ? {
+                onWhatsAppMediaTranscribe: ({ conversationId, messageId, provider, language, actionToken: token, signal }) =>
+                  transcribeWhatsAppMedia({
+                    conversationId,
+                    messageId,
+                    provider,
+                    language,
+                    actionToken: token,
+                    signal,
+                    getLocale: () => presentationLocale.current,
+                    downloadMedia: (convId, msgId, abortSignal, mediaProvider) =>
+                      mediaDownloadServices.downloadWhatsAppMedia(convId, msgId, abortSignal, mediaProvider),
+                  }),
+              } : {}),
               onWhatsAppPdfPreview: (
                 conversationId: string,
                 messageId: string,
