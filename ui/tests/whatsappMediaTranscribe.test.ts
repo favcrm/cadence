@@ -34,8 +34,6 @@ function makeBuffer(bytes: Uint8Array): ArrayBuffer {
   return out.buffer;
 }
 
-const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 25));
-
 void (async () => {
   // 1. Protocol parsing for SCREEN_WHATSAPP_TRANSCRIBE_V1 and whatsapp-media-transcribe
   const readyParsed = parseChild({
@@ -232,6 +230,10 @@ void (async () => {
   // Unnegotiated child closes on whatsapp-media-transcribe
   {
     let failed = 0;
+    let onFailed!: () => void;
+    const failedPromise = new Promise<void>((resolve) => {
+      onFailed = resolve;
+    });
     const actions: ScreenActions = {
       call: async () => ({ ok: true, data: null }),
       planner: async () => ({ code: "forbidden", text: "no" }),
@@ -249,7 +251,19 @@ void (async () => {
       }),
     };
     const source = {} as Window;
-    const ch = new ScreenChannel(source, receipt, projection, () => {}, () => { failed += 1; }, () => {}, undefined, actions);
+    const ch = new ScreenChannel(
+      source,
+      receipt,
+      projection,
+      () => {},
+      () => {
+        failed += 1;
+        onFailed();
+      },
+      () => {},
+      undefined,
+      actions,
+    );
     const pair = new MessageChannel();
     pair.port2.start();
     ch.receive({
@@ -266,7 +280,7 @@ void (async () => {
       conversation_id: "c1",
       message_id: "m1",
     });
-    await flush();
+    await failedPromise;
     check(failed === 1, "closes frame if whatsapp-media-transcribe sent without opt-in");
     ch.close();
     pair.port2.close();
@@ -297,7 +311,30 @@ void (async () => {
     const ch = new ScreenChannel(source, receipt, projection, () => {}, () => { failed += 1; }, () => {}, undefined, actions);
     const pair = new MessageChannel();
     const replies: Array<Record<string, unknown>> = [];
-    pair.port2.onmessage = (event) => replies.push(event.data as Record<string, unknown>);
+    const waiters: Array<{
+      match: (msg: Record<string, unknown>) => boolean;
+      resolve: (msg: Record<string, unknown>) => void;
+    }> = [];
+    const waitForReply = (
+      match: (msg: Record<string, unknown>) => boolean,
+    ): Promise<Record<string, unknown>> => {
+      const existing = replies.find(match);
+      if (existing) return Promise.resolve(existing);
+      return new Promise((resolve) => {
+        waiters.push({ match, resolve });
+      });
+    };
+    pair.port2.onmessage = (event) => {
+      const msg = event.data as Record<string, unknown>;
+      replies.push(msg);
+      for (let i = waiters.length - 1; i >= 0; i -= 1) {
+        const waiter = waiters[i]!;
+        if (waiter.match(msg)) {
+          waiters.splice(i, 1);
+          waiter.resolve(msg);
+        }
+      }
+    };
     pair.port2.start();
     ch.receive({
       source,
@@ -332,17 +369,19 @@ void (async () => {
       conversation_id: "c1",
       message_id: "m3",
     });
-    await flush();
+    const busyReply = await waitForReply(
+      (r) => r.op === "whatsapp-media-transcribe-reply" && r.id === "t-3",
+    );
     check(failed === 0, "negotiated child does not fail");
     check(resolvers.length === 2, "at most 2 concurrent transcriptions");
-    const busyReply = replies.find((r) => r.op === "whatsapp-media-transcribe-reply" && r.id === "t-3");
     check(
       busyReply?.ok === false && (busyReply.refusal as { code: string })?.code === "busy",
       "3rd concurrent transcription returns busy refusal",
     );
     resolvers[0]?.({ ok: true, text: "Hi there", durationSeconds: 2, sha256: "f".repeat(64) });
-    await flush();
-    const okReply = replies.find((r) => r.op === "whatsapp-media-transcribe-reply" && r.id === "t-1");
+    const okReply = await waitForReply(
+      (r) => r.op === "whatsapp-media-transcribe-reply" && r.id === "t-1",
+    );
     check(
       okReply?.ok === true && okReply.text === "Hi there" && okReply.duration_seconds === 2,
       "forwards successful transcription reply",
