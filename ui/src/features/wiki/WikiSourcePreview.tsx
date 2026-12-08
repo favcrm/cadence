@@ -58,7 +58,17 @@ function tintJson(lines: string[]): ReactNode[] {
   });
 }
 
-export default function WikiSourcePreview({ text, format }: { text: string; format: "json" | "text" }) {
+export default function WikiSourcePreview({
+  text,
+  format,
+  label,
+  footLabel,
+}: {
+  text: string;
+  format: "json" | "text";
+  label?: string;
+  footLabel?: string;
+}) {
   const t = useTranslate();
   const [wrap, setWrap] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(null);
@@ -83,7 +93,7 @@ export default function WikiSourcePreview({ text, format }: { text: string; form
   return <section className="wk-source">
     <div className="wk-source-bar">
       <div className="wk-source-label">
-        <strong>{t("File source")}</strong>
+        <strong>{label ?? t("File source")}</strong>
         <span className="num">{lines.length} {t(truncated ? "lines shown" : "lines")}</span>
       </div>
       <div className="wk-source-options">
@@ -91,13 +101,13 @@ export default function WikiSourcePreview({ text, format }: { text: string; form
         <Button onClick={() => void copyRaw()}>{t("Copy raw")}</Button>
       </div>
     </div>
-    <div className="wk-source-scroll" data-wrap={wrap || undefined} role="region" aria-label={t("File source")} tabIndex={0}>
+    <div className="wk-source-scroll" data-wrap={wrap || undefined} role="region" aria-label={label ?? t("File source")} tabIndex={0}>
       {lines.map((line, index) => <div className="wk-source-line" key={index}>
         <span className="wk-source-number" aria-hidden="true">{index + 1}</span><code>{line}</code>
       </div>)}
     </div>
     <div className="wk-source-foot">
-      <span>{t(truncated ? "Showing the first part of this file" : "Original text")}</span>
+      <span>{t(truncated ? "Showing the first part of this file" : (footLabel ?? "Original text"))}</span>
       <span role="status">{copyStatus === "copied" ? t("Copied raw text") : copyStatus === "failed" ? t("Could not copy. Select and copy the text instead.") : null}</span>
     </div>
   </section>;
