@@ -7,8 +7,10 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::wildcard_imports, clippy::unwrap_used))]
 
+use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -37,6 +39,12 @@ const EXCLUDE_PATTERNS: &[&str] = &[
     ".DS_Store",
 ];
 
+/// Pre-turn snapshot and the paths excluded from its tree by the size limit.
+pub struct CapturedSnapshot {
+    sha: String,
+    oversized_paths: Vec<PathBuf>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnSnapshotRecord {
     pub message_id: String,
@@ -47,6 +55,8 @@ pub struct TurnSnapshotRecord {
     pub insertions: usize,
     pub deletions: usize,
     pub created_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size_exclusions_changed: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +162,7 @@ fn shadow_git(repo_dir: &Path, canon_workdir: &Path, args: &[&str]) -> Command {
         "user.email=cadence-snapshot@localhost",
         "-c",
         "commit.gpgsign=false",
+        "--literal-pathspecs",
         "--git-dir",
     ])
     .arg(repo_dir)
@@ -224,22 +235,22 @@ fn ensure_shadow_repo(state_dir: &Path, canon_workdir: &Path) -> Result<(PathBuf
     Ok((repo_dir, index_path))
 }
 
-fn commit_snapshot(repo_dir: &Path, canon_workdir: &Path, commit_msg: &str) -> Result<String> {
+fn commit_snapshot(
+    repo_dir: &Path,
+    canon_workdir: &Path,
+    commit_msg: &str,
+) -> Result<CapturedSnapshot> {
     run_shadow_git(repo_dir, canon_workdir, &["add", "-A"])?;
     let tracked = run_shadow_git(repo_dir, canon_workdir, &["ls-files", "-z"])?;
-    let mut oversize: Vec<String> = Vec::new();
+    let mut oversized_paths = Vec::new();
     for raw in tracked.split(|b| *b == 0).filter(|s| !s.is_empty()) {
-        let Ok(rel) = std::str::from_utf8(raw) else {
-            continue;
-        };
-        let path = canon_workdir.join(rel);
-        if let Ok(meta) = std::fs::symlink_metadata(&path) {
-            if meta.file_type().is_file() && meta.len() > MAX_FILE_BYTES {
-                oversize.push(rel.to_string());
-            }
+        let rel = Path::new(OsStr::from_bytes(raw));
+        let meta = std::fs::symlink_metadata(canon_workdir.join(rel))?;
+        if meta.file_type().is_file() && meta.len() > MAX_FILE_BYTES {
+            oversized_paths.push(rel.to_path_buf());
         }
     }
-    for chunk in oversize.chunks(100) {
+    for chunk in oversized_paths.chunks(100) {
         let mut cmd = shadow_git(
             repo_dir,
             canon_workdir,
@@ -261,7 +272,10 @@ fn commit_snapshot(repo_dir: &Path, canon_workdir: &Path, commit_msg: &str) -> R
         &["commit", "--allow-empty", "-m", commit_msg],
     )?;
     let sha_bytes = run_shadow_git(repo_dir, canon_workdir, &["rev-parse", "HEAD"])?;
-    Ok(String::from_utf8_lossy(&sha_bytes).trim().to_string())
+    Ok(CapturedSnapshot {
+        sha: String::from_utf8_lossy(&sha_bytes).trim().to_string(),
+        oversized_paths,
+    })
 }
 
 fn read_records(index_path: &Path) -> Result<Vec<TurnSnapshotRecord>> {
@@ -331,7 +345,7 @@ pub fn capture_before(
     workdir: &Path,
     alias: &str,
     message_id: &str,
-) -> Result<String> {
+) -> Result<CapturedSnapshot> {
     let canon = validate_workdir(workdir)?;
     let (repo_dir, _) = ensure_shadow_repo(state_dir, &canon)?;
     commit_snapshot(&repo_dir, &canon, &format!("before:{alias}:{message_id}"))
@@ -343,15 +357,15 @@ pub fn capture_after(
     workdir: &Path,
     alias: &str,
     message_id: &str,
-    before_sha: &str,
+    before: &CapturedSnapshot,
 ) -> Result<TurnSnapshotRecord> {
     let canon = validate_workdir(workdir)?;
     let (repo_dir, index_path) = ensure_shadow_repo(state_dir, &canon)?;
-    let after_sha = commit_snapshot(&repo_dir, &canon, &format!("after:{alias}:{message_id}"))?;
+    let after = commit_snapshot(&repo_dir, &canon, &format!("after:{alias}:{message_id}"))?;
     let stat_bytes = run_shadow_git(
         &repo_dir,
         &canon,
-        &["diff", "--numstat", "--no-renames", before_sha, &after_sha],
+        &["diff", "--numstat", "--no-renames", &before.sha, &after.sha],
     )?;
     let (files_changed, insertions, deletions) = parse_numstat(&stat_bytes);
     let created_at = SystemTime::now()
@@ -361,12 +375,14 @@ pub fn capture_after(
     let record = TurnSnapshotRecord {
         message_id: message_id.to_string(),
         alias: alias.to_string(),
-        before_sha: before_sha.to_string(),
-        after_sha,
+        before_sha: before.sha.clone(),
+        after_sha: after.sha,
         files_changed,
         insertions,
         deletions,
         created_at,
+        // `ls-files` returns index paths in order, so this compares the two sets.
+        size_exclusions_changed: Some(before.oversized_paths != after.oversized_paths),
     };
     let mut records = read_records(&index_path)?;
     records.push(record.clone());
@@ -588,11 +604,24 @@ pub fn undo_by_target(
     undo(state_dir, &canon, &matched.message_id, force)
 }
 
-/// Restore worktree files changed during one turn snapshot. Refuses if any of
-/// those files changed after `after_sha` unless `force` is true.
+/// Restore captured worktree changes. Refuses if the size exclusions changed
+/// or were not recorded. `force` only bypasses the post-turn edit check.
 pub fn undo(state_dir: &Path, workdir: &Path, selector: &str, force: bool) -> Result<UndoOutcome> {
     let canon = validate_workdir(workdir)?;
     let (repo_dir, record) = resolve_record(state_dir, &canon, selector)?;
+    match record.size_exclusions_changed {
+        Some(false) => {}
+        Some(true) => {
+            return Err(Error::rejected(
+                "snapshot undo refused: the set of files excluded by the 1 MiB size limit changed during this turn; no files were changed",
+            ));
+        }
+        None => {
+            return Err(Error::rejected(
+                "snapshot undo refused: this older snapshot lacks size exclusion information; no files were changed",
+            ));
+        }
+    }
     let status_bytes = run_shadow_git(
         &repo_dir,
         &canon,
@@ -737,7 +766,7 @@ mod tests {
         std::fs::create_dir_all(repo.join("target")).unwrap();
         std::fs::write(repo.join("target/artifact.bin"), "ignored").unwrap();
         std::fs::write(
-            repo.join("big.bin"),
+            repo.join("big[1].bin"),
             vec![b'x'; (MAX_FILE_BYTES as usize) + 64],
         )
         .unwrap();
@@ -755,7 +784,7 @@ mod tests {
 
         let before = capture_before(&state, &repo, "worker1", "msg-1").unwrap();
         std::fs::write(repo.join("app.txt"), "v1\nv2\n").unwrap();
-        std::fs::write(repo.join("added.txt"), "hello\n").unwrap();
+        std::fs::write(repo.join("big1.bin"), "hello\n").unwrap();
         let rec = capture_after(&state, &repo, "worker1", "msg-1", &before).unwrap();
         assert_eq!(rec.files_changed, 2);
         assert_eq!(rec.insertions, 2);
@@ -778,9 +807,9 @@ mod tests {
 
         let patch = diff(&state, &repo, "latest").unwrap();
         assert!(patch.contains("app.txt"), "{patch}");
-        assert!(patch.contains("added.txt"), "{patch}");
+        assert!(patch.contains("big1.bin"), "{patch}");
         assert!(!patch.contains("target/artifact.bin"), "{patch}");
-        assert!(!patch.contains("big.bin"), "{patch}");
+        assert!(!patch.contains("big[1].bin"), "{patch}");
 
         let listed = list(&state, &repo).unwrap();
         assert_eq!(listed.len(), 1);
@@ -791,7 +820,7 @@ mod tests {
         let err = undo(&state, &repo, "msg-1", false).unwrap_err();
         assert!(err.to_string().contains("conflict"), "{err}");
         assert!(
-            repo.join("added.txt").exists(),
+            repo.join("big1.bin").exists(),
             "conflict leaves files untouched"
         );
 
@@ -803,7 +832,60 @@ mod tests {
             std::fs::read_to_string(repo.join("app.txt")).unwrap(),
             "v1\n"
         );
-        assert!(!repo.join("added.txt").exists());
+        assert!(!repo.join("big1.bin").exists());
+    }
+
+    #[test]
+    fn undo_leaves_worktree_untouched_when_paths_cross_the_size_limit() {
+        let at_limit = vec![b'a'; MAX_FILE_BYTES as usize];
+        let oversized = vec![b'b'; MAX_FILE_BYTES as usize + 1];
+        for (before_bytes, after_bytes) in [(&oversized, &at_limit), (&at_limit, &oversized)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let state = tmp.path().join("state");
+            let repo = tmp.path().join("repo");
+            std::fs::create_dir_all(&repo).unwrap();
+            init_real_repo(&repo);
+
+            let changing = repo.join("changing.bin");
+            let added = repo.join("added.txt");
+            std::fs::write(&changing, before_bytes).unwrap();
+            let before = capture_before(&state, &repo, "worker", "crossing").unwrap();
+            std::fs::write(&changing, after_bytes).unwrap();
+            std::fs::write(&added, "also part of the turn\n").unwrap();
+            capture_after(&state, &repo, "worker", "crossing", &before).unwrap();
+
+            for force in [false, true] {
+                let err = undo(&state, &repo, "latest", force).unwrap_err();
+                assert!(err.to_string().contains("1 MiB size limit"), "{err}");
+                assert_eq!(&std::fs::read(&changing).unwrap(), after_bytes);
+                assert_eq!(
+                    std::fs::read_to_string(&added).unwrap(),
+                    "also part of the turn\n"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_snapshot_can_be_read_but_not_undone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        init_real_repo(&repo);
+
+        let app = repo.join("app.txt");
+        let before = capture_before(&state, &repo, "worker", "old").unwrap();
+        std::fs::write(&app, "v2\n").unwrap();
+        let mut record = capture_after(&state, &repo, "worker", "old", &before).unwrap();
+        record.size_exclusions_changed = None;
+        let index = store_dir_for(&state, &repo.canonicalize().unwrap()).join("snapshots.json");
+        std::fs::write(index, serde_json::to_vec(&[record]).unwrap()).unwrap();
+
+        assert!(diff(&state, &repo, "old").unwrap().contains("+v2"));
+        let err = undo(&state, &repo, "old", true).unwrap_err();
+        assert!(err.to_string().contains("older snapshot"), "{err}");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "v2\n");
     }
 
     #[test]
