@@ -161,6 +161,9 @@ pub(crate) fn run(action: &IssueAction, state_dir: &Path) -> Result<i32> {
                             line.push_str(&format!(" [{how}]"));
                         }
                         println!("{line}");
+                        if let Some(warning) = row["lifecycle_warning"].as_str() {
+                            println!("  warning: {warning}");
+                        }
                     }
                 }
                 return Ok(if out["refused"].as_u64().unwrap_or(0) > 0 {

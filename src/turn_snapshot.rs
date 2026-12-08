@@ -8,18 +8,23 @@
 #![cfg_attr(not(test), deny(clippy::wildcard_imports, clippy::unwrap_used))]
 
 use std::ffi::OsStr;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
+
+mod retention;
+
+#[cfg(test)]
+mod retention_tests;
 
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 pub const DEFAULT_MAX_SNAPSHOTS: usize = 50;
@@ -39,8 +44,17 @@ const EXCLUDE_PATTERNS: &[&str] = &[
     ".DS_Store",
 ];
 
-/// Pre-turn snapshot and the paths excluded from its tree by the size limit.
+/// Owns the private store lock from the pre-turn capture through recording the turn.
 pub struct CapturedSnapshot {
+    store_dir: PathBuf,
+    workdir: PathBuf,
+    requested_workdir: PathBuf,
+    checkout: File,
+    commit: SnapshotCommit,
+    lock: File,
+}
+
+struct SnapshotCommit {
     sha: String,
     oversized_paths: Vec<PathBuf>,
 }
@@ -99,7 +113,32 @@ fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     drop(file);
     std::fs::rename(&tmp, path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    File::open(parent)?.sync_all()?;
     Ok(())
+}
+
+fn lock_store(store_dir: &Path) -> Result<File> {
+    let base = store_dir
+        .parent()
+        .ok_or_else(|| Error::rejected("snapshot store has no parent directory"))?;
+    if !std::fs::symlink_metadata(base)?.is_dir() {
+        return Err(Error::rejected("snapshot root must be a real directory"));
+    }
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        // Keep this inode beside the store, including after a checkout is removed.
+        .open(store_dir.with_extension("lock"))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => Err(Error::rejected(
+            "snapshot store is busy with another capture or worktree operation",
+        )),
+        Err(TryLockError::Error(err)) => Err(err.into()),
+    }
 }
 
 fn validate_workdir(workdir: &Path) -> Result<PathBuf> {
@@ -128,7 +167,7 @@ fn validate_workdir(workdir: &Path) -> Result<PathBuf> {
         }
     }
     let out = crate::reaper::output(
-        Command::new("git")
+        snapshot_git_command()
             .args(["-c", "core.fsmonitor=false", "-C"])
             .arg(&canon)
             .args(["rev-parse", "--is-inside-work-tree"]),
@@ -149,8 +188,32 @@ fn store_dir_for(state_dir: &Path, canon_workdir: &Path) -> PathBuf {
     state_dir.join("turn-snapshots").join(key)
 }
 
-fn shadow_git(repo_dir: &Path, canon_workdir: &Path, args: &[&str]) -> Command {
+fn snapshot_git_command() -> Command {
     let mut cmd = Command::new("git");
+    // A caller's Git context must not redirect shadow writes or GC into the real repository.
+    for var in [
+        "GIT_DIR",
+        "GIT_COMMON_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_QUARANTINE_PATH",
+        "GIT_NAMESPACE",
+        "GIT_SHALLOW_FILE",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+    ] {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
+fn shadow_git(repo_dir: &Path, canon_workdir: &Path, args: &[&str]) -> Command {
+    let mut cmd = snapshot_git_command();
+    // Read-only Git calls must not refresh the private index behind the writer fence.
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
     cmd.args([
         "-c",
         "core.fsmonitor=false",
@@ -162,6 +225,14 @@ fn shadow_git(repo_dir: &Path, canon_workdir: &Path, args: &[&str]) -> Command {
         "user.email=cadence-snapshot@localhost",
         "-c",
         "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsync=committed,reference",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
         "--literal-pathspecs",
         "--git-dir",
     ])
@@ -172,9 +243,27 @@ fn shadow_git(repo_dir: &Path, canon_workdir: &Path, args: &[&str]) -> Command {
     cmd
 }
 
+fn spawn_locked_git(cmd: &mut Command, lock: &File) -> std::io::Result<Child> {
+    // Git owns this descriptor until it exits, even if Cadence dies first.
+    // None of the locked Git commands take input on stdin.
+    cmd.stdin(lock.try_clone()?)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = crate::reaper::spawn(cmd);
+    cmd.stdin(Stdio::null());
+    child
+}
+
 fn run_shadow_git(repo_dir: &Path, canon_workdir: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = crate::reaper::output(&mut shadow_git(repo_dir, canon_workdir, args))
-        .map_err(|e| Error::rejected(format!("shadow git failed: {e}")))?;
+    read_git_output(&mut shadow_git(repo_dir, canon_workdir, args), args, None)
+}
+
+fn read_git_output(cmd: &mut Command, args: &[&str], lock: Option<&File>) -> Result<Vec<u8>> {
+    let out = match lock {
+        Some(lock) => spawn_locked_git(cmd, lock).and_then(Child::wait_with_output),
+        None => crate::reaper::output(cmd),
+    }
+    .map_err(|e| Error::rejected(format!("shadow git failed: {e}")))?;
     if !out.status.success() {
         return Err(Error::rejected(format!(
             "shadow git {} failed: {}",
@@ -185,17 +274,23 @@ fn run_shadow_git(repo_dir: &Path, canon_workdir: &Path, args: &[&str]) -> Resul
     Ok(out.stdout)
 }
 
-fn ensure_shadow_repo(state_dir: &Path, canon_workdir: &Path) -> Result<(PathBuf, PathBuf)> {
-    let store_dir = store_dir_for(state_dir, canon_workdir);
-    ensure_private_dir(&store_dir)?;
+fn ensure_shadow_repo(store_dir: &Path, canon_workdir: &Path, lock: &File) -> Result<PathBuf> {
     let repo_dir = store_dir.join("repo.git");
-    let index_path = store_dir.join("snapshots.json");
+    ensure_private_dir(&repo_dir)?;
     if !repo_dir.join("HEAD").exists() {
-        let init_out = crate::reaper::output(
-            Command::new("git")
-                .args(["-c", "core.fsmonitor=false", "init", "--bare"])
+        let init_out = spawn_locked_git(
+            snapshot_git_command()
+                .args([
+                    "-c",
+                    "core.fsmonitor=false",
+                    "init",
+                    "--bare",
+                    "--template=",
+                ])
                 .arg(&repo_dir),
+            lock,
         )
+        .and_then(Child::wait_with_output)
         .map_err(|e| Error::rejected(format!("failed to initialize shadow repo: {e}")))?;
         if !init_out.status.success() {
             return Err(Error::rejected(format!(
@@ -204,7 +299,7 @@ fn ensure_shadow_repo(state_dir: &Path, canon_workdir: &Path) -> Result<(PathBuf
             )));
         }
         let common_out = crate::reaper::output(
-            Command::new("git")
+            snapshot_git_command()
                 .args(["-c", "core.fsmonitor=false", "-C"])
                 .arg(canon_workdir)
                 .args(["rev-parse", "--git-common-dir"]),
@@ -232,15 +327,23 @@ fn ensure_shadow_repo(state_dir: &Path, canon_workdir: &Path) -> Result<(PathBuf
         let exclude_body = format!("{}\n", EXCLUDE_PATTERNS.join("\n"));
         write_private_atomic(&exclude_dir.join("exclude"), exclude_body.as_bytes())?;
     }
-    Ok((repo_dir, index_path))
+    Ok(repo_dir)
 }
 
 fn commit_snapshot(
     repo_dir: &Path,
     canon_workdir: &Path,
+    lock: &File,
     commit_msg: &str,
-) -> Result<CapturedSnapshot> {
-    run_shadow_git(repo_dir, canon_workdir, &["add", "-A"])?;
+) -> Result<SnapshotCommit> {
+    let run = |args: &[&str]| {
+        read_git_output(
+            &mut shadow_git(repo_dir, canon_workdir, args),
+            args,
+            Some(lock),
+        )
+    };
+    run(&["add", "-A"])?;
     let tracked = run_shadow_git(repo_dir, canon_workdir, &["ls-files", "-z"])?;
     let mut oversized_paths = Vec::new();
     for raw in tracked.split(|b| *b == 0).filter(|s| !s.is_empty()) {
@@ -250,29 +353,15 @@ fn commit_snapshot(
             oversized_paths.push(rel.to_path_buf());
         }
     }
+    let rm_args = ["rm", "--cached", "-q", "--ignore-unmatch", "-f", "--"];
     for chunk in oversized_paths.chunks(100) {
-        let mut cmd = shadow_git(
-            repo_dir,
-            canon_workdir,
-            &["rm", "--cached", "-q", "--ignore-unmatch", "-f", "--"],
-        );
+        let mut cmd = shadow_git(repo_dir, canon_workdir, &rm_args);
         cmd.args(chunk);
-        let out = crate::reaper::output(&mut cmd)
-            .map_err(|e| Error::rejected(format!("shadow git unstage failed: {e}")))?;
-        if !out.status.success() {
-            return Err(Error::rejected(format!(
-                "shadow git unstage failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            )));
-        }
+        read_git_output(&mut cmd, &rm_args, Some(lock))?;
     }
-    run_shadow_git(
-        repo_dir,
-        canon_workdir,
-        &["commit", "--allow-empty", "-m", commit_msg],
-    )?;
+    run(&["commit", "--allow-empty", "-m", commit_msg])?;
     let sha_bytes = run_shadow_git(repo_dir, canon_workdir, &["rev-parse", "HEAD"])?;
-    Ok(CapturedSnapshot {
+    Ok(SnapshotCommit {
         sha: String::from_utf8_lossy(&sha_bytes).trim().to_string(),
         oversized_paths,
     })
@@ -346,26 +435,65 @@ pub fn capture_before(
     alias: &str,
     message_id: &str,
 ) -> Result<CapturedSnapshot> {
-    let canon = validate_workdir(workdir)?;
-    let (repo_dir, _) = ensure_shadow_repo(state_dir, &canon)?;
-    commit_snapshot(&repo_dir, &canon, &format!("before:{alias}:{message_id}"))
+    let requested_workdir = workdir.to_path_buf();
+    let workdir = validate_workdir(workdir)?;
+    let checkout = File::open(&workdir)?;
+    let store_dir = store_dir_for(state_dir, &workdir);
+    ensure_private_dir(&state_dir.join("turn-snapshots"))?;
+    let lock = lock_store(&store_dir)?;
+    ensure_private_dir(&store_dir)?;
+    let repo_dir = ensure_shadow_repo(&store_dir, &workdir, &lock)?;
+    retention::resume(&store_dir, &workdir, &lock);
+    let commit = commit_snapshot(
+        &repo_dir,
+        &workdir,
+        &lock,
+        &format!("before:{alias}:{message_id}"),
+    )?;
+    Ok(CapturedSnapshot {
+        store_dir,
+        workdir,
+        requested_workdir,
+        checkout,
+        commit,
+        lock,
+    })
 }
 
 /// Capture a post-turn snapshot commit and record diff stats in `snapshots.json`.
 pub fn capture_after(
-    state_dir: &Path,
-    workdir: &Path,
+    before: CapturedSnapshot,
     alias: &str,
     message_id: &str,
-    before: &CapturedSnapshot,
 ) -> Result<TurnSnapshotRecord> {
-    let canon = validate_workdir(workdir)?;
-    let (repo_dir, index_path) = ensure_shadow_repo(state_dir, &canon)?;
-    let after = commit_snapshot(&repo_dir, &canon, &format!("after:{alias}:{message_id}"))?;
+    let resolved = validate_workdir(&before.requested_workdir)?;
+    let captured = before.checkout.metadata()?;
+    let current = std::fs::metadata(&resolved)?;
+    if resolved != before.workdir
+        || (captured.dev(), captured.ino()) != (current.dev(), current.ino())
+    {
+        return Err(Error::rejected(
+            "snapshot worktree moved or was replaced after the before capture",
+        ));
+    }
+    let repo_dir = before.store_dir.join("repo.git");
+    let index_path = before.store_dir.join("snapshots.json");
+    let after = commit_snapshot(
+        &repo_dir,
+        &before.workdir,
+        &before.lock,
+        &format!("after:{alias}:{message_id}"),
+    )?;
     let stat_bytes = run_shadow_git(
         &repo_dir,
-        &canon,
-        &["diff", "--numstat", "--no-renames", &before.sha, &after.sha],
+        &before.workdir,
+        &[
+            "diff",
+            "--numstat",
+            "--no-renames",
+            &before.commit.sha,
+            &after.sha,
+        ],
     )?;
     let (files_changed, insertions, deletions) = parse_numstat(&stat_bytes);
     let created_at = SystemTime::now()
@@ -375,52 +503,31 @@ pub fn capture_after(
     let record = TurnSnapshotRecord {
         message_id: message_id.to_string(),
         alias: alias.to_string(),
-        before_sha: before.sha.clone(),
+        before_sha: before.commit.sha,
         after_sha: after.sha,
         files_changed,
         insertions,
         deletions,
         created_at,
         // `ls-files` returns index paths in order, so this compares the two sets.
-        size_exclusions_changed: Some(before.oversized_paths != after.oversized_paths),
+        size_exclusions_changed: Some(before.commit.oversized_paths != after.oversized_paths),
     };
     let mut records = read_records(&index_path)?;
     records.push(record.clone());
+    let expired = records.len().saturating_sub(DEFAULT_MAX_SNAPSHOTS);
+    if expired > 0 {
+        // Checkpoint before dropping records; recovery works on either side of the index write.
+        retention::mark_pending(&before.store_dir)?;
+        records.drain(..expired);
+    }
     let body = serde_json::to_vec_pretty(&records)
         .map_err(|e| Error::rejected(format!("failed to encode snapshot index: {e}")))?;
     write_private_atomic(&index_path, &body)?;
-    if records.len() > DEFAULT_MAX_SNAPSHOTS {
-        let _ = prune_snapshots(state_dir, &canon, DEFAULT_MAX_SNAPSHOTS);
+    if expired > 0 {
+        retention::collect(&before.store_dir, &before.workdir, &before.lock, &records);
     }
     Ok(record)
 }
-
-/// Prune recorded snapshots beyond the newest `keep` entries and run best-effort git gc.
-pub fn prune_snapshots(state_dir: &Path, workdir: &Path, keep: usize) -> Result<usize> {
-    let canon = validate_workdir(workdir)?;
-    let store_dir = store_dir_for(state_dir, &canon);
-    let repo_dir = store_dir.join("repo.git");
-    let index_path = store_dir.join("snapshots.json");
-    let mut records = read_records(&index_path)?;
-    if records.len() <= keep {
-        return Ok(0);
-    }
-    let drop_count = records.len() - keep;
-    records.drain(..drop_count);
-    let body = serde_json::to_vec_pretty(&records)
-        .map_err(|e| Error::rejected(format!("failed to encode snapshot index: {e}")))?;
-    write_private_atomic(&index_path, &body)?;
-    if repo_dir.is_dir() {
-        let _ = crate::reaper::output(
-            Command::new("git")
-                .args(["-c", "core.fsmonitor=false", "--git-dir"])
-                .arg(&repo_dir)
-                .args(["gc", "--prune=now", "--quiet"]),
-        );
-    }
-    Ok(drop_count)
-}
-
 /// Remove the private shadow snapshot store for `workdir` while enforcing strict
 /// containment under `<state_dir>/turn-snapshots/` and refusing symlinks.
 pub fn remove_worktree_store(state_dir: &Path, workdir: &Path) -> Result<bool> {
@@ -445,6 +552,7 @@ pub fn remove_worktree_store(state_dir: &Path, workdir: &Path) -> Result<bool> {
                 "snapshot store path escapes turn-snapshots root",
             ));
         }
+        let _lock = lock_store(&store_dir)?;
         match std::fs::symlink_metadata(&store_dir) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err(Error::rejected(format!(
@@ -498,13 +606,15 @@ fn resolve_record(
     } else {
         records.into_iter().rev().find(|r| r.message_id == selector)
     };
-    let record = found.ok_or_else(|| {
-        Error::rejected(format!(
-            "no turn snapshot matching '{selector}' for {}",
-            canon_workdir.display()
-        ))
-    })?;
+    let record = found.ok_or_else(|| no_snapshot(selector, canon_workdir))?;
     Ok((repo_dir, record))
+}
+
+fn no_snapshot(selector: &str, workdir: &Path) -> Error {
+    Error::rejected(format!(
+        "no turn snapshot matching '{selector}' for {}",
+        workdir.display()
+    ))
 }
 
 /// Return the unified diff for one recorded turn snapshot (`latest` or `message_id`).
@@ -608,7 +718,21 @@ pub fn undo_by_target(
 /// or were not recorded. `force` only bypasses the post-turn edit check.
 pub fn undo(state_dir: &Path, workdir: &Path, selector: &str, force: bool) -> Result<UndoOutcome> {
     let canon = validate_workdir(workdir)?;
+    let store_dir = store_dir_for(state_dir, &canon);
+    if !state_dir.join("turn-snapshots").try_exists()? {
+        return Err(no_snapshot(selector, &canon));
+    }
+    let lock = lock_store(&store_dir)?;
+    match std::fs::symlink_metadata(&store_dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(Error::rejected("snapshot store must be a real directory")),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(no_snapshot(selector, &canon));
+        }
+        Err(err) => return Err(err.into()),
+    }
     let (repo_dir, record) = resolve_record(state_dir, &canon, selector)?;
+    retention::resume(&store_dir, &canon, &lock);
     match record.size_exclusions_changed {
         Some(false) => {}
         Some(true) => {
@@ -707,16 +831,10 @@ pub fn undo(state_dir: &Path, workdir: &Path, selector: &str, force: bool) -> Re
 
     let mut restored_files = 0usize;
     for chunk in restore.chunks(100) {
-        let mut cmd = shadow_git(&repo_dir, &canon, &["checkout", &record.before_sha, "--"]);
+        let args = ["checkout", &record.before_sha, "--"];
+        let mut cmd = shadow_git(&repo_dir, &canon, &args);
         cmd.args(chunk);
-        let out = crate::reaper::output(&mut cmd)
-            .map_err(|e| Error::rejected(format!("shadow git checkout failed: {e}")))?;
-        if !out.status.success() {
-            return Err(Error::rejected(format!(
-                "shadow git checkout failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            )));
-        }
+        read_git_output(&mut cmd, &args, Some(&lock))?;
         restored_files += chunk.len();
     }
 
@@ -731,7 +849,7 @@ pub fn undo(state_dir: &Path, workdir: &Path, selector: &str, force: bool) -> Re
 mod tests {
     use super::*;
 
-    fn init_real_repo(dir: &Path) {
+    pub(super) fn init_real_repo(dir: &Path) {
         let run = |args: &[&str]| {
             let out = Command::new("git")
                 .arg("-C")
@@ -785,7 +903,7 @@ mod tests {
         let before = capture_before(&state, &repo, "worker1", "msg-1").unwrap();
         std::fs::write(repo.join("app.txt"), "v1\nv2\n").unwrap();
         std::fs::write(repo.join("big1.bin"), "hello\n").unwrap();
-        let rec = capture_after(&state, &repo, "worker1", "msg-1", &before).unwrap();
+        let rec = capture_after(before, "worker1", "msg-1").unwrap();
         assert_eq!(rec.files_changed, 2);
         assert_eq!(rec.insertions, 2);
 
@@ -852,7 +970,7 @@ mod tests {
             let before = capture_before(&state, &repo, "worker", "crossing").unwrap();
             std::fs::write(&changing, after_bytes).unwrap();
             std::fs::write(&added, "also part of the turn\n").unwrap();
-            capture_after(&state, &repo, "worker", "crossing", &before).unwrap();
+            capture_after(before, "worker", "crossing").unwrap();
 
             for force in [false, true] {
                 let err = undo(&state, &repo, "latest", force).unwrap_err();
@@ -877,7 +995,7 @@ mod tests {
         let app = repo.join("app.txt");
         let before = capture_before(&state, &repo, "worker", "old").unwrap();
         std::fs::write(&app, "v2\n").unwrap();
-        let mut record = capture_after(&state, &repo, "worker", "old", &before).unwrap();
+        let mut record = capture_after(before, "worker", "old").unwrap();
         record.size_exclusions_changed = None;
         let index = store_dir_for(&state, &repo.canonicalize().unwrap()).join("snapshots.json");
         std::fs::write(index, serde_json::to_vec(&[record]).unwrap()).unwrap();
@@ -898,7 +1016,7 @@ mod tests {
     }
 
     #[test]
-    fn prunes_retention_diff_refs_validates_shas_and_removes_store() {
+    fn diff_refs_validates_shas_and_undo_resolves_a_recorded_sha() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
         let repo = tmp.path().join("repo");
@@ -909,22 +1027,16 @@ mod tests {
             let msg = format!("m-{i}");
             let before = capture_before(&state, &repo, "w1", &msg).unwrap();
             std::fs::write(repo.join("app.txt"), format!("v{i}\n")).unwrap();
-            capture_after(&state, &repo, "w1", &msg, &before).unwrap();
+            capture_after(before, "w1", &msg).unwrap();
         }
-        assert_eq!(list(&state, &repo).unwrap().len(), 4);
-        let dropped = prune_snapshots(&state, &repo, 2).unwrap();
-        assert_eq!(dropped, 2);
-        let remaining = list(&state, &repo).unwrap();
-        assert_eq!(remaining.len(), 2);
-        assert_eq!(remaining[0].message_id, "m-3");
-        assert_eq!(remaining[1].message_id, "m-4");
+        let records = list(&state, &repo).unwrap();
 
         // `diff_refs` accepts valid recorded SHAs and refuses flag-like/unknown SHAs.
         let patch = diff_refs(
             &state,
             &repo,
-            &remaining[0].before_sha,
-            Some(&remaining[1].after_sha),
+            &records[2].before_sha,
+            Some(&records[3].after_sha),
         )
         .unwrap();
         assert!(patch.contains("app.txt"), "{patch}");
@@ -932,7 +1044,7 @@ mod tests {
         assert!(diff_refs(&state, &repo, "deadbeef1234", None).is_err());
 
         // `undo_by_target` resolves by snapshot SHA.
-        let outcome = undo_by_target(&state, &repo, &remaining[1].after_sha, false).unwrap();
+        let outcome = undo_by_target(&state, &repo, &records[3].after_sha, false).unwrap();
         assert_eq!(outcome.message_id, "m-4");
         assert_eq!(
             std::fs::read_to_string(repo.join("app.txt")).unwrap(),

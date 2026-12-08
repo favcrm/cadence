@@ -231,6 +231,7 @@ pub(crate) fn sweep_row(
             row["branch_note"] = out["branch_note"].clone();
             row["remote_deleted"] = out["remote_deleted"].clone();
             row["remote_note"] = out["remote_note"].clone();
+            row["lifecycle_warning"] = out["lifecycle_warning"].clone();
             (Some(row), false)
         }
         Err(e) => {

@@ -1145,16 +1145,10 @@ impl Shared {
                             });
                     lane.adapter.set_unclaimed_ok(false);
                     lane.adapter.set_steer_ok(false);
-                    if let (Some(wd), Some(before)) =
-                        (snapshot_workdir.as_deref(), snapshot_before.as_ref())
-                    {
-                        if let Ok(rec) = cadence_agent::turn_snapshot::capture_after(
-                            &self.state_dir,
-                            wd,
-                            alias,
-                            &message.id,
-                            before,
-                        ) {
+                    if let Some(before) = snapshot_before {
+                        if let Ok(rec) =
+                            cadence_agent::turn_snapshot::capture_after(before, alias, &message.id)
+                        {
                             let _ = self.store.event_public(
                                 alias,
                                 "cadence/turn_snapshot",

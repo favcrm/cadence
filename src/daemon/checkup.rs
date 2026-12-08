@@ -500,6 +500,9 @@ impl Shared {
                         .collect();
                     tracing::warn!(event = "reclaim_refused", skipped, reasons = ?reasons);
                 }
+                if let Some(warnings) = out["warnings"].as_array().filter(|rows| !rows.is_empty()) {
+                    tracing::warn!(event = "reclaim_snapshot_cleanup_incomplete", ?warnings);
+                }
             }
             Err(e) => tracing::warn!(event = "reclaim_failed", error = e.to_string()),
         }

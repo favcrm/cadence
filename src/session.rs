@@ -2090,6 +2090,10 @@ fn run_end_finish_sweep(opts: &EndOptions, done: &mut EndActions, failures: &mut
                         "finished" => {
                             done.finished.push(wt.to_string());
                             sweep.items.push(format!("{label} — finished"));
+                            if let Some(warning) = r["lifecycle_warning"].as_str() {
+                                sweep.items.push(format!("{label} — warning: {warning}"));
+                                sweep.sev = Sev::Warn;
+                            }
                         }
                         "would-finish" => {
                             would += 1;

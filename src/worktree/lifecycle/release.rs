@@ -22,6 +22,7 @@ pub struct ReleaseGuard {
     dir: PathBuf,
     worktree_path: PathBuf,
     key: Option<String>,
+    has_record: bool,
     _lock: LedgerLock,
 }
 
@@ -66,8 +67,16 @@ impl ReleaseGuard {
         state_dir: Option<&Path>,
     ) -> Result<()> {
         self.finish("released", reason)?;
-        super::cleanup_snapshot_stores(&self.root, &self.worktree_path, state_dir);
-        Ok(())
+        super::cleanup_snapshot_stores(&self.root, &self.worktree_path, state_dir).map_err(
+            |error| {
+                let guidance = if self.has_record {
+                    "checkout is recorded as released; retry explicit checkout release with the same state directory"
+                } else {
+                    "legacy checkout has no release record; ask the owner to inspect and remove the exact private snapshot store using the authorized operator procedure"
+                };
+                Error::rejected(format!("{error}; {guidance}"))
+            },
+        )
     }
 
     pub fn retained(&mut self, reason: &str) -> Result<()> {
@@ -182,6 +191,7 @@ fn begin_release_transaction(
             dir,
             worktree_path: PathBuf::from(&key),
             key: None,
+            has_record: false,
             _lock: lock,
         });
     };
@@ -205,6 +215,7 @@ fn begin_release_transaction(
             dir,
             worktree_path: PathBuf::from(&key),
             key: None,
+            has_record: true,
             _lock: lock,
         });
     }
@@ -230,6 +241,7 @@ fn begin_release_transaction(
         dir,
         worktree_path: PathBuf::from(&key),
         key: Some(key),
+        has_record: true,
         _lock: lock,
     })
 }
@@ -531,7 +543,7 @@ mod tests {
         let canon_wt = wt.canonicalize().unwrap();
         let before = turn_snapshot::capture_before(&state_dir, &canon_wt, "w1", "m-1").unwrap();
         fs::write(canon_wt.join("app.txt"), "v1\n").unwrap();
-        turn_snapshot::capture_after(&state_dir, &canon_wt, "w1", "m-1", &before).unwrap();
+        turn_snapshot::capture_after(before, "w1", "m-1").unwrap();
         (state_dir, repo, canon_wt, sha)
     }
 
