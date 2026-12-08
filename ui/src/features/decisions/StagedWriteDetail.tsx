@@ -449,6 +449,7 @@ function OverviewTab({ write, domain, via, t }: { write: StagedWrite; domain: St
               <dd>{
                 write.kind === "create_issue" ? t("Issue proposal")
                 : write.kind === "agent_profile_propose_create" ? t("Propose new agent")
+                : write.kind === "agent_knowledge_propose_write" ? t("Update agent knowledge")
                 : write.kind === "reminder_propose" ? t("Private reminder")
                 : write.customMcp ? t("Custom MCP tool")
                 : write.connected ? t("Connected action")
