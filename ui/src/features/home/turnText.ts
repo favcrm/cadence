@@ -189,7 +189,7 @@ function innerToolSubject(id: string, args: Record<string, unknown> | null): str
     return clipSubject(label || id);
   }
   if (bareToolId(id).toLowerCase() === "agent_knowledge_propose_write") {
-    const filename = str("filename");
+    const filename = typeof args.filename === "string" ? args.filename.trim() : "";
     return clipSubject(filename || id);
   }
   const field = [...SUBJECT_KEYS, "issueId", "project", "after", "text"].find((k) => typeof args[k] === "string" && (args[k] as string).trim() !== "");
