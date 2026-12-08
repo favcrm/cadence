@@ -573,15 +573,36 @@ pub(super) fn cleanup_snapshot_stores(
     root: &Path,
     worktree_path: &Path,
     explicit_state_dir: Option<&Path>,
-) {
-    if let Some(state_dir) = explicit_state_dir.filter(|p| !p.as_os_str().is_empty()) {
-        let _ = crate::turn_snapshot::remove_worktree_store(state_dir, worktree_path);
+) -> Result<()> {
+    let cleanup = |state_dir: &Path| {
+        crate::turn_snapshot::remove_worktree_store(state_dir, worktree_path)
+            .map(|_| ())
+            .map_err(|error| {
+                Error::rejected(format!(
+                    "snapshot cleanup failed for checkout {}: {error}",
+                    worktree_path.display()
+                ))
+            })
+    };
+    let primary = if let Some(state_dir) = explicit_state_dir.filter(|p| !p.as_os_str().is_empty())
+    {
+        cleanup(state_dir)
     } else if let Ok(state_dir) = crate::home::state_dir() {
-        let _ = crate::turn_snapshot::remove_worktree_store(&state_dir, worktree_path);
-    }
+        cleanup(&state_dir)
+    } else {
+        Ok(())
+    };
     let repo_state = root.join(".cadence");
-    if repo_state.is_dir() {
-        let _ = crate::turn_snapshot::remove_worktree_store(&repo_state, worktree_path);
+    let repo_cleanup = if repo_state.is_dir() {
+        cleanup(&repo_state)
+    } else {
+        Ok(())
+    };
+    match (primary, repo_cleanup) {
+        (Ok(()), result) | (result, Ok(())) => result,
+        (Err(primary), Err(repo)) => Err(Error::rejected(format!(
+            "state directory: {primary}; repository state directory: {repo}"
+        ))),
     }
 }
 
@@ -633,9 +654,15 @@ fn release_in_state_dir(
             record.path
         )));
     }
+    let cleanup = || {
+        cleanup_snapshot_stores(&root, Path::new(&key), state_dir).map_err(|error| {
+            Error::rejected(format!(
+                "{error}; checkout is recorded as released; retry explicit checkout release with the same state directory"
+            ))
+        })
+    };
     if record.state == "released" {
-        cleanup_snapshot_stores(&root, Path::new(&key), state_dir);
-        return Ok(());
+        return cleanup();
     }
     if !matches!(
         record.state.as_str(),
@@ -651,8 +678,7 @@ fn release_in_state_dir(
     record.release_reason = Some(reason.to_string());
     record.updated_at = time::now_epoch();
     write_ledger(&dir, &ledger)?;
-    cleanup_snapshot_stores(&root, Path::new(&key), state_dir);
-    Ok(())
+    cleanup()
 }
 
 /// Explicitly adopt a pre-existing linked checkout. The caller must already

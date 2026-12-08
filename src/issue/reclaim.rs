@@ -413,7 +413,7 @@ fn run_bounded(
     idle_secs: u64,
     process_use_probe: &ProcessUseProbe,
 ) -> Result<Value> {
-    let mut out = json!({"swept": 0, "reclaimed": [], "skipped": []});
+    let mut out = json!({"swept": 0, "reclaimed": [], "skipped": [], "warnings": []});
     // Part 1: the merged sweep. dry_run=false — this runs the real
     // `finish` guards; a candidate that fails them is `skipped`/`refused`,
     // never removed.
@@ -421,13 +421,22 @@ fn run_bounded(
         Ok(s) => {
             let rows = s["rows"].as_array().cloned().unwrap_or_default();
             out["swept"] = json!(rows.len());
-            for row in rows.into_iter().filter(|row| row["outcome"] == "refused") {
-                out["skipped"].as_array_mut().unwrap().push(json!({
-                    "issue": row["issue"],
-                    "lane": row["worktree"],
-                    "reason_code": "merged-checkout-refused",
-                    "reason": row["reason"],
-                }));
+            for row in rows {
+                if row["outcome"] == "refused" {
+                    out["skipped"].as_array_mut().unwrap().push(json!({
+                        "issue": row["issue"],
+                        "lane": row["worktree"],
+                        "reason_code": "merged-checkout-refused",
+                        "reason": row["reason"],
+                    }));
+                }
+                if let Some(warning) = row["lifecycle_warning"].as_str() {
+                    out["warnings"].as_array_mut().unwrap().push(json!({
+                        "issue": row["issue"],
+                        "lane": row["worktree"],
+                        "lifecycle_warning": warning,
+                    }));
+                }
             }
         }
         Err(e) => {
