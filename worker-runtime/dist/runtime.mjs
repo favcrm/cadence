@@ -56208,9 +56208,8 @@ class LoopGuard {
     this.errorStates.delete(key);
   }
 }
-function invalidInput(message) {
-  const details = message.details;
-  return message.isError && details !== null && typeof details === "object" && !Array.isArray(details) && details[HOST_TOOL_FAILURE_REASON_KEY] === "invalid_input";
+function schemaRejected(diagnostics) {
+  return diagnostics?.some((d) => d.severity === "error" && d.code === "invalid_arguments") === true;
 }
 function retryInvalidInputOnce(names) {
   return hook(GenerationTask, {
@@ -56220,21 +56219,15 @@ function retryInvalidInputOnce(names) {
       if (message?.role !== "assistant" || !message.content.some((part) => part.type === "toolCall" && names.has(part.name)))
         return;
       const refused = new Set;
-      const succeeded = new Set;
       for (const result of results) {
-        const output = (await api.entry(ToolResultEntry, result, context))?.model?.[0];
-        if (output?.role !== "toolResult" || !names.has(output.toolName))
-          continue;
-        if (!output.isError)
-          succeeded.add(output.toolName);
-        else if (invalidInput(output))
+        const stored = await api.entry(ToolResultEntry, result, context);
+        const output = stored?.model?.[0];
+        if (stored && output?.role === "toolResult" && output.isError && names.has(output.toolName) && schemaRejected(stored.data.diagnostics))
           refused.add(output.toolName);
       }
-      for (const name of succeeded)
-        refused.delete(name);
       if (refused.size === 0)
         return;
-      succeeded.clear();
+      const succeeded = new Set;
       const priorRefusals = new Set;
       let cursor;
       do {
@@ -56246,19 +56239,19 @@ function retryInvalidInputOnce(names) {
           if (output?.role === "user" && previous.kind !== CompactionEntry.kind)
             return;
           if (output?.role === "assistant") {
+            for (const name of priorRefusals)
+              if (refused.has(name))
+                return { stop: true };
             for (const name of succeeded)
               refused.delete(name);
             if (refused.size === 0)
               return;
-            for (const name of priorRefusals)
-              if (refused.has(name))
-                return { stop: true };
             succeeded.clear();
             priorRefusals.clear();
-          } else if (output?.role === "toolResult" && refused.has(output.toolName)) {
+          } else if (output?.role === "toolResult" && ToolResultEntry.is(previous) && refused.has(output.toolName)) {
             if (!output.isError)
               succeeded.add(output.toolName);
-            else if (invalidInput(output))
+            else if (schemaRejected(previous.data.diagnostics))
               priorRefusals.add(output.toolName);
           }
         }
@@ -56282,7 +56275,7 @@ function loopGuardExtension(guard, groups = []) {
           return block ? { block } : undefined;
         },
         afterTool: (call, result, api) => {
-          const tagged = result.isError && result.diagnostics?.some((d) => d.code === "invalid_arguments") ? { ...result, details: { [HOST_TOOL_FAILURE_REASON_KEY]: "invalid_input" } } : undefined;
+          const tagged = result.isError && schemaRejected(result.diagnostics) ? { ...result, details: { [HOST_TOOL_FAILURE_REASON_KEY]: "invalid_input" } } : undefined;
           const outcome = guard.recordResult(api.conversationId, call.name, result);
           if (!outcome.warn)
             return tagged;

@@ -26,6 +26,13 @@ const toolRound = (
 
 const toolCallResponse = (id: string, name: string, args: unknown) => toolRound({ id, name, args });
 
+const renderParameters = {
+  type: "object",
+  properties: { name: { type: "string" }, title: { type: "string" } },
+  required: ["name", "title"],
+  additionalProperties: false,
+};
+
 describe("prepareArguments schema validation errors", () => {
   it("reports missing fields, wrong types, fractional integers, and unknown fields without echoing values", async () => {
     const calls: unknown[] = [];
@@ -169,12 +176,7 @@ it("retains schema rejection reasons and stops a second invalid round even along
               name: "render",
               description: "Save a synthetic draft.",
               retryInvalidInputOnce: true,
-              parameters: {
-                type: "object",
-                properties: { name: { type: "string" }, title: { type: "string" } },
-                required: ["name", "title"],
-                additionalProperties: false,
-              },
+              parameters: renderParameters,
               async execute(input: unknown) {
                 saved.push(input);
                 return { output: [{ type: "text", text: "Saved." }] };
@@ -224,4 +226,53 @@ it("retains schema rejection reasons and stops a second invalid round even along
   await (await run.submit("Try a new draft, with a correction.")).wait(BACKGROUND_CONTEXT);
   expect(run.requests).toHaveLength(before + 4);
   expect(saved).toEqual([{ name: "synthetic.html", title: "Synthetic" }]);
+});
+
+it.each(["mixed", "handler"] as const)("bounds schema-rejected rounds without counting handler errors (%s)", async (scenario) => {
+  const saved: string[] = [];
+  const run = await session(
+    (requests) => {
+      const round = requests.length;
+      if (round > 2) return answer("Stopped without retrying the handler.");
+      const name = `draft-${round}.html`;
+      if (scenario === "handler")
+        return toolCallResponse(`handler-${round}`, "render", { name, title: "Unapproved" });
+      return toolRound(
+        {
+          id: `invalid-${round}`,
+          name: "render",
+          args: round === 1 ? { title: "Missing name" } : { name: "missing-title.html" },
+        },
+        { id: `saved-${round}`, name: "render", args: { name, title: "Approved" } },
+      );
+    },
+    { tools: [{ name: "test", tools: [{
+      name: "render",
+      description: "Save a synthetic document.",
+      retryInvalidInputOnce: true,
+      parameters: renderParameters,
+      async execute({ name, title }: { name: string; title: string }) {
+        if (title === "Unapproved")
+          return { isError: true, reasonCode: "invalid_input", output: [{ type: "text", text: "Unapproved template." }] };
+        saved.push(name);
+        return { output: [{ type: "text", text: "Saved." }] };
+      },
+    }] }] },
+  );
+
+  const result = await (await run.submit("Prepare the synthetic draft.")).wait(BACKGROUND_CONTEXT);
+  if (scenario === "mixed") {
+    expect(result).toMatchObject({ status: "unanswered", reason: "turn_limit" });
+    expect(run.requests).toHaveLength(2);
+    expect(saved).toEqual(["draft-1.html", "draft-2.html"]);
+  } else {
+    expect(result).toMatchObject({ status: "done" });
+    expect(run.requests).toHaveLength(3);
+    expect(saved).toEqual([]);
+  }
+  const summary = run.hosted.sessionSummary();
+  if (summary.state !== "observed") throw new Error("missing diagnostic generation");
+  const codes = run.diagnosticsReconstructed(summary.session.sessionId)?.events.flatMap((event) =>
+    event.kind === "tool_result" && event.outcome === "error" ? [event.reasonCode] : []);
+  expect(codes).toEqual(["invalid_input", "invalid_input"]);
 });

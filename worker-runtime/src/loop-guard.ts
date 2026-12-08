@@ -1,4 +1,3 @@
-import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
   CompactionEntry,
@@ -190,15 +189,8 @@ export class LoopGuard {
   }
 }
 
-function invalidInput(message: ToolResultMessage): boolean {
-  const details = message.details;
-  return (
-    message.isError &&
-    details !== null &&
-    typeof details === "object" &&
-    !Array.isArray(details) &&
-    (details as Readonly<Record<string, unknown>>)[HOST_TOOL_FAILURE_REASON_KEY] === "invalid_input"
-  );
+function schemaRejected(diagnostics: ToolExecutionResult["diagnostics"]): boolean {
+  return diagnostics?.some((d) => d.severity === "error" && d.code === "invalid_arguments") === true;
 }
 
 /** Read committed rounds, so a recovery or a call to another tool does not reset the budget. */
@@ -213,17 +205,20 @@ function retryInvalidInputOnce(names: ReadonlySet<string>) {
       ) return;
 
       const refused = new Set<string>();
-      const succeeded = new Set<string>();
       for (const result of results) {
-        const output = (await api.entry(ToolResultEntry, result, context))?.model?.[0];
-        if (output?.role !== "toolResult" || !names.has(output.toolName)) continue;
-        if (!output.isError) succeeded.add(output.toolName);
-        else if (invalidInput(output)) refused.add(output.toolName);
+        const stored = await api.entry(ToolResultEntry, result, context);
+        const output = stored?.model?.[0];
+        if (
+          stored &&
+          output?.role === "toolResult" &&
+          output.isError &&
+          names.has(output.toolName) &&
+          schemaRejected(stored.data.diagnostics)
+        ) refused.add(output.toolName);
       }
-      for (const name of succeeded) refused.delete(name);
       if (refused.size === 0) return;
 
-      succeeded.clear();
+      const succeeded = new Set<string>();
       const priorRefusals = new Set<string>();
       let cursor: Cursor | undefined;
       do {
@@ -233,17 +228,21 @@ function retryInvalidInputOnce(names: ReadonlySet<string>) {
           const output = previous.model?.[0];
           if (output?.role === "user" && previous.kind !== CompactionEntry.kind) return;
           if (output?.role === "assistant") {
-            // Call order and completion order can differ within a parallel
-            // round. A successful correction wins over a sibling refusal.
-            for (const name of succeeded) refused.delete(name);
-            if (refused.size === 0) return;
+            // Group by model round, not completion order. Only a clean
+            // success in a separate round retires the previous refusal.
             for (const name of priorRefusals)
               if (refused.has(name)) return { stop: true } as const;
+            for (const name of succeeded) refused.delete(name);
+            if (refused.size === 0) return;
             succeeded.clear();
             priorRefusals.clear();
-          } else if (output?.role === "toolResult" && refused.has(output.toolName)) {
+          } else if (
+            output?.role === "toolResult" &&
+            ToolResultEntry.is(previous) &&
+            refused.has(output.toolName)
+          ) {
             if (!output.isError) succeeded.add(output.toolName);
-            else if (invalidInput(output)) priorRefusals.add(output.toolName);
+            else if (schemaRejected(previous.data.diagnostics)) priorRefusals.add(output.toolName);
           }
         }
         cursor = page.next;
@@ -273,7 +272,7 @@ export function loopGuardExtension(guard: LoopGuard, groups: readonly RuntimeToo
           // Pi rejects malformed arguments before beforeTool or execute. Tag
           // that typed engine diagnostic, never text or model-supplied values.
           const tagged =
-            result.isError && result.diagnostics?.some((d) => d.code === "invalid_arguments")
+            result.isError && schemaRejected(result.diagnostics)
               ? { ...result, details: { [HOST_TOOL_FAILURE_REASON_KEY]: "invalid_input" } }
               : undefined;
           const outcome = guard.recordResult(api.conversationId, call.name, result);
