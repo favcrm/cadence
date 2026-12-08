@@ -16,6 +16,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[path = "actor/snapshots.rs"]
+pub(super) mod snapshots;
+
+use snapshots::TurnSnapshots;
+
 impl Shared {
     /// Initial submissions and fresh-session retries use the same committed
     /// profile. A provider reset must not discard the actor's current identity.
@@ -785,6 +790,11 @@ impl Shared {
                         "gate_wait",
                         json!({"message": message.id, "reason": reason}),
                     );
+                    #[cfg(all(test, feature = "test-seam"))]
+                    super::test_events::completed(
+                        &self.state_dir,
+                        super::test_events::Event::TurnGateDeferred,
+                    );
                     loop_state.gate_notice = Some(reason);
                 }
                 // 5s → 10 → 20 → 30s cap (`gate_backoff`):
@@ -863,11 +873,21 @@ impl Shared {
         if let Some(binding) = self.store.assistant_for_alias(alias)? {
             self.assistant_cwd_matches(&binding, Some(&agent))?;
         }
+        let adapter = self.open_actor_adapter(alias, ctl, &agent)?;
+        self.run_actor_queue(alias, ctl, agent, adapter)
+    }
+
+    pub(super) fn run_actor_queue(
+        self: &Arc<Self>,
+        alias: &str,
+        ctl: &Arc<AgentCtl>,
+        agent: Agent,
+        adapter: Arc<dyn ProviderAdapter>,
+    ) -> Result<()> {
         // A lost poll on a live Devin Cloud session is not a dead
         // process. Finish the message unknown and keep the actor and
         // endpoint; do not fence.
         let hold_cloud = agent.provider == "devin" && agent.endpoint_kind == "cloud";
-        let adapter = self.open_actor_adapter(alias, ctl, &agent)?;
         let mut lane = LaneRuntime { agent, adapter };
         let mut loop_state = ActorLoopState {
             retry_base: self.pty_retry_base(),
@@ -887,12 +907,16 @@ impl Shared {
                 failures: 0,
             },
         };
+        let mut snapshots = TurnSnapshots::default();
         // A hold lives only in this actor. A daemon restart or a stop
         // during a hold leaves the message `unknown`, and start, resume
         // and relaunch fence the agent on it: the operator inspects the
         // Devin session and reconciles. Nothing rebuilds the turn.
         loop {
             if self.closing.load(Ordering::SeqCst) {
+                // Keep results accepted before shutdown; an outstanding
+                // report still loses its in-memory before-image here.
+                snapshots.observe(&self.store);
                 return Ok(());
             }
             // CAD-250: a delivered turn whose report never came is
@@ -903,6 +927,7 @@ impl Shared {
             // within seconds of running out.
             if let Some(awaiting) = self.report_overdue(alias) {
                 if self.report_timeout(alias, awaiting)? {
+                    snapshots.observe(&self.store);
                     return Err(Error::unknown(UNKNOWN_GENERIC_REASON));
                 }
             }
@@ -922,6 +947,7 @@ impl Shared {
             // after the restart (or when the drain is lifted). The
             // in-flight turn this actor already runs is untouched.
             if self.draining() {
+                snapshots.observe(&self.store);
                 if !self.store.agent(alias)?.enabled {
                     return Ok(());
                 }
@@ -929,7 +955,11 @@ impl Shared {
                     .wait_if_unchanged(ticket, Instant::now() + self.idle_poll);
                 continue;
             }
-            match self.take_app_aware(alias)? {
+            let next = self.take_app_aware(alias);
+            // A report can land during the claim. Observe after the durable
+            // take, before any next delivery can change the checkout.
+            snapshots.observe(&self.store);
+            match next? {
                 (Take::Stop, _) => return Ok(()),
                 (Take::Empty, _) => {
                     if lane.adapter.disconnected() {
@@ -938,6 +968,7 @@ impl Shared {
                         let _ = self
                             .store
                             .orphan_running(alias, "endpoint lost after submission");
+                        snapshots.observe(&self.store);
                         return Err(Error::unknown("Provider process disconnected while idle"));
                     }
                     ctl.wake
@@ -1036,35 +1067,13 @@ impl Shared {
                     // notice — the stored body still faces the
                     // endpoint's own screen (a pty profile's
                     // literal-only checks) before it may deliver.
-                    let snapshot_workdir = if !nudge && lane.agent.role == "worker" {
-                        lane.agent
-                            .params
-                            .as_ref()
-                            .and_then(|p| p.get("workdir"))
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .or_else(|| {
-                                (!lane.agent.cwd.trim().is_empty())
-                                    .then_some(lane.agent.cwd.as_str())
-                            })
-                            .map(std::path::PathBuf::from)
-                    } else {
-                        None
-                    };
-                    let snapshot_before = snapshot_workdir.as_deref().and_then(|wd| {
-                        cadence_agent::turn_snapshot::capture_before(
-                            &self.state_dir,
-                            wd,
-                            alias,
-                            &message.id,
-                        )
-                        .ok()
-                    });
+                    let mut snapshot_before = None;
                     let outcome =
                         self.admit_app_submission(&message)
                             .and_then(|()| lane.adapter.check_body(&message.body))
                             .and_then(|()| {
+                                snapshot_before =
+                                    snapshots.begin(&self.state_dir, &lane.agent, &message)?;
                                 if !nudge {
                                     let images = self.turn_images_for(&message).map_err(
                                         |error| match error {
@@ -1145,22 +1154,13 @@ impl Shared {
                             });
                     lane.adapter.set_unclaimed_ok(false);
                     lane.adapter.set_steer_ok(false);
-                    if let Some(before) = snapshot_before {
-                        if let Ok(rec) =
-                            cadence_agent::turn_snapshot::capture_after(before, alias, &message.id)
-                        {
-                            let _ = self.store.event_public(
-                                alias,
-                                "cadence/turn_snapshot",
-                                json!({
-                                    "message": message.id,
-                                    "before_sha": rec.before_sha,
-                                    "after_sha": rec.after_sha,
-                                    "files_changed": rec.files_changed,
-                                }),
-                            );
-                        }
-                    }
+                    snapshots.after_adapter(
+                        &self.store,
+                        &lane.agent,
+                        &message,
+                        &outcome,
+                        snapshot_before,
+                    );
                     // CAD-250: an unconfirmed nudge paste ends `unknown`,
                     // but a nudge belongs to no turn — it never fences the
                     // agent, never retries, never touches the held turn.

@@ -110,8 +110,9 @@ mod messages;
 #[cfg_attr(not(test), doc(hidden))]
 pub use messages::take_decoded_messages;
 pub use messages::{
-    report_timeout_secs, IssueSelection, Message, MessageIndex, MessageIndexQuery, Priority, Steer,
-    DEFAULT_REPORT_TIMEOUT_SECS, ENQUEUE_BYTES, NUDGE_SOURCE,
+    report_timeout_secs, IssueSelection, Message, MessageIndex, MessageIndexQuery, Priority,
+    PtyReportState, Steer, DEFAULT_REPORT_TIMEOUT_SECS, ENQUEUE_BYTES, NUDGE_SOURCE,
+    PTY_REPORT_VIA,
 };
 #[doc(hidden)]
 pub use messages::{ActorTake, NativeTurnClaim};

@@ -9,6 +9,7 @@ pub enum Event {
     ImageAttemptFailed,
     AppRunsAdvanced,
     AssistNoticesDrained,
+    TurnGateDeferred,
 }
 
 struct Observer {
