@@ -141,6 +141,8 @@ export interface RuntimeTool<Input = unknown> {
   readonly parameters: Readonly<Record<string, unknown>>;
   /** Whether an interrupted execution may rerun on recovery. Default `unsafe`. */
   readonly replay?: "safe" | "unsafe";
+  /** End the turn after two model rounds reject this tool's input without a successful call in between. */
+  readonly retryInvalidInputOnce?: true;
   execute(
     input: Input,
     invocation: ToolInvocation,

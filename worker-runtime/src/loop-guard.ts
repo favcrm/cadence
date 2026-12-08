@@ -1,4 +1,17 @@
-import { hook, ToolTask, type Extension, type ToolExecutionResult } from "@earendil-works/pi-durable";
+import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import {
+  AssistantEntry,
+  CompactionEntry,
+  GenerationTask,
+  ResetEntry,
+  ToolResultEntry,
+  ToolTask,
+  hook,
+  type Cursor,
+  type Extension,
+  type ToolExecutionResult,
+} from "@earendil-works/pi-durable";
+import { HOST_TOOL_FAILURE_REASON_KEY, type RuntimeTools } from "./contract.ts";
 
 export const DEFAULT_LOOP_GUARD_LIMIT = 4;
 export const DEFAULT_ERROR_LOOP_LIMIT = 3;
@@ -177,11 +190,77 @@ export class LoopGuard {
   }
 }
 
+function invalidInput(message: ToolResultMessage): boolean {
+  const details = message.details;
+  return (
+    message.isError &&
+    details !== null &&
+    typeof details === "object" &&
+    !Array.isArray(details) &&
+    (details as Readonly<Record<string, unknown>>)[HOST_TOOL_FAILURE_REASON_KEY] === "invalid_input"
+  );
+}
+
+/** Read committed rounds, so a recovery or a call to another tool does not reset the budget. */
+function retryInvalidInputOnce(names: ReadonlySet<string>) {
+  return hook(GenerationTask, {
+    async afterTools(assistant, results, api, context) {
+      const entry = await api.entry(AssistantEntry, assistant, context);
+      const message = entry?.model?.[0];
+      if (
+        message?.role !== "assistant" ||
+        !message.content.some((part) => part.type === "toolCall" && names.has(part.name))
+      ) return;
+
+      const refused = new Set<string>();
+      const succeeded = new Set<string>();
+      for (const result of results) {
+        const output = (await api.entry(ToolResultEntry, result, context))?.model?.[0];
+        if (output?.role !== "toolResult" || !names.has(output.toolName)) continue;
+        if (!output.isError) succeeded.add(output.toolName);
+        else if (invalidInput(output)) refused.add(output.toolName);
+      }
+      for (const name of succeeded) refused.delete(name);
+      if (refused.size === 0) return;
+
+      succeeded.clear();
+      const priorRefusals = new Set<string>();
+      let cursor: Cursor | undefined;
+      do {
+        const page = await api.entries({ maxEntryId: assistant, order: "descending" }, 32, cursor, context);
+        for (const previous of page.items) {
+          if (previous.kind === ResetEntry.kind) return;
+          const output = previous.model?.[0];
+          if (output?.role === "user" && previous.kind !== CompactionEntry.kind) return;
+          if (output?.role === "assistant") {
+            // Call order and completion order can differ within a parallel
+            // round. A successful correction wins over a sibling refusal.
+            for (const name of succeeded) refused.delete(name);
+            if (refused.size === 0) return;
+            for (const name of priorRefusals)
+              if (refused.has(name)) return { stop: true } as const;
+            succeeded.clear();
+            priorRefusals.clear();
+          } else if (output?.role === "toolResult" && refused.has(output.toolName)) {
+            if (!output.isError) succeeded.add(output.toolName);
+            else if (invalidInput(output)) priorRefusals.add(output.toolName);
+          }
+        }
+        cursor = page.next;
+      } while (cursor !== undefined);
+    },
+  });
+}
+
 /**
  * Pi `ToolTask` hook installed after `intentGuard` so policy/authority refusals
  * always win before loop detection runs.
  */
-export function loopGuardExtension(guard: LoopGuard): Extension {
+export function loopGuardExtension(guard: LoopGuard, groups: readonly RuntimeTools[] = []): Extension {
+  const bounded = new Set<string>();
+  for (const group of groups)
+    for (const tool of group.tools ?? [])
+      if (tool.retryInvalidInputOnce) bounded.add(tool.name);
   return {
     name: "hosted-loop-guard",
     hooks: [
@@ -191,10 +270,16 @@ export function loopGuardExtension(guard: LoopGuard): Extension {
           return block ? { block } : undefined;
         },
         afterTool: (call, result, api) => {
+          // Pi rejects malformed arguments before beforeTool or execute. Tag
+          // that typed engine diagnostic, never text or model-supplied values.
+          const tagged =
+            result.isError && result.diagnostics?.some((d) => d.code === "invalid_arguments")
+              ? { ...result, details: { [HOST_TOOL_FAILURE_REASON_KEY]: "invalid_input" } }
+              : undefined;
           const outcome = guard.recordResult(api.conversationId, call.name, result);
-          if (!outcome.warn) return undefined;
+          if (!outcome.warn) return tagged;
           return {
-            ...result,
+            ...(tagged ?? result),
             diagnostics: [
               ...(result.diagnostics ?? []),
               { severity: "warn", code: LOOP_GUARD_WARNING_CODE, message: outcome.warn },
@@ -202,6 +287,7 @@ export function loopGuardExtension(guard: LoopGuard): Extension {
           };
         },
       }),
+      ...(bounded.size === 0 ? [] : [retryInvalidInputOnce(bounded)]),
     ],
   };
 }

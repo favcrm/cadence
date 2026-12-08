@@ -29796,9 +29796,13 @@ async function finishToolRound(runtime, assistant, tools, context) {
   });
   const slots = (await runtime.snapshot(LiveDoc, conversationId, context))?.tools ?? [];
   const results = slots.flatMap((slot) => slot.entry === undefined ? [] : [slot.entry]);
-  await runtime.hooks.each("afterTools", (hook) => hook(assistant, results, runtime, context));
+  let hostStopped = false;
+  await runtime.hooks.each("afterTools", async (hook) => {
+    const decision = await hook(assistant, results, runtime, context);
+    hostStopped ||= decision?.stop === true;
+  });
   const ordered = slots.map((slot) => slot.taskId === undefined ? undefined : controls.get(slot.taskId));
-  const terminate = slots.length > 0 && ordered.every((control) => control?.terminate === true);
+  const terminate = !hostStopped && slots.length > 0 && ordered.every((control) => control?.terminate === true);
   const added = ordered.flatMap((control) => control?.addTools ?? []);
   const handoff = ordered.findLast((control) => control?.handoff !== undefined)?.handoff;
   const maxTurns = (await runtime.agent(context)).maxTurns;
@@ -29825,13 +29829,13 @@ async function finishToolRound(runtime, assistant, tools, context) {
       endRun(tx, live, runtime.taskId, { status: "done", answer: assistant });
       if (users.length > 0)
         await startRun(tx, conversationId, live, { inputs: users, first });
-    } else if (maxTurns !== undefined && turns >= maxTurns) {
+    } else if (hostStopped || maxTurns !== undefined && turns >= maxTurns) {
       const policy = runtime.settings.afterFailedRun;
       const failure = { policy, ...policy === "continue" ? { boundary } : {} };
       await endFailedRun(tx, runtime, live, failure, {
         status: "unanswered",
         reason: "turn_limit",
-        detail: turns === 1 ? "1 turn" : `${turns} turns`
+        detail: hostStopped ? "Tool input correction limit reached." : turns === 1 ? "1 turn" : `${turns} turns`
       });
     } else {
       const { users, first, reset } = await applyBoundary(tx, boundary, "postTools", now);
@@ -56204,7 +56208,71 @@ class LoopGuard {
     this.errorStates.delete(key);
   }
 }
-function loopGuardExtension(guard) {
+function invalidInput(message) {
+  const details = message.details;
+  return message.isError && details !== null && typeof details === "object" && !Array.isArray(details) && details[HOST_TOOL_FAILURE_REASON_KEY] === "invalid_input";
+}
+function retryInvalidInputOnce(names) {
+  return hook(GenerationTask, {
+    async afterTools(assistant, results, api, context) {
+      const entry = await api.entry(AssistantEntry, assistant, context);
+      const message = entry?.model?.[0];
+      if (message?.role !== "assistant" || !message.content.some((part) => part.type === "toolCall" && names.has(part.name)))
+        return;
+      const refused = new Set;
+      const succeeded = new Set;
+      for (const result of results) {
+        const output = (await api.entry(ToolResultEntry, result, context))?.model?.[0];
+        if (output?.role !== "toolResult" || !names.has(output.toolName))
+          continue;
+        if (!output.isError)
+          succeeded.add(output.toolName);
+        else if (invalidInput(output))
+          refused.add(output.toolName);
+      }
+      for (const name of succeeded)
+        refused.delete(name);
+      if (refused.size === 0)
+        return;
+      succeeded.clear();
+      const priorRefusals = new Set;
+      let cursor;
+      do {
+        const page = await api.entries({ maxEntryId: assistant, order: "descending" }, 32, cursor, context);
+        for (const previous of page.items) {
+          if (previous.kind === ResetEntry.kind)
+            return;
+          const output = previous.model?.[0];
+          if (output?.role === "user" && previous.kind !== CompactionEntry.kind)
+            return;
+          if (output?.role === "assistant") {
+            for (const name of succeeded)
+              refused.delete(name);
+            if (refused.size === 0)
+              return;
+            for (const name of priorRefusals)
+              if (refused.has(name))
+                return { stop: true };
+            succeeded.clear();
+            priorRefusals.clear();
+          } else if (output?.role === "toolResult" && refused.has(output.toolName)) {
+            if (!output.isError)
+              succeeded.add(output.toolName);
+            else if (invalidInput(output))
+              priorRefusals.add(output.toolName);
+          }
+        }
+        cursor = page.next;
+      } while (cursor !== undefined);
+    }
+  });
+}
+function loopGuardExtension(guard, groups = []) {
+  const bounded = new Set;
+  for (const group of groups)
+    for (const tool of group.tools ?? [])
+      if (tool.retryInvalidInputOnce)
+        bounded.add(tool.name);
   return {
     name: "hosted-loop-guard",
     hooks: [
@@ -56214,18 +56282,20 @@ function loopGuardExtension(guard) {
           return block ? { block } : undefined;
         },
         afterTool: (call, result, api) => {
+          const tagged = result.isError && result.diagnostics?.some((d) => d.code === "invalid_arguments") ? { ...result, details: { [HOST_TOOL_FAILURE_REASON_KEY]: "invalid_input" } } : undefined;
           const outcome = guard.recordResult(api.conversationId, call.name, result);
           if (!outcome.warn)
-            return;
+            return tagged;
           return {
-            ...result,
+            ...tagged ?? result,
             diagnostics: [
               ...result.diagnostics ?? [],
               { severity: "warn", code: LOOP_GUARD_WARNING_CODE, message: outcome.warn }
             ]
           };
         }
-      })
+      }),
+      ...bounded.size === 0 ? [] : [retryInvalidInputOnce(bounded)]
     ]
   };
 }
@@ -58787,7 +58857,7 @@ class HostedSession extends DurableObject {
     });
     this.registry.install(failedTurnContextExtension());
     this.registry.install(intentGuard(options.toolRefusal));
-    this.registry.install(loopGuardExtension(this.loopGuard));
+    this.registry.install(loopGuardExtension(this.loopGuard, options.tools));
     const skillsEnabled = options.builtInSkills !== false;
     this.registry.install(skillsEnabled ? runtimeProfile : skillFreeRuntimeProfile);
     this.registry.install({

@@ -72,10 +72,21 @@ diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
                  ]
                  : []);
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index 7f4a0ba59df6d5870248c60c055dd188fdab51c4..f9e0c0b31c4dde02fe1e9f6519c87378840f8b98 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
-@@ -1006,6 +1006,12 @@ export interface CompactionHooks {
+@@ -929,7 +929,9 @@ export interface GenerationHooks {
+         readonly continue: UserInput;
+     }>;
+-    /** After every tool of the round is terminal; `results` are the round's result entries in call order. */
+-    afterTools(assistant: EntryId, results: readonly EntryId[], api: HookApi, context: Context): void | Promise<void>;
++    /** After all tool results commit. A host may end this round unanswered without another model request. */
++    afterTools(assistant: EntryId, results: readonly EntryId[], api: HookApi, context: Context): HookResult<void | {
++        readonly stop: true;
++    }>;
+     /**
+      * After a run answered, its answer committed and its inputs settled `done`: a final answer, or a `terminate` round;
+      * not when an `onYield` continuation is taken, and never after a failure or an abort. The requested tasks of every
+@@ -1006,6 +1008,12 @@ export interface CompactionHooks {
      } | {
          readonly summary: string;
      }>;
@@ -138,3 +149,33 @@ diff --git a/dist/harness/generation.js b/dist/harness/generation.js
          }
          return await events.result();
      }
+@@ -859,9 +877,13 @@ async function finishToolRound(runtime, assistant, tools, context) {
+     const slots = (await runtime.snapshot(LiveDoc, conversationId, context))?.tools ?? [];
+     const results = slots.flatMap((slot) => (slot.entry === undefined ? [] : [slot.entry]));
+-    await runtime.hooks.each("afterTools", (hook) => hook(assistant, results, runtime, context));
++    let hostStopped = false;
++    await runtime.hooks.each("afterTools", async (hook) => {
++        const decision = await hook(assistant, results, runtime, context);
++        hostStopped ||= decision?.stop === true;
++    });
+     // In call order, the slots' order; a slot without a task (faulted or orphaned before it got one) has no control.
+     const ordered = slots.map((slot) => (slot.taskId === undefined ? undefined : controls.get(slot.taskId)));
+     // Every call of the round must ask to terminate.
+-    const terminate = slots.length > 0 && ordered.every((control) => control?.terminate === true);
++    const terminate = !hostStopped && slots.length > 0 && ordered.every((control) => control?.terminate === true);
+     const added = ordered.flatMap((control) => control?.addTools ?? []);
+     // The last handoff in call order wins.
+@@ -896,11 +918,11 @@ async function finishToolRound(runtime, assistant, tools, context) {
+         }
+-        else if (maxTurns !== undefined && turns >= maxTurns) {
++        else if (hostStopped || (maxTurns !== undefined && turns >= maxTurns)) {
+             // The turn limit ends the run like a failure: `afterFailedRun` decides the queued items, and a continue resumes
+             // it on the round's results. The table was read for the boundary already, before any write.
+             const policy = runtime.settings.afterFailedRun;
+             const failure = { policy, ...(policy === "continue" ? { boundary } : {}) };
+             await endFailedRun(tx, runtime, live, failure, {
+                 status: "unanswered",
+                 reason: "turn_limit",
+-                detail: turns === 1 ? "1 turn" : `${turns} turns`,
++                detail: hostStopped ? "Tool input correction limit reached." : turns === 1 ? "1 turn" : `${turns} turns`,
+             });

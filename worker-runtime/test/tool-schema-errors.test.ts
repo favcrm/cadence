@@ -6,23 +6,25 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const toolCallResponse = (id: string, name: string, args: unknown) =>
+const toolRound = (
+  ...calls: readonly { id: string; name: string; args: unknown }[]
+) =>
   new Response(
     chunk({ role: "assistant", content: "" }) +
       chunk({
-        tool_calls: [
-          {
-            index: 0,
-            id,
-            type: "function",
-            function: { name, arguments: JSON.stringify(args) },
-          },
-        ],
+        tool_calls: calls.map(({ id, name, args }, index) => ({
+          index,
+          id,
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        })),
       }) +
       chunk({}, "tool_calls") +
       "data: [DONE]\n\n",
     { headers: { "content-type": "text/event-stream" } },
   );
+
+const toolCallResponse = (id: string, name: string, args: unknown) => toolRound({ id, name, args });
 
 describe("prepareArguments schema validation errors", () => {
   it("reports missing fields, wrong types, fractional integers, and unknown fields without echoing values", async () => {
@@ -132,4 +134,94 @@ describe("prepareArguments schema validation errors", () => {
 
     expect(finalResults[4]).toBe("ok");
   });
+});
+
+it("retains schema rejection reasons and stops a second invalid round even alongside a different tool", async () => {
+  let turn = "failed";
+  let before = 0;
+  const saved: unknown[] = [];
+  const run = await session(
+    (requests) => {
+      switch (requests.length - before) {
+        case 1:
+          return toolCallResponse(`${turn}-missing-name`, "render", { title: "Synthetic" });
+        case 2:
+          return toolCallResponse(`${turn}-lookup`, "source", { present: false });
+        case 3:
+          return toolRound(
+            {
+              id: `${turn}-correction`,
+              name: "render",
+              args: { name: "synthetic.html", ...(turn === "corrected" && { title: "Synthetic" }) },
+            },
+            { id: `${turn}-side-read`, name: "source", args: { present: true } },
+          );
+        default:
+          return answer("Report the draft.");
+      }
+    },
+    {
+      tools: [
+        {
+          name: "fixture",
+          tools: [
+            {
+              name: "render",
+              description: "Save a synthetic draft.",
+              retryInvalidInputOnce: true,
+              parameters: {
+                type: "object",
+                properties: { name: { type: "string" }, title: { type: "string" } },
+                required: ["name", "title"],
+                additionalProperties: false,
+              },
+              async execute(input: unknown) {
+                saved.push(input);
+                return { output: [{ type: "text", text: "Saved." }] };
+              },
+            },
+            {
+              name: "source",
+              description: "Read a synthetic source.",
+              parameters: {
+                type: "object",
+                properties: { present: { type: "boolean" } },
+                required: ["present"],
+              },
+              async execute({ present }: { present: boolean }) {
+                return present
+                  ? { output: [{ type: "text", text: "Source ready." }] }
+                  : { isError: true, reasonCode: "attachment_not_found" };
+              },
+            },
+          ],
+        },
+      ],
+    },
+  );
+
+  const result = await (await run.submit("Try the first draft.")).wait(BACKGROUND_CONTEXT);
+  expect(result).toMatchObject({ status: "unanswered", reason: "turn_limit" });
+  expect(run.requests).toHaveLength(3);
+  expect(saved).toEqual([]);
+  const summary = run.hosted.sessionSummary();
+  if (summary.state !== "observed") throw new Error("missing diagnostic generation");
+  const page = run.diagnosticsReconstructed(summary.session.sessionId);
+  const results = page?.events.filter((event) => event.kind === "tool_result") ?? [];
+  expect(Object.fromEntries(results.map((event) => [event.toolUseId, [event.outcome, event.reasonCode]])))
+    .toEqual({
+      "failed-missing-name": ["error", "invalid_input"],
+      "failed-lookup": ["error", "attachment_not_found"],
+      "failed-correction": ["error", "invalid_input"],
+      "failed-side-read": ["ok", undefined],
+    });
+  expect(JSON.stringify(page)).not.toMatch(/Synthetic|synthetic\.html|declared schema/);
+  expect(JSON.stringify(run.requests[2]?.input)).not.toMatch(/cadenceHostReasonCode|attachment_not_found/);
+
+  // A new user input gets its own correction, even after the first turn ends on a refusal.
+  turn = "corrected";
+  before = run.requests.length;
+  await (await run.submit("Try a new draft, with a correction.")).wait(BACKGROUND_CONTEXT);
+  expect(run.requests).toHaveLength(before + 4);
+  expect(saved).toEqual([{ name: "synthetic.html", title: "Synthetic" }]);
 });

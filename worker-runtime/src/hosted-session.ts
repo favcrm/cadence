@@ -251,7 +251,7 @@ export class HostedSession<
     this.registry.install(failedTurnContextExtension());
     this.registry.install(intentGuard(options.toolRefusal));
     // Install after intentGuard so policy and authority refusals always take precedence.
-    this.registry.install(loopGuardExtension(this.loopGuard));
+    this.registry.install(loopGuardExtension(this.loopGuard, options.tools));
     const skillsEnabled = options.builtInSkills !== false;
     this.registry.install(skillsEnabled ? runtimeProfile : skillFreeRuntimeProfile);
     // Pi's token-based cut may fall inside the current operation, including
