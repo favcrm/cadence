@@ -97,12 +97,15 @@ async function main() {
   const { EnsureLocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
   const {
     approvable,
+    failureReason,
     parseStagedList,
     parseStagedRow,
     stagedDomain,
   } = require("../src/features/decisions/stagedWrite") as typeof StagedWriteModule;
   const { stepDisplay, toolLabel, toolSubject } = require("../src/features/home/turnText") as typeof TurnTextModule;
   const AgentProfileCreatePreview = (require("../src/features/decisions/AgentProfileCreatePreview") as typeof import("../src/features/decisions/AgentProfileCreatePreview")).default;
+  const StagedWriteDetail = (require("../src/features/decisions/StagedWriteDetail") as typeof import("../src/features/decisions/StagedWriteDetail")).default;
+  const { createDecisionsStore } = require("../src/features/decisions/useDecisions") as typeof import("../src/features/decisions/useDecisions");
   const { TurnStagedCards } = require("../src/features/home/TurnRichCards") as typeof import("../src/features/home/TurnRichCards");
   const { StagedSourceContext } = require("../src/ui/StagedChip") as typeof import("../src/ui/StagedChip");
   const { canvasSnapshot, resetCanvas } = require("../src/features/canvas/canvasStore") as typeof import("../src/features/canvas/canvasStore");
@@ -322,6 +325,237 @@ async function main() {
     });
     assert(host.querySelector("[data-elevated-capabilities]") === null, "omits opt-in warning when enabled_tools empty");
     assert(text(host.querySelector("[data-agent-create-chips]")).includes("custom"), "renders custom chip when catalogue absent");
+
+    // Verify agent_knowledge_propose_write create & update parsing, fail-closed guards, TurnStagedCards, and StagedWriteDetail
+    const knowledgeCreateRaw = {
+      id: "2d67f3d5302395826bf1e04efbeb6088",
+      tool: "agent_knowledge_propose_write",
+      status: "pending",
+      createdAt: 1796687749621,
+      decidedAt: null,
+      title: "Update knowledge: @demo-qa-dispatch/e2e-smoke-hours.md\u202e",
+      summary: "Add e2e-smoke-hours.md in @demo-qa-dispatch knowledge folder",
+      changes_complete: true,
+      unchanged_count: 0,
+      reason: "Reversible E2E smoke test\u200b",
+      requested_by: "Bot Creator",
+      proposer: { scope: "personal", label: "Nova" },
+      changes: [
+        {
+          field: "knowledge",
+          label: "e2e-smoke-hours.md\u202e",
+          kind: "added",
+          after: "# E2E Smoke\n\nReversible test\u200b — reject after QA.",
+        },
+      ],
+      input: {
+        profile_id: "ap_demoqa1234",
+        profile_name: "demo-qa-dispatch",
+        filename: "e2e-smoke-hours.md",
+        content: "# E2E Smoke\n\nReversible test — reject after QA.",
+        expected_rev: null,
+        before_content: null,
+      },
+    };
+    const knowledgeCreate = parseStagedRow(knowledgeCreateRaw);
+    assert(knowledgeCreate !== null, "parses create-mode agent_knowledge_propose_write row");
+    eq(knowledgeCreate!.kind, "agent_knowledge_propose_write", "sets agent_knowledge_propose_write kind");
+    eq(knowledgeCreate!.app, "Agents", "maps agent_knowledge_propose_write app to Agents");
+    eq(
+      knowledgeCreate!.target,
+      { kind: "agent_knowledge", label: "@demo-qa-dispatch/e2e-smoke-hours.md", id: "ap_demoqa1234" },
+      "sets agent_knowledge target label and id",
+    );
+    eq(approvable(knowledgeCreate!), true, "allows Approve when changes_complete is true");
+    eq(stagedDomain(knowledgeCreate!), "workspace", "maps agent_knowledge_propose_write to workspace domain");
+    eq(
+      knowledgeCreate!.title,
+      "Update knowledge: @demo-qa-dispatch/e2e-smoke-hours.md[U+202E]",
+      "makes invisible bidi characters visible in title",
+    );
+    eq(knowledgeCreate!.reason, "Reversible E2E smoke test[U+200B]", "makes zero-width characters visible in reason");
+    eq(
+      knowledgeCreate!.changes[0]?.after,
+      "# E2E Smoke\n\nReversible test[U+200B] — reject after QA.",
+      "makes invisible characters visible in Markdown preview",
+    );
+
+    const knowledgeIncomplete = parseStagedRow({
+      ...knowledgeCreateRaw,
+      id: "2d67f3d5302395826bf1e04efbeb6089",
+      changes_complete: false,
+      changes: [],
+    });
+    assert(knowledgeIncomplete !== null, "parses incomplete agent_knowledge_propose_write row for safe denial");
+    eq(approvable(knowledgeIncomplete!), false, "blocks Approve when changes_complete is false");
+
+    const knowledgeUpdate = parseStagedRow({
+      ...knowledgeCreateRaw,
+      id: "2d67f3d5302395826bf1e04efbeb6090",
+      title: "Update knowledge: @demo-qa-dispatch/hours.md",
+      changes: [
+        {
+          field: "knowledge",
+          label: "hours.md",
+          kind: "changed",
+          before: "# Hours\nMon-Fri 09:00-17:00 HKT",
+          after: "# Hours\nMon-Fri 09:00-18:00 HKT",
+        },
+      ],
+      input: {
+        ...knowledgeCreateRaw.input,
+        filename: "hours.md",
+        content: "# Hours\nMon-Fri 09:00-18:00 HKT",
+        expected_rev: "rev_hours_1",
+        before_content: "# Hours\nMon-Fri 09:00-17:00 HKT",
+      },
+    });
+    assert(knowledgeUpdate !== null, "parses update-mode agent_knowledge_propose_write row");
+    eq(parseStagedRow({ ...knowledgeCreateRaw, input: { profile_id: "ap_demoqa1234" } }), null, "fails closed without filename");
+    eq(parseStagedRow({ ...knowledgeCreateRaw, changes: [null] }), null, "fails closed on malformed changes");
+    eq(
+      failureReason({ ...knowledgeCreate!, status: "approved", result: { ok: false, code: "not_found" } }),
+      "the agent profile is no longer active",
+      "maps not_found failureReason",
+    );
+    eq(
+      failureReason({ ...knowledgeCreate!, status: "approved", result: { ok: false, code: "capability_unavailable" } }),
+      "knowledge storage is not available",
+      "maps capability_unavailable failureReason",
+    );
+    eq(
+      failureReason({ ...knowledgeCreate!, status: "approved", result: { ok: false, code: "revision_conflict" } }),
+      "the knowledge file changed after it was staged",
+      "maps revision_conflict failureReason",
+    );
+    eq(
+      failureReason({ ...knowledgeCreate!, status: "approved", result: { ok: false, code: "owner_required" } }),
+      "only the workspace owner can run this",
+      "maps owner_required failureReason",
+    );
+
+    eq(toolLabel("agent_knowledge_propose_write"), "Update agent knowledge", "toolLabel maps agent_knowledge_propose_write");
+    const useKnowledgeCall = `use_tool ${JSON.stringify({ id: "cadence:agent_knowledge_propose_write", args: { profile_id: "ap_demoqa1234", filename: "e2e-smoke-hours.md" } })}`;
+    const knowledgeStep = stepDisplay(useKnowledgeCall, "use_tool", (s) => s);
+    eq(knowledgeStep.verb, "Update agent knowledge", "stepDisplay unwraps agent_knowledge_propose_write verb");
+    eq(knowledgeStep.subject, "e2e-smoke-hours.md", "stepDisplay unwraps agent_knowledge_propose_write filename subject");
+
+    const kwDecisionsSnap = {
+      phase: "ready" as const,
+      rows: [knowledgeCreate!, knowledgeUpdate!, knowledgeIncomplete!],
+      pending: [knowledgeCreate!, knowledgeUpdate!, knowledgeIncomplete!],
+      decided: [],
+      attempts: new Map(),
+      externalApprovalReceipts: false,
+      notice: null,
+      failedUnseen: false,
+    };
+    const kwSource = {
+      subscribe: () => () => {},
+      currentDecisions: () => kwDecisionsSnap,
+      requestReview: () => {},
+      checkDecision: async () => "decided" as const,
+    };
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          EnsureLocaleProvider,
+          null,
+          React.createElement(
+            StagedSourceContext.Provider,
+            { value: kwSource },
+            React.createElement(TurnStagedCards, {
+              density: "full",
+              toolEntries: [
+                {
+                  seq: 3,
+                  role: "agent",
+                  kind: "tool_result",
+                  text: JSON.stringify({ staged: true, action_id: knowledgeCreate!.id }),
+                },
+              ],
+            }),
+          ),
+        ),
+      );
+    });
+    assert(text(host).includes("Update knowledge: @demo-qa-dispatch/e2e-smoke-hours.md"), "TurnStagedCards renders knowledge write title");
+    assert(text(host).includes("e2e-smoke-hours.md"), "TurnStagedCards renders knowledge filename");
+
+    const store = createDecisionsStore(null);
+    const drawer = () => document.querySelector('[data-drawer="staged"]') ?? document.body;
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          EnsureLocaleProvider,
+          null,
+          React.createElement(StagedWriteDetail, {
+            decisions: kwDecisionsSnap,
+            store,
+            queue: [knowledgeCreate!.id, knowledgeUpdate!.id, knowledgeIncomplete!.id],
+            at: 0,
+            readOnly: false,
+            onAt: () => {},
+            onClose: () => {},
+          }),
+        ),
+      );
+    });
+    assert(text(drawer()).includes("Reversible test[U+200B] — reject after QA."), "StagedWriteDetail renders create-mode Markdown content");
+    const overviewTab = Array.from(drawer().querySelectorAll('[role="tab"]')).find((el) => text(el) === "Overview") as HTMLElement | undefined;
+    assert(overviewTab !== undefined, "Overview tab present on knowledge write modal");
+    await React.act(async () => {
+      overviewTab.click();
+    });
+    assert(text(drawer()).includes("Update agent knowledge"), "Overview tab shows Update agent knowledge kind label");
+
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          EnsureLocaleProvider,
+          null,
+          React.createElement(StagedWriteDetail, {
+            decisions: kwDecisionsSnap,
+            store,
+            queue: [knowledgeCreate!.id, knowledgeUpdate!.id, knowledgeIncomplete!.id],
+            at: 1,
+            readOnly: false,
+            onAt: () => {},
+            onClose: () => {},
+          }),
+        ),
+      );
+    });
+    const approvalsTab = Array.from(drawer().querySelectorAll('[role="tab"]')).find((el) => text(el) === "Approvals") as HTMLElement | undefined;
+    await React.act(async () => {
+      approvalsTab?.click();
+    });
+    assert(text(drawer()).includes("Mon-Fri 09:00-17:00 HKT") && text(drawer()).includes("Mon-Fri 09:00-18:00 HKT"), "StagedWriteDetail renders update-mode before/after diff");
+
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          EnsureLocaleProvider,
+          null,
+          React.createElement(StagedWriteDetail, {
+            decisions: kwDecisionsSnap,
+            store,
+            queue: [knowledgeCreate!.id, knowledgeUpdate!.id, knowledgeIncomplete!.id],
+            at: 2,
+            readOnly: false,
+            onAt: () => {},
+            onClose: () => {},
+          }),
+        ),
+      );
+    });
+    const approveBtn = drawer().querySelector(".crm-drawer-actions button.btn-primary") as HTMLButtonElement | null;
+    assert(approveBtn !== null, "primary approve button rendered for incomplete knowledge write");
+    assert(approveBtn.getAttribute("aria-disabled") === "true", "StagedWriteDetail marks Approve aria-disabled when changes_complete is false");
+    assert(
+      approveBtn.title === "This request cannot be reviewed, so it cannot be approved.",
+      "StagedWriteDetail sets unapprovable title when changes_complete is false",
+    );
 
     await React.act(async () => {
       root.unmount();

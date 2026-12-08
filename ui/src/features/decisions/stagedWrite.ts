@@ -126,7 +126,8 @@ export interface StagedWrite {
     | "access_request"
     | "action_batch"
     | "reminder_propose"
-    | "agent_profile_propose_create";
+    | "agent_profile_propose_create"
+    | "agent_knowledge_propose_write";
   status: StagedStatus;
   /** True only for actions staged with the external decision fence. */
   externalApprovalReceipts?: boolean;
@@ -1007,9 +1008,67 @@ function parseAgentProfileProposeCreate(
   };
 }
 
+/** AOS-906: owner-staged CAS Markdown knowledge write for an active agent profile. */
+function parseAgentKnowledgeProposeWrite(
+  base: Pick<StagedWrite, "id" | "status" | "createdAt" | "decidedAt" | "decisionReason" | "proposer">,
+  row: Record<string, unknown>,
+  result: StagedResult | null,
+): StagedWrite | null {
+  const input = isRecord(row.input) ? row.input : null;
+  if (input === null) return null;
+  const profileId = str(input.profile_id);
+  const filename = str(input.filename);
+  if (profileId === null || filename === null) return null;
+  const profileName = str(input.profile_name) ?? profileId;
+  const complete = row.changes_complete === true;
+  let changes: StagedChange[] = [];
+  if (complete) {
+    if (!Array.isArray(row.changes)) return null;
+    const parsed = row.changes.map(parseChange);
+    if (parsed.some((c) => c === null)) return null;
+    changes = (parsed as StagedChange[]).map((c) => ({
+      ...c,
+      field: visible(c.field),
+      label: visible(c.label),
+      ...(typeof c.before === "string" ? { before: visible(c.before) } : {}),
+      ...(typeof c.after === "string" ? { after: visible(c.after) } : {}),
+    }));
+  }
+  const rawReason = str(row.reason) ?? str(input.reason);
+  const origin = parseOrigin(row.origin);
+  return {
+    ...base,
+    proposer: base.proposer ? { ...base.proposer, label: visible(base.proposer.label) } : null,
+    kind: "agent_knowledge_propose_write",
+    title: visible(str(row.title) ?? `Update knowledge: @${profileName}/${filename}`),
+    app: "Agents",
+    target: {
+      kind: "agent_knowledge",
+      label: visible(`@${profileName}/${filename}`),
+      id: visible(profileId),
+    },
+    changes,
+    unchangedCount: 0,
+    changesComplete: complete,
+    reason: rawReason === null ? null : visible(rawReason),
+    consent: null,
+    effects: [],
+    raw: visible(rawText(input)),
+    origin: origin === null ? null : { ...origin, label: visible(origin.label), via: visible(origin.via) },
+    result: result?.code === undefined ? result : { ...result, code: visible(result.code) },
+    recordLink: null,
+    connected: null,
+    customMcp: null,
+  };
+}
+
 /** Approve is offered only for a row whose whole request can be read. Deny is always safe. */
 export const approvable = (write: StagedWrite): boolean =>
-  (write.kind !== "cadence_cli" && write.kind !== "reminder_propose" && write.kind !== "agent_profile_propose_create") || write.changesComplete;
+  (write.kind !== "cadence_cli" &&
+    write.kind !== "reminder_propose" &&
+    write.kind !== "agent_profile_propose_create" &&
+    write.kind !== "agent_knowledge_propose_write") ||
+  write.changesComplete;
 
 /** One list row → a decision, or null when it is not one we can show. */
 export function parseStagedRow(row: unknown): StagedWrite | null {
@@ -1045,6 +1104,7 @@ export function parseStagedRow(row: unknown): StagedWrite | null {
   if (row.tool === "access_request") return parseAccessRequest(base, row, result);
   if (row.tool === "reminder_propose") return parseReminder(base, row, result);
   if (row.tool === "agent_profile_propose_create") return parseAgentProfileProposeCreate(base, row, result);
+  if (row.tool === "agent_knowledge_propose_write") return parseAgentKnowledgeProposeWrite(base, row, result);
   if (row.tool === "action_batch") return parseActionBatch(base, row, result);
   return null;
 }
@@ -1191,6 +1251,14 @@ export function failureReason(write: StagedWrite): string {
       default: return "the reminder was not scheduled";
     }
   }
+  if (write.kind === "agent_knowledge_propose_write") {
+    switch (code) {
+      case "not_found": return "the agent profile is no longer active";
+      case "capability_unavailable": return "knowledge storage is not available";
+      case "revision_conflict": return "the knowledge file changed after it was staged";
+      default: return (code && REASONS[code]) || "the reason is not recognised";
+    }
+  }
   if (write.cli) return `refused (${code ?? "unknown"})`;
   if (write.customMcp != null) return (code && CUSTOM_MCP_REASONS[code]) || `refused (${code ?? "unknown"})`;
   if (write.connected !== null) return (code && CONNECTED_REASONS[code]) || `refused (${code ?? "unknown"})`;
@@ -1302,7 +1370,7 @@ function matchDomainText(text: string): StagedDomain | null {
 
 /** Classify a staged write by its domain surface for consistent cross-domain presentation. */
 export function stagedDomain(write: StagedWrite): StagedDomain {
-  if (write.kind === "agent_profile_propose_create") return "workspace";
+  if (write.kind === "agent_profile_propose_create" || write.kind === "agent_knowledge_propose_write") return "workspace";
   if (write.kind === "create_issue") {
     const project = write.changes.find((c) => c.field === "project")?.after ?? "";
     return (
