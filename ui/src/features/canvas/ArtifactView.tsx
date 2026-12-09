@@ -160,14 +160,12 @@ function MinutesMarkdownView({
   contentRef,
   focusablePreview,
   onJumpTimestamp,
-  onOpenTranscript,
 }: {
   raw: string;
   sessionId: string;
   contentRef: React.RefObject<HTMLDivElement | null>;
   focusablePreview: boolean;
   onJumpTimestamp?: (offsetMs: number) => void;
-  onOpenTranscript?: () => void;
 }) {
   const t = useTranslate();
   const { displayText, sections } = useMemo(() => parseMinutesDisplay(raw, sessionId), [raw, sessionId]);
@@ -196,16 +194,6 @@ function MinutesMarkdownView({
         <span className="num">
           {t("Session")}: {sessionId}
         </span>
-        {onOpenTranscript ? (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            data-min-open-transcript
-            onClick={onOpenTranscript}
-          >
-            {t("Open Transcript")}
-          </button>
-        ) : null}
       </div>
       {sections.length >= 2 ? (
         <nav className="cv-min-nav" aria-label={t("Minutes sections")}>
@@ -289,7 +277,6 @@ export default function ArtifactView({
   onOpenInWorks,
   onJumpTimestamp,
   minutesSessionId,
-  onOpenTranscript,
   pendingPreview,
 }: {
   kind: ArtifactKind;
@@ -307,8 +294,6 @@ export default function ArtifactView({
   onJumpTimestamp?: (offsetMs: number) => void;
   /** Linked meeting capture session id when rendering Meeting Minutes Markdown. */
   minutesSessionId?: string;
-  /** Focus the linked meeting transcript Canvas tab. */
-  onOpenTranscript?: () => void;
   /** Optional presentation for existing asynchronous preview preparation. */
   pendingPreview?: ReactNode;
 }) {
@@ -323,7 +308,6 @@ export default function ArtifactView({
             contentRef={contentRef}
             focusablePreview={focusablePreview}
             onJumpTimestamp={onJumpTimestamp}
-            onOpenTranscript={onOpenTranscript}
           />
         );
       }

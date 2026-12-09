@@ -189,10 +189,17 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
     onLinkMinutes(artifactKey, minutes.sessionId);
     if (transcriptIds.has(minutes.sessionId)) syncMinutesMarkers(minutes.sessionId, minutes.text);
   }, [artifactKey, minutes, onLinkMinutes, transcriptIds]);
-  const openTranscript =
-    minutes && transcriptIds.has(minutes.sessionId) && onOpenTranscript
-      ? () => onOpenTranscript(minutes.sessionId)
-      : undefined;
+  const openTranscriptButton =
+    minutes && transcriptIds.has(minutes.sessionId) && onOpenTranscript ? (
+      <button
+        type="button"
+        className="btn btn-ghost"
+        data-art-open-transcript
+        onClick={() => onOpenTranscript(minutes.sessionId)}
+      >
+        {t("Open Transcript")}
+      </button>
+    ) : null;
   const jumpTimestamp = useMemo(() => {
     if (!minutes || !transcriptIds.has(minutes.sessionId)) return undefined;
     return (offsetMs: number) => onJumpTimestamp(minutes.sessionId, offsetMs);
@@ -442,11 +449,7 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
           </span>
           {!sheet && !image ? (
             <>
-              {openTranscript ? (
-                <button type="button" className="btn btn-ghost" data-art-open-transcript onClick={openTranscript}>
-                  {t("Open Transcript")}
-                </button>
-              ) : null}
+              {openTranscriptButton}
               <button type="button" className="btn btn-ghost" disabled={!composerKey || changing} onClick={askToChange}>
                 {t("Ask to change")}
               </button>
@@ -460,11 +463,7 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
         ) : null}
         {sheet && !image ? (
           <span className="cv-tools">
-            {openTranscript ? (
-              <button type="button" className="btn btn-ghost" data-art-open-transcript onClick={openTranscript}>
-                {t("Open Transcript")}
-              </button>
-            ) : null}
+            {openTranscriptButton}
             <button type="button" className="btn btn-ghost" disabled={!composerKey || changing} onClick={askToChange}>
               {t("Ask to change")}
             </button>
@@ -542,7 +541,6 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
             onOpenInWorks={openInWorks}
             onJumpTimestamp={jumpTimestamp}
             minutesSessionId={minutes?.sessionId}
-            onOpenTranscript={openTranscript}
           />
         ) : null}
       </div>

@@ -1047,7 +1047,8 @@
   transition: opacity 0.14s ease;
 }
 .cv-tr-row:hover .cv-tr-row-actions,
-.cv-tr-row:focus-within .cv-tr-row-actions {
+.cv-tr-row:focus-within .cv-tr-row-actions,
+.cv-tr-row-actions:has(.is-active) {
   opacity: 1;
 }
 @media (hover: none) {
@@ -1096,7 +1097,7 @@
   color: var(--color-ink-100);
   font-size: var(--text-micro);
   font-weight: 600;
-  box-shadow: 0 8px 22px rgb(0 0 0 / 0.35);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--color-scrim) 55%, transparent);
   cursor: pointer;
 }
 .cv-tr-jump-pill:hover {
