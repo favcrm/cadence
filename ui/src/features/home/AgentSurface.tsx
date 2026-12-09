@@ -7,6 +7,8 @@ import { TurnCard, type CardDensity, type CardStatus, type CardTone } from "../.
 import { openAgentSurface } from "../canvas/canvasStore";
 import { createSurfaceControls, readOnlySurfaceKind, useAgentSurfaceView, type AgentSurfaceView, type SurfaceControls } from "./surfaceCanvas";
 import AgentForm from "./AgentForm";
+import { parseQuickChoices } from "./midRunSteering";
+import QuickChoiceChips from "./QuickChoiceChips";
 import { resolveSurfaceRef, sendToMaster, SurfaceSenderContext } from "./send";
 import { newMessageId, type FormStatus, type ThreadEntry } from "./thread";
 import {
@@ -78,7 +80,50 @@ export default function AgentSurface({
   if (!isChatV2Entry(entry)) {
     return <AgentForm entry={entry} status={status} density={density} />;
   }
-  return <ChatV2SurfaceCard entry={entry} status={status} density={density} onOpenIssue={onOpenIssue} />;
+  const quickChoices = parseQuickChoices(entry.payload?.choices);
+  const showQuickChoices =
+    quickChoices.length > 0 && (status.state === "open" || status.state === "failed");
+  return (
+    <>
+      <ChatV2SurfaceCard entry={entry} status={status} density={density} onOpenIssue={onOpenIssue} />
+      {showQuickChoices && (
+        <ChatV2QuickChoices entry={entry} status={status} choices={quickChoices} />
+      )}
+    </>
+  );
+}
+
+function ChatV2QuickChoices({
+  entry,
+  status,
+  choices,
+}: {
+  entry: ThreadEntry;
+  status: FormStatus;
+  choices: ReturnType<typeof parseQuickChoices>;
+}) {
+  const block = useWriteBlock(false);
+  const sender = useContext(SurfaceSenderContext);
+  const surfaceRef = sender ? resolveSurfaceRef(entry, sender) : null;
+  const msgId = useRef(newMessageId());
+  if (block) return null;
+  const busy = status.state === "sending";
+  return (
+    <div className="mt-2">
+      <QuickChoiceChips
+        choices={choices}
+        busy={busy}
+        onPick={(choice) => {
+          if (sender) {
+            if (!surfaceRef) return;
+            sender.send(choice, msgId.current, surfaceRef);
+            return;
+          }
+          void sendToMaster(choice, msgId.current, [{ kind: "surface", id: String(entry.seq) }]);
+        }}
+      />
+    </div>
+  );
 }
 
 function ChatV2SurfaceCard({

@@ -4177,6 +4177,13 @@ Object.assign(zhTW, {
   "Skipped (quiet hours) — 0 LLM tokens used": "已跳過（靜默時段）— 0 LLM 代幣耗用",
   "Skipped (agent busy) — 0 LLM tokens used": "已跳過（代理忙碌中）— 0 LLM 代幣耗用",
   "Skipped (daily cap) — 0 LLM tokens used": "已跳過（每日上限）— 0 LLM 代幣耗用",
+  "Steer now": "立即引導",
+  "Queue next": "排入下一輪",
+  "Separate task": "拆為獨立任務",
+  "Queued for next turn": "已排入下一輪",
+  "Send options while running": "執行中傳送選項",
+  "Quick choices": "快速選項",
+  "Clear queue": "清除佇列",
 });
 
 // CAD-2363: assistant turns — tool labels, the elapsed clock, raw calls and ID tokens.

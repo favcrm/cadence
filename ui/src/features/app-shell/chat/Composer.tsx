@@ -17,6 +17,7 @@ import { onPrivateSessionReset } from "../../../lib/privateSession";
 import { useTextAssist } from "../../../lib/useTextAssist";
 import { requestRoomTextAssist, type TextAssistPurpose } from "../../../lib/textAssist";
 import { parseSlash, SLASH_COMMANDS, slashMatches, WORKSPACE_SKILLS_COMMAND, type SlashCommand } from "../../home/master";
+import type { MidRunMode } from "../../home/midRunSteering";
 import type { PendingAttachment } from "../../home/thread";
 import WorkspaceSkillPicker from "../../home/WorkspaceSkillPicker";
 import MentionPicker from "../../mentions/MentionPicker";
@@ -88,6 +89,14 @@ export interface ComposerSend {
 }
 
 export type { AttachItem };
+
+export interface ComposerMidRunControls {
+  onSteerNow: (send: ComposerSend) => void | Promise<void>;
+  onQueueNext: (send: ComposerSend) => void | Promise<void>;
+  onSeparateTask: (send: ComposerSend) => void | Promise<void>;
+  queuedCount?: number;
+  onClearQueue?: () => void;
+}
 
 export interface ComposerProps {
   density: "compact" | "full";
@@ -161,13 +170,14 @@ export interface ComposerProps {
     sourceMediaTypes: string[];
     submit: (input: { asset_id: string; revision: number; sha256: string; instructions: string }, requestId: string) => Promise<void>;
   };
-  /**
-   * CAD-1880: this pane's turn is stoppable. Stop takes the send slot while
+  /** CAD-1880: this pane's turn is stoppable. Stop takes the send slot while
    * a turn runs — the dock no longer carries a working row, so the action
    * that interrupts the turn sits where the next message would be sent.
    * Absent while the stream is down (last known state) and in read-only.
    */
   stop?: { onStop: () => void } | null;
+  /** CAD-3112: when a run is active and user enters text, offer Steer now / Queue next / Separate task. */
+  midRun?: ComposerMidRunControls | null;
   /** Optional Up-arrow handler when the composer is empty and no menu is open. */
   onArrowUpEmpty?: () => boolean;
   /** Optional `@mention` candidates shown when typing `@...`. */
@@ -459,6 +469,90 @@ function IconStop({ onStop }: { onStop: () => void }) {
   );
 }
 
+const MIDRUN_OPTIONS: readonly { id: MidRunMode; label: string }[] = [
+  { id: "steer", label: "Steer now" },
+  { id: "queue", label: "Queue next" },
+  { id: "separate", label: "Separate task" },
+];
+
+function MidRunSendMenu({
+  mode,
+  disabled,
+  onSelectMode,
+  onSubmitMode,
+}: {
+  mode: MidRunMode;
+  disabled: boolean;
+  onSelectMode: (next: MidRunMode) => void;
+  onSubmitMode: (chosen: MidRunMode) => void;
+}) {
+  const { t } = useLocale();
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
+
+  const activeLabel = MIDRUN_OPTIONS.find((item) => item.id === mode)?.label ?? "Queue next";
+
+  return (
+    <div
+      className="app-chat-midrun"
+      ref={wrap}
+      data-midrun-menu=""
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        className="app-chat-midrun-primary"
+        disabled={disabled}
+        onClick={() => onSubmitMode(mode)}
+      >
+        {t(activeLabel)}
+      </button>
+      <button
+        type="button"
+        className="app-chat-midrun-toggle"
+        aria-label={t("Send options while running")}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        disabled={disabled}
+        onClick={() => setOpen((cur) => !cur)}
+      >
+        <span aria-hidden>▾</span>
+      </button>
+      {open && (
+        <div className="app-chat-actions-menu app-chat-midrun-menu" role="menu" aria-label={t("Send options while running")}>
+          {MIDRUN_OPTIONS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={mode === item.id}
+              data-midrun-item={item.id}
+              className="app-chat-actions-item"
+              onClick={() => {
+                setOpen(false);
+                onSelectMode(item.id);
+                onSubmitMode(item.id);
+              }}
+            >
+              {t(item.label)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Composer({
   density,
   block,
@@ -486,6 +580,7 @@ export default function Composer({
   actions,
   prepareEdit,
   stop = null,
+  midRun = null,
   onArrowUpEmpty,
   mentionCandidates,
   allowNote = false,
@@ -523,6 +618,7 @@ export default function Composer({
   const readQueue = useCallback(() => storedAttachItems(key), [key]);
   const attachItems = useSyncExternalStore(subscribeQueue, readQueue);
   const [dropping, setDropping] = useState(false);
+  const [midRunMode, setMidRunMode] = useState<MidRunMode>("queue");
   const fileInput = useRef<HTMLInputElement>(null);
   // A keyboard removal waits here until its commit paints, so focus lands
   // on the surviving row's own Remove button (or the composer when none).
@@ -713,7 +809,7 @@ export default function Composer({
   };
 
 
-  const submit = () => {
+  const submit = (modeOverride?: MidRunMode) => {
     const body = draft.trim();
     const hasReadyFiles = attachItems.some((item) => item.status === "ready" && item.id !== undefined);
     // `disabled` covers read-only, unavailable, and preparing states — the box and
@@ -814,9 +910,17 @@ export default function Composer({
       // handed to the destination's pending row before anything is
       // cleared. A rejected handoff releases the reservation and keeps
       // the draft, refs and files for an explicit retry.
+      const deliver =
+        stop !== null && midRun && !cmd
+          ? (modeOverride ?? midRunMode) === "steer"
+            ? midRun.onSteerNow
+            : (modeOverride ?? midRunMode) === "separate"
+              ? midRun.onSeparateTask
+              : midRun.onQueueNext
+          : onSend;
       let handoff: void | Promise<void>;
       try {
-        handoff = onSend({
+        handoff = deliver({
           // A cited artifact is expanded into the body: refs are stored for the
           // board, only the body reaches the agent.
           body: askBody(outgoing, refs),
@@ -1255,10 +1359,40 @@ export default function Composer({
           <p className="text-micro text-ink-500 min-w-0 flex-1 break-words" data-composer-block="">
             {t(block)}
           </p>
+        ) : midRun && (midRun.queuedCount ?? 0) > 0 ? (
+          <div className="flex items-center gap-1.5 text-micro text-ink-400 flex-1 min-w-0" data-midrun-queue-badge="">
+            <span className="truncate num">
+              {midRun.queuedCount} {t("Queued for next turn")}
+            </span>
+            {midRun.onClearQueue && (
+              <button
+                type="button"
+                className="lnk text-ink-500 hover:text-ink-200 shrink-0"
+                onClick={midRun.onClearQueue}
+                aria-label={t("Clear queue")}
+              >
+                ×
+              </button>
+            )}
+          </div>
         ) : (
           <span className="flex-1" />
         )}
-        {stop ? <IconStop onStop={stop.onStop} /> : <IconSend disabled={sendBlocked} title={t(sendTitle ?? (slash ? "Run command" : "Send"))} />}
+        {stop ? (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {midRun && draft.trim().length > 0 && (
+              <MidRunSendMenu
+                mode={midRunMode}
+                disabled={sendBlocked}
+                onSelectMode={setMidRunMode}
+                onSubmitMode={(chosen) => submit(chosen)}
+              />
+            )}
+            <IconStop onStop={stop.onStop} />
+          </div>
+        ) : (
+          <IconSend disabled={sendBlocked} title={t(sendTitle ?? (slash ? "Run command" : "Send"))} />
+        )}
       </div>
     </form>
   );

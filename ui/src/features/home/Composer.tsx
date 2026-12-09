@@ -1,3 +1,4 @@
+import type { ComposerMidRunControls } from "../app-shell/chat/Composer";
 import type { ReactNode } from "react";
 import type { ThreadRef } from "../../lib/types";
 import AssistantComposer, { type AssistantModelPickerProps } from "../app-shell/chat/AssistantComposer";
@@ -34,6 +35,7 @@ export default function Composer({
   attachDestination,
   attachReason = "A writable Home conversation is required to attach files.",
   stop = null,
+  midRun = null,
   textareaId,
   onArrowUpEmpty,
   mentionCandidates,
@@ -56,6 +58,7 @@ export default function Composer({
   attachReason?: string;
   /** CAD-1880: this pane's running turn — Stop takes the send slot. */
   stop?: { onStop: () => void } | null;
+  midRun?: ComposerMidRunControls | null;
   textareaId?: string;
   onArrowUpEmpty?: () => boolean;
   mentionCandidates?: MentionCandidate[];
@@ -82,6 +85,7 @@ export default function Composer({
       }}
       refocusAfterSend
       stop={stop}
+      midRun={midRun}
       textareaId={textareaId}
       onArrowUpEmpty={onArrowUpEmpty}
       mentionCandidates={mentionCandidates}
