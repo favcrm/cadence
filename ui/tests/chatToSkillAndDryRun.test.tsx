@@ -349,16 +349,27 @@ async function main() {
   await flush();
   const approveBtn = document.getElementById("wskill-approve") as HTMLButtonElement | null;
   const dryRunBtn = document.getElementById("wskill-dry-run") as HTMLButtonElement | null;
-  assert(approveBtn !== null && approveBtn.disabled === true, "Approve button stays disabled prior to dry-run");
-  assert(dryRunBtn !== null, "Run dry-run check button rendered");
+  assert(approveBtn !== null && approveBtn.disabled === false, "Approve button is enabled without requiring dry-run first");
+  assert(
+    !(document.body.textContent ?? "").includes("Run a dry-run safety check for revision"),
+    "Footer omits dry-run enforcement prompt",
+  );
+  assert(dryRunBtn !== null, "Optional Run dry-run check button rendered");
+  const safetyHeading = document.querySelector("[data-work-panel=skill-safety-scan] > .sk-form-bar > h4.slabel");
+  assert(
+    safetyHeading !== null && !document.querySelector(".sk-safety h4.slabel"),
+    "Capability & safety scan heading renders outside .sk-safety box",
+  );
   await React.act(async () => {
     dryRunBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   });
   await flush();
-  const isApproveStillDisabled = () => (document.getElementById("wskill-approve") as HTMLButtonElement).disabled;
-  assert(isApproveStillDisabled(), "Approve stays disabled when deps.dryRun is absent (no local unlock bypass)");
-  assert(noDryRunToasts.some((item) => item.kind === "err"), "shows error toast when server dryRun unavailable");
-  assert(approvedCalled === 0, "clicking dry-run without server endpoint does not approve");
+  assert(
+    document.querySelector("[data-skill-dry-run-status]")?.getAttribute("data-skill-dry-run-status") === "failed",
+    "Dry-run badge marks failed when optional deps.dryRun is absent",
+  );
+  assert(noDryRunToasts.some((item) => item.kind === "err"), "shows error toast when optional dryRun unavailable");
+  assert(approvedCalled === 0, "clicking optional dry-run does not auto-approve");
 
   // 6b. Server-backed SkillDrawer enforces blocked_outbound_channels + passed status + 409 dry_run_required refusal
   const serverProbe: {
@@ -496,6 +507,10 @@ async function main() {
   await flush();
   const serverDryBtn = document.getElementById("wskill-dry-run") as HTMLButtonElement | null;
   assert(serverDryBtn !== null, "Server-backed SkillDrawer renders Run dry-run check");
+  assert(
+    document.querySelector("[data-skill-dry-run-status]")?.getAttribute("data-skill-dry-run-status") === "optional",
+    "Initial dry-run badge reads optional",
+  );
   await React.act(async () => {
     serverDryBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   });
@@ -503,7 +518,7 @@ async function main() {
   const serverDryCalls = () => serverProbe.dryRunCalls;
   const serverReadCalls = () => serverProbe.readCalls;
   assert(serverDryCalls() === 1, "Invoked server deps.dryRun");
-  assert((document.getElementById("wskill-approve") as HTMLButtonElement).disabled === true, "Approve stays disabled when server dryRun errors");
+  assert((document.getElementById("wskill-approve") as HTMLButtonElement).disabled === false, "Approve remains enabled even when optional dryRun errors");
 
   serverProbe.mode = "missing_outbound_block";
   await React.act(async () => {
@@ -511,7 +526,10 @@ async function main() {
   });
   await flush();
   assert(serverDryCalls() === 2, "Checked incomplete outbound block response");
-  assert((document.getElementById("wskill-approve") as HTMLButtonElement).disabled === true, "Approve stays disabled when dry_run response omits email/waba outbound blocking");
+  assert(
+    document.querySelector("[data-skill-dry-run-status]")?.getAttribute("data-skill-dry-run-status") === "failed",
+    "Marks dry-run failed when dry_run response omits email/waba outbound blocking",
+  );
 
   serverProbe.mode = "failed_status";
   await React.act(async () => {
@@ -519,7 +537,10 @@ async function main() {
   });
   await flush();
   assert(serverDryCalls() === 3, "Checked failed dry_run status");
-  assert((document.getElementById("wskill-approve") as HTMLButtonElement).disabled === true, "Approve stays disabled when server dryRun fails");
+  assert(
+    document.querySelector("[data-skill-dry-run-status]")?.getAttribute("data-skill-dry-run-status") === "failed",
+    "Marks dry-run failed when server dryRun fails",
+  );
 
   serverProbe.mode = "passed";
   await React.act(async () => {
@@ -527,7 +548,11 @@ async function main() {
   });
   await flush();
   assert(serverDryCalls() === 4, "Retried server deps.dryRun");
-  assert((document.getElementById("wskill-approve") as HTMLButtonElement).disabled === false, "Approve unlocks when server confirms waba+email blocked and last_dry_run_status === passed");
+  assert(
+    document.querySelector("[data-skill-dry-run-status]")?.getAttribute("data-skill-dry-run-status") === "passed",
+    "Dry-run badge marks passed when server confirms waba+email blocked and last_dry_run_status === passed",
+  );
+  assert((document.getElementById("wskill-dry-run") as HTMLButtonElement | null)?.textContent === "Re-run dry-run", "Button updates to Re-run dry-run after passing");
 
   const readsBefore409 = serverReadCalls();
   await React.act(async () => {
@@ -536,14 +561,14 @@ async function main() {
   await flush();
   assert(
     toasts.some((item) => item.kind === "err" && item.text.includes("Run a passing dry-run check for this revision before approving.")),
-    "409 dry_run_required shows clear refusal toast",
+    "409 dry_run_required shows clear refusal toast if returned by older server",
   );
   assert(serverReadCalls() > readsBefore409, "409 dry_run_required triggers reload of authoritative skill state");
-  assert((document.getElementById("wskill-approve") as HTMLButtonElement).disabled === true, "Approve locks again after server 409 reload without receipt");
 
   // 7. zh-TW translations
   assert(translateUiText("Make this a Skill", "zh-TW") === "存為 Skill", "zh-TW Make this a Skill");
   assert(translateUiText("Run dry-run check", "zh-TW") === "執行乾跑檢查", "zh-TW Run dry-run check");
+  assert(translateUiText("Assign on approval", "zh-TW") === "核准時指派代理", "zh-TW Assign on approval");
   assert(
     translateUiText("Run a passing dry-run check for this revision before approving.", "zh-TW") === "批核前請先為目前版本執行並通過乾跑檢查。",
     "zh-TW dry_run_required refusal",
