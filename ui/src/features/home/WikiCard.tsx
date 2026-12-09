@@ -3,7 +3,7 @@ import { fmtBytes } from "../../lib/fmt";
 import { useTranslate } from "../../lib/locale";
 import { onPrivateReadsPaused, privateReadsAllowed } from "../../lib/privateSession";
 import { TurnCard, type CardDensity, type CardStatus } from "../../ui/TurnCard";
-import { IconFolder, IconLock, IconSearch, IconWiki } from "../../ui/icons";
+import { IconCaret, IconFolder, IconLock, IconPanelRight, IconSearch, IconWiki } from "../../ui/icons";
 import { composerDraftState, requestComposerFocus, setComposerRefs } from "../app-shell/chat/composerStore";
 import { makeWikiRef } from "../canvas/askRefs";
 import { openWikiView, useCanvas } from "../canvas/canvasStore";
@@ -161,8 +161,16 @@ export function WikiCard({ entry, density }: { entry: ThreadEntry; density?: Car
   const modelPath = model.mode === "search" ? "" : model.path;
   const modelQuery = model.mode === "search" ? model.query : "";
   const modelFilter = normalizeWikiFilter(model.mode === "search" ? model.filter : "all");
+  const folder = model.mode === "folder";
+  const entries = load.state === "listing" ? load.data.entries : undefined;
+  const entryCount = entries?.length ?? 0;
+  const folderCount = folder && load.state === "listing"
+    ? entryCount > MAX_PREVIEW_HITS
+      ? t("{shown} of {total} shown").replace("{shown}", String(MAX_PREVIEW_HITS)).replace("{total}", String(entryCount))
+      : entryCount === 1 ? t("1 item") : t("{n} items").replace("{n}", String(entryCount))
+    : null;
 
-  const statusPill: CardStatus = (() => {
+  const statusPill: CardStatus | undefined = (() => {
     if (load.state === "paused") return { tone: "muted", text: t("Locked") };
     if (load.state === "loading") {
       return { tone: "muted", text: model.mode === "search" ? t("Searching") : t("Checking") };
@@ -173,14 +181,14 @@ export function WikiCard({ entry, density }: { entry: ThreadEntry; density?: Car
       return { tone: "fail", text: t("Unavailable") };
     }
     if (inCanvas) return { tone: "info", text: t("In canvas") };
+    if (folder) return undefined;
     if (load.state === "search") {
       if (load.data.partial) return { tone: "warn", text: t("Partial") };
       if (groupedHits.length === 0) return { tone: "muted", text: t("No matches") };
       return { tone: "ok", text: t("{n} files").replace("{n}", String(groupedHits.length)) };
     }
-    const entries = load.data.entries ?? [];
-    if (model.mode === "folder" || load.data.kind === "dir") {
-      return { tone: "ok", text: t("{n} items").replace("{n}", String(entries.length)) };
+    if (load.data.kind === "dir") {
+      return { tone: "ok", text: t("{n} items").replace("{n}", String(entryCount)) };
     }
     if (model.mode === "file" && model.rev) {
       return { tone: "accent", text: shortWikiRev(model.rev) };
@@ -189,18 +197,11 @@ export function WikiCard({ entry, density }: { entry: ThreadEntry; density?: Car
   })();
 
   const title =
-    model.mode === "search"
-      ? (model.title ?? (modelQuery ? `“${modelQuery}”` : t("Wiki search")))
-      : (model.title ?? baseName(modelPath));
-
-  const icon =
-    model.mode === "search" ? (
-      <IconSearch size={14} />
-    ) : model.mode === "folder" ? (
-      <IconFolder size={14} />
-    ) : (
-      <IconWiki size={14} />
-    );
+    folder
+      ? baseName(modelPath)
+      : model.mode === "search"
+        ? (model.title ?? (modelQuery ? `“${modelQuery}”` : t("Wiki search")))
+        : (model.title ?? baseName(modelPath));
 
   const kindText =
     model.mode === "search" ? t("Wiki search") : model.mode === "folder" ? t("Wiki folder") : t("Wiki file");
@@ -222,24 +223,24 @@ export function WikiCard({ entry, density }: { entry: ThreadEntry; density?: Car
     });
   };
 
+  const citeButton = model.mode !== "search" ? (
+    <button
+      type="button"
+      className="btn btn-ghost"
+      onClick={() => citeWikiPath(modelPath, model.title, model.mode === "file" ? model.rev : undefined)}
+    >
+      {t("Cite in chat")}
+    </button>
+  ) : null;
+
   const footer = (
     <div className="wikicard-actions">
+      {folder ? citeButton : null}
       <button type="button" className="btn btn-primary" onClick={() => openWikiView(targetRef)}>
-        {model.mode === "search"
-          ? t("Open results in canvas")
-          : model.mode === "folder"
-            ? t("Explore in canvas")
-            : t("Open in canvas")}
+        {folder ? <IconPanelRight size={14} /> : null}
+        {model.mode === "search" ? t("Open results in canvas") : folder ? t("Explore in canvas") : t("Open in canvas")}
       </button>
-      {model.mode === "file" || model.mode === "folder" ? (
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() => citeWikiPath(modelPath, model.title, model.mode === "file" ? model.rev : undefined)}
-        >
-          {t("Cite in chat")}
-        </button>
-      ) : null}
+      {folder ? null : citeButton}
     </div>
   );
 
@@ -247,34 +248,50 @@ export function WikiCard({ entry, density }: { entry: ThreadEntry; density?: Car
     <TurnCard
       kind="wiki"
       shape="region"
-      icon={icon}
-      kindLabel={kindText}
+      icon={folder ? undefined : model.mode === "search" ? <IconSearch size={14} /> : <IconWiki size={14} />}
+      kindLabel={folder ? undefined : kindText}
       label={title}
-      subject={model.mode === "search" ? model.scope : modelPath}
-      status={statusPill}
+      subject={model.mode === "search" ? model.scope : folder ? undefined : modelPath}
+      status={folder ? undefined : statusPill}
       density={density}
-      className="card chatcard wikicard"
+      className={folder ? "card chatcard wikicard wikicard-folder" : "card chatcard wikicard"}
       bodyClassName="chatcard-body"
       footer={footer}
     >
+      {folder ? (
+        <div className="wikicard-folder-head">
+          <span className="wikicard-folder-icon"><IconFolder size={19} /></span>
+          <div className="wikicard-folder-labels">
+            <span className="turncard-kind">{kindText}</span>
+            <strong className="wikicard-folder-title" title={title}>{title}</strong>
+            {modelPath !== title ? (
+              <code className="wikicard-folder-path mono" title={modelPath}>{modelPath}</code>
+            ) : null}
+          </div>
+          <div className="wikicard-folder-summary">
+            {folderCount !== null ? <span className="wikicard-folder-count">{folderCount}</span> : null}
+            {statusPill ? <span className="turncard-status" data-tone={statusPill.tone}>{statusPill.text}</span> : null}
+          </div>
+        </div>
+      ) : null}
       <div className="wikicard-body" data-wiki-mode={model.mode}>
-        {model.mode !== "search" ? (
+        {model.mode === "file" ? (
           <div className="wikicard-pathrow">
             <code className="wikicard-path mono" title={modelPath}>{modelPath}</code>
-            {model.mode === "file" && model.section ? (
+            {model.section ? (
               <span className="wikicard-chip">§ {model.section}</span>
             ) : null}
-            {model.mode === "file" && model.page ? (
+            {model.page ? (
               <span className="wikicard-chip num">{t("p.")} {model.page}</span>
             ) : null}
           </div>
-        ) : (
+        ) : model.mode === "search" ? (
           <div className="wikicard-search-meta">
             <span className="wikicard-query">“{modelQuery}”</span>
             {model.scope ? <span className="wikicard-chip mono">{model.scope}</span> : null}
             {modelFilter !== "all" ? <span className="wikicard-chip">{modelFilter}</span> : null}
           </div>
-        )}
+        ) : null}
 
         {load.state === "paused" ? (
           <p className="wikicard-note">
@@ -302,7 +319,7 @@ export function WikiCard({ entry, density }: { entry: ThreadEntry; density?: Car
             </div>
           ) : (
             <ul className="wikicard-tree" aria-label={t("Folder contents")}>
-              {(load.data.entries ?? []).slice(0, MAX_PREVIEW_HITS).map((child) => (
+              {entries?.slice(0, MAX_PREVIEW_HITS).map((child) => (
                 <li key={child.path}>
                   <button
                     type="button"
@@ -315,14 +332,16 @@ export function WikiCard({ entry, density }: { entry: ThreadEntry; density?: Car
                       )
                     }
                   >
-                    <span className="wikihit-title">{child.name}</span>
+                    {folder ? (child.kind === "dir" ? <IconFolder /> : <IconWiki size={14} />) : null}
+                    <span className="wikihit-title" title={folder ? child.name : undefined}>{child.name}</span>
                     <span className="wikihit-meta num">
                       {child.kind === "dir" ? t("Folder") : typeof child.size === "number" ? fmtBytes(child.size) : t("File")}
                     </span>
+                    {folder ? <IconCaret size={12} /> : null}
                   </button>
                 </li>
               ))}
-              {(load.data.entries?.length ?? 0) === 0 ? (
+              {entryCount === 0 ? (
                 <li className="wikicard-empty">{t("Folder is empty.")}</li>
               ) : null}
             </ul>

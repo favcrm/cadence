@@ -6266,6 +6266,7 @@ Object.assign(zhTW, {
   "You don't have read access to this wiki path.": "你沒有此 Wiki 路徑的讀取權限。",
   "This wiki path was moved or removed.": "此 Wiki 路徑已被移動或移除。",
   "Folder contents": "資料夾內容",
+  "{shown} of {total} shown": "顯示 {total} 項中的 {shown} 項",
   "Folder is empty.": "資料夾為空。",
   "Top matches": "最佳符合項目",
   "No accessible files matched this query.": "沒有可存取的檔案符合此查詢。",
