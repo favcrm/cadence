@@ -1101,6 +1101,92 @@ fn host_pending(host: &dyn UpdateHost) -> Option<PendingUpdate> {
     host.pending()
 }
 
+fn finish_auto_rollback_health(
+    host: &dyn UpdateHost,
+    target: &str,
+    previous: &str,
+    target_failure: &Error,
+    backup: &Value,
+    timeout: Duration,
+) -> Result<()> {
+    let health = health_wait(host, previous, timeout, false, || host.board_build());
+    let backup = &backup["backup"];
+    let schemas = rollout::store_schema(host.state_dir())
+        .ok()
+        .flatten()
+        .zip(backup["schema_version"].as_i64());
+    let crossing = schemas.filter(|&(store, saved)| store > saved);
+    let previous_schema =
+        crossing.and_then(|_| host.source().schema_version(previous).ok().flatten());
+
+    let mut message = match health {
+        Err(failure) => format!(
+            "health check failed on {target} ({target_failure}); the rollback to {previous} did \
+             not come up either ({failure}) — the daemon and board need an operator"
+        ),
+        Ok(()) => {
+            if schemas.is_none() {
+                return Err(Error::rejected(format!(
+                    "health check failed on {target} ({target_failure}); {previous} answered \
+                     health, but rollback could not verify the live store schema and backup schema"
+                )));
+            }
+            if crossing
+                .is_none_or(|(store, _)| previous_schema.is_some_and(|schema| schema >= store))
+            {
+                return Ok(());
+            }
+            format!(
+                "health check failed on {target} ({target_failure}); {previous} answered health, \
+                 but rollback is not healthy: compatibility with the current store is not proved"
+            )
+        }
+    };
+    if let Some((store, saved)) = crossing {
+        use crate::printed_command::shown;
+        message.push_str(&format!(
+            "; the store schema ({store}) exceeds the verified pre-update backup schema \
+             ({saved}). Stop the daemon before restoring."
+        ));
+        let manifest = backup["manifest"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(Path::new);
+        let restore = previous_schema
+            .filter(|&schema| saved <= schema && schema < store)
+            .and_then(|_| offline_restore_command(host, target, manifest?));
+        if let Some(restore) = restore {
+            message.push_str(&format!(
+                " Restore offline with {restore}. The recovered store omits later writes; \
+                 forced restore retains a separate pre-restore backup. Then start the previous binary."
+            ));
+        } else {
+            message.push_str(
+                " Do not replace the current store until you have verified the pre-update \
+                 manifest, its compatibility with the previous build, and the absolute recovery paths."
+            );
+            if let Some(manifest) = manifest {
+                message.push_str(&format!(" The pre-update manifest is {}.", shown(manifest)));
+            }
+        }
+    }
+    Err(Error::rejected(message))
+}
+
+fn offline_restore_command(host: &dyn UpdateHost, target: &str, manifest: &Path) -> Option<String> {
+    use crate::printed_command::{command, Part};
+    let binary = std::path::absolute(host.layout().binary(target)).ok()?;
+    let state = std::path::absolute(host.state_dir()).ok()?;
+    let manifest = std::path::absolute(manifest).ok()?;
+    Some(command(&[
+        Part::Path(&binary),
+        Part::Fixed(" --state-dir "),
+        Part::Path(&state),
+        Part::Fixed(" restore --force "),
+        Part::Path(&manifest),
+    ]))
+}
+
 /// Poll `build` until it reports `want`, or the deadline passes.
 /// `require_board` is the pre-switch snapshot ([`UpdateHost::board_running`]):
 /// when a board was running, only a board that answers on the new build
@@ -1492,32 +1578,11 @@ fn run_inner(
             // `ui start` found it. A board that stays down is named for
             // the operator (with the command) instead of failing the
             // rollback the daemon survived.
-            health_wait(host, &previous, HEALTH_TIMEOUT, false, || {
-                host.board_build()
-            })
-            .map_err(|e2| {
-                Error::rejected(format!(
-                    "health check failed on {target} ({e}); the rollback to {previous} did \
-                     not come up either ({e2}) — the daemon and board need an operator"
-                ))
-            })?;
+            finish_auto_rollback_health(host, &target, &previous, &e, &backup, HEALTH_TIMEOUT)?;
             restore_board(host, &binary, &previous, board_before)?;
-            let restore = backup["backup"]["manifest"].as_str().map(|manifest| {
-                use crate::printed_command::{command, Part};
-                format!(
-                    "if the schema changed, restore the pre-update backup: {}",
-                    command(&[Part::Fixed("cadence restore "), Part::Value(manifest)])
-                )
-            });
             progress(
                 host,
-                format!(
-                    "rolled back: {previous} is answering health again{}",
-                    restore
-                        .as_deref()
-                        .map(|r| format!("; {r}"))
-                        .unwrap_or_default()
-                ),
+                format!("rolled back: {previous} is answering health again"),
             );
             let pruned = prune_releases(host, opts.keep)?;
             return Ok(RunReport {
@@ -1707,11 +1772,22 @@ fn rollback_body(
     let schema_current = rollout::store_schema(host.state_dir())?;
     let schema_target = host.source().schema_version(previous).unwrap_or(None);
     let restore = match (schema_current, schema_target) {
-        (Some(store), Some(target)) if target < store => Some(format!(
-            "the store schema ({store}) is newer than {previous}'s ({target}) — restore the \
-             pre-update backup: `cadence restore <manifest>` (see {})",
-            default_backup_dir(host.state_dir()).display()
-        )),
+        (Some(store), Some(target)) if target < store => {
+            use crate::printed_command::shown;
+            let state = std::path::absolute(host.state_dir())
+                .ok()
+                .map_or_else(|| "the affected instance".into(), |p| shown(&p));
+            let default = default_backup_dir(host.state_dir());
+            let backups = std::path::absolute(&default).unwrap_or(default);
+            Some(format!(
+                "the store schema ({store}) is newer than {previous}'s ({target}) — stop the \
+                 daemon. Choose this instance's verified pre-update manifest from the original \
+                 update's backup directory (default {}). Check its schema is at most {target}. \
+                 Use a binary supporting schema {store} with `restore --force` and explicit \
+                 `--state-dir` for {state}. Forced restore retains a pre-restore backup.",
+                shown(&backups)
+            ))
+        }
         _ => None,
     };
     // The daemon must answer on the previous build; a board that answers
@@ -1779,6 +1855,8 @@ mod tests {
     use super::*;
     use crate::upgrade::{ArtifactState, Job, OnMain, Run};
     use std::cell::RefCell;
+
+    include!("update/schema_recovery_acceptance.rs");
 
     const CUR: &str = "2b7df4c27a4257fc8762428faf5cea73fee1d044";
     const OLD: &str = "daa8c7b64b609479d595204734e1149d7ac62df2";

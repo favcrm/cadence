@@ -133,6 +133,9 @@ Report any remaining operator rollout work explicitly.
 2. Identify the installed baseline from operator-provided update/version
    evidence and its approved candidate receipt's `ci_run_id`. Do not assume
    the preceding main commit or the public `latest` release is that baseline.
+   For a native schema 71 → 72 crossing, read the
+   [offline recovery runbook](guides/rollout-checklist.md#schema-71-to-72-recovery)
+   and retain the schema-72 binary path before starting the update.
 3. Dispatch `staging.yml` from `main`, supplying `ci_run_id` and
    `baseline_ci_run_id`. Example syntax (replace both with verified run IDs):
 
