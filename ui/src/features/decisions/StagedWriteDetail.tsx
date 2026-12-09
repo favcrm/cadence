@@ -5,7 +5,8 @@ import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
 import { McpActivityAudit, McpActivityFields } from "./McpActivityDetail";
 import { mcpActivityTitle } from "./mcpActivity";
-import { ageText, approvable, askedBy, auditTime, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isLegacyExternalRequest, isUncertain, isolate, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
+import { ageText, approvable, askedBy, auditTime, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isLegacyExternalRequest, isUncertain, isolate, knowledgeConflictChange, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
+import KnowledgeConflictCard from "./KnowledgeConflictCard";
 import type { DecisionNotice, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
 import AccessRequestDrawer from "./AccessRequestDrawer";
 import AgentProfileCreatePreview from "./AgentProfileCreatePreview";
@@ -277,7 +278,10 @@ function ApprovalsTab({
           <AgentProfileCreatePreview key={write.id} proposal={write.agentProfileCreate} />
         </section>
       )}
-      {showArguments && write.kind !== "agent_profile_propose_create" && (reviewBlocks !== null || write.changes.length > 0 || write.changesComplete) && (
+      {showArguments && knowledgeConflictChange(write) !== null && (
+        <KnowledgeConflictCard key={write.id} write={write} />
+      )}
+      {showArguments && write.kind !== "agent_profile_propose_create" && knowledgeConflictChange(write) === null && (reviewBlocks !== null || write.changes.length > 0 || write.changesComplete) && (
         <section aria-label={heading}>
           <h4 className="rv-h">{heading}</h4>
           {reviewBlocks !== null ? (
@@ -654,7 +658,13 @@ function AuditTab({ write, t }: { write: StagedWrite; t: Say }) {
                       ? `${t("Result not confirmed")}: ${reasonText(failureReason(write), t)}`
                       : `${t("Did not apply")}: ${reasonText(failureReason(write), t)}`
                   ) : receipt.ok ? (
-                    t("Applied")
+                    receipt.archivedTrash ? (
+                      <>
+                        {t("Applied")} · <span className="num"><B>{receipt.archivedTrash}</B></span>
+                      </>
+                    ) : (
+                      t("Applied")
+                    )
                   ) : (
                     t("Did not apply")
                   )}
@@ -1295,7 +1305,13 @@ export default function StagedWriteDetail({
                   ) : arming ? (
                     t("Arming…")
                   ) : (
-                    t(homeTool ? "Allow once" : "Approve")
+                    t(
+                      knowledgeConflictChange(write) !== null
+                        ? "Keep New (Approve)"
+                        : homeTool
+                          ? "Allow once"
+                          : "Approve",
+                    )
                   )}
                 </button>
                 {write.canAlwaysGrant && write.grantSuggestion && (
@@ -1325,7 +1341,13 @@ export default function StagedWriteDetail({
                       {t("Denying…")}
                     </>
                   ) : (
-                    t(homeTool ? "Don’t allow" : "Deny")
+                    t(
+                      knowledgeConflictChange(write) !== null
+                        ? "Keep Old (Deny)"
+                        : homeTool
+                          ? "Don’t allow"
+                          : "Deny",
+                    )
                   )}
                 </button>
               </>
