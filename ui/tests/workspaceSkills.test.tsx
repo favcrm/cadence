@@ -511,9 +511,15 @@ async function main() {
 
   // ---- owner decisions ----
   await click(row("pricing-check"), "the pricing-check row");
-  assert(button("Approve revision 1")?.disabled === true, "Approve starts disabled before dry-run");
-  await click(button("Run dry-run check"), "owner runs dry-run check on pricing-check");
-  assert(button("Approve revision 1")?.disabled === false, "Approve unlocks after dry-run passes");
+  assert(button("Approve revision 1")?.disabled === false, "Approve is enabled directly without mandatory dry-run");
+  assert(
+    Boolean(button("Run dry-run check")) &&
+      Boolean(document.body.querySelector("[data-work-panel=skill-safety-scan] > .sk-form-bar > h4.slabel")) &&
+      !document.body.querySelector(".sk-safety h4.slabel"),
+    "optional dry-run button is shown and capability scan heading sits outside container",
+  );
+  await click(button("Run dry-run check"), "owner optionally runs dry-run check on pricing-check");
+  assert(button("Re-run dry-run") !== undefined, "dry-run button stays available as Re-run dry-run after pass");
   await click(button("Approve revision 1"), "an Approve button on a draft");
   assert(JSON.stringify(calls[calls.length - 1]) === JSON.stringify(["approve", "pricing-check", 1, "pricing-check-d1"]), "Approve sends the shown revision and its digest");
   assert(/Approved revision 1 of pricing-check\./.test(lastToast()) && !button("Delete") && button("Revoke"), "an approved skill offers Revoke, not Delete");
@@ -532,8 +538,7 @@ async function main() {
   await click(button("see approved"), "see approved");
   assert(/Showing approved revision/.test(drawer()?.querySelector(".crm-drawer-pills")?.textContent ?? "") && button("see draft") && !button("Approve revision 1"), "the approved revision shows with a way back to the draft");
   await click(button("see draft"), "see draft");
-  assert(button("Approve revision 2")?.disabled === true, "rev 2 Approve waits for dry-run");
-  await click(button("Run dry-run check"), "owner runs dry-run check on tone-guide rev 2");
+  assert(button("Approve revision 2")?.disabled === false, "rev 2 Approve is enabled directly");
   decisionFails = () => new ApiError("Reload the skill and review it again.", 409, { code: "digest_mismatch" });
   await click(button("Approve revision 2"), "Approve on the newer draft");
   assert(JSON.stringify(calls[calls.length - 1]) === JSON.stringify(["approve", "tone-guide", 2, "tone-guide-d2"]), "the newer revision's digest is sent");
@@ -746,12 +751,11 @@ async function main() {
   assert(createdCall && createdCall[2] === 0, "create draft sends expectedRevision 0");
   assert(!document.body.querySelector("[data-drawer=skill-new]") && drawer()?.getAttribute("aria-label") === "release-check", "create opens SkillDrawer on the new skill");
   assert(/Saved draft revision 1 of release-check\./.test(lastToast()), "toast confirms saved draft");
-  assert(button("Approve revision 1")?.disabled === true, "newly created draft blocks Approve until dry-run");
-  await click(button("Run dry-run check"), "owner runs dry-run check on release-check");
+  assert(button("Approve revision 1")?.disabled === false, "newly created draft allows direct Approve");
   await click(button("Approve revision 1"), "owner approves the newly created skill");
   assert(JSON.stringify(calls[calls.length - 1]) === JSON.stringify(["approve", "release-check", 1, "release-check-d1"]), "Approve works immediately after create");
 
-  // Edit draft on an existing skill -> saves rev 2 -> re-locks Approve and focuses Run dry-run check.
+  // Edit draft on an existing skill -> saves rev 2 -> focuses Approve revision 2.
   await click(button("Edit draft"), "owner clicks Edit draft");
   const editBody = document.body.querySelector<HTMLTextAreaElement>("form#wskill-edit-form textarea");
   assert(editBody && /Verify checksums/.test(editBody.value), "Edit draft pre-fills existing instructions");
@@ -759,7 +763,7 @@ async function main() {
   await submitEditForm("wskill-edit-form");
   const editCall = calls.filter((c) => c[0] === "draft" && c[1] === "release-check").pop();
   assert(editCall && editCall[2] === 1, "edit draft sends expectedRevision 1");
-  assert(button("Approve revision 2")?.disabled === true && focusedId() === "wskill-dry-run", "drawer updates to rev 2, re-locks Approve, and focuses Run dry-run check");
+  assert(button("Approve revision 2")?.disabled === false && focusedId() === "wskill-approve", "drawer updates to rev 2 and focuses Approve revision 2");
 
   // Revision conflict on Edit draft keeps form open and shows error without losing edits.
   await click(button("Edit draft"), "owner opens Edit draft again");
@@ -836,7 +840,6 @@ async function main() {
     drawer()?.getAttribute("aria-label") === "board-hygiene" && Boolean(button("Approve revision 1")),
     "saving in WorkspaceSkillsDrawer opens SkillDrawer ready to approve",
   );
-  await click(button("Run dry-run check"), "owner runs dry-run check on board-hygiene");
   await click(button("Approve revision 1"), "owner approves board-hygiene from WorkspaceSkillsDrawer");
   assert(
     libChanges.some((s) => s.name === "board-hygiene" && s.approved?.revision === 1),
@@ -952,12 +955,17 @@ async function main() {
   await mountSkillDrawer({ name: "pricing-check", writable: true, suggestedTargets: ["Copy-Agent", "nonexistent-agent"] });
   assert(getRosterCalls() === callsBeforeOwner + 1, "owner loads specialist roster");
   const picker = document.body.querySelector("[data-work-panel=approve-assign-picker]");
-  assert(picker && button("Approve & assign to copy-agent"), "copy-agent is pre-selected and button reads Approve & assign to copy-agent");
+  assert(
+    picker &&
+      picker.querySelector("h4.slabel")?.textContent === "Assign on approval" &&
+      !picker.querySelector("fieldset, legend") &&
+      button("Approve & assign to copy-agent"),
+    "copy-agent is pre-selected, Assign on approval sits outside container without fieldset/legend, and button reads Approve & assign to copy-agent",
+  );
   const checkboxes = [...picker.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
   assert(checkboxes.length === 2 && !checkboxes[0]!.checked && checkboxes[1]!.checked, "only matching suggested target is pre-checked");
 
   // Fail-closed: if approve rejects (digest_mismatch), ZERO profile writes occur.
-  await click(button("Run dry-run check"), "owner runs dry-run check before approve+assign");
   decisionFails = () => new ApiError("Digest changed.", 409, { code: "digest_mismatch" });
   await click(button("Approve & assign to copy-agent"), "attempt approve on failing board");
   assert(profileWrites.length === writesBeforeOwner, "refused approval triggers zero profile writes");
@@ -985,7 +993,6 @@ async function main() {
   const writesBeforePartial = profileWrites.length;
   await mountSkillDrawer({ name: "partial-skill", writable: true, suggestedTargets: ["copy-agent"] });
   assert(button("Approve & assign to copy-agent"), "partial-skill pre-selects copy-agent");
-  await click(button("Run dry-run check"), "owner runs dry-run check on partial-skill");
   await click(button("Approve & assign to copy-agent"), "approve partial-skill while copy-agent profile is stale");
   assert(profileWrites.length === writesBeforePartial + 1, "stale profile write attempted once, never retried");
   assert(library.find((s) => s.name === "partial-skill")?.approved?.revision === 1, "skill approval still stands on partial failure");
@@ -1037,7 +1044,6 @@ async function main() {
   const writesBeforeMulti = profileWrites.length;
   await mountSkillDrawer({ name: "multi-skill", writable: true, suggestedTargets: ["ads-agent", "copy-agent"] });
   assert(button("Approve & assign (2)"), "two suggested targets show Approve & assign (2)");
-  await click(button("Run dry-run check"), "owner runs dry-run check on multi-skill");
   await click(button("Approve & assign (2)"), "owner clicks Approve & assign (2)");
   const multiWrites = profileWrites.slice(writesBeforeMulti) as { id: string; skills: string[] }[];
   assert(

@@ -154,11 +154,7 @@ export function SkillDrawer({
     focusNext.current = null;
     if (want === "top") focusTop();
     else {
-      const targetId =
-        want === "approve" &&
-        !isDryRunPassedForRevision(read.skill, read.revision.revision, read.revision.digest)
-          ? "wskill-dry-run"
-          : `wskill-${want}`;
+      const targetId = `wskill-${want}`;
       (document.getElementById(targetId) ?? document.querySelector<HTMLElement>('[data-drawer="skill"] .crm-drawer-title'))?.focus();
     }
   }, [name, read]);
@@ -378,7 +374,7 @@ export function SkillDrawer({
   };
 
   const approveDraft = async () => {
-    if (!writable || !ready || busy || !dryRunPassed) return;
+    if (!writable || !ready || busy || dryRunBusy) return;
     const rev = ready.revision.revision;
     const digest = ready.revision.digest;
     const targets = assignProfiles ? selectedTargets : [];
@@ -560,7 +556,7 @@ export function SkillDrawer({
               size="sm"
               variant="primary"
               id="wskill-approve"
-              disabled={busy || dryRunBusy || !dryRunPassed}
+              disabled={busy || dryRunBusy}
               onClick={() => void approveDraft()}
             >
               {selectedTargets.length === 0
@@ -572,9 +568,7 @@ export function SkillDrawer({
           ) : undefined,
           note: approved
             ? t("Approved revision {n} is what agents read.").replace("{n}", String(approved.revision))
-            : !dryRunPassed
-              ? t("Run a dry-run safety check for revision {n} before approving.").replace("{n}", String(ready.revision.revision))
-              : t("Revision {n} isn’t approved yet.").replace("{n}", String(ready.revision.revision)),
+            : t("Revision {n} isn’t approved yet.").replace("{n}", String(ready.revision.revision)),
         }
       : { note: t("Only the workspace owner can approve, revoke or delete skills.") }
     ) : {};

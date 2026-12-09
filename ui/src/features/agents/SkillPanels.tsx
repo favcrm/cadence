@@ -86,30 +86,33 @@ export function ApproveAssignPicker({
   onToggle: (profileId: string) => void;
 }) {
   const t = useTranslate();
+  const headingId = useId();
   const candidates = profiles.filter((p) => !alreadyAssignedIds.has(p.id));
   if (candidates.length === 0) return null;
   return (
-    <fieldset className="sk-assign-pick" data-work-panel="approve-assign-picker">
-      <legend className="slabel">{t("Assign to agents on approval")}</legend>
-      <p className="rc-note">{t("Optional. Approval runs first; selected agents get this skill right after.")}</p>
-      <div className="sk-pick-list">
-        {candidates.map((profile) => {
-          const checked = selectedIds.has(profile.id);
-          return (
-            <label key={profile.id} className="sk-pick-chip" data-checked={checked ? "true" : undefined}>
-              <input
-                type="checkbox"
-                checked={checked}
-                disabled={busy}
-                onChange={() => onToggle(profile.id)}
-              />
-              <span className="sk-pick-name">{profile.name}</span>
-              {profile.role && <small className="sk-pick-role">{profile.role}</small>}
-            </label>
-          );
-        })}
+    <section className="grid gap-1.5" data-work-panel="approve-assign-picker" aria-labelledby={headingId}>
+      <h4 id={headingId} className="slabel">{t("Assign on approval")}</h4>
+      <div className="sk-assign-pick" role="group" aria-labelledby={headingId}>
+        <p className="rc-note">{t("Optional. Approval runs first; selected agents get this skill right after.")}</p>
+        <div className="sk-pick-list">
+          {candidates.map((profile) => {
+            const checked = selectedIds.has(profile.id);
+            return (
+              <label key={profile.id} className="sk-pick-chip" data-checked={checked ? "true" : undefined}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={busy}
+                  onChange={() => onToggle(profile.id)}
+                />
+                <span className="sk-pick-name">{profile.name}</span>
+                {profile.role && <small className="sk-pick-role">{profile.role}</small>}
+              </label>
+            );
+          })}
+        </div>
       </div>
-    </fieldset>
+    </section>
   );
 }
 
@@ -131,69 +134,78 @@ export function SkillSafetyPanel({
   onRunDryRun: () => void;
 }) {
   const t = useTranslate();
+  const dryRunFailed = !dryRunPassed && dryRunReceipt?.status === "failed" && dryRunReceipt.revision === revision;
+  const dryRunState = dryRunPassed ? "passed" : dryRunFailed ? "failed" : "optional";
   const statusLabel = dryRunPassed
     ? t("Dry-run passed · rev {n}").replace("{n}", String(revision))
-    : dryRunReceipt?.status === "failed" && dryRunReceipt.revision === revision
+    : dryRunFailed
       ? t("Dry-run failed · rev {n}").replace("{n}", String(revision))
-      : t("Dry-run required · rev {n}").replace("{n}", String(revision));
+      : t("Optional");
+  const statusChipClass = dryRunPassed
+    ? "bg-ok/10 text-ok"
+    : dryRunFailed
+      ? "bg-warn/10 text-warn"
+      : "bg-ink-800 text-ink-300";
 
   return (
-    <section className="sk-safety" data-work-panel="skill-safety-scan">
+    <section className="grid gap-1.5" data-work-panel="skill-safety-scan">
       <div className="sk-form-bar">
         <h4 className="slabel">{t("Capability & safety scan")}</h4>
-        <span className={`chip ${dryRunPassed ? "bg-ok/10 text-ok" : "bg-warn/10 text-warn"}`} data-skill-dry-run-status={dryRunPassed ? "passed" : "required"}>
+        <span className={`chip ${statusChipClass}`} data-skill-dry-run-status={dryRunState}>
           {statusLabel}
         </span>
       </div>
 
-      <div className="sk-cap-list">
-        {scan.capabilities.length === 0 ? (
-          <span className="chip bg-ink-800 text-ink-300">{t("Reads: Workspace guidance only")}</span>
-        ) : (
-          scan.capabilities.map((cap) => (
-            <span
-              key={cap.label}
-              className={`chip ${cap.kind === "staged_outbound" ? "bg-warn/10 text-warn" : cap.kind === "write" ? "bg-accent/15 text-ink-100" : "bg-ink-800 text-ink-300"}`}
+      <div className="sk-safety">
+        <div className="sk-cap-list">
+          {scan.capabilities.length === 0 ? (
+            <span className="chip bg-ink-800 text-ink-300">{t("Reads: Workspace guidance only")}</span>
+          ) : (
+            scan.capabilities.map((cap) => (
+              <span
+                key={cap.label}
+                className={`chip ${cap.kind === "staged_outbound" ? "bg-warn/10 text-warn" : cap.kind === "write" ? "bg-accent/15 text-ink-100" : "bg-ink-800 text-ink-300"}`}
+              >
+                {t(cap.label)}
+              </span>
+            ))
+          )}
+        </div>
+
+        {scan.risks.length > 0 && (
+          <ul className="sk-risk-list" role="status">
+            {scan.risks.map((risk) => (
+              <li key={risk.code} className={risk.severity === "high" ? "text-fail" : "text-warn"}>
+                {risk.message}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="sk-safety-foot">
+          <p className="rc-note">
+            {t("Look-only check (dry_run: true): validates package and scopes against server dry-run rules with outbound WABA and Email sends blocked.")}
+          </p>
+          {canRunDryRun && (
+            <Button
+              size="sm"
+              id="wskill-dry-run"
+              data-skill-dry-run-btn=""
+              disabled={running}
+              loading={running}
+              onClick={onRunDryRun}
             >
-              {t(cap.label)}
-            </span>
-          ))
+              {running ? t("Running dry-run…") : dryRunPassed ? t("Re-run dry-run") : t("Run dry-run check")}
+            </Button>
+          )}
+        </div>
+
+        {dryRunReceipt && dryRunReceipt.revision === revision && dryRunReceipt.failures.length > 0 && (
+          <p className="rc-note text-fail" role="alert">
+            {dryRunReceipt.failures[0]}
+          </p>
         )}
       </div>
-
-      {scan.risks.length > 0 && (
-        <ul className="sk-risk-list" role="status">
-          {scan.risks.map((risk) => (
-            <li key={risk.code} className={risk.severity === "high" ? "text-fail" : "text-warn"}>
-              {risk.message}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="sk-safety-foot">
-        <p className="rc-note">
-          {t("Look-only check (dry_run: true): validates package and scopes against server dry-run rules with outbound WABA and Email sends blocked.")}
-        </p>
-        {!dryRunPassed && canRunDryRun && (
-          <Button
-            size="sm"
-            id="wskill-dry-run"
-            data-skill-dry-run-btn=""
-            disabled={running}
-            loading={running}
-            onClick={onRunDryRun}
-          >
-            {running ? t("Running dry-run…") : t("Run dry-run check")}
-          </Button>
-        )}
-      </div>
-
-      {dryRunReceipt && dryRunReceipt.revision === revision && dryRunReceipt.failures.length > 0 && (
-        <p className="rc-note text-fail" role="alert">
-          {dryRunReceipt.failures[0]}
-        </p>
-      )}
     </section>
   );
 }
@@ -251,7 +263,7 @@ export function OverviewPanel({
         </div>
       )}
       {summary && counts && (
-        <section className="grid gap-1" data-work-panel="used-by-summary">
+        <section className="grid gap-1.5" data-work-panel="used-by-summary">
           <h4 className="slabel">{`${t("Used by")} · ${counts.active} ${t("active")}`}</h4>
           {counts.active === 0 ? (
             <p className="rc-note">{t("No agent lists this skill yet.")}</p>
@@ -271,7 +283,7 @@ export function OverviewPanel({
           )}
         </section>
       )}
-      <section className="grid gap-1">
+      <section className="grid gap-1.5">
         <h4 className="slabel">{t("Details")}</h4>
         <dl className="sk-details">
           <Detail label="Approved revision" value={approved ? `${approved.revision} · ${approved.digest.slice(0, 12)}` : t("None")} />
@@ -303,33 +315,35 @@ export function InstructionsPanel({
     <div className="ap-body">
       {safetyPanel}
       {approveAssign}
-      <h4 className="slabel">{t("Workspace guidance")}</h4>
-      {text === undefined ? (
-        <p className="rc-note">{t("This revision has no SKILL.md.")}</p>
-      ) : (
-        <div className="sk-doc">
-          <div className="sk-doc-bar">
-            <span className="sk-file">
-              <b className="num">SKILL.md</b>
-              <small>{t(read.approved ? "Revision {n} · approved" : "Revision {n} · draft").replace("{n}", String(revision.revision))}</small>
-            </span>
-            <Segment
-              label={t("View as")}
-              value={view}
-              options={[["preview", t("Preview")], ["source", t("Source")]]}
-              onChange={setView}
-            />
-          </div>
-          {/* One view at a time: the other is not rendered, so no style can show both. */}
-          {view === "preview" ? (
-            <div className="sk-md" data-view="preview">
-              <Md text={stripFrontmatter(text)} />
+      <section className="grid gap-1.5">
+        <h4 className="slabel">{t("Workspace guidance")}</h4>
+        {text === undefined ? (
+          <p className="rc-note">{t("This revision has no SKILL.md.")}</p>
+        ) : (
+          <div className="sk-doc">
+            <div className="sk-doc-bar">
+              <span className="sk-file">
+                <b className="num">SKILL.md</b>
+                <small>{t(read.approved ? "Revision {n} · approved" : "Revision {n} · draft").replace("{n}", String(revision.revision))}</small>
+              </span>
+              <Segment
+                label={t("View as")}
+                value={view}
+                options={[["preview", t("Preview")], ["source", t("Source")]]}
+                onChange={setView}
+              />
             </div>
-          ) : (
-            <pre className="ap-code" data-view="source">{text}</pre>
-          )}
-        </div>
-      )}
+            {/* One view at a time: the other is not rendered, so no style can show both. */}
+            {view === "preview" ? (
+              <div className="sk-md" data-view="preview">
+                <Md text={stripFrontmatter(text)} />
+              </div>
+            ) : (
+              <pre className="ap-code" data-view="source">{text}</pre>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
