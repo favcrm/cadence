@@ -8,6 +8,7 @@
 //! is `project_ls` on a hosted org, while `issue project add`/`set-remote` stay local.
 
 mod agent;
+mod answer;
 mod app;
 mod blob_cat;
 mod connection;
@@ -29,7 +30,6 @@ mod utility;
 use super::*;
 #[cfg(test)]
 use blob_cat::collect_remote_blob;
-use blob_cat::remote_blob_cat;
 use cadence_agent::remote_cli::RemoteTarget;
 use cadence_agent::wiki::cli::WikiAction;
 use cadence_ops::remote_migration::MigrationCommand;
@@ -144,37 +144,6 @@ fn valid_platform_handle(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
-}
-
-fn whatsapp_connection_stderr_hint(
-    action: &super::connection::WhatsappAction,
-    body: &Value,
-) -> Option<String> {
-    use super::connection::{WhatsappAction, WhatsappProviderArg};
-    let url = body
-        .pointer("/data/url")
-        .and_then(Value::as_str)
-        .filter(|url| url.starts_with("https://"))?;
-    match action {
-        WhatsappAction::Connect {
-            provider: WhatsappProviderArg::Linked,
-        } => {
-            if body
-                .pointer("/data/alreadyConnected")
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
-                Some(format!(
-                    "Linked WhatsApp is already connected. Open Cadence WhatsApp Settings to manage or pause ($0/mo):\n  {url}"
-                ))
-            } else {
-                Some(format!(
-                    "Open Cadence WhatsApp Settings in your browser to scan the pairing QR code (no browser was opened here and no QR secret is printed):\n  {url}"
-                ))
-            }
-        }
-        _ => None,
-    }
 }
 
 fn platform_request_key(
@@ -744,53 +713,6 @@ fn artifact(
     }
 }
 
-/// `wiki ls|cat|search` answers print as the host prints them. The `--json`,
-/// `--meta` and `put` forms keep the JSON body. Returns whether it printed.
-/// A directory is refused for `cat` (with or without `--meta`), as the local
-/// `wiki cat` refuses it.
-fn wiki_text(command: &Commands, body: &Value) -> Result<bool> {
-    let Commands::Wiki { action } = command else {
-        return Ok(false);
-    };
-    Ok(match action {
-        WikiAction::Ls { .. } => {
-            cadence_agent::wiki::cli::entries(body);
-            true
-        }
-        WikiAction::Cat { path, .. } if body["kind"] == "dir" => {
-            return Err(Error::rejected(format!(
-                "wiki cat '{path}' refused: a directory — use `wiki ls`"
-            )));
-        }
-        WikiAction::Cat {
-            offset, bytes, rev, ..
-        } if offset.is_some() || bytes.is_some() || rev.is_some() => {
-            // The daemon already bounded this compact line. Pretty-printing
-            // it could push one line over the native tool bound, so this is
-            // a deliberate exception to the stdout JSON policy.
-            print_line(&serde_json::to_string(body).unwrap_or_default());
-            true
-        }
-        WikiAction::Cat { meta: false, .. } if body["kind"] == "text" => {
-            // Raw text: verbatim bytes, no policy, no added newline.
-            print_text(body["text"].as_str().unwrap_or(""));
-            true
-        }
-        WikiAction::Search { json: false, .. } => {
-            for m in body["matches"].as_array().cloned().unwrap_or_default() {
-                print_line(&format!(
-                    "{}:{}: {}",
-                    m["path"].as_str().unwrap_or(""),
-                    m["line"].as_u64().unwrap_or(0),
-                    m["text"].as_str().unwrap_or("")
-                ));
-            }
-            true
-        }
-        _ => false,
-    })
-}
-
 fn unavailable(command_path: Option<&str>) -> Error {
     let path = command_path.unwrap_or("<command>");
     let listed = "`cadence commands --all` lists every verb this client offers.";
@@ -837,76 +759,6 @@ fn name(command: &Commands) -> &'static str {
         Commands::Master { .. } => "master <verb>",
         _ => "<command>",
     }
-}
-
-/// The placement filter a remote read carries, if any.
-fn placement_of(command: &Commands) -> Option<registry::Placement> {
-    match command {
-        Commands::Status { placement, .. } => placement.map(PlacementArg::placement),
-        Commands::Agent {
-            action: AgentAction::List { placement, .. },
-        } => placement.map(PlacementArg::placement),
-        _ => None,
-    }
-}
-
-fn print_issue_artifact(command: &Commands, body: &Value) -> Result<bool> {
-    use base64::Engine;
-    use sha2::{Digest, Sha256};
-
-    let Commands::Issue {
-        action: cadence_agent::issue::cli::IssueAction::Artifact { id, name },
-    } = command
-    else {
-        return Ok(false);
-    };
-    let bad = || Error::rejected("hosted artifact response does not match the requested bytes");
-    let artifact = body
-        .get("artifact")
-        .and_then(Value::as_object)
-        .ok_or_else(bad)?;
-    if !artifact
-        .get("ticketId")
-        .and_then(Value::as_str)
-        .is_some_and(|value| value.eq_ignore_ascii_case(id))
-        || artifact.get("name").and_then(Value::as_str) != Some(name.as_str())
-    {
-        return Err(bad());
-    }
-    let data = artifact
-        .get("data")
-        .and_then(Value::as_str)
-        .ok_or_else(bad)?;
-    if data.len() > 1_398_104 {
-        return Err(bad());
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data)
-        .map_err(|_| bad())?;
-    let digest = format!("{:x}", Sha256::digest(&bytes));
-    if bytes.len() > 1_048_576
-        || artifact.get("size").and_then(Value::as_u64) != Some(bytes.len() as u64)
-        || artifact.get("sha256").and_then(Value::as_str) != Some(digest.as_str())
-    {
-        return Err(bad());
-    }
-    // Raw artifact bytes: no JSON policy, no re-encoding. A reader that
-    // stopped early already has what it asked for, so it is not a failed
-    // download; any other stdout fault still fails the command.
-    write_stdout(&bytes)?;
-    Ok(true)
-}
-
-fn print_issue_bundle(command: &Commands, org: &str, body: &Value) -> Result<bool> {
-    let Commands::Issue {
-        action: cadence_agent::issue::cli::IssueAction::Bundle { json: false, .. },
-    } = command
-    else {
-        return Ok(false);
-    };
-    let md = cadence_ops::local_assignment::delivery::render_pull_task_bundle_markdown(body, org);
-    write_stdout(md.as_bytes())?;
-    Ok(true)
 }
 
 fn support_receipt(value: &Value) -> bool {
@@ -1726,112 +1578,7 @@ where
             return remote_failure(error);
         }
     };
-    match out {
-        cadence_agent::remote_cli::RemoteAnswer::Ok(mut body) => {
-            // A placement read filter is a client-side projection of the
-            // same derived value, so the hosted read applies it before
-            // printing and recomputes the capacity count it projects.
-            if let Some(want) = placement_of(&command) {
-                retain_by_placement(&mut body, want);
-            }
-            if print_issue_artifact(&command, &body)? {
-                return Ok(0);
-            }
-            if print_issue_bundle(&command, &target.org, &body)? {
-                return Ok(0);
-            }
-            match remote_blob_cat(&target, &command, &body, deadline, wake_timeout) {
-                Ok(true) => return Ok(0),
-                Ok(false) => {}
-                Err(error) => return remote_failure(error),
-            }
-            if wiki_text(&command, &body)? {
-                return Ok(0);
-            }
-            // CAD-2226: a hosted enrollment's only useful output is the
-            // one-time provider link the transport verified. Print it for the
-            // person's own browser — this server-side flow never opens one —
-            // and note that it enrolls the account only.
-            if matches!(
-                &command,
-                Commands::Connection {
-                    action: ConnectionAction::Enroll { .. }
-                }
-            ) {
-                print_json(&hosted_enrollment_document(&body)?);
-                eprint_line(
-                    "Open this one-time link in your own browser; no browser was opened here. \
-                     It enrolls the provider account only — selecting a verified property \
-                     (for example a Search Console site) is not part of enrollment.",
-                );
-                return Ok(0);
-            }
-            if let Commands::Connection {
-                action: ConnectionAction::Whatsapp { action },
-            } = &command
-            {
-                if let Some(hint) = whatsapp_connection_stderr_hint(action, &body) {
-                    eprint_line(&hint);
-                }
-            }
-            if matches!(&command, Commands::Platform { .. }) {
-                for summary in super::platform::platform_human_summary(&body) {
-                    eprint_line(&summary);
-                }
-            }
-            // The ordinary hosted answer is one JSON document under the
-            // shared stdout policy, like a local verb's.
-            let exit = if matches!(
-                &command,
-                Commands::App {
-                    action: AppAction::Call { .. }
-                }
-            ) {
-                app_call_receipt_exit(&body)
-            } else {
-                0
-            };
-            print_json(&body);
-            if exit != 0 {
-                return Err(Error::invalid(
-                    "staged_action_not_applied",
-                    "The staged action was denied or failed; inspect the returned status.",
-                ));
-            }
-            Ok(0)
-        }
-        cadence_agent::remote_cli::RemoteAnswer::Conflict(body) => {
-            // A checked conflict is the remote's "not written" verdict:
-            // print the whole body so the caller resyncs from
-            // `current_rev`/`card`, and exit 5 — the same conflict code
-            // the local write path exits (see `error::EXIT_TABLE`). The
-            // report cannot change that verdict: `print_json` absorbs a
-            // closed consumer instead of panicking.
-            print_json(&body);
-            Ok(5)
-        }
-    }
-}
-
-/// A terminal refusal remains nonzero while the action receipt stays visible.
-fn app_call_receipt_exit(body: &Value) -> i32 {
-    let Some(data) = body.get("data").and_then(Value::as_object) else {
-        return 0;
-    };
-    if data.get("staged").and_then(Value::as_bool) == Some(true)
-        && data
-            .get("actionId")
-            .and_then(Value::as_str)
-            .is_some_and(|id| !id.is_empty())
-        && matches!(
-            data.get("status").and_then(Value::as_str),
-            Some("denied" | "failed")
-        )
-    {
-        3
-    } else {
-        0
-    }
+    answer::render(&command, &target, out, deadline, wake_timeout)
 }
 
 /// The connection acts a hosted org serves, named as the stable command a
@@ -1863,22 +1610,6 @@ fn connection_owner_verb(command: &Commands) -> Option<&'static str> {
         }),
         _ => None,
     }
-}
-
-/// CAD-2226: the user-facing success of a hosted enrollment is the one-time
-/// provider link, and only a link the transport verified. It is printed for
-/// the person's own browser — nothing here opens one, logs it or repeats it.
-fn hosted_enrollment_document(body: &Value) -> Result<Value> {
-    let url = cadence_agent::remote_cli::connection_authorization_url(body).ok_or_else(|| {
-        Error::unknown(
-            "remote connection enrollment returned no usable authorization link — the provider \
-             link may or may not exist. An account appears in `cadence --org <org> connection ls` \
-             only after the provider callback completes, so an empty list does not prove no link \
-             was issued; nothing is retried automatically, and starting again is a deliberate new \
-             enrollment",
-        )
-    })?;
-    Ok(json!({ "entry_url": url }))
 }
 
 /// CAD-1593: `restore` against a remote org. Only `--portable` forms exist
@@ -2100,31 +1831,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn app_call_review_denied_or_failed_staged_calls_exit_nonzero() {
-        for status in ["denied", "failed"] {
-            let receipt = json!({"ok": true, "data": {
-                "staged": true, "actionId": "act_synthetic", "status": status, "replayed": true
-            }});
-            assert_eq!(app_call_receipt_exit(&receipt), 3, "{status}");
-        }
-        for status in ["pending", "applied"] {
-            let receipt = json!({"ok": true, "data": {
-                "staged": true, "actionId": "act_synthetic", "status": status, "replayed": true
-            }});
-            assert_eq!(app_call_receipt_exit(&receipt), 0, "{status}");
-        }
-        assert_eq!(
-            app_call_receipt_exit(&json!({"ok": true, "data": {"status": "failed"}})),
-            0
-        );
-        assert_eq!(
-            app_call_receipt_exit(
-                &json!({"ok": true, "data": {"staged": true, "status": "failed"}})
-            ),
-            0
-        );
-    }
-    #[test]
     fn accept_revise_is_refused_before_any_request_for_a_managed_caller() {
         let target = cadence_agent::remote_cli::RemoteTarget {
             org: "fav-limited".into(),
@@ -2307,26 +2013,6 @@ mod tests {
         assert!(!error.to_string().contains("reconcile"), "{error}");
         assert_eq!(calls.get(), 0, "no remote tracker call");
         assert!(!tracker.exists(), "no local tracker operation");
-    }
-
-    #[test]
-    fn remote_wiki_cat_refuses_a_directory_like_local_cat() {
-        // CAD-1401 repair: a directory is a nonzero refusal (local `wiki cat`
-        // refuses it with or without --meta), never printed as JSON.
-        let dir = json!({"kind": "dir", "path": "global"});
-        for meta in [false, true] {
-            let cat = Commands::Wiki {
-                action: WikiAction::Cat {
-                    path: "global".into(),
-                    meta,
-                    offset: None,
-                    bytes: None,
-                    rev: None,
-                },
-            };
-            let err = wiki_text(&cat, &dir).unwrap_err();
-            assert!(err.to_string().contains("use `wiki ls`"), "{err}");
-        }
     }
 }
 
@@ -2917,51 +2603,6 @@ mod read_contract_tests {
         )
         .unwrap_err();
         assert!(local_err.to_string().contains("--org"), "{local_err}");
-    }
-
-    #[test]
-    fn a_hosted_enrollment_success_is_only_its_validated_link() {
-        let url = "https://provider.example.test/oauth?synthetic=1";
-        let body = json!({"ok": true, "data": {"url": url}});
-        let document = hosted_enrollment_document(&body).expect("a validated HTTPS link succeeds");
-        assert_eq!(document, json!({"entry_url": url}));
-        assert_eq!(
-            document.as_object().unwrap().len(),
-            1,
-            "the link is the only user-facing value, and it is never repeated"
-        );
-        // The opaque query and an explicit valid port are preserved verbatim.
-        for url in [
-            "https://provider.example.test/oauth?a=1&b=%2F&c=two+words",
-            "https://provider.example.test:443/oauth",
-            "https://[2001:db8::1]:8443/oauth",
-        ] {
-            let body = json!({"ok": true, "data": {"url": url}});
-            assert_eq!(
-                hosted_enrollment_document(&body).expect("a valid HTTPS link succeeds"),
-                json!({"entry_url": url})
-            );
-        }
-        for refused in [
-            json!({"ok": true}),
-            json!({"ok": true, "data": {}}),
-            json!({"ok": false, "data": {"url": url}}),
-            json!({"ok": true, "data": {"url": "http://provider.example.test/oauth"}}),
-            json!({"ok": true, "data": {"url": "/oauth"}}),
-            json!({"ok": true, "data": {"url": "https://"}}),
-            json!({"ok": true, "data": {"url": "https://provider.example.test}not"}}),
-            json!({"ok": true, "data": {"url": "https://provider.example.test:notaport/x"}}),
-            json!({"ok": true, "data": {"url": "https://provider.example.test:999999/oauth"}}),
-            json!({"ok": true, "data": {"url": "https://provider.example.test:65536/oauth"}}),
-            json!({"ok": true, "data": {"url": "https://provider.example.test:/oauth"}}),
-            json!({"ok": true, "data": {"url": "https://user:secret@provider.example.test/x"}}),
-            json!({"ok": true, "data": {"url": "https://provider.example.test/\n"}}),
-        ] {
-            assert!(
-                hosted_enrollment_document(&refused).is_err(),
-                "must not report a link it cannot verify: {refused}"
-            );
-        }
     }
 
     #[test]
@@ -5697,75 +5338,6 @@ mod read_contract_tests {
                 "expected refusal for {bad_connect}"
             );
         }
-
-        let linked_pairing_hint = whatsapp_connection_stderr_hint(
-            &WhatsappAction::Connect {
-                provider: WhatsappProviderArg::Linked,
-            },
-            &connect_ok,
-        )
-        .unwrap();
-        assert!(linked_pairing_hint.contains("Cadence WhatsApp Settings"));
-        assert!(linked_pairing_hint
-            .contains("https://alpha.board.example.test/apps/waba?waba=connection&mode=linked"));
-        assert!(linked_pairing_hint.contains("no QR secret is printed"));
-
-        let linked_connected_hint = whatsapp_connection_stderr_hint(
-            &WhatsappAction::Connect {
-                provider: WhatsappProviderArg::Linked,
-            },
-            &json!({"ok": true, "data": {
-                "provider": "linked",
-                "action": "connect",
-                "alreadyConnected": true,
-                "url": "https://alpha.board.example.test/apps/waba?waba=connection&mode=linked"
-            }}),
-        )
-        .unwrap();
-        assert!(linked_connected_hint.contains("already connected"));
-        assert!(linked_connected_hint.contains("$0/mo"));
-
-        assert!(whatsapp_connection_stderr_hint(
-            &WhatsappAction::Connect {
-                provider: WhatsappProviderArg::Linked,
-            },
-            &json!({"ok": true, "data": {
-                "provider": "linked",
-                "action": "connect",
-                "url": "http://insecure.example.test/apps/waba"
-            }}),
-        )
-        .is_none());
-
-        assert!(whatsapp_connection_stderr_hint(
-            &WhatsappAction::Connect {
-                provider: WhatsappProviderArg::Official,
-            },
-            &json!({"ok": true, "data": {
-                "provider": "official",
-                "action": "connect",
-                "url": "https://portal.favcrm.example.test/wa/connect?token=tok"
-            }}),
-        )
-        .is_none());
-
-        assert!(whatsapp_connection_stderr_hint(
-            &WhatsappAction::Rescope { request: None },
-            &json!({"ok": true, "data": {
-                "provider": "official",
-                "action": "rescope",
-                "url": "https://portal.favcrm.example.test/wa/connect?token=tok"
-            }}),
-        )
-        .is_none());
-
-        assert!(whatsapp_connection_stderr_hint(
-            &WhatsappAction::Status {
-                provider: WhatsappProviderArg::Linked
-            },
-            &json!({"ok": true, "data": {"provider": "linked", "state": "connected"}}),
-        )
-        .is_none());
     }
 
     #[test]
