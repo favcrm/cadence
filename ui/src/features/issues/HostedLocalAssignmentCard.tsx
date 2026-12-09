@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Button from "../../ui/Button";
+import Select from "../../ui/Select";
 import { api } from "../../lib/api";
 import { fmtTime } from "../../lib/fmt";
 import { useLocale } from "../../lib/locale";
@@ -333,22 +334,20 @@ export default function HostedLocalAssignmentCard({
               </label>
               <label className="grid gap-1">
                 <span className="slabel">{t("Effort override (optional)")}</span>
-                <select
-                  className="input w-full min-h-[36px]"
-                  value={effort}
+                <Select
+                  full
+                  value={effort ?? ""}
                   disabled={busy}
-                  onChange={(event) => {
-                    setEffort(event.target.value as HostedLocalDispatchSpawnSpec["effort"] | "");
+                  aria-label={t("Effort override (optional)")}
+                  options={[
+                    { value: "", label: t("Keep current effort") },
+                    ...VALID_EFFORT_OPTIONS.map((opt) => ({ value: opt, label: opt })),
+                  ]}
+                  onChange={(next) => {
+                    setEffort(next as HostedLocalDispatchSpawnSpec["effort"] | "");
                     resetOperationKey();
                   }}
-                >
-                  <option value="">{t("Keep current effort")}</option>
-                  {VALID_EFFORT_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
+                />
               </label>
             </div>
           )}

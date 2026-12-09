@@ -331,7 +331,19 @@ export const resources = {
   /** `GET /api/issues/<id>/history` — git-log timeline for the Activity tab. */
   issueHistory: cache.family<string, IssueHistoryEntry[]>(
     "issueHistory",
-    (id) => api.history(id, 40).then((r) => r.history),
+    (id) =>
+      api.history(id, 40).then(
+        (r) => r.history,
+        (err) => {
+          if (
+            (err instanceof ApiError && (err.status === 501 || err.code === "not_implemented")) ||
+            (typeof err === "object" && err !== null && (err as { status?: unknown }).status === 501)
+          ) {
+            return [];
+          }
+          throw err;
+        },
+      ),
     {
       isEmpty: (rows) => rows.length === 0,
       freshMs: 10_000,

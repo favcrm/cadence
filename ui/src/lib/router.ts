@@ -489,7 +489,9 @@ export function readLocation(pathname: string, search: string, storedView?: Proj
   if (matched.screen === "issue") {
     const rawApproval = q.get("approval")?.trim() ?? "";
     const approvalId = rawApproval.length > 0 && rawApproval.length <= 128 ? rawApproval : null;
-    route = { ...matched, tab: parseIssueTab(q.get("tab")), ...(approvalId ? { approvalId } : {}) };
+    const rawTab = q.get("tab");
+    const tab = rawTab ? parseIssueTab(rawTab) : approvalId ? "approve" : "overview";
+    route = { ...matched, tab, ...(approvalId ? { approvalId } : {}) };
   }
   if (route.screen === "wiki") {
     const at = q.get("at");
@@ -734,7 +736,7 @@ export function locationHref(loc: AppLocation, search = "", from: Route | null =
     }
   }
   if (route.screen === "issue") {
-    if (route.tab !== "overview") q.set("tab", route.tab);
+    if (route.tab !== "overview" || route.approvalId) q.set("tab", route.tab);
     if (route.approvalId) q.set("approval", route.approvalId);
     const issueSearch = q.toString();
     return routePath(route) + (issueSearch ? `?${issueSearch}` : "");

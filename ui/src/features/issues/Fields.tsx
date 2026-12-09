@@ -76,6 +76,7 @@ export function Fields({
     () => detail.custom_fields ?? {},
   );
   const [savingField, setSavingField] = useState<SavingField>(null);
+  const [showMoreFields, setShowMoreFields] = useState(false);
   const ownerSavingRef = useRef(false);
   useEffect(() => setOwner(detail.owner ?? ""), [detail.owner, detail.rev]);
   useEffect(() => setCustomDraft(detail.custom_fields ?? {}), [detail.custom_fields, detail.rev]);
@@ -195,6 +196,14 @@ export function Fields({
     />
   );
 
+  const hasPopulatedOptional = Boolean(
+    detail.due_date ||
+      detail.start_date ||
+      detail.work_type ||
+      Object.keys(detail.custom_fields ?? {}).length > 0,
+  );
+  const optionalVisible = showMoreFields || hasPopulatedOptional;
+
   return (
     <section className="issue-fields grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={t("Fields")}>
       <div className="flex items-center justify-between gap-2">
@@ -298,71 +307,86 @@ export function Fields({
           onChange={setEpic}
         />
       </label>
-      <label className="issue-field">
-        <span>{t("Due date")}</span>
-        <input
-          type="date"
-          className="field w-full"
-          value={detail.due_date ?? ""}
-          disabled={readOnly}
-          aria-label={t("Due date")}
-          onChange={(e) => runPatch("due_date", { due_date: e.target.value }, `${detail.id} due date`)}
-        />
-      </label>
-      <label className="issue-field">
-        <span>{t("Start date")}</span>
-        <input
-          type="date"
-          className="field w-full"
-          value={detail.start_date ?? ""}
-          disabled={readOnly}
-          aria-label={t("Start date")}
-          onChange={(e) => runPatch("start_date", { start_date: e.target.value }, `${detail.id} start date`)}
-        />
-      </label>
-      <label className="issue-field">
-        <span>{t("Work type")}</span>
-        <input
-          type="text"
-          className="field w-full"
-          value={detail.work_type ?? ""}
-          disabled={readOnly}
-          placeholder={t("e.g. deliverable, campaign, inspection")}
-          aria-label={t("Work type")}
-          onBlur={(e) => {
-            const next = e.target.value.trim();
-            if ((detail.work_type ?? "") !== next) {
-              runPatch("work_type", { work_type: next }, `${detail.id} work type`);
-            }
-          }}
-        />
-      </label>
-      {customSpecs.map((spec) => (
-        <label key={spec.key} className="issue-field">
-          <span>{t(spec.label)}</span>
-          <input
-            type="text"
-            className="field w-full"
-            value={customDraft[spec.key] ?? ""}
-            disabled={readOnly}
-            placeholder={spec.placeholder ? t(spec.placeholder) : undefined}
-            aria-label={t(spec.label)}
-            data-custom-field={spec.key}
-            onChange={(e) => {
-              const value = e.target.value;
-              setCustomDraft((prev) => ({ ...prev, [spec.key]: value }));
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitCustomFields(customDraft);
-                e.currentTarget.blur();
-              }
-            }}
-            onBlur={() => commitCustomFields(customDraft)}
-          />
-        </label>
-      ))}
+      {optionalVisible && (
+        <>
+          <label className="issue-field">
+            <span>{t("Due date")}</span>
+            <input
+              type="date"
+              className="field w-full"
+              value={detail.due_date ?? ""}
+              disabled={readOnly}
+              aria-label={t("Due date")}
+              onChange={(e) => runPatch("due_date", { due_date: e.target.value }, `${detail.id} due date`)}
+            />
+          </label>
+          <label className="issue-field">
+            <span>{t("Start date")}</span>
+            <input
+              type="date"
+              className="field w-full"
+              value={detail.start_date ?? ""}
+              disabled={readOnly}
+              aria-label={t("Start date")}
+              onChange={(e) => runPatch("start_date", { start_date: e.target.value }, `${detail.id} start date`)}
+            />
+          </label>
+          <label className="issue-field">
+            <span>{t("Work type")}</span>
+            <input
+              type="text"
+              className="field w-full"
+              value={detail.work_type ?? ""}
+              disabled={readOnly}
+              placeholder={t("e.g. deliverable, campaign, inspection")}
+              aria-label={t("Work type")}
+              onBlur={(e) => {
+                const next = e.target.value.trim();
+                if ((detail.work_type ?? "") !== next) {
+                  runPatch("work_type", { work_type: next }, `${detail.id} work type`);
+                }
+              }}
+            />
+          </label>
+          {customSpecs.map((spec) => (
+            <label key={spec.key} className="issue-field">
+              <span>{t(spec.label)}</span>
+              <input
+                type="text"
+                className="field w-full"
+                value={customDraft[spec.key] ?? ""}
+                disabled={readOnly}
+                placeholder={spec.placeholder ? t(spec.placeholder) : undefined}
+                aria-label={t(spec.label)}
+                data-custom-field={spec.key}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setCustomDraft((prev) => ({ ...prev, [spec.key]: value }));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitCustomFields(customDraft);
+                    e.currentTarget.blur();
+                  }
+                }}
+                onBlur={() => commitCustomFields(customDraft)}
+              />
+            </label>
+          ))}
+        </>
+      )}
+      {!hasPopulatedOptional && (
+        <div>
+          <button
+            type="button"
+            className="lnk text-micro bg-transparent border-0 p-0 cursor-pointer"
+            onClick={() => setShowMoreFields((v) => !v)}
+          >
+            {t(showMoreFields ? "Hide dates & type" : "+ Dates & type")}
+          </button>
+        </div>
+      )}
       {detail.commercial && (
         <div className="fin-callout text-micro space-y-1">
           <div className="slabel text-ink-300">{t("Commercials")}</div>

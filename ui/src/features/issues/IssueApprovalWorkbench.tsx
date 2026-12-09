@@ -8,7 +8,7 @@ import SafeLink from "../../ui/SafeLink";
 import { prTarget } from "../home/ApproveHead";
 import { HostedGateBody, useHostedGateActions, useHostedMergeGate } from "../home/HostedMergeGate";
 import DeliverableCard from "./DeliverableCard";
-import { prRef } from "./model";
+import { dedupRefs, prRef } from "./model";
 
 const IMAGE_ARTIFACT_RE = /\.(?:png|jpe?g|webp|gif|svg)$/i;
 const MAX_INLINE_FILES = 8;
@@ -206,14 +206,20 @@ export function IssueApprovalWorkbench({
   const reqExpiresText = formatEpochSeconds(request?.expires_at ?? activeSummary?.expires_at);
   const canRejectRequest = !readOnly && reqState === "pending" && Boolean(request?.id ?? activeSummary?.id);
 
+  const delivRefs = useMemo(
+    () => dedupRefs(detail.refs).filter((r) => r.kind === "url" || r.kind === "note"),
+    [detail.refs],
+  );
+
   if (codeMode && parsedPr) {
     return (
       <section className="iaw-workbench" aria-label={t("Review & approval workbench")}>
-        <div className="iaw-grid">
+        <div className="iaw-stack">
           <div className="iaw-inspector">
             <div className="iaw-pane-head">
               <div className="min-w-0 flex flex-wrap items-center gap-2">
-                <span className="kicker">{t("Inspect real result")}</span>
+                <span className="iaw-step-num num" aria-hidden="true">1</span>
+                <span className="kicker">{t("Step 1 · Inspect real result")}</span>
                 {gate.card?.details.delivery_class && (
                   <span className="pill bg-ink-800 text-ink-300">
                     {gate.card.details.delivery_class}
@@ -372,9 +378,12 @@ export function IssueApprovalWorkbench({
             )}
           </div>
 
-          <aside className="iaw-decision" aria-label={t("Owner decision")}>
+          <section className="iaw-decision" aria-label={t("Owner decision")}>
             <div className="iaw-pane-head">
-              <span className="kicker">{t("Owner decision")}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="iaw-step-num iaw-step-num-action num" aria-hidden="true">2</span>
+                <span className="kicker">{t("Step 2 · Owner decision")}</span>
+              </div>
               {reqCode && <span className="pill bg-ink-800 text-accent num">{reqCode}</span>}
             </div>
 
@@ -445,7 +454,7 @@ export function IssueApprovalWorkbench({
                 )}
               </div>
             )}
-          </aside>
+          </section>
         </div>
       </section>
     );
@@ -466,11 +475,12 @@ export function IssueApprovalWorkbench({
         </div>
       )}
       {deliv ? (
-        <div className="iaw-grid">
+        <div className="iaw-stack">
           <div className="iaw-inspector">
             <div className="iaw-pane-head">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="kicker">{t("Inspect real result")}</span>
+                <span className="iaw-step-num num" aria-hidden="true">1</span>
+                <span className="kicker">{t("Step 1 · Inspect real result")}</span>
                 <span className="pill bg-ink-800 text-ink-300 num">v{deliv.version}</span>
                 <span
                   className={`pill ${deliv.status === "approved" ? "text-ok bg-ink-800" : "text-accent bg-ink-800"}`}
@@ -527,19 +537,42 @@ export function IssueApprovalWorkbench({
                   </ul>
                 </div>
               )}
+
+              {delivRefs.length > 0 && (
+                <div className="iaw-block">
+                  <div className="iaw-block-label">{t("Linked previews & notes")}</div>
+                  <ul className="iaw-file-list m-0 p-0">
+                    {delivRefs.map((ref, idx) => (
+                      <li key={`deliv-ref-${idx}`} className="iaw-file-row">
+                        <span className="iaw-file-status num">{ref.kind}</span>
+                        {ref.url ? (
+                          <SafeLink href={ref.url} className="lnk iaw-file-path">
+                            {ref.label ?? ref.url} ↗
+                          </SafeLink>
+                        ) : (
+                          <span className="iaw-file-path num">{ref.label ?? ref.path}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </div>
 
-          <aside className="iaw-decision" aria-label={t("Owner decision")}>
+          <section className="iaw-decision" aria-label={t("Owner decision")}>
             <div className="iaw-pane-head">
-              <span className="kicker">{t("Owner decision")}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="iaw-step-num iaw-step-num-action num" aria-hidden="true">2</span>
+                <span className="kicker">{t("Step 2 · Owner decision")}</span>
+              </div>
             </div>
             <DeliverableCard
               issue={detail}
               readOnly={readOnly}
               onUpdated={(resp) => onUpdated(resp, `${detail.id} deliverable`)}
             />
-          </aside>
+          </section>
         </div>
       ) : null}
     </section>

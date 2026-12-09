@@ -21,6 +21,10 @@ import { type IssuePageProps as Props } from "./issuePageProps";
 import { ManagedList } from "../wiki/ManagedFileViews";
 import DrawerShell from "../app-shell/shared/DrawerShell";
 import { CodeSurface } from "../../ui/Md";
+import SafeLink from "../../ui/SafeLink";
+import Button from "../../ui/Button";
+import type { Ref } from "../../lib/types";
+import { dedupRefs } from "./model";
 import "./evidence.css";
 
 export type DeliverablePreviewKind = "md" | "html" | "csv" | "pdf";
@@ -522,6 +526,7 @@ export function Evidence({
   id,
   images,
   files,
+  refs = [],
   readOnly,
   onWrite,
   onError,
@@ -530,6 +535,7 @@ export function Evidence({
   id: string;
   images: { name: string; size: number }[];
   files: { name: string; size: number }[];
+  refs?: Ref[];
   /** Read-only hosts (the shared work-item detail) omit the write callbacks. */
   readOnly: boolean;
   onWrite?: Props["onWrite"];
@@ -538,7 +544,12 @@ export function Evidence({
 }) {
   const t = useTranslate();
   const [selected, setSelected] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const linkedRefs = useMemo(
+    () => dedupRefs(refs).filter((r) => r.kind !== "pr"),
+    [refs],
+  );
   const openPreview = (key: string, button: HTMLElement) => {
     button.focus({ preventScroll: true });
     opener.current = button;
@@ -549,20 +560,42 @@ export function Evidence({
     opener.current?.focus({ preventScroll: true });
     opener.current = null;
   };
+  const copyPath = (key: string, text: string) => {
+    if (!navigator.clipboard?.writeText) return;
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
+    }, () => undefined);
+  };
   useEffect(() => onPrivateReadsPaused(() => setSelected(null)), []);
   useEffect(() => { setSelected(null); }, [id]);
-  const empty = images.length === 0 && files.length === 0 ? (
+  const empty = images.length === 0 && files.length === 0 && linkedRefs.length === 0 ? (
     <div className="card min-w-0 px-4 py-8 text-center">
       <div className="text-cardtitle font-semibold text-ink-100">
-        {t("No evidence yet")}
+        {t("No files or links yet")}
       </div>
       <p className="text-secondary text-ink-400 mt-1">
-        {t("Add screenshots, test results, and other supporting files.")}
+        {t("Attach mockups, documents, screenshots, or reference URLs.")}
       </p>
     </div>
   ) : null;
   return (
     <section className="grid min-w-0 gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-ink-850">
+        <div>
+          <h2 className="text-cardtitle font-semibold text-ink-100 m-0">
+            {t("Files & Links")}
+          </h2>
+          <p className="text-micro text-ink-400 m-0 mt-0.5">
+            {t("Uploaded files, visuals, linked notes, and external references in one place.")}
+          </p>
+        </div>
+        {!readOnly && onWrite && onError && (
+          <div className="shrink-0">
+            <Attach id={id} label="+ Attach" size="sm" variant="secondary" onWrite={onWrite} onError={onError} />
+          </div>
+        )}
+      </div>
       {managedFiles ? <ManagedList
         key={id}
         issue={id}
@@ -571,9 +604,9 @@ export function Evidence({
       /> : empty}
       {images.length > 0 && (
         <div className="grid min-w-0 gap-2">
-          <h2 className="text-cardtitle font-semibold text-ink-100 m-0">
-            {t("Screenshots")}
-          </h2>
+          <h3 className="text-label font-semibold text-ink-200 m-0">
+            {t("Visuals & screenshots")}
+          </h3>
           <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {images.map((f) => {
               const displayName = deliverableDisplayName(f.name);
@@ -598,7 +631,7 @@ export function Evidence({
       )}
       {files.length > 0 && (
         <div className="min-w-0">
-          <div className="slabel px-3 pt-2.5">{t("Artifacts")}</div>
+          <div className="slabel px-3 pt-2.5">{t("Uploaded files")}</div>
           <ul className="list-none m-0 p-0 min-w-0">
             {files.map((f) => (
               <FileArtifactRow
@@ -614,8 +647,59 @@ export function Evidence({
           </ul>
         </div>
       )}
-      {!readOnly && onWrite && onError && (
-        <Attach id={id} onWrite={onWrite} onError={onError} />
+      {linkedRefs.length > 0 && (
+        <div className="min-w-0 grid gap-2">
+          <div className="slabel">{t("Linked notes & URLs")}</div>
+          <ul className="list-none m-0 p-0 grid gap-2 min-w-0">
+            {linkedRefs.map((ref, idx) => {
+              const key = `${ref.kind}-${idx}`;
+              const displayLabel = ref.label ?? ref.url ?? ref.path ?? ref.kind;
+              const rawPath = !ref.url ? ref.path : undefined;
+              return (
+                <li
+                  key={key}
+                  className="card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0"
+                >
+                  <div className="min-w-0 flex-1 grid gap-0.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="chip bg-ink-800 text-ink-300 shrink-0">
+                        {ref.kind === "note" ? t("Note") : ref.kind === "url" ? t("URL") : ref.kind}
+                      </span>
+                      {ref.url ? (
+                        <SafeLink className="lnk text-secondary truncate min-w-0" href={ref.url}>
+                          {displayLabel} ↗
+                        </SafeLink>
+                      ) : (
+                        <span className="text-secondary text-ink-100 truncate min-w-0">
+                          {displayLabel}
+                        </span>
+                      )}
+                    </div>
+                    {rawPath && (
+                      <div className="text-micro text-ink-400 num truncate" title={rawPath}>
+                        {rawPath}
+                      </div>
+                    )}
+                    {ref.url && ref.label && ref.label !== ref.url && (
+                      <div className="text-micro text-ink-500 num truncate" title={ref.url}>
+                        {ref.url}
+                      </div>
+                    )}
+                  </div>
+                  {rawPath && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => copyPath(key, rawPath)}
+                    >
+                      {copiedKey === key ? t("Copied") : t("Copy path")}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </section>
   );

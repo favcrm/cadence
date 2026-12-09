@@ -11,6 +11,7 @@ import { WriteGate } from "../auth/WriteGate";
 import { isolate, outcomeOf, type StagedWrite } from "../decisions/stagedWrite";
 import HostedLocalAssignmentCard from "./HostedLocalAssignmentCard";
 import {
+  dedupRefs,
   deployRefs,
   hostedAssignmentText,
   latestHostedAssignment,
@@ -140,6 +141,8 @@ export function WorkResult({
   checksDone,
   checksTotal,
   checklistVisible = true,
+  canEditDescription = false,
+  onEditDescription,
   blocked,
   approvalActive = false,
   hosted = false,
@@ -160,6 +163,8 @@ export function WorkResult({
   checksDone: number;
   checksTotal: number;
   checklistVisible?: boolean;
+  canEditDescription?: boolean;
+  onEditDescription?: () => void;
   blocked: string | null;
   approvalActive?: boolean;
   hosted?: boolean;
@@ -183,6 +188,8 @@ export function WorkResult({
   const merge = mergeState(detail, pr);
   const deploys = deployRefs(detail.refs);
   const artifacts = detail.artifacts ?? [];
+  const dedupedLinkCount = dedupRefs(detail.refs).filter((r) => r.kind !== "pr").length;
+  const totalFilesAndLinks = artifacts.length + dedupedLinkCount;
   const latest = view.latest;
   const verdict = view.verdict;
   const stale = verdict ? verdictStale(verdict, detail) : false;
@@ -197,6 +204,7 @@ export function WorkResult({
   const progress = checksTotal > 0
     ? `${formatNumber(checksDone)} ${t("of")} ${formatNumber(checksTotal)} ${t("checked")}`
     : null;
+  const checkPct = checksTotal > 0 ? Math.min(100, Math.round((checksDone / checksTotal) * 100)) : 0;
   const openChecklist = () => {
     const brief = briefRef.current;
     if (!brief) return;
@@ -442,9 +450,36 @@ export function WorkResult({
         )}
       </section>
 
-      <div ref={briefRef} className="issue-description issue-reader min-w-0 max-w-[84ch] text-body text-ink-300">
-        {children}
-      </div>
+      <section className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-ink-850">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <h2 className="text-cardtitle font-semibold text-ink-100 m-0">
+              {t("Description")}
+            </h2>
+            {progress !== null && checklistVisible && (
+              <button
+                type="button"
+                className="inline-flex items-center gap-2 text-label text-ink-400 hover:text-ink-200 bg-transparent border-0 p-0 cursor-pointer"
+                aria-label={`${t("Acceptance checks")}: ${progress}`}
+                onClick={openChecklist}
+              >
+                <span className="issue-progress-track" aria-hidden="true">
+                  <span className="issue-progress-fill" style={{ width: `${checkPct}%` }} />
+                </span>
+                <span className="num">{formatNumber(checksDone)}/{formatNumber(checksTotal)}</span>
+              </button>
+            )}
+          </div>
+          {canEditDescription && onEditDescription && checklistVisible && (
+            <Button size="sm" variant="ghost" onClick={onEditDescription}>
+              {t("Edit")}
+            </Button>
+          )}
+        </div>
+        <div ref={briefRef} className="issue-description issue-reader min-w-0 max-w-[82ch] text-body text-ink-300">
+          {children}
+        </div>
+      </section>
 
       <section className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -519,7 +554,7 @@ export function WorkResult({
           </>
         ) : !approvalActive ? (
           <p className="text-secondary text-ink-400 m-0">
-            {t("No worker report yet. The agent's own statement will appear here when it files one — it is not an operator approval.")}
+            {t("No worker report recorded yet.")}
           </p>
         ) : null}
         {(pr || latest?.pr || deploys.length > 0) && (
@@ -557,7 +592,9 @@ export function WorkResult({
             </Button>
           )}
           <Link className="lnk text-secondary" href={tabHref("evidence")}>
-            {artifacts.length ? `${t("Evidence")} (${formatNumber(artifacts.length)})` : t("Open evidence")}
+            {totalFilesAndLinks > 0
+              ? `${t("Files & Links")} (${formatNumber(totalFilesAndLinks)})`
+              : t("Open Files & Links")}
           </Link>
         </div>
         {laneView && composerBlocked(laneView.state) && (
@@ -578,20 +615,34 @@ export function WorkResult({
         <h2 id={verificationId} tabIndex={-1} className="text-cardtitle font-semibold text-ink-100 m-0">
           {t("Verification")}
         </h2>
-        <ul className="issue-checks m-0 p-0 grid gap-2.5">
-          {rows.map((row) => (
-            <li key={row.title} className="flex gap-2.5 items-start">
-              <span
-                className={`issue-check-dot mt-1.5 ${TONE_DOT[row.tone]}`}
-                aria-hidden="true"
-              />
-              <div className="min-w-0">
-                <strong className="text-ink-200">{row.title}</strong>
-                <div className="text-secondary text-ink-400 m-0">{row.detail}</div>
-              </div>
-            </li>
-          ))}
-        </ul>
+        {!latest &&
+        !(latestAssignment && (latestAssignment.text || latestAssignment.deliverable)) &&
+        !verdict &&
+        merge.kind === "none" &&
+        deploys.length === 0 &&
+        approvalHeads.length === 0 &&
+        stagedMatches.length === 0 &&
+        linkedRows.length === 0 &&
+        checksTotal === 0 ? (
+          <p className="text-secondary text-ink-400 m-0">
+            {t("No verification runs or approvals recorded yet.")}
+          </p>
+        ) : (
+          <ul className="issue-checks m-0 p-0 grid gap-2.5">
+            {rows.map((row) => (
+              <li key={row.title} className="flex gap-2.5 items-start">
+                <span
+                  className={`issue-check-dot mt-1.5 ${TONE_DOT[row.tone]}`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <strong className="text-ink-200">{row.title}</strong>
+                  <div className="text-secondary text-ink-400 m-0">{row.detail}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   );
