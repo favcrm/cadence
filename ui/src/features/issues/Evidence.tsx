@@ -24,7 +24,7 @@ import { CodeSurface } from "../../ui/Md";
 import SafeLink from "../../ui/SafeLink";
 import Button from "../../ui/Button";
 import type { Ref } from "../../lib/types";
-import { dedupRefs } from "./model";
+import { nonPrDedupRefs } from "./model";
 import "./evidence.css";
 
 export type DeliverablePreviewKind = "md" | "html" | "csv" | "pdf";
@@ -546,10 +546,8 @@ export function Evidence({
   const [selected, setSelected] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const linkedRefs = useMemo(
-    () => dedupRefs(refs).filter((r) => r.kind !== "pr"),
-    [refs],
-  );
+  const copyTimerRef = useRef<number | null>(null);
+  const linkedRefs = useMemo(() => nonPrDedupRefs(refs), [refs]);
   const openPreview = (key: string, button: HTMLElement) => {
     button.focus({ preventScroll: true });
     opener.current = button;
@@ -564,9 +562,16 @@ export function Evidence({
     if (!navigator.clipboard?.writeText) return;
     void navigator.clipboard.writeText(text).then(() => {
       setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedKey((cur) => (cur === key ? null : cur));
+      }, 1500);
     }, () => undefined);
   };
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  }, []);
   useEffect(() => onPrivateReadsPaused(() => setSelected(null)), []);
   useEffect(() => { setSelected(null); }, [id]);
   const empty = images.length === 0 && files.length === 0 && linkedRefs.length === 0 ? (

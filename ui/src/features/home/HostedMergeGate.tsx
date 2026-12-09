@@ -485,7 +485,7 @@ export function useHostedGateActions(params: {
       setNotice(`${t(receipt.duplicate ? "Managed review run already accepted." : "Managed review run accepted.")} ${receipt.run_id}`);
       onChange?.();
       void resources.overview.refresh();
-      void resources.issue(target.issue).refresh();
+      void resources.issue(target.issue).invalidate();
       await gate.refresh();
     } catch (err) {
       setError(hostedGateRefusal(err, t));
@@ -546,7 +546,7 @@ export function useHostedGateActions(params: {
           : t("Merge request accepted; the PR is not yet queued."));
       onChange?.();
       void resources.overview.refresh();
-      if (card.issue) void resources.issue(card.issue).refresh();
+      if (card.issue) void resources.issue(card.issue).invalidate();
       await gate.refresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 403 && err.code === "step_up_required") {
@@ -629,7 +629,7 @@ export function useHostedGateActions(params: {
             : t("Merge stopped and approval revoked."),
         );
         void resources.overview.refresh();
-        if (card.issue) void resources.issue(card.issue).refresh();
+        if (card.issue) void resources.issue(card.issue).invalidate();
         await gate.refresh();
       } catch (err) {
         setError(hostedGateRefusal(err, t));
@@ -656,7 +656,7 @@ export function useHostedGateActions(params: {
         });
         setSendBackOpen(() => false);
         void resources.overview.refresh();
-        if (card.issue) void resources.issue(card.issue).refresh();
+        if (card.issue) void resources.issue(card.issue).invalidate();
         onSentBack?.(reason);
         setNotice(
           res.outcome === "already_merged"

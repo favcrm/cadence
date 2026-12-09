@@ -14,6 +14,7 @@ import {
   laneFollowsStream,
   navMatches,
   NO_ACCEPTANCE,
+  nonPrDedupRefs,
   parseIssueTab,
   peekSummary,
   refreshIssueIds,
@@ -195,12 +196,14 @@ equal(parseIssueTab("approve"), "approve", "approve tab parses");
 equal(issuePath("cadence", "CAD-1", "approve"), "/projects/cadence/issues/CAD-1?tab=approve", "approve tab href");
 
 const dupRefs = dedupRefs([
+  { kind: "pr", url: "https://github.com/favcrm/cadence/pull/2488", label: "PR #2488" },
   { kind: "url", url: "https://github.com/favcrm/cadence/actions/runs/1", label: "CI run" },
   { kind: "url", url: "https://github.com/favcrm/cadence/actions/runs/1" },
   { kind: "note", path: "/var/www/agent-notes/2026-verdict.md", label: "Standards verdict" },
   { kind: "note", path: "/var/www/agent-notes/2026-verdict.md" },
 ]);
-equal(dupRefs.length, 2, "dedupRefs deduplicates duplicate URLs and notes");
+equal(dupRefs.length, 3, "dedupRefs deduplicates duplicate URLs and notes");
+equal(nonPrDedupRefs(dupRefs).length, 2, "nonPrDedupRefs omits PR refs while preserving deduped notes and URLs");
 equal(ciRunUrlRefs(dupRefs).length, 1, "ciRunUrlRefs identifies CI run URL");
 equal(verdictNoteRefs(dupRefs).length, 1, "verdictNoteRefs extracts verdict note");
 

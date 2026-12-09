@@ -11,12 +11,12 @@ import { WriteGate } from "../auth/WriteGate";
 import { isolate, outcomeOf, type StagedWrite } from "../decisions/stagedWrite";
 import HostedLocalAssignmentCard from "./HostedLocalAssignmentCard";
 import {
-  dedupRefs,
   deployRefs,
   hostedAssignmentText,
   latestHostedAssignment,
   matchingStagedActions,
   mergeState,
+  nonPrDedupRefs,
   prRef,
   reportView,
   shownLinks,
@@ -188,7 +188,7 @@ export function WorkResult({
   const merge = mergeState(detail, pr);
   const deploys = deployRefs(detail.refs);
   const artifacts = detail.artifacts ?? [];
-  const dedupedLinkCount = dedupRefs(detail.refs).filter((r) => r.kind !== "pr").length;
+  const dedupedLinkCount = nonPrDedupRefs(detail.refs).length;
   const totalFilesAndLinks = artifacts.length + dedupedLinkCount;
   const latest = view.latest;
   const verdict = view.verdict;

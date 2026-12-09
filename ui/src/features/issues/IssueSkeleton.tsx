@@ -3,6 +3,180 @@ import type { IssueCard } from "../../lib/types";
 import { PRIORITY_CHIP, STATUS_CHIP } from "./chips";
 import type { IssueTab } from "./model";
 
+const SKELETON_TABS: { id: IssueTab; width: string; badgeWidth?: string }[] = [
+  { id: "overview", width: "4.25rem" },
+  { id: "approve", width: "6.5rem", badgeWidth: "2.75rem" },
+  { id: "activity", width: "3.75rem", badgeWidth: "1.5rem" },
+  { id: "pr", width: "5.25rem" },
+  { id: "evidence", width: "5.5rem", badgeWidth: "1.5rem" },
+];
+
+function SkelBar({ width, height, className = "" }: { width: string; height: string; className?: string }) {
+  return (
+    <span
+      className={`issue-skel-bar issue-skel-pulse ${className}`.trim()}
+      style={{ width, height }}
+    />
+  );
+}
+
+/**
+ * Step 1 -> Step 2 skeleton for the dedicated Review & Approve workbench.
+ * Pass `embedded` when rendered inside Step 1 while live PR gate data loads.
+ */
+export function ApprovalWorkbenchSkeleton({ embedded = false }: { embedded?: boolean }) {
+  const { t } = useLocale();
+  if (embedded) {
+    return (
+      <div className="iaw-sections issue-skeleton-surface" role="status">
+        <span className="sr-only">{t("Loading live PR inspection…")}</span>
+        <div className="iaw-block grid gap-2" aria-hidden="true">
+          <SkelBar width="5.5rem" height="0.7rem" />
+          <SkelBar width="92%" height="0.85rem" />
+          <SkelBar width="74%" height="0.85rem" />
+        </div>
+        <div className="iaw-block grid gap-2" aria-hidden="true">
+          <SkelBar width="7rem" height="0.7rem" />
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-2">
+              <SkelBar width="1.25rem" height="1rem" />
+              <SkelBar width={i === 1 ? "64%" : "78%"} height="0.85rem" />
+            </div>
+          ))}
+        </div>
+        <div className="iaw-block grid gap-2" aria-hidden="true">
+          <SkelBar width="4.5rem" height="0.7rem" />
+          <div className="flex flex-wrap gap-1.5">
+            <span className="issue-skel-chip issue-skel-pulse" style={{ width: "6.5rem" }} />
+            <span className="issue-skel-chip issue-skel-pulse" style={{ width: "5.25rem" }} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="iaw-workbench">
+      <div className="iaw-stack">
+        <div className="iaw-inspector">
+          <div className="iaw-pane-head">
+            <div className="flex items-center gap-2">
+              <span className="issue-skel-chip issue-skel-pulse" style={{ width: "1.375rem" }} />
+              <SkelBar width="9.5rem" height="0.85rem" />
+              <span className="issue-skel-chip issue-skel-pulse" style={{ width: "3.25rem" }} />
+            </div>
+            <SkelBar width="4.5rem" height="0.85rem" />
+          </div>
+          <div className="iaw-pr-banner grid gap-1.5">
+            <SkelBar width="min(24rem, 75%)" height="1.15rem" />
+            <SkelBar width="14rem" height="0.75rem" />
+          </div>
+          <ApprovalWorkbenchSkeleton embedded />
+        </div>
+
+        <section className="iaw-decision" aria-hidden="true">
+          <div className="iaw-pane-head">
+            <div className="flex items-center gap-2">
+              <span className="issue-skel-chip issue-skel-pulse" style={{ width: "1.375rem" }} />
+              <SkelBar width="8.5rem" height="0.85rem" />
+            </div>
+            <span className="issue-skel-chip issue-skel-pulse" style={{ width: "5.25rem" }} />
+          </div>
+          <div className="grid gap-3">
+            <div className="iaw-req-summary grid gap-1.5">
+              <SkelBar width="5rem" height="0.7rem" />
+              <SkelBar width="80%" height="0.85rem" />
+            </div>
+            <div className="grid gap-2">
+              <SkelBar width="58%" height="0.85rem" />
+              <SkelBar width="48%" height="0.85rem" />
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <SkelBar width="8.5rem" height="2rem" />
+              <SkelBar width="6.5rem" height="2rem" />
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function OverviewSkeletonBody() {
+  return (
+    <div className="issue-overview grid grid-cols-[minmax(0,1fr)] gap-6">
+      <section className="grid gap-1.5">
+        <SkelBar width="5rem" height="0.8rem" />
+        <SkelBar width="min(26rem, 80%)" height="1.15rem" />
+        <div className="flex items-center gap-3 pt-0.5">
+          <SkelBar width="4.5rem" height="0.8rem" />
+          <SkelBar width="5rem" height="0.8rem" />
+        </div>
+        <SkelBar width="10rem" height="0.8rem" />
+      </section>
+
+      <section className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
+        <div className="flex items-center justify-between gap-2 pb-1 border-b border-ink-850">
+          <div className="flex items-center gap-3">
+            <SkelBar width="5.5rem" height="1.05rem" />
+            <SkelBar width="3.5rem" height="0.35rem" />
+          </div>
+          <SkelBar width="3rem" height="1.5rem" />
+        </div>
+        <div className="grid gap-2 max-w-[82ch]">
+          <SkelBar width="92%" height="0.9rem" />
+          <SkelBar width="86%" height="0.9rem" />
+          <SkelBar width="64%" height="0.9rem" />
+          <div className="grid gap-2 pt-2">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex items-center gap-2">
+                <SkelBar width="0.9rem" height="0.9rem" />
+                <SkelBar width={i === 1 ? "58%" : "72%"} height="0.85rem" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="grid gap-2">
+        <SkelBar width="4rem" height="1.05rem" />
+        <SkelBar width="14rem" height="0.85rem" />
+        <SkelBar width="7rem" height="0.8rem" />
+      </section>
+
+      <section className="grid gap-2">
+        <SkelBar width="5.5rem" height="1.05rem" />
+        <SkelBar width="16rem" height="0.85rem" />
+      </section>
+    </div>
+  );
+}
+
+function FilesLinksSkeletonBody() {
+  return (
+    <section className="grid min-w-0 gap-4">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-ink-850">
+        <div className="grid gap-1">
+          <SkelBar width="6.5rem" height="1.05rem" />
+          <SkelBar width="min(22rem, 70vw)" height="0.75rem" />
+        </div>
+        <SkelBar width="4.75rem" height="1.75rem" />
+      </div>
+      <div className="grid gap-2">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="card px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <span className="issue-skel-chip issue-skel-pulse" style={{ width: "2.75rem" }} />
+              <SkelBar width={i === 1 ? "48%" : "64%"} height="0.85rem" />
+            </div>
+            <SkelBar width="3.5rem" height="0.8rem" />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function IssuePageSkeleton({
   id,
   project,
@@ -17,6 +191,11 @@ export function IssuePageSkeleton({
   tab: IssueTab;
 }) {
   const { t } = useLocale();
+  const visibleSkeletonTabs = SKELETON_TABS.filter((item) => {
+    if (item.id === "approve") return tab === "approve" || Boolean(card?.pending_approval);
+    return true;
+  });
+
   return (
     <div className="issue-workspace flex flex-col min-w-0" data-issue-page={id}>
       <div role="status" data-read-state="issue" className="sr-only">
@@ -51,94 +230,91 @@ export function IssuePageSkeleton({
                     {card.parent ?? card.component}
                   </span>
                 )}
+                {(card.tags ?? []).map((tag) => (
+                  <span key={tag} className="chip bg-ink-850 text-ink-300 border border-ink-800">
+                    #{tag}
+                  </span>
+                ))}
               </div>
             </>
           ) : (
             <div className="issue-skeleton-surface mt-1.5 grid gap-2" aria-hidden="true">
-              <span
-                className="issue-skel-bar issue-skel-pulse"
-                style={{ width: "min(28rem, 72vw)", height: "1.625rem" }}
-              />
+              <SkelBar width="min(28rem, 72vw)" height="1.625rem" />
               <div className="flex flex-wrap items-center gap-2">
                 <span className="issue-skel-chip issue-skel-pulse" style={{ width: "4.5rem" }} />
                 <span className="issue-skel-chip issue-skel-pulse" style={{ width: "2.75rem" }} />
-                <span className="issue-skel-chip issue-skel-pulse" style={{ width: "5.5rem" }} />
+                <span className="issue-skel-chip issue-skel-pulse" style={{ width: "4.75rem" }} />
               </div>
             </div>
           )}
         </div>
         <div className="issue-skeleton-surface flex items-center gap-2 sm:ml-auto" aria-hidden="true">
-          <span className="issue-skel-bar issue-skel-pulse" style={{ width: "5.5rem", height: "2rem" }} />
+          <SkelBar width="5.5rem" height="2rem" />
         </div>
       </header>
 
       <div
-        className="issue-skeleton-surface px-4 lg:px-8 mt-3 border-b border-ink-700 flex items-center gap-5 pb-2.5"
+        className="issue-skeleton-surface section-nav px-4 lg:px-8 mt-3"
         aria-hidden="true"
       >
-        <span className="issue-skel-bar issue-skel-pulse" style={{ width: "4.5rem", height: "0.9rem" }} />
-        <span className="issue-skel-bar issue-skel-pulse" style={{ width: "4rem", height: "0.9rem" }} />
-        <span className="issue-skel-bar issue-skel-pulse" style={{ width: "5.5rem", height: "0.9rem" }} />
-        <span className="issue-skel-bar issue-skel-pulse" style={{ width: "4.5rem", height: "0.9rem" }} />
+        {visibleSkeletonTabs.map((item) => (
+          <div
+            key={item.id}
+            className="section-nav-link gap-1.5"
+            style={tab === item.id ? { borderBottomColor: "var(--color-accent)" } : undefined}
+          >
+            <SkelBar width={item.width} height="0.85rem" />
+            {item.badgeWidth && (
+              <span className="issue-skel-chip issue-skel-pulse" style={{ width: item.badgeWidth, height: "1.125rem" }} />
+            )}
+          </div>
+        ))}
       </div>
 
       <div
-        className="issue-skeleton-surface grid grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_340px] items-start"
+        className="issue-skeleton-surface grid grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_320px] items-start"
         aria-hidden="true"
       >
-        <main className="min-w-0 px-4 lg:px-8 py-5 grid grid-cols-[minmax(0,1fr)] gap-4">
-          {tab === "activity" ? (
-            <ActivitySkeletonList />
+        <main className="min-w-0 px-4 lg:px-8 py-5 grid grid-cols-[minmax(0,1fr)] gap-5">
+          {tab === "approve" ? (
+            <ApprovalWorkbenchSkeleton />
+          ) : tab === "activity" ? (
+            <ActivitySkeletonList includeHeader />
+          ) : tab === "evidence" ? (
+            <FilesLinksSkeletonBody />
           ) : tab === "overview" ? (
-            <>
-              <div className="card p-4 grid gap-2.5">
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "38%", height: "0.9rem" }} />
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "52%", height: "0.9rem" }} />
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "74%", height: "0.9rem" }} />
-              </div>
-              <div className="card p-4 grid gap-3">
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "6rem", height: "1.1rem" }} />
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "86%", height: "0.9rem" }} />
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "68%", height: "0.9rem" }} />
-                <div className="flex gap-2 pt-1">
-                  <span className="issue-skel-bar issue-skel-pulse" style={{ width: "6.5rem", height: "2rem" }} />
-                  <span className="issue-skel-bar issue-skel-pulse" style={{ width: "7rem", height: "2rem" }} />
-                </div>
-              </div>
-              <div className="grid gap-2.5 pt-1">
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "92%", height: "0.9rem" }} />
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "84%", height: "0.9rem" }} />
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "62%", height: "0.9rem" }} />
-              </div>
-            </>
+            <OverviewSkeletonBody />
           ) : (
-            <>
+            <div className="grid gap-4">
               <div className="card p-4 grid gap-3">
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "9rem", height: "1.1rem" }} />
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "78%", height: "0.9rem" }} />
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "54%", height: "0.9rem" }} />
+                <SkelBar width="9rem" height="1.1rem" />
+                <SkelBar width="78%" height="0.9rem" />
+                <SkelBar width="54%" height="0.9rem" />
               </div>
               <div className="card p-4 grid gap-3">
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "7rem", height: "1rem" }} />
-                <span className="issue-skel-bar issue-skel-pulse" style={{ width: "90%", height: "3.5rem" }} />
+                <SkelBar width="7rem" height="1rem" />
+                <SkelBar width="90%" height="3.5rem" />
               </div>
-            </>
+            </div>
           )}
         </main>
 
-        <aside className="issue-context grid grid-cols-[minmax(0,1fr)] gap-5 px-4 lg:px-8 xl:px-6 xl:pr-8 py-5 xl:border-l xl:border-ink-700 min-w-0">
+        <aside className="issue-context grid grid-cols-[minmax(0,1fr)] gap-5 px-4 lg:px-8 xl:px-6 xl:pr-8 py-5 xl:border-l xl:border-ink-850 min-w-0">
           {!hosted && <LaneCardSkeletonBody />}
           <section className="issue-fields grid grid-cols-[minmax(0,1fr)] gap-3">
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "3.5rem", height: "0.75rem" }} />
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "100%", height: "2rem" }} />
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "100%", height: "2rem" }} />
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "100%", height: "2rem" }} />
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "100%", height: "2rem" }} />
+            <SkelBar width="3.5rem" height="0.95rem" />
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="issue-field">
+                <SkelBar width="3.25rem" height="0.8rem" />
+                <SkelBar width="100%" height="1.75rem" />
+              </div>
+            ))}
+            <SkelBar width="6.25rem" height="0.75rem" />
           </section>
           <section className="grid gap-2.5">
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "3rem", height: "0.75rem" }} />
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "76%", height: "0.9rem" }} />
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "62%", height: "0.9rem" }} />
+            <SkelBar width="4.5rem" height="0.95rem" />
+            <SkelBar width="76%" height="0.85rem" />
+            <SkelBar width="100%" height="2rem" />
           </section>
         </aside>
       </div>
@@ -150,14 +326,14 @@ function LaneCardSkeletonBody() {
   return (
     <section className="card p-4 grid gap-3">
       <div className="flex items-center gap-2">
-        <span className="issue-skel-bar issue-skel-pulse" style={{ width: "3.5rem", height: "1rem" }} />
+        <SkelBar width="3.5rem" height="1rem" />
         <span className="issue-skel-chip issue-skel-pulse" style={{ width: "3.5rem" }} />
       </div>
       <div className="grid gap-2">
-        <span className="issue-skel-bar issue-skel-pulse" style={{ width: "70%", height: "0.85rem" }} />
-        <span className="issue-skel-bar issue-skel-pulse" style={{ width: "55%", height: "0.85rem" }} />
-        <span className="issue-skel-bar issue-skel-pulse" style={{ width: "82%", height: "0.85rem" }} />
-        <span className="issue-skel-bar issue-skel-pulse" style={{ width: "60%", height: "0.85rem" }} />
+        <SkelBar width="70%" height="0.85rem" />
+        <SkelBar width="55%" height="0.85rem" />
+        <SkelBar width="82%" height="0.85rem" />
+        <SkelBar width="60%" height="0.85rem" />
       </div>
     </section>
   );
@@ -175,9 +351,30 @@ export function LaneCardSkeleton() {
   );
 }
 
-function ActivitySkeletonList() {
+function ActivitySkeletonList({ includeHeader = false }: { includeHeader?: boolean }) {
   return (
     <div className="grid gap-4">
+      {includeHeader && (
+        <>
+          <div className="issue-activity-pinned grid gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="issue-skel-chip issue-skel-pulse" style={{ width: "5.25rem" }} />
+                <SkelBar width="6rem" height="0.85rem" />
+              </div>
+              <SkelBar width="2.75rem" height="0.8rem" />
+            </div>
+            <SkelBar width="78%" height="0.85rem" />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SkelBar width="8.5rem" height="1.05rem" />
+            <div className="flex items-center gap-2">
+              <SkelBar width="9.5rem" height="1.85rem" />
+              <SkelBar width="6.5rem" height="1.75rem" />
+            </div>
+          </div>
+        </>
+      )}
       {[0, 1, 2].map((index) => (
         <div key={index} className="relative pl-5 pb-3 grid gap-1.5">
           <span
@@ -185,13 +382,10 @@ function ActivitySkeletonList() {
             style={{ width: "0.5rem", height: "0.5rem", borderRadius: "999px" }}
           />
           <div className="flex items-center justify-between gap-3">
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "7rem", height: "0.9rem" }} />
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "5.5rem", height: "0.75rem" }} />
+            <SkelBar width="7rem" height="0.9rem" />
+            <SkelBar width="5.5rem" height="0.75rem" />
           </div>
-          <span
-            className="issue-skel-bar issue-skel-pulse"
-            style={{ width: index === 1 ? "64%" : "82%", height: "0.85rem" }}
-          />
+          <SkelBar width={index === 1 ? "64%" : "82%"} height="0.85rem" />
         </div>
       ))}
     </div>
@@ -219,11 +413,8 @@ export function ConversationSkeleton() {
         {[0, 1, 2].map((index) => (
           <div key={index} className="grid gap-1.5">
             <span className="issue-skel-chip issue-skel-pulse" style={{ width: "4rem" }} />
-            <span
-              className="issue-skel-bar issue-skel-pulse"
-              style={{ width: index === 1 ? "72%" : "88%", height: "0.9rem" }}
-            />
-            <span className="issue-skel-bar issue-skel-pulse" style={{ width: "52%", height: "0.9rem" }} />
+            <SkelBar width={index === 1 ? "72%" : "88%"} height="0.9rem" />
+            <SkelBar width="52%" height="0.9rem" />
           </div>
         ))}
       </div>

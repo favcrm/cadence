@@ -138,7 +138,7 @@
   border-color: var(--color-ink-700);
 }
 .issue-skeleton-surface {
-  animation: issue-skel-reveal 160ms ease-out 120ms both;
+  animation: issue-skel-reveal 160ms ease-out 100ms both;
 }
 .issue-skel-bar {
   display: block;
@@ -154,15 +154,22 @@
   background: var(--color-ink-800);
 }
 .issue-skel-pulse {
-  animation: issue-skel-pulse 1.6s ease-in-out infinite;
+  background: linear-gradient(
+    90deg,
+    var(--color-ink-850) 25%,
+    var(--color-ink-800) 50%,
+    var(--color-ink-850) 75%
+  );
+  background-size: 200% 100%;
+  animation: issue-skel-shimmer 1.5s ease-in-out infinite;
 }
 @keyframes issue-skel-reveal {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-@keyframes issue-skel-pulse {
-  0%, 100% { opacity: 0.55; }
-  50% { opacity: 1; }
+@keyframes issue-skel-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .issue-skeleton-surface {
@@ -171,6 +178,7 @@
   }
   .issue-skel-pulse {
     animation: none;
+    background: var(--color-ink-800);
   }
 }
 @media (max-width: 640px) {

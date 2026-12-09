@@ -473,6 +473,11 @@ export function dedupRefs(refs: readonly Ref[] | null | undefined): Ref[] {
   return out;
 }
 
+/** Non-PR deduplicated refs (URLs, notes, deploy/other links) shown in Files & Links. */
+export function nonPrDedupRefs(refs: readonly Ref[] | null | undefined): Ref[] {
+  return dedupRefs(refs).filter((r) => r.kind !== "pr");
+}
+
 const VERDICT_NOTE_RE = /(?:verdict|review|standards|spec)/i;
 const CI_URL_RE = /(?:github\.com\/[^/]+\/[^/]+\/actions\/runs\/|checks-run)/i;
 

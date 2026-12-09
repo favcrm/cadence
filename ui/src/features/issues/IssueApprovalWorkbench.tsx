@@ -8,6 +8,7 @@ import SafeLink from "../../ui/SafeLink";
 import { prTarget } from "../home/ApproveHead";
 import { HostedGateBody, useHostedGateActions, useHostedMergeGate } from "../home/HostedMergeGate";
 import DeliverableCard from "./DeliverableCard";
+import { ApprovalWorkbenchSkeleton } from "./IssueSkeleton";
 import { dedupRefs, prRef } from "./model";
 
 const IMAGE_ARTIFACT_RE = /\.(?:png|jpe?g|webp|gif|svg)$/i;
@@ -156,12 +157,12 @@ export function IssueApprovalWorkbench({
     block: readOnly,
     onSentBack: () => {
       if (lookupId && hosted) void loadRequest(lookupId);
-      onRefresh();
+      if (gate.card?.issue !== detail.id) onRefresh();
     },
     target: managedTarget,
     onChange: () => {
       if (lookupId && hosted) void loadRequest(lookupId);
-      onRefresh();
+      if (gate.card?.issue !== detail.id) onRefresh();
     },
   });
 
@@ -260,7 +261,7 @@ export function IssueApprovalWorkbench({
             </div>
 
             {gate.loading && !gate.card ? (
-              <p className="text-secondary text-ink-400 m-0">{t("Loading live PR inspection…")}</p>
+              <ApprovalWorkbenchSkeleton embedded />
             ) : (
               <div className="iaw-sections">
                 {prBodyExcerpt && (

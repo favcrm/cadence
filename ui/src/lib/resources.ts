@@ -3,6 +3,7 @@ import { errorMessage } from "./apiError";
 import { normalizeAgentsPayload } from "./agentOn";
 import { myWorkApiQuery, myWorkViewKey, type MyWorkView } from "./myWorkQuery";
 import { QueryCache, type Resource } from "./cache";
+import { isHistoryUnsupportedError } from "../features/issues/model";
 import { loadThread, type PageReader, type ThreadState } from "../features/home/thread";
 import { onPrivateReadsPaused, onPrivateSessionReset, privateFetch, privateReadsAllowed, usingPrivateOperation } from "./privateSession";
 import { sessionHeaders } from "./sessionKey";
@@ -335,10 +336,7 @@ export const resources = {
       api.history(id, 40).then(
         (r) => r.history,
         (err) => {
-          if (
-            (err instanceof ApiError && (err.status === 501 || err.code === "not_implemented")) ||
-            (typeof err === "object" && err !== null && (err as { status?: unknown }).status === 501)
-          ) {
+          if (isHistoryUnsupportedError(err)) {
             return [];
           }
           throw err;
