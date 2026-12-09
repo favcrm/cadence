@@ -58,6 +58,18 @@ compile. The sandbox lifecycle, snapshot and quota are in
 [DEV-CYCLE.md](docs/DEV-CYCLE.md) ("One entry point, executed on Boat").
 Required CI, review and operator approval stay authoritative.
 
+The `cadence-agent` dev profile reuses compiler state between edits. Each
+worktree keeps its own incremental state, so repeated checks trade disk space
+for faster rebuilds. Use `CARGO_INCREMENTAL=0` on the Cargo invocation for a
+one-off check or when disk is constrained:
+
+```sh
+scripts/boat-build -- env CARGO_INCREMENTAL=0 cargo check --locked -p cadence-agent --lib
+```
+
+Opting out does not remove existing incremental artifacts. Dependency, test,
+CI and release builds keep their existing non-incremental settings.
+
 A local compile is the exception, for a binary that has to run here (`cargo
 run`, a board smoke, a release artifact). It still takes a build slot and
 `CARGO_BUILD_JOBS=4`. `CADENCE_PRE_PUSH_LOCAL=1` is the emergency path for
