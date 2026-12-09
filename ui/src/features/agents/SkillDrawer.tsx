@@ -6,7 +6,13 @@ import Button from "../../ui/Button";
 import type { ToastMsg } from "../../ui/Toast";
 import ConfirmDialog from "../app-shell/shared/ConfirmDialog";
 import DrawerShell, { type DrawerTab } from "../app-shell/shared/DrawerShell";
-import { ApproveAssignPicker, FilesPanel, InstructionsPanel, OverviewPanel, SkillDraftForm, UsedByPanel } from "./SkillPanels";
+import { ApproveAssignPicker, FilesPanel, InstructionsPanel, OverviewPanel, SkillDraftForm, SkillSafetyPanel, UsedByPanel } from "./SkillPanels";
+import {
+  hasRequiredDryRunOutboundBlocks,
+  isDryRunPassedForRevision,
+  scanWorkspaceSkill,
+  type SkillDryRunReceipt,
+} from "./skillSafety";
 import {
   assignSkillToProfiles,
   editableReferences,
@@ -112,6 +118,8 @@ export function SkillDrawer({
   const [notice, setNotice] = useState<{ text: string; user: WorkspaceSkillUser } | null>(null);
   const [roster, setRoster] = useState<WorkspaceAgentProfile[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [dryRunReceipt, setDryRunReceipt] = useState<SkillDryRunReceipt | null>(null);
+  const [dryRunBusy, setDryRunBusy] = useState(false);
   const preselectedRef = useRef(false);
   // Where focus goes once the next read lands: a decision swaps its button
   // (Approve for Revoke), and Retry or a revision switch replaces its own.
@@ -145,8 +153,15 @@ export function SkillDrawer({
     if (want === null || read === null || read === "failed") return;
     focusNext.current = null;
     if (want === "top") focusTop();
-    else (document.getElementById(`wskill-${want}`) ?? document.querySelector<HTMLElement>('[data-drawer="skill"] .crm-drawer-title'))?.focus();
-  }, [read]);
+    else {
+      const targetId =
+        want === "approve" &&
+        !isDryRunPassedForRevision(read.skill, read.revision.revision, read.revision.digest)
+          ? "wskill-dry-run"
+          : `wskill-${want}`;
+      (document.getElementById(targetId) ?? document.querySelector<HTMLElement>('[data-drawer="skill"] .crm-drawer-title'))?.focus();
+    }
+  }, [name, read]);
 
   const rosterList = assignProfiles?.list;
   useEffect(() => {
@@ -200,7 +215,13 @@ export function SkillDrawer({
       toast(why.unconfirmed ? "warn" : "err", t(why.text));
       if (why.code === "not_found") onGone?.(name);
       // The skill moved, or the answer was lost: show what the board holds now.
-      else if (why.unconfirmed || why.code === "digest_mismatch" || why.code === "revision_conflict" || why.code === "approved_skill") {
+      else if (
+        why.unconfirmed ||
+        why.code === "digest_mismatch" ||
+        why.code === "revision_conflict" ||
+        why.code === "approved_skill" ||
+        why.code === "dry_run_required"
+      ) {
         focusNext.current = focus.failed;
         setShown(undefined);
         setAttempt((v) => v + 1);
@@ -259,6 +280,86 @@ export function SkillDrawer({
   const ready = read !== null && read !== "failed" ? read : null;
   const skill = ready?.skill;
   const approved = skill?.approved ?? null;
+  const scan = ready ? scanWorkspaceSkill(ready.revision.files) : null;
+  const dryRunPassed =
+    ready && skill
+      ? isDryRunPassedForRevision(skill, ready.revision.revision, ready.revision.digest)
+      : false;
+
+  const runDryRun = async () => {
+    if (!ready || !skill || dryRunBusy || busy) return;
+    const rev = ready.revision.revision;
+    const digest = ready.revision.digest;
+    if (!deps.dryRun) {
+      const msg = t("Server dry-run verification is unavailable on this board.");
+      setDryRunReceipt({
+        status: "failed",
+        revision: rev,
+        digest,
+        dryRun: true,
+        checkedAt: Date.now(),
+        summary: msg,
+        failures: [msg],
+      });
+      toast("err", msg);
+      return;
+    }
+    setDryRunBusy(true);
+    try {
+      const res = await deps.dryRun(skill.name, rev, digest);
+      const outboundBlocked = hasRequiredDryRunOutboundBlocks(res.dry_run?.blocked_outbound_channels);
+      const status = res.skill.last_dry_run_status ?? res.dry_run?.status ?? "failed";
+      const passedOnServer =
+        outboundBlocked &&
+        status === "passed" &&
+        isDryRunPassedForRevision(res.skill, rev, digest);
+      const failures = !outboundBlocked
+        ? [t("Dry-run response did not confirm outbound waba and email adapter blocking.")]
+        : (res.dry_run?.findings
+            ?.filter((f) => f.severity === "high")
+            .map((f) => f.detail) ??
+          (passedOnServer ? [] : ["Dry-run failed: high-risk guidance detected."]));
+      const summary = !outboundBlocked
+        ? t("Dry-run response did not confirm outbound waba and email adapter blocking.")
+        : (res.dry_run?.summary ??
+          (passedOnServer
+            ? `Dry-run passed for ${skill.name} rev ${rev} (outbound waba/email blocked).`
+            : `Dry-run failed for ${skill.name} rev ${rev}: ${failures[0] ?? "Safety check failed."}`));
+      const receipt: SkillDryRunReceipt = {
+        status: passedOnServer ? "passed" : "failed",
+        revision: rev,
+        digest,
+        dryRun: true,
+        checkedAt: res.dry_run?.at ?? res.skill.last_dry_run_at ?? Date.now(),
+        summary,
+        failures,
+      };
+      setDryRunReceipt(receipt);
+      if (!outboundBlocked) {
+        toast("err", receipt.summary);
+        return;
+      }
+      setRead((prev) => (prev && prev !== "failed" ? { ...prev, skill: res.skill } : prev));
+      onChanged?.(res.skill);
+      if (passedOnServer) {
+        toast("ok", receipt.summary);
+        setTimeout(() => document.getElementById("wskill-approve")?.focus(), 0);
+      } else {
+        toast("err", receipt.summary);
+      }
+    } catch (error) {
+      setDryRunReceipt(null);
+      const why = refusal(error);
+      toast(why.unconfirmed ? "warn" : "err", t(why.text));
+      if (why.code === "not_found") onGone?.(name);
+      else if (why.code === "digest_mismatch" || why.code === "revision_conflict") {
+        setShown(undefined);
+        setAttempt((v) => v + 1);
+      }
+    } finally {
+      setDryRunBusy(false);
+    }
+  };
   const activeUsers = skill?.used_by ? usedByCounts(skill.used_by).active : null;
   const other = ready && skill ? otherRevision(skill, ready.revision.revision) : null;
   const alreadyAssignedIds = new Set(
@@ -277,7 +378,7 @@ export function SkillDrawer({
   };
 
   const approveDraft = async () => {
-    if (!writable || !ready || busy) return;
+    if (!writable || !ready || busy || !dryRunPassed) return;
     const rev = ready.revision.revision;
     const digest = ready.revision.digest;
     const targets = assignProfiles ? selectedTargets : [];
@@ -304,7 +405,13 @@ export function SkillDrawer({
       setConfirming(null);
       toast(why.unconfirmed ? "warn" : "err", t(why.text));
       if (why.code === "not_found") onGone?.(name);
-      else if (why.unconfirmed || why.code === "digest_mismatch" || why.code === "revision_conflict" || why.code === "approved_skill") {
+      else if (
+        why.unconfirmed ||
+        why.code === "digest_mismatch" ||
+        why.code === "revision_conflict" ||
+        why.code === "approved_skill" ||
+        why.code === "dry_run_required"
+      ) {
         focusNext.current = "approve";
         setShown(undefined);
         setAttempt((v) => v + 1);
@@ -334,6 +441,19 @@ export function SkillDrawer({
     } else if (out.kind === "refused") toast("err", t(out.message));
   };
 
+  const safetyPanel =
+    ready && scan && !ready.approved ? (
+      <SkillSafetyPanel
+        scan={scan}
+        revision={ready.revision.revision}
+        dryRunReceipt={dryRunReceipt}
+        dryRunPassed={dryRunPassed}
+        running={dryRunBusy}
+        canRunDryRun={writable}
+        onRunDryRun={runDryRun}
+      />
+    ) : undefined;
+
   const approveAssign =
     writable && ready && !ready.approved && assignProfiles !== undefined && unassignedRoster.length > 0 ? (
       <ApproveAssignPicker
@@ -353,6 +473,7 @@ export function SkillDrawer({
           panel: (
             <OverviewPanel
               read={ready}
+              safetyPanel={safetyPanel}
               approveAssign={approveAssign}
               profileId={profileId}
               onSeeAll={() => {
@@ -374,7 +495,7 @@ export function SkillDrawer({
             />
           ),
         },
-        { id: "instructions", label: t("Instructions"), panel: <InstructionsPanel read={ready} approveAssign={approveAssign} /> },
+        { id: "instructions", label: t("Instructions"), panel: <InstructionsPanel read={ready} safetyPanel={safetyPanel} approveAssign={approveAssign} /> },
         ...(skill.used_by !== undefined
           ? [
               {
@@ -439,7 +560,7 @@ export function SkillDrawer({
               size="sm"
               variant="primary"
               id="wskill-approve"
-              disabled={busy}
+              disabled={busy || dryRunBusy || !dryRunPassed}
               onClick={() => void approveDraft()}
             >
               {selectedTargets.length === 0
@@ -451,7 +572,9 @@ export function SkillDrawer({
           ) : undefined,
           note: approved
             ? t("Approved revision {n} is what agents read.").replace("{n}", String(approved.revision))
-            : t("Revision {n} isn’t approved yet.").replace("{n}", String(ready.revision.revision)),
+            : !dryRunPassed
+              ? t("Run a dry-run safety check for revision {n} before approving.").replace("{n}", String(ready.revision.revision))
+              : t("Revision {n} isn’t approved yet.").replace("{n}", String(ready.revision.revision)),
         }
       : { note: t("Only the workspace owner can approve, revoke or delete skills.") }
     ) : {};

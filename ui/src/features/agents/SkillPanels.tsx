@@ -28,6 +28,7 @@ import {
   type DraftReference,
   type UsedByFilter,
 } from "./workspaceSkills";
+import type { SkillDryRunReceipt, SkillStaticScan } from "./skillSafety";
 
 /** CAD-2438: the panels of the skill drawer. State and writes live in SkillDrawer. */
 
@@ -112,16 +113,103 @@ export function ApproveAssignPicker({
   );
 }
 
+export function SkillSafetyPanel({
+  scan,
+  revision,
+  dryRunReceipt,
+  dryRunPassed,
+  running,
+  canRunDryRun,
+  onRunDryRun,
+}: {
+  scan: SkillStaticScan;
+  revision: number;
+  dryRunReceipt: SkillDryRunReceipt | null;
+  dryRunPassed: boolean;
+  running: boolean;
+  canRunDryRun: boolean;
+  onRunDryRun: () => void;
+}) {
+  const t = useTranslate();
+  const statusLabel = dryRunPassed
+    ? t("Dry-run passed · rev {n}").replace("{n}", String(revision))
+    : dryRunReceipt?.status === "failed" && dryRunReceipt.revision === revision
+      ? t("Dry-run failed · rev {n}").replace("{n}", String(revision))
+      : t("Dry-run required · rev {n}").replace("{n}", String(revision));
+
+  return (
+    <section className="sk-safety" data-work-panel="skill-safety-scan">
+      <div className="sk-form-bar">
+        <h4 className="slabel">{t("Capability & safety scan")}</h4>
+        <span className={`chip ${dryRunPassed ? "bg-ok/10 text-ok" : "bg-warn/10 text-warn"}`} data-skill-dry-run-status={dryRunPassed ? "passed" : "required"}>
+          {statusLabel}
+        </span>
+      </div>
+
+      <div className="sk-cap-list">
+        {scan.capabilities.length === 0 ? (
+          <span className="chip bg-ink-800 text-ink-300">{t("Reads: Workspace guidance only")}</span>
+        ) : (
+          scan.capabilities.map((cap) => (
+            <span
+              key={cap.label}
+              className={`chip ${cap.kind === "staged_outbound" ? "bg-warn/10 text-warn" : cap.kind === "write" ? "bg-accent/15 text-ink-100" : "bg-ink-800 text-ink-300"}`}
+            >
+              {t(cap.label)}
+            </span>
+          ))
+        )}
+      </div>
+
+      {scan.risks.length > 0 && (
+        <ul className="sk-risk-list" role="status">
+          {scan.risks.map((risk) => (
+            <li key={risk.code} className={risk.severity === "high" ? "text-fail" : "text-warn"}>
+              {risk.message}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="sk-safety-foot">
+        <p className="rc-note">
+          {t("Look-only check (dry_run: true): validates package and scopes against server dry-run rules with outbound WABA and Email sends blocked.")}
+        </p>
+        {!dryRunPassed && canRunDryRun && (
+          <Button
+            size="sm"
+            id="wskill-dry-run"
+            data-skill-dry-run-btn=""
+            disabled={running}
+            loading={running}
+            onClick={onRunDryRun}
+          >
+            {running ? t("Running dry-run…") : t("Run dry-run check")}
+          </Button>
+        )}
+      </div>
+
+      {dryRunReceipt && dryRunReceipt.revision === revision && dryRunReceipt.failures.length > 0 && (
+        <p className="rc-note text-fail" role="alert">
+          {dryRunReceipt.failures[0]}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function OverviewPanel({
   read,
   assign,
   approveAssign,
+  safetyPanel,
   profileId,
   onSeeAll,
 }: {
   read: WorkspaceSkillRead;
   assign?: AssignView;
   approveAssign?: ReactNode;
+  safetyPanel?: ReactNode;
   profileId: string | null;
   onSeeAll: () => void;
 }) {
@@ -134,6 +222,7 @@ export function OverviewPanel({
   const agent = assign?.agentName ?? "";
   return (
     <div className="ap-body">
+      {safetyPanel}
       {approveAssign}
       {assign && assign.on !== null && (
         <div className="sk-assign">
@@ -197,13 +286,22 @@ export function OverviewPanel({
   );
 }
 
-export function InstructionsPanel({ read, approveAssign }: { read: WorkspaceSkillRead; approveAssign?: ReactNode }) {
+export function InstructionsPanel({
+  read,
+  approveAssign,
+  safetyPanel,
+}: {
+  read: WorkspaceSkillRead;
+  approveAssign?: ReactNode;
+  safetyPanel?: ReactNode;
+}) {
   const t = useTranslate();
   const [view, setView] = useState<"preview" | "source">("preview");
   const text = read.revision.files["SKILL.md"];
   const { revision } = read;
   return (
     <div className="ap-body">
+      {safetyPanel}
       {approveAssign}
       <h4 className="slabel">{t("Workspace guidance")}</h4>
       {text === undefined ? (

@@ -15,6 +15,7 @@ import CheckActionStatus from "../decisions/CheckActionStatus";
 import { wikiRevisionHref } from "../wiki/citations";
 import { baseName } from "../wiki/paths";
 import { openAttachmentInTab } from "./AttachmentMedia";
+import type { SkillDraftPrefill } from "../agents/skillSafety";
 import type { ThreadEntry } from "./thread";
 import {
   SOURCES_SHOWN,
@@ -493,6 +494,8 @@ export interface SkillDraftReviewSource {
   openSkill: (name: string, revision?: number, opener?: HTMLElement | null, suggestedTargets?: readonly string[]) => void;
   /** Open the workspace skill library drawer (e.g. from `/skills` in the composer). */
   openLibrary?: (opener?: HTMLElement | null) => void;
+  /** Open the workspace skill creation form pre-filled from completed chat tool steps (CAD-3113). */
+  openCreateDraft?: (prefill: SkillDraftPrefill, opener?: HTMLElement | null) => void;
   /** Subscribe to live updates from Home's skill store. */
   subscribe: (listener: () => void) => () => void;
   /** Snapshot map for useSyncExternalStore. */

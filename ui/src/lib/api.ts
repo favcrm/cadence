@@ -25,6 +25,7 @@ import type {
   HiredProfile,
   StoredAgentProfile,
   WorkspaceSkillDraftResult,
+  WorkspaceSkillDryRunResult,
   WorkspaceSkillRead,
   WorkspaceSkillSummary,
   AgentRolesPayload,
@@ -1607,6 +1608,9 @@ export const api = {
   /** `POST /api/workspace-skills/<name>/draft` - save a new skill (expectedRevision 0) or next draft revision. */
   draftWorkspaceSkill: (name: string, files: Record<string, string>, expectedRevision: number) =>
     post<WorkspaceSkillDraftResult>(`/api/workspace-skills/${encodeURIComponent(name)}/draft`, { files, expectedRevision }),
+  /** `POST /api/workspace-skills/<name>/dry-run` - persist a dry-run receipt for exact revision + digest. */
+  dryRunWorkspaceSkill: (name: string, revision: number, digest: string) =>
+    post<WorkspaceSkillDryRunResult>(`/api/workspace-skills/${encodeURIComponent(name)}/dry-run`, { revision, digest }),
   /** `POST /api/workspace-skills/<name>/approve` - owner only: exactly the revision read, by its digest. */
   approveWorkspaceSkill: (name: string, revision: number, digest: string) =>
     post<{ skill: WorkspaceSkillSummary }>(`/api/workspace-skills/${encodeURIComponent(name)}/approve`, { revision, digest }),
