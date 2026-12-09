@@ -65,7 +65,8 @@ import { carriesSecret } from "../app-shell/chat/directive";
 import { useConversationPreview, useHasConversationPreview } from "../app-shell/chat/conversationPreview";
 import { useSmoothedPreview } from "../app-shell/chat/useSmoothedPreview";
 import { fileKind } from "./fileKind";
-import { AttachmentNamesContext, HomeTurnStagedCards, TurnSkillDraftCards, TurnSources, TurnStagedCards } from "./TurnRichCards";
+import { AttachmentNamesContext, HomeTurnStagedCards, SkillDraftReviewContext, TurnSkillDraftCards, TurnSources, TurnStagedCards } from "./TurnRichCards";
+import { buildSkillDraftFromSteps } from "../agents/skillSafety";
 import { turnSources } from "./turnCards";
 import type { StagedSource } from "../../ui/StagedChip";
 import { failureReason, reasonText, type StagedWrite } from "../decisions/stagedWrite";
@@ -343,6 +344,23 @@ function ToolRows({ entries, newestFirst = false }: { entries: ThreadEntry[]; ne
   );
 }
 
+function MakeSkillButton({ steps }: { steps: readonly ToolStep[] }) {
+  const t = useTranslate();
+  const skillSource = useContext(SkillDraftReviewContext);
+  if (!skillSource?.writable || !skillSource.openCreateDraft || steps.length < 2) return null;
+  const openDraft = skillSource.openCreateDraft;
+  return (
+    <button
+      type="button"
+      className="lnk text-micro shrink-0 whitespace-nowrap"
+      data-make-skill-btn=""
+      onClick={(e) => openDraft(buildSkillDraftFromSteps(steps), e.currentTarget)}
+    >
+      {t("Make this a Skill")}
+    </button>
+  );
+}
+
 function StepsGroup({ entries, density = "full" }: { entries: ThreadEntry[]; density?: Density }) {
   const t = useTranslate();
   const [open, setOpen] = useState(false);
@@ -351,40 +369,45 @@ function StepsGroup({ entries, density = "full" }: { entries: ThreadEntry[]; den
   const failed = steps.filter((s) => s.error && !s.refused).length;
   const running = steps.some((s) => !s.done);
   const last = steps[steps.length - 1];
+  const completedSteps = steps.filter((s) => s.done && !s.error && !s.refused);
+  const canCaptureSkill = !running && failed === 0 && refused === 0 && completedSteps.length >= 2;
   return (
     <div className="steps min-w-0" data-kind="tools" data-density={density} data-open={open || undefined}>
-      <button
-        type="button"
-        className="steps-head"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <span className="steps-caret num shrink-0" aria-hidden>
-          ›
-        </span>
-        <span className="shrink-0">
-          {steps.length} {t("tool")} {steps.length === 1 ? t("step") : t("steps")}
-        </span>
-        {running && <span className="steps-running shrink-0">· {t("running")}</span>}
-        {failed > 0 && (
-          <span className="text-fail shrink-0">· {failed === 1 ? t("error") : `${failed} ${t("errors")}`}</span>
-        )}
-        {refused > 0 && (
-          <span className="text-warn shrink-0">· {refused === 1 ? t("refused") : `${refused} ${t("refused")}`}</span>
-        )}
-        {last && (
-          <span className="num truncate min-w-0 text-ink-500">
-            · {(() => {
-              const secret = stepCarriesSecret(last);
-              return last.call.kind === "tool_call"
-                ? stepDisplay(last.call.text, last.summary, t, secret).verb
-                : secret
-                  ? t("Result withheld")
-                  : last.summary;
-            })()}
+      <div className="steps-head-row flex items-center justify-between gap-2 min-w-0">
+        <button
+          type="button"
+          className="steps-head flex-1"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <span className="steps-caret num shrink-0" aria-hidden>
+            ›
           </span>
-        )}
-      </button>
+          <span className="shrink-0">
+            {steps.length} {t("tool")} {steps.length === 1 ? t("step") : t("steps")}
+          </span>
+          {running && <span className="steps-running shrink-0">· {t("running")}</span>}
+          {failed > 0 && (
+            <span className="text-fail shrink-0">· {failed === 1 ? t("error") : `${failed} ${t("errors")}`}</span>
+          )}
+          {refused > 0 && (
+            <span className="text-warn shrink-0">· {refused === 1 ? t("refused") : `${refused} ${t("refused")}`}</span>
+          )}
+          {last && (
+            <span className="num truncate min-w-0 text-ink-500">
+              · {(() => {
+                const secret = stepCarriesSecret(last);
+                return last.call.kind === "tool_call"
+                  ? stepDisplay(last.call.text, last.summary, t, secret).verb
+                  : secret
+                    ? t("Result withheld")
+                    : last.summary;
+              })()}
+            </span>
+          )}
+        </button>
+        {canCaptureSkill && <MakeSkillButton steps={completedSteps} />}
+      </div>
       <div className="steps-body">
         <ToolRows entries={entries} />
       </div>
@@ -1425,6 +1448,13 @@ const TurnTrace = memo(function TurnTrace({
   useEffect(() => {
     if (failed) setOpen(true);
   }, [failed]);
+  const capturedSteps = useMemo(
+    () =>
+      running || paused || failed || errors > 0
+        ? []
+        : items.flatMap((it) => (it.type === "tools" ? toolSteps(it.entries).filter((s) => s.done && !s.error && !s.refused) : [])),
+    [items, running, paused, failed, errors],
+  );
   const status: "ok" | "fail" | "wait" | "live" = paused ? "wait" : running ? "live" : failed || errors > 0 ? "fail" : "ok";
   const title = paused ? t("Waiting for approval")
     : running ? t("Working")
@@ -1433,15 +1463,18 @@ const TurnTrace = memo(function TurnTrace({
           : answered ? t("Finished") : t("Reasoning");
   return (
     <div className="steps turntrace min-w-0" data-kind="turn-trace" data-density={density} data-open={open || undefined} data-running={running || undefined}>
-      <button type="button" className="steps-head turntrace-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
-        <TraceStatusIcon state={status} />
-        <span className={`turntrace-title shrink-0 ${running && !paused ? "turntrace-shimmer" : ""}`}>{title}</span>
-        {summary !== "" && <span className="turntrace-summary truncate min-w-0" title={summary}>· {summary}</span>}
-        <span className="turntrace-count num shrink-0" data-warn={errors > 0 || undefined}>
-          {steps} {steps === 1 ? t("step") : t("steps")}{errors > 0 ? ` · ${errors} ${errors === 1 ? t("error") : t("errors")}` : ""}
-        </span>
-        <span className="steps-caret num shrink-0" aria-hidden>›</span>
-      </button>
+      <div className="steps-head-row flex items-center justify-between gap-2 min-w-0">
+        <button type="button" className="steps-head turntrace-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
+          <TraceStatusIcon state={status} />
+          <span className={`turntrace-title shrink-0 ${running && !paused ? "turntrace-shimmer" : ""}`}>{title}</span>
+          {summary !== "" && <span className="turntrace-summary truncate min-w-0" title={summary}>· {summary}</span>}
+          <span className="turntrace-count num shrink-0" data-warn={errors > 0 || undefined}>
+            {steps} {steps === 1 ? t("step") : t("steps")}{errors > 0 ? ` · ${errors} ${errors === 1 ? t("error") : t("errors")}` : ""}
+          </span>
+          <span className="steps-caret num shrink-0" aria-hidden>›</span>
+        </button>
+        {capturedSteps.length >= 2 && <MakeSkillButton steps={capturedSteps} />}
+      </div>
       {running && !open && activeStep !== "" && (
         <div className="turntrace-live-step" data-waiting={paused || undefined}><span className="truncate">{activeStep}</span></div>
       )}

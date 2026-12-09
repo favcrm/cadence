@@ -9,6 +9,7 @@ import type { DocDeps } from "./instructionsDoc";
 import { SkillDrawer, SkillPills } from "./SkillDrawer";
 import { SkillDraftForm } from "./SkillPanels";
 import { liveDeps as liveDocDeps } from "./useInstructionsDoc";
+import type { SkillDraftPrefill } from "./skillSafety";
 import { libraryAbsent, liveSkillDeps, readSkillTargetProfiles, refusal, setProfileSkill, usedByNote, type SkillDeps } from "./workspaceSkills";
 
 type LibraryState =
@@ -35,6 +36,7 @@ function sortWorkspaceSkills(skills: readonly WorkspaceSkillSummary[]): Workspac
 export function WorkspaceSkillsDrawer({
   writable,
   scopedRoster = false,
+  initialCreateDraft = null,
   deps = liveSkillDeps,
   profiles = liveDocDeps,
   listProfiles = readSkillTargetProfiles,
@@ -45,6 +47,7 @@ export function WorkspaceSkillsDrawer({
 }: {
   writable: boolean;
   scopedRoster?: boolean;
+  initialCreateDraft?: SkillDraftPrefill | null;
   deps?: SkillDeps;
   profiles?: Pick<DocDeps, "readProfile" | "writeProfile">;
   listProfiles?: () => Promise<WorkspaceAgentProfile[]>;
@@ -58,10 +61,17 @@ export function WorkspaceSkillsDrawer({
   const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<{ name: string; tab: "overview" | "instructions" } | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(initialCreateDraft !== null);
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const returnFocusTo = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (initialCreateDraft === null) return;
+    setCreateError(null);
+    setOpen(null);
+    setCreating(true);
+  }, [initialCreateDraft]);
 
   useEffect(() => {
     let live = true;
@@ -202,8 +212,12 @@ export function WorkspaceSkillsDrawer({
               },
               body: (
                 <SkillDraftForm
+                  key={initialCreateDraft ? `prefill:${initialCreateDraft.name}` : "blank"}
                   formId="wskill-lib-create-form"
                   mode="create"
+                  initialName={initialCreateDraft?.name ?? ""}
+                  initialDescription={initialCreateDraft?.description ?? ""}
+                  initialBody={initialCreateDraft?.body ?? ""}
                   busy={createBusy}
                   serverError={createError}
                   onSubmit={(payload) => void createDraft(payload)}

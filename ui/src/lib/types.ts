@@ -1035,6 +1035,10 @@ export interface WorkspaceSkillSummary {
   /** CAD-2429: the agents whose profile lists this skill. A board that
    *  predates it omits the field (agenticos-v2 #2193); absent is unknown, never none. */
   used_by?: WorkspaceSkillUser[];
+  /** CAD-3113 / AOS-921: look-only verification state pinned to revision + digest. */
+  last_dry_run_status?: "passed" | "failed" | null;
+  last_dry_run_revision?: number | null;
+  last_dry_run_digest?: string | null;
 }
 
 export interface WorkspaceSkillUser {

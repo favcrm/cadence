@@ -7,6 +7,7 @@ import { SkillDrawer } from "../agents/SkillDrawer";
 import { liveDeps as liveDocDeps } from "../agents/useInstructionsDoc";
 import { WorkspaceSkillsDrawer } from "../agents/WorkspaceSkillsDrawer";
 import { libraryAbsent, liveSkillDeps, readSkillTargetProfiles, setProfileSkill } from "../agents/workspaceSkills";
+import type { SkillDraftPrefill } from "../agents/skillSafety";
 import type { SkillDraftLiveState, SkillDraftReviewSource } from "./TurnRichCards";
 
 const EMPTY_SKILL_MAP: ReadonlyMap<string, SkillDraftLiveState> = new Map();
@@ -30,6 +31,7 @@ export function useHomeSkillReview({
 } {
   const [open, setOpen] = useState<{ name: string; revision?: number; suggestedTargets?: readonly string[] } | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [createDraft, setCreateDraft] = useState<SkillDraftPrefill | null>(null);
   const [toastMsg, setToastMsg] = useState<ToastMsg | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -60,6 +62,7 @@ export function useHomeSkillReview({
     }
     setOpen(null);
     setLibraryOpen(false);
+    setCreateDraft(null);
   }, [emit]);
 
   useEffect(() => {
@@ -160,13 +163,26 @@ export function useHomeSkillReview({
       if (!enabled) return;
       openerRef.current = opener ?? null;
       setOpen(null);
+      setCreateDraft(null);
       setLibraryOpen(true);
     },
     [enabled],
   );
 
+  const openCreateDraft = useCallback(
+    (prefill: SkillDraftPrefill, opener?: HTMLElement | null) => {
+      if (!enabled || !writable) return;
+      openerRef.current = opener ?? null;
+      setOpen(null);
+      setCreateDraft(prefill);
+      setLibraryOpen(true);
+    },
+    [enabled, writable],
+  );
+
   const closeLibrary = useCallback(() => {
     setLibraryOpen(false);
+    setCreateDraft(null);
     const opener = openerRef.current;
     openerRef.current = null;
     if (opener?.isConnected) opener.focus();
@@ -190,11 +206,12 @@ export function useHomeSkillReview({
       writable,
       openSkill,
       openLibrary,
+      openCreateDraft,
       subscribe,
       getSnapshot,
       ensureLoaded,
     };
-  }, [enabled, writable, openSkill, openLibrary, subscribe, getSnapshot, ensureLoaded]);
+  }, [enabled, writable, openSkill, openLibrary, openCreateDraft, subscribe, getSnapshot, ensureLoaded]);
 
   const drawer = (
     <>
@@ -220,6 +237,7 @@ export function useHomeSkillReview({
       {enabled && libraryOpen && open === null && (
         <WorkspaceSkillsDrawer
           writable={writable}
+          initialCreateDraft={createDraft}
           deps={liveSkillDeps}
           listProfiles={listProfiles}
           toast={showToast}
