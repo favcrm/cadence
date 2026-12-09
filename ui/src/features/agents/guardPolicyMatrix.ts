@@ -47,7 +47,7 @@ export const GUARD_POLICY_ROWS: readonly GuardPolicyRow[] = [
   {
     id: "waba_replies",
     label: "Send Official Meta WABA replies",
-    description: "Never disables WABA tools; Ask first stages for @guard; Allow permits autonomous Auto replies",
+    description: "Never turns off WABA drafting and auto-reply; Ask first stages replies via @guard; Allow permits autonomous Auto replies",
     allowedTiers: ["allow", "ask", "never"],
     lockedFloor: "Ask first stages via @guard",
     memberSafe: false,

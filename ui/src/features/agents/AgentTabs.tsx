@@ -1154,14 +1154,15 @@ export function GuardPolicyMatrix({ c }: { c: TabContext }) {
   const [saving, setSaving] = useState<GuardRowId | null>(null);
   const [refusalNotice, setRefusalNotice] = useState<string | null>(null);
   if (c.doc.kind !== "hosted" && c.doc.kind !== "personal") return null;
-  if (c.doc.read === "unsupported" || c.doc.read === "reading" || c.doc.read === "failed") return null;
-  const isPersonal = c.doc.kind === "personal";
-  const profile = c.doc.read === "ready" ? c.doc.profile : null;
-  if (!isPersonal && !profile) return null;
   if (c.doc.read !== "ready") return null;
-  const toolState = isPersonal
-    ? { disabled_tools: [], enabled_tools: c.doc.personalEnabledTools ?? [] }
-    : profile!;
+  const isPersonal = c.doc.kind === "personal";
+  let toolState: { disabled_tools?: string[]; enabled_tools?: string[] };
+  if (isPersonal) {
+    toolState = { disabled_tools: [], enabled_tools: c.doc.personalEnabledTools ?? [] };
+  } else {
+    if (!c.doc.profile) return null;
+    toolState = c.doc.profile;
+  }
 
   async function selectTier(rowId: GuardRowId, nextTier: GuardTier) {
     if (saving) return;

@@ -71,6 +71,29 @@ async function main() {
   const askWaba = applyGuardTier(profile({ enabled_tools: ["whatsapp_read"] }), "waba_replies", "ask");
   assert(askWaba.ok && askWaba.enabledTools.includes("whatsapp_stage") && askWaba.enabledTools.includes("whatsapp_read"), "ask preserves unrelated whatsapp_read");
 
+  assert(
+    JSON.stringify(GUARD_POLICY_ROWS.map((r) => r.id)) ===
+      JSON.stringify([
+        "wiki_knowledge",
+        "internal_work",
+        "waba_replies",
+        "channel_lifecycle",
+        "crm_accounting",
+        "compliance_lock",
+      ]),
+    "GUARD_POLICY_ROWS exposes the exact 6 expected capability IDs",
+  );
+  const channelAsk = applyGuardTier(profile({ enabled_tools: ["channels_post"] }), "channel_lifecycle", "ask");
+  assert(
+    channelAsk.ok && channelAsk.enabledTools.includes("whatsapp_manage") && channelAsk.enabledTools.includes("channels_post"),
+    "channel_lifecycle ask enables whatsapp_manage while preserving channels_post",
+  );
+  const channelNever = applyGuardTier(profile({ enabled_tools: ["whatsapp_manage", "channels_post"] }), "channel_lifecycle", "never");
+  assert(
+    channelNever.ok && !channelNever.enabledTools.includes("whatsapp_manage") && !channelNever.enabledTools.includes("channels_post"),
+    "channel_lifecycle never disables both whatsapp_manage and channels_post",
+  );
+
   const blocked = applyGuardTier(profile(), "compliance_lock", "allow");
   assert(!blocked.ok, "compliance_lock refuses allow tier");
 

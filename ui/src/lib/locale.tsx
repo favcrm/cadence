@@ -4102,7 +4102,7 @@ Object.assign(zhTW, {
   "Create internal cards & drafts": "建立內部卡片與草稿",
   "Creates tickets, comments, and internal workspace drafts with no external send": "建立議題、評論及工作區內部草稿，不會對外發送",
   "Send Official Meta WABA replies": "經官方 Meta WABA 外發回覆",
-  "Never disables WABA tools; Ask first stages for @guard; Allow permits autonomous Auto replies": "永不即停用 WABA；先問我會暫存交由 @guard 批核；允許會啟用自主自動回覆",
+  "Never turns off WABA drafting and auto-reply; Ask first stages replies via @guard; Allow permits autonomous Auto replies": "永不會停用 WABA 草稿及自動回覆；先問我會經 @guard 審批；允許則啟用自主自動回覆",
   "Ask first stages via @guard": "先問我經 @guard 審批",
   "WhatsApp lifecycle & channel actions": "WhatsApp 生命週期與頻道操作",
   "Staging WABA connection lifecycle or channel actions always routes through owner approval": "WABA 連線狀態變更或頻道發佈必定經擁有者批核",
