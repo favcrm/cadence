@@ -5901,6 +5901,12 @@ const CAD2924_ZHTW: Record<string, string> = {
   "Live microphone recording is unavailable in this browser. Upload an audio file instead.": "此瀏覽器無法使用即時麥克風錄音，請改為上傳音訊檔案。",
   "Microphone permission was denied. Allow microphone access or upload an audio file.": "麥克風權限被拒絕，請允許麥克風存取或上傳音訊檔案。",
   "Could not start microphone capture. Try uploading an audio file instead.": "無法啟動麥克風錄音，請改為上傳音訊檔案。",
+  "Jump to live": "跳至最新位置",
+  "new segment": "段新內容",
+  "new segments": "段新內容",
+  "Listening · next 10s segment": "正在聆聽 · 下一段 10 秒語音",
+  "Session": "場次",
+  "Minutes sections": "會議紀錄章節",
 };
 for (const [key, value] of Object.entries(CAD2924_ZHTW)) {
   if (!(key in zhTW)) zhTW[key] = value;
