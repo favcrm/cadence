@@ -434,6 +434,71 @@
   justify-content: space-between;
   gap: 0.5rem;
 }
+.ap-mem-conflict,
+.ap-mem-replace-card {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--color-warn) 45%, var(--color-ink-700));
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--color-warn) 8%, var(--color-ink-850));
+  min-width: 0;
+}
+.ap-mem-conflict-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: var(--text-label);
+  color: var(--color-ink-200);
+}
+.ap-mem-conflict-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+.ap-mem-conflict-side {
+  border: 1px solid var(--color-ink-700);
+  border-radius: 0.4rem;
+  background: var(--color-ink-900);
+  padding: 0.5rem 0.6rem;
+  min-width: 0;
+}
+.ap-mem-conflict-label {
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--color-ink-400);
+  margin-bottom: 0.3rem;
+}
+.ap-mem-conflict-pre {
+  margin: 0;
+  font-size: var(--text-micro);
+  color: var(--color-ink-200);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 9rem;
+  overflow-y: auto;
+}
+.ap-mem-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.ap-mem-conflict-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+}
+.ap-mem-conflict-trunc {
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+}
+@media (max-width: 680px) {
+  .ap-mem-conflict-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .ap-mem-hlist {
   list-style: none;
   margin: 0;

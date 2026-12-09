@@ -8,6 +8,11 @@ import {
 import { useTranslate } from "../../lib/locale";
 import Button from "../../ui/Button";
 import type { ToastMsg } from "../../ui/Toast";
+import {
+  findReplacementEntries,
+  summarizeMemoryConflict,
+  type MemorySaveConflict,
+} from "./memoryConflict";
 
 const TOPIC_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
@@ -58,6 +63,8 @@ export default function AssistantMemoryTab({
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
+  const [saveConflict, setSaveConflict] = useState<MemorySaveConflict | null>(null);
+  const [dismissedReplacements, setDismissedReplacements] = useState<Set<string>>(() => new Set());
   const [saveError, setSaveError] = useState<string | null>(null);
   const [undoBusy, setUndoBusy] = useState<string | null>(null);
   const [creatingTopic, setCreatingTopic] = useState(false);
@@ -73,6 +80,7 @@ export default function AssistantMemoryTab({
       setLoadState("ready");
       if (!keepDraft) setDraft(null);
       setConflict(null);
+      setSaveConflict(null);
       setSaveError(null);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 501)) {
@@ -135,17 +143,46 @@ export default function AssistantMemoryTab({
   const activeLines =
     editorText.trimEnd() === "" ? 0 : editorText.trimEnd().split(/\r?\n/).length;
 
+  const replacementEntries = findReplacementEntries(snapshot.history, dismissedReplacements);
+
   const selectTarget = (nextTarget: string) => {
     setSelected(nextTarget);
     setDraft(null);
     setConflict(null);
+    setSaveConflict(null);
     setSaveError(null);
+  };
+
+  const loadSaveConflict = async (target: string, draftText: string) => {
+    try {
+      const latest = await api.memberAssistMemoryGet();
+      setSnapshot(latest);
+      const refreshed = [...latest.files, ...latest.topics].find((e) => e.target === target);
+      const latestHist = latest.history.find((h) => h.target === target);
+      if (refreshed) {
+        setSaveConflict({
+          target,
+          serverText: refreshed.text,
+          serverSha: refreshed.sha,
+          draftText,
+          serverAuthor: latestHist ? actorLabel(latestHist.actor, t) : null,
+          serverAt: latestHist?.at ?? null,
+        });
+      } else {
+        setSaveConflict(null);
+        setConflict(t("This file changed on disk since you loaded it. Reload latest or discard your draft."));
+      }
+    } catch {
+      setSaveConflict(null);
+      setConflict(t("This file changed on disk since you loaded it. Reload latest or discard your draft."));
+    }
   };
 
   const handleSave = async () => {
     if (!active || !writable || saving) return;
     setSaving(true);
     setConflict(null);
+    setSaveConflict(null);
     setSaveError(null);
     try {
       await api.memberAssistMemoryEdit({
@@ -157,13 +194,50 @@ export default function AssistantMemoryTab({
       onToast("ok", t("Saved {target}. Takes effect on the next turn.").replace("{target}", active.target));
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.code === "revision_conflict")) {
-        setConflict(t("This file changed on disk since you loaded it. Reload latest or discard your draft."));
+        await loadSaveConflict(active.target, editorText);
       } else {
         setSaveError(err instanceof Error ? err.message : t("Could not save changes."));
       }
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleKeepNewConflict = async () => {
+    if (!saveConflict || !writable || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await api.memberAssistMemoryEdit({
+        target: saveConflict.target,
+        content: saveConflict.draftText,
+        expected_sha: saveConflict.serverSha,
+      });
+      const resolvedTarget = saveConflict.target;
+      await load(false);
+      onToast(
+        "ok",
+        t("Saved {target}. Previous version kept in history for undo.").replace("{target}", resolvedTarget),
+      );
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 409 || err.code === "revision_conflict")) {
+        await loadSaveConflict(saveConflict.target, saveConflict.draftText);
+      } else {
+        setSaveError(err instanceof Error ? err.message : t("Could not save changes."));
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleKeepOldConflict = () => {
+    if (!saveConflict) return;
+    const resolvedTarget = saveConflict.target;
+    setDraft(null);
+    setSaveConflict(null);
+    setConflict(null);
+    setSaveError(null);
+    onToast("ok", t("Kept latest server version of {target}.").replace("{target}", resolvedTarget));
   };
 
   const handleCreateTopic = async () => {
@@ -286,7 +360,64 @@ export default function AssistantMemoryTab({
               }}
             />
 
-            {conflict && (
+            {saveConflict && (() => {
+              const summary = summarizeMemoryConflict(saveConflict.serverText, saveConflict.draftText);
+              return (
+                <section className="ap-mem-conflict" data-memory-conflict-card aria-label={t("Memory conflict resolution")}>
+                  <div className="ap-mem-conflict-head">
+                    <strong>{t("Memory conflict detected — choose which version to keep")}</strong>
+                    <div className="ap-mem-conflict-meta num">
+                      <span>{t("Source")}: {t("Manual edit vs server revision")}</span>
+                      <span>{t("Created by")}: {saveConflict.serverAuthor ?? t("Unknown")}</span>
+                      <span>rev: {saveConflict.serverSha.slice(0, 12)}</span>
+                      {saveConflict.serverAt && <span>{saveConflict.serverAt}</span>}
+                    </div>
+                  </div>
+                  <div className="ap-mem-conflict-grid">
+                    <div className="ap-mem-conflict-side">
+                      <div className="ap-mem-conflict-label">{t("Server latest (Keep Old)")}</div>
+                      <pre className="ap-mem-conflict-pre num">{saveConflict.serverText || t("(empty)")}</pre>
+                    </div>
+                    <div className="ap-mem-conflict-side">
+                      <div className="ap-mem-conflict-label">{t("Your draft (Keep New)")}</div>
+                      <pre className="ap-mem-conflict-pre num">{saveConflict.draftText || t("(empty)")}</pre>
+                    </div>
+                  </div>
+                  {summary.previewLines.length > 0 && (
+                    <ul className="ap-mem-hdiff num" aria-label={t("Conflict diff preview")}>
+                      {summary.previewLines.map((line, i) => (
+                        <li
+                          key={i}
+                          className={
+                            line.kind === "add" ? "ctx-diff-add" : line.kind === "del" ? "ctx-diff-rem" : undefined
+                          }
+                        >
+                          {line.kind === "add" ? "+ " : line.kind === "del" ? "− " : "  "}
+                          {line.text}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {summary.truncated && (
+                    <div className="ap-mem-conflict-trunc">{t("Preview truncated")}</div>
+                  )}
+                  <div className="ap-mem-conflict-actions">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={!writable || saving}
+                      onClick={() => void handleKeepNewConflict()}
+                    >
+                      {t("Keep New")}
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={saving} onClick={handleKeepOldConflict}>
+                      {t("Keep Old")}
+                    </Button>
+                  </div>
+                </section>
+              );
+            })()}
+            {conflict && !saveConflict && (
               <div className="agents-banner tone-warn ap-mem-banner" role="alert">
                 <span>{conflict}</span>
                 <button type="button" className="ap-link" onClick={() => void load(false)}>
@@ -331,6 +462,68 @@ export default function AssistantMemoryTab({
       </section>
 
       <aside className="ap-mem-history" aria-label={t("Memory change history")}>
+        {replacementEntries.map((entry) => {
+          const extraLines = Math.max(0, entry.removed.length - 2) + Math.max(0, entry.added.length - 2);
+          return (
+            <section
+              key={`replace-${entry.id}`}
+              className="ap-mem-replace-card"
+              data-memory-replacement-card={entry.id}
+              aria-label={t("Recent fact replacement")}
+            >
+              <div className="ap-mem-hhead">
+                <strong className="ap-mem-hop">{t("Recent fact replacement")}</strong>
+                <span className="ap-mem-htarget num">{entry.target}</span>
+              </div>
+              <div className="ap-mem-conflict-meta num">
+                <span>{t("Source")}: {t("Assistant memory update")}</span>
+                <span>{t("Created by")}: {actorLabel(entry.actor, t)}</span>
+                <span>rev: {entry.id}</span>
+                <span className="ap-mem-htime">{entry.at}</span>
+              </div>
+              <ul className="ap-mem-hdiff num">
+                {entry.removed.slice(0, 2).map((line, i) => (
+                  <li key={`rr${i}`} className="ctx-diff-rem">
+                    − {line}
+                  </li>
+                ))}
+                {entry.added.slice(0, 2).map((line, i) => (
+                  <li key={`ra${i}`} className="ctx-diff-add">
+                    + {line}
+                  </li>
+                ))}
+              </ul>
+              {extraLines > 0 && (
+                <div className="ap-mem-conflict-trunc num">
+                  {t("+{n} more").replace("{n}", String(extraLines))}
+                </div>
+              )}
+              <div className="ap-mem-conflict-actions">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() =>
+                    setDismissedReplacements((prev) => {
+                      const next = new Set(prev);
+                      next.add(entry.id);
+                      return next;
+                    })
+                  }
+                >
+                  {t("Keep New")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!writable || undoBusy !== null}
+                  onClick={() => void handleUndo(entry)}
+                >
+                  {undoBusy === entry.id ? t("Undoing…") : t("Keep Old (Undo)")}
+                </Button>
+              </div>
+            </section>
+          );
+        })}
         <div className="ap-panel-h">
           <h3>{t("Recent changes")}</h3>
           <button type="button" className="ap-link" onClick={() => void load(true)}>
