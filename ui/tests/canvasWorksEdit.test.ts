@@ -261,6 +261,84 @@ async function main() {
     await click(host.querySelector('[aria-label="More actions"]'));
     assert(Array.from(host.querySelectorAll('[role="menuitem"]')).some((item) => item.textContent?.includes("Done editing")), "editing action is available in the overflow menu");
 
+    // Meeting-minutes app view opens read-only via openAppView and switches to Editing when toggled on.
+    const minutesInstall = {
+      ...WORKS_INSTALL,
+      install_id: "install_minutes",
+      name: "meeting-minutes",
+      title: "Meeting minutes",
+      navigation: {
+        section_query: "minutes",
+        default_section: "all",
+        sections: [{ id: "all", label: "All meetings" }, { id: "new", label: "New meeting" }],
+      },
+    };
+    const minutesFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("/api/app-installations/install_minutes/contexts")) {
+        return new Response(
+          JSON.stringify({ contexts: [{ id: "default", install_id: "install_minutes", revision: 1, digest: minutesInstall.digest, state: "active", config: { schema: 1, label: "Default", input_defaults: {} } }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/app-installations/install_minutes")) {
+        return new Response(JSON.stringify(minutesInstall), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return minutesFetch(input as RequestInfo);
+    }) as typeof fetch;
+    try {
+      store.resetCanvas("conv_1", "k", "app");
+      const mmRef = sampleRef({
+        installId: "install_minutes",
+        tag: "minutes",
+        appLabel: "Meeting minutes",
+        title: "Record meeting",
+        route: { section: "new", view: "new" as const, record_id: null, segment_id: null, params: { language: "zh" } },
+        href: "/apps/meeting-minutes?install=install_minutes&ctx=default&minutes=new",
+      });
+      assert(store.openAppView(mmRef), "open meeting-minutes view read-only");
+      const mmId = appViewId(appViewRef(mmRef)!);
+      const renderMinutesTab = async () => {
+        const currentTab = store.canvasSnapshot().tabs.find((t) => t.id === mmId)!;
+        await React.act(async () => {
+          root.render(
+            React.createElement(
+              LocaleProvider,
+              null,
+              React.createElement(
+                WriteGate.Provider,
+                { value: null },
+                React.createElement(
+                  HireBlock.Provider,
+                  { value: null },
+                  React.createElement(AppViewBody, {
+                    tab: currentTab,
+                    app: currentTab.app!,
+                    sheet: false,
+                    tabbed: false,
+                    tabRow: undefined,
+                    expanded: false,
+                    canExpand: true,
+                    onExpand: () => {},
+                    onClose: () => {},
+                  }),
+                ),
+              ),
+            ),
+          );
+        });
+        await settle();
+      };
+      await renderMinutesTab();
+      assert(host.querySelector("[data-read-only]") !== null && host.querySelector("[data-canvas-editing]") === null, "meeting-minutes Canvas tab opens read-only first");
+      store.setAppViewEditable(mmId, true);
+      await renderMinutesTab();
+      assert(host.querySelector("[data-canvas-editing]")?.textContent === "Editing", "toggling Edit here enables Editing for meeting-minutes Canvas tab");
+    } finally {
+      globalThis.fetch = minutesFetch;
+    }
+
     await React.act(async () => {
       root.unmount();
     });

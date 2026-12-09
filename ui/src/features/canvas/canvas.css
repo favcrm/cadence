@@ -1140,10 +1140,8 @@
 }
 
 .cv-minutes-doc {
-  max-width: 68ch;
   width: 100%;
-  margin: 0 auto;
-  padding: 8px 14px 28px;
+  padding: 4px 0 28px;
   font-size: var(--text-body);
   line-height: 1.68;
 }
@@ -1168,10 +1166,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 0 0 14px;
-  padding: 8px 0;
-  background: color-mix(in srgb, var(--color-ink-900) 94%, transparent);
-  backdrop-filter: blur(6px);
+  margin: 0 -12px 14px;
+  padding: 8px 12px;
+  background: var(--color-ink-900);
   border-bottom: 1px solid var(--color-ink-800);
 }
 .cv-min-jump {
