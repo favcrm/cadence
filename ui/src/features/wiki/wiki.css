@@ -1573,6 +1573,44 @@
 .wk-file-preview .wk-pstage > .btn { min-height: 44px; }
 .wk-file-preview > .wk-document-header { margin-bottom: 16px; }
 .wk-file-preview .wk-document-meta { align-items: center; overflow-wrap: anywhere; }
+.wk-blob-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 14px;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 8px;
+  background: var(--color-ink-800);
+}
+.wk-blob-tab {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-ink-400);
+  font-size: var(--text-secondary);
+  font-weight: 500;
+  cursor: pointer;
+}
+.wk-blob-tab:hover { color: var(--color-ink-100); }
+.wk-blob-tab.on {
+  background: var(--color-ink-900);
+  color: var(--color-ink-100);
+  font-weight: 600;
+}
+.wk-extracted-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wk-extracted-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
 .wk-reader-layout { margin-top: 20px; }
 .wk-reader .wk-reader-prose {
   min-width: 0;

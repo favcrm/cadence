@@ -91,6 +91,19 @@ export interface WikiDiscoveryResponse {
   rows: WikiDiscoveryRow[];
 }
 
+export interface WikiExtractedResponse {
+  path: string;
+  kind: "text" | "file";
+  status?: string;
+  status_reason?: string | null;
+  extracted: string;
+  rev?: string;
+  mime?: string | null;
+  size?: number;
+  char_count?: number;
+  estimated_tokens?: number;
+}
+
 
 export interface WikiHistoryResponse {
   path: string;
@@ -273,6 +286,10 @@ export function fileQuery(path: string): string {
   return `/api/wiki/file?path=${encodeURIComponent(path)}`;
 }
 
+export function extractedQuery(path: string): string {
+  return `/api/wiki/extracted?path=${encodeURIComponent(path)}`;
+}
+
 /**
  * Blob bytes are fetched with this tab's session header, never by element
  * URLs. Callers render data: images or local blob: previews/downloads and
@@ -350,6 +367,8 @@ export const rmBody = (path: string) => ({ path });
 export const wiki = {
   ls: (path: string) => get<Parameters<typeof normalizeListing>[0]>(lsQuery(path)).then(normalizeListing),
   file: (path: string) => get<Parameters<typeof normalizePage>[0]>(fileQuery(path)).then(normalizePage),
+  extracted: (path: string, operation?: PrivateOperation) =>
+    get<WikiExtractedResponse>(extractedQuery(path), operation),
   save: (path: string, text: string, ifRev: string) =>
     send<WikiPage>("PUT", "/api/wiki/file", { path, text, if_rev: ifRev }),
   mkdir: (path: string) => send<WikiListing>("POST", "/api/wiki/mkdir", mkdirBody(path)),

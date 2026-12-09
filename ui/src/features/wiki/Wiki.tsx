@@ -3,7 +3,7 @@ import { fmtBytes } from "../../lib/fmt";
 import type { Route } from "../../lib/router";
 import { navigate } from "../../lib/useLocation";
 import { useTranslate } from "../../lib/locale";
-import { onPrivateReadsPaused } from "../../lib/privateSession";
+import { onPrivateReadsPaused, privateReadsAllowed, privateSessionGeneration } from "../../lib/privateSession";
 import Button from "../../ui/Button";
 import PageState from "../../ui/PageState";
 import { IconTrash, IconWarning } from "../../ui/icons";
@@ -13,9 +13,11 @@ import {
   wiki,
   WikiError,
   type WikiEntry,
+  type WikiExtractedResponse,
   type WikiListing,
   type WikiPage,
 } from "./api";
+import WikiSourcePreview from "./WikiSourcePreview";
 import { isCollectionRoot, readRevision } from "./knowledge";
 import CollectionPane from "./CollectionPane";
 import { treeRows } from "./tree";
@@ -802,7 +804,7 @@ function BrowsePane({
   );
 }
 
-function BlobPane({ page, blob, navHref, hosted, viewerSub, accessButton, accessPanel }: {
+export function BlobPane({ page, blob, navHref, hosted, viewerSub, accessButton, accessPanel }: {
   page: WikiPage;
   blob: PreviewKind;
   navHref: (route: Route) => string;
@@ -815,6 +817,64 @@ function BlobPane({ page, blob, navHref, hosted, viewerSub, accessButton, access
   const { src, download, error, loading } = useWikiBlobSource(page.path, blob, true);
   const name = baseName(page.path);
   const status = statusText(page.status);
+  const supportsBotView = hosted === true || page.status != null;
+  const [view, setView] = useState<"original" | "extracted">("original");
+  const [extractedState, setExtractedState] = useState<{
+    status: "idle" | "loading" | "ready" | "unavailable" | "error";
+    data: WikiExtractedResponse | null;
+    error: string | null;
+  }>({ status: "idle", data: null, error: null });
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    setView("original");
+    setExtractedState({ status: "idle", data: null, error: null });
+  }, [page.path, page.rev]);
+
+  useEffect(() => {
+    if (!supportsBotView || view !== "extracted") return;
+    let cancelled = false;
+    const generation = privateSessionGeneration();
+    const stop = onPrivateReadsPaused(() => {
+      cancelled = true;
+      setExtractedState({ status: "idle", data: null, error: null });
+    });
+    setExtractedState({ status: "loading", data: null, error: null });
+    wiki
+      .extracted(page.path)
+      .then((data) => {
+        if (cancelled || generation !== privateSessionGeneration() || !privateReadsAllowed()) return;
+        setExtractedState({ status: "ready", data, error: null });
+      })
+      .catch((err: unknown) => {
+        if (cancelled || generation !== privateSessionGeneration()) return;
+        if (err instanceof WikiError && (err.status === 404 || err.status === 501)) {
+          setExtractedState({ status: "unavailable", data: null, error: null });
+          return;
+        }
+        setExtractedState({
+          status: "error",
+          data: null,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [page.path, page.rev, refreshTick, supportsBotView, view]);
+
+  const effectiveStatus = extractedState.data?.status ?? page.status;
+  const effectiveReason = extractedState.data?.status_reason ?? page.status_reason;
+  const effectiveStatusMeta = statusText(effectiveStatus);
+  const ocrWarningBanner = effectiveStatusMeta?.warn ? (
+    <Note warn>
+      <strong>{t("Bots cannot read text from this file yet.")}</strong>{" "}
+      {t("Upload a searchable PDF or source spreadsheet/document so assistants can cite prices and terms.")}
+      {effectiveReason ? <span className="num"> ({effectiveReason})</span> : null}
+    </Note>
+  ) : null;
+
   return (
     <div className="wk-file-preview">
       <WikiDocumentHeader
@@ -835,7 +895,74 @@ function BlobPane({ page, blob, navHref, hosted, viewerSub, accessButton, access
         </>}
       />
       {accessPanel}
-      {error ? <Failure what="could not open this file" error={error} /> : loading ? <WikiFileLoadingStage label="Loading file contents…" /> : <div className="wk-pstage">
+      {ocrWarningBanner}
+      {supportsBotView && (
+        <div className="wk-blob-tabs" role="tablist" aria-label={t("File inspection mode")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "original"}
+            className={`wk-blob-tab${view === "original" ? " on" : ""}`}
+            onClick={() => setView("original")}
+          >
+            {t("Original preview")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "extracted"}
+            className={`wk-blob-tab${view === "extracted" ? " on" : ""}`}
+            onClick={() => setView("extracted")}
+          >
+            {t("Bot view")}
+          </button>
+        </div>
+      )}
+      {view === "extracted" && supportsBotView ? (
+        extractedState.status === "loading" ? (
+          <WikiFileLoadingStage label="Loading extracted text…" />
+        ) : extractedState.status === "unavailable" ? (
+          <Note>{t("Extracted bot view is unavailable on this board.")}</Note>
+        ) : extractedState.status === "error" ? (
+          <Failure what="could not load extracted text" error={extractedState.error ?? "Unknown error"} />
+        ) : extractedState.data?.status === "pending" ? (
+          <Note>
+            {t("Text extraction is still queued. Check again in a moment.")}{" "}
+            <Button onClick={() => setRefreshTick((n) => n + 1)}>{t("Refresh")}</Button>
+          </Note>
+        ) : extractedState.data && extractedState.data.extracted.trim() !== "" ? (
+          <div className="wk-extracted-wrap">
+            <div className="wk-extracted-meta">
+              <span className="chip bg-ink-800 text-ink-300">
+                {extractedState.data.status ?? "indexed"}
+              </span>
+              {extractedState.data.rev && (
+                <span className="wk-meta num">
+                  {t("Revision")} {extractedState.data.rev.slice(0, 12)}
+                </span>
+              )}
+              <span className="wk-meta num">
+                {extractedState.data.char_count ?? extractedState.data.extracted.length} {t("chars")}
+              </span>
+              <span className="wk-meta num">
+                ~{extractedState.data.estimated_tokens ?? Math.ceil(extractedState.data.extracted.length / 4)} {t("tokens")}
+              </span>
+            </div>
+            <WikiSourcePreview
+              key={JSON.stringify([page.path, extractedState.data.rev ?? page.rev, "extracted"])}
+              text={extractedState.data.extracted}
+              format="text"
+              label={t("Extracted text")}
+              footLabel={t("Indexed text seen by assistants")}
+            />
+          </div>
+        ) : (
+          <Note warn>
+            {t("No searchable text was extracted from this file.")}
+            {effectiveReason ? ` (${effectiveReason})` : ""}
+          </Note>
+        )
+      ) : error ? <Failure what="could not open this file" error={error} /> : loading ? <WikiFileLoadingStage label="Loading file contents…" /> : <div className="wk-pstage">
         {blob === "image" && src ? (
           <img className="wk-img" src={src} alt={name} />
         ) : blob === "video" && src ? (
