@@ -1,9 +1,10 @@
 import type * as HappyDom from "happy-dom";
 import type * as ReactNs from "react";
 import type * as ReactDomClient from "react-dom/client";
-import type { Routine, RoutineRun } from "../src/lib/types";
+import type { Overview, Routine, RoutineRun } from "../src/lib/types";
 import type { TabContext } from "../src/features/agents/AgentTabs";
 import type RoutinesTabType from "../src/features/agents/RoutinesTab";
+import type HomeType from "../src/features/home/Home";
 
 declare function require(name: string): unknown;
 declare const process: { cwd(): string; exitCode?: number };
@@ -27,7 +28,9 @@ async function main() {
     "HTMLInputElement",
     "HTMLSelectElement",
     "HTMLTextAreaElement",
+    "HTMLButtonElement",
     "SVGElement",
+    "EventTarget",
     "navigator",
     "MutationObserver",
     "ResizeObserver",
@@ -57,6 +60,20 @@ async function main() {
       writable: true,
     });
   }
+  Object.defineProperty(globalThis, "crypto", { value: (require("crypto") as { webcrypto: unknown }).webcrypto, configurable: true });
+  Object.defineProperty(globalThis, "matchMedia", {
+    value: () => ({
+      matches: false,
+      media: "",
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }),
+    configurable: true,
+    writable: true,
+  });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true });
 
   const loader = require("module") as ModuleLoader;
@@ -75,8 +92,9 @@ async function main() {
   const { hostNavigation } = require("../src/ui/hostNavigation") as typeof import("../src/ui/hostNavigation");
   const { allowPrivateReads, resetPrivateSession } = require("../src/lib/privateSession") as typeof import("../src/lib/privateSession");
   const RoutinesTab = (require("../src/features/agents/RoutinesTab") as { default: typeof RoutinesTabType }).default;
-  const fs = require("fs") as { readFileSync(file: string, encoding: string): string };
-  const path = require("path") as { resolve(...parts: string[]): string };
+  const Home = (require("../src/features/home/Home") as { default: typeof HomeType }).default;
+  const { resources } = require("../src/lib/resources") as typeof import("../src/lib/resources");
+  const { streamFixture } = require("./streamFixture") as typeof import("./streamFixture");
 
   allowPrivateReads();
 
@@ -263,14 +281,18 @@ async function main() {
     },
   ];
 
-  // 1. Verify Today's Brief is completely removed from Home chat
-  const homeSrc = fs.readFileSync(path.resolve(process.cwd(), "src/features/home/Home.tsx"), "utf8");
-  assert(!homeSrc.includes("TodaysBriefCard"), "Home.tsx does not import or render TodaysBriefCard");
-  assert(!homeSrc.includes("data-todays-brief-card"), "Home.tsx has no data-todays-brief-card");
-
-  // 2. Mock fetch for RoutinesTab
+  // 1. Mock fetch for both Home and RoutinesTab behavioral checks
   const routineCreateCalls: Record<string, unknown>[] = [];
   const storedRoutines: Routine[] = [...sampleRoutines];
+  const masterPayload = {
+    alias: "master",
+    identity: { name: null, tone: null, look: "robot", revision: "fixture" },
+    provider: "fixture",
+    endpoint_kind: "fixture",
+    live: true,
+    turn: null,
+    queue: [],
+  };
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -280,6 +302,17 @@ async function main() {
     const method = (init?.method ?? "GET").toUpperCase();
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
 
+    if (url.pathname.endsWith("/stream")) {
+      return streamFixture(url.href, masterPayload as never, init?.signal);
+    }
+    if (url.pathname === "/api/threads/master") {
+      return json({ thread: { id: "home-thread", alias: "master" }, entries: [], more_before: false });
+    }
+    if (url.pathname === "/api/master/state") return json(masterPayload);
+    if (url.pathname === "/api/agents") {
+      return json({ daemon: "reachable", agents: [{ alias: "master", state: "running" }], profiles: [], totals: null });
+    }
+    if (url.pathname === "/api/meta") return json({ operator: true, read_only: false });
     if (url.pathname === "/api/routines" && method === "GET") {
       return json({ routines: storedRoutines, staged_proposals: [], waiting_runs: sampleWaitingRuns });
     }
@@ -344,7 +377,62 @@ async function main() {
   document.body.appendChild(host);
   const root = createRoot(host);
 
-  // 4. RoutinesTab Silent Heartbeat preset + Recent runs zero-token skip messages
+  // 2. Behavioral Home render check: populated routine_needs & routine_step_holds render no static Today's Brief bar
+  const populatedOverview: Overview = {
+    needs_me: [
+      {
+        kind: "decision",
+        id: "dec-1",
+        title: "Pending decision",
+        why: "Requires review",
+        age: "1m",
+        project: "demo",
+        command: "review",
+      } as unknown as Overview["needs_me"][number],
+    ],
+    drift: { dirty: [], ahead: [], behind: [], untracked: [] } as unknown as Overview["drift"],
+    projects: [],
+    github: { state: "ok" },
+    daemon: { reachable: true },
+    routine_needs: sampleRoutines,
+    routine_step_holds: sampleWaitingRuns,
+    generated_at: nowSec,
+  };
+  await React.act(async () => {
+    resources.agents.write(() => ({
+      daemon: "reachable",
+      agents: [{ alias: "master", state: "running" }],
+      profiles: [],
+      totals: null,
+    }) as never);
+    resources.overview.write(() => populatedOverview);
+  });
+  await React.act(async () => {
+    root.render(
+      React.createElement(
+        LocaleProvider,
+        null,
+        React.createElement(
+          NavigationProvider,
+          { adapter: hostNavigation, children: React.createElement(Home, {
+            readOnly: false,
+            hosted: true,
+            overview: resources.overview.get(),
+            onOpenIssue: () => undefined,
+            onOpenDecision: () => undefined,
+            permissionsHref: "/settings/permissions",
+            resolveAppPath: () => null,
+            workspaceEmpty: false,
+          }) },
+        ),
+      ),
+    );
+  });
+  await flush();
+  assert(host.querySelector("[data-todays-brief-card]") === null, "Home renders no [data-todays-brief-card] even when routines hold waiting runs");
+  assert(!(host.textContent ?? "").includes("Today's Brief"), "Home renders no static Today's Brief copy");
+
+  // 3. RoutinesTab Silent Heartbeat preset + Recent runs zero-token skip messages
   const tabCtx: TabContext = {
     alias: "scout",
     personalAssistant: false,

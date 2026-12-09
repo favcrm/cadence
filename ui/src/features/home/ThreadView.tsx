@@ -1414,7 +1414,16 @@ function buildTurnTimeline(
     traceBuffer = [];
   };
 
-  for (const item of items) {
+  let lastToolsIdx = -1;
+  for (let idx = items.length - 1; idx >= 0; idx -= 1) {
+    if (items[idx]!.type === "tools") {
+      lastToolsIdx = idx;
+      break;
+    }
+  }
+
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const item = items[idx]!;
     if (isCardItem(item) || item === shown) continue;
     if (item.type === "thinking") {
       if (traceBuffer.length > 0) {
@@ -1446,7 +1455,7 @@ function buildTurnTimeline(
       if (item.entry.text.trim() === "") continue;
       // Keep an opening thinking note attached to the round's tools if tools follow;
       // otherwise flush it when no tools follow yet.
-      const hasLaterTools = items.slice(items.indexOf(item) + 1).some((later) => later.type === "tools");
+      const hasLaterTools = idx < lastToolsIdx;
       if (!hasLaterTools && pendingOpeningThinking.length > 0) {
         traceBuffer.push(...pendingOpeningThinking);
         pendingOpeningThinking = [];
