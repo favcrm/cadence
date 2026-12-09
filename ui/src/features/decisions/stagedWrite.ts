@@ -13,6 +13,7 @@
 import { optionsLine } from "../canvas/viewParams";
 import { parseAccessInput, type AccessInput } from "../home/accessRequest";
 import { parseShareInput, type ShareInput } from "../home/shareRequest";
+import { safeTrashFrom } from "../wiki/wire";
 import { parseBatchSummary, type StagedBatch } from "./actionBatch";
 import { describeMcpActivity, type McpActivity } from "./mcpActivity";
 import { parseReviewBlocks, visible, type ReviewBlock } from "./reviewBlockModel";
@@ -56,6 +57,8 @@ export interface StagedResult {
   ticket?: string;
   /** AOS-872: standing grant id when an approval created or auto-applied under a grant. */
   grantId?: string;
+  /** CAD-3115: `.trash/<id>/<path>` landing path when an update archived a superseded snapshot. */
+  archivedTrash?: string;
 }
 
 export interface GrantSuggestion {
@@ -286,6 +289,8 @@ function parseResult(v: unknown): StagedResult | null | "invalid" {
       }
     : undefined;
   const ticket = isRecord(v.ticket) ? str(v.ticket.id) : null;
+  const rawTrash = str(v.archived_trash);
+  const archivedTrash = rawTrash !== null && safeTrashFrom(rawTrash) ? visible(rawTrash) : undefined;
   return {
     ok: v.ok,
     ...(typeof v.created === "boolean" ? { created: v.created } : {}),
@@ -294,6 +299,7 @@ function parseResult(v: unknown): StagedResult | null | "invalid" {
     ...(record ? { record } : {}),
     ...(ticket ? { ticket } : {}),
     ...(str(v.grant_id) ? { grantId: str(v.grant_id)! } : {}),
+    ...(archivedTrash !== undefined ? { archivedTrash } : {}),
   };
 }
 
@@ -1392,3 +1398,23 @@ const DOMAIN_LABELS: Readonly<Record<StagedDomain, string>> = {
 };
 
 export const stagedDomainLabel = (domain: StagedDomain): string => DOMAIN_LABELS[domain];
+
+/** CAD-3115: extract before/after text when an `agent_knowledge_propose_write` row updates an existing file. */
+export function knowledgeConflictChange(
+  write: StagedWrite,
+): { filename: string; before: string; after: string } | null {
+  if (write.kind !== "agent_knowledge_propose_write" || !write.changesComplete) return null;
+  const change = write.changes.find(
+    (item) =>
+      item.field === "knowledge" &&
+      item.kind === "changed" &&
+      typeof item.before === "string" &&
+      typeof item.after === "string",
+  );
+  if (!change || typeof change.before !== "string" || typeof change.after !== "string") return null;
+  return {
+    filename: change.label,
+    before: change.before,
+    after: change.after,
+  };
+}

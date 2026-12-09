@@ -8,7 +8,16 @@ import PageState from "../../ui/PageState";
 import { IconLock, IconRestore, IconWarning } from "../../ui/icons";
 import { wiki, WikiError, type TrashEntry, type TrashLanding } from "./api";
 import { baseName } from "./paths";
-import { confirmedRestoreDestination, destinationError, kindWord, mergeEntries, mergeLandings, restoreBlock } from "./trash";
+import {
+  confirmedRestoreDestination,
+  destinationError,
+  isSupersededKnowledgePath,
+  kindWord,
+  mergeEntries,
+  mergeLandings,
+  restoreBlock,
+  retentionWindow,
+} from "./trash";
 import { EmptyCard, Failure, KindIcon, Loading, Note } from "./shared";
 
 /**
@@ -214,7 +223,7 @@ function TrashBrowser({ navHref, readOnly, readOnlyReason, onToast, onRefresh }:
         <section aria-labelledby="wk-trash-title">
           <div className="wk-pagehead">
             <h1 className="wk-title" id="wk-trash-title" tabIndex={-1} ref={listHeading}>{t("Trash")}</h1>
-            <span className="wk-meta">{t("Operator-only · landings under .trash/")}</span>
+            <span className="wk-meta">{t("Operator-only · 30-day recoverable .trash/ landings")}</span>
           </div>
 
           <p className="sr-only" role="status">{announce}</p>
@@ -310,6 +319,8 @@ function TrashTable({ landings, onOpen }: {
           {landings.map((landing) => {
             const blocked = restoreBlock(landing);
             const unknownOrigin = landing.from === null;
+            const retention = retentionWindow(landing.deleted_at);
+            const knowledgeSnapshot = isSupersededKnowledgePath(landing.path);
             return (
               <tr key={landing.landing_id}>
                 <td>
@@ -325,14 +336,26 @@ function TrashTable({ landings, onOpen }: {
                     </button>
                   </span>
                   <span className="wk-trash-id num">{landing.landing_id}</span>
+                  {knowledgeSnapshot && (
+                    <span className="wk-badge" data-knowledge-snapshot>{t("Knowledge snapshot")}</span>
+                  )}
                 </td>
                 <td data-label={t("Deleted")}>
                   {landing.deleted_at === null ? (
                     <span className="wk-trash-quiet">{t("unknown")}</span>
                   ) : (
-                    <time dateTime={new Date(landing.deleted_at).toISOString()} title={new Date(landing.deleted_at).toLocaleString()}>
-                      {formatRelativeTime(new Date(landing.deleted_at))}
-                    </time>
+                    <>
+                      <time dateTime={new Date(landing.deleted_at).toISOString()} title={new Date(landing.deleted_at).toLocaleString()}>
+                        {formatRelativeTime(new Date(landing.deleted_at))}
+                      </time>
+                      {retention && (
+                        <div className="wk-trash-quiet" data-trash-retention>
+                          {retention.expired
+                            ? t("30-day window elapsed")
+                            : t("{n}d left in 30-day archive").replace("{n}", String(retention.daysRemaining))}
+                        </div>
+                      )}
+                    </>
                   )}
                 </td>
                 <td data-label={t("By")}>
@@ -682,6 +705,20 @@ function LandingDetail({ landing, navHref, readOnly, readOnlyReason, onBack, onR
                 {landing.actor ? ` · ${landing.actor}` : ""}
               </dd>
             </div>
+            {landing.deleted_at !== null && (() => {
+              const retention = retentionWindow(landing.deleted_at);
+              if (!retention) return null;
+              return (
+                <div>
+                  <dt>{t("Archive window")}</dt>
+                  <dd data-trash-retention>
+                    {retention.expired
+                      ? t("30-day window elapsed")
+                      : t("{n}d left in 30-day archive").replace("{n}", String(retention.daysRemaining))}
+                  </dd>
+                </div>
+              );
+            })()}
             <div>
               <dt>{t("Items")}</dt>
               <dd>{landing.item_count === null ? t("unknown") : landing.item_count}</dd>

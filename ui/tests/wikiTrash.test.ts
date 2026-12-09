@@ -1,5 +1,15 @@
 import { trashItemsQuery, trashQuery, type TrashEntry, type TrashLanding } from "../src/features/wiki/api";
-import { confirmedDeleteLanding, confirmedRestoreDestination, destinationError, mergeEntries, mergeLandings, restoreBlock } from "../src/features/wiki/trash";
+import {
+  confirmedDeleteLanding,
+  confirmedRestoreDestination,
+  destinationError,
+  isSupersededKnowledgePath,
+  mergeEntries,
+  mergeLandings,
+  restoreBlock,
+  retentionWindow,
+  TRASH_RETENTION_DAYS,
+} from "../src/features/wiki/trash";
 import { normalizeTrashItems, normalizeTrashLandings, safeTrashFrom } from "../src/features/wiki/wire";
 import { matchRoute, routePath } from "../src/lib/router";
 
@@ -209,5 +219,14 @@ equal(
   ["dir", "page"],
   "distinct kinds at a legacy overlapping path remain visible",
 );
+
+// --- CAD-3115: 30-day archive window and knowledge snapshot classification ---
+equal(TRASH_RETENTION_DAYS, 30, "trash retention window is 30 days");
+const DAY = 86_400_000;
+equal(retentionWindow(null, 1_790_000_000_000), null, "null deleted_at yields null retention");
+equal(retentionWindow(1_790_000_000_000, 1_790_000_000_000 + 2 * DAY), { daysRemaining: 28, expired: false }, "2 days elapsed leaves 28 days");
+equal(retentionWindow(1_790_000_000_000, 1_790_000_000_000 + 30 * DAY), { daysRemaining: 0, expired: true }, "30 days elapsed marks window elapsed");
+equal(isSupersededKnowledgePath("agents/ap_support/knowledge/faq.md"), true, "identifies agent knowledge snapshot path");
+equal(isSupersededKnowledgePath("global/handbook.md"), false, "non-knowledge paths are not marked as knowledge snapshots");
 
 console.log("wiki trash checks passed");

@@ -9,9 +9,10 @@ import { openArtifact, openProjectView, openWikiView } from "../canvas/canvasSto
 import { artifactRef } from "../canvas/feed";
 import { useImageConversation } from "../canvas/imageConversation";
 import { stagedChipView } from "../decisions/stagedRef";
-import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, reasonText, titleOf, visible, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
+import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, knowledgeConflictChange, reasonText, titleOf, visible, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
 import AgentProfileCreatePreview from "../decisions/AgentProfileCreatePreview";
 import CheckActionStatus from "../decisions/CheckActionStatus";
+import KnowledgeConflictCard from "../decisions/KnowledgeConflictCard";
 import { wikiRevisionHref } from "../wiki/citations";
 import { baseName } from "../wiki/paths";
 import { openAttachmentInTab } from "./AttachmentMedia";
@@ -353,6 +354,8 @@ function StagedActionCard({ write, source, density }: { write: StagedWrite; sour
     <>
       {write.kind === "agent_profile_propose_create" && write.agentProfileCreate ? (
         <AgentProfileCreatePreview key={write.id} proposal={write.agentProfileCreate} compact />
+      ) : knowledgeConflictChange(write) !== null ? (
+        <KnowledgeConflictCard key={write.id} write={write} compact />
       ) : (
         <>
           {fields.length > 0 && (

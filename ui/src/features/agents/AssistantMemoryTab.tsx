@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import {
   api,
   ApiError,
@@ -7,7 +7,9 @@ import {
 } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import Button from "../../ui/Button";
+import { StagedSourceContext } from "../../ui/StagedChip";
 import type { ToastMsg } from "../../ui/Toast";
+import { knowledgeConflictChange, type StagedWrite } from "../decisions/stagedWrite";
 import {
   findReplacementEntries,
   summarizeMemoryConflict,
@@ -15,6 +17,9 @@ import {
 } from "./memoryConflict";
 
 const TOPIC_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
+const NOOP_SUBSCRIBE = () => () => {};
+const EMPTY_DECISIONS: { rows: readonly StagedWrite[] } = { rows: [] };
+const readEmptyDecisions = () => EMPTY_DECISIONS;
 
 function fileLabel(target: string, t: (s: string) => string): string {
   if (target === "SOUL.md") return "SOUL.md";
@@ -56,6 +61,15 @@ export default function AssistantMemoryTab({
   onToast: (kind: ToastMsg["kind"], text: string) => void;
 }) {
   const t = useTranslate();
+  const stagedSource = useContext(StagedSourceContext);
+  const { rows: stagedRows } = useSyncExternalStore(
+    stagedSource?.subscribe ?? NOOP_SUBSCRIBE,
+    stagedSource?.currentDecisions ?? readEmptyDecisions,
+    stagedSource?.currentDecisions ?? readEmptyDecisions,
+  );
+  const stagedKnowledgeConflicts = stagedRows.filter(
+    (write) => write.status === "pending" && knowledgeConflictChange(write) !== null,
+  );
   const [snapshot, setSnapshot] = useState<MemberAssistantMemorySnapshot | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "unsupported" | "failed">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -462,6 +476,41 @@ export default function AssistantMemoryTab({
       </section>
 
       <aside className="ap-mem-history" aria-label={t("Memory change history")}>
+        {stagedKnowledgeConflicts.length > 0 && (
+          <div className="ap-mem-history" data-staged-knowledge-conflicts>
+            {stagedKnowledgeConflicts.map((write) => {
+              const conflict = knowledgeConflictChange(write);
+              if (!conflict) return null;
+              const summary = summarizeMemoryConflict(conflict.before, conflict.after);
+              return (
+                <section
+                  key={`staged-conflict-${write.id}`}
+                  className="ap-mem-conflict"
+                  data-staged-knowledge-conflict={write.id}
+                  aria-label={t("Staged knowledge conflict")}
+                >
+                  <div className="ap-mem-hhead">
+                    <strong className="ap-mem-hop">{t("Staged knowledge conflict")}</strong>
+                    <span className="ap-mem-htarget num">{write.target?.label ?? conflict.filename}</span>
+                  </div>
+                  <div className="ap-mem-conflict-meta num">
+                    <span>+{summary.added} / -{summary.removed}</span>
+                    <span>{t("Superseded snapshot archived in .trash/ when supported (30-day recovery)")}</span>
+                  </div>
+                  <div className="ap-mem-conflict-actions">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={(event) => stagedSource?.requestReview(write.id, event.currentTarget)}
+                    >
+                      {t("Compare & resolve")}
+                    </Button>
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
         {replacementEntries.map((entry) => {
           const extraLines = Math.max(0, entry.removed.length - 2) + Math.max(0, entry.added.length - 2);
           return (

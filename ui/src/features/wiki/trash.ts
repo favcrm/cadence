@@ -148,3 +148,26 @@ export function mergeEntries(current: TrashEntry[], page: TrashEntry[]): TrashEn
 export function kindWord(kind: WikiKind | null): string {
   return kind === "dir" ? "folder" : kind === "page" ? "page" : kind === "file" ? "file" : "item";
 }
+
+/** CAD-3115: recoverable `.trash/` landings retain superseded snapshots for 30 days. */
+export const TRASH_RETENTION_DAYS = 30;
+const DAY_MS = 86_400_000;
+
+export function retentionWindow(
+  deletedAt: number | null,
+  nowMs = Date.now(),
+): { daysRemaining: number; expired: boolean } | null {
+  if (deletedAt === null || !Number.isFinite(deletedAt)) return null;
+  const elapsedMs = Math.max(0, nowMs - deletedAt);
+  const totalMs = TRASH_RETENTION_DAYS * DAY_MS;
+  const remainingMs = Math.max(0, totalMs - elapsedMs);
+  return {
+    daysRemaining: remainingMs === 0 ? 0 : Math.ceil(remainingMs / DAY_MS),
+    expired: remainingMs === 0,
+  };
+}
+
+/** True when a Trash landing holds a superseded agent knowledge snapshot. */
+export function isSupersededKnowledgePath(path: string | null): boolean {
+  return typeof path === "string" && /^agents\/[^/]+\/knowledge\/.+/.test(path);
+}
