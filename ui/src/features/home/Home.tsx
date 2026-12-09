@@ -86,6 +86,7 @@ import CredentialRequestList from "../connections/CredentialRequestCard";
 import { motionBehavior, reducedMotion } from "./scrollFollow";
 import { sendToMaster } from "./send";
 import SinceCard from "./SinceCard";
+import TodaysBriefCard from "./TodaysBriefCard";
 import {
   discardPending,
   failWithdrawn,
@@ -1549,6 +1550,15 @@ function MasterHome({
 
       <section className="min-w-0 rail:order-1 flex flex-col min-h-0 gap-4" aria-label={t("master thread")}>
         <SinceCard onOpenIssue={onOpenIssue} hosted={hosted} />
+        <TodaysBriefCard
+          hosted={hosted}
+          pendingDecisions={decisionRows.filter((d) => d.status === "pending")}
+          onOpenDecision={(actionId) => {
+            const safeId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(`staged:${actionId}`) : `staged:${actionId}`;
+            const target = document.querySelector<HTMLButtonElement>(`[data-need-key="${safeId}"] button`);
+            target?.click();
+          }}
+        />
 
         {/* CAD-600: the conversation panel — the master's header, the
             thread scrolling inside it, and the composer docked to its

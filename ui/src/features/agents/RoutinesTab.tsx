@@ -26,9 +26,10 @@ import "./routines.css";
 
 const HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-type FrequencyPreset = "daily" | "weekdays" | "weekly" | "hourly" | "custom";
+type FrequencyPreset = "daily" | "weekdays" | "weekly" | "hourly" | "heartbeat" | "custom";
+type HeartbeatNotifyMode = "changes_only" | "escalations_only" | "always";
 
-const PRESET_CRON: Record<Exclude<FrequencyPreset, "hourly" | "custom">, string> = {
+const PRESET_CRON: Record<Exclude<FrequencyPreset, "hourly" | "heartbeat" | "custom">, string> = {
   daily: "0 9 * * *",
   weekdays: "0 9 * * 1-5",
   weekly: "0 9 * * 1",
@@ -102,7 +103,17 @@ function scheduleSummary(r: Routine, t: (s: string) => string, viewer: string): 
   if (r.cron === "0 9 * * 1-5") return presetSummary(r, t("Weekdays · 09:00"), tz, viewer);
   if (r.cron === "0 9 * * 1") return presetSummary(r, t("Weekly · Mon 09:00"), tz, viewer);
   if (r.cron) return `${r.cron} (${tz})`;
-  if (r.interval_mins) return `${t("Every")} ${r.interval_mins}m (${tz})`;
+  if (r.interval_mins) {
+    if (
+      r.inputs?.preset === "heartbeat" ||
+      r.inputs?.notify_mode === "changes_only" ||
+      r.inputs?.notify_mode === "escalations_only"
+    ) {
+      const hours = r.active_hours ? ` · ${r.active_hours.start}-${r.active_hours.end}` : "";
+      return `${t("Silent Heartbeat")} · ${t("Every")} ${r.interval_mins}m (${tz}${hours})`;
+    }
+    return `${t("Every")} ${r.interval_mins}m (${tz})`;
+  }
   return tz;
 }
 
@@ -157,6 +168,8 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   const [newName, setNewName] = useState("");
   const [newTrigger, setNewTrigger] = useState<"schedule" | "event">("schedule");
   const [preset, setPreset] = useState<FrequencyPreset>("weekdays");
+  const [heartbeatInterval, setHeartbeatInterval] = useState<15 | 30 | 60>(30);
+  const [notifyMode, setNotifyMode] = useState<HeartbeatNotifyMode>("changes_only");
   const [customCron, setCustomCron] = useState("0 9 * * 1-5");
   const [customInterval, setCustomInterval] = useState("60");
   // null follows the company zone: a new routine runs in it, never in the browser's.
@@ -327,6 +340,8 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
     setNewName("");
     setNewTrigger("schedule");
     setPreset("weekdays");
+    setHeartbeatInterval(30);
+    setNotifyMode("changes_only");
     setCustomCron("0 9 * * 1-5");
     setCustomInterval("60");
     setTimezone(null);
@@ -408,6 +423,9 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
       body.timezone = tz;
       if (preset === "hourly") {
         body.interval_mins = 60;
+      } else if (preset === "heartbeat") {
+        body.interval_mins = heartbeatInterval;
+        body.inputs = { preset: "heartbeat", notify_mode: notifyMode };
       } else if (preset === "custom") {
         if (customCron.trim()) {
           body.cron = customCron.trim();
@@ -1051,6 +1069,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                               ["daily", "Every day"],
                               ["weekly", "Weekly"],
                               ["hourly", "Every hour"],
+                              ["heartbeat", "Silent Heartbeat"],
                               ["custom", "Custom"],
                             ] as const
                           ).map(([id, label]) => (
@@ -1059,13 +1078,86 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                               type="button"
                               className="rtn-preset"
                               aria-pressed={preset === id}
-                              onClick={() => setPreset(id)}
+                              onClick={() => {
+                                setPreset(id);
+                                if (id === "heartbeat") {
+                                  setGuardrailsActiveOnly(true);
+                                  setIdleOnly(true);
+                                  if (timezoneEdit === null) {
+                                    setTimezone("Asia/Hong_Kong");
+                                  }
+                                }
+                              }}
                             >
                               {t(label)}
                             </button>
                           ))}
                         </div>
                       </div>
+                      {preset === "heartbeat" && (
+                        <div className="rtn-heartbeat-panel" data-heartbeat-panel>
+                          <div className="rtn-field">
+                            <span className="rtn-field-label">{t("Check interval")}</span>
+                            <div className="rtn-presets">
+                              {([15, 30, 60] as const).map((mins) => (
+                                <button
+                                  key={mins}
+                                  type="button"
+                                  className="rtn-preset num"
+                                  aria-pressed={heartbeatInterval === mins}
+                                  onClick={() => setHeartbeatInterval(mins)}
+                                >
+                                  {mins === 60 ? "1h" : `${mins}m`}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="rtn-field">
+                            <span className="rtn-field-label">{t("Working hours (Asia/Hong_Kong)")}</span>
+                            <div className="rtn-guardrails-hours">
+                              <div className="rtn-field">
+                                <label htmlFor="rtn-hb-start">{t("Start (HH:MM)")}</label>
+                                <input
+                                  id="rtn-hb-start"
+                                  type="time"
+                                  className="rtn-input num"
+                                  value={activeStart}
+                                  onChange={(e) => {
+                                    setActiveStart(e.target.value);
+                                    setGuardrailsActiveOnly(true);
+                                  }}
+                                />
+                              </div>
+                              <div className="rtn-field">
+                                <label htmlFor="rtn-hb-end">{t("End (HH:MM)")}</label>
+                                <input
+                                  id="rtn-hb-end"
+                                  type="time"
+                                  className="rtn-input num"
+                                  value={activeEnd}
+                                  onChange={(e) => {
+                                    setActiveEnd(e.target.value);
+                                    setGuardrailsActiveOnly(true);
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                          <div className="rtn-field">
+                            <label htmlFor="rtn-hb-notify">{t("Notification mode")}</label>
+                            <select
+                              id="rtn-hb-notify"
+                              className="rtn-input"
+                              value={notifyMode}
+                              onChange={(e) => setNotifyMode(e.target.value as HeartbeatNotifyMode)}
+                            >
+                              <option value="changes_only">{t("Only when changed (0-token skip)")}</option>
+                              <option value="escalations_only">{t("Only @guard escalations")}</option>
+                              <option value="always">{t("Always notify")}</option>
+                            </select>
+                          </div>
+                        </div>
+                      )}
                       {preset === "custom" && (
                         <div className="rtn-field">
                           <label htmlFor="rtn-cron">{t("Cron expression (or leave empty for interval)")}</label>
@@ -1613,7 +1705,24 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                             <span className="text-ink-500 text-micro">({run.trigger_source})</span>
                             {run.state === "skipped_empty" && (
                               <span className="block text-micro text-ink-500">
-                                {t("Script found 0 items — 0 LLM tokens used")}
+                                {run.skip_reason === "no_changes"
+                                  ? t("Skipped (no changes) — 0 LLM tokens used")
+                                  : t("Script found 0 items — 0 LLM tokens used")}
+                              </span>
+                            )}
+                            {run.state === "skipped_quiet_hours" && (
+                              <span className="block text-micro text-ink-500">
+                                {t("Skipped (quiet hours) — 0 LLM tokens used")}
+                              </span>
+                            )}
+                            {run.state === "skipped_busy" && (
+                              <span className="block text-micro text-ink-500">
+                                {t("Skipped (agent busy) — 0 LLM tokens used")}
+                              </span>
+                            )}
+                            {run.state === "skipped_daily_cap" && (
+                              <span className="block text-micro text-ink-500">
+                                {t("Skipped (daily cap) — 0 LLM tokens used")}
                               </span>
                             )}
                             {run.error && (
