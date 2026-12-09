@@ -2573,11 +2573,15 @@ export interface RoutineRun {
     | "running"
     | "completed"
     | "skipped_empty"
+    | "skipped_quiet_hours"
+    | "skipped_busy"
+    | "skipped_daily_cap"
     | "skipped_stale"
     | "skipped_overlap"
     | "waiting_approval"
     | "failed"
     | string;
+  skip_reason?: string | null;
   approved_rev: string | null;
   approved_sha256: string | null;
   checklist_state: ChecklistStep[];

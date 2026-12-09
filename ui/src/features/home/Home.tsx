@@ -86,6 +86,7 @@ import CredentialRequestList from "../connections/CredentialRequestCard";
 import { motionBehavior, reducedMotion } from "./scrollFollow";
 import { sendToMaster } from "./send";
 import SinceCard from "./SinceCard";
+import TodaysBriefCard from "./TodaysBriefCard";
 import {
   discardPending,
   failWithdrawn,
@@ -938,6 +939,7 @@ function MasterHome({
     [modelState.offered, wikiEnabled],
   );
   const showToolApprovals = hosted === true && decisions;
+  const [briefActionId, setBriefActionId] = useState<string | null>(null);
   const items = useMemo(() => threadItems(thread.data, showToolApprovals), [thread.data, showToolApprovals]);
   const loaded = thread.data !== null;
   // The seq watermark for the enter animation: items at or below the mount
@@ -1533,8 +1535,11 @@ function MasterHome({
           onOpenDecision={onOpenDecision}
           decisions={decisions}
           streamHealthy={streamHealthy}
-          deepLinkActionId={deepLinkActionId}
-          onClearDeepLinkAction={onClearDeepLinkAction}
+          deepLinkActionId={briefActionId ?? deepLinkActionId}
+          onClearDeepLinkAction={() => {
+            setBriefActionId(null);
+            onClearDeepLinkAction?.();
+          }}
           onAskFeedItem={!effectiveReadOnly ? (item) => setSeed((s) => ({
             text: `Check in with ${item.alias}${item.ticket_id ? ` on ${item.ticket_id}` : ""}. Latest update (${item.state_label}): ${item.latest_action}. What is the current progress, and does anything need my input?`,
             refs: [], n: s.n + 1,
@@ -1549,6 +1554,13 @@ function MasterHome({
 
       <section className="min-w-0 rail:order-1 flex flex-col min-h-0 gap-4" aria-label={t("master thread")}>
         <SinceCard onOpenIssue={onOpenIssue} hosted={hosted} />
+        <TodaysBriefCard
+          hosted={hosted}
+          canReadRoutines={showToolApprovals}
+          hostedRoster={hosted === false ? undefined : agents.data ?? null}
+          pendingDecisions={decisionRows.filter((d) => d.status === "pending")}
+          onOpenDecision={(actionId) => setBriefActionId(actionId)}
+        />
 
         {/* CAD-600: the conversation panel — the master's header, the
             thread scrolling inside it, and the composer docked to its
