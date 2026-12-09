@@ -8,11 +8,8 @@ import ConfirmDialog from "../app-shell/shared/ConfirmDialog";
 import DrawerShell, { type DrawerTab } from "../app-shell/shared/DrawerShell";
 import { ApproveAssignPicker, FilesPanel, InstructionsPanel, OverviewPanel, SkillDraftForm, SkillSafetyPanel, UsedByPanel } from "./SkillPanels";
 import {
-  clearSkillDryRunReceipt,
-  getSkillDryRunReceipt,
+  hasRequiredDryRunOutboundBlocks,
   isDryRunPassedForRevision,
-  recordSkillDryRunReceipt,
-  runSkillDryRunVerification,
   scanWorkspaceSkill,
   type SkillDryRunReceipt,
 } from "./skillSafety";
@@ -121,7 +118,7 @@ export function SkillDrawer({
   const [notice, setNotice] = useState<{ text: string; user: WorkspaceSkillUser } | null>(null);
   const [roster, setRoster] = useState<WorkspaceAgentProfile[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [dryRunReceipt, setDryRunReceipt] = useState<SkillDryRunReceipt | null>(() => getSkillDryRunReceipt(name));
+  const [dryRunReceipt, setDryRunReceipt] = useState<SkillDryRunReceipt | null>(null);
   const [dryRunBusy, setDryRunBusy] = useState(false);
   const preselectedRef = useRef(false);
   // Where focus goes once the next read lands: a decision swaps its button
@@ -159,12 +156,7 @@ export function SkillDrawer({
     else {
       const targetId =
         want === "approve" &&
-        !isDryRunPassedForRevision(
-          read.skill,
-          read.revision.revision,
-          read.revision.digest,
-          deps.dryRun ? null : getSkillDryRunReceipt(name),
-        )
+        !isDryRunPassedForRevision(read.skill, read.revision.revision, read.revision.digest)
           ? "wskill-dry-run"
           : `wskill-${want}`;
       (document.getElementById(targetId) ?? document.querySelector<HTMLElement>('[data-drawer="skill"] .crm-drawer-title'))?.focus();
@@ -289,74 +281,73 @@ export function SkillDrawer({
   const skill = ready?.skill;
   const approved = skill?.approved ?? null;
   const scan = ready ? scanWorkspaceSkill(ready.revision.files) : null;
-  const currentReceipt = dryRunReceipt ?? getSkillDryRunReceipt(name);
   const dryRunPassed =
     ready && skill
-      ? isDryRunPassedForRevision(
-          skill,
-          ready.revision.revision,
-          ready.revision.digest,
-          deps.dryRun ? null : currentReceipt,
-        )
+      ? isDryRunPassedForRevision(skill, ready.revision.revision, ready.revision.digest)
       : false;
 
   const runDryRun = async () => {
     if (!ready || !skill || dryRunBusy || busy) return;
+    const rev = ready.revision.revision;
+    const digest = ready.revision.digest;
+    if (!deps.dryRun) {
+      const msg = t("Server dry-run verification is unavailable on this board.");
+      setDryRunReceipt({
+        status: "failed",
+        revision: rev,
+        digest,
+        dryRun: true,
+        checkedAt: Date.now(),
+        summary: msg,
+        failures: [msg],
+      });
+      toast("err", msg);
+      return;
+    }
     setDryRunBusy(true);
     try {
-      if (deps.dryRun) {
-        const rev = ready.revision.revision;
-        const digest = ready.revision.digest;
-        const res = await deps.dryRun(skill.name, rev, digest);
-        const status = res.skill.last_dry_run_status ?? res.dry_run?.status ?? "failed";
-        const failures =
-          res.dry_run?.findings
+      const res = await deps.dryRun(skill.name, rev, digest);
+      const outboundBlocked = hasRequiredDryRunOutboundBlocks(res.dry_run?.blocked_outbound_channels);
+      const status = res.skill.last_dry_run_status ?? res.dry_run?.status ?? "failed";
+      const passedOnServer =
+        outboundBlocked &&
+        status === "passed" &&
+        isDryRunPassedForRevision(res.skill, rev, digest);
+      const failures = !outboundBlocked
+        ? [t("Dry-run response did not confirm outbound waba and email adapter blocking.")]
+        : (res.dry_run?.findings
             ?.filter((f) => f.severity === "high")
             .map((f) => f.detail) ??
-          (status === "failed" ? ["Dry-run failed: high-risk guidance detected."] : []);
-        const summary =
-          res.dry_run?.summary ??
-          (status === "passed"
-            ? `Dry-run passed for ${skill.name} rev ${rev} (outbound WABA/Email blocked).`
-            : `Dry-run failed for ${skill.name} rev ${rev}: ${failures[0] ?? "Safety check failed."}`);
-        const receipt: SkillDryRunReceipt = {
-          status: status === "passed" ? "passed" : "failed",
-          revision: res.skill.last_dry_run_revision ?? rev,
-          digest: res.skill.last_dry_run_digest ?? digest,
-          dryRun: true,
-          checkedAt: res.dry_run?.at ?? res.skill.last_dry_run_at ?? Date.now(),
-          summary,
-          failures,
-        };
-        recordSkillDryRunReceipt(skill.name, receipt);
-        setDryRunReceipt(receipt);
-        setRead((prev) => (prev && prev !== "failed" ? { ...prev, skill: res.skill } : prev));
-        onChanged?.(res.skill);
-        if (receipt.status === "passed") {
-          toast("ok", receipt.summary);
-          setTimeout(() => document.getElementById("wskill-approve")?.focus(), 0);
-        } else {
-          toast("err", receipt.summary);
-        }
+          (passedOnServer ? [] : ["Dry-run failed: high-risk guidance detected."]));
+      const summary = !outboundBlocked
+        ? t("Dry-run response did not confirm outbound waba and email adapter blocking.")
+        : (res.dry_run?.summary ??
+          (passedOnServer
+            ? `Dry-run passed for ${skill.name} rev ${rev} (outbound waba/email blocked).`
+            : `Dry-run failed for ${skill.name} rev ${rev}: ${failures[0] ?? "Safety check failed."}`));
+      const receipt: SkillDryRunReceipt = {
+        status: passedOnServer ? "passed" : "failed",
+        revision: rev,
+        digest,
+        dryRun: true,
+        checkedAt: res.dry_run?.at ?? res.skill.last_dry_run_at ?? Date.now(),
+        summary,
+        failures,
+      };
+      setDryRunReceipt(receipt);
+      if (!outboundBlocked) {
+        toast("err", receipt.summary);
         return;
       }
-
-      const receipt = runSkillDryRunVerification({
-        name: skill.name,
-        revision: ready.revision.revision,
-        digest: ready.revision.digest,
-        files: ready.revision.files,
-      });
-      recordSkillDryRunReceipt(skill.name, receipt);
-      setDryRunReceipt(receipt);
-      if (receipt.status === "passed") {
+      setRead((prev) => (prev && prev !== "failed" ? { ...prev, skill: res.skill } : prev));
+      onChanged?.(res.skill);
+      if (passedOnServer) {
         toast("ok", receipt.summary);
         setTimeout(() => document.getElementById("wskill-approve")?.focus(), 0);
       } else {
         toast("err", receipt.summary);
       }
     } catch (error) {
-      clearSkillDryRunReceipt(skill.name);
       setDryRunReceipt(null);
       const why = refusal(error);
       toast(why.unconfirmed ? "warn" : "err", t(why.text));
@@ -455,7 +446,7 @@ export function SkillDrawer({
       <SkillSafetyPanel
         scan={scan}
         revision={ready.revision.revision}
-        dryRunReceipt={currentReceipt}
+        dryRunReceipt={dryRunReceipt}
         dryRunPassed={dryRunPassed}
         running={dryRunBusy}
         canRunDryRun={writable}

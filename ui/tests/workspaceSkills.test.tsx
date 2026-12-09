@@ -17,7 +17,6 @@ import type * as NavModule from "../screen-ui/src/navigation";
 import type * as DrawerModule from "../src/features/agents/SkillDrawer";
 import type * as SkillsModule from "../src/features/agents/workspaceSkills";
 import type { SkillDeps } from "../src/features/agents/workspaceSkills";
-import type * as SkillSafetyModule from "../src/features/agents/skillSafety";
 import type * as TabsModule from "../src/features/agents/AgentTabs";
 import type { TabContext } from "../src/features/agents/AgentTabs";
 import type * as LibraryDrawerModule from "../src/features/agents/WorkspaceSkillsDrawer";
@@ -57,7 +56,6 @@ async function main() {
   const { SkillDrawer } = require("../src/features/agents/SkillDrawer") as typeof DrawerModule;
   const { WorkspaceSkillsDrawer } = require("../src/features/agents/WorkspaceSkillsDrawer") as typeof LibraryDrawerModule;
   const { parseSkillTargetProfiles, setProfileSkill } = require("../src/features/agents/workspaceSkills") as typeof SkillsModule;
-  const { clearSkillDryRunReceipts } = require("../src/features/agents/skillSafety") as typeof SkillSafetyModule;
   const WorkspaceSkillPicker = (require("../src/features/home/WorkspaceSkillPicker") as { default: typeof PickerModule.default }).default;
   const { SkillDraftReviewContext } = require("../src/features/home/TurnRichCards") as typeof RichCardsModule;
   const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof NavModule;
@@ -112,7 +110,6 @@ async function main() {
   });
   let library: WorkspaceSkillSummary[] = [];
   const reset = () => {
-    clearSkillDryRunReceipts();
     library = [summary("weekly-report", 1, 1), summary("tone-guide", 2, 1), summary("pricing-check", 1, null)];
     // pricing-check has no `used_by`: a board that predates the field.
     library[0]!.used_by = [
@@ -175,6 +172,33 @@ async function main() {
         : { name, latest_revision: revNum, latest_digest: digest, description: desc, approved: null, created_by: "usr_owner", created_at: 10, updated_at: 10, used_by: [] };
       library = existing ? library.map((s) => (s.name === name ? nextSummary : s)) : [...library, nextSummary];
       return { skill: nextSummary, revision: rev, created: !existing };
+    },
+    dryRun: async (name, revision, digest) => {
+      calls.push(["dryRun", name, revision, digest]);
+      const at = 2;
+      library = library.map((s) =>
+        s.name === name
+          ? {
+              ...s,
+              last_dry_run_status: "passed",
+              last_dry_run_revision: revision,
+              last_dry_run_digest: digest,
+              last_dry_run_at: at,
+            }
+          : s,
+      );
+      return {
+        skill: library.find((s) => s.name === name)!,
+        dry_run: {
+          status: "passed",
+          revision,
+          digest,
+          at,
+          blocked_outbound_channels: ["email", "waba"],
+          summary: `Dry-run passed for ${name} rev ${revision} (outbound email/waba blocked).`,
+          findings: [],
+        },
+      };
     },
     approve: async (name, revision, digest) => {
       calls.push(["approve", name, revision, digest]);

@@ -1,7 +1,7 @@
 import type { WorkspaceSkillSummary } from "../../lib/types";
 import type { ToolStep } from "../home/thread";
 import { stepCarriesSecret, stepDisplay } from "../home/turnText";
-import { SKILL_DESCRIPTION_MAX, stripFrontmatter } from "./workspaceSkills";
+import { SKILL_DESCRIPTION_MAX } from "./workspaceSkills";
 
 export interface SkillDraftPrefill {
   name: string;
@@ -82,7 +82,7 @@ function detectAppHints(text: string): string[] {
  */
 export function buildSkillDraftFromSteps(steps: readonly ToolStep[]): SkillDraftPrefill {
   const completed = steps.filter((s) => s.done && !s.error && !s.refused);
-  const sourceSteps = (completed.length >= 2 ? completed : steps).slice(0, 12);
+  const sourceSteps = completed.slice(0, 12);
 
   const stepLines: string[] = [];
   const wikiPaths = new Set<string>();
@@ -259,89 +259,34 @@ export function scanWorkspaceSkill(files: Record<string, string>): SkillStaticSc
   return { capabilities, externalHosts, risks, blockedDirectives };
 }
 
+export const REQUIRED_DRY_RUN_BLOCKED_CHANNELS = ["waba", "email"] as const;
+
 /**
- * Run Look-Only Verification (`dry_run: true`) validating package structure and safety scan locally
- * with no external network or outbound send execution. Produces a receipt pinned to `(revision, digest)`.
+ * Confirm the server dry-run response explicitly reports hard-blocking for both
+ * external outbound adapters (`waba` and `email`).
  */
-export function runSkillDryRunVerification(input: {
-  name: string;
-  revision: number;
-  digest: string;
-  files: Record<string, string>;
-}): SkillDryRunReceipt {
-  const failures: string[] = [];
-  if (input.digest.trim() === "") {
-    failures.push("Revision digest is required for dry-run verification.");
-  }
-  const skillMd = input.files["SKILL.md"];
-  if (!skillMd || stripFrontmatter(skillMd).trim() === "") {
-    failures.push("SKILL.md must include non-empty instructions.");
-  }
-
-  const scan = scanWorkspaceSkill(input.files);
-  for (const directive of scan.blockedDirectives) {
-    failures.push(`Blocked safety directive detected: ${directive}`);
-  }
-
-  const passed = failures.length === 0;
-  return {
-    status: passed ? "passed" : "failed",
-    revision: input.revision,
-    digest: input.digest,
-    dryRun: true,
-    checkedAt: Date.now(),
-    summary: passed
-      ? `Dry-run passed for ${input.name} rev ${input.revision} (look-only local validation).`
-      : `Dry-run failed for ${input.name} rev ${input.revision}: ${failures[0]}`,
-    failures,
-  };
-}
-
-const dryRunReceipts = new Map<string, SkillDryRunReceipt>();
-
-export function getSkillDryRunReceipt(name: string): SkillDryRunReceipt | null {
-  return dryRunReceipts.get(name) ?? null;
-}
-
-export function recordSkillDryRunReceipt(name: string, receipt: SkillDryRunReceipt): void {
-  dryRunReceipts.set(name, receipt);
-}
-
-export function clearSkillDryRunReceipt(name: string): void {
-  dryRunReceipts.delete(name);
-}
-
-export function clearSkillDryRunReceipts(): void {
-  dryRunReceipts.clear();
+export function hasRequiredDryRunOutboundBlocks(channels: readonly string[] | undefined): boolean {
+  if (!Array.isArray(channels)) return false;
+  const normalized = new Set(channels.map((ch) => ch.trim().toLowerCase()));
+  return REQUIRED_DRY_RUN_BLOCKED_CHANNELS.every((required) => normalized.has(required));
 }
 
 /**
- * Enforce fail-closed revision and digest pinning before a draft skill may transition to approved/active.
- * Missing or empty digests are rejected even if status/revision match.
+ * Enforce fail-closed server-verified revision and digest pinning before a draft skill may be approved.
+ * Only authoritative server `last_dry_run_status === "passed"` matching both revision and non-empty digest unlocks approval.
  */
 export function isDryRunPassedForRevision(
   skill: WorkspaceSkillSummary,
   revision: number,
   digest: string,
-  localReceipt?: SkillDryRunReceipt | null,
 ): boolean {
   const expectedDigest = digest.trim();
   if (expectedDigest === "") return false;
-  if (
+  return (
     skill.last_dry_run_status === "passed" &&
     skill.last_dry_run_revision === revision &&
     typeof skill.last_dry_run_digest === "string" &&
     skill.last_dry_run_digest.trim() !== "" &&
     skill.last_dry_run_digest === expectedDigest
-  ) {
-    return true;
-  }
-  const receipt = localReceipt === undefined ? getSkillDryRunReceipt(skill.name) : localReceipt;
-  return Boolean(
-    receipt &&
-      receipt.status === "passed" &&
-      receipt.revision === revision &&
-      receipt.digest.trim() !== "" &&
-      receipt.digest === expectedDigest,
   );
 }
