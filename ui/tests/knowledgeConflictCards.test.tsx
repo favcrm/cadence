@@ -47,11 +47,11 @@ const LABELS = [
   "Proposed update (Keep New)",
   "Keep New (Approve)",
   "Keep Old (Deny)",
-  "Approving replaces the current file and archives the superseded snapshot to Trash for 30 days.",
+  "When supported by the board, approving archives the superseded snapshot in .trash/ (30-day recovery window in Wiki Trash).",
   "Superseded version archived to Trash for 30 days:",
   "Open Wiki Trash",
   "Staged knowledge conflict",
-  "Archived to .trash/ for 30 days on approve",
+  "Superseded snapshot archived in .trash/ when supported (30-day recovery)",
   "Compare & resolve",
 ];
 
@@ -117,6 +117,17 @@ async function main() {
     result: { ok: true, archived_trash: "../etc/passwd" },
   });
   assert(ignoredBadTrash?.result?.archivedTrash === undefined, "ignores non-.trash archived_trash path");
+
+  const ignoredTraversalTrash = parseStagedRow({
+    ...updateRowRaw,
+    id: "dd112233445566778899aabbccddeeff",
+    status: "approved",
+    result: { ok: true, archived_trash: ".trash/../etc/passwd" },
+  });
+  assert(
+    ignoredTraversalTrash?.result?.archivedTrash === undefined,
+    "ignores traversal .trash/../etc/passwd archived_trash path",
+  );
 
   const host = document.createElement("div");
   document.body.append(host);

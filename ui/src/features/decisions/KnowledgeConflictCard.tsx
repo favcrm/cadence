@@ -50,7 +50,7 @@ export default function KnowledgeConflictCard({
           </p>
         ) : (
           <p className="dx-kconflict-note">
-            {t("Approving replaces the current file and archives the superseded snapshot to Trash for 30 days.")}
+            {t("When supported by the board, approving archives the superseded snapshot in .trash/ (30-day recovery window in Wiki Trash).")}
           </p>
         )}
       </div>
@@ -110,7 +110,7 @@ export default function KnowledgeConflictCard({
         </div>
       ) : (
         <div className="dx-kconflict-trash">
-          <span>{t("Approving replaces the current file and archives the superseded snapshot to Trash for 30 days.")}</span>{" "}
+          <span>{t("When supported by the board, approving archives the superseded snapshot in .trash/ (30-day recovery window in Wiki Trash).")}</span>{" "}
           <a className="lnk" href={TRASH_HREF}>{t("Open Wiki Trash")}</a>
         </div>
       )}

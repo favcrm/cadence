@@ -13,6 +13,7 @@
 import { optionsLine } from "../canvas/viewParams";
 import { parseAccessInput, type AccessInput } from "../home/accessRequest";
 import { parseShareInput, type ShareInput } from "../home/shareRequest";
+import { safeTrashFrom } from "../wiki/wire";
 import { parseBatchSummary, type StagedBatch } from "./actionBatch";
 import { describeMcpActivity, type McpActivity } from "./mcpActivity";
 import { parseReviewBlocks, visible, type ReviewBlock } from "./reviewBlockModel";
@@ -289,7 +290,7 @@ function parseResult(v: unknown): StagedResult | null | "invalid" {
     : undefined;
   const ticket = isRecord(v.ticket) ? str(v.ticket.id) : null;
   const rawTrash = str(v.archived_trash);
-  const archivedTrash = rawTrash !== null && rawTrash.startsWith(".trash/") ? visible(rawTrash) : undefined;
+  const archivedTrash = rawTrash !== null && safeTrashFrom(rawTrash) ? visible(rawTrash) : undefined;
   return {
     ok: v.ok,
     ...(typeof v.created === "boolean" ? { created: v.created } : {}),

@@ -6472,11 +6472,11 @@ Object.assign(zhTW, {
   "Proposed update (Keep New)": "建議更新（保留新版）",
   "Keep New (Approve)": "保留新版（批核）",
   "Keep Old (Deny)": "保留舊版（拒絕）",
-  "Approving replaces the current file and archives the superseded snapshot to Trash for 30 days.": "批核後會覆寫目前檔案，並將被取代的版本封存至垃圾桶保留 30 日。",
+  "When supported by the board, approving archives the superseded snapshot in .trash/ (30-day recovery window in Wiki Trash).": "當工作台支援封存時，批核後會覆寫目前檔案，並將被取代的版本存於 .trash/（可於 Wiki 垃圾桶保留 30 日）。",
   "Superseded version archived to Trash for 30 days:": "舊版本已封存至垃圾桶保留 30 日：",
   "Open Wiki Trash": "前往 Wiki 垃圾桶",
   "Bot Creator": "助理建立器",
   "Staged knowledge conflict": "待審知識衝突",
-  "Archived to .trash/ for 30 days on approve": "批核後將舊版封存至 .trash/ 保留 30 日",
+  "Superseded snapshot archived in .trash/ when supported (30-day recovery)": "支援時會將舊版快照封存至 .trash/（30 日內可還原）",
   "Compare & resolve": "比對並處理",
 });

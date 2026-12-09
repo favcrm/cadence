@@ -495,7 +495,7 @@ export default function AssistantMemoryTab({
                   </div>
                   <div className="ap-mem-conflict-meta num">
                     <span>+{summary.added} / -{summary.removed}</span>
-                    <span>{t("Archived to .trash/ for 30 days on approve")}</span>
+                    <span>{t("Superseded snapshot archived in .trash/ when supported (30-day recovery)")}</span>
                   </div>
                   <div className="ap-mem-conflict-actions">
                     <Button
