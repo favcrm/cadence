@@ -44,12 +44,15 @@ import { ReadNotice } from "./issuePageShared";
 import { IssuePageSkeleton, LaneCardSkeleton } from "./IssueSkeleton";
 import {
   acceptanceItems,
+  dedupRefs,
   hasCodeDelivery,
   issuePath,
   kickoffBlock,
   laneFenceBanner,
   prRef,
+  stripDuplicateLeadTitle,
   timelineRows,
+  verdictNoteRefs,
   type IssueTab,
 } from "./model";
 
@@ -57,10 +60,11 @@ const IMG = /\.(png|jpe?g|gif|webp)$/i;
 
 const TABS: { id: IssueTab; label: string }[] = [
   { id: "overview", label: "Overview" },
+  { id: "approve", label: "Review & Approve" },
   { id: "activity", label: "Activity" },
   { id: "conversation", label: "Conversation" },
   { id: "pr", label: "Pull request" },
-  { id: "evidence", label: "Evidence" },
+  { id: "evidence", label: "Files & Links" },
 ];
 
 const EMPTY_HISTORY_STATE: ResourceState<IssueHistoryEntry[]> = {
@@ -257,7 +261,7 @@ function PageBody({
   blocked: string | null;
   setKickoff: (open: boolean) => void;
 }) {
-  const { t } = useLocale();
+  const { t, formatNumber } = useLocale();
   const fieldsId = useId();
   const projectsState = useQuery(resources.projects);
   const projectPreset = useMemo(
@@ -268,8 +272,20 @@ function PageBody({
   const items = useMemo(() => acceptanceItems(detail.body), [detail.body]);
   const pr = prRef(detail.refs);
   const codeDelivery = hasCodeDelivery(detail, projectRepos, hosted);
+  const verdictNotes = useMemo(() => verdictNoteRefs(detail.refs), [detail.refs]);
+  const dedupedLinks = useMemo(
+    () => dedupRefs(detail.refs).filter((r) => r.kind !== "pr"),
+    [detail.refs],
+  );
+  const workbenchActive = hasActiveApprovalWorkbench(detail, approvalId);
+  const hasPrSurface =
+    codeDelivery ||
+    Boolean(pr) ||
+    (detail.reports?.length ?? 0) > 0 ||
+    verdictNotes.length > 0;
   const visibleTabs = TABS.filter((tabItem) => {
-    if (tabItem.id === "pr" && !codeDelivery) return false;
+    if (tabItem.id === "approve" && !workbenchActive) return false;
+    if (tabItem.id === "pr" && !hasPrSurface) return false;
     if (tabItem.id === "conversation" && hosted && !lane?.lane) return false;
     return true;
   });
@@ -284,8 +300,9 @@ function PageBody({
   const fenced = laneFenceBanner(lane?.lane?.state);
   const images = useMemo(() => detail.artifacts.filter((f) => IMG.test(f.name)), [detail.artifacts]);
   const files = useMemo(() => detail.artifacts.filter((f) => !IMG.test(f.name)), [detail.artifacts]);
+  const activityCount = detail.activity.length > 0 ? detail.activity.length : detail.comments.length;
+  const filesLinksCount = images.length + files.length + dedupedLinks.length;
   const [compose, setCompose] = useState<"ask" | "instruct">("ask");
-  const workbenchActive = hasActiveApprovalWorkbench(detail, approvalId);
   const hideStandaloneDeliverable =
     workbenchActive && workbenchRendersDeliverable(detail, approvalId, hosted === true);
   const [copied, setCopied] = useState(false);
@@ -403,6 +420,11 @@ function PageBody({
             {detail.component && (
               <span className="text-label text-ink-400">{detail.component}</span>
             )}
+            {(detail.tags ?? []).map((tag) => (
+              <span key={tag} className="chip bg-ink-850 text-ink-300 border border-ink-800">
+                #{tag}
+              </span>
+            ))}
             <a className="lnk text-label xl:hidden" href={`#${fieldsId}`}>
               {t("Fields & links")}
             </a>
@@ -463,14 +485,34 @@ function PageBody({
 
       <SectionTabs
         label={t("Issue")}
-        tabs={visibleTabs.map((tabItem) => ({
-          label: t(tabItem.label),
-          href: tabHref(tabItem.id),
-          on: activeTab === tabItem.id,
-        }))}
+        tabs={visibleTabs.map((tabItem) => {
+          let badge: string | undefined;
+          let badgeTone: "neutral" | "warn" | "ok" | "accent" | undefined;
+          if (tabItem.id === "approve") {
+            const approved =
+              !approvalId &&
+              !detail.pending_approval &&
+              detail.deliverable?.status === "approved";
+            badge = approved ? t("Approved") : t("Pending");
+            badgeTone = approved ? "ok" : "warn";
+          } else if (tabItem.id === "activity" && activityCount > 0) {
+            badge = formatNumber(activityCount);
+            badgeTone = "neutral";
+          } else if (tabItem.id === "evidence" && filesLinksCount > 0) {
+            badge = formatNumber(filesLinksCount);
+            badgeTone = "neutral";
+          }
+          return {
+            label: tabItem.label,
+            href: tabHref(tabItem.id),
+            on: activeTab === tabItem.id,
+            badge,
+            badgeTone,
+          };
+        })}
       />
 
-      <div className="grid grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_340px] items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_320px] items-start">
         <main className="min-w-0 px-4 lg:px-8 py-5 grid grid-cols-[minmax(0,1fr)] gap-5">
           {activeTab === "overview" && (detail.tags ?? []).includes("plan-ready") && (
             <section aria-label={t("Idea decision")}>
@@ -482,19 +524,34 @@ function PageBody({
               />
             </section>
           )}
+          {activeTab === "approve" && workbenchActive && (
+            <IssueApprovalWorkbench
+              detail={detail}
+              approvalId={approvalId}
+              hosted={hosted === true}
+              readOnly={readOnly}
+              onUpdated={onWrite}
+              onRefresh={() => void resources.issue(id).invalidate()}
+            />
+          )}
           {activeTab === "overview" && (
             <>
               {workbenchActive && (
-                <IssueApprovalWorkbench
-                  detail={detail}
-                  approvalId={approvalId}
-                  hosted={hosted === true}
-                  readOnly={readOnly}
-                  onUpdated={onWrite}
-                  onRefresh={() => void resources.issue(id).invalidate()}
-                />
+                <div className="iaw-overview-callout">
+                  <div className="min-w-0">
+                    <div className="text-label font-medium text-ink-100">
+                      {t("Review & approval active")}
+                    </div>
+                    <p className="text-secondary text-ink-400 m-0 mt-0.5">
+                      {t("Inspect the real evidence and record your decision in the Review & Approve tab.")}
+                    </p>
+                  </div>
+                  <Button variant="primary" size="sm" href={tabHref("approve")}>
+                    {t("Open Review & Approve")}
+                  </Button>
+                </div>
               )}
-              {!hideStandaloneDeliverable && (
+              {!hideStandaloneDeliverable && !workbenchActive && (
                 <DeliverableCard
                   issue={detail}
                   readOnly={readOnly}
@@ -508,6 +565,11 @@ function PageBody({
               checksDone={done}
               checksTotal={items.length}
               checklistVisible={!editingDescription}
+              canEditDescription={hosted === true && !readOnly && Boolean(detail.rev)}
+              onEditDescription={() => {
+                setDescriptionConflict(false);
+                setDescriptionDraft({ body: detail.body, rev: detail.rev });
+              }}
               blocked={blocked}
               approvalActive={workbenchActive}
               hosted={hosted === true}
@@ -550,19 +612,7 @@ function PageBody({
                   </div>
                 </form>
               ) : (
-                <>
-                  {hosted && !readOnly && detail.rev && (
-                    <div>
-                      <Button size="sm" onClick={() => {
-                        setDescriptionConflict(false);
-                        setDescriptionDraft({ body: detail.body, rev: detail.rev });
-                      }}>
-                        {t("Edit description")}
-                      </Button>
-                    </div>
-                  )}
-                  <Md text={detail.body} onOpen={onOpen} />
-                </>
+                <Md text={stripDuplicateLeadTitle(detail.body, detail.title)} onOpen={onOpen} />
               )}
             </WorkResult>
               <SubTasksSection
@@ -617,6 +667,7 @@ function PageBody({
               id={id}
               images={images}
               files={files}
+              refs={detail.refs}
               readOnly={readOnly}
               managedFiles={managedFiles}
               onWrite={onWrite}
@@ -624,7 +675,7 @@ function PageBody({
             />
           )}
         </main>
-        <aside id={fieldsId} tabIndex={-1} className="issue-context grid grid-cols-[minmax(0,1fr)] gap-5 px-4 lg:px-8 xl:px-6 xl:pr-8 py-5 min-w-0">
+        <aside id={fieldsId} tabIndex={-1} className="issue-context grid grid-cols-[minmax(0,1fr)] gap-5 px-4 lg:px-8 xl:px-6 xl:pr-8 xl:border-l xl:border-ink-850 py-5 min-w-0">
           {!hosted && laneState && (
             laneLoading ? (
               <LaneCardSkeleton />

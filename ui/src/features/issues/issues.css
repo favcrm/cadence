@@ -185,19 +185,6 @@
   margin-bottom: 1.25rem;
 }
 
-.iaw-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(350px, 1fr);
-  gap: 1rem;
-  align-items: start;
-}
-
-@media (max-width: 1020px) {
-  .iaw-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 .iaw-inspector,
 .iaw-decision {
   background: var(--color-ink-900);
@@ -334,4 +321,87 @@
   border-radius: 8px;
   border: 1px solid var(--color-ink-800);
   object-fit: contain;
+}
+
+.iaw-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.iaw-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 999px;
+  background: var(--color-ink-800);
+  color: var(--color-ink-200);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.iaw-step-num-action {
+  background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+  color: var(--color-accent);
+}
+
+.iaw-overview-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border-radius: 10px;
+  background: var(--color-ink-900);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 32%, var(--color-ink-800));
+}
+
+.issue-progress-track {
+  display: inline-block;
+  width: 3.5rem;
+  height: 0.3125rem;
+  border-radius: 999px;
+  background: var(--color-ink-800);
+  overflow: hidden;
+}
+
+.issue-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--color-accent);
+  transition: width 150ms ease;
+}
+
+.issue-activity-pinned {
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  background: var(--color-ink-900);
+  border: 1px solid var(--color-ink-800);
+}
+
+.issue-comment-clamped {
+  max-height: 11.5rem;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, black 72%, transparent);
+  mask-image: linear-gradient(180deg, black 72%, transparent);
+}
+
+.issue-fields .select-trigger {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 0.5rem;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.issue-fields .select-trigger:hover:not(:disabled),
+.issue-fields .select-trigger:focus-visible,
+.issue-fields .select-trigger[aria-expanded="true"] {
+  border-color: var(--color-ink-700);
+  background: var(--color-ink-900);
 }

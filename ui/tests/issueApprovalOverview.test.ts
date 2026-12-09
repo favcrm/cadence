@@ -102,10 +102,26 @@ async function main() {
         screen: "issue",
         project: "cadence",
         id: "CAD-3108",
-        tab: "overview",
+        tab: "approve",
         approvalId: "apr_1f24b2e7-f6b5-48be-882f-3627654091ec",
       },
-      "readLocation captures ?approval= on issue route",
+      "readLocation defaults ?approval= to Review & Approve tab",
+    );
+    const overviewHref = locationHref(
+      { ...loc, route: { ...loc.route, tab: "overview" } as typeof loc.route },
+      search,
+      loc.route,
+    );
+    equal(
+      overviewHref,
+      "/projects/cadence/issues/CAD-3108?tab=overview&approval=apr_1f24b2e7-f6b5-48be-882f-3627654091ec",
+      "switching to overview keeps ?tab=overview and ?approval=",
+    );
+    const overviewLoc = readLocation("/projects/cadence/issues/CAD-3108", overviewHref.slice(overviewHref.indexOf("?")));
+    equal(
+      overviewLoc.route.screen === "issue" ? overviewLoc.route.tab : null,
+      "overview",
+      "explicit ?tab=overview overrides ?approval= default",
     );
     equal(
       locationHref({ ...loc, route: { ...loc.route, tab: "activity" } as typeof loc.route }, search, loc.route),
@@ -368,6 +384,7 @@ async function main() {
     };
 
     try {
+      // 3a. Overview keeps workspace calm with a link callout to Review & Approve
       await React.act(async () => {
         root.render(
           React.createElement(
@@ -397,18 +414,54 @@ async function main() {
         );
       });
       await flush();
+      assert(host.querySelector(".iaw-overview-callout") !== null, "Overview renders quiet callout when approval is active");
+      assert(host.textContent?.includes("Open Review & Approve"), "Overview links to Review & Approve tab");
+      assert(host.querySelector(".iaw-workbench") === null, "Overview no longer renders full workbench inline");
+
+      // 3b. Dedicated Review & Approve tab renders Step 1 (evidence) -> Step 2 (decision)
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(IssuePage, {
+              project: "cadence",
+              id: "CAD-3108",
+              tab: "approve",
+              approvalId: pendingReqSummary.id,
+              tabHref: (tab: IssueTab) => `/projects/cadence/issues/CAD-3108?tab=${tab}`,
+              issues: [baseCard({ id: "CAD-3108", status: "review" })],
+              agents: null,
+              readOnly: false,
+              writeBlock: null,
+              kickoffBlock: null,
+              hosted: true,
+              managedFiles: undefined,
+              projectRepos: [],
+              onWrite: noop,
+              onError: noop,
+              onOpen: noop,
+              planHref: "/projects/cadence",
+              onToast: noop,
+            }),
+          ),
+        );
+      });
+      await flush();
 
       assert(reqCalls.includes(pendingReqSummary.id), "fetches ?approval= request even with refs: []");
       assert(gateCalls.some((c) => c.repo === "favcrm/cadence" && c.pr === 2479), "fetches gate for PR from apr_*");
-      const tabLabels = Array.from(host.querySelectorAll(".section-nav-link")).map((el) => el.textContent?.trim());
-      equal(tabLabels, ["Overview", "Activity", "Evidence"], "adds zero new tabs on IssuePage");
-      assert(host.textContent?.includes("Inspect real result"), "Overview renders Inspect real result panel");
-      assert(host.textContent?.includes("Owner decision"), "Overview renders Owner decision panel");
-      assert(host.textContent?.includes("APR-58F62273"), "Overview shows short approval code");
-      assert(host.textContent?.includes("ui/src/features/issues/IssuePage.tsx"), "Overview lists changed files");
-      assert(host.textContent?.includes("Verified at 1440x900"), "Overview shows Browser QA excerpt");
-      assert(host.textContent?.includes("Standards pass: clean modular UI structure."), "Overview shows review summary");
-      assert(!host.textContent?.includes("Assign an owner before starting work."), "suppresses misleading unassigned message");
+      const tabTexts = Array.from(host.querySelectorAll(".section-nav-link")).map((el) => el.textContent?.trim() ?? "");
+      assert(tabTexts.some((txt) => txt.startsWith("Review & Approve")), "renders Review & Approve tab");
+      assert(tabTexts.some((txt) => txt.startsWith("Files & Links")), "renames Evidence tab to Files & Links");
+      assert(host.querySelector(".iaw-stack") !== null, "Review & Approve renders vertical evidence-first stack");
+      assert(host.textContent?.includes("Step 1 · Inspect real result"), "Review & Approve renders Step 1 heading");
+      assert(host.textContent?.includes("Step 2 · Owner decision"), "Review & Approve renders Step 2 heading");
+      assert(host.textContent?.includes("APR-58F62273"), "Review & Approve shows short approval code");
+      assert(host.textContent?.includes("ui/src/features/issues/IssuePage.tsx"), "Review & Approve lists changed files");
+      assert(host.textContent?.includes("Verified at 1440x900"), "Review & Approve shows Browser QA excerpt");
+      assert(host.textContent?.includes("Standards pass: clean modular UI structure."), "Review & Approve shows review summary");
+      equal(host.querySelectorAll("select").length, 0, "IssuePage renders zero native <select> elements");
 
       // Click Reject request -> Confirm reject
       const rejectBtn = Array.from(host.querySelectorAll("button")).find((b) =>
@@ -500,10 +553,62 @@ async function main() {
         );
       });
       await flush();
-      assert(host.textContent?.includes("Inspect real result"), "deliverable mode renders Inspect real result");
+      assert(host.textContent?.includes("Step 1 · Inspect real result"), "deliverable mode renders Step 1");
       assert(host.textContent?.includes("New checkout flow visual deck"), "deliverable mode renders summary");
       assert(host.textContent?.includes("checkout-v2.png"), "deliverable mode lists artifact");
       assert(host.querySelector("img.iaw-artifact-img") !== null, "image deliverable renders preview img");
+
+      // 6. Non-code Marketing/Project ticket hides Pull request tab + Activity suppresses 501 history banner
+      const mktDetail: IssueDetail = {
+        ...delivDetail,
+        id: "MKT-142",
+        project: "marketing",
+        refs: [{ kind: "url", url: "https://preview.simplebuild.site/campaign-v2", label: "Campaign landing page" }],
+        activity: Array.from({ length: 5 }, (_, idx) => ({
+          kind: "comment" as const,
+          author: `member-${idx}`,
+          at: `2026-12-0${idx + 1}T10:00:00Z`,
+          body: `Campaign update #${idx + 1}`,
+        })),
+      };
+      api.issue = async () => mktDetail;
+      api.history = async () => {
+        throw new ApiError("not implemented", 501, { code: "not_implemented" });
+      };
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(IssuePage, {
+              project: "marketing",
+              id: "MKT-142",
+              tab: "activity",
+              approvalId: null,
+              tabHref: (tab: IssueTab) => `/projects/marketing/issues/MKT-142?tab=${tab}`,
+              issues: [baseCard({ id: "MKT-142", project: "marketing", status: "review" })],
+              agents: null,
+              readOnly: false,
+              writeBlock: null,
+              kickoffBlock: null,
+              hosted: true,
+              managedFiles: undefined,
+              projectRepos: [],
+              onWrite: noop,
+              onError: noop,
+              onOpen: noop,
+              planHref: "/projects/marketing",
+              onToast: noop,
+            }),
+          ),
+        );
+      });
+      await flush();
+      const mktTabs = Array.from(host.querySelectorAll(".section-nav-link")).map((el) => el.textContent?.trim() ?? "");
+      assert(!mktTabs.some((txt) => txt.includes("Pull request")), "non-code ticket hides Pull request tab");
+      assert(host.querySelector('[data-testid="activity-pinned-latest"]') !== null, "Activity pins latest update when >= 5 rows");
+      assert(!host.textContent?.includes("History could not be loaded"), "Activity suppresses 501 history error banner");
+      equal(host.querySelectorAll("select").length, 0, "Activity renders zero native <select> elements");
     } finally {
       api.issue = origIssue;
       api.projects = origProjects;

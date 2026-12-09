@@ -4,6 +4,9 @@ import type { IssueDetail, IssueHistoryEntry } from "../src/lib/types";
 import {
   acceptanceItems,
   briefPreview,
+  ciRunUrlRefs,
+  dedupRefs,
+  isHistoryUnsupportedError,
   issuePath,
   kickoffBlock,
   kickoffRequest,
@@ -15,7 +18,9 @@ import {
   peekSummary,
   refreshIssueIds,
   shownLinks,
+  stripDuplicateLeadTitle,
   timelineRows,
+  verdictNoteRefs,
   verdictStale,
 } from "../src/features/issues/model";
 
@@ -185,5 +190,37 @@ equal(
   true,
   "a matching old report does not conceal newer independently recorded code",
 );
+
+equal(parseIssueTab("approve"), "approve", "approve tab parses");
+equal(issuePath("cadence", "CAD-1", "approve"), "/projects/cadence/issues/CAD-1?tab=approve", "approve tab href");
+
+const dupRefs = dedupRefs([
+  { kind: "url", url: "https://github.com/favcrm/cadence/actions/runs/1", label: "CI run" },
+  { kind: "url", url: "https://github.com/favcrm/cadence/actions/runs/1" },
+  { kind: "note", path: "/var/www/agent-notes/2026-verdict.md", label: "Standards verdict" },
+  { kind: "note", path: "/var/www/agent-notes/2026-verdict.md" },
+]);
+equal(dupRefs.length, 2, "dedupRefs deduplicates duplicate URLs and notes");
+equal(ciRunUrlRefs(dupRefs).length, 1, "ciRunUrlRefs identifies CI run URL");
+equal(verdictNoteRefs(dupRefs).length, 1, "verdictNoteRefs extracts verdict note");
+
+equal(
+  stripDuplicateLeadTitle("# Fix layout bug\n\nActual details here.", "Fix layout bug"),
+  "Actual details here.",
+  "stripDuplicateLeadTitle removes duplicate markdown heading",
+);
+equal(
+  stripDuplicateLeadTitle("Fix layout bug\n\nActual details here.", "Fix layout bug"),
+  "Actual details here.",
+  "stripDuplicateLeadTitle removes duplicate plain lead line",
+);
+equal(
+  stripDuplicateLeadTitle("Different intro\n\nDetails", "Fix layout bug"),
+  "Different intro\n\nDetails",
+  "stripDuplicateLeadTitle preserves distinct intro line",
+);
+
+equal(isHistoryUnsupportedError({ status: 501, code: "not_implemented" }), true, "501 status detected as unsupported");
+equal(isHistoryUnsupportedError({ status: 500, message: "Internal error" }), false, "500 error is not hidden as unsupported");
 
 console.log("issue page checks passed");

@@ -1,4 +1,3 @@
-import SafeLink from "../../ui/SafeLink";
 import { useState } from "react";
 import { api } from "../../lib/api";
 import type { IssueDetail } from "../../lib/types";
@@ -34,9 +33,6 @@ export function Links({
   const [kind, setKind] = useState("relates");
   const [target, setTarget] = useState("");
   const rows = shownLinks(detail.links, detail.relates);
-  const references = detail.refs.filter(
-    (r) => r.kind === "note" || r.kind === "url",
-  );
   const unlink = (unlinkKind: string, targetId: string) => {
     api
       .unlink(detail.id, unlinkKind, targetId, detail.rev)
@@ -44,10 +40,10 @@ export function Links({
       .catch((err) => onError(err, "unlink"));
   };
   return (
-    <section className="grid grid-cols-[minmax(0,1fr)] gap-2" aria-label={t("Links")}>
-      <h2 className="text-cardtitle font-semibold text-ink-100 m-0">{t("Links")}</h2>
-      {rows.length === 0 && references.length === 0 && (
-        <p className="text-secondary text-ink-500 m-0">{t("No links yet.")}</p>
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-2" aria-label={t("Relations")}>
+      <h2 className="text-cardtitle font-semibold text-ink-100 m-0">{t("Relations")}</h2>
+      {rows.length === 0 && (
+        <p className="text-secondary text-ink-500 m-0">{t("No ticket relations yet.")}</p>
       )}
       <dl className="issue-link-list m-0">
         {rows.map((row) => (
@@ -80,22 +76,6 @@ export function Links({
                 >
                   <IconClose />
                 </Button>
-              )}
-            </dd>
-          </div>
-        ))}
-        {references.map((r, i) => (
-          <div key={`reference-${i}`} className="contents">
-            <dt className="text-label text-ink-400">
-              {r.kind === "note" ? t("Note") : t("Reference")}
-            </dt>
-            <dd className="text-secondary m-0 min-w-0">
-              {r.url ? (
-                <SafeLink className="lnk" href={r.url}>
-                  {r.label ?? r.url}
-                </SafeLink>
-              ) : (
-                <span>{r.label ?? r.path}</span>
               )}
             </dd>
           </div>

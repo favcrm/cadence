@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { api } from "../../lib/api";
+import { useTranslate } from "../../lib/localeText";
 import Button from "../../ui/Button";
 import { type IssuePageProps as Props } from "./issuePageProps";
 
@@ -7,15 +8,24 @@ export function Attach({
   id,
   onWrite,
   onError,
+  label = "Attach",
+  size = "md",
+  variant = "secondary",
 }: {
   id: string;
   onWrite: Props["onWrite"];
   onError: Props["onError"];
+  label?: string;
+  size?: "sm" | "md";
+  variant?: "primary" | "secondary" | "ghost";
 }) {
+  const t = useTranslate();
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <Button onClick={() => input.current?.click()}>Attach</Button>
+      <Button size={size} variant={variant} onClick={() => input.current?.click()}>
+        {t(label)}
+      </Button>
       <input
         ref={input}
         type="file"

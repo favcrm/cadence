@@ -9,9 +9,9 @@ import type {
 import type { StagedWrite } from "../decisions/stagedWrite";
 
 /** Tabs on `/projects/<project>/issues/<id>`. `overview` is the bare path. */
-export type IssueTab = "overview" | "activity" | "conversation" | "pr" | "evidence";
+export type IssueTab = "overview" | "approve" | "activity" | "conversation" | "pr" | "evidence";
 
-const TABS: IssueTab[] = ["overview", "activity", "conversation", "pr", "evidence"];
+const TABS: IssueTab[] = ["overview", "approve", "activity", "conversation", "pr", "evidence"];
 
 export function parseIssueTab(value: string | null): IssueTab {
   return TABS.includes(value as IssueTab) ? (value as IssueTab) : "overview";
@@ -440,6 +440,100 @@ export function mergeState(detail: IssueDetail, pr: PrRef | null): MergeState {
 /** Deployment refs only prove intent to record one — no deploy signal exists. */
 export function deployRefs(refs: Ref[]): Ref[] {
   return refs.filter((r) => /deploy|release/i.test(r.kind));
+}
+
+/**
+ * Deduplicate `detail.refs`: exact matching URLs collapse to a single entry
+ * (preserving the richer label), and path/note refs deduplicate by kind + path/label.
+ */
+export function dedupRefs(refs: readonly Ref[] | null | undefined): Ref[] {
+  if (!refs || refs.length === 0) return [];
+  const out: Ref[] = [];
+  const urlIndex = new Map<string, number>();
+  const keySeen = new Set<string>();
+  for (const ref of refs) {
+    const cleanUrl = ref.url?.trim() || "";
+    if (cleanUrl) {
+      const idx = urlIndex.get(cleanUrl);
+      if (idx !== undefined) {
+        if (!out[idx].label && ref.label) {
+          out[idx] = { ...out[idx], label: ref.label };
+        }
+        continue;
+      }
+      urlIndex.set(cleanUrl, out.length);
+      out.push(ref);
+      continue;
+    }
+    const cleanKey = `${ref.kind}::${(ref.path ?? ref.label ?? "").trim()}`;
+    if (cleanKey !== `${ref.kind}::` && keySeen.has(cleanKey)) continue;
+    keySeen.add(cleanKey);
+    out.push(ref);
+  }
+  return out;
+}
+
+const VERDICT_NOTE_RE = /(?:verdict|review|standards|spec)/i;
+const CI_URL_RE = /(?:github\.com\/[^/]+\/[^/]+\/actions\/runs\/|checks-run)/i;
+
+/** Linked note refs that capture review/verdict notes for PrPanel. */
+export function verdictNoteRefs(refs: readonly Ref[] | null | undefined): Ref[] {
+  return dedupRefs(refs).filter(
+    (r) =>
+      r.kind === "note" &&
+      (VERDICT_NOTE_RE.test(r.label ?? "") || VERDICT_NOTE_RE.test(r.path ?? "")),
+  );
+}
+
+/** Deduplicated CI workflow run URLs stored as `url` refs on the issue. */
+export function ciRunUrlRefs(refs: readonly Ref[] | null | undefined): Ref[] {
+  return dedupRefs(refs).filter(
+    (r) =>
+      r.kind === "url" &&
+      Boolean(r.url) &&
+      (CI_URL_RE.test(r.url ?? "") || /\b(ci|workflow|check run)\b/i.test(r.label ?? "")),
+  );
+}
+
+/**
+ * Strip a redundant leading title line from `detail.body` when it duplicates the
+ * page H1 title (plain line or `#`/`##` heading matching `title.trim()`).
+ */
+export function stripDuplicateLeadTitle(body: string, title: string): string {
+  const cleanTitle = title.trim().toLowerCase();
+  if (!body || !cleanTitle) return body;
+  const lines = body.split(/\r?\n/);
+  let firstIdx = 0;
+  while (firstIdx < lines.length && lines[firstIdx].trim() === "") {
+    firstIdx += 1;
+  }
+  if (firstIdx >= lines.length) return body;
+  const firstRaw = lines[firstIdx].trim();
+  const h = heading(firstRaw);
+  const candidate = (h ? h.title : firstRaw)
+    .replace(/^(?:\*{1,2}|_{1,2})(.+?)(?:\*{1,2}|_{1,2})$/, "$1")
+    .trim()
+    .toLowerCase();
+  if (candidate !== cleanTitle) return body;
+  let nextIdx = firstIdx + 1;
+  while (nextIdx < lines.length && lines[nextIdx].trim() === "") {
+    nextIdx += 1;
+  }
+  return lines.slice(nextIdx).join("\n");
+}
+
+/** True when `/history` fails only because the backend does not support history (HTTP 501). */
+export function isHistoryUnsupportedError(error: unknown): boolean {
+  if (!error) return false;
+  if (typeof error === "string") {
+    return /(?:\b501\b|not[_\s-]?implemented|unsupported)/i.test(error);
+  }
+  if (typeof error !== "object") return false;
+  const rec = error as { status?: unknown; code?: unknown; message?: unknown };
+  if (rec.status === 501) return true;
+  if (typeof rec.code === "string" && rec.code === "not_implemented") return true;
+  if (typeof rec.message === "string" && /(?:\b501\b|not[_\s-]?implemented|unsupported)/i.test(rec.message)) return true;
+  return false;
 }
 
 /** True when the issue itself records repository code, PR, deploy or head-approval evidence. */
