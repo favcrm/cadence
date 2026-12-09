@@ -968,6 +968,18 @@ pre {
   border-left: 1.5px solid var(--color-accent); color: var(--color-ink-400); font-size: var(--text-micro); min-width: 0;
 }
 .turntrace-live-step[data-waiting] { border-left-color: var(--color-warn); color: var(--color-warn); }
+.turntrace-live-rows { display: flex; flex-direction: column; gap: .12rem; min-width: 0; }
+.turntrace-live-row { color: var(--color-ink-300); min-width: 0; }
+.turntrace-live-badge {
+  width: fit-content; padding: 0 .32rem; border-radius: .25rem;
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  color: var(--color-accent); font-size: .625rem; line-height: 1.35;
+}
+.turntrace-live-step[data-waiting] .turntrace-live-badge {
+  background: color-mix(in srgb, var(--color-warn) 14%, transparent);
+  color: var(--color-warn);
+}
+.turntrace-live-more { color: var(--color-ink-500); font-size: .625rem; }
 .turntrace .steps-body > .turntrace-wrap { overflow: hidden; min-height: 0; }
 .turntrace-list {
   display: flex; flex-direction: column; gap: .35rem; margin: .3rem 0 0 .45rem; padding: .15rem 0 .15rem .8rem;
@@ -1567,27 +1579,10 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
 .surface-kv-row { display: flex; justify-content: space-between; gap: .6rem; align-items: baseline; }
 .surface-kv-row dt { color: var(--color-ink-500); }
 .surface-kv-row dd { margin: 0; color: var(--color-ink-200); font-weight: 500; text-align: right; }
-/* CAD-2411: a running turn's latest committed note, held between steps.
-   Quiet and short; the trace keeps the whole note. */
-.answer.turn-interim .answer-body {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-  color: var(--color-ink-400);
-}
-/* One paragraph (see `interimLine`). Beat the answer's section-label and
-   heading rules, which would otherwise restyle it. */
-.answer.turn-interim .answer-body.issue-reader > * {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  color: inherit;
-  font: inherit;
-  letter-spacing: normal;
-}
-.answer.turn-interim .answer-body.issue-reader strong {
-  color: inherit;
+/* Option A chronological inline commentary — same full Markdown scale as
+   preview/answer, zero 3-line clamp and zero mid-turn shrink or vanish. */
+.answer.turn-commentary {
+  margin: .15rem 0 .45rem;
 }
 /* Streaming: the collapsed trace and three dots — never a skeleton or a
    made-up answer body. */
@@ -1775,6 +1770,15 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
   border-color: var(--color-accent);
   background: color-mix(in srgb, var(--color-ink-800) 94%, transparent);
   color: var(--color-ink-100);
+}
+.newpill[data-kind="action_required"] {
+  border-color: color-mix(in srgb, var(--color-warn) 65%, var(--color-ink-700));
+  background: color-mix(in srgb, var(--color-warn) 18%, var(--color-ink-850));
+  color: var(--color-warn);
+  font-weight: 600;
+}
+.newpill[data-kind="action_required"]:hover {
+  background: color-mix(in srgb, var(--color-warn) 28%, var(--color-ink-850));
 }
 .newpill-dot {
   width: .375rem;

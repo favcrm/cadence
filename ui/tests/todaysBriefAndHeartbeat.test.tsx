@@ -3,12 +3,10 @@ import type * as ReactNs from "react";
 import type * as ReactDomClient from "react-dom/client";
 import type { Routine, RoutineRun } from "../src/lib/types";
 import type { TabContext } from "../src/features/agents/AgentTabs";
-import type { StagedWrite } from "../src/features/decisions/stagedWrite";
 import type RoutinesTabType from "../src/features/agents/RoutinesTab";
-import type TodaysBriefCardType from "../src/features/home/TodaysBriefCard";
 
 declare function require(name: string): unknown;
-declare const process: { exitCode?: number };
+declare const process: { cwd(): string; exitCode?: number };
 export {};
 
 function assert(value: unknown, why: string): asserts value {
@@ -76,9 +74,9 @@ async function main() {
   const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof import("../screen-ui/src/navigation");
   const { hostNavigation } = require("../src/ui/hostNavigation") as typeof import("../src/ui/hostNavigation");
   const { allowPrivateReads, resetPrivateSession } = require("../src/lib/privateSession") as typeof import("../src/lib/privateSession");
-  const { buildTodaysBrief } = require("../src/features/home/todaysBrief") as typeof import("../src/features/home/todaysBrief");
-  const TodaysBriefCard = (require("../src/features/home/TodaysBriefCard") as { default: typeof TodaysBriefCardType }).default;
   const RoutinesTab = (require("../src/features/agents/RoutinesTab") as { default: typeof RoutinesTabType }).default;
+  const fs = require("fs") as { readFileSync(file: string, encoding: string): string };
+  const path = require("path") as { resolve(...parts: string[]): string };
 
   allowPrivateReads();
 
@@ -265,54 +263,13 @@ async function main() {
     },
   ];
 
-  const sampleDecisions: StagedWrite[] = [
-    {
-      id: "act_1",
-      kind: "connected_effect",
-      status: "pending",
-      createdAt: nowSec - 60,
-      decidedAt: null,
-      title: "Send weekly update email",
-      app: "Gmail",
-      target: null,
-      changes: [],
-      unchangedCount: 0,
-      changesComplete: true,
-      reason: null,
-      consent: null,
-      effects: [],
-      raw: "{}",
-      origin: { via: "chat", kind: "agent", label: "Agent", actor: "master" },
-      proposer: null,
-      result: null,
-      recordLink: null,
-      connected: null,
-    },
-  ];
+  // 1. Verify Today's Brief is completely removed from Home chat
+  const homeSrc = fs.readFileSync(path.resolve(process.cwd(), "src/features/home/Home.tsx"), "utf8");
+  assert(!homeSrc.includes("TodaysBriefCard"), "Home.tsx does not import or render TodaysBriefCard");
+  assert(!homeSrc.includes("data-todays-brief-card"), "Home.tsx has no data-todays-brief-card");
 
-  // 1. Pure buildTodaysBrief verification
-  const summary = buildTodaysBrief({
-    pendingDecisions: sampleDecisions,
-    routines: sampleRoutines,
-    waitingRuns: sampleWaitingRuns,
-    nowSec,
-  });
-  assert(summary.waitingCount === 2, `expected 2 waiting items, got ${summary.waitingCount}`);
-  assert(summary.finishedCount === 1 && summary.finishedItems[0]?.id === "rt_done", "finished excludes >24h stale routine");
-  assert(summary.quietCount === 1 && summary.quietItems[0]?.id === "rt_hb", "quiet checks counts skipped_empty routine");
-  assert(summary.hasActivity === true, "hasActivity should be true");
-
-  const emptySummary = buildTodaysBrief({
-    pendingDecisions: [],
-    routines: [sampleRoutines[2]!],
-    waitingRuns: [],
-    nowSec,
-  });
-  assert(emptySummary.hasActivity === false, "hasActivity should be false when all counts 0");
-
-  // 2. Mock fetch for TodaysBriefCard & RoutinesTab
+  // 2. Mock fetch for RoutinesTab
   const routineCreateCalls: Record<string, unknown>[] = [];
-  const routinesListCalls: string[] = [];
   const storedRoutines: Routine[] = [...sampleRoutines];
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -324,7 +281,6 @@ async function main() {
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
 
     if (url.pathname === "/api/routines" && method === "GET") {
-      routinesListCalls.push(url.pathname);
       return json({ routines: storedRoutines, staged_proposals: [], waiting_runs: sampleWaitingRuns });
     }
     if (url.pathname === "/api/routines" && method === "POST") {
@@ -387,75 +343,6 @@ async function main() {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
-
-  // 3. TodaysBriefCard gating (canReadRoutines=false), render, expand, decision callback, dismiss
-  let openedActionId: string | null = null;
-  await React.act(async () => {
-    root.render(
-      React.createElement(NavigationProvider, {
-        adapter: hostNavigation,
-        children: React.createElement(
-          LocaleProvider,
-          null,
-          React.createElement(TodaysBriefCard, {
-            hosted: true,
-            canReadRoutines: false,
-            pendingDecisions: sampleDecisions,
-            onOpenDecision: (id: string) => {
-              openedActionId = id;
-            },
-          }),
-        ),
-      }),
-    );
-  });
-  await flush();
-  const getRoutinesListCallCount = () => routinesListCalls.length;
-  assert(getRoutinesListCallCount() === 0, `expected 0 /api/routines calls when canReadRoutines=false, got ${getRoutinesListCallCount()}`);
-
-  await React.act(async () => {
-    root.render(
-      React.createElement(NavigationProvider, {
-        adapter: hostNavigation,
-        children: React.createElement(
-          LocaleProvider,
-          null,
-          React.createElement(TodaysBriefCard, {
-            hosted: true,
-            canReadRoutines: true,
-            pendingDecisions: sampleDecisions,
-            onOpenDecision: (id: string) => {
-              openedActionId = id;
-            },
-          }),
-        ),
-      }),
-    );
-  });
-  await flush();
-  assert(getRoutinesListCallCount() === 1, `expected 1 /api/routines call when canReadRoutines=true, got ${getRoutinesListCallCount()}`);
-
-  const card = host.querySelector("[data-todays-brief-card]");
-  assert(card !== null, "TodaysBriefCard renders when hosted=true with activity");
-  const toggleBtn = card.querySelector<HTMLButtonElement>("button.steps-head");
-  assert(toggleBtn?.getAttribute("aria-expanded") === "false", "TodaysBriefCard starts collapsed");
-  assert(toggleBtn?.textContent?.includes("Today's Brief"), "Today's Brief heading present");
-  assert(toggleBtn?.textContent?.includes("waiting on you (@guard)"), "summary includes @guard count");
-  assert(toggleBtn?.textContent?.includes("quiet checks (0 tokens)"), "summary includes quiet checks");
-
-  await clickEl(toggleBtn);
-  assert(toggleBtn?.getAttribute("aria-expanded") === "true", "TodaysBriefCard expands on click");
-  assert(card.textContent?.includes("Inbox Heartbeat · No changes"), "quiet check maps enum state to No changes");
-
-  const decisionBtn = Array.from(card.querySelectorAll<HTMLButtonElement>("button.lnk")).find((b) =>
-    b.textContent?.includes("Send weekly update email"),
-  );
-  await clickEl(decisionBtn);
-  assert(openedActionId === "act_1", `expected act_1 opened, got ${openedActionId}`);
-
-  const dismissBtn = card.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
-  await clickEl(dismissBtn);
-  assert(host.querySelector("[data-todays-brief-card]") === null, "Dismiss hides TodaysBriefCard");
 
   // 4. RoutinesTab Silent Heartbeat preset + Recent runs zero-token skip messages
   const tabCtx: TabContext = {

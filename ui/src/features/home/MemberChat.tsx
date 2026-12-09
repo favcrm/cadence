@@ -836,17 +836,28 @@ export default function MemberChat({
               <button
                 type="button"
                 className="newpill"
-                onClick={chatScroll.jumpToLatest}
+                onClick={() => {
+                  if (chatScroll.pill.kind === "action_required") {
+                    const card = scrollRef.current?.querySelector<HTMLElement>("[data-permission-status='pending'], [data-staged-review]");
+                    chatScroll.revealElement(card ?? null);
+                  } else {
+                    chatScroll.jumpToLatest();
+                  }
+                }}
                 data-jump-to-latest
                 data-kind={chatScroll.pill.kind}
               >
-                {chatScroll.pill.kind === "streaming" && <span className="newpill-dot" aria-hidden="true" />}
+                {(chatScroll.pill.kind === "streaming" || chatScroll.pill.kind === "action_required") && (
+                  <span className="newpill-dot" aria-hidden="true" />
+                )}
                 <span aria-hidden="true">↓</span>{" "}
-                {chatScroll.pill.kind === "unseen"
-                  ? jumpLabel(chatScroll.unseen, t)
-                  : chatScroll.pill.kind === "streaming"
-                    ? t("Generating…")
-                    : t("Jump to latest")}
+                {chatScroll.pill.kind === "action_required"
+                  ? t("Action required")
+                  : chatScroll.pill.kind === "unseen"
+                    ? jumpLabel(chatScroll.unseen, t)
+                    : chatScroll.pill.kind === "streaming"
+                      ? t("Generating…")
+                      : t("Jump to latest")}
               </button>
             )}
           </div>

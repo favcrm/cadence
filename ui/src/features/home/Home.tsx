@@ -83,11 +83,9 @@ import { AgentSurfaceScopeContext, useAgentSurfaceScope } from "./surfaceCanvas"
 import { CloudContentNotice, StreamBanner, ThreadTurn, time } from "./ThreadView";
 import { formatElapsed } from "./turnText";
 import CredentialRequestList from "../connections/CredentialRequestCard";
-import { motionBehavior, reducedMotion } from "./scrollFollow";
 import { useQueuedTurnDispatcher } from "./useMidRunQueue";
 import { sendToMaster } from "./send";
 import SinceCard from "./SinceCard";
-import TodaysBriefCard from "./TodaysBriefCard";
 import {
   discardPending,
   failWithdrawn,
@@ -940,7 +938,6 @@ function MasterHome({
     [modelState.offered, wikiEnabled],
   );
   const showToolApprovals = hosted === true && decisions;
-  const [briefActionId, setBriefActionId] = useState<string | null>(null);
   const items = useMemo(() => threadItems(thread.data, showToolApprovals), [thread.data, showToolApprovals]);
   const loaded = thread.data !== null;
   // The seq watermark for the enter animation: items at or below the mount
@@ -1229,6 +1226,7 @@ function MasterHome({
     if (homeReplySeq > 0) noteHomeSeen(homeReplySeq);
   }, [homeReplySeq]);
 
+  const pendingActionCount = (permissionPending ? 1 : 0) + (latestStaging?.pending ? 1 : 0);
   const chatScroll = useChatAutoScroll({
     scrollRef,
     contentRef,
@@ -1236,6 +1234,7 @@ function MasterHome({
     resetKey: "home",
     streaming: workingActivity !== null || workingHere || turnBar.kind === "sending",
     layoutKey: limit,
+    pendingActions: pendingActionCount,
   });
 
   // Publish `--dock-h` so the narrow-viewport Needs-you button clears the dock.
@@ -1504,11 +1503,13 @@ function MasterHome({
 
   const latestLabel = !chatScroll.pill.show
     ? ""
-    : chatScroll.pill.kind === "unseen"
-      ? jumpLabel(chatScroll.unseen, t)
-      : chatScroll.pill.kind === "streaming"
-        ? t("Generating…")
-        : t("Jump to latest");
+    : chatScroll.pill.kind === "action_required"
+      ? t("Action required")
+      : chatScroll.pill.kind === "unseen"
+        ? jumpLabel(chatScroll.unseen, t)
+        : chatScroll.pill.kind === "streaming"
+          ? t("Generating…")
+          : t("Jump to latest");
 
   return (
     <AssistantActorProvider actor={actor}>
@@ -1552,11 +1553,8 @@ function MasterHome({
           onOpenDecision={onOpenDecision}
           decisions={decisions}
           streamHealthy={streamHealthy}
-          deepLinkActionId={briefActionId ?? deepLinkActionId}
-          onClearDeepLinkAction={() => {
-            setBriefActionId(null);
-            onClearDeepLinkAction?.();
-          }}
+          deepLinkActionId={deepLinkActionId}
+          onClearDeepLinkAction={onClearDeepLinkAction}
           onAskFeedItem={!effectiveReadOnly ? (item) => setSeed((s) => ({
             text: `Check in with ${item.alias}${item.ticket_id ? ` on ${item.ticket_id}` : ""}. Latest update (${item.state_label}): ${item.latest_action}. What is the current progress, and does anything need my input?`,
             refs: [], n: s.n + 1,
@@ -1571,13 +1569,6 @@ function MasterHome({
 
       <section className="min-w-0 rail:order-1 flex flex-col min-h-0 gap-4" aria-label={t("master thread")}>
         <SinceCard onOpenIssue={onOpenIssue} hosted={hosted} />
-        <TodaysBriefCard
-          hosted={hosted}
-          canReadRoutines={showToolApprovals}
-          hostedRoster={hosted === false ? undefined : agents.data ?? null}
-          pendingDecisions={decisionRows.filter((d) => d.status === "pending")}
-          onOpenDecision={(actionId) => setBriefActionId(actionId)}
-        />
 
         {/* CAD-600: the conversation panel — the master's header, the
             thread scrolling inside it, and the composer docked to its
@@ -1739,11 +1730,20 @@ function MasterHome({
               <button
                 type="button"
                 className="newpill"
-                onClick={chatScroll.jumpToLatest}
+                onClick={() => {
+                  if (chatScroll.pill.kind === "action_required") {
+                    const card = scrollRef.current?.querySelector<HTMLElement>("[data-permission-status='pending'], [data-staged-review]");
+                    chatScroll.revealElement(card ?? null);
+                  } else {
+                    chatScroll.jumpToLatest();
+                  }
+                }}
                 data-jump-to-latest
                 data-kind={chatScroll.pill.kind}
               >
-                {chatScroll.pill.kind === "streaming" && <span className="newpill-dot" aria-hidden="true" />}
+                {(chatScroll.pill.kind === "streaming" || chatScroll.pill.kind === "action_required") && (
+                  <span className="newpill-dot" aria-hidden="true" />
+                )}
                 <span aria-hidden="true">↓</span> {latestLabel}
               </button>
             )}
@@ -1798,8 +1798,8 @@ function MasterHome({
                   ? aheadHref === "/" ? chatScroll.jumpToLatest : () => window.location.assign(aheadHref)
                   : undefined,
                 onReview: () => {
-                  const card = scrollRef.current?.querySelector<HTMLElement>("[data-permission-status='pending']");
-                  card?.scrollIntoView({ block: "center", behavior: motionBehavior(reducedMotion(), "jump") });
+                  const card = scrollRef.current?.querySelector<HTMLElement>("[data-permission-status='pending'], [data-staged-review]");
+                  chatScroll.revealElement(card ?? null);
                 },
               }}
               permission={
