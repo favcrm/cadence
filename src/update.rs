@@ -1109,45 +1109,68 @@ fn finish_auto_rollback_health(
     backup: &Value,
     timeout: Duration,
 ) -> Result<()> {
-    health_wait(host, previous, timeout, false, || host.board_build()).map_err(|failure| {
-        let mut message = format!(
+    let health = health_wait(host, previous, timeout, false, || host.board_build());
+    let backup = &backup["backup"];
+    let schemas = rollout::store_schema(host.state_dir())
+        .ok()
+        .flatten()
+        .zip(backup["schema_version"].as_i64());
+    let crossing = schemas.filter(|&(store, saved)| store > saved);
+    let previous_schema =
+        crossing.and_then(|_| host.source().schema_version(previous).ok().flatten());
+
+    let mut message = match health {
+        Err(failure) => format!(
             "health check failed on {target} ({target_failure}); the rollback to {previous} did \
              not come up either ({failure}) — the daemon and board need an operator"
-        );
-        if let (Ok(Some(store)), Some(saved), Some(manifest)) = (
-            rollout::store_schema(host.state_dir()),
-            backup["backup"]["schema_version"].as_i64(),
-            backup["backup"]["manifest"]
-                .as_str()
-                .filter(|s| !s.is_empty()),
-        ) {
-            if store > saved {
-                use crate::printed_command::shown;
-                let manifest = Path::new(manifest);
-                let previous_schema = host.source().schema_version(previous).ok().flatten();
-                message.push_str(&format!(
-                    "; the store schema ({store}) exceeds the verified pre-update backup schema \
-                     ({saved}). Stop the daemon before restoring."
-                ));
-                let restore = previous_schema
-                    .filter(|&schema| saved <= schema && schema < store)
-                    .and_then(|_| offline_restore_command(host, target, manifest));
-                match restore {
-                    Some(restore) => message.push_str(&format!(
-                        " Restore offline with {restore}. The recovered store omits later writes; \
-                         forced restore retains a separate pre-restore backup. Then start the previous binary."
-                    )),
-                    None => message.push_str(&format!(
-                        " Do not replace the current store until you have verified that the backup \
-                         schema is compatible with the previous build and all recovery paths are \
-                         absolute. The pre-update manifest is {}.",
-                        shown(manifest)
-                    )),
-                }
+        ),
+        Ok(()) => {
+            if schemas.is_none() {
+                return Err(Error::rejected(format!(
+                    "health check failed on {target} ({target_failure}); {previous} answered \
+                     health, but rollback could not verify the live store schema and backup schema"
+                )));
+            }
+            if crossing
+                .is_none_or(|(store, _)| previous_schema.is_some_and(|schema| schema >= store))
+            {
+                return Ok(());
+            }
+            format!(
+                "health check failed on {target} ({target_failure}); {previous} answered health, \
+                 but rollback is not healthy: compatibility with the current store is not proved"
+            )
+        }
+    };
+    if let Some((store, saved)) = crossing {
+        use crate::printed_command::shown;
+        message.push_str(&format!(
+            "; the store schema ({store}) exceeds the verified pre-update backup schema \
+             ({saved}). Stop the daemon before restoring."
+        ));
+        let manifest = backup["manifest"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(Path::new);
+        let restore = previous_schema
+            .filter(|&schema| saved <= schema && schema < store)
+            .and_then(|_| offline_restore_command(host, target, manifest?));
+        if let Some(restore) = restore {
+            message.push_str(&format!(
+                " Restore offline with {restore}. The recovered store omits later writes; \
+                 forced restore retains a separate pre-restore backup. Then start the previous binary."
+            ));
+        } else {
+            message.push_str(
+                " Do not replace the current store until you have verified the pre-update \
+                 manifest, its compatibility with the previous build, and the absolute recovery paths."
+            );
+            if let Some(manifest) = manifest {
+                message.push_str(&format!(" The pre-update manifest is {}.", shown(manifest)));
             }
         }
-        Error::rejected(message)
-    })
+    }
+    Err(Error::rejected(message))
 }
 
 fn offline_restore_command(host: &dyn UpdateHost, target: &str, manifest: &Path) -> Option<String> {
@@ -1460,7 +1483,6 @@ fn run_inner(
     }
     // 3. Bounded drain.
     let mut last = String::new();
-
     let waited = host.now();
     let left = if opts.now {
         host.waiters()?
