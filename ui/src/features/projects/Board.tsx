@@ -328,7 +328,7 @@ export default function Board({
   // drop-target highlight so swimlanes light up one cell, not a column.
   const columns = (laneCards: IssueCard[], lane: string) => (
     <div className="grid grid-flow-col auto-cols-[minmax(232px,78vw)] lg:auto-cols-[minmax(0,1fr)] gap-3 overflow-x-auto lg:overflow-visible pb-2 snap-x snap-mandatory lg:snap-none">
-      {COLS.map(([key, name, wip], ci) => {
+      {COLS.map(([key, name, wip]) => {
         const cards = laneCards
           .filter((t) => t.status === key)
           .sort(byPriority);
@@ -353,10 +353,9 @@ export default function Board({
             key={key}
             className={`snap-start board-column ${
               lane === "" ? "min-h-[26rem]" : "min-h-[7rem]"
-            } reveal ${
+            } ${
               over === cell ? "is-drag-over" : ""
             }`}
-            style={{ animationDelay: `${120 + ci * 45}ms` }}
             onDragOver={(e) => {
               if (readOnly) return;
               e.preventDefault();
