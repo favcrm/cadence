@@ -484,10 +484,9 @@ await pick("Spring launch");
   await settle();
   assert(bar() === null, "a writing turn paints no dock row");
   assert(
-    host.querySelector('.app-chat-list [data-chat-run] [data-kind="turn-trace"][data-running="true"]') !== null &&
-      host.querySelector('.app-chat-list [data-chat-run] [data-kind="interim"]') !== null &&
-      host.querySelector('.app-chat-list [data-chat-run] [data-kind="typing"]') === null,
-    "a writing turn keeps the live trace and interim note without duplicate typing dots",
+    host.querySelector('.app-chat-list [data-chat-run] [data-kind="commentary"]') !== null &&
+      host.querySelector('.app-chat-list [data-chat-run] [data-kind="typing"]') !== null,
+    "a writing turn keeps inline commentary and typing activity while no trace exists",
   );
   // CAD-1886: two days of transcript paint two day rules, and the rule
   // belongs to the list, not to a turn.

@@ -839,7 +839,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
   const loaded = thread.data !== null;
   const draftSubject = active.draftSubject;
   const composerKey = `app|${installId}|${convId ?? draftSubject ?? ""}`;
-  const [activityView, setActivityView] = useState<{ key: string; scrollTop: number } | null>(null);
+  const [activityView, setActivityView] = useState<{ key: string } | null>(null);
   const [activityTriggerHost, setActivityTriggerHost] = useState<HTMLDivElement | null>(null);
   const [activityPaneHost, setActivityPaneHost] = useState<HTMLDivElement | null>(null);
   const activityOpen = decisionStore !== null && activityView?.key === composerKey;
@@ -848,12 +848,11 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
   }, [composerKey]);
   const setActivityOpen = useCallback((open: boolean) => {
     if (open && !activityOpen) {
-      setActivityView({ key: composerKey, scrollTop: listRef.current?.scrollTop ?? 0 });
+      setActivityView({ key: composerKey });
     } else if (!open) {
-      if (activityView?.key === composerKey && listRef.current) listRef.current.scrollTop = activityView.scrollTop;
       setActivityView(null);
     }
-  }, [activityOpen, activityView, composerKey]);
+  }, [activityOpen, composerKey]);
   // CAD-1279: text typed while the conversation was still resolving lives
   // under the empty-identity key; carry it to the resolved key.
   const prevComposerKey = useRef(composerKey);
@@ -1122,6 +1121,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
     },
     convId,
   );
+  const pendingActionCount = permissionPending || stagedPending || operationPending ? 1 : 0;
   const chatScroll = useChatAutoScroll({
     scrollRef: listRef,
     contentRef,
@@ -1133,6 +1133,7 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       turnState.kind === "writing",
     collapsed: collapsed || activityOpen,
     layoutKey: limit,
+    pendingActions: pendingActionCount,
   });
   const viewScope = useMemo(() => ({ installId, contextId: mode.contextId, showHere: onShowRoute }), [installId, mode.contextId, onShowRoute]);
   useCanvasFeed({
@@ -1237,9 +1238,13 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
           : aheadHref !== null ? () => window.location.assign(aheadHref) : undefined,
     onReview: () => {
       const card = paneRef.current?.querySelector<HTMLElement>(
-        "[data-permission-status='pending'], .app-assistant-activity [data-operation-status='pending_permission']",
+        "[data-permission-status='pending'], [data-staged-review], .app-assistant-activity [data-operation-status='pending_permission']",
       );
-      (card ?? listRef.current)?.scrollIntoView({ block: "center", behavior: motionBehavior(reducedMotion(), "jump") });
+      if (card && listRef.current?.contains(card)) {
+        chatScroll.revealElement(card);
+      } else {
+        (card ?? listRef.current)?.scrollIntoView({ block: "center", behavior: motionBehavior(reducedMotion(), "jump") });
+      }
     },
   };
   // CAD-1880: Stop in the composer's send slot while this conversation's
@@ -2175,17 +2180,28 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
           <button
             type="button"
             className="newpill app-chat-jump"
-            onClick={chatScroll.jumpToLatest}
+            onClick={() => {
+              if (chatScroll.pill.kind === "action_required") {
+                const card = listRef.current?.querySelector<HTMLElement>("[data-permission-status='pending'], [data-staged-review]");
+                chatScroll.revealElement(card ?? null);
+              } else {
+                chatScroll.jumpToLatest();
+              }
+            }}
             data-jump-to-latest
             data-kind={chatScroll.pill.kind}
           >
-            {chatScroll.pill.kind === "streaming" && <span className="newpill-dot" aria-hidden="true" />}
+            {(chatScroll.pill.kind === "streaming" || chatScroll.pill.kind === "action_required") && (
+              <span className="newpill-dot" aria-hidden="true" />
+            )}
             <span aria-hidden="true">↓</span>{" "}
-            {chatScroll.pill.kind === "unseen"
-              ? jumpLabel(chatScroll.unseen, t)
-              : chatScroll.pill.kind === "streaming"
-                ? t("Generating…")
-                : t("Jump to latest")}
+            {chatScroll.pill.kind === "action_required"
+              ? t("Action required")
+              : chatScroll.pill.kind === "unseen"
+                ? jumpLabel(chatScroll.unseen, t)
+                : chatScroll.pill.kind === "streaming"
+                  ? t("Generating…")
+                  : t("Jump to latest")}
           </button>
         )}
       </div>

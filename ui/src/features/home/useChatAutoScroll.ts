@@ -13,7 +13,7 @@ export interface ScrollAnchor {
 
 export interface JumpPillState {
   show: boolean;
-  kind: "unseen" | "streaming" | "idle";
+  kind: "action_required" | "unseen" | "streaming" | "idle";
 }
 
 /** Count newly stored non-pending items past `seenSeq` without miscounting
@@ -47,8 +47,10 @@ export function resolveJumpPill(
   activity: boolean,
   away: boolean,
   streaming: boolean,
+  pendingActions = 0,
 ): JumpPillState {
   if (pinned) return { show: false, kind: "idle" };
+  if (pendingActions > 0) return { show: true, kind: "action_required" };
   if (unseen > 0) return { show: true, kind: "unseen" };
   if (streaming || activity) return { show: true, kind: "streaming" };
   if (away) return { show: true, kind: "idle" };
@@ -92,14 +94,20 @@ export interface ChatAutoScrollResult {
   engage: () => void;
   jumpToLatest: () => void;
   scrollToTail: (kind?: ScrollKind) => void;
+  revealElement: (target: HTMLElement | null) => void;
   captureAnchor: () => void;
 }
+
+/** Time constant (ms) for frame-rate-independent exponential tail following. */
+const CATCH_UP_MS = 70;
+/** Card height ratio past which revealing the card's top beats snapping to its bottom. */
+const TALL_CARD_RATIO = 0.65;
 
 /**
  * Unified stick-to-bottom scroll controller for Home, MemberChat, and Sidebar chat.
  * Observes one stable inner content wrapper (`contentRef`) and the scroller (`scrollRef`),
- * unpins only on upward user intent (never on >48px streaming/image/card bursts),
- * tracks live-tail smooth glides via cancellable rAF, preserves anchors on prepend,
+ * checks `atTail` before upward unpin (so content shrinkage never unpins at the bottom),
+ * tracks live-tail smooth glides via time-constant rAF, preserves anchors on prepend,
  * and restores scroll state across sidebar `display: none` collapse/expand.
  */
 export function useChatAutoScroll({
@@ -110,6 +118,7 @@ export function useChatAutoScroll({
   streaming,
   collapsed = false,
   layoutKey,
+  pendingActions = 0,
 }: {
   scrollRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
@@ -118,6 +127,7 @@ export function useChatAutoScroll({
   streaming: boolean;
   collapsed?: boolean;
   layoutKey?: number | string;
+  pendingActions?: number;
 }): ChatAutoScrollResult {
   const pinnedRef = useRef(true);
   const visitedRef = useRef(false);
@@ -185,21 +195,24 @@ export function useChatAutoScroll({
       return;
     }
     cancelGlide();
-    const step = () => {
+    let position = el.scrollTop;
+    let last = 0;
+    const step = (now: number) => {
       const targetEl = scrollRef.current;
       if (!targetEl || !pinnedRef.current || targetEl.clientHeight === 0) {
         glideRafRef.current = 0;
         return;
       }
       const target = tailTop(targetEl.scrollHeight, targetEl.clientHeight);
-      const diff = target - targetEl.scrollTop;
-      if (Math.abs(diff) <= 1.5) {
+      if (target <= position || target - position < 1) {
         setScrollTopImmediate(targetEl, target);
         glideRafRef.current = 0;
         return;
       }
-      const delta = Math.sign(diff) * Math.max(2, Math.abs(diff) * 0.25);
-      setScrollTopImmediate(targetEl, targetEl.scrollTop + delta);
+      const dt = last ? Math.min(now - last, 50) : 1000 / 60;
+      last = now;
+      position += (target - position) * (1 - Math.exp(-dt / CATCH_UP_MS));
+      setScrollTopImmediate(targetEl, position);
       glideRafRef.current = requestAnimationFrame(step);
     };
     glideRafRef.current = requestAnimationFrame(step);
@@ -286,12 +299,12 @@ export function useChatAutoScroll({
     }
   }, [collapsed, cancelGlide, scrollRef, setScrollTopImmediate, syncAway]);
 
-  // Upward user input listeners (wheel, touch, keyboard).
+  // Upward user input listeners (wheel, touch, scroller-scoped keyboard).
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (e.deltaY < 0) unpinFromUser();
+      if (e.deltaY < -4 && el.scrollHeight > el.clientHeight + 2) unpinFromUser();
     };
     let touchY = 0;
     const onTouchStart = (e: TouchEvent) => {
@@ -305,18 +318,19 @@ export function useChatAutoScroll({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "ArrowUp" && e.key !== "PageUp" && e.key !== "Home") return;
       const target = e.target;
+      if (!(target instanceof Node) || (target !== el && !el.contains(target))) return;
       if (target instanceof Element && target.closest("textarea, input, [contenteditable='true']")) return;
       unpinFromUser();
     };
     el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
     el.addEventListener("touchmove", onTouchMove, { passive: true });
-    addEventListener("keydown", onKey);
+    el.addEventListener("keydown", onKey);
     return () => {
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchstart", onTouchStart);
       el.removeEventListener("touchmove", onTouchMove);
-      removeEventListener("keydown", onKey);
+      el.removeEventListener("keydown", onKey);
     };
   }, [scrollRef, unpinFromUser]);
 
@@ -423,17 +437,18 @@ export function useChatAutoScroll({
     const el = scrollRef.current;
     if (!el || ignoreScrollRef.current || el.clientHeight === 0) return;
     const cur = el.scrollTop;
+    const near = atTail(cur, el.scrollHeight, el.clientHeight);
     const wentUp = cur < lastScrollTopRef.current - 1;
     lastScrollTopRef.current = cur;
-    if (wentUp) {
-      unpinFromUser();
-    } else if (atTail(cur, el.scrollHeight, el.clientHeight)) {
+    if (near) {
       cancelGlide();
       pinnedRef.current = true;
       setPinnedState(true);
       setUnseen(0);
       setActivity(false);
       setAway(false);
+    } else if (wentUp) {
+      unpinFromUser();
     } else {
       syncAway(el);
     }
@@ -451,12 +466,61 @@ export function useChatAutoScroll({
     pinToTail("glide");
   }, [pinToTail]);
 
+  const revealElement = useCallback((target: HTMLElement | null) => {
+    const el = scrollRef.current;
+    if (!el || !target || !el.contains(target) || el.clientHeight === 0) {
+      pinToTail("glide");
+      return;
+    }
+    const targetRect = target.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const maxTop = tailTop(el.scrollHeight, el.clientHeight);
+    const cardTop = Math.max(0, Math.min(maxTop, el.scrollTop + (targetRect.top - elRect.top) - 16));
+    const goal =
+      targetRect.height > el.clientHeight * TALL_CARD_RATIO
+        ? cardTop
+        : Math.max(0, Math.min(maxTop, el.scrollTop + (targetRect.bottom - elRect.bottom) + 16));
+    const atBottomAfter = atTail(goal, el.scrollHeight, el.clientHeight);
+    pinnedRef.current = atBottomAfter;
+    setPinnedState(atBottomAfter);
+    setUnseen(0);
+    setActivity(false);
+    setAway(!atBottomAfter && el.scrollHeight - goal - el.clientHeight > AWAY_THRESHOLD);
+    if (reducedMotion() || typeof requestAnimationFrame !== "function") {
+      cancelGlide();
+      setScrollTopImmediate(el, goal);
+      return;
+    }
+    cancelGlide();
+    let position = el.scrollTop;
+    let last = 0;
+    const step = (now: number) => {
+      const targetEl = scrollRef.current;
+      if (!targetEl || targetEl.clientHeight === 0) {
+        glideRafRef.current = 0;
+        return;
+      }
+      const diff = goal - position;
+      if (Math.abs(diff) < 1) {
+        setScrollTopImmediate(targetEl, goal);
+        glideRafRef.current = 0;
+        return;
+      }
+      const dt = last ? Math.min(now - last, 50) : 1000 / 60;
+      last = now;
+      position += diff * (1 - Math.exp(-dt / CATCH_UP_MS));
+      setScrollTopImmediate(targetEl, position);
+      glideRafRef.current = requestAnimationFrame(step);
+    };
+    glideRafRef.current = requestAnimationFrame(step);
+  }, [cancelGlide, pinToTail, scrollRef, setScrollTopImmediate]);
+
   const captureAnchor = useCallback(() => {
     const el = scrollRef.current;
     if (el) anchorRef.current = captureScrollAnchor(el);
   }, [scrollRef]);
 
-  const pill = resolveJumpPill(pinnedState, unseen, activity, away, streaming);
+  const pill = resolveJumpPill(pinnedState, unseen, activity, away, streaming, pendingActions);
 
   return {
     unseen,
@@ -465,6 +529,7 @@ export function useChatAutoScroll({
     engage,
     jumpToLatest,
     scrollToTail,
+    revealElement,
     captureAnchor,
   };
 }

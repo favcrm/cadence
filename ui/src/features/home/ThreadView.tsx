@@ -1351,24 +1351,127 @@ function traceDigest(trace: ThreadItem[], t: (english: string) => string): { sum
   return { summary: formatTraceSummary(items, t), errors };
 }
 
-/** The tool the turn is on right now, when the newest trace row is a tool.
- *  A later reasoning note means the tool has finished, so the bubble goes
- *  back to "Thinking…" instead of naming a call that already returned. */
-function runningTool(trace: ThreadItem[], t: (english: string) => string): string {
+const EMPTY_ACTIVE_STEPS: readonly string[] = [];
+
+/** All open tool steps the turn is running right now, when the newest trace row is a tool.
+ *  A later reasoning note means the tool round finished. Secret-bearing steps are omitted. */
+function runningTools(trace: ThreadItem[], t: (english: string) => string): readonly string[] {
   for (let i = trace.length - 1; i >= 0; i--) {
     const item = trace[i];
     if (item.type === "tools") {
-      const newest = toolSteps(item.entries).findLast((step) => step.call.kind === "tool_call" && !step.done);
-      if (newest === undefined || stepCarriesSecret(newest)) return "";
-      const info = stepDisplay(newest.call.text, newest.summary, t, false);
-      if (info.known) {
-        return info.subject ? `${info.verb} · ${info.subject}…` : `${info.verb}…`;
-      }
-      return `${t("Running")} ${info.verb.charAt(0).toLowerCase()}${info.verb.slice(1)}`;
+      const openSteps = toolSteps(item.entries).filter(
+        (step) => step.call.kind === "tool_call" && !step.done && !stepCarriesSecret(step),
+      );
+      if (openSteps.length === 0) return EMPTY_ACTIVE_STEPS;
+      return openSteps.map((step) => {
+        const info = stepDisplay(step.call.text, step.summary, t, false);
+        if (info.known) {
+          return info.subject ? `${info.verb} · ${info.subject}…` : `${info.verb}…`;
+        }
+        return `${t("Running")} ${info.verb.charAt(0).toLowerCase()}${info.verb.slice(1)}`;
+      });
     }
-    if (item.type === "thinking" || item.type === "commentary") return "";
+    if (item.type === "thinking" || item.type === "commentary") return EMPTY_ACTIVE_STEPS;
   }
-  return "";
+  return EMPTY_ACTIVE_STEPS;
+}
+
+type TurnTraceItem = Extract<ThreadItem, { type: "thinking" | "tools" | "commentary" }>;
+
+type TurnTimelineSegment =
+  | { kind: "commentary"; key: string; entry: ThreadEntry }
+  | { kind: "trace"; key: string; items: TurnTraceItem[] };
+
+/** Build an append-only chronological timeline for a turn so pre-tool prose
+ *  never shrinks or vanishes when a tool round starts, and consecutive
+ *  thinking/tools items stay folded in one .turntrace disclosure per round. */
+function buildTurnTimeline(
+  items: ThreadItem[],
+  allowLegacy: boolean,
+  running: boolean,
+): {
+  segments: TurnTimelineSegment[];
+  toolEntries: ThreadEntry[];
+  shown: Extract<ThreadItem, { type: "answer" | "commentary" }> | null;
+  legacy: Extract<ThreadItem, { type: "commentary" }> | null;
+  artifacts: ThreadItem[];
+} {
+  const answer = items.find((item): item is Extract<ThreadItem, { type: "answer" }> => item.type === "answer");
+  const artifacts = items.filter(isCardItem);
+  const lastNote = [...items].reverse().find((item) => !isCardItem(item));
+  const legacyNote =
+    allowLegacy && !answer && !running && lastNote?.type === "commentary" ? lastNote : null;
+  const shown = answer ?? legacyNote;
+
+  const segments: TurnTimelineSegment[] = [];
+  const toolEntries: ThreadEntry[] = [];
+  let traceBuffer: TurnTraceItem[] = [];
+  let pendingOpeningThinking: Extract<ThreadItem, { type: "thinking" }>[] = [];
+
+  const flushTrace = () => {
+    if (traceBuffer.length === 0) return;
+    segments.push({ kind: "trace", key: traceBuffer[0]!.key, items: traceBuffer });
+    traceBuffer = [];
+  };
+
+  let lastToolsIdx = -1;
+  for (let idx = items.length - 1; idx >= 0; idx -= 1) {
+    if (items[idx]!.type === "tools") {
+      lastToolsIdx = idx;
+      break;
+    }
+  }
+
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const item = items[idx]!;
+    if (isCardItem(item) || item === shown) continue;
+    if (item.type === "thinking") {
+      if (traceBuffer.length > 0) {
+        traceBuffer.push(item);
+      } else {
+        pendingOpeningThinking.push(item);
+      }
+      continue;
+    }
+    if (item.type === "tools") {
+      if (pendingOpeningThinking.length > 0) {
+        traceBuffer.push(...pendingOpeningThinking);
+        pendingOpeningThinking = [];
+      }
+      traceBuffer.push(item);
+      toolEntries.push(...item.entries);
+      continue;
+    }
+    if (item.type === "commentary") {
+      if (carriesSecret(item.entry.text)) {
+        // Keep token-bearing commentary out of inline prose; fold into trace where it is withheld.
+        if (pendingOpeningThinking.length > 0) {
+          traceBuffer.push(...pendingOpeningThinking);
+          pendingOpeningThinking = [];
+        }
+        traceBuffer.push(item);
+        continue;
+      }
+      if (item.entry.text.trim() === "") continue;
+      // Keep an opening thinking note attached to the round's tools if tools follow;
+      // otherwise flush it when no tools follow yet.
+      const hasLaterTools = idx < lastToolsIdx;
+      if (!hasLaterTools && pendingOpeningThinking.length > 0) {
+        traceBuffer.push(...pendingOpeningThinking);
+        pendingOpeningThinking = [];
+      }
+      flushTrace();
+      segments.push({ kind: "commentary", key: item.key, entry: item.entry });
+    }
+  }
+
+  if (pendingOpeningThinking.length > 0) {
+    traceBuffer.push(...pendingOpeningThinking);
+    pendingOpeningThinking = [];
+  }
+  flushTrace();
+
+  return { segments, toolEntries, shown, legacy: legacyNote, artifacts };
 }
 
 /** The newest stored stamp in a turn — its head's time when it has no answer. */
@@ -1390,20 +1493,6 @@ function lastCreated(items: ThreadItem[]): string | null {
  *  entries, never token deltas, so there is no skeleton and no fabricated
  *  answer body. The row is not its own live region: it mounts inside the
  *  thread's `role="log"` list, which already announces the addition. */
-/** CAD-2411: the interim line is a note's first block as one run of prose,
- *  so a three-line clamp holds: heading, list and quote markers are
- *  dropped and line breaks become spaces. A note that opens with a code
- *  fence has no prose line; the dots stay alone. */
-function interimLine(text: string): string | null {
-  const first = text.trim().split(/\n\s*\n/)[0] ?? "";
-  if (first.startsWith("```") || first.startsWith("~~~")) return null;
-  const line = first
-    .split("\n")
-    .map((row) => row.trim().replace(/^(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/, ""))
-    .filter((row) => row !== "")
-    .join(" ");
-  return line === "" ? null : line;
-}
 
 function TypingDots({ label }: { label: string }) {
   const t = useTranslate();
@@ -1427,7 +1516,7 @@ export const TraceRenderObserverContext = createContext<(() => void) | null>(nul
  *  1px vertical rail, grouped consecutive calls, and lazy per-step detail
  *  drawers. Wrapped in `memo` so streamed preview tokens never re-render it. */
 const TurnTrace = memo(function TurnTrace({
-  items, steps, running, paused = false, summary, errors, elapsed, failed, answered, density = "full", activeStep = "",
+  items, steps, running, paused = false, summary, errors, elapsed, failed, answered, density = "full", activeSteps = EMPTY_ACTIVE_STEPS,
 }: {
   items: ThreadItem[];
   steps: number;
@@ -1439,7 +1528,7 @@ const TurnTrace = memo(function TurnTrace({
   failed: boolean;
   answered: boolean;
   density?: Density;
-  activeStep?: string;
+  activeSteps?: readonly string[];
 }) {
   const t = useTranslate();
   useContext(TraceRenderObserverContext)?.();
@@ -1475,8 +1564,21 @@ const TurnTrace = memo(function TurnTrace({
         </button>
         {capturedSteps.length >= 2 && <MakeSkillButton steps={capturedSteps} />}
       </div>
-      {running && !open && activeStep !== "" && (
-        <div className="turntrace-live-step" data-waiting={paused || undefined}><span className="truncate">{activeStep}</span></div>
+      {running && !open && activeSteps.length === 1 && (
+        <div className="turntrace-live-step" data-waiting={paused || undefined}><span className="truncate">{activeSteps[0]}</span></div>
+      )}
+      {running && !open && activeSteps.length > 1 && (
+        <div className="turntrace-live-step" data-waiting={paused || undefined} data-parallel={activeSteps.length}>
+          <div className="turntrace-live-rows">
+            <span className="turntrace-live-badge num">{activeSteps.length} {t("parallel")}</span>
+            {activeSteps.slice(0, 3).map((label, idx) => (
+              <span key={`${idx}-${label}`} className="turntrace-live-row truncate">{label}</span>
+            ))}
+            {activeSteps.length > 3 && (
+              <span className="turntrace-live-more num">+{activeSteps.length - 3} {t("more")}</span>
+            )}
+          </div>
+        </div>
       )}
       <div className="steps-body" id={id} inert={!open} aria-hidden={!open}>
         <div className="turntrace-wrap">
@@ -1486,14 +1588,18 @@ const TurnTrace = memo(function TurnTrace({
                 return <li key={item.key} className="turntrace-item" data-item-key={item.key}><ToolRows entries={item.entries} /></li>;
               }
               if (item.type !== "thinking" && item.type !== "commentary") return null;
-              const withheld = item.type === "thinking" && carriesSecret(item.entry.text);
+              const withheld = carriesSecret(item.entry.text);
               return (
                 <li key={item.key} className="turntrace-item" data-item-key={item.key}>
                   <div className="turntrace-note">
                     <div className="turntrace-kicker num">{item.type === "thinking" ? t("Reasoning") : t("Worker note")}</div>
                     <p className="turntrace-text">
                       {/* CAD-2436: a note's inline Markdown is rendered, as in the operator's bubble. */}
-                      {withheld ? t("Reasoning withheld — it contained a request token.") : <OperatorInline text={item.entry.text} />}
+                      {withheld
+                        ? item.type === "thinking"
+                          ? t("Reasoning withheld — it contained a request token.")
+                          : t("Note withheld — it contained a request token.")
+                        : <OperatorInline text={item.entry.text} />}
                     </p>
                   </div>
                 </li>
@@ -1503,6 +1609,27 @@ const TurnTrace = memo(function TurnTrace({
         </div>
       </div>
     </div>
+  );
+}, (prev, next) => {
+  if (
+    !Object.is(prev.items, next.items) ||
+    prev.steps !== next.steps ||
+    prev.running !== next.running ||
+    prev.paused !== next.paused ||
+    prev.summary !== next.summary ||
+    prev.errors !== next.errors ||
+    prev.elapsed !== next.elapsed ||
+    prev.failed !== next.failed ||
+    prev.answered !== next.answered ||
+    prev.density !== next.density
+  ) {
+    return false;
+  }
+  const prevSteps = prev.activeSteps ?? EMPTY_ACTIVE_STEPS;
+  const nextSteps = next.activeSteps ?? EMPTY_ACTIVE_STEPS;
+  return (
+    prevSteps.length === nextSteps.length &&
+    prevSteps.every((step, index) => step === nextSteps[index])
   );
 });
 
@@ -1517,7 +1644,6 @@ function LiveTurnPreview({
   hasTrace,
   density,
   onOpenIssue,
-  interimText,
   fallbackLabel,
 }: {
   previewConversation: string | null;
@@ -1528,7 +1654,6 @@ function LiveTurnPreview({
   hasTrace: boolean;
   density: Density;
   onOpenIssue?: (id: string) => void;
-  interimText: string | null;
   fallbackLabel: string;
 }) {
   const preview = useConversationPreview(previewConversation, streaming);
@@ -1539,7 +1664,6 @@ function LiveTurnPreview({
   const shownPreviewText = displayedPreview ?? previewText;
   const hasPreview = previewText !== null && previewText.trim() !== "";
   const hasVisiblePreview = shownPreviewText !== null && shownPreviewText.trim() !== "";
-  const showInterim = generating && !hasPreview && interimText !== null;
 
   return (
     <>
@@ -1552,13 +1676,6 @@ function LiveTurnPreview({
         >
           <div className={`answer-body issue-reader ${density === "compact" ? "text-secondary" : "text-body"}`}>
             <Md text={healStreamingMarkdown(shownPreviewText)} onOpen={onOpenIssue} idTokens />
-          </div>
-        </div>
-      )}
-      {showInterim && interimText !== null && (
-        <div className="answer turn-interim" data-kind="interim" aria-live="off">
-          <div className={`answer-body issue-reader ${density === "compact" ? "text-secondary" : "text-body"}`}>
-            <Md text={interimText} onOpen={onOpenIssue} idTokens />
           </div>
         </div>
       )}
@@ -1758,35 +1875,19 @@ export function ThreadTurn({
 }) {
   const t = useTranslate();
   const actor = useAssistantActor();
-  const { trace, toolEntries, shown, legacy, artifacts } = useMemo(() => {
-    const traceItems = items.filter(
-      (item) => item.type === "thinking" || item.type === "commentary" || item.type === "tools",
-    );
-    const answer = items.find((item) => item.type === "answer");
-    const cards = items.filter(isCardItem);
-    // A transcript from before `turn_result` has no answer item: its last
-    // worker note IS what the operator read as the reply. Only the LAST
-    // non-artifact item can be that note — a note followed by tools is a
-    // tool-turn step, not a reply, and must stay in the trace.
-    const lastNote = [...items].reverse().find((item) => !isCardItem(item));
-    const legacyNote =
-      allowLegacy && !answer && !running && lastNote?.type === "commentary" ? lastNote : null;
-    const filteredTrace = legacyNote ? traceItems.filter((item) => item.key !== legacyNote.key) : traceItems;
-    const entries = filteredTrace.flatMap((item) => (item.type === "tools" ? item.entries : []));
-    return {
-      trace: filteredTrace,
-      toolEntries: entries,
-      shown: answer ?? legacyNote,
-      legacy: legacyNote,
-      artifacts: cards,
-    };
-  }, [items, allowLegacy, running]);
+  const { segments, toolEntries, shown, legacy, artifacts } = useMemo(
+    () => buildTurnTimeline(items, allowLegacy, running),
+    [items, allowLegacy, running],
+  );
 
   const stagedTools = homeTools?.all;
   // Streaming is a turn the host says is running AND that has no answer yet:
   // a turn whose answer already landed keeps its finished look.
   const streaming = running && shown === null;
-  const hasPreview = useHasConversationPreview(previewConversation, streaming);
+  const hasPreview = useHasConversationPreview(
+    previewConversation,
+    streaming && Boolean(stagedTools?.length) && !homeTools?.continuing,
+  );
   // Staging pauses that tool. A newer trace step or live preview can prove
   // that independent work has started while the review card is still pending.
   const generating = streaming && (!stagedTools?.length || homeTools?.continuing || hasPreview);
@@ -1808,36 +1909,55 @@ export function ThreadTurn({
   const sawStreaming = useRef(false);
   if (streaming) sawStreaming.current = true;
   const fade = sawStreaming.current;
-  // CAD-2411: a step's words commit as a note and fold into the trace when
-  // its tool call starts. Until the next step has live text, the latest note
-  // stays where the preview was, so the words do not vanish between steps.
-  const interim =
-    generating && !hasPreview
-      ? [...trace].reverse().find((item) => item.type === "commentary")
-      : undefined;
-  const interimText =
-    interim && !carriesSecret(interim.entry.text) ? interimLine(interim.entry.text) : null;
   const attachmentNames = useContext(AttachmentNamesContext);
-  const { steps, digest, elapsed, headAt, startMs, tool } = useMemo(() => {
-    const stepCount = trace.reduce(
-      (count, item) => count + (item.type === "tools" ? toolSteps(item.entries).length : 1),
-      0,
-    );
-    const intro = trace.find((item) => item.type === "thinking") ?? trace[0];
-    const introEntry =
-      intro === undefined ? undefined : intro.type === "tools" ? intro.entries[0] : intro.entry;
-    const d = traceDigest(trace, t);
-    const sMs = startedAt ?? stampMs(introEntry?.created);
+  const { traceMeta, hasTrace, headAt, startMs, elapsed } = useMemo(() => {
+    const meta = new Map<
+      string,
+      { steps: number; digest: { summary: string; errors: number }; activeSteps: readonly string[] }
+    >();
+    let firstIntroEntry: ThreadEntry | undefined;
+    let lastTraceKey: string | null = null;
+    for (const seg of segments) {
+      if (seg.kind !== "trace") continue;
+      lastTraceKey = seg.key;
+      const stepCount = seg.items.reduce(
+        (count, item) => count + (item.type === "tools" ? toolSteps(item.entries).length : 1),
+        0,
+      );
+      if (firstIntroEntry === undefined) {
+        const intro = seg.items.find((item) => item.type === "thinking") ?? seg.items[0];
+        firstIntroEntry =
+          intro === undefined ? undefined : intro.type === "tools" ? intro.entries[0] : intro.entry;
+      }
+      meta.set(seg.key, {
+        steps: stepCount,
+        digest: traceDigest(seg.items, t),
+        activeSteps: EMPTY_ACTIVE_STEPS,
+      });
+    }
+    if (lastTraceKey !== null && generating) {
+      const lastSeg = segments.find((seg) => seg.key === lastTraceKey);
+      const lastEntry = meta.get(lastTraceKey);
+      if (lastSeg?.kind === "trace" && lastEntry) {
+        lastEntry.activeSteps = runningTools(lastSeg.items, t);
+      }
+    }
+    const sMs = startedAt ?? stampMs(firstIntroEntry?.created);
     const elapsedFor = streaming ? null : elapsedSecs(sMs, stampMs(shown?.entry.created));
     return {
-      steps: stepCount,
-      digest: d,
-      elapsed: elapsedFor === null ? null : formatElapsed(elapsedFor, t),
+      traceMeta: meta,
+      hasTrace: lastTraceKey !== null,
       headAt: shown?.entry.created ?? lastCreated(items),
       startMs: sMs,
-      tool: generating ? runningTool(trace, t) : "",
+      elapsed: elapsedFor === null ? null : formatElapsed(elapsedFor, t),
     };
-  }, [trace, t, startedAt, streaming, shown, items, generating]);
+  }, [segments, t, startedAt, streaming, shown, items, generating]);
+  const lastTraceKey = useMemo(() => {
+    for (let i = segments.length - 1; i >= 0; i--) {
+      if (segments[i]!.kind === "trace") return segments[i]!.key;
+    }
+    return null;
+  }, [segments]);
   const fallbackLabel = t("Thinking…");
   const failed = shown != null && turnFailure(shown.entry, t) !== null;
   return (
@@ -1847,31 +1967,49 @@ export function ThreadTurn({
           <AssistantFace size={16} />
           <span className="turn-name">{displayName(actor.read, actor.scope, t)}</span>
           {generating && clock && startMs !== null ? (
-            <TurnClock since={startMs} showDot={trace.length === 0} />
+            <TurnClock since={startMs} showDot={!hasTrace} />
           ) : (
             <span className="turn-time num">{generating ? t("now") : time(headAt)}</span>
           )}
           {copy && shown && shown.entry.text.trim() !== "" && <CopyControl text={shown.entry.text} />}
         </div>
       )}
-      {trace.length > 0 && (
-        <TurnTrace
-          items={trace}
-          steps={steps}
-          running={generating}
-          paused={paused}
-          summary={digest.summary}
-          errors={digest.errors}
-          elapsed={elapsed}
-          failed={failed}
-          answered={shown != null}
-          density={density}
-          activeStep={tool}
-        />
-      )}
+      {segments.map((seg) => {
+        if (seg.kind === "commentary") {
+          return (
+            <div
+              key={seg.key}
+              className="answer turn-commentary"
+              data-kind="commentary"
+              data-item-key={seg.key}
+            >
+              <div className={`answer-body issue-reader ${density === "compact" ? "text-secondary" : "text-body"}`}>
+                <Md text={seg.entry.text} onOpen={onOpenIssue} idTokens />
+              </div>
+            </div>
+          );
+        }
+        const meta = traceMeta.get(seg.key)!;
+        const isLastTrace = seg.key === lastTraceKey;
+        return (
+          <TurnTrace
+            key={seg.key}
+            items={seg.items}
+            steps={meta.steps}
+            running={generating && isLastTrace}
+            paused={paused && isLastTrace}
+            summary={meta.digest.summary}
+            errors={meta.digest.errors}
+            elapsed={isLastTrace && !streaming ? elapsed : null}
+            failed={failed && isLastTrace}
+            answered={shown != null}
+            density={density}
+            activeSteps={meta.activeSteps}
+          />
+        );
+      })}
       {/* Its name row and trace say the turn is live; this is the only
-          place its own words appear before the committed answer replaces
-          them. No timestamp, no copy, no stored row. */}
+          place in-flight delta text renders before committing into the timeline. */}
       {streaming && (
         <LiveTurnPreview
           previewConversation={previewConversation}
@@ -1879,10 +2017,9 @@ export function ThreadTurn({
           streaming={streaming}
           stagedPending={Boolean(stagedTools?.length)}
           continuing={Boolean(homeTools?.continuing)}
-          hasTrace={trace.length > 0}
+          hasTrace={hasTrace}
           density={density}
           onOpenIssue={onOpenIssue}
-          interimText={interimText}
           fallbackLabel={fallbackLabel}
         />
       )}

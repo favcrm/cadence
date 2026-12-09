@@ -291,8 +291,10 @@ for (const density of ["full", "compact"] as const) {
   ok(complete.includes('aria-expanded="false"'), "turn: trace starts collapsed");
   ok(complete.includes('inert=""') && complete.includes('aria-hidden="true"'), "turn: collapsed trace is inert");
   ok(complete.includes("Worked for 4s"), "turn: the trace measures the turn");
-  ok(complete.includes(">Reasoning<") && complete.includes(">Worker note<"), "turn: reasoning and the worker note are trace rows");
-  ok(!complete.includes('data-kind="commentary"'), "turn: no standalone commentary row");
+  ok(complete.includes(">Reasoning<"), "turn: opening reasoning stays in the trace");
+  ok(complete.includes('data-kind="commentary"') && complete.includes("Board read; one pending action."), "turn: commentary renders inline chronologically (Option A)");
+  ok(complete.indexOf('data-kind="commentary"') < complete.indexOf('data-kind="turn-trace"'), "turn: pre-tool commentary precedes its tool trace");
+  ok(!complete.includes(">Worker note<"), "turn: non-secret commentary is not duplicated inside trace");
   ok(count(complete, 'data-kind="tools"') === 0, "turn: the tool run adds no second disclosure");
   ok(count(complete, "step-row") >= 1 && complete.indexOf("step-row") > complete.indexOf("turn-trace"), "turn: tool rows list flat inside the trace");
   // The answer: Markdown through Md, not the raw text.
@@ -334,8 +336,7 @@ for (const density of ["full", "compact"] as const) {
   }
   {
     const list = complete.slice(complete.indexOf("turntrace-list"));
-    ok(list.indexOf("Read the board, then the pending queue.") < list.indexOf("Board read; one pending action."), "trace: opening reasoning precedes worker note");
-    ok(list.indexOf("Board read; one pending action.") < list.indexOf("Bash: cadence board read"), "trace: worker note precedes the subsequent tool call");
+    ok(list.indexOf("Read the board, then the pending queue.") >= 0 && list.indexOf("Bash: cadence board read") > list.indexOf("Read the board, then the pending queue."), "trace: opening reasoning precedes the tool call");
   }
   ok(count(running, 'data-kind="typing"') === 0, "streaming with trace suppresses duplicate typing dots (Option A)");
   ok(running.includes('data-kind="turn-trace"') && running.includes('data-running="true"'), "streaming with trace shows live TurnTrace");
@@ -364,8 +365,23 @@ for (const density of ["full", "compact"] as const) {
     ok(!noteAfterTool.slice(summaryAt, listAt).includes("Checking the ledger next."), "newest note: note text stays out of the closed summary");
     ok(noteAfterTool.slice(summaryAt, listAt).includes("Bash"), "newest note: the summary still names the tool");
     ok(!noteAfterTool.slice(summaryAt, listAt).includes("cadence board read"), "newest note: no tool argument in the closed summary");
-    const list = noteAfterTool.slice(listAt);
-    ok(list.indexOf("cadence board read") < list.indexOf("Checking the ledger next."), "newest note: chronological list keeps tool call before following note");
+    ok(noteAfterTool.indexOf("Checking the ledger next.") > noteAfterTool.indexOf('data-kind="turn-trace"'), "newest note: inline commentary appears chronologically after its preceding tool trace");
+  }
+
+  // Concurrent tool calls in one round show all non-secret running steps on the live rail.
+  {
+    const parallelRunning = renderTurn(
+      threadItems(
+        state([
+          agent(1, "tool_call", 'find_tools {"query":"billing"}', { tool_use_id: "p1" }),
+          agent(2, "tool_call", "Bash: cadence board read", { tool_use_id: "p2" }),
+        ]),
+      ),
+      true,
+    );
+    ok(parallelRunning.includes('data-parallel="2"'), "concurrent tools: live rail marks parallel count");
+    ok(parallelRunning.includes("2 parallel"), "concurrent tools: live rail shows 2 parallel badge");
+    ok(parallelRunning.includes("cadence board read") && parallelRunning.includes("billing"), "concurrent tools: live rail lists both running tools");
   }
 
   // CAD-2013: the chip shows a friendly label, and the raw id stays in its tooltip.
@@ -390,10 +406,15 @@ for (const density of ["full", "compact"] as const) {
     ok(!pagedRunning.includes("Running found"), "typing row: tool output is not a tool name");
     const noSeparator = closed(renderTurn(ended(agent(1, "tool_call", "cat /home/u/.ssh/id_rsa --token=abc123"))));
     ok(noSeparator.includes("Cat") && !noSeparator.includes("id_rsa") && !noSeparator.includes("abc123"), "summary: only the tool's own word, with no separator to cut at");
-    const several = closed(renderTurn(ended(
-      agent(1, "tool_call", "a_one: x"), agent(2, "assistant_text", "note"), agent(3, "tool_call", "b_two: y"), agent(4, "tool_call", "c_three: z"), agent(5, "tool_call", "d_four: w"), agent(6, "tool_call", "d_four: v"),
-    )));
+    const severalAll = renderTurn(ended(
+      agent(1, "tool_call", "a_one: x"), agent(2, "tool_call", "b_two: y"), agent(3, "tool_call", "c_three: z"), agent(4, "tool_call", "d_four: w"), agent(5, "tool_call", "d_four: v"),
+    ));
+    const several = closed(severalAll);
     ok(several.includes("B two, C three, and D four") && !several.includes("A one"), "summary: up to three most recent distinct tools in natural-English order");
+    const splitRounds = renderTurn(ended(
+      agent(1, "tool_call", "a_one: x"), agent(2, "assistant_text", "note"), agent(3, "tool_call", "b_two: y"), agent(4, "tool_call", "c_three: z"),
+    ));
+    ok(splitRounds.includes("A one") && splitRounds.includes("B two and C three") && splitRounds.includes('data-kind="commentary"'), "timeline: split rounds summarize each trace around inline commentary");
     const notesOnly = renderTurn(threadItems(state([agent(1, "assistant_text", "Only a note"), agent(90, "turn_result", "Done.")])));
     ok(!notesOnly.includes("turntrace-summary"), "summary: a trace of notes alone has none");
     ok(renderTurn(threadItems(state([agent(1, "tool_call", "Bash: ls"), agent(90, "turn_result", "Done.")]))).includes(">Finished<"), "title: an untimed turn with an answer finished");

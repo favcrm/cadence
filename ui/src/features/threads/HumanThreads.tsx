@@ -777,12 +777,21 @@ export function HumanRoomTimeline({
     const root = messagesRef.current;
     if (!root) return;
     const onScroll = () => {
-      const pinned = root.scrollHeight - root.scrollTop - root.clientHeight <= 48;
-      pinnedToTailRef.current = pinned;
-      if (pinned) setPendingNewCount(0);
+      const near = root.scrollHeight - root.scrollTop - root.clientHeight <= 48;
+      pinnedToTailRef.current = near;
+      if (near) setPendingNewCount(0);
     };
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      if (!pinnedToTailRef.current || root.clientHeight === 0) return;
+      root.scrollTop = Math.max(0, root.scrollHeight - root.clientHeight);
+    });
+    ro?.observe(root);
+    if (root.firstElementChild) ro?.observe(root.firstElementChild);
     root.addEventListener("scroll", onScroll, { passive: true });
-    return () => root.removeEventListener("scroll", onScroll);
+    return () => {
+      ro?.disconnect();
+      root.removeEventListener("scroll", onScroll);
+    };
   }, []);
   useEffect(() => {
     const root = messagesRef.current;
