@@ -58,6 +58,14 @@ import {
   type SkillDeps,
 } from "./workspaceSkills";
 import { OPT_IN_TOOL_GROUPS, toolGroupOn, withEnabledGroup } from "./profileTools";
+import {
+  GUARD_POLICY_ROWS,
+  GUARD_TIER_LABELS,
+  applyGuardTier,
+  resolveGuardTier,
+  type GuardRowId,
+  type GuardTier,
+} from "./guardPolicyMatrix";
 import { AgentChannels } from "./AgentChannels";
 
 export interface TabContext {
@@ -1138,6 +1146,109 @@ export function WorkspaceSkills({
   );
 }
 
+/** CAD-3109: Plain-English 3-tier `@guard` policy matrix (Allow / Ask first / Never)
+ *  translating real `enabled_tools` / `disabled_tools` server authority into clear
+ *  business capability rows without client-only flags. */
+export function GuardPolicyMatrix({ c }: { c: TabContext }) {
+  const t = useTranslate();
+  const [saving, setSaving] = useState<GuardRowId | null>(null);
+  const [refusalNotice, setRefusalNotice] = useState<string | null>(null);
+  if (c.doc.kind !== "hosted" && c.doc.kind !== "personal") return null;
+  if (c.doc.read === "unsupported" || c.doc.read === "reading" || c.doc.read === "failed") return null;
+  const isPersonal = c.doc.kind === "personal";
+  const profile = c.doc.read === "ready" ? c.doc.profile : null;
+  if (!isPersonal && !profile) return null;
+  if (c.doc.read !== "ready") return null;
+  const toolState = isPersonal
+    ? { disabled_tools: [], enabled_tools: c.doc.personalEnabledTools ?? [] }
+    : profile!;
+
+  async function selectTier(rowId: GuardRowId, nextTier: GuardTier) {
+    if (saving) return;
+    const currentTier = resolveGuardTier(toolState, rowId);
+    if (currentTier === nextTier) {
+      setRefusalNotice(null);
+      return;
+    }
+    const outcome = applyGuardTier(toolState, rowId, nextTier);
+    if (!outcome.ok) {
+      setRefusalNotice(outcome.reason);
+      return;
+    }
+    setRefusalNotice(null);
+    setSaving(rowId);
+    const out = await c.doc.saveEnabledTools(outcome.enabledTools);
+    setSaving(null);
+    if (out.kind === "saved") c.toast("ok", `${t("Saved.")} ${t("It applies when a session next loads this profile.")}`);
+    else if (out.kind === "conflict") c.toast("warn", t("Someone else changed this agent, so nothing was saved. Reload to see the current tools."));
+    else if (out.kind === "unconfirmed") c.toast("warn", t("Not confirmed: the connection dropped. Reload to see what the board holds."));
+    else if (out.kind === "busy") c.toast("warn", t("Another save is still running. Try again in a moment."));
+    else if (out.kind === "refused") c.toast("err", t(out.message));
+  }
+
+  return (
+    <section className="gm-section" data-work-panel="guard-policy-matrix">
+      <div className="ap-panel-h">
+        <h3>{t("@guard policy rules")}</h3>
+        <span className="text-micro text-ink-400">
+          {t("Server-enforced permissions")}
+        </span>
+      </div>
+      {refusalNotice && (
+        <div className="gm-refusal" role="status">
+          {t(refusalNotice)}
+        </div>
+      )}
+      <div className="gm-list">
+        {GUARD_POLICY_ROWS.map((row) => {
+          const activeTier = resolveGuardTier(toolState, row.id);
+          const ownerOnlyLocked = isPersonal && !c.operator && !row.memberSafe;
+          const rowCanToggle = isPersonal
+            ? c.writable && (c.operator || row.memberSafe)
+            : c.writable;
+          return (
+            <div key={row.id} className="gm-row" data-guard-row={row.id}>
+              <div className="gm-body">
+                <span className="sk-title">
+                  <b>{t(row.label)}</b>
+                  {row.lockedFloor && (
+                    <span className="gm-floor-chip">{t(row.lockedFloor)}</span>
+                  )}
+                  {ownerOnlyLocked && (
+                    <span className="sk-owner-chip">{t("Workspace owner only")}</span>
+                  )}
+                </span>
+                <span className="sk-desc">{t(row.description)}</span>
+              </div>
+              <div className="gm-seg" role="group" aria-label={t(row.label)}>
+                {(["allow", "ask", "never"] as const).map((tier) => {
+                  const selected = activeTier === tier;
+                  const tierAllowed = row.allowedTiers.includes(tier);
+                  const toneClass = selected ? ` is-${tier}` : "";
+                  const lockClass = !tierAllowed ? " is-locked" : "";
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      className={`gm-seg-btn${toneClass}${lockClass}`}
+                      aria-pressed={selected}
+                      aria-disabled={!tierAllowed || !rowCanToggle || saving !== null}
+                      disabled={!rowCanToggle || saving !== null}
+                      onClick={() => void selectTier(row.id, tier)}
+                    >
+                      {t(GUARD_TIER_LABELS[tier])}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 /** AOS-679: opt-in tool groups on a hosted or personal profile. State is `enabled_tools`;
  *  only the owner (`writable` for hosted, `operator && writable` for personal) can change it, everyone else reads it. */
 export function OptInTools({ c }: { c: TabContext }) {
@@ -1297,6 +1408,7 @@ function Tools({ c }: { c: TabContext }) {
         </Rows>
       )}
       <RoleRead c={c} />
+      <GuardPolicyMatrix c={c} />
       <OptInTools c={c} />
       {open && (
         <ItemDrawer title={open} onClose={() => setOpen(null)}>
