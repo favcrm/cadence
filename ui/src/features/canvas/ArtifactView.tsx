@@ -126,6 +126,106 @@ function sizeLabel(bytes: number): string {
 
 const decode = (data: Loaded): string => new TextDecoder("utf-8").decode(data.bytes);
 
+function parseMinutesDisplay(raw: string, sessionId: string): { displayText: string; sections: string[] } {
+  const lines = raw.split(/\r?\n/);
+  const filtered: string[] = [];
+  const sections: string[] = [];
+  let inFence = false;
+  let removedSession = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^(?:```|~~~)/.test(trimmed)) inFence = !inFence;
+    if (!inFence && !removedSession) {
+      const m = /^Session:\s*(mc_[a-f0-9]+)\s*$/i.exec(trimmed);
+      if (m && m[1]?.toLowerCase() === sessionId.toLowerCase()) {
+        removedSession = true;
+        continue;
+      }
+    }
+    if (!inFence) {
+      const h2 = /^##\s+(.+?)\s*#*\s*$/.exec(trimmed);
+      if (h2 && h2[1]) sections.push(h2[1]);
+    }
+    filtered.push(line);
+  }
+  return {
+    displayText: filtered.join("\n").replace(/\n{3,}/g, "\n\n"),
+    sections,
+  };
+}
+
+function MinutesMarkdownView({
+  raw,
+  sessionId,
+  contentRef,
+  focusablePreview,
+  onJumpTimestamp,
+  onOpenTranscript,
+}: {
+  raw: string;
+  sessionId: string;
+  contentRef: React.RefObject<HTMLDivElement | null>;
+  focusablePreview: boolean;
+  onJumpTimestamp?: (offsetMs: number) => void;
+  onOpenTranscript?: () => void;
+}) {
+  const t = useTranslate();
+  const { displayText, sections } = useMemo(() => parseMinutesDisplay(raw, sessionId), [raw, sessionId]);
+
+  const jumpToSection = (index: number, heading: string) => {
+    const root = contentRef.current;
+    if (!root) return;
+    const h2s = root.querySelectorAll("h2");
+    const target = h2s[index] ?? Array.from(h2s).find((el) => el.textContent?.trim() === heading);
+    if (!target || typeof target.scrollIntoView !== "function") return;
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+  };
+
+  return (
+    <div
+      ref={contentRef}
+      className="canvas-doc issue-reader cv-minutes-doc text-ink-200 break-words min-w-0"
+      data-artifact-view="md"
+      data-minutes-doc="true"
+    >
+      <div className="cv-min-meta">
+        <span className="num">
+          {t("Session")}: {sessionId}
+        </span>
+        {onOpenTranscript ? (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            data-min-open-transcript
+            onClick={onOpenTranscript}
+          >
+            {t("Open Transcript")}
+          </button>
+        ) : null}
+      </div>
+      {sections.length >= 2 ? (
+        <nav className="cv-min-nav" aria-label={t("Minutes sections")}>
+          {sections.map((heading, idx) => (
+            <button
+              key={`${idx}-${heading}`}
+              type="button"
+              className="cv-min-jump"
+              onClick={() => jumpToSection(idx, heading)}
+            >
+              {heading}
+            </button>
+          ))}
+        </nav>
+      ) : null}
+      <Md text={displayText} focusableTables={focusablePreview} onJumpTimestamp={onJumpTimestamp} />
+    </div>
+  );
+}
+
 /** A CSV as a table: header row, sticky header, monospace cells, scrolling
  *  both ways; the first `CSV_MAX_ROWS` rows. Plain text when it will not parse. */
 function CsvView({ text, contentRef }: { text: string; contentRef: React.RefObject<HTMLDivElement | null> }) {
@@ -188,6 +288,8 @@ export default function ArtifactView({
   aspect,
   onOpenInWorks,
   onJumpTimestamp,
+  minutesSessionId,
+  onOpenTranscript,
   pendingPreview,
 }: {
   kind: ArtifactKind;
@@ -203,16 +305,34 @@ export default function ArtifactView({
   onOpenInWorks?: () => void;
   /** CAD-2924: jump to `[MM:SS]` inside a linked meeting transcript Canvas tab. */
   onJumpTimestamp?: (offsetMs: number) => void;
+  /** Linked meeting capture session id when rendering Meeting Minutes Markdown. */
+  minutesSessionId?: string;
+  /** Focus the linked meeting transcript Canvas tab. */
+  onOpenTranscript?: () => void;
   /** Optional presentation for existing asynchronous preview preparation. */
   pendingPreview?: ReactNode;
 }) {
   switch (kind) {
-    case "md":
+    case "md": {
+      const raw = decode(data);
+      if (minutesSessionId) {
+        return (
+          <MinutesMarkdownView
+            raw={raw}
+            sessionId={minutesSessionId}
+            contentRef={contentRef}
+            focusablePreview={focusablePreview}
+            onJumpTimestamp={onJumpTimestamp}
+            onOpenTranscript={onOpenTranscript}
+          />
+        );
+      }
       return (
         <div ref={contentRef} className="canvas-doc issue-reader text-secondary text-ink-200 break-words min-w-0" data-artifact-view="md">
-          <Md text={decode(data)} focusableTables={focusablePreview} onJumpTimestamp={onJumpTimestamp} />
+          <Md text={raw} focusableTables={focusablePreview} onJumpTimestamp={onJumpTimestamp} />
         </div>
       );
+    }
     case "csv":
       return <CsvView text={decode(data)} contentRef={contentRef} />;
     case "html": {

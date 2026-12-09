@@ -137,7 +137,7 @@ function isTextField(el: Element | null): boolean {
   return el instanceof HTMLElement && (el.isContentEditable || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || el instanceof HTMLInputElement);
 }
 
-function Body({ conversation, tab, composerKey, working, sheet, expanded, canExpand, onExpand, onClose, onPaneClose, htmlView, onHtmlView, hosted, templateReviewEnabled, transcriptIds, onLinkMinutes, onJumpTimestamp }: {
+function Body({ conversation, tab, composerKey, working, sheet, expanded, canExpand, onExpand, onClose, onPaneClose, htmlView, onHtmlView, hosted, templateReviewEnabled, transcriptIds, onLinkMinutes, onJumpTimestamp, onOpenTranscript }: {
   conversation: string;
   tab: ArtifactTab;
   composerKey: string | null;
@@ -156,6 +156,7 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
   transcriptIds: ReadonlySet<string>;
   onLinkMinutes: (artifactKey: string, sessionId: string) => void;
   onJumpTimestamp: (sessionId: string, offsetMs: number) => void;
+  onOpenTranscript?: (sessionId: string) => void;
 }) {
   const t = useTranslate();
   const writeGate = useContext(WriteGate);
@@ -188,6 +189,10 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
     onLinkMinutes(artifactKey, minutes.sessionId);
     if (transcriptIds.has(minutes.sessionId)) syncMinutesMarkers(minutes.sessionId, minutes.text);
   }, [artifactKey, minutes, onLinkMinutes, transcriptIds]);
+  const openTranscript =
+    minutes && transcriptIds.has(minutes.sessionId) && onOpenTranscript
+      ? () => onOpenTranscript(minutes.sessionId)
+      : undefined;
   const jumpTimestamp = useMemo(() => {
     if (!minutes || !transcriptIds.has(minutes.sessionId)) return undefined;
     return (offsetMs: number) => onJumpTimestamp(minutes.sessionId, offsetMs);
@@ -437,6 +442,11 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
           </span>
           {!sheet && !image ? (
             <>
+              {openTranscript ? (
+                <button type="button" className="btn btn-ghost" data-art-open-transcript onClick={openTranscript}>
+                  {t("Open Transcript")}
+                </button>
+              ) : null}
               <button type="button" className="btn btn-ghost" disabled={!composerKey || changing} onClick={askToChange}>
                 {t("Ask to change")}
               </button>
@@ -450,6 +460,11 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
         ) : null}
         {sheet && !image ? (
           <span className="cv-tools">
+            {openTranscript ? (
+              <button type="button" className="btn btn-ghost" data-art-open-transcript onClick={openTranscript}>
+                {t("Open Transcript")}
+              </button>
+            ) : null}
             <button type="button" className="btn btn-ghost" disabled={!composerKey || changing} onClick={askToChange}>
               {t("Ask to change")}
             </button>
@@ -517,7 +532,18 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
         {state.status === "loading" ? <p className="text-label text-ink-500 p-3">{t("Loading…")}</p> : null}
         {state.status === "failed" ? <p className="text-label text-fail p-3" role="alert">{state.error}</p> : null}
         {state.status === "ready" ? (
-          <ArtifactView kind={tab.kind} title={tab.title} data={state.data} contentRef={contentRef} htmlView={htmlView} aspect={tab.aspect} onOpenInWorks={openInWorks} onJumpTimestamp={jumpTimestamp} />
+          <ArtifactView
+            kind={tab.kind}
+            title={tab.title}
+            data={state.data}
+            contentRef={contentRef}
+            htmlView={htmlView}
+            aspect={tab.aspect}
+            onOpenInWorks={openInWorks}
+            onJumpTimestamp={jumpTimestamp}
+            minutesSessionId={minutes?.sessionId}
+            onOpenTranscript={openTranscript}
+          />
         ) : null}
       </div>
       {image ? null : (
@@ -1038,6 +1064,10 @@ export default function CanvasDrawer({
                 htmlView={htmlViews[x.id] ?? "rendered"}
                 onHtmlView={(view) => setHtmlViews((views) => ({ ...views, [x.id]: view }))}
                 onJumpTimestamp={handleJumpTranscriptTimestamp}
+                onOpenTranscript={(sessionId) => {
+                  handFocusOn();
+                  focusTab(transcriptViewId(sessionId));
+                }}
                 transcriptIds={transcriptIds}
                 onLinkMinutes={linkMinutes}
               />

@@ -227,7 +227,7 @@ async function main() {
       return new Response("# Unrelated notes\n\n```text\nSession: mc_7a91b2c3d4e5f60718293a4b\n```\n\n<!--\nSession: mc_other\n-->\n\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
     }
     if (url.startsWith("/api/artifacts/art-min1/")) {
-      return new Response("# Meeting Minutes v1\nSession: mc_7a91b2c3d4e5f60718293a4b\n## Executive Summary\n[00:10]", { headers: { "Content-Type": "text/markdown" } });
+      return new Response("# Meeting Minutes v1\nSession: mc_7a91b2c3d4e5f60718293a4b\n## Executive Summary\n[00:10]\n\n## Discussion Notes\n- Launch timeline reviewed [00:00]", { headers: { "Content-Type": "text/markdown" } });
     }
     throw new Error(`Unexpected fixture request: ${url}`);
   };
@@ -303,6 +303,7 @@ async function main() {
       await waitUntil(() => transcribeSuccessCount >= 1, "Segment 0 transcription settles");
     });
     await renderView();
+    check(container.querySelector("[data-tr-live-tail]") !== null, "Live listening tail row renders while recording");
 
     // Pause and Resume
     await act(async () => {
@@ -371,6 +372,8 @@ async function main() {
       container.querySelector<HTMLButtonElement>("[data-mc-submit]")!.click();
       await waitUntil(() => sentMessages.length === 1, "Draft minutes sends transcript");
     });
+    await renderView();
+    check(container.querySelector("[data-tr-live-tail]") === null, "Live listening tail row hides after submit");
     check(sentMessages.length === 1, "Draft minutes sends 1 consolidated message");
     check(
       sentMessages[0]!.text.includes("[00:00] Approved Q4 launch date for Dec 12.") &&
@@ -415,6 +418,29 @@ async function main() {
     );
 
     equal(parseTimestampTokenMs("00:10"), 10000, "parseTimestampTokenMs parses MM:SS");
+    const minutesDoc = container.querySelector<HTMLElement>('[data-minutes-doc="true"]');
+    check(minutesDoc !== null, "Minutes markdown renders with data-minutes-doc");
+    check(
+      (minutesDoc!.querySelector(".cv-min-meta")?.textContent ?? "").includes("mc_7a91b2c3d4e5f60718293a4b"),
+      "Minutes metadata bar displays Session id",
+    );
+    equal(
+      [...minutesDoc!.querySelectorAll<HTMLButtonElement>(".cv-min-nav .cv-min-jump")].map((b) => b.textContent),
+      ["Executive Summary", "Discussion Notes"],
+      "Minutes section jump nav lists H2 headings",
+    );
+    check(
+      ![...minutesDoc!.querySelectorAll("p")].some((p) => p.textContent?.trim() === "Session: mc_7a91b2c3d4e5f60718293a4b"),
+      "Duplicate raw Session paragraph is omitted from minutes body",
+    );
+    const artOpenTranscript = container.querySelector<HTMLButtonElement>("[data-art-open-transcript]");
+    check(artOpenTranscript !== null, "Open Transcript toolbar button shows for linked minutes");
+    await act(async () => {
+      artOpenTranscript!.click();
+    });
+    equal(canvasSnapshot().active, transcriptTab!.id, "Open Transcript focuses the linked transcript tab");
+    await act(async () => { focusTab("art-min1"); });
+    await renderView();
     const jumpBtn = container.querySelector<HTMLButtonElement>('.md-ts-jump[data-ts-ms="10000"]');
     check(jumpBtn !== null, "Md renders clickable [00:10] jump button");
     await act(async () => { focusTab("transcript:mc_other"); focusTab("art-min1"); });
@@ -569,6 +595,88 @@ async function main() {
       container.querySelector('[data-tr-filter="actions"]')?.textContent === "Actions (1)",
       "Actions count returns to (1) after toggle off",
     );
+
+    // Live transcript auto-scroll & Jump-to-live behavior while recording
+    const scrollEntry = entryOf(
+      {
+        ...validFixture,
+        payload: { ...validFixture.payload, session_id: "mc_7a91b2c3d4e5f60718293a4c", title: "Live Scroll Sync" },
+      },
+      99,
+    );
+    await act(async () => {
+      root.render(
+        React.createElement(
+          LocaleProvider,
+          null,
+          React.createElement(
+            WriteGate.Provider,
+            { value: null },
+            React.createElement(
+              "div",
+              null,
+              React.createElement(MeetingCaptureCard, { entry: scrollEntry }),
+              React.createElement(CanvasDrawer),
+            ),
+          ),
+        ),
+      );
+    });
+    const scrollCard = container.querySelector<HTMLElement>('.mc-card[data-session-id="mc_7a91b2c3d4e5f60718293a4c"]')!;
+    const beforeScrollCount = transcribeSuccessCount;
+    await act(async () => {
+      scrollCard.querySelector<HTMLButtonElement>("[data-mc-start]")!.click();
+      await waitUntil(() => canvasSnapshot().active === "transcript:mc_7a91b2c3d4e5f60718293a4c", "Opens scroll test transcript tab");
+    });
+    const scrollContainer = container.querySelector<HTMLElement>('[data-session-id="mc_7a91b2c3d4e5f60718293a4c"] .cv-tr-scroll')!;
+    let simScrollHeight = 800;
+    Object.defineProperty(scrollContainer, "scrollHeight", { get: () => simScrollHeight, configurable: true });
+    Object.defineProperty(scrollContainer, "clientHeight", { get: () => 300, configurable: true });
+    scrollContainer.scrollTo = ((opts?: ScrollToOptions | number) => {
+      if (typeof opts === "object" && opts !== null && typeof opts.top === "number") {
+        scrollContainer.scrollTop = opts.top;
+      }
+    }) as typeof scrollContainer.scrollTo;
+
+    await act(async () => {
+      micCallbacks!.onSegment({
+        index: 0,
+        frames: 16000,
+        durationMs: 10000,
+        wavBytes: new Uint8Array([4, 5, 6]),
+        base64: "BAUG",
+      });
+      await waitUntil(() => transcribeSuccessCount >= beforeScrollCount + 1, "Scroll test chunk 0 settles");
+    });
+    check(scrollContainer.scrollTop >= 800, "Live chunk auto-scrolls transcript container to latest");
+
+    // Scrolling up > 48px pauses auto-follow and surfaces Jump to live pill with unseen count
+    scrollContainer.scrollTop = 40;
+    await act(async () => {
+      scrollContainer.dispatchEvent(new Event("scroll"));
+    });
+    simScrollHeight = 920;
+    await act(async () => {
+      micCallbacks!.onSegment({
+        index: 2,
+        frames: 16000,
+        durationMs: 10000,
+        wavBytes: new Uint8Array([7, 8, 9]),
+        base64: "BwgJ",
+      });
+      await waitUntil(() => transcribeSuccessCount >= beforeScrollCount + 2, "Scroll test chunk 2 settles");
+    });
+    equal(scrollContainer.scrollTop, 40, "Paused auto-follow keeps user scroll position when new chunk arrives");
+    const jumpLiveBtn = container.querySelector<HTMLButtonElement>("[data-tr-jump-live]");
+    check(
+      jumpLiveBtn !== null && (jumpLiveBtn.textContent ?? "").includes("1") && (jumpLiveBtn.textContent ?? "").includes("Jump to live"),
+      "Jump to live pill appears with unseen chunk count when scrolled up",
+    );
+    await act(async () => {
+      jumpLiveBtn!.click();
+    });
+    check(scrollContainer.scrollTop >= 920, "Clicking Jump to live scrolls back to latest chunk");
+    check(container.querySelector("[data-tr-jump-live]") === null, "Jump to live pill hides after returning to bottom");
 
     console.log("meetingCapture checks passed");
   } finally {

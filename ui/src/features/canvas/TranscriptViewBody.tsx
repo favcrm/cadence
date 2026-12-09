@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslate } from "../../lib/locale";
 import { IconClose } from "../../ui/icons";
@@ -19,6 +19,12 @@ import type { TranscriptViewRef } from "./canvasStore";
 export { chunkIndexForOffset };
 
 type TranscriptFilter = "all" | "decisions" | "actions" | "failed";
+
+const AUTO_FOLLOW_THRESHOLD_PX = 48;
+
+function isNearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= AUTO_FOLLOW_THRESHOLD_PX;
+}
 
 export default function TranscriptViewBody({
   view,
@@ -48,13 +54,19 @@ export default function TranscriptViewBody({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<TranscriptFilter>("all");
   const [copied, setCopied] = useState(false);
+  const [followTail, setFollowTail] = useState(true);
+  const [unseenCount, setUnseenCount] = useState(0);
   const highlightRowRef = useRef<HTMLLIElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const chunks = session?.chunks ?? [];
   const markers = session?.markers ?? [];
   const doneCount = chunks.filter((c) => c.status === "done").length;
   const failedCount = chunks.filter((c) => c.status === "failed").length;
   const isLive = session?.phase === "recording";
+  const prevChunkCountRef = useRef(chunks.length);
+  const programmaticScrollUntilRef = useRef(0);
+  const lastScrollTopRef = useRef(0);
 
   const markerKindsByChunk = useMemo(() => {
     const map = new Map<number, Set<MeetingMarkerKind>>();
@@ -102,8 +114,66 @@ export default function TranscriptViewBody({
       ? chunkIndexForOffset(chunks, session.highlightOffsetMs)
       : -1;
 
+  const scrollToLatest = useCallback((instant = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const target = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (instant || reduced || typeof el.scrollTo !== "function") {
+      programmaticScrollUntilRef.current = 0;
+      el.scrollTop = target;
+      lastScrollTopRef.current = el.scrollTop;
+      return;
+    }
+    programmaticScrollUntilRef.current = Date.now() + 600;
+    el.scrollTo({ top: target, behavior: "smooth" });
+    lastScrollTopRef.current = el.scrollTop;
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    if (!isLive || filter !== "all" || needle !== "") return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const prevTop = lastScrollTopRef.current;
+    const curTop = el.scrollTop;
+    lastScrollTopRef.current = curTop;
+    if (isNearBottom(el)) {
+      programmaticScrollUntilRef.current = 0;
+      setFollowTail(true);
+      setUnseenCount(0);
+    } else if (curTop < prevTop || Date.now() >= programmaticScrollUntilRef.current) {
+      programmaticScrollUntilRef.current = 0;
+      setFollowTail(false);
+    }
+  }, [isLive, filter, needle]);
+
+  const latestChunkKey = chunks.length > 0
+    ? `${chunks.length}:${chunks[chunks.length - 1]!.status}:${chunks[chunks.length - 1]!.text.length}`
+    : "0";
+
+  useEffect(() => {
+    const added = Math.max(0, chunks.length - prevChunkCountRef.current);
+    prevChunkCountRef.current = chunks.length;
+    if (!isLive) {
+      setFollowTail(true);
+      setUnseenCount(0);
+      return;
+    }
+    if (filter !== "all" || needle !== "") return;
+    if (followTail) {
+      if (chunks.length > 0) scrollToLatest(false);
+    } else if (added > 0) {
+      setUnseenCount((prev) => prev + added);
+    }
+  }, [isLive, filter, needle, chunks.length, latestChunkKey, followTail, scrollToLatest]);
+
   useEffect(() => {
     if (!session || session.highlightSeq === 0 || highlightedIndex < 0) return;
+    setFollowTail(false);
     highlightRowRef.current?.scrollIntoView?.({ block: "center" });
   }, [session?.highlightSeq, highlightedIndex]);
 
@@ -279,115 +349,154 @@ export default function TranscriptViewBody({
         </div>
       </div>
 
-      <div className="cv-body cv-tr-scroll" data-canvas-body>
-        {visibleChunks.length === 0 ? (
-          <div className="cv-board-empty" data-tr-empty>
-            <p className="text-label text-ink-300 m-0">
-              {chunks.length === 0
-                ? isLive
-                  ? t("Listening for speech… First segment arrives after 10 seconds.")
-                  : t("No transcript segments yet.")
-                : t("No matching transcript segments.")}
-            </p>
-          </div>
-        ) : (
-          <ol className="cv-tr-list" data-tr-list>
-            {visibleChunks.map((chunk) => {
-              const ts = formatOffsetMmSs(chunk.startOffsetMs);
-              const kinds = markerKindsByChunk.get(chunk.index);
-              const hasDecision = Boolean(kinds?.has("decision"));
-              const hasAction = Boolean(kinds?.has("action"));
-              const highlighted = chunk.index === highlightedIndex && (session?.highlightSeq ?? 0) > 0;
-              return (
-                <li
-                  key={`${chunk.index}-${chunk.requestId}`}
-                  ref={highlighted ? highlightRowRef : undefined}
-                  className="cv-tr-row"
-                  data-chunk-index={chunk.index}
-                  data-chunk-status={chunk.status}
-                  data-highlighted={highlighted ? "true" : undefined}
-                >
-                  <div className="cv-tr-gutter">
-                    <span className="cv-tr-ts num" data-tr-ts>
-                      [{ts}]
-                    </span>
-                    {hasDecision ? (
-                      <span className="cv-tr-marker num is-decision" data-tr-marker="decision">
-                        {t("Decision")}
-                      </span>
-                    ) : null}
-                    {hasAction ? (
-                      <span className="cv-tr-marker num is-action" data-tr-marker="action">
-                        {t("Action")}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="cv-tr-content">
-                    {chunk.status === "done" ? (
-                      chunk.text ? (
-                        <p className="cv-tr-text"><bdi>{chunk.text}</bdi></p>
-                      ) : (
-                        <p className="cv-tr-muted text-micro">{t("No speech detected in this segment.")}</p>
-                      )
-                    ) : chunk.status === "failed" ? (
-                      <div className="cv-tr-fail">
-                        <span className="text-micro text-fail">
-                          {chunk.errorText ? t(chunk.errorText) : t("Segment failed to transcribe.")}
+      <div className="cv-tr-scroll-wrap">
+        <div
+          ref={scrollRef}
+          className="cv-body cv-tr-scroll"
+          data-canvas-body
+          onScroll={handleScroll}
+          onWheel={() => {
+            programmaticScrollUntilRef.current = 0;
+          }}
+          onTouchStart={() => {
+            programmaticScrollUntilRef.current = 0;
+          }}
+        >
+          {visibleChunks.length === 0 ? (
+            <div className="cv-board-empty" data-tr-empty>
+              <p className="text-label text-ink-300 m-0">
+                {chunks.length === 0
+                  ? isLive
+                    ? t("Listening for speech… First segment arrives after 10 seconds.")
+                    : t("No transcript segments yet.")
+                  : t("No matching transcript segments.")}
+              </p>
+            </div>
+          ) : (
+            <>
+              <ol className="cv-tr-list" data-tr-list>
+                {visibleChunks.map((chunk) => {
+                  const ts = formatOffsetMmSs(chunk.startOffsetMs);
+                  const kinds = markerKindsByChunk.get(chunk.index);
+                  const hasDecision = Boolean(kinds?.has("decision"));
+                  const hasAction = Boolean(kinds?.has("action"));
+                  const highlighted = chunk.index === highlightedIndex && (session?.highlightSeq ?? 0) > 0;
+                  return (
+                    <li
+                      key={`${chunk.index}-${chunk.requestId}`}
+                      ref={highlighted ? highlightRowRef : undefined}
+                      className="cv-tr-row"
+                      data-chunk-index={chunk.index}
+                      data-chunk-status={chunk.status}
+                      data-highlighted={highlighted ? "true" : undefined}
+                    >
+                      <div className="cv-tr-gutter">
+                        <span className="cv-tr-ts num" data-tr-ts>
+                          [{ts}]
                         </span>
-                        {chunk.audioBase64 ? (
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => retryMeetingChunk(view.sessionId, chunk.index)}
-                            data-tr-retry={chunk.index}
-                          >
-                            {t("Retry")}
-                          </button>
+                        {hasDecision ? (
+                          <span className="cv-tr-marker num is-decision" data-tr-marker="decision">
+                            {t("Decision")}
+                          </span>
+                        ) : null}
+                        {hasAction ? (
+                          <span className="cv-tr-marker num is-action" data-tr-marker="action">
+                            {t("Action")}
+                          </span>
                         ) : null}
                       </div>
-                    ) : (
-                      <p className="cv-tr-muted text-micro" data-tr-pending>
-                        {chunk.status === "transcribing" ? t("Transcribing segment…") : t("Queued for transcription…")}
-                      </p>
-                    )}
-                  </div>
-                  {chunk.status === "done" && chunk.text ? (
-                    <div className="cv-tr-row-actions">
-                      <button
-                        type="button"
-                        className={`btn btn-ghost btn-sm cv-tr-tag is-decision${hasDecision ? " is-active" : ""}`}
-                        aria-pressed={hasDecision}
-                        onClick={() => toggleMeetingRowMarker(view.sessionId, "decision", chunk.startOffsetMs)}
-                        data-tr-toggle-decision={chunk.index}
-                      >
-                        {t(hasDecision ? "Decision" : "+ Decision")}
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn btn-ghost btn-sm cv-tr-tag is-action${hasAction ? " is-active" : ""}`}
-                        aria-pressed={hasAction}
-                        onClick={() => toggleMeetingRowMarker(view.sessionId, "action", chunk.startOffsetMs)}
-                        data-tr-toggle-action={chunk.index}
-                      >
-                        {t(hasAction ? "Action" : "+ Action")}
-                      </button>
-                      {composerKey ? (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm cv-tr-cite"
-                          onClick={() => citeSegment(chunk)}
-                          data-tr-cite={chunk.index}
-                        >
-                          {t("+ Cite in chat")}
-                        </button>
+                      <div className="cv-tr-content">
+                        {chunk.status === "done" ? (
+                          chunk.text ? (
+                            <p className="cv-tr-text"><bdi>{chunk.text}</bdi></p>
+                          ) : (
+                            <p className="cv-tr-muted text-micro">{t("No speech detected in this segment.")}</p>
+                          )
+                        ) : chunk.status === "failed" ? (
+                          <div className="cv-tr-fail">
+                            <span className="text-micro text-fail">
+                              {chunk.errorText ? t(chunk.errorText) : t("Segment failed to transcribe.")}
+                            </span>
+                            {chunk.audioBase64 ? (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => retryMeetingChunk(view.sessionId, chunk.index)}
+                                data-tr-retry={chunk.index}
+                              >
+                                {t("Retry")}
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <p className="cv-tr-muted text-micro" data-tr-pending>
+                            {chunk.status === "transcribing" ? t("Transcribing segment…") : t("Queued for transcription…")}
+                          </p>
+                        )}
+                      </div>
+                      {chunk.status === "done" && chunk.text ? (
+                        <div className="cv-tr-row-actions">
+                          <button
+                            type="button"
+                            className={`btn btn-ghost btn-sm cv-tr-tag is-decision${hasDecision ? " is-active" : ""}`}
+                            aria-pressed={hasDecision}
+                            onClick={() => toggleMeetingRowMarker(view.sessionId, "decision", chunk.startOffsetMs)}
+                            data-tr-toggle-decision={chunk.index}
+                          >
+                            {t(hasDecision ? "Decision" : "+ Decision")}
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn btn-ghost btn-sm cv-tr-tag is-action${hasAction ? " is-active" : ""}`}
+                            aria-pressed={hasAction}
+                            onClick={() => toggleMeetingRowMarker(view.sessionId, "action", chunk.startOffsetMs)}
+                            data-tr-toggle-action={chunk.index}
+                          >
+                            {t(hasAction ? "Action" : "+ Action")}
+                          </button>
+                          {composerKey ? (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm cv-tr-cite"
+                              onClick={() => citeSegment(chunk)}
+                              data-tr-cite={chunk.index}
+                            >
+                              {t("+ Cite in chat")}
+                            </button>
+                          ) : null}
+                        </div>
                       ) : null}
-                    </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ol>
-        )}
+                    </li>
+                  );
+                })}
+              </ol>
+              {isLive && filter === "all" && !needle ? (
+                <div className="cv-tr-tail" data-tr-live-tail>
+                  <span className="mc-dot" data-live="true" aria-hidden="true" />
+                  <span>{t("Listening · next 10s segment")}</span>
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+        {isLive && !followTail && filter === "all" && !needle && visibleChunks.length > 0 ? (
+          <div className="cv-tr-jump-wrap">
+            <button
+              type="button"
+              className="cv-tr-jump-pill num"
+              data-tr-jump-live
+              onClick={() => {
+                setFollowTail(true);
+                setUnseenCount(0);
+                scrollToLatest(false);
+              }}
+            >
+              {unseenCount > 0
+                ? `↓ ${unseenCount} ${unseenCount === 1 ? t("new segment") : t("new segments")} · ${t("Jump to live")}`
+                : `↓ ${t("Jump to live")}`}
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <footer className="cv-foot">
