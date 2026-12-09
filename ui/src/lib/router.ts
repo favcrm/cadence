@@ -94,7 +94,7 @@ function parseRecruitRole(raw: string | null): string | undefined {
 export type Route =
   | { screen: "home"; privateChat?: true; actionId?: string }
   | { screen: "projects"; slug: string | null; section: ProjectSection; archived?: boolean; stage?: DocumentStageFilter; settingsTab?: ProjectSettingsTab }
-  | { screen: "issue"; project: string; id: string; tab: IssueTab }
+  | { screen: "issue"; project: string; id: string; tab: IssueTab; approvalId?: string | null }
   | { screen: "apps"; project: string | null; name: string | null }
   | { screen: "appsExplore" }
   | { screen: "appsCatalog"; id: string }
@@ -485,7 +485,12 @@ function parseView(value: string | null): ProjectView | undefined {
 export function readLocation(pathname: string, search: string, storedView?: ProjectView): AppLocation {
   const matched = matchRoute(pathname);
   const q = new URLSearchParams(search);
-  let route = matched.screen === "issue" ? { ...matched, tab: parseIssueTab(q.get("tab")) } : matched;
+  let route: Route = matched;
+  if (matched.screen === "issue") {
+    const rawApproval = q.get("approval")?.trim() ?? "";
+    const approvalId = rawApproval.length > 0 && rawApproval.length <= 128 ? rawApproval : null;
+    route = { ...matched, tab: parseIssueTab(q.get("tab")), ...(approvalId ? { approvalId } : {}) };
+  }
   if (route.screen === "wiki") {
     const at = q.get("at");
     const section = q.get("section");
@@ -631,7 +636,7 @@ function deleteAppRouteParams(q: URLSearchParams): void {
 
 /** Query keys owned by host screens so an app key matching one is never stripped as app state. */
 const HOST_QUERY_KEYS = new Set<string>([
-  "tab", "view", "project", "issue", "run", "new", "screen", "at", "section", "page",
+  "tab", "approval", "view", "project", "issue", "run", "new", "screen", "at", "section", "page",
   "recruit", "role", "ask", "h", "dm", "chat", "action", "file", "mode", "q",
   "c", "kind", "agent", "system",
   "item", "outbox_q", "outbox_project", "state",
@@ -701,7 +706,7 @@ export function locationHref(loc: AppLocation, search = "", from: Route | null =
   // must carry it across the delete below. Only a Threads → Threads move
   // keeps it: another screen's `?project=` is that screen's filter.
   const threadsProject = from?.screen === "threads" && loc.route.screen === "threads" ? q.get("project") : null;
-  for (const key of ["tab", "view", "project", "issue", "run", "new", "screen", "at", "section", "page", "recruit", "role", "ask", "action", "file", "version", "routineAgent"]) q.delete(key);
+  for (const key of ["tab", "approval", "view", "project", "issue", "run", "new", "screen", "at", "section", "page", "recruit", "role", "ask", "action", "file", "version", "routineAgent"]) q.delete(key);
   // CAD-1703: My work's view belongs to its own route.
   for (const key of MY_WORK_URL_KEYS) q.delete(key);
   writeFilters(q, NO_FILTERS);
@@ -730,6 +735,7 @@ export function locationHref(loc: AppLocation, search = "", from: Route | null =
   }
   if (route.screen === "issue") {
     if (route.tab !== "overview") q.set("tab", route.tab);
+    if (route.approvalId) q.set("approval", route.approvalId);
     const issueSearch = q.toString();
     return routePath(route) + (issueSearch ? `?${issueSearch}` : "");
   }

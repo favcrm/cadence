@@ -236,3 +236,14 @@ export function stageLabel(stage: WorkStage | null | undefined, t: Translate = i
   const i = stage.stages.indexOf(stage.id);
   return i === -1 ? stage.id : `${stage.id} ${i + 1}/${stage.stages.length}`;
 }
+
+/** True when a card/row awaits an explicit owner approval decision. */
+export function needsApproval(
+  issue: Pick<IssueCard, "pending_approval" | "deliverable">,
+): boolean {
+  return (
+    Boolean(issue.pending_approval) ||
+    issue.deliverable?.status === "pending" ||
+    issue.deliverable?.status === "in_review"
+  );
+}

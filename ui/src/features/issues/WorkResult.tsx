@@ -41,6 +41,7 @@ function nextAction({
   blocked,
   hosted,
   inspectPr,
+  approvalActive = false,
   t,
 }: {
   detail: IssueDetail;
@@ -53,6 +54,7 @@ function nextAction({
   blocked: string | null;
   hosted: boolean;
   inspectPr: boolean;
+  approvalActive?: boolean;
   t: (s: string) => string;
 }): string {
   if (detail.status === "done" || detail.status === "dropped")
@@ -95,8 +97,11 @@ function nextAction({
       return t("Assignment state unavailable");
     if (checksTotal === 0)
       return t("Add acceptance checks before starting work.");
-    if (!detail.owner && !latestAssign && !detail.agent_run?.agent && !detail.agent_run?.agent_name)
-      return t("Assign an owner before starting work.");
+    if (!detail.owner && !latestAssign && !detail.agent_run?.agent && !detail.agent_run?.agent_name) {
+      return approvalActive
+        ? t("Inspect the real result and record your approval decision above.")
+        : t("Assign an owner before starting work.");
+    }
     return t("Review the brief and acceptance checks before starting work.");
   }
   if (checksTotal === 0)
@@ -136,6 +141,7 @@ export function WorkResult({
   checksTotal,
   checklistVisible = true,
   blocked,
+  approvalActive = false,
   hosted = false,
   canLocalDispatch = false,
   readOnly = false,
@@ -155,6 +161,7 @@ export function WorkResult({
   checksTotal: number;
   checklistVisible?: boolean;
   blocked: string | null;
+  approvalActive?: boolean;
   hosted?: boolean;
   canLocalDispatch?: boolean;
   readOnly?: boolean;
@@ -396,6 +403,7 @@ export function WorkResult({
             blocked,
             hosted,
             inspectPr: pr !== null && merge.kind !== "merged",
+            approvalActive,
             t,
           })}
         </p>
@@ -509,11 +517,11 @@ export function WorkResult({
               </p>
             )}
           </>
-        ) : (
+        ) : !approvalActive ? (
           <p className="text-secondary text-ink-400 m-0">
             {t("No worker report yet. The agent's own statement will appear here when it files one — it is not an operator approval.")}
           </p>
-        )}
+        ) : null}
         {(pr || latest?.pr || deploys.length > 0) && (
           <ul className="issue-output-links m-0 p-0 grid gap-1.5">
             {pr?.href && (

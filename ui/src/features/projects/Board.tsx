@@ -13,6 +13,7 @@ import { prefetchIssue } from "../../lib/resources";
 import Link from "../../ui/Link";
 import { agentIsUnassigned, agentMatchesProject, issueIndex } from "../../lib/scope";
 import type { AgentsPayload, Health, IssueCard, Project } from "../../lib/types";
+import { needsApproval } from "./work";
 import type { ProjectView } from "../../lib/urlState";
 import Card, { noDragReason } from "./Card";
 import FilterBar from "./FilterBar";
@@ -98,6 +99,14 @@ export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: {
             <div className="flex items-center gap-2">
               <span className="num text-label text-ink-400">{issue.id}</span>
               <span className={`chip ${STATUS_CHIP[issue.status] ?? "bg-ink-800 text-ink-400"}`}>{t(issue.status)}</span>
+              {needsApproval(issue) && (
+                <span
+                  className="badge-approval"
+                  title={issue.pending_approval?.summary ?? issue.deliverable?.summary ?? t("Needs approval")}
+                >
+                  {t("Needs approval")}
+                </span>
+              )}
               <span className="num text-micro text-ink-500 ml-auto">{t(issue.priority)}</span>
             </div>
             <Link
@@ -152,7 +161,17 @@ export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: {
                 </td>
                 {project === "all" && <td className="px-3 py-3 align-top num text-ink-400">{issue.project}</td>}
                 <td className="px-3 py-3 align-top">
-                  <span className={`chip ${STATUS_CHIP[issue.status] ?? "bg-ink-800 text-ink-400"}`}>{t(issue.status)}</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`chip ${STATUS_CHIP[issue.status] ?? "bg-ink-800 text-ink-400"}`}>{t(issue.status)}</span>
+                    {needsApproval(issue) && (
+                      <span
+                        className="badge-approval"
+                        title={issue.pending_approval?.summary ?? issue.deliverable?.summary ?? t("Needs approval")}
+                      >
+                        {t("Needs approval")}
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td className="px-3 py-3 align-top num text-ink-300">{t(issue.priority)}</td>
                 <td

@@ -32,6 +32,11 @@ import { PRIORITY_CHIP, STATUS_CHIP } from "./chips";
 import { SubTasksSection } from "./SubTasksSection";
 import { WorkResult } from "./WorkResult";
 import DeliverableCard from "./DeliverableCard";
+import {
+  hasActiveApprovalWorkbench,
+  IssueApprovalWorkbench,
+  workbenchRendersDeliverable,
+} from "./IssueApprovalWorkbench";
 import { Links } from "./Links";
 import { type IssuePageProps as Props } from "./issuePageProps";
 import { useLocale } from "../../lib/locale";
@@ -219,6 +224,7 @@ function PageBody({
   project,
   id,
   tab,
+  approvalId = null,
   tabHref,
   issues,
   agents,
@@ -279,6 +285,9 @@ function PageBody({
   const images = useMemo(() => detail.artifacts.filter((f) => IMG.test(f.name)), [detail.artifacts]);
   const files = useMemo(() => detail.artifacts.filter((f) => !IMG.test(f.name)), [detail.artifacts]);
   const [compose, setCompose] = useState<"ask" | "instruct">("ask");
+  const workbenchActive = hasActiveApprovalWorkbench(detail, approvalId);
+  const hideStandaloneDeliverable =
+    workbenchActive && workbenchRendersDeliverable(detail, approvalId, hosted === true);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<number | null>(null);
   useEffect(() => () => {
@@ -475,11 +484,23 @@ function PageBody({
           )}
           {activeTab === "overview" && (
             <>
-              <DeliverableCard
-                issue={detail}
-                readOnly={readOnly}
-                onUpdated={(resp) => onWrite(resp, `${detail.id} deliverable`)}
-              />
+              {workbenchActive && (
+                <IssueApprovalWorkbench
+                  detail={detail}
+                  approvalId={approvalId}
+                  hosted={hosted === true}
+                  readOnly={readOnly}
+                  onUpdated={onWrite}
+                  onRefresh={() => void resources.issue(id).invalidate()}
+                />
+              )}
+              {!hideStandaloneDeliverable && (
+                <DeliverableCard
+                  issue={detail}
+                  readOnly={readOnly}
+                  onUpdated={(resp) => onWrite(resp, `${detail.id} deliverable`)}
+                />
+              )}
               <WorkResult
               detail={detail}
               lane={lane}
@@ -488,6 +509,7 @@ function PageBody({
               checksTotal={items.length}
               checklistVisible={!editingDescription}
               blocked={blocked}
+              approvalActive={workbenchActive}
               hosted={hosted === true}
               canLocalDispatch={canLocalDispatch === true}
               readOnly={readOnly}
