@@ -7,6 +7,7 @@ export interface IssuePageProps {
   project: string;
   id: string;
   tab: IssueTab;
+  approvalId?: string | null;
   tabHref: (tab: IssueTab) => string;
   issues: IssueCard[];
   agents: AgentsPayload | null;

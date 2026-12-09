@@ -15,9 +15,23 @@ export type AvatarLook = Api.AvatarLook;
 /** CAD-1817: the workspace coordinator's committed identity projection. */
 export type MasterIdentity = Api.MasterIdentity;
 
+export interface PendingApprovalSummary {
+  id: string;
+  short_code: string;
+  repo: string;
+  pr: number;
+  head: string;
+  summary: string;
+  created_at: number;
+  expires_at?: number;
+}
+
 /** A board card (`GET /api/issues` row): the core card, its work block and
- *  the bound-agent strip. Generated from the daemon's Rust type. */
-export type IssueCard = Api.IssueListItem;
+ *  the bound-agent strip. Generated from the daemon's Rust type, with additive
+ *  hosted pending approval summary. */
+export type IssueCard = Api.IssueListItem & {
+  pending_approval?: PendingApprovalSummary | null;
+};
 
 /** CAD-405 epic health. `stalled` is time in stage, not child activity. */
 export type HealthState = "on_track" | "at_risk" | "stalled";

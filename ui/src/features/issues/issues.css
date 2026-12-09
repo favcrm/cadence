@@ -180,3 +180,158 @@
     min-height: 2.75rem;
   }
 }
+
+.iaw-workbench {
+  margin-bottom: 1.25rem;
+}
+
+.iaw-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(350px, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 1020px) {
+  .iaw-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.iaw-inspector,
+.iaw-decision {
+  background: var(--color-ink-900);
+  border: 1px solid var(--color-ink-800);
+  border-radius: 10px;
+  padding: 1rem;
+  min-width: 0;
+}
+
+.iaw-decision .fin-card {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.iaw-pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.65rem;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid var(--color-ink-800);
+}
+
+.iaw-pr-banner {
+  margin-bottom: 0.85rem;
+}
+
+.iaw-sections {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.iaw-block {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-ink-850);
+  min-width: 0;
+}
+
+.iaw-sections > .iaw-block:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.iaw-block-label {
+  font-size: var(--text-micro);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-ink-400);
+  margin-bottom: 0.4rem;
+}
+
+.iaw-md {
+  font-size: var(--text-label);
+  color: var(--color-ink-200);
+  overflow-wrap: anywhere;
+}
+
+.iaw-file-list,
+.iaw-verdict-list {
+  list-style: none;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.iaw-file-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+  font-size: var(--text-label);
+}
+
+.iaw-file-status {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 1.25rem;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--color-ink-850);
+  color: var(--color-ink-300);
+  font-size: var(--text-micro);
+  flex-shrink: 0;
+}
+
+.iaw-file-path {
+  color: var(--color-ink-200);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.iaw-verdict-item {
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  background: var(--color-ink-950);
+  border: 1px solid var(--color-ink-850);
+}
+
+.iaw-req-summary {
+  padding: 0.6rem 0.75rem;
+  margin-bottom: 0.75rem;
+  border-radius: 8px;
+  background: var(--color-ink-950);
+  border: 1px solid var(--color-ink-850);
+}
+
+.iaw-reject-wrap {
+  margin-top: 0.75rem;
+}
+
+.iaw-notice {
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  background: var(--color-ink-950);
+  border: 1px solid var(--color-ink-800);
+  color: var(--color-ink-300);
+  font-size: var(--text-label);
+}
+
+.iaw-notice-warn {
+  border-color: color-mix(in srgb, var(--color-warn) 45%, var(--color-ink-800));
+  color: var(--color-warn);
+  margin-bottom: 0.75rem;
+}
+
+.iaw-artifact-img {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: 8px;
+  border: 1px solid var(--color-ink-800);
+  object-fit: contain;
+}

@@ -1944,6 +1944,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             project={route.project}
             id={route.id}
             tab={route.tab}
+            approvalId={route.approvalId ?? null}
             tabHref={(tab) => locationHref({ ...loc, route: { ...route, tab } }, search)}
             issues={viewedProjectArchived ? (archivedIssuesState.data ?? issues) : issues}
             agents={agents ?? null}

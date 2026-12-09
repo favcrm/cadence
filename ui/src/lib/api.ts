@@ -141,11 +141,38 @@ export interface HostedCheckProof {
 export interface HostedCountedVerdict {
   kind?: string;
   outcome?: string;
+  note_id?: string;
+  reviewer?: string;
   principal?: string;
   github_login?: string | null;
   identity_source?: string;
   head_sha?: string;
-  recorded_at?: string;
+  recorded_at?: string | number;
+  risk?: string | null;
+  summary?: string | null;
+}
+
+export type ApprovalRequestAction = "approve" | "enqueue" | "accept-revise";
+export type ApprovalRequestState = "pending" | "approved" | "rejected" | "expired" | "superseded";
+
+export interface HostedApprovalRequest {
+  id: string;
+  short_code: string;
+  project: string;
+  issue: string;
+  repo: string;
+  pr: number;
+  head: string;
+  actions: ApprovalRequestAction[];
+  summary: string;
+  requested_by: string;
+  state: ApprovalRequestState;
+  created_at: number;
+  expires_at: number;
+  decided_at: number | null;
+  decided_by: string | null;
+  url?: string;
+  result?: unknown;
 }
 
 export interface HostedManagedReview {
@@ -191,6 +218,10 @@ export interface ApproveCardView {
     reasons: string[];
     check_proofs: HostedCheckProof[];
     counted_verdicts: HostedCountedVerdict[];
+    pr_body_excerpt?: string | null;
+    changed_files?: { path: string; status: string }[];
+    changed_lines?: number | null;
+    browser_qa_excerpt?: { author: string | null; url: string | null; body: string } | null;
   };
 }
 
@@ -2230,6 +2261,33 @@ export const api = {
     get<ApproveCardView>(
       `/api/approvals/gate?repo=${encodeURIComponent(repo)}&pr=${pr}${context?.project ? `&project=${encodeURIComponent(context.project)}` : ""}${context?.issue ? `&issue=${encodeURIComponent(context.issue)}` : ""}${context?.head ? `&head=${encodeURIComponent(context.head)}` : ""}`,
       signal,
+    ),
+  /** Hosted tenant board's `GET /api/approvals/requests` (`AOS-919`) — list staged `apr_*` approval requests. */
+  approvalRequests: (
+    params?: { project?: string; issue?: string; state?: ApprovalRequestState },
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams();
+    if (params?.project) query.set("project", params.project);
+    if (params?.issue) query.set("issue", params.issue);
+    if (params?.state) query.set("state", params.state);
+    const qs = query.toString();
+    return get<{ ok: true; requests: HostedApprovalRequest[] }>(
+      `/api/approvals/requests${qs ? `?${qs}` : ""}`,
+      signal,
+    );
+  },
+  /** Hosted tenant board's `GET /api/approvals/requests/:id` (`AOS-919`) — fetch one `apr_*` or `APR-*` request. */
+  approvalRequest: (id: string, signal?: AbortSignal) =>
+    get<{ ok: true; request: HostedApprovalRequest }>(
+      `/api/approvals/requests/${encodeURIComponent(id)}`,
+      signal,
+    ),
+  /** Hosted tenant board's `POST /api/approvals/requests/:id/reject` (`AOS-919`) — owner-only rejection of a pending request. */
+  rejectApprovalRequest: (id: string, reason?: string) =>
+    post<{ ok: true; request: HostedApprovalRequest }>(
+      `/api/approvals/requests/${encodeURIComponent(id)}/reject`,
+      reason && reason.trim() ? { reason: reason.trim() } : {},
     ),
   startManagedReviews: (body: { project: string; issue: string; repo: string; pr: number; head: string }) =>
     post<HostedReviewReceipt>("/api/approvals/reviews", body),

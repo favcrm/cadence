@@ -7,6 +7,7 @@ import { prefetchIssue } from "../../lib/resources";
 import { navigate } from "../../lib/useLocation";
 import { useNavigation } from "../../../screen-ui/src/navigation";
 import type { IssueCard } from "../../lib/types";
+import { needsApproval } from "./work";
 import Link from "../../ui/Link";
 import { useLocale } from "../../lib/locale";
 
@@ -80,7 +81,19 @@ export default function Card({
       </span>,
     );
   }
-  if (t.deliverable) {
+  const approvalPending = needsApproval(t);
+  if (approvalPending) {
+    meta.push(
+      <span
+        key="needs-approval"
+        className="badge-approval"
+        title={t.pending_approval?.summary ?? t.deliverable?.summary ?? tr("Needs approval")}
+      >
+        {tr("Needs approval")}
+      </span>,
+    );
+  }
+  if (t.deliverable && !approvalPending) {
     meta.push(
       <span
         key="deliv"
