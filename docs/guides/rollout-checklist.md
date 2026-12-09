@@ -51,6 +51,38 @@ publish to a live account to prove a release.
   operationally verified separate in the ticket. Never publish to a live
   account to prove a release.
 
+### Schema 71 to 72 recovery
+
+For an update from `v0.6.0` (schema 71) to a schema-72 build, have this
+procedure at hand **before** starting the update. The running old CLI owns
+the update process, so the candidate's newer rollback message is not
+available on that first crossing. Record the instance's absolute state
+directory, the verified old and new binary paths, and the backup directory
+(`--backup-dir` if specified). Keep the schema-72 binary even if the link
+is switched back to `v0.6.0`.
+
+If health fails after migration, switching the binary link does not restore
+SQLite. The old daemon refuses schema 72. Stop the daemon on that instance,
+verify that the pre-update manifest is its schema-71 backup, and confirm that
+reverting data to that point is acceptable. Then, from the operator shell:
+
+```sh
+"$candidate_binary" --state-dir "$state_dir" restore --force "$pre_update_manifest"
+```
+
+Set those variables to the verified absolute paths. Use the schema-72
+candidate binary, **not** `cadence` on `PATH`: the old binary cannot verify
+the schema-72 safety backup that forced restore must take before replacing
+the live store. Restore retains that separate pre-restore backup; writes
+after the original backup will not be present in the recovered store.
+
+After restore succeeds, confirm the active release link points to the
+previous binary, then start that binary for the same state directory.
+Verify the running build, schema 71, SQLite integrity and a known
+pre-update record. Keep the failed-state backup. Do not force restore if
+the manifest, state directory or schema compatibility cannot be proven.
+Rehearsal and scope: CAD-3114.
+
 ### Approved project integration target (CAD-1561)
 
 Install the reviewed daemon and matching `enqueue-reviewed` script before
