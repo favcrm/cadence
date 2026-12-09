@@ -969,7 +969,11 @@ pre {
 }
 .turntrace-live-step[data-waiting] { border-left-color: var(--color-warn); color: var(--color-warn); }
 .turntrace-live-rows { display: flex; flex-direction: column; gap: .12rem; min-width: 0; }
-.turntrace-live-row { color: var(--color-ink-300); min-width: 0; }
+.turntrace-live-row { display: flex; align-items: center; gap: .35rem; color: var(--color-ink-300); min-width: 0; }
+.turntrace-live-mark { width: .85rem; flex: none; text-align: center; font-size: .6875rem; }
+.turntrace-live-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turntrace-live-row[data-step-status="done"] .turntrace-live-label { color: var(--color-ink-400); }
+.turntrace-live-dur { font-size: var(--text-micro); color: var(--color-ink-500); flex-shrink: 0; }
 .turntrace-live-badge {
   width: fit-content; padding: 0 .32rem; border-radius: .25rem;
   background: color-mix(in srgb, var(--color-accent) 14%, transparent);

@@ -56000,6 +56000,7 @@ function registration(tool, authority, resolveApp, acceptsImages) {
     description: tool.description,
     parameters: tool.parameters,
     ...tool.replay === undefined ? {} : { replay: tool.replay },
+    executionMode: tool.executionMode ?? "sequential",
     prepareArguments(input) {
       validator ??= compile(tool.parameters, { formats, unresolvedRefs: "reject" });
       const result = validator.validate(input);

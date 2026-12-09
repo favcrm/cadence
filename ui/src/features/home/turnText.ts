@@ -145,8 +145,21 @@ function parseJsonObject(rest: string): Record<string, unknown> | null {
   }
 }
 
+const NAMESPACED_TOKEN_RE = /^([a-z][a-z0-9_-]*):([a-z][a-z0-9_.-]*)$/i;
+
+function splitNamespacedToken(text: string): { raw: string; namespace: string; action: string } | null {
+  const token = text.trim().split(/\s+/, 1)[0] ?? "";
+  const match = NAMESPACED_TOKEN_RE.exec(token);
+  if (!match) return null;
+  return { raw: token, namespace: match[1]!, action: match[2]! };
+}
+
 function splitCallText(text: string): { key: string; rest: string } {
   const trimmed = text.trim();
+  const ns = splitNamespacedToken(trimmed);
+  if (ns) {
+    return { key: ns.raw.toLowerCase(), rest: trimmed.slice(ns.raw.length).replace(/^[\s:]+/, "").trim() };
+  }
   const key = toolKey(trimmed.split("\n", 1)[0]);
   return { key, rest: trimmed.slice(key.length).replace(/^[\s:]+/, "").trim() };
 }
@@ -223,7 +236,17 @@ export function toolSubject(text: string): string {
     return clipSubject(parts.filter(Boolean).join(" · "));
   }
   const field = SUBJECT_KEYS.find((k) => typeof args[k] === "string" && (args[k] as string).trim() !== "");
-  const op = key === "app_call" && typeof args.op === "string" ? args.op : "";
+  const rawOp = key === "app_call" && typeof args.op === "string" ? args.op.trim() : "";
+  const rawAction =
+    key === "app_call"
+      ? typeof args.action === "string"
+        ? args.action.trim()
+        : typeof args.operation === "string"
+          ? args.operation.trim()
+          : ""
+      : "";
+  const appName = key === "app_call" && typeof args.app === "string" ? args.app.trim() : "";
+  const op = key === "app_call" ? rawOp || [appName, rawAction].filter(Boolean).join(" · ") : "";
   return clipSubject([op, field ? (args[field] as string) : ""].filter(Boolean).join(" · "));
 }
 
@@ -231,23 +254,26 @@ export type StepCategory = "search" | "code" | "form" | "decide" | "reminder" | 
 
 export function stepCategory(callText: string, summary = callText): StepCategory {
   const inner = unwrapUseTool(callText);
-  const id = (inner ? bareToolId(inner.id) : toolKey(summary)).toLowerCase();
+  const ns = inner ? null : splitNamespacedToken(callText) ?? splitNamespacedToken(summary);
+  const id = (inner ? bareToolId(inner.id) : ns ? ns.action : toolKey(summary)).toLowerCase();
   if (["find_tools", "catalog_search", "wiki_search", "web_search", "artifact_find"].includes(id)) return "search";
   if (id === "run_js") return "code";
   if (id === "ask_form") return "form";
   if (id === "decide") return "decide";
   if (id.startsWith("reminder_")) return "reminder";
   if (id.startsWith("issue_") || id.startsWith("board_") || id.startsWith("ticket_") || id === "propose_ticket" || id === "project_ls") return "ticket";
-  if (id === "web_read" || id === "browser_control") return "web";
-  if (id.startsWith("artifact_") || id.startsWith("document_") || id === "chat_attachment_read" || id === "wiki_read" || id === "wiki_list") return "file";
-  if (id === "agent_message" || id === "mail_list" || id === "mail_read") return "message";
-  if (id === "app_call" || id === "app_describe" || id.startsWith("mcp_") || id.startsWith("connected_")) return "app";
+  if (id === "web_read" || id === "browser_control" || ns?.namespace.toLowerCase() === "browser") return "web";
+  if (id.startsWith("artifact_") || id.startsWith("document_") || id === "chat_attachment_read" || id === "wiki_read" || id === "wiki_list" || ns?.namespace.toLowerCase() === "wiki") return "file";
+  if (id === "agent_message" || id === "mail_list" || id === "mail_read" || ns?.namespace.toLowerCase() === "mail") return "message";
+  if (id === "app_call" || id === "app_describe" || id.startsWith("mcp_") || id.startsWith("connected_") || ns?.namespace.toLowerCase() === "crm") return "app";
   return "tool";
 }
 
 export function stepGroupKey(callText: string, summary = callText): string {
   const inner = unwrapUseTool(callText);
   if (inner) return `use:${inner.id.toLowerCase()}`;
+  const ns = splitNamespacedToken(callText) ?? splitNamespacedToken(summary);
+  if (ns) return ns.raw.toLowerCase();
   const key = toolKey(summary);
   return key === "find_tools" || key === "catalog_search" ? "find_tools" : key;
 }
@@ -255,7 +281,11 @@ export function stepGroupKey(callText: string, summary = callText): string {
 export interface StepDisplay { verb: string; subject: string; category: StepCategory; groupKey: string; known: boolean; innerId?: string; }
 
 export function stepDisplay(callText: string, summary: string, t: (english: string) => string, secret = false): StepDisplay {
+  const ns = splitNamespacedToken(callText) ?? splitNamespacedToken(summary);
   if (secret) {
+    if (ns) {
+      return { verb: humanizeInnerId(ns.action, t), subject: "", category: stepCategory("", summary), groupKey: ns.raw.toLowerCase(), known: true };
+    }
     const key = toolKey(summary);
     const label = TOOL_LABELS[key];
     return { verb: label ? t(label) : key.charAt(0).toUpperCase() + key.slice(1).replaceAll("_", " "), subject: "", category: stepCategory("", summary), groupKey: key, known: label !== undefined };
@@ -264,6 +294,11 @@ export function stepDisplay(callText: string, summary: string, t: (english: stri
   if (inner) return { verb: humanizeInnerId(inner.id, t), subject: innerToolSubject(inner.id, inner.args), category: stepCategory(callText, summary), groupKey: `use:${inner.id.toLowerCase()}`, known: true, innerId: inner.id };
   const label = toolLabel(summary);
   if (label !== null) return { verb: t(label), subject: toolSubject(callText), category: stepCategory(callText, summary), groupKey: stepGroupKey(callText, summary), known: true };
+  if (ns) {
+    const argSubject = toolSubject(callText);
+    const subject = clipSubject(argSubject !== "" ? `${ns.namespace} · ${argSubject}` : ns.namespace);
+    return { verb: humanizeInnerId(ns.action, t), subject, category: stepCategory(callText, summary), groupKey: ns.raw.toLowerCase(), known: true };
+  }
   const rawName = summary.trim().split(/[\s:]/, 1)[0].replaceAll("_", " ").replace(/\s+/g, " ").trim();
   return { verb: rawName ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : t("Use a tool"), subject: "", category: stepCategory(callText, summary), groupKey: stepGroupKey(callText, summary), known: false };
 }

@@ -130,6 +130,8 @@ export interface RuntimeTool<Input = unknown> {
     readonly parameters: Readonly<Record<string, unknown>>;
     /** Whether an interrupted execution may rerun on recovery. Default `unsafe`. */
     readonly replay?: "safe" | "unsafe";
+    /** Whether concurrent calls in one round may overlap. Defaults to `sequential` (fail-closed) when omitted. */
+    readonly executionMode?: "parallel" | "sequential";
     /** Stop after two schema-rejected rounds for this tool without a clean success in between. */
     readonly retryInvalidInputOnce?: true;
     execute(input: Input, invocation: ToolInvocation, context: ToolContext): Promise<ToolResult>;

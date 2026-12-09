@@ -382,6 +382,47 @@ for (const density of ["full", "compact"] as const) {
     ok(parallelRunning.includes('data-parallel="2"'), "concurrent tools: live rail marks parallel count");
     ok(parallelRunning.includes("2 parallel"), "concurrent tools: live rail shows 2 parallel badge");
     ok(parallelRunning.includes("cadence board read") && parallelRunning.includes("billing"), "concurrent tools: live rail lists both running tools");
+
+    // Partial completion inside an active parallel round keeps done siblings pinned in place.
+    const partialParallel = renderTurn(
+      threadItems(
+        state([
+          agent(1, "tool_call", 'crm:invoices_list {"bucket":">30d"}', { tool_use_id: "pp1" }),
+          agent(2, "tool_call", 'mail:list_threads {"query":"billing"}', { tool_use_id: "pp2" }),
+          agent(3, "tool_result", '{"ok":true}', { tool_use_id: "pp1" }),
+        ]),
+      ),
+      true,
+    );
+    ok(partialParallel.includes('data-parallel="2"'), "partial parallel round: preserves parallel slot count");
+    ok(partialParallel.includes("1/2 running · parallel"), "partial parallel round: shows open/total badge");
+    ok(
+      partialParallel.includes('data-step-status="done"') &&
+        partialParallel.includes("Invoices list · crm") &&
+        partialParallel.includes("2s"),
+      "partial parallel round: keeps completed sibling row visible with duration",
+    );
+    ok(
+      partialParallel.includes('data-step-status="running"') && partialParallel.includes("List threads · mail"),
+      "partial parallel round: keeps open sibling running in place",
+    );
+
+    // Sequential follow-up call after a finished step starts a fresh wave (no parallel badge or prior row).
+    const sequentialSecond = renderTurn(
+      threadItems(
+        state([
+          agent(1, "tool_call", 'crm:invoices_list {"bucket":">30d"}', { tool_use_id: "seq1", created_at: "2026-04-12T10:00:00.000Z" }),
+          agent(2, "tool_result", '{"ok":true}', { tool_use_id: "seq1", created_at: "2026-04-12T10:00:00.500Z" }),
+          agent(3, "tool_call", 'mail:list_threads {"query":"billing"}', { tool_use_id: "seq2", created_at: "2026-04-12T10:00:00.600Z" }),
+        ]),
+      ),
+      true,
+    );
+    ok(!sequentialSecond.includes("data-parallel"), "sequential step: never renders parallel badge");
+    ok(
+      sequentialSecond.includes("List threads · mail · billing…") && !sequentialSecond.includes("Invoices list · crm"),
+      "sequential step: shows only the active call on the live rail",
+    );
   }
 
   // CAD-2013: the chip shows a friendly label, and the raw id stays in its tooltip.
@@ -572,6 +613,27 @@ for (const density of ["full", "compact"] as const) {
         root.render(createElement(ThreadTurn, { items: failItems, onOpenIssue: noop }));
       });
       ok(host.querySelector('[data-kind="turn-trace"]')?.getAttribute("data-open") === "true", "cad3041: failed turn auto-opens trace");
+
+      // Recovered single-step error on an otherwise completed turn stays collapsed with a warn badge.
+      await React.act(async () => {
+        root.render(null);
+      });
+      const recoveredItems = threadItems(
+        state([
+          agent(1, "tool_call", 'crm:invoices_list {"bucket":">30d"}', { tool_use_id: "rec-1" }),
+          agent(2, "tool_result", "Transient error", { tool_use_id: "rec-1", is_error: true }),
+          agent(3, "turn_result", "Recovered after retry.", { status: "completed" }),
+        ]),
+      );
+      await React.act(async () => {
+        root.render(createElement(ThreadTurn, { items: recoveredItems, onOpenIssue: noop }));
+      });
+      const recoveredTrace = host.querySelector('[data-kind="turn-trace"]');
+      ok(recoveredTrace?.getAttribute("data-open") === null, "recovered turn keeps trace collapsed by default");
+      ok(
+        recoveredTrace?.querySelector('[data-warn="true"]')?.textContent?.includes("1 error") ?? false,
+        "recovered turn shows error count badge",
+      );
 
       // 3. Guard 10 secret redaction (no Show raw calls toggle, StepDetailDrawer, and live runningTool)
       const secretCall = 'app_call {"app":"payments","op":"transfer.init","confirm_token":"SECRET-CONFIRM-999","request_id":"SECRET-REQ-888"}';
