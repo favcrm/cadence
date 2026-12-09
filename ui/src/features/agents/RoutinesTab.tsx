@@ -1083,9 +1083,6 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                                 if (id === "heartbeat") {
                                   setGuardrailsActiveOnly(true);
                                   setIdleOnly(true);
-                                  if (timezoneEdit === null) {
-                                    setTimezone("Asia/Hong_Kong");
-                                  }
                                 }
                               }}
                             >
@@ -1113,7 +1110,9 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                             </div>
                           </div>
                           <div className="rtn-field">
-                            <span className="rtn-field-label">{t("Working hours (Asia/Hong_Kong)")}</span>
+                            <span className="rtn-field-label">
+                              {t("Working hours")} ({timezone})
+                            </span>
                             <div className="rtn-guardrails-hours">
                               <div className="rtn-field">
                                 <label htmlFor="rtn-hb-start">{t("Start (HH:MM)")}</label>

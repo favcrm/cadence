@@ -312,6 +312,7 @@ async function main() {
 
   // 2. Mock fetch for TodaysBriefCard & RoutinesTab
   const routineCreateCalls: Record<string, unknown>[] = [];
+  const routinesListCalls: string[] = [];
   const storedRoutines: Routine[] = [...sampleRoutines];
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -323,6 +324,7 @@ async function main() {
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
 
     if (url.pathname === "/api/routines" && method === "GET") {
+      routinesListCalls.push(url.pathname);
       return json({ routines: storedRoutines, staged_proposals: [], waiting_runs: sampleWaitingRuns });
     }
     if (url.pathname === "/api/routines" && method === "POST") {
@@ -386,7 +388,7 @@ async function main() {
   document.body.appendChild(host);
   const root = createRoot(host);
 
-  // 3. TodaysBriefCard render, expand, decision callback, dismiss
+  // 3. TodaysBriefCard gating (canReadRoutines=false), render, expand, decision callback, dismiss
   let openedActionId: string | null = null;
   await React.act(async () => {
     root.render(
@@ -397,6 +399,7 @@ async function main() {
           null,
           React.createElement(TodaysBriefCard, {
             hosted: true,
+            canReadRoutines: false,
             pendingDecisions: sampleDecisions,
             onOpenDecision: (id: string) => {
               openedActionId = id;
@@ -407,6 +410,30 @@ async function main() {
     );
   });
   await flush();
+  const getRoutinesListCallCount = () => routinesListCalls.length;
+  assert(getRoutinesListCallCount() === 0, `expected 0 /api/routines calls when canReadRoutines=false, got ${getRoutinesListCallCount()}`);
+
+  await React.act(async () => {
+    root.render(
+      React.createElement(NavigationProvider, {
+        adapter: hostNavigation,
+        children: React.createElement(
+          LocaleProvider,
+          null,
+          React.createElement(TodaysBriefCard, {
+            hosted: true,
+            canReadRoutines: true,
+            pendingDecisions: sampleDecisions,
+            onOpenDecision: (id: string) => {
+              openedActionId = id;
+            },
+          }),
+        ),
+      }),
+    );
+  });
+  await flush();
+  assert(getRoutinesListCallCount() === 1, `expected 1 /api/routines call when canReadRoutines=true, got ${getRoutinesListCallCount()}`);
 
   const card = host.querySelector("[data-todays-brief-card]");
   assert(card !== null, "TodaysBriefCard renders when hosted=true with activity");
@@ -418,6 +445,7 @@ async function main() {
 
   await clickEl(toggleBtn);
   assert(toggleBtn?.getAttribute("aria-expanded") === "true", "TodaysBriefCard expands on click");
+  assert(card.textContent?.includes("Inbox Heartbeat · No changes"), "quiet check maps enum state to No changes");
 
   const decisionBtn = Array.from(card.querySelectorAll<HTMLButtonElement>("button.lnk")).find((b) =>
     b.textContent?.includes("Send weekly update email"),
@@ -529,6 +557,15 @@ async function main() {
   assert(hbPresetBtn?.getAttribute("aria-pressed") === "true", "Silent Heartbeat preset active");
   const hbPanel = drawer.querySelector("[data-heartbeat-panel]");
   assert(hbPanel !== null, "Silent Heartbeat options panel renders");
+  const tzInputBefore = drawer.querySelector<HTMLInputElement>("#rtn-tz");
+  assert(tzInputBefore?.value === "UTC", `expected companyZone UTC preserved, got ${tzInputBefore?.value}`);
+  assert(hbPanel.textContent?.includes("Working hours (UTC)"), "heartbeat label reflects active company timezone");
+
+  const hkTzBtn = Array.from(drawer.querySelectorAll<HTMLButtonElement>("button.rtn-preset")).find(
+    (b) => b.textContent?.trim() === "Asia/Hong_Kong",
+  );
+  await clickEl(hkTzBtn);
+  assert(hbPanel.textContent?.includes("Working hours (Asia/Hong_Kong)"), "heartbeat label updates dynamically on timezone change");
 
   const nameInput = drawer.querySelector<HTMLInputElement>("#rtn-name")!;
   await setInput(nameInput, "Watcher Heartbeat");

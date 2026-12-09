@@ -1,14 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
+import { ApiError } from "../../lib/apiError";
 import { useTranslate } from "../../lib/locale";
 import { onPrivateReadsPaused, privateReadsAllowed, privateSessionGeneration } from "../../lib/privateSession";
-import type { Routine, RoutineRun } from "../../lib/types";
+import type { AgentsPayload, Routine, RoutineRun } from "../../lib/types";
 import Link from "../../ui/Link";
 import { routinesApi } from "../agents/routinesApi";
 import type { StagedWrite } from "../decisions/stagedWrite";
+import { routineReviewHref } from "./needs";
 import { buildTodaysBrief } from "./todaysBrief";
+
+const QUIET_SKIP_STATE_LABELS: Record<string, string> = {
+  skipped_empty: "No changes",
+  skipped_quiet_hours: "Quiet hours",
+  skipped_busy: "Agent busy",
+  skipped_stale: "Stale",
+  skipped_daily_cap: "Daily cap",
+};
 
 export interface TodaysBriefCardProps {
   hosted?: boolean | null;
+  canReadRoutines?: boolean;
+  hostedRoster?: AgentsPayload | null;
   pendingDecisions: readonly StagedWrite[];
   onOpenDecision?: (actionId: string) => void;
   routinesHref?: string;
@@ -16,24 +28,34 @@ export interface TodaysBriefCardProps {
 
 export default function TodaysBriefCard({
   hosted = null,
+  canReadRoutines = true,
+  hostedRoster,
   pendingDecisions,
   onOpenDecision,
-  routinesHref = "/agents",
+  routinesHref = "/agents/master?tab=routines",
 }: TodaysBriefCardProps) {
   const t = useTranslate();
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [waitingRuns, setWaitingRuns] = useState<RoutineRun[]>([]);
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (hosted !== true || !privateReadsAllowed()) return;
+    if (hosted !== true || !canReadRoutines || !privateReadsAllowed()) {
+      setRoutines([]);
+      setWaitingRuns([]);
+      setLoadErr(null);
+      return;
+    }
     let cancelled = false;
     const generation = privateSessionGeneration();
     const stop = onPrivateReadsPaused(() => {
       cancelled = true;
       setRoutines([]);
       setWaitingRuns([]);
+      setLoadErr(null);
     });
     routinesApi
       .list()
@@ -41,17 +63,24 @@ export default function TodaysBriefCard({
         if (cancelled || generation !== privateSessionGeneration() || !privateReadsAllowed()) return;
         setRoutines(res.routines ?? []);
         setWaitingRuns(res.waiting_runs ?? []);
+        setNowSec(Math.floor(Date.now() / 1000));
+        setLoadErr(null);
       })
-      .catch(() => {
+      .catch((e: unknown) => {
         if (cancelled || generation !== privateSessionGeneration()) return;
         setRoutines([]);
         setWaitingRuns([]);
+        if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501)) {
+          setLoadErr(null);
+          return;
+        }
+        setLoadErr(e instanceof ApiError ? e.message : t("Could not load routine summary."));
       });
     return () => {
       cancelled = true;
       stop();
     };
-  }, [hosted]);
+  }, [hosted, canReadRoutines, t]);
 
   const brief = useMemo(
     () =>
@@ -59,18 +88,21 @@ export default function TodaysBriefCard({
         pendingDecisions,
         routines,
         waitingRuns,
-        nowSec: Math.floor(Date.now() / 1000),
+        nowSec,
       }),
-    [pendingDecisions, routines, waitingRuns],
+    [pendingDecisions, routines, waitingRuns, nowSec],
   );
 
-  if (hosted !== true || dismissed || !brief.hasActivity) return null;
+  if (hosted !== true || dismissed || (!brief.hasActivity && loadErr === null)) return null;
 
   const summaryParts = [
     `${brief.waitingCount} ${t("waiting on you (@guard)")}`,
     `${brief.finishedCount} ${t("finished runs")}`,
     `${brief.quietCount} ${t("quiet checks (0 tokens)")}`,
   ].join(" · ");
+
+  const defaultRoutinesHref = routineReviewHref(undefined, hostedRoster) ?? routinesHref;
+  const hrefForAlias = (alias?: string) => routineReviewHref(alias, hostedRoster) ?? defaultRoutinesHref;
 
   return (
     <section
@@ -110,6 +142,11 @@ export default function TodaysBriefCard({
 
       <div className="steps-body" aria-hidden={!open} inert={!open}>
         <div className="min-h-0 overflow-hidden">
+          {loadErr && (
+            <p className="text-micro text-fail pb-2" role="status">
+              {loadErr}
+            </p>
+          )}
           <dl className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-2 pb-3">
             <div className="min-w-0">
               <dt className="slabel">
@@ -119,23 +156,26 @@ export default function TodaysBriefCard({
                 {brief.waitingItems.length === 0 ? (
                   <span className="text-ink-500">{t("None")}</span>
                 ) : (
-                  brief.waitingItems.slice(0, 3).map((item) => (
-                    <div key={item.id} className="truncate">
-                      {item.actionId && onOpenDecision ? (
-                        <button
-                          type="button"
-                          className="lnk block max-w-full truncate text-left"
-                          onClick={() => onOpenDecision(item.actionId!)}
-                        >
-                          {item.title}
-                        </button>
-                      ) : (
-                        <Link href={routinesHref} className="lnk block max-w-full truncate">
-                          {item.title}
-                        </Link>
-                      )}
-                    </div>
-                  ))
+                  brief.waitingItems.slice(0, 3).map((item) => {
+                    const actionId = item.actionId;
+                    return (
+                      <div key={item.id} className="truncate">
+                        {actionId && onOpenDecision ? (
+                          <button
+                            type="button"
+                            className="lnk block max-w-full truncate text-left"
+                            onClick={() => onOpenDecision(actionId)}
+                          >
+                            {item.title}
+                          </button>
+                        ) : (
+                          <Link href={hrefForAlias(item.subtitle)} className="lnk block max-w-full truncate">
+                            {item.title}
+                          </Link>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
               </dd>
             </div>
@@ -150,7 +190,7 @@ export default function TodaysBriefCard({
                 ) : (
                   brief.finishedItems.slice(0, 3).map((item) => (
                     <div key={item.id} className="truncate">
-                      <Link href={routinesHref} className="lnk block max-w-full truncate">
+                      <Link href={hrefForAlias(item.agentAlias)} className="lnk block max-w-full truncate">
                         {item.name} ({item.agentAlias})
                       </Link>
                     </div>
@@ -169,7 +209,7 @@ export default function TodaysBriefCard({
                 ) : (
                   brief.quietItems.slice(0, 3).map((item) => (
                     <div key={item.id} className="truncate text-ink-400">
-                      {item.name} · {item.state}
+                      {item.name} · {t(QUIET_SKIP_STATE_LABELS[item.state] ?? item.state)}
                     </div>
                   ))
                 )}
@@ -177,7 +217,7 @@ export default function TodaysBriefCard({
             </div>
           </dl>
           <div className="pb-2.5 text-micro">
-            <Link href={routinesHref} className="lnk">
+            <Link href={defaultRoutinesHref} className="lnk">
               {t("Open routines")}
             </Link>
           </div>
