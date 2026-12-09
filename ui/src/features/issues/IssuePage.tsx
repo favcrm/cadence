@@ -44,11 +44,11 @@ import { ReadNotice } from "./issuePageShared";
 import { IssuePageSkeleton, LaneCardSkeleton } from "./IssueSkeleton";
 import {
   acceptanceItems,
-  dedupRefs,
   hasCodeDelivery,
   issuePath,
   kickoffBlock,
   laneFenceBanner,
+  nonPrDedupRefs,
   prRef,
   stripDuplicateLeadTitle,
   timelineRows,
@@ -273,10 +273,7 @@ function PageBody({
   const pr = prRef(detail.refs);
   const codeDelivery = hasCodeDelivery(detail, projectRepos, hosted);
   const verdictNotes = useMemo(() => verdictNoteRefs(detail.refs), [detail.refs]);
-  const dedupedLinks = useMemo(
-    () => dedupRefs(detail.refs).filter((r) => r.kind !== "pr"),
-    [detail.refs],
-  );
+  const dedupedLinks = useMemo(() => nonPrDedupRefs(detail.refs), [detail.refs]);
   const workbenchActive = hasActiveApprovalWorkbench(detail, approvalId);
   const hasPrSurface =
     codeDelivery ||

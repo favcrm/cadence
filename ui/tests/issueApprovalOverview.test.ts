@@ -83,6 +83,8 @@ async function main() {
   const { default: Card } = require("../src/features/projects/Card") as typeof import("../src/features/projects/Card");
   const { IssueList } = require("../src/features/projects/Board") as typeof import("../src/features/projects/Board");
   const { IssueApprovalWorkbench } = require("../src/features/issues/IssueApprovalWorkbench") as typeof import("../src/features/issues/IssueApprovalWorkbench");
+  const { IssuePageSkeleton } = require("../src/features/issues/IssueSkeleton") as typeof import("../src/features/issues/IssueSkeleton");
+  const { resources } = require("../src/lib/resources") as typeof import("../src/lib/resources");
   const { default: IssuePage } = require("../src/features/issues/IssuePage") as typeof import("../src/features/issues/IssuePage");
 
   const flush = () =>
@@ -360,6 +362,7 @@ async function main() {
     const origReq = api.approvalRequest;
     const origGate = api.approvalGate;
     const origReject = api.rejectApprovalRequest;
+    const origSendBack = api.sendBackApproval;
 
     const reqCalls: string[] = [];
     const gateCalls: Array<{ repo: string; pr: number }> = [];
@@ -609,6 +612,144 @@ async function main() {
       assert(host.querySelector('[data-testid="activity-pinned-latest"]') !== null, "Activity pins latest update when >= 5 rows");
       assert(!host.textContent?.includes("History could not be loaded"), "Activity suppresses 501 history error banner");
       equal(host.querySelectorAll("select").length, 0, "Activity renders zero native <select> elements");
+
+      // 7. Layout-matched IssuePageSkeleton across tabs + seeded card tags
+      for (const skTab of ["overview", "approve", "activity", "evidence"] as const) {
+        await React.act(async () => {
+          root.render(
+            React.createElement(
+              LocaleProvider,
+              null,
+              React.createElement(IssuePageSkeleton, {
+                id: "CAD-3108",
+                project: "cadence",
+                card: baseCard({
+                  id: "CAD-3108",
+                  status: "review",
+                  tags: ["ux", "delivery"],
+                  pending_approval: pendingReqSummary,
+                }),
+                hosted: true,
+                tab: skTab,
+              }),
+            ),
+          );
+        });
+        assert(host.textContent?.includes("#ux"), `IssuePageSkeleton(${skTab}) preserves seeded tags`);
+        assert(host.textContent?.includes("Loading issue…"), `IssuePageSkeleton(${skTab}) preserves sr-only loading status`);
+        equal(host.querySelector(".iaw-stack") !== null, skTab === "approve", `IssuePageSkeleton(${skTab}) renders .iaw-stack only on approve tab`);
+        equal(host.querySelectorAll("select").length, 0, `IssuePageSkeleton(${skTab}) renders zero native selects`);
+      }
+
+      // 8. Legacy hosted Send back single-owner refresh (settled cache = 1 GET; in-flight GET = 1 trailing GET)
+      const legacyGateCard: ApproveCardView = { ...gateCard };
+      delete (legacyGateCard as { managed_review?: unknown }).managed_review;
+      const issueCalls: string[] = [];
+      let pendingPreMutationResolve: ((d: IssueDetail) => void) | null = null;
+      api.issue = async (issueId: string) => {
+        issueCalls.push(issueId);
+        return cad3108Detail;
+      };
+      api.approvalRequest = async () => ({ ok: true, request: reqObj });
+      api.approvalGate = async () => legacyGateCard;
+      api.sendBackApproval = async () => ({
+        ok: true,
+        state: "sent_back",
+        issue: "CAD-3108",
+        ticket: cad3108Detail,
+        outcome: "stopped",
+      });
+
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(IssueApprovalWorkbench, {
+              detail: cad3108Detail,
+              approvalId: pendingReqSummary.id,
+              hosted: true,
+              readOnly: false,
+              onUpdated: noop,
+              onRefresh: () => void resources.issue(cad3108Detail.id).invalidate(),
+            }),
+          ),
+        );
+      });
+      await flush();
+
+      // Prime resource cache so settled-cache Send back can be measured cleanly
+      await React.act(async () => {
+        await resources.issue("CAD-3108").refresh();
+      });
+      const beforeSettledCount = issueCalls.length;
+      const sendBackToggle = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Send back…"),
+      );
+      assert(sendBackToggle instanceof HTMLElement, "Send back toggle button visible");
+      await React.act(async () => {
+        (sendBackToggle as HTMLButtonElement).click();
+      });
+      const textarea = host.querySelector('textarea[placeholder*="What should change"]') as HTMLTextAreaElement | null;
+      assert(textarea !== null, "Send back reason textarea opens");
+      await React.act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+        setter?.call(textarea, "Tighten skeleton alignment");
+        textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const sendBackSubmit = Array.from(host.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Send back",
+      );
+      assert(sendBackSubmit instanceof HTMLElement, "Send back submit button visible");
+      await React.act(async () => {
+        (sendBackSubmit as HTMLButtonElement).click();
+      });
+      await flush();
+      equal(
+        issueCalls.length - beforeSettledCount,
+        1,
+        "settled-cache Send back fires exactly 1 GET /api/issues/:id",
+      );
+
+      // In-flight pre-mutation GET triggers 1 trailing post-write GET
+      api.issue = (issueId: string) =>
+        new Promise<IssueDetail>((resolve) => {
+          issueCalls.push(issueId);
+          pendingPreMutationResolve = resolve;
+        });
+      const inFlightRead = resources.issue("CAD-3108").refresh();
+      const beforeInFlightSendBack = issueCalls.length;
+      await React.act(async () => {
+        (sendBackToggle as HTMLButtonElement).click();
+      });
+      const textarea2 = host.querySelector('textarea[placeholder*="What should change"]') as HTMLTextAreaElement | null;
+      await React.act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+        setter?.call(textarea2, "Trailing read verification");
+        textarea2!.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const sendBackSubmit2 = Array.from(host.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Send back",
+      );
+      await React.act(async () => {
+        (sendBackSubmit2 as HTMLButtonElement).click();
+      });
+      await flush();
+      // Swap api.issue back for the trailing read, then resolve the stale pre-mutation GET
+      api.issue = async (issueId: string) => {
+        issueCalls.push(issueId);
+        return cad3108Detail;
+      };
+      await React.act(async () => {
+        pendingPreMutationResolve?.(cad3108Detail);
+        await inFlightRead;
+      });
+      await flush();
+      equal(
+        issueCalls.length - beforeInFlightSendBack,
+        1,
+        "Send back while pre-mutation GET is in flight schedules exactly 1 trailing post-write GET",
+      );
     } finally {
       api.issue = origIssue;
       api.projects = origProjects;
@@ -616,6 +757,7 @@ async function main() {
       api.approvalRequest = origReq;
       api.approvalGate = origGate;
       api.rejectApprovalRequest = origReject;
+      api.sendBackApproval = origSendBack;
     }
   } finally {
     root.unmount();
