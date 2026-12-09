@@ -197,9 +197,11 @@ export function WikiCard({ entry, density }: { entry: ThreadEntry; density?: Car
   })();
 
   const title =
-    model.mode === "search"
-      ? (model.title ?? (modelQuery ? `“${modelQuery}”` : t("Wiki search")))
-      : (model.title ?? baseName(modelPath));
+    folder
+      ? baseName(modelPath)
+      : model.mode === "search"
+        ? (model.title ?? (modelQuery ? `“${modelQuery}”` : t("Wiki search")))
+        : (model.title ?? baseName(modelPath));
 
   const kindText =
     model.mode === "search" ? t("Wiki search") : model.mode === "folder" ? t("Wiki folder") : t("Wiki file");
@@ -262,7 +264,7 @@ export function WikiCard({ entry, density }: { entry: ThreadEntry; density?: Car
           <div className="wikicard-folder-labels">
             <span className="turncard-kind">{kindText}</span>
             <strong className="wikicard-folder-title" title={title}>{title}</strong>
-            {modelPath.includes("/") && modelPath !== title ? (
+            {modelPath !== title ? (
               <code className="wikicard-folder-path mono" title={modelPath}>{modelPath}</code>
             ) : null}
           </div>
