@@ -1039,6 +1039,20 @@ export interface WorkspaceSkillSummary {
   last_dry_run_status?: "passed" | "failed" | null;
   last_dry_run_revision?: number | null;
   last_dry_run_digest?: string | null;
+  last_dry_run_at?: number | null;
+}
+
+export interface WorkspaceSkillDryRunResult {
+  skill: WorkspaceSkillSummary;
+  dry_run?: {
+    status: "passed" | "failed";
+    revision: number;
+    digest: string;
+    at: number;
+    summary?: string;
+    blocked_outbound_channels?: string[];
+    findings?: Array<{ severity: string; code: string; file: string; detail: string }>;
+  };
 }
 
 export interface WorkspaceSkillUser {

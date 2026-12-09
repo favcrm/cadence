@@ -2,7 +2,13 @@ import { api } from "../../lib/api";
 import { fmtTime } from "../../lib/fmt";
 import { ApiError } from "../../lib/apiError";
 import type { WorkspaceAgentProfile } from "../../lib/teamRoster";
-import type { WorkspaceSkillDraftResult, WorkspaceSkillRead, WorkspaceSkillSummary, WorkspaceSkillUser } from "../../lib/types";
+import type {
+  WorkspaceSkillDraftResult,
+  WorkspaceSkillDryRunResult,
+  WorkspaceSkillRead,
+  WorkspaceSkillSummary,
+  WorkspaceSkillUser,
+} from "../../lib/types";
 import { BUNDLED_SKILLS } from "./agentTabModel";
 import { classifyFailure, profileBody, type DocDeps } from "./instructionsDoc";
 
@@ -17,6 +23,7 @@ export interface SkillDeps {
   list: () => Promise<WorkspaceSkillSummary[]>;
   read: (name: string, revision?: number) => Promise<WorkspaceSkillRead>;
   draft?: (name: string, files: Record<string, string>, expectedRevision: number) => Promise<WorkspaceSkillDraftResult>;
+  dryRun?: (name: string, revision: number, digest: string) => Promise<WorkspaceSkillDryRunResult>;
   approve: (name: string, revision: number, digest: string) => Promise<WorkspaceSkillSummary>;
   revoke: (name: string, digest: string) => Promise<WorkspaceSkillSummary>;
   remove: (name: string, expectedRevision: number) => Promise<void>;
@@ -55,6 +62,10 @@ export const liveSkillDeps: SkillDeps = {
   draft: async (name, files, expectedRevision) => {
     const saved = await api.draftWorkspaceSkill(name, files, expectedRevision);
     return { ...saved, skill: withUsedBy(saved.skill) };
+  },
+  dryRun: async (name, revision, digest) => {
+    const res = await api.dryRunWorkspaceSkill(name, revision, digest);
+    return { ...res, skill: withUsedBy(res.skill) };
   },
   approve: async (name, revision, digest) => (await api.approveWorkspaceSkill(name, revision, digest)).skill,
   revoke: async (name, digest) => (await api.revokeWorkspaceSkill(name, digest)).skill,
@@ -317,6 +328,7 @@ export function unapprovedNames(profileSkills: string[], library: WorkspaceSkill
 const REFUSALS: Record<string, string> = {
   owner_required: "Only a workspace owner can decide workspace skills.",
   digest_mismatch: "This skill changed after it was shown. Review it again before approving.",
+  dry_run_required: "Run a passing dry-run check for this revision before approving.",
   revision_conflict: "This skill has a newer revision. Review it again, then try once more.",
   approved_limit: "The workspace already has as many approved skills as it can hold. Revoke one first.",
   approved_skill: "An approved skill can’t be deleted. Revoke it first.",

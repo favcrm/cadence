@@ -81,6 +81,7 @@ async function main() {
   const { SkillDraftReviewContext } = require("../src/features/home/TurnRichCards") as typeof import("../src/features/home/TurnRichCards");
   const { WorkspaceSkillsDrawer } = require("../src/features/agents/WorkspaceSkillsDrawer") as typeof import("../src/features/agents/WorkspaceSkillsDrawer");
   const { SkillDrawer } = require("../src/features/agents/SkillDrawer") as typeof import("../src/features/agents/SkillDrawer");
+  const { ApiError } = require("../src/lib/apiError") as typeof import("../src/lib/apiError");
   const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof import("../screen-ui/src/navigation");
 
   // 1. buildSkillDraftFromSteps extracts Wiki paths, app hints, and redacts request tokens
@@ -306,6 +307,7 @@ async function main() {
         React.createElement(NavigationProvider, {
           adapter: { navigate: () => {}, href: (h: string) => h, modifiedClicks: "browser" },
           children: React.createElement(SkillDrawer, {
+            key: "local-dry-run",
             name: captured.name,
             writable: true,
             deps: {
@@ -352,9 +354,133 @@ async function main() {
   assert(!isApproveStillDisabled(), "Approve button unlocks after dry-run passes");
   assert(approvedCalled === 0, "running dry-run does not auto-approve");
 
+  // 6b. Server-backed SkillDrawer dry-run persists receipt & fails closed on error / 409 dry_run_required
+  clearSkillDryRunReceipts();
+  const serverProbe = { dryRunCalls: 0, readCalls: 0, failDryRun: true, rejectApproveWithDryRun: true };
+  let serverSummary: WorkspaceSkillSummary = { ...fakeSkillSummary };
+  const toasts: Array<{ kind: string; text: string }> = [];
+  await React.act(async () => {
+    root.render(
+      React.createElement(
+        LocaleProvider,
+        null,
+        React.createElement(NavigationProvider, {
+          adapter: { navigate: () => {}, href: (h: string) => h, modifiedClicks: "browser" },
+          children: React.createElement(SkillDrawer, {
+            key: "server-backed-dry-run",
+            name: captured.name,
+            writable: true,
+            deps: {
+              list: async () => [serverSummary],
+              read: async () => {
+                serverProbe.readCalls += 1;
+                return {
+                  notice: "Workspace guidance",
+                  skill: serverSummary,
+                  approved: false,
+                  revision: {
+                    name: captured.name,
+                    revision: 1,
+                    digest: "d_qa_1",
+                    description: captured.description,
+                    files: { "SKILL.md": `---\ndescription: ${captured.description}\n---\n${captured.body}` },
+                    created_by: "owner",
+                    author: "Owner",
+                    created_at: 1,
+                  },
+                };
+              },
+              dryRun: async (skillName, revision, digest) => {
+                serverProbe.dryRunCalls += 1;
+                if (serverProbe.failDryRun) {
+                  throw new ApiError("Dry-run service unavailable", 503, { code: "unavailable" });
+                }
+                serverSummary = {
+                  ...serverSummary,
+                  last_dry_run_status: "passed",
+                  last_dry_run_revision: revision,
+                  last_dry_run_digest: digest,
+                  last_dry_run_at: Date.now(),
+                };
+                return {
+                  skill: serverSummary,
+                  dry_run: {
+                    status: "passed",
+                    revision,
+                    digest,
+                    at: serverSummary.last_dry_run_at ?? Date.now(),
+                    summary: `Server dry-run passed for ${skillName} rev ${revision}.`,
+                    blocked_outbound_channels: ["waba", "email"],
+                  },
+                };
+              },
+              approve: async () => {
+                if (serverProbe.rejectApproveWithDryRun) {
+                  serverSummary = {
+                    ...serverSummary,
+                    last_dry_run_status: null,
+                    last_dry_run_revision: null,
+                    last_dry_run_digest: null,
+                  };
+                  throw new ApiError(
+                    "Run a passing dry-run check for this exact revision before approving.",
+                    409,
+                    { code: "dry_run_required" },
+                  );
+                }
+                return serverSummary;
+              },
+              revoke: async () => serverSummary,
+              remove: async () => {},
+            },
+            toast: (kind, text) => {
+              toasts.push({ kind, text });
+            },
+            onClose: () => {},
+          }),
+        }),
+      ),
+    );
+  });
+  await flush();
+  const serverDryBtn = document.getElementById("wskill-dry-run") as HTMLButtonElement | null;
+  assert(serverDryBtn !== null, "Server-backed SkillDrawer renders Run dry-run check");
+  await React.act(async () => {
+    serverDryBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  });
+  await flush();
+  const serverDryCalls = () => serverProbe.dryRunCalls;
+  const serverReadCalls = () => serverProbe.readCalls;
+  assert(serverDryCalls() === 1, "Invoked server deps.dryRun");
+  assert((document.getElementById("wskill-approve") as HTMLButtonElement).disabled === true, "Approve stays disabled when server dryRun errors");
+
+  serverProbe.failDryRun = false;
+  await React.act(async () => {
+    (document.getElementById("wskill-dry-run") as HTMLButtonElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  });
+  await flush();
+  assert(serverDryCalls() === 2, "Retried server deps.dryRun");
+  assert((document.getElementById("wskill-approve") as HTMLButtonElement).disabled === false, "Approve unlocks when server returns passed last_dry_run_*");
+
+  const readsBefore409 = serverReadCalls();
+  await React.act(async () => {
+    (document.getElementById("wskill-approve") as HTMLButtonElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  });
+  await flush();
+  assert(
+    toasts.some((item) => item.kind === "err" && item.text.includes("Run a passing dry-run check for this revision before approving.")),
+    "409 dry_run_required shows clear refusal toast",
+  );
+  assert(serverReadCalls() > readsBefore409, "409 dry_run_required triggers reload of authoritative skill state");
+  assert((document.getElementById("wskill-approve") as HTMLButtonElement).disabled === true, "Approve locks again after server 409 reload without receipt");
+
   // 7. zh-TW translations
   assert(translateUiText("Make this a Skill", "zh-TW") === "存為 Skill", "zh-TW Make this a Skill");
   assert(translateUiText("Run dry-run check", "zh-TW") === "執行乾跑檢查", "zh-TW Run dry-run check");
+  assert(
+    translateUiText("Run a passing dry-run check for this revision before approving.", "zh-TW") === "批核前請先為目前版本執行並通過乾跑檢查。",
+    "zh-TW dry_run_required refusal",
+  );
 
   root.unmount();
   host.remove();

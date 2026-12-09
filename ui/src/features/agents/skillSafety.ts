@@ -307,6 +307,10 @@ export function recordSkillDryRunReceipt(name: string, receipt: SkillDryRunRecei
   dryRunReceipts.set(name, receipt);
 }
 
+export function clearSkillDryRunReceipt(name: string): void {
+  dryRunReceipts.delete(name);
+}
+
 export function clearSkillDryRunReceipts(): void {
   dryRunReceipts.clear();
 }
