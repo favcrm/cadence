@@ -225,15 +225,21 @@ async function main() {
 
   // 3. AssistantMemoryTab surfaces pending staged knowledge conflict cards and invokes requestReview
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () =>
-    new Response(
+  let resolveFetch!: () => void;
+  const fetchDone = new Promise<void>((resolve) => {
+    resolveFetch = resolve;
+  });
+  globalThis.fetch = (async () => {
+    resolveFetch();
+    return new Response(
       JSON.stringify({
         files: [{ target: "MEMORY.md", text: "# Memory\n", sha: "sha_mem", line_count: 1, cap: 200 }],
         topics: [],
         history: [],
       }),
       { status: 200, headers: { "content-type": "application/json" } },
-    )) as typeof fetch;
+    );
+  }) as typeof fetch;
 
   try {
     await React.act(async () => {
@@ -250,7 +256,9 @@ async function main() {
       );
     });
     await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
+      await fetchDone;
+      await Promise.resolve();
+      await Promise.resolve();
     });
     const stagedSection = host.querySelector(`[data-staged-knowledge-conflict="${pendingUpdate.id}"]`);
     assert(stagedSection !== null, "AssistantMemoryTab surfaces pending staged knowledge conflict");

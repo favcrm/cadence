@@ -3,6 +3,69 @@ import { summarizeMemoryConflict } from "../agents/memoryConflict";
 import { isolate, knowledgeConflictChange, type StagedWrite } from "./stagedWrite";
 
 const TRASH_HREF = "/wiki/trash";
+type TranslateFn = ReturnType<typeof useTranslate>;
+
+function ConflictSides({
+  before,
+  after,
+  className,
+  withSideAttrs = false,
+  t,
+}: {
+  before: string;
+  after: string;
+  className: string;
+  withSideAttrs?: boolean;
+  t: TranslateFn;
+}) {
+  return (
+    <div className={className}>
+      <div className="dx-kconflict-side" data-conflict-side={withSideAttrs ? "old" : undefined}>
+        <div className="dx-kconflict-label">{t("Current version (Keep Old)")}</div>
+        <pre className="dx-kconflict-pre num"><bdi>{isolate(before) || t("(empty)")}</bdi></pre>
+      </div>
+      <div className="dx-kconflict-side" data-conflict-side={withSideAttrs ? "new" : undefined}>
+        <div className="dx-kconflict-label">{t("Proposed update (Keep New)")}</div>
+        <pre className="dx-kconflict-pre num"><bdi>{isolate(after) || t("(empty)")}</bdi></pre>
+      </div>
+    </div>
+  );
+}
+
+function ArchivedTrashNotice({
+  archivedTrash,
+  compact,
+  t,
+}: {
+  archivedTrash?: string;
+  compact: boolean;
+  t: TranslateFn;
+}) {
+  const Tag = compact ? "p" : "div";
+  const className = compact ? "dx-kconflict-note" : "dx-kconflict-trash";
+  if (archivedTrash) {
+    return (
+      <Tag className={className} data-archived-trash={compact ? undefined : ""}>
+        <span>{t("Superseded version archived to Trash for 30 days:")}</span>{" "}
+        <span className="num"><bdi>{isolate(archivedTrash)}</bdi></span>{" "}
+        <a className="lnk" href={TRASH_HREF}>{t("Open Wiki Trash")}</a>
+      </Tag>
+    );
+  }
+  return (
+    <Tag className={className}>
+      <span>
+        {t("When supported by the board, approving archives the superseded snapshot in .trash/ (30-day recovery window in Wiki Trash).")}
+      </span>
+      {!compact && (
+        <>
+          {" "}
+          <a className="lnk" href={TRASH_HREF}>{t("Open Wiki Trash")}</a>
+        </>
+      )}
+    </Tag>
+  );
+}
 
 /**
  * CAD-3115: Structured comparison card for `agent_knowledge_propose_write` updates (`CAD-3103`),
@@ -32,27 +95,13 @@ export default function KnowledgeConflictCard({
           <span><bdi>{isolate(targetLabel)}</bdi></span>
           <span className="dx-kconflict-delta">+{summary.added} / -{summary.removed}</span>
         </div>
-        <div className="dx-kconflict-compact-cols">
-          <div className="dx-kconflict-side">
-            <div className="dx-kconflict-label">{t("Current version (Keep Old)")}</div>
-            <pre className="dx-kconflict-pre num"><bdi>{isolate(conflict.before) || t("(empty)")}</bdi></pre>
-          </div>
-          <div className="dx-kconflict-side">
-            <div className="dx-kconflict-label">{t("Proposed update (Keep New)")}</div>
-            <pre className="dx-kconflict-pre num"><bdi>{isolate(conflict.after) || t("(empty)")}</bdi></pre>
-          </div>
-        </div>
-        {archivedTrash ? (
-          <p className="dx-kconflict-note">
-            <span>{t("Superseded version archived to Trash for 30 days:")}</span>{" "}
-            <span className="num"><bdi>{isolate(archivedTrash)}</bdi></span>{" "}
-            <a className="lnk" href={TRASH_HREF}>{t("Open Wiki Trash")}</a>
-          </p>
-        ) : (
-          <p className="dx-kconflict-note">
-            {t("When supported by the board, approving archives the superseded snapshot in .trash/ (30-day recovery window in Wiki Trash).")}
-          </p>
-        )}
+        <ConflictSides
+          before={conflict.before}
+          after={conflict.after}
+          className="dx-kconflict-compact-cols"
+          t={t}
+        />
+        <ArchivedTrashNotice archivedTrash={archivedTrash} compact t={t} />
       </div>
     );
   }
@@ -72,16 +121,13 @@ export default function KnowledgeConflictCard({
         </div>
       </div>
 
-      <div className="dx-kconflict-grid">
-        <div className="dx-kconflict-side" data-conflict-side="old">
-          <div className="dx-kconflict-label">{t("Current version (Keep Old)")}</div>
-          <pre className="dx-kconflict-pre num"><bdi>{isolate(conflict.before) || t("(empty)")}</bdi></pre>
-        </div>
-        <div className="dx-kconflict-side" data-conflict-side="new">
-          <div className="dx-kconflict-label">{t("Proposed update (Keep New)")}</div>
-          <pre className="dx-kconflict-pre num"><bdi>{isolate(conflict.after) || t("(empty)")}</bdi></pre>
-        </div>
-      </div>
+      <ConflictSides
+        before={conflict.before}
+        after={conflict.after}
+        className="dx-kconflict-grid"
+        withSideAttrs
+        t={t}
+      />
 
       {summary.previewLines.length > 0 && (
         <ul className="ap-mem-hdiff num dx-kconflict-diff" aria-label={t("Conflict diff preview")}>
@@ -102,18 +148,7 @@ export default function KnowledgeConflictCard({
         <div className="ap-mem-conflict-trunc">{t("Preview truncated")}</div>
       )}
 
-      {archivedTrash ? (
-        <div className="dx-kconflict-trash" data-archived-trash>
-          <span>{t("Superseded version archived to Trash for 30 days:")}</span>{" "}
-          <span className="num"><bdi>{isolate(archivedTrash)}</bdi></span>{" "}
-          <a className="lnk" href={TRASH_HREF}>{t("Open Wiki Trash")}</a>
-        </div>
-      ) : (
-        <div className="dx-kconflict-trash">
-          <span>{t("When supported by the board, approving archives the superseded snapshot in .trash/ (30-day recovery window in Wiki Trash).")}</span>{" "}
-          <a className="lnk" href={TRASH_HREF}>{t("Open Wiki Trash")}</a>
-        </div>
-      )}
+      <ArchivedTrashNotice archivedTrash={archivedTrash} compact={false} t={t} />
     </section>
   );
 }
