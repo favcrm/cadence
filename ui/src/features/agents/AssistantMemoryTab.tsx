@@ -153,6 +153,31 @@ export default function AssistantMemoryTab({
     setSaveError(null);
   };
 
+  const loadSaveConflict = async (target: string, draftText: string) => {
+    try {
+      const latest = await api.memberAssistMemoryGet();
+      setSnapshot(latest);
+      const refreshed = [...latest.files, ...latest.topics].find((e) => e.target === target);
+      const latestHist = latest.history.find((h) => h.target === target);
+      if (refreshed) {
+        setSaveConflict({
+          target,
+          serverText: refreshed.text,
+          serverSha: refreshed.sha,
+          draftText,
+          serverAuthor: latestHist ? actorLabel(latestHist.actor, t) : null,
+          serverAt: latestHist?.at ?? null,
+        });
+      } else {
+        setSaveConflict(null);
+        setConflict(t("This file changed on disk since you loaded it. Reload latest or discard your draft."));
+      }
+    } catch {
+      setSaveConflict(null);
+      setConflict(t("This file changed on disk since you loaded it. Reload latest or discard your draft."));
+    }
+  };
+
   const handleSave = async () => {
     if (!active || !writable || saving) return;
     setSaving(true);
@@ -169,26 +194,7 @@ export default function AssistantMemoryTab({
       onToast("ok", t("Saved {target}. Takes effect on the next turn.").replace("{target}", active.target));
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.code === "revision_conflict")) {
-        try {
-          const latest = await api.memberAssistMemoryGet();
-          setSnapshot(latest);
-          const refreshed = [...latest.files, ...latest.topics].find((e) => e.target === active.target);
-          const latestHist = latest.history.find((h) => h.target === active.target);
-          if (refreshed) {
-            setSaveConflict({
-              target: active.target,
-              serverText: refreshed.text,
-              serverSha: refreshed.sha,
-              draftText: editorText,
-              serverAuthor: latestHist ? actorLabel(latestHist.actor, t) : null,
-              serverAt: latestHist?.at ?? null,
-            });
-          } else {
-            setConflict(t("This file changed on disk since you loaded it. Reload latest or discard your draft."));
-          }
-        } catch {
-          setConflict(t("This file changed on disk since you loaded it. Reload latest or discard your draft."));
-        }
+        await loadSaveConflict(active.target, editorText);
       } else {
         setSaveError(err instanceof Error ? err.message : t("Could not save changes."));
       }
@@ -214,7 +220,11 @@ export default function AssistantMemoryTab({
         t("Saved {target}. Previous version kept in history for undo.").replace("{target}", resolvedTarget),
       );
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : t("Could not save changes."));
+      if (err instanceof ApiError && (err.status === 409 || err.code === "revision_conflict")) {
+        await loadSaveConflict(saveConflict.target, saveConflict.draftText);
+      } else {
+        setSaveError(err instanceof Error ? err.message : t("Could not save changes."));
+      }
     } finally {
       setSaving(false);
     }
@@ -356,11 +366,12 @@ export default function AssistantMemoryTab({
                 <section className="ap-mem-conflict" data-memory-conflict-card aria-label={t("Memory conflict resolution")}>
                   <div className="ap-mem-conflict-head">
                     <strong>{t("Memory conflict detected — choose which version to keep")}</strong>
-                    <span className="num">
-                      {t("Server rev")} {saveConflict.serverSha.slice(0, 12)}
-                      {saveConflict.serverAuthor ? ` · ${saveConflict.serverAuthor}` : ""}
-                      {saveConflict.serverAt ? ` · ${saveConflict.serverAt}` : ""}
-                    </span>
+                    <div className="ap-mem-conflict-meta num">
+                      <span>{t("Source")}: {t("Manual edit vs server revision")}</span>
+                      <span>{t("Created by")}: {saveConflict.serverAuthor ?? t("Unknown")}</span>
+                      <span>rev: {saveConflict.serverSha.slice(0, 12)}</span>
+                      {saveConflict.serverAt && <span>{saveConflict.serverAt}</span>}
+                    </div>
                   </div>
                   <div className="ap-mem-conflict-grid">
                     <div className="ap-mem-conflict-side">
@@ -386,6 +397,9 @@ export default function AssistantMemoryTab({
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {summary.truncated && (
+                    <div className="ap-mem-conflict-trunc">{t("Preview truncated")}</div>
                   )}
                   <div className="ap-mem-conflict-actions">
                     <Button
@@ -448,54 +462,68 @@ export default function AssistantMemoryTab({
       </section>
 
       <aside className="ap-mem-history" aria-label={t("Memory change history")}>
-        {replacementEntries.map((entry) => (
-          <section
-            key={`replace-${entry.id}`}
-            className="ap-mem-replace-card"
-            data-memory-replacement-card={entry.id}
-            aria-label={t("Recent fact replacement")}
-          >
-            <div className="ap-mem-hhead">
-              <strong className="ap-mem-hop">{t("Recent fact replacement")}</strong>
-              <span className="ap-mem-htarget num">{entry.target}</span>
-            </div>
-            <ul className="ap-mem-hdiff num">
-              {entry.removed.slice(0, 2).map((line, i) => (
-                <li key={`rr${i}`} className="ctx-diff-rem">
-                  − {line}
-                </li>
-              ))}
-              {entry.added.slice(0, 2).map((line, i) => (
-                <li key={`ra${i}`} className="ctx-diff-add">
-                  + {line}
-                </li>
-              ))}
-            </ul>
-            <div className="ap-mem-conflict-actions">
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() =>
-                  setDismissedReplacements((prev) => {
-                    const next = new Set(prev);
-                    next.add(entry.id);
-                    return next;
-                  })
-                }
-              >
-                {t("Keep New")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!writable || undoBusy !== null}
-                onClick={() => void handleUndo(entry)}
-              >
-                {undoBusy === entry.id ? t("Undoing…") : t("Keep Old (Undo)")}
-              </Button>
-            </div>
-          </section>
-        ))}
+        {replacementEntries.map((entry) => {
+          const extraLines = Math.max(0, entry.removed.length - 2) + Math.max(0, entry.added.length - 2);
+          return (
+            <section
+              key={`replace-${entry.id}`}
+              className="ap-mem-replace-card"
+              data-memory-replacement-card={entry.id}
+              aria-label={t("Recent fact replacement")}
+            >
+              <div className="ap-mem-hhead">
+                <strong className="ap-mem-hop">{t("Recent fact replacement")}</strong>
+                <span className="ap-mem-htarget num">{entry.target}</span>
+              </div>
+              <div className="ap-mem-conflict-meta num">
+                <span>{t("Source")}: {t("Assistant memory update")}</span>
+                <span>{t("Created by")}: {actorLabel(entry.actor, t)}</span>
+                <span>rev: {entry.id}</span>
+                <span className="ap-mem-htime">{entry.at}</span>
+              </div>
+              <ul className="ap-mem-hdiff num">
+                {entry.removed.slice(0, 2).map((line, i) => (
+                  <li key={`rr${i}`} className="ctx-diff-rem">
+                    − {line}
+                  </li>
+                ))}
+                {entry.added.slice(0, 2).map((line, i) => (
+                  <li key={`ra${i}`} className="ctx-diff-add">
+                    + {line}
+                  </li>
+                ))}
+              </ul>
+              {extraLines > 0 && (
+                <div className="ap-mem-conflict-trunc num">
+                  {t("+{n} more").replace("{n}", String(extraLines))}
+                </div>
+              )}
+              <div className="ap-mem-conflict-actions">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() =>
+                    setDismissedReplacements((prev) => {
+                      const next = new Set(prev);
+                      next.add(entry.id);
+                      return next;
+                    })
+                  }
+                >
+                  {t("Keep New")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!writable || undoBusy !== null}
+                  onClick={() => void handleUndo(entry)}
+                >
+                  {undoBusy === entry.id ? t("Undoing…") : t("Keep Old (Undo)")}
+                </Button>
+              </div>
+            </section>
+          );
+        })}
         <div className="ap-panel-h">
           <h3>{t("Recent changes")}</h3>
           <button type="button" className="ap-link" onClick={() => void load(true)}>

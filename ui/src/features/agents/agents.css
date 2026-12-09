@@ -485,6 +485,17 @@
   flex-wrap: wrap;
   gap: 0.45rem;
 }
+.ap-mem-conflict-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+}
+.ap-mem-conflict-trunc {
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+}
 @media (max-width: 680px) {
   .ap-mem-conflict-grid { grid-template-columns: minmax(0, 1fr); }
 }

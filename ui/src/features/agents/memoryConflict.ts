@@ -11,6 +11,7 @@ export interface MemorySaveConflict {
 }
 
 const PREVIEW_LINE_LIMIT = 16;
+const ASSISTANT_ACTOR_RE = /^(?:assistant(?::|\/|$)|assistants\/|agent(?::|\/))/i;
 
 export function findReplacementEntries(
   history: readonly MemberAssistantMemoryHistoryEntry[],
@@ -20,7 +21,7 @@ export function findReplacementEntries(
     (entry) =>
       !entry.undone_by &&
       entry.op !== "undo" &&
-      !entry.actor.startsWith("users/") &&
+      ASSISTANT_ACTOR_RE.test(entry.actor) &&
       entry.added.length > 0 &&
       entry.removed.length > 0 &&
       !dismissedIds.has(entry.id),
