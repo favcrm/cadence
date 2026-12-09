@@ -13,6 +13,17 @@ use super::schema::Take;
 use super::StoreConn;
 use super::{now, Sender, Store};
 
+/// Durable settlement of one exact PTY turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PtyReportState {
+    Awaiting,
+    Accepted,
+    Inactive,
+}
+
+/// The durable result marker written by a native PTY result report.
+pub const PTY_REPORT_VIA: &str = "pty_report";
+
 /// Proof of this Store's exact durable take, not merely a message id.
 /// Only the actor's take can produce this value; ordinary reads cannot.
 #[doc(hidden)]
@@ -617,6 +628,30 @@ fn row_index(row: &rusqlite::Row) -> rusqlite::Result<MessageIndex> {
 pub const ENQUEUE_BYTES: usize = 48_000;
 
 impl Store {
+    /// Read only the settlement state of the message bound to this exact turn.
+    pub fn pty_report_state(&self, id: &str, token: &str) -> Result<PtyReportState> {
+        let conn = self.conn();
+        let state: Option<i64> = conn
+            .query_row(
+                "SELECT CASE
+                    WHEN state='running' THEN 1
+                    WHEN state='completed' AND json_valid(result) THEN
+                        CASE WHEN json_extract(result, '$.via')=?3
+                                  AND json_extract(result, '$.turn_id')=?2
+                             THEN 2 ELSE 0 END
+                    ELSE 0
+                 END FROM messages WHERE id=?1 AND turn_id=?2",
+                params![id, token, PTY_REPORT_VIA],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(match state {
+            Some(1) => PtyReportState::Awaiting,
+            Some(2) => PtyReportState::Accepted,
+            _ => PtyReportState::Inactive,
+        })
+    }
+
     /// Enqueue a durable message. Client-supplied `id` makes retries of the
     /// exact same envelope idempotent; reusing an id with different content
     /// is a conflict, not a duplicate.

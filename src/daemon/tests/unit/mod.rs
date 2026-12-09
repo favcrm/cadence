@@ -566,6 +566,8 @@ mod continuity;
 mod job_inspection;
 mod lifecycle;
 mod misc;
+#[cfg(feature = "test-seam")]
+mod pty_snapshots;
 mod redaction;
 mod reporting;
 mod tasks;

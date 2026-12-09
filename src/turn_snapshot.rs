@@ -28,6 +28,8 @@ mod retention_tests;
 
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 pub const DEFAULT_MAX_SNAPSHOTS: usize = 50;
+const SNAPSHOT_STORE_BUSY: &str =
+    "snapshot store is busy with another capture or worktree operation";
 const EXCLUDE_PATTERNS: &[&str] = &[
     "node_modules/",
     "target/",
@@ -118,6 +120,10 @@ fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 fn lock_store(store_dir: &Path) -> Result<File> {
+    try_lock_store(store_dir)?.ok_or_else(|| Error::rejected(SNAPSHOT_STORE_BUSY))
+}
+
+fn try_lock_store(store_dir: &Path) -> Result<Option<File>> {
     let base = store_dir
         .parent()
         .ok_or_else(|| Error::rejected("snapshot store has no parent directory"))?;
@@ -133,10 +139,8 @@ fn lock_store(store_dir: &Path) -> Result<File> {
         // Keep this inode beside the store, including after a checkout is removed.
         .open(store_dir.with_extension("lock"))?;
     match lock.try_lock() {
-        Ok(()) => Ok(lock),
-        Err(TryLockError::WouldBlock) => Err(Error::rejected(
-            "snapshot store is busy with another capture or worktree operation",
-        )),
+        Ok(()) => Ok(Some(lock)),
+        Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(err)) => Err(err.into()),
     }
 }
@@ -429,6 +433,7 @@ fn safe_relative_path(canon_workdir: &Path, raw: &str) -> Result<PathBuf> {
 }
 
 /// Capture a pre-turn snapshot commit in the shadow repo.
+/// Contention defers the worker: its writes must not enter another turn's undo.
 pub fn capture_before(
     state_dir: &Path,
     workdir: &Path,
@@ -440,7 +445,8 @@ pub fn capture_before(
     let checkout = File::open(&workdir)?;
     let store_dir = store_dir_for(state_dir, &workdir);
     ensure_private_dir(&state_dir.join("turn-snapshots"))?;
-    let lock = lock_store(&store_dir)?;
+    let lock = try_lock_store(&store_dir)?
+        .ok_or_else(|| Error::GateRefused(SNAPSHOT_STORE_BUSY.into()))?;
     ensure_private_dir(&store_dir)?;
     let repo_dir = ensure_shadow_repo(&store_dir, &workdir, &lock)?;
     retention::resume(&store_dir, &workdir, &lock);

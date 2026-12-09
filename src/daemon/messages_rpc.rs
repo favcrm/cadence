@@ -2152,7 +2152,7 @@ impl Shared {
                 let message = if message.state == "running" {
                     let stored = json!({
                         "status": "completed", "text": text,
-                        "turn_id": token, "via": "pty_report",
+                        "turn_id": token, "via": store::PTY_REPORT_VIA,
                         "sha": sha,
                     });
                     let completion = if message.source == "app_run_dispatch" {
