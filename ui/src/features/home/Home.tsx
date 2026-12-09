@@ -84,6 +84,7 @@ import { CloudContentNotice, StreamBanner, ThreadTurn, time } from "./ThreadView
 import { formatElapsed } from "./turnText";
 import CredentialRequestList from "../connections/CredentialRequestCard";
 import { motionBehavior, reducedMotion } from "./scrollFollow";
+import { useQueuedTurnDispatcher } from "./useMidRunQueue";
 import { sendToMaster } from "./send";
 import SinceCard from "./SinceCard";
 import TodaysBriefCard from "./TodaysBriefCard";
@@ -1083,6 +1084,22 @@ function MasterHome({
   // turn runs. Never while the stream is down: that state is last known.
   const runningMessage = !stagingPaused && workingHere ? turnBar.stopMessage : null;
   const canStop = writeBlock === null && loaded && link === "live" && runningMessage !== null;
+  const isTurnBusy = canStop || activeTurn || master.data?.turn?.state === "working";
+  const midRunQueue = useQueuedTurnDispatcher({
+    busy: isTurnBusy,
+    blocked: writeBlock !== null,
+    conversationKey: attachDestination?.conversation,
+    onDispatch: (send) =>
+      sendToMaster(
+        send.body,
+        newMessageId(),
+        send.refs,
+        send.attachments,
+        attachDestination?.conversation,
+        undefined,
+        send.mediaRefs,
+      ).finally(() => engage()),
+  });
   const aheadHref = useConversationDestination(
     turnBar.kind === "queued" ? turnBar.aheadConversation : null,
     master.data,
@@ -1816,6 +1833,37 @@ function MasterHome({
               commands={offered}
               onSent={engage}
               stop={canStop ? { onStop: () => { if (runningMessage) runTurnCommand("stop", runningMessage); } } : null}
+              midRun={
+                canStop
+                  ? {
+                      queuedCount: midRunQueue.queuedCount,
+                      onClearQueue: midRunQueue.clear,
+                      onSteerNow: (send) =>
+                        sendToMaster(
+                          send.body,
+                          newMessageId(),
+                          send.refs,
+                          send.attachments,
+                          attachDestination?.conversation,
+                          undefined,
+                          send.mediaRefs,
+                        ).then(() => {}),
+                      onQueueNext: (send) => {
+                        midRunQueue.enqueue(send, newMessageId(), Date.now());
+                      },
+                      onSeparateTask: (send) =>
+                        sendToMaster(
+                          `/new ${send.body}`,
+                          newMessageId(),
+                          send.refs,
+                          send.attachments,
+                          attachDestination?.conversation,
+                          undefined,
+                          send.mediaRefs,
+                        ).then(() => {}),
+                    }
+                  : null
+              }
               textareaId={HOME_COMPOSER_ID}
               onArrowUpEmpty={turnBar.kind === "approval" && pendingPermission !== null ? focusApprovalBar : undefined}
               mentionCandidates={homeMentionCandidates}

@@ -5385,6 +5385,44 @@ button.refchip:hover {
   fill: currentColor;
   stroke: none;
 }
+.app-chat-midrun {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 0.45rem;
+  background: var(--color-ink-850);
+  color: var(--color-ink-100);
+  font-size: var(--text-label);
+}
+.app-chat-midrun-primary {
+  padding: 0.3rem 0.55rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.app-chat-midrun-toggle {
+  padding: 0.3rem 0.45rem;
+  border-left: 1px solid var(--color-ink-700);
+  color: var(--color-ink-400);
+}
+.app-chat-midrun-primary:hover:not(:disabled),
+.app-chat-midrun-toggle:hover:not(:disabled) {
+  background: var(--color-ink-800);
+  color: var(--color-ink-100);
+}
+.app-chat-midrun-menu {
+  bottom: calc(100% + 0.35rem);
+  top: auto;
+  right: 0;
+  min-width: 11rem;
+}
+.quick-choice-chip {
+  min-height: 44px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
 @media (max-width: 1023.98px) {
   .app-chat-send,
   .app-chat-attach {

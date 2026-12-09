@@ -6,6 +6,7 @@ import { plainFailure, type HomeNeed } from "./needs";
 import Button from "../../ui/Button";
 import { ReasonBlock } from "./PermissionCard";
 import { useTranslate } from "../../lib/locale";
+import QuickChoiceChips from "./QuickChoiceChips";
 
 /** What a blocked action says: one plain line, no command. */
 export const READ_ONLY_COPY = "You're viewing read-only.";
@@ -68,15 +69,7 @@ export default function AnswerForm({
         <p className="text-micro text-ink-500">{t(READ_ONLY_COPY)}</p>
       ) : (
         <>
-          {options.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {options.map((o) => (
-                <Button key={o} size="sm" disabled={busy} onClick={() => send(o)} title={`${t("answer")}: ${o}`}>
-                  {o}
-                </Button>
-              ))}
-            </div>
-          )}
+          <QuickChoiceChips choices={options} busy={busy} onPick={(val) => send(val)} />
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}

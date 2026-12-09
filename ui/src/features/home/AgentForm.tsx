@@ -6,6 +6,8 @@ import { carriesSecret } from "../app-shell/chat/directive";
 import { DateCalendarInput } from "../../ui/DateCalendarInput";
 import { localTimeZoneShort, type DateCalendarMode } from "../../ui/dateCalendarModel";
 import { TurnCard, type CardDensity, type CardTone } from "../../ui/TurnCard";
+import { parseQuickChoices } from "./midRunSteering";
+import QuickChoiceChips from "./QuickChoiceChips";
 import { resolveSurfaceRef, sendToMaster, SurfaceSenderContext } from "./send";
 import { newMessageId, type FormStatus, type ThreadEntry } from "./thread";
 import {
@@ -401,6 +403,20 @@ export default function AgentForm({
 
   const showReceipt = status.state === "sent" && answered?.known === true && inputs.length > 0;
   const buttonErr = primaryButton ? errors[primaryButton.id] : undefined;
+  const quickChoices = parseQuickChoices(entry.payload?.choices);
+  const sendQuickChoice = (choice: string) => {
+    if (disabled || sent.current) return;
+    sent.current = true;
+    if (sender) {
+      if (!surfaceRef) {
+        sent.current = false;
+        return;
+      }
+      sender.send(choice, message.current, surfaceRef);
+      return;
+    }
+    void sendToMaster(choice, message.current, [{ kind: "surface", id: String(entry.seq) }]);
+  };
 
   return (
     <TurnCard
@@ -459,6 +475,15 @@ export default function AgentForm({
           render(surface.comps.get("root"))
         )}
       </form>
+      {open && !block && quickChoices.length > 0 && (
+        <div className="mt-2">
+          <QuickChoiceChips
+            choices={quickChoices}
+            busy={disabled}
+            onPick={sendQuickChoice}
+          />
+        </div>
+      )}
       {status.state === "closed" && <p className="text-micro text-ink-500">{t("A newer message closed this form.")}</p>}
       {answered && !answered.known && <p className="text-micro text-ink-500">{t("Sent. Your answer is the message below.")}</p>}
     </TurnCard>
