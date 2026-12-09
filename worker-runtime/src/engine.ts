@@ -117,6 +117,7 @@ function registration(
     description: tool.description,
     parameters: tool.parameters as ToolRegistration["parameters"],
     ...(tool.replay === undefined ? {} : { replay: tool.replay }),
+    executionMode: tool.executionMode ?? "sequential",
     prepareArguments(input) {
       // Pi coerces arguments after this hook; enforce the host's original
       // schema before a value such as a fractional revision can be changed.

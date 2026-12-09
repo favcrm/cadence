@@ -1351,24 +1351,79 @@ function traceDigest(trace: ThreadItem[], t: (english: string) => string): { sum
   return { summary: formatTraceSummary(items, t), errors };
 }
 
-const EMPTY_ACTIVE_STEPS: readonly string[] = [];
+interface LiveStepRow {
+  readonly key: string;
+  readonly label: string;
+  readonly status: "running" | "done" | "error" | "refused";
+  readonly dur: string | null;
+}
 
-/** All open tool steps the turn is running right now, when the newest trace row is a tool.
- *  A later reasoning note means the tool round finished. Secret-bearing steps are omitted. */
-function runningTools(trace: ThreadItem[], t: (english: string) => string): readonly string[] {
+const EMPTY_ACTIVE_STEPS: readonly LiveStepRow[] = [];
+
+function formatLiveStepLabel(step: ToolStep, t: (english: string) => string): string {
+  const info = stepDisplay(step.call.text, step.summary, t, false);
+  if (info.known) {
+    return info.subject ? `${info.verb} · ${info.subject}` : info.verb;
+  }
+  return `${t("Running")} ${info.verb.charAt(0).toLowerCase()}${info.verb.slice(1)}`;
+}
+
+/** Active round steps shown under the collapsed trace head while tools are in flight.
+ *  In multi-step parallel rounds, completed siblings remain in place with status/duration
+ *  so rows never pop upward while slower siblings finish. Secret-bearing steps are omitted. */
+function activeRoundSteps(trace: ThreadItem[], t: (english: string) => string): readonly LiveStepRow[] {
   for (let i = trace.length - 1; i >= 0; i--) {
     const item = trace[i];
     if (item.type === "tools") {
-      const openSteps = toolSteps(item.entries).filter(
-        (step) => step.call.kind === "tool_call" && !step.done && !stepCarriesSecret(step),
-      );
-      if (openSteps.length === 0) return EMPTY_ACTIVE_STEPS;
-      return openSteps.map((step) => {
-        const info = stepDisplay(step.call.text, step.summary, t, false);
-        if (info.known) {
-          return info.subject ? `${info.verb} · ${info.subject}…` : `${info.verb}…`;
+      const steps = toolSteps(item.entries);
+      const byCallSeq = new Map<number, ToolStep>();
+      const byResultSeq = new Map<number, ToolStep>();
+      for (const step of steps) {
+        byCallSeq.set(step.call.seq, step);
+        if (step.result) byResultSeq.set(step.result.seq, step);
+      }
+      const openCalls = new Set<ToolStep>();
+      let wave: ToolStep[] = [];
+      for (const entry of item.entries) {
+        if (entry.kind === "tool_call") {
+          const step = byCallSeq.get(entry.seq);
+          if (!step) continue;
+          if (openCalls.size === 0) wave = [];
+          wave.push(step);
+          openCalls.add(step);
+        } else if (entry.kind === "tool_result") {
+          const step = byResultSeq.get(entry.seq);
+          if (step) openCalls.delete(step);
         }
-        return `${t("Running")} ${info.verb.charAt(0).toLowerCase()}${info.verb.slice(1)}`;
+      }
+      const visible = wave.filter((step) => step.call.kind === "tool_call" && !stepCarriesSecret(step));
+      if (!visible.some((step) => !step.done)) return EMPTY_ACTIVE_STEPS;
+      if (visible.length === 1) {
+        const only = visible[0]!;
+        return [{
+          key: only.id ?? `call-${only.call.seq}`,
+          label: `${formatLiveStepLabel(only, t)}…`,
+          status: "running",
+          dur: null,
+        }];
+      }
+      return visible.map((step) => {
+        const status: LiveStepRow["status"] = !step.done
+          ? "running"
+          : step.refused
+            ? "refused"
+            : step.error
+              ? "error"
+              : "done";
+        const dur = step.done && step.result
+          ? formatStepDuration(stampMs(step.call.created), stampMs(step.result.created), t)?.label ?? null
+          : null;
+        return {
+          key: step.id ?? `call-${step.call.seq}`,
+          label: formatLiveStepLabel(step, t),
+          status,
+          dur,
+        };
       });
     }
     if (item.type === "thinking" || item.type === "commentary") return EMPTY_ACTIVE_STEPS;
@@ -1528,7 +1583,7 @@ const TurnTrace = memo(function TurnTrace({
   failed: boolean;
   answered: boolean;
   density?: Density;
-  activeSteps?: readonly string[];
+  activeSteps?: readonly LiveStepRow[];
 }) {
   const t = useTranslate();
   useContext(TraceRenderObserverContext)?.();
@@ -1565,21 +1620,50 @@ const TurnTrace = memo(function TurnTrace({
         {capturedSteps.length >= 2 && <MakeSkillButton steps={capturedSteps} />}
       </div>
       {running && !open && activeSteps.length === 1 && (
-        <div className="turntrace-live-step" data-waiting={paused || undefined}><span className="truncate">{activeSteps[0]}</span></div>
+        <div className="turntrace-live-step" data-waiting={paused || undefined}><span className="truncate">{activeSteps[0]!.label}</span></div>
       )}
-      {running && !open && activeSteps.length > 1 && (
-        <div className="turntrace-live-step" data-waiting={paused || undefined} data-parallel={activeSteps.length}>
-          <div className="turntrace-live-rows">
-            <span className="turntrace-live-badge num">{activeSteps.length} {t("parallel")}</span>
-            {activeSteps.slice(0, 3).map((label, idx) => (
-              <span key={`${idx}-${label}`} className="turntrace-live-row truncate">{label}</span>
-            ))}
-            {activeSteps.length > 3 && (
-              <span className="turntrace-live-more num">+{activeSteps.length - 3} {t("more")}</span>
-            )}
+      {running && !open && activeSteps.length > 1 && (() => {
+        const openCount = activeSteps.filter((step) => step.status === "running").length;
+        const badgeText =
+          openCount < activeSteps.length
+            ? `${openCount}/${activeSteps.length} ${t("running")} · ${t("parallel")}`
+            : `${activeSteps.length} ${t("parallel")}`;
+        return (
+          <div className="turntrace-live-step" data-waiting={paused || undefined} data-parallel={activeSteps.length}>
+            <div className="turntrace-live-rows">
+              <span className="turntrace-live-badge num">{badgeText}</span>
+              {activeSteps.slice(0, 4).map((step) => {
+                const markCls =
+                  step.status === "running"
+                    ? "step-live"
+                    : step.status === "refused"
+                      ? "text-warn"
+                      : step.status === "error"
+                        ? "text-fail"
+                        : "text-ok";
+                const markChar =
+                  step.status === "running"
+                    ? "◌"
+                    : step.status === "refused"
+                      ? "⊘"
+                      : step.status === "error"
+                        ? "✕"
+                        : "✓";
+                return (
+                  <span key={step.key} className="turntrace-live-row" data-step-status={step.status}>
+                    <span aria-hidden className={`turntrace-live-mark ${markCls}`}>{markChar}</span>
+                    <span className="turntrace-live-label">{step.label}</span>
+                    {step.dur !== null && <span className="turntrace-live-dur num">{step.dur}</span>}
+                  </span>
+                );
+              })}
+              {activeSteps.length > 4 && (
+                <span className="turntrace-live-more num">+{activeSteps.length - 4} {t("more")}</span>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
       <div className="steps-body" id={id} inert={!open} aria-hidden={!open}>
         <div className="turntrace-wrap">
           <ol className="turntrace-list">
@@ -1629,7 +1713,15 @@ const TurnTrace = memo(function TurnTrace({
   const nextSteps = next.activeSteps ?? EMPTY_ACTIVE_STEPS;
   return (
     prevSteps.length === nextSteps.length &&
-    prevSteps.every((step, index) => step === nextSteps[index])
+    prevSteps.every((step, index) => {
+      const nextStep = nextSteps[index]!;
+      return (
+        step.key === nextStep.key &&
+        step.label === nextStep.label &&
+        step.status === nextStep.status &&
+        step.dur === nextStep.dur
+      );
+    })
   );
 });
 
@@ -1913,7 +2005,7 @@ export function ThreadTurn({
   const { traceMeta, hasTrace, headAt, startMs, elapsed } = useMemo(() => {
     const meta = new Map<
       string,
-      { steps: number; digest: { summary: string; errors: number }; activeSteps: readonly string[] }
+      { steps: number; digest: { summary: string; errors: number }; activeSteps: readonly LiveStepRow[] }
     >();
     let firstIntroEntry: ThreadEntry | undefined;
     let lastTraceKey: string | null = null;
@@ -1939,7 +2031,7 @@ export function ThreadTurn({
       const lastSeg = segments.find((seg) => seg.key === lastTraceKey);
       const lastEntry = meta.get(lastTraceKey);
       if (lastSeg?.kind === "trace" && lastEntry) {
-        lastEntry.activeSteps = runningTools(lastSeg.items, t);
+        lastEntry.activeSteps = activeRoundSteps(lastSeg.items, t);
       }
     }
     const sMs = startedAt ?? stampMs(firstIntroEntry?.created);

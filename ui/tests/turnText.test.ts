@@ -240,7 +240,7 @@ check(done.includes("4111111111111111"), "a number is never a token");
 }
 
 // Every string the turn renders has a written-Chinese entry (Browser QA found "in the canvas" untranslated).
-for (const key of ["in the canvas", "1 result", "{n} results", "Copy ID", "{s}s", "{m}m {s}s", "{h}h {m}m", "Today", "Yesterday", "Use an app", "Save an artifact", "Delivery unconfirmed", "Assistant could not finish this turn", "Worked for", "Waiting for approval", "Run JavaScript", "Classify text", "Propose a reminder", "List projects", "Looked up {n} tools", "Looked up a tool", "{a} and {b}", "{a}, {b}, and {c}", "App", "Operation", "Formatted", "Raw JSON"])
+for (const key of ["in the canvas", "1 result", "{n} results", "Copy ID", "{s}s", "{m}m {s}s", "{h}h {m}m", "Today", "Yesterday", "Use an app", "Save an artifact", "Delivery unconfirmed", "Assistant could not finish this turn", "Worked for", "Waiting for approval", "Run JavaScript", "Classify text", "Propose a reminder", "List projects", "Looked up {n} tools", "Looked up a tool", "{a} and {b}", "{a}, {b}, and {c}", "App", "Operation", "Formatted", "Raw JSON", "running", "parallel", "more"])
   check(translateUiText(key, "zh-TW") !== key, `zh-TW has "${key}"`);
 
 // formatStepDuration: slow >= 1s flag + localized drawer labels
@@ -291,6 +291,31 @@ check(formatStepDuration(1000, 66000)?.label === "1m 5s" && formatStepDuration(1
       (s) => s,
     ) === "Looked up 2 tools and Propose a reminder",
     "formatTraceSummary produces natural English summary",
+  );
+
+  // Namespaced tools (`ns:action`) and `app_call` `{ app, action }` stay humanized with redaction preserved.
+  const nsInvoice = stepDisplay('crm:invoices_list {"bucket":">30d"}', "crm:invoices_list", (s) => s);
+  check(
+    nsInvoice.verb === "Invoices list" &&
+      nsInvoice.subject === "crm" &&
+      nsInvoice.known === true &&
+      nsInvoice.category === "app" &&
+      nsInvoice.groupKey === "crm:invoices_list",
+    "namespaced crm:invoices_list splits namespace subject and humanized verb",
+  );
+  const nsMail = stepDisplay('mail:list_threads {"query":"billing"}', "mail:list_threads", (s) => s);
+  check(
+    nsMail.verb === "List threads" && nsMail.subject === "mail · billing" && nsMail.category === "message",
+    "namespaced mail:list_threads classifies as message and appends query",
+  );
+  check(
+    toolSubject('app_call {"app":"crm","action":"list_invoices"}') === "crm · list_invoices",
+    "app_call with app and action formats combined subject",
+  );
+  const nsSecret = stepDisplay('crm:invoices_list {"confirm_token":"SEC-1"}', "crm:invoices_list", (s) => s, true);
+  check(
+    nsSecret.verb === "Invoices list" && nsSecret.subject === "" && !nsSecret.verb.includes("SEC-1"),
+    "namespaced secret call omits subject and argument values",
   );
 }
 
