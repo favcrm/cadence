@@ -84,11 +84,7 @@ import { CloudContentNotice, StreamBanner, ThreadTurn, time } from "./ThreadView
 import { formatElapsed } from "./turnText";
 import CredentialRequestList from "../connections/CredentialRequestCard";
 import { motionBehavior, reducedMotion } from "./scrollFollow";
-import {
-  dequeueNextOnIdle,
-  enqueueNextTurn,
-  type QueuedSteeringItem,
-} from "./midRunSteering";
+import { useQueuedTurnDispatcher } from "./useMidRunQueue";
 import { sendToMaster } from "./send";
 import SinceCard from "./SinceCard";
 import TodaysBriefCard from "./TodaysBriefCard";
@@ -1088,8 +1084,22 @@ function MasterHome({
   // turn runs. Never while the stream is down: that state is last known.
   const runningMessage = !stagingPaused && workingHere ? turnBar.stopMessage : null;
   const canStop = writeBlock === null && loaded && link === "live" && runningMessage !== null;
-  const [queuedNext, setQueuedNext] = useState<QueuedSteeringItem[]>([]);
-  const dispatchedQueueIds = useRef<Set<string>>(new Set());
+  const isTurnBusy = canStop || activeTurn || master.data?.turn?.state === "working";
+  const midRunQueue = useQueuedTurnDispatcher({
+    busy: isTurnBusy,
+    blocked: writeBlock !== null,
+    conversationKey: attachDestination?.conversation,
+    onDispatch: (send) =>
+      sendToMaster(
+        send.body,
+        newMessageId(),
+        send.refs,
+        send.attachments,
+        attachDestination?.conversation,
+        undefined,
+        send.mediaRefs,
+      ).finally(() => engage()),
+  });
   const aheadHref = useConversationDestination(
     turnBar.kind === "queued" ? turnBar.aheadConversation : null,
     master.data,
@@ -1473,26 +1483,6 @@ function MasterHome({
 
   const focusApprovalBar = useCallback(() => focusApprovalBarIn(dockRef.current), []);
 
-  useEffect(() => {
-    if (canStop || activeTurn || writeBlock !== null || queuedNext.length === 0) return;
-    const { head, rest } = dequeueNextOnIdle(queuedNext, dispatchedQueueIds.current);
-    if (!head) {
-      if (queuedNext.length > 0) setQueuedNext([]);
-      return;
-    }
-    dispatchedQueueIds.current.add(head.id);
-    setQueuedNext(rest);
-    void sendToMaster(
-      head.send.body,
-      newMessageId(),
-      head.send.refs,
-      head.send.attachments,
-      attachDestination?.conversation,
-      undefined,
-      head.send.mediaRefs,
-    ).finally(() => engage());
-  }, [canStop, activeTurn, writeBlock, queuedNext, attachDestination?.conversation, engage]);
-
   const rejectAndReplyDraft = useCallback(
     (command: string) => {
       if (effectiveReadOnly) return;
@@ -1846,8 +1836,8 @@ function MasterHome({
               midRun={
                 canStop
                   ? {
-                      queuedCount: queuedNext.length,
-                      onClearQueue: () => setQueuedNext([]),
+                      queuedCount: midRunQueue.queuedCount,
+                      onClearQueue: midRunQueue.clear,
                       onSteerNow: (send) =>
                         sendToMaster(
                           send.body,
@@ -1859,9 +1849,7 @@ function MasterHome({
                           send.mediaRefs,
                         ).then(() => {}),
                       onQueueNext: (send) => {
-                        setQueuedNext((prev) =>
-                          enqueueNextTurn(prev, send, newMessageId(), Date.now()),
-                        );
+                        midRunQueue.enqueue(send, newMessageId(), Date.now());
                       },
                       onSeparateTask: (send) =>
                         sendToMaster(
