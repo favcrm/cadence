@@ -6398,7 +6398,7 @@ Object.assign(zhTW, {
   "Run dry-run check": "執行乾跑檢查",
   "Running dry-run…": "乾跑驗證中…",
   "Run a dry-run safety check for revision {n} before approving.": "批核前請先為第 {n} 版執行乾跑安全檢查。",
-  "Look-only dry-run (dry_run: true): external WABA and Email sends stay hard-blocked.": "唯讀乾跑模式（dry_run: true）：外部 WABA 及電郵發送已硬性鎖定。",
+  "Look-only check (dry_run: true): validates package and scopes locally without sending WABA or Email messages.": "唯讀檢查（dry_run: true）：只於本地驗證套件與權限範圍，不會實際發出 WABA 或電郵訊息。",
   "Reads: Workspace guidance only": "讀取：僅限工作區指引",
   "Reads: Wiki": "讀取：Wiki",
   "Reads: CRM": "讀取：CRM",

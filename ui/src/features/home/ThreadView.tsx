@@ -373,10 +373,10 @@ function StepsGroup({ entries, density = "full" }: { entries: ThreadEntry[]; den
   const canCaptureSkill = !running && failed === 0 && refused === 0 && completedSteps.length >= 2;
   return (
     <div className="steps min-w-0" data-kind="tools" data-density={density} data-open={open || undefined}>
-      <div className="steps-head-row flex items-center justify-between gap-2 min-w-0">
+      <div className="steps-head-row flex flex-wrap items-center justify-between gap-2 min-w-0">
         <button
           type="button"
-          className="steps-head flex-1"
+          className="steps-head flex-1 min-w-0"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
         >
@@ -1463,8 +1463,8 @@ const TurnTrace = memo(function TurnTrace({
           : answered ? t("Finished") : t("Reasoning");
   return (
     <div className="steps turntrace min-w-0" data-kind="turn-trace" data-density={density} data-open={open || undefined} data-running={running || undefined}>
-      <div className="steps-head-row flex items-center justify-between gap-2 min-w-0">
-        <button type="button" className="steps-head turntrace-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
+      <div className="steps-head-row flex flex-wrap items-center justify-between gap-2 min-w-0">
+        <button type="button" className="steps-head turntrace-head min-w-0" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
           <TraceStatusIcon state={status} />
           <span className={`turntrace-title shrink-0 ${running && !paused ? "turntrace-shimmer" : ""}`}>{title}</span>
           {summary !== "" && <span className="turntrace-summary truncate min-w-0" title={summary}>· {summary}</span>}

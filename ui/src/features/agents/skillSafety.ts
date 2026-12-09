@@ -29,50 +29,20 @@ export interface SkillStaticScan {
 
 export type DryRunStatus = "passed" | "failed";
 
-export interface DryRunAdapterGuard {
-  adapter: "waba" | "email";
-  status: "blocked";
-  reason: string;
-}
-
 export interface SkillDryRunReceipt {
   status: DryRunStatus;
   revision: number;
   digest: string;
   dryRun: true;
-  blockedAdapters: readonly ("waba" | "email")[];
-  adapterGuards: DryRunAdapterGuard[];
   checkedAt: number;
   summary: string;
   failures: string[];
 }
 
-export const DRY_RUN_BLOCKED_ADAPTERS = ["waba", "email"] as const;
-
 const INTERNAL_HOST_SUFFIXES = [".cadencecloud.app", ".agenticos.internal"];
 const INTERNAL_EXACT_HOSTS = new Set(["cadencecloud.app", "localhost", "127.0.0.1", "::1", "0.0.0.0", "example.com", "example.org"]);
 
 const IDENTITY = (s: string) => s;
-
-/**
- * Runtime dry-run guard: hard-blocks external send adapters (`waba`, `email`) whenever
- * `dry_run: true`, preventing accidental live customer communication during verification.
- */
-export function guardExternalSendInDryRun(
-  adapter: string,
-  opts: { dry_run: boolean },
-): { allowed: true } | { allowed: false; code: "dry_run_outbound_blocked"; reason: string } {
-  if (!opts.dry_run) return { allowed: true };
-  const norm = adapter.trim().toLowerCase();
-  if (norm === "waba" || norm === "whatsapp" || norm === "email" || norm === "gmail" || norm === "smtp") {
-    return {
-      allowed: false,
-      code: "dry_run_outbound_blocked",
-      reason: "External send adapter blocked during dry-run verification.",
-    };
-  }
-  return { allowed: true };
-}
 
 function slugifySkillName(raw: string): string {
   const cleaned = raw
@@ -290,8 +260,8 @@ export function scanWorkspaceSkill(files: Record<string, string>): SkillStaticSc
 }
 
 /**
- * Run Look-Only Verification (`dry_run: true`) against static scan + hard outbound adapter guards.
- * Produces a receipt pinned to `(revision, digest)` that must match before approval unlocks.
+ * Run Look-Only Verification (`dry_run: true`) validating package structure and safety scan locally
+ * with no external network or outbound send execution. Produces a receipt pinned to `(revision, digest)`.
  */
 export function runSkillDryRunVerification(input: {
   name: string;
@@ -300,6 +270,9 @@ export function runSkillDryRunVerification(input: {
   files: Record<string, string>;
 }): SkillDryRunReceipt {
   const failures: string[] = [];
+  if (input.digest.trim() === "") {
+    failures.push("Revision digest is required for dry-run verification.");
+  }
   const skillMd = input.files["SKILL.md"];
   if (!skillMd || stripFrontmatter(skillMd).trim() === "") {
     failures.push("SKILL.md must include non-empty instructions.");
@@ -310,26 +283,15 @@ export function runSkillDryRunVerification(input: {
     failures.push(`Blocked safety directive detected: ${directive}`);
   }
 
-  const adapterGuards: DryRunAdapterGuard[] = DRY_RUN_BLOCKED_ADAPTERS.map((adapter) => {
-    const check = guardExternalSendInDryRun(adapter, { dry_run: true });
-    if (check.allowed) {
-      failures.push(`Expected ${adapter} outbound adapter to be blocked in dry-run mode.`);
-      return { adapter, status: "blocked", reason: "Unexpectedly allowed" };
-    }
-    return { adapter, status: "blocked", reason: check.reason };
-  });
-
   const passed = failures.length === 0;
   return {
     status: passed ? "passed" : "failed",
     revision: input.revision,
     digest: input.digest,
     dryRun: true,
-    blockedAdapters: DRY_RUN_BLOCKED_ADAPTERS,
-    adapterGuards,
     checkedAt: Date.now(),
     summary: passed
-      ? `Dry-run passed for ${input.name} rev ${input.revision} (WABA & Email sends blocked).`
+      ? `Dry-run passed for ${input.name} rev ${input.revision} (look-only local validation).`
       : `Dry-run failed for ${input.name} rev ${input.revision}: ${failures[0]}`,
     failures,
   };
@@ -350,8 +312,8 @@ export function clearSkillDryRunReceipts(): void {
 }
 
 /**
- * Enforce revision-pinned dry-run completion before a draft skill may transition to approved/active.
- * Any revision bump or digest change invalidates prior dry-run receipts until re-verified.
+ * Enforce fail-closed revision and digest pinning before a draft skill may transition to approved/active.
+ * Missing or empty digests are rejected even if status/revision match.
  */
 export function isDryRunPassedForRevision(
   skill: WorkspaceSkillSummary,
@@ -359,10 +321,14 @@ export function isDryRunPassedForRevision(
   digest: string,
   localReceipt?: SkillDryRunReceipt | null,
 ): boolean {
+  const expectedDigest = digest.trim();
+  if (expectedDigest === "") return false;
   if (
     skill.last_dry_run_status === "passed" &&
     skill.last_dry_run_revision === revision &&
-    (!skill.last_dry_run_digest || skill.last_dry_run_digest === digest)
+    typeof skill.last_dry_run_digest === "string" &&
+    skill.last_dry_run_digest.trim() !== "" &&
+    skill.last_dry_run_digest === expectedDigest
   ) {
     return true;
   }
@@ -371,6 +337,7 @@ export function isDryRunPassedForRevision(
     receipt &&
       receipt.status === "passed" &&
       receipt.revision === revision &&
-      receipt.digest === digest,
+      receipt.digest.trim() !== "" &&
+      receipt.digest === expectedDigest,
   );
 }

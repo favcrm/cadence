@@ -71,7 +71,6 @@ async function main() {
   const {
     buildSkillDraftFromSteps,
     clearSkillDryRunReceipts,
-    guardExternalSendInDryRun,
     isDryRunPassedForRevision,
     runSkillDryRunVerification,
     scanWorkspaceSkill,
@@ -106,23 +105,14 @@ async function main() {
   assert(scan.externalHosts.includes("api.partner-vendor.com"), "extracts external HTTP host");
   assert(scan.blockedDirectives.length === 0, "safe skill has zero blocked directives");
 
-  // 3. guardExternalSendInDryRun hard-blocks waba and email when dry_run=true
-  const wabaGuard = guardExternalSendInDryRun("waba", { dry_run: true });
-  const emailGuard = guardExternalSendInDryRun("email", { dry_run: true });
-  const wikiGuard = guardExternalSendInDryRun("wiki.read", { dry_run: true });
-  assert(!wabaGuard.allowed && wabaGuard.code === "dry_run_outbound_blocked", "waba send hard-blocked in dry_run");
-  assert(!emailGuard.allowed && emailGuard.code === "dry_run_outbound_blocked", "email send hard-blocked in dry_run");
-  assert(wikiGuard.allowed, "read adapter allowed during dry_run");
-  assert(guardExternalSendInDryRun("waba", { dry_run: false }).allowed, "live sends unaffected when dry_run=false");
-
-  // 4. Dry-run verification passes valid draft for exact rev+digest, invalidates on rev bump, fails bypass
+  // 3. Dry-run verification fails closed without matching non-empty digest & rejects bypass directives
   const passReceipt = runSkillDryRunVerification({
     name: "invoice-check",
     revision: 1,
     digest: "d1",
     files: { "SKILL.md": "---\ndescription: Check invoices\n---\n1. Read Wiki.\n2. Stage reply." },
   });
-  assert(passReceipt.status === "passed" && passReceipt.blockedAdapters.includes("waba"), "dry-run passes clean SOP");
+  assert(passReceipt.status === "passed" && passReceipt.dryRun === true, "dry-run passes clean SOP");
   const baseSkill: WorkspaceSkillSummary = {
     name: "invoice-check",
     latest_revision: 1,
@@ -135,6 +125,22 @@ async function main() {
   };
   assert(isDryRunPassedForRevision(baseSkill, 1, "d1", passReceipt), "receipt matches rev 1 + d1");
   assert(!isDryRunPassedForRevision({ ...baseSkill, latest_revision: 2, latest_digest: "d2" }, 2, "d2", passReceipt), "revision bump invalidates old receipt");
+  assert(
+    !isDryRunPassedForRevision({ ...baseSkill, last_dry_run_status: "passed", last_dry_run_revision: 1 }, 1, "d1", null),
+    "server dry-run status without last_dry_run_digest fails closed",
+  );
+  assert(
+    !isDryRunPassedForRevision({ ...baseSkill, last_dry_run_status: "passed", last_dry_run_revision: 1, last_dry_run_digest: "" }, 1, "d1", null),
+    "server dry-run status with empty digest fails closed",
+  );
+  assert(
+    !isDryRunPassedForRevision({ ...baseSkill, last_dry_run_status: "passed", last_dry_run_revision: 1, last_dry_run_digest: "other" }, 1, "d1", null),
+    "server dry-run status with mismatched digest fails closed",
+  );
+  assert(
+    isDryRunPassedForRevision({ ...baseSkill, last_dry_run_status: "passed", last_dry_run_revision: 1, last_dry_run_digest: "d1" }, 1, "d1", null),
+    "server dry-run status unlocks when revision and non-empty digest both match",
+  );
 
   const failReceipt = runSkillDryRunVerification({
     name: "unsafe-skill",
@@ -144,13 +150,13 @@ async function main() {
   });
   assert(failReceipt.status === "failed" && failReceipt.failures.length > 0, "bypass/@guard violation fails dry-run");
 
-  // 5. ThreadView "Make this a Skill" button renders for >=2 completed steps, hidden when <2 or running
+  // 4. ThreadView "Make this a Skill" button renders for >=2 completed steps, hidden when <2 or running (microtask flush, zero timers)
   const flush = async () => {
-    for (let i = 0; i < 6; i++) {
-      await React.act(async () => {
-        await new Promise((r) => setTimeout(r, 0));
-      });
-    }
+    await React.act(async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+    });
   };
 
   const host = document.createElement("div");

@@ -173,7 +173,7 @@ export function SkillSafetyPanel({
 
       <div className="sk-safety-foot">
         <p className="rc-note">
-          {t("Look-only dry-run (dry_run: true): external WABA and Email sends stay hard-blocked.")}
+          {t("Look-only check (dry_run: true): validates package and scopes locally without sending WABA or Email messages.")}
         </p>
         {!dryRunPassed && canRunDryRun && (
           <Button
