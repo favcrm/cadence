@@ -26,6 +26,7 @@
 //! Nothing here writes: tracker writes still go through `issue::write`,
 //! daemon writes through their RPCs.
 
+use std::cell::OnceCell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -159,6 +160,18 @@ impl Model {
 struct Entry {
     stamp: u64,
     loaded: Option<(board::Issue, String)>,
+    // The issue is immutable until refresh replaces the entire stamped entry.
+    overview_fp: OnceCell<u64>,
+}
+
+impl Entry {
+    fn overview_fp(&self) -> u64 {
+        *self.overview_fp.get_or_init(|| {
+            self.loaded
+                .as_ref()
+                .map_or(0, |(issue, _)| overview_issue_fp(issue))
+        })
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -334,14 +347,7 @@ fn overview_inputs_fp(pm: &Pm, tracker: &Tracker, delivery: u64) -> u64 {
     let mut parts: Vec<(String, u64)> = tracker
         .entries
         .iter()
-        .map(|(key, entry)| {
-            let fp = entry
-                .loaded
-                .as_ref()
-                .map(|(issue, _)| overview_issue_fp(issue))
-                .unwrap_or(0);
-            (key.clone(), fp)
-        })
+        .map(|(key, entry)| (key.clone(), entry.overview_fp()))
         .collect();
     parts.sort();
     let mut h = DefaultHasher::new();
@@ -405,7 +411,14 @@ impl Tracker {
                     let rev = issue_write::issue_rev(&issue.dir).unwrap_or_default();
                     (issue, rev)
                 });
-                self.entries.insert(key, Entry { stamp, loaded });
+                self.entries.insert(
+                    key,
+                    Entry {
+                        stamp,
+                        loaded,
+                        overview_fp: OnceCell::new(),
+                    },
+                );
                 changed = true;
             }
         }
@@ -3223,6 +3236,56 @@ mod tests {
             overview_issue_fp(&intake_retitled),
             "an intake row renders its title"
         );
+    }
+
+    #[test]
+    fn warm_overview_inputs_follow_issue_replacements_and_removal() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut pm = Pm::init(&tmp.path().join("pm")).unwrap();
+        issue_write::project_add(&pm, "cadence", "CAD", &[], &[], &[], None).unwrap();
+        let notes = tmp.path().join("notes");
+        std::fs::create_dir(&notes).unwrap();
+        pm.config.notes_dir = notes.to_str().unwrap().into();
+
+        let dir = pm.dir.join("cadence/CAD-1");
+        std::fs::create_dir(&dir).unwrap();
+        let replace_issue = |title: &str, status: &str, tags: &str| {
+            let next = dir.join("next.md");
+            std::fs::write(
+                &next,
+                format!(
+                    "---\nid: CAD-1\ntitle: {title}\nstatus: {status}\npriority: P2\n\
+                     created: 2026-01-01T00:00:00Z\ntags: {tags}\n---\n\nbody\n"
+                ),
+            )
+            .unwrap();
+            std::fs::rename(next, dir.join("issue.md")).unwrap();
+        };
+        let read_inputs = |tracker: &mut Tracker| {
+            tracker.refresh(&pm.dir, Instant::now());
+            overview_inputs_fp(&pm, tracker, 0)
+        };
+        let mut tracker = Tracker::default();
+
+        replace_issue("ordinary title", "doing", "[]");
+        let first = read_inputs(&mut tracker);
+        replace_issue("ordinary rename", "doing", "[]");
+        assert_eq!(read_inputs(&mut tracker), first);
+
+        replace_issue("ordinary rename", "backlog", "[]");
+        let backlogged = read_inputs(&mut tracker);
+        assert_ne!(backlogged, first);
+        replace_issue("intake title", "backlog", "[intake]");
+        let intake = read_inputs(&mut tracker);
+        replace_issue("renamed intake", "backlog", "[intake]");
+        let renamed = read_inputs(&mut tracker);
+        assert_ne!(renamed, intake);
+
+        std::fs::write(notes.join("note.md"), "test note").unwrap();
+        let noted = read_inputs(&mut tracker);
+        assert_ne!(noted, renamed);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_ne!(read_inputs(&mut tracker), noted);
     }
 
     #[test]
