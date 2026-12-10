@@ -214,8 +214,8 @@ one line per step (`[ OK ]`, `[FAIL] name: exit N`, `[SKIP] name: why`):
 
 1. `cargo fmt --all -- --check` (always);
 2. `scripts/split-doctor-host --check` (live source inventory);
-3. `cargo clippy --all-targets --locked -- -D warnings`, then the same with
-   `--features test-seam`, when Rust or Cargo files changed;
+3. `scripts/ci-clippy`, then `scripts/ci-clippy --test-seam`, when Rust, Cargo,
+   or Clippy policy changed (Cargo's default packages and the private fixture);
 4. `bun run --cwd ui typecheck` when `ui/` changed;
 5. the active Python test commands that CI's `fmt` job runs, when `scripts/`,
    `.github/` or `tests/scripts/` changed;
@@ -249,9 +249,8 @@ To bump the pin, in one PR:
 
 1. Edit `channel` in `rust-toolchain.toml` and nothing else for the
    version. `rustup toolchain install` the new version locally.
-2. Run `cargo clippy --all-targets --locked -- -D warnings` (and again
-   with `--features test-seam`) plus `cargo fmt --all -- --check`, and fix
-   every new lint or format change in the same PR.
+2. Run `scripts/ci-clippy`, `scripts/ci-clippy --test-seam`, and
+   `cargo fmt --all -- --check`. Fix every new lint or format change in the same PR.
 3. Run `scripts/pre-push`. The PR touches `rust-toolchain.toml`, so expect
    it to be reviewed like any other CI change.
 

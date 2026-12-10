@@ -253,6 +253,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadence-board-assertion-fixture"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "cadence-agent",
+ "serde_json",
+]
+
+[[package]]
 name = "cadence-cli"
 version = "0.2.5"
 dependencies = [

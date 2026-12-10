@@ -300,11 +300,11 @@ jobs:
         with:
           shared-key: gc2
           save-if: false
-      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: scripts/ci-clippy
         if: ${{ needs.change-scope.outputs.rust != 'false' }}
       # CAD-482: the test seam's gated code is dead to a default clippy
       # run — lint the feature-on shape too so it cannot rot.
-      - run: cargo clippy --all-targets --locked --features test-seam -- -D warnings
+      - run: scripts/ci-clippy --test-seam
         if: ${{ needs.change-scope.outputs.rust != 'false' }}
 
   build:
@@ -351,12 +351,12 @@ jobs:
         if: ${{ needs.change-scope.outputs.rust != 'false' && needs.change-scope.outputs.build != 'false' && github.event_name == 'pull_request' }}
       - run: cargo build --profile ci --locked
         if: ${{ needs.change-scope.outputs.rust != 'false' && needs.change-scope.outputs.build != 'false' && github.event_name != 'pull_request' }}
-      # CAD-2153/CAD-2721: check the platform fixture with the production
-      # verifier without compiling the library test harness. The scheduled
-      # library test calls the same assertions.
+      # The private fixture target reuses the normal verifier without
+      # bringing in the old example's dev dependencies. The scheduled
+      # library test still calls the same assertions.
       - name: Verify the platform-minted board assertion fixture
         if: ${{ needs.change-scope.outputs.rust != 'false' && needs.change-scope.outputs.build != 'false' }}
-        run: cargo run --profile ci --locked --example board_assertion_fixture
+        run: cargo run --profile ci --locked -p cadence-board-assertion-fixture
       - name: Package and clean-consumer check for the app toolchain
         if: ${{ needs.change-scope.outputs.rust != 'false' && needs.change-scope.outputs.build != 'false' && github.event_name != 'pull_request' }}
         run: scripts/app-toolchain-acceptance.sh "$GITHUB_WORKSPACE/target/ci/cadence"
