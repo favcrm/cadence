@@ -87,7 +87,7 @@ pub fn resolve_reviewer_auth_dir(
             format!("reviewer credential directory for profile '{profile_id}' must be absolute"),
         ));
     }
-    let euid = unsafe { libc::geteuid() };
+    let euid = cadence_agent::fd_fs::geteuid();
     let dir_meta = std::fs::symlink_metadata(&dir).map_err(|_| {
         Error::invalid(
             "reviewer_auth_missing",
@@ -300,7 +300,7 @@ fn private_read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>
     if !meta.is_file()
         || meta.file_type().is_symlink()
         || meta.mode() & 0o077 != 0
-        || meta.uid() != unsafe { libc::geteuid() }
+        || meta.uid() != cadence_agent::fd_fs::geteuid()
         || meta.len() > FILE_LIMIT
     {
         return Err(Error::rejected(
@@ -329,7 +329,7 @@ fn atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         Ok(meta)
             if meta.is_dir()
                 && !meta.file_type().is_symlink()
-                && meta.uid() == unsafe { libc::geteuid() } =>
+                && meta.uid() == cadence_agent::fd_fs::geteuid() =>
         {
             true
         }

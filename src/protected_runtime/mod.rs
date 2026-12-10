@@ -167,7 +167,7 @@ pub fn protected_profile_active() -> bool {
         // A process running as the reserved supervisor uid is protected-only
         // even if the profile file is missing: deleting the profile must not
         // downgrade the deployment to legacy in-process execution.
-        || unsafe { libc::geteuid() } == crate::daemon::supervisor_grant::SUPERVISOR_UID
+        || crate::fd_fs::geteuid() == crate::daemon::supervisor_grant::SUPERVISOR_UID
 }
 
 /// The live supervisor facts a local grant recipient binds: the running pid,
@@ -187,7 +187,7 @@ impl SupervisorFacts {
 }
 
 pub fn local_supervisor_facts(profile: &LocalProfile) -> Result<SupervisorFacts> {
-    let euid = unsafe { libc::geteuid() };
+    let euid = crate::fd_fs::geteuid();
     if euid != profile.supervisor().uid {
         return Err(rejected(
             "protected supervisor facts require the pinned supervisor uid",

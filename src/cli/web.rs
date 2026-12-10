@@ -159,8 +159,7 @@ fn trusted_state_dir(path: &Path) -> Result<std::fs::File> {
         .read(true)
         .custom_flags(flags)
         .open("/")?;
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
+    let uid = cadence_agent::fd_fs::geteuid();
     let unsafe_path = || {
         Error::rejected(format!(
             "web staging requires an owner-controlled state directory, ancestors not writable \
@@ -215,8 +214,7 @@ fn staging_root(state_dir: &Path) -> Result<PathBuf> {
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&root)?;
     let meta = dir.metadata()?;
-    // SAFETY: geteuid has no preconditions.
-    if meta.uid() != unsafe { libc::geteuid() } {
+    if meta.uid() != cadence_agent::fd_fs::geteuid() {
         return Err(Error::rejected(
             "web staging root is not owned by the current user",
         ));
@@ -504,8 +502,7 @@ mod tests {
         let readable = std::fs::File::open(&ancestor).is_ok();
         let result = stage(&state, &site, "synthetic", false);
         std::fs::set_permissions(&ancestor, std::fs::Permissions::from_mode(0o700)).unwrap();
-        // SAFETY: geteuid has no preconditions.
-        if unsafe { libc::geteuid() } != 0 {
+        if cadence_agent::fd_fs::geteuid() != 0 {
             assert!(!readable, "fixture still permits directory reads");
         }
         let token = result.unwrap();

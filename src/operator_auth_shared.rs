@@ -128,8 +128,7 @@ pub fn well_formed(credential: &str) -> bool {
 // ---------- the secret file ----------
 
 fn euid() -> u32 {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    unsafe { libc::geteuid() }
+    crate::fd_fs::geteuid()
 }
 
 fn refuse(message: String) -> Error {

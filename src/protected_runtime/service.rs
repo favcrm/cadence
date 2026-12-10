@@ -1987,7 +1987,7 @@ pub(crate) fn run_cli() -> i32 {
 }
 
 fn run_cli_inner() -> Result<i32> {
-    let euid = unsafe { libc::geteuid() };
+    let euid = crate::fd_fs::geteuid();
     if euid != 0 {
         return Err(Error::rejected(
             "cadence-runtime-owner must run as root (uid 0)",

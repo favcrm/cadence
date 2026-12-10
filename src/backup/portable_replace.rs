@@ -393,7 +393,7 @@ pub(crate) fn snapshot_target_dir(root: &Path) -> Result<TargetSnapshot> {
             root.display()
         )));
     }
-    let uid = unsafe { libc::geteuid() };
+    let uid = crate::fd_fs::geteuid();
     if meta.uid() != uid || (meta.mode() & 0o777) != 0o700 {
         return Err(Error::rejected(format!(
             "{} must be owned by the operator and mode 0700",

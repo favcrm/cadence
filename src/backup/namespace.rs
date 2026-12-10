@@ -60,7 +60,7 @@ impl ArtifactDir {
         let (pin, created) =
             ControlledDirectories::artifact(&path, fresh).map_err(|_| refused())?;
         let meta = pin.last().metadata()?;
-        if meta.uid() != unsafe { libc::geteuid() } {
+        if meta.uid() != crate::fd_fs::geteuid() {
             return Err(refused());
         }
         let result = Self {
@@ -152,7 +152,7 @@ impl ArtifactDir {
         let file = unsafe { File::from_raw_fd(raw) };
         let meta = file.metadata()?;
         if !meta.is_file()
-            || meta.uid() != unsafe { libc::geteuid() }
+            || meta.uid() != crate::fd_fs::geteuid()
             || meta.mode() & 0o7777 != 0o600
             || meta.nlink() != 1
         {
@@ -174,7 +174,7 @@ impl ArtifactDir {
             s.st_dev as u64 == identity.dev
                 && s.st_ino as u64 == identity.ino
                 && s.st_mode & libc::S_IFMT == libc::S_IFREG
-                && s.st_uid == unsafe { libc::geteuid() }
+                && s.st_uid == crate::fd_fs::geteuid()
                 && s.st_mode & 0o7777 == 0o600
         }))
     }
