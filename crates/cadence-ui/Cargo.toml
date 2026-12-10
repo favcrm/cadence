@@ -1,11 +1,15 @@
 [package]
 name = "cadence-ui"
 version = "0.2.5"
-edition = "2021"
-license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 publish = false
 autobins = false
 autotests = false
+
+[lints]
+workspace = true
 
 [features]
 ui = ["cadence-agent/ui", "cadence-ops/ui", "cadence-daemon/ui"]

@@ -1,11 +1,15 @@
 [package]
 name = "cadence-agent"
 version = "0.7.0"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 autobins = false
 autotests = false
-license = "MIT"
+license.workspace = true
 description = "Local controller coordinating coding agents across terminals"
+
+[lints]
+workspace = true
 
 [workspace]
 members = [
@@ -26,6 +30,16 @@ default-members = [
     "crates/cadence-cli",
 ]
 resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.99.0"
+license = "MIT"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
 
 [workspace.dependencies]
 aho-corasick = "1"

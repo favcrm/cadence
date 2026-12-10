@@ -9,8 +9,7 @@
 Steps run in order and stop at the first failure:
 
   1. fmt          cargo fmt --all -- --check                 (always)
-  2. split-map    scripts/split-map-sync --check             (if legacy inventory exists)
-     doctor split scripts/split-doctor-host --check          (live source inventory)
+  2. doctor split scripts/split-doctor-host --check          (live source inventory)
   3. clippy       cargo clippy --all-targets --locked -- -D warnings, and again with
                   --features test-seam                       (Rust or clippy.toml changed)
      release seam sh scripts/check-release-test-seam          (Rust/check changed or --tests)
@@ -132,11 +131,6 @@ def plan(root, changed, with_tests):
     rs = rust_changed(changed)
     steps = [
         ("fmt", ["cargo", "fmt", "--all", "--", "--check"], None),
-        # CAD-1073: split-map's manifest was retired with tests/ — a
-        # missing tests/split-map.toml means there is nothing to check.
-        ("split-map", ["python3", "scripts/split-map-sync", "--check"],
-         None if os.path.exists(os.path.join(root, "tests/split-map.toml"))
-         else "tests/split-map.toml retired"),
     ]
     steps.append(("doctor split", ["scripts/split-doctor-host", "--check"], None))
     lint_changed = rs or (changed is not None and "clippy.toml" in changed)
