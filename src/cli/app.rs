@@ -1890,10 +1890,12 @@ mod tests {
             dir.path(),
             3191,
             "127.0.0.1",
-            "demo-company",
-            Some("install_bookings"),
-            true,
-            true,
+            SandboxDevRequest {
+                org: Some("demo-company"),
+                install_id: Some("install_bookings"),
+                once: true,
+                dry_run: true,
+            },
             false,
         )
         .unwrap_err();
@@ -1931,10 +1933,12 @@ mod tests {
             dir.path(),
             3191,
             "127.0.0.1",
-            "demo-company",
-            Some("install_bookings"),
-            true,
-            true,
+            SandboxDevRequest {
+                org: Some("demo-company"),
+                install_id: Some("install_bookings"),
+                once: true,
+                dry_run: true,
+            },
             false,
         )
         .unwrap();

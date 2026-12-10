@@ -162,21 +162,24 @@ pub(super) fn run_package_sandbox_dev(
     root: &Path,
     port: u16,
     host: &str,
-    org: &str,
-    install_id: Option<&str>,
-    once: bool,
-    dry_run: bool,
+    sandbox: SandboxDevRequest<'_>,
     exec_child: bool,
 ) -> Result<i32> {
+    let org = sandbox.org.ok_or_else(|| {
+        Error::invalid(
+            "app_dev_sandbox",
+            "--org must be non-empty for sandbox dev sync",
+        )
+    })?;
     run_package_dev_with_sandbox(
         root,
         port,
         host,
         Some(SandboxCommandEnv {
             org,
-            install_id,
-            once,
-            dry_run,
+            install_id: sandbox.install_id,
+            once: sandbox.once,
+            dry_run: sandbox.dry_run,
         }),
         exec_child,
     )

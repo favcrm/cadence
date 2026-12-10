@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { readWorkspaceAppSnapshot, readWorkspaceAppSnapshotFresh, readWorkspaceScreenSnapshotFresh, type Installation, type AppContext, type WorkspaceAppSnapshot } from "../workspaceApps";
+import { readWorkspaceAppSnapshot, readWorkspaceAppSnapshotFresh, readWorkspaceScreenSnapshotFresh, workspaceApps, type Installation, type AppContext, type WorkspaceAppSnapshot } from "../workspaceApps";
 import { runCall, makePlanner } from "./screenActions";
 import { useHref } from "../../../lib/useLocation";
 import ScreenOutlet from "./ScreenOutlet";
@@ -113,6 +113,59 @@ export function InstalledScreenOutlet({ installation, contexts, contextId, admit
       activeRead.current?.abort();
     };
   }, [installation, contexts, contextId, legacyPolling, preparedMount, onRefreshScope]);
+  // CAD-3136: On sandbox workspaces, private `screen-records.v1` mounts do not
+  // run legacy snapshot polling, so out-of-band `private_app_dev_sync` updates
+  // would otherwise leave the old iframe running until manual reload. Poll only
+  // the lightweight installation metadata (plus focus/visibility return) for
+  // approved active private installs and invoke `onRefreshScope` if digest advances.
+  const privateRecordsWatch =
+    installation.source_kind === "private" &&
+    admitted &&
+    tag !== null &&
+    mountKind === "records" &&
+    !callbacks.readOnly &&
+    installation.approval.state === "approved" &&
+    installation.removed == null &&
+    typeof onRefreshScope === "function";
+  useEffect(() => {
+    if (!privateRecordsWatch) return;
+    let live = true;
+    let inFlight: AbortController | null = null;
+    const checkDigest = () => {
+      if (!live || document.visibilityState === "hidden" || inFlight !== null) return;
+      const controller = new AbortController();
+      inFlight = controller;
+      workspaceApps.detail(installation.install_id, controller.signal).then(
+        (next) => {
+          if (!live || controller.signal.aborted) return;
+          if (
+            next.install_id === installation.install_id &&
+            typeof next.digest === "string" &&
+            next.digest.length > 0 &&
+            next.digest !== installation.digest
+          ) {
+            onRefreshScope(next.digest);
+          }
+        },
+        () => undefined,
+      ).finally(() => {
+        if (inFlight === controller) inFlight = null;
+      });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") checkDigest();
+    };
+    const timer = window.setInterval(checkDigest, 4_000);
+    window.addEventListener("focus", checkDigest);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", checkDigest);
+      document.removeEventListener("visibilitychange", onVisibility);
+      inFlight?.abort();
+    };
+  }, [installation.install_id, installation.digest, privateRecordsWatch, onRefreshScope]);
   // Reuse snapshot bindings instead of issuing a separate workspaceApps.bindings call.
   const bindings = useMemo(
     () =>
