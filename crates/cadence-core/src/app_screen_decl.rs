@@ -733,6 +733,105 @@ pub const MAX_VIEW_PARAM_VALUE: usize = 200;
 const MAX_VIEW_LABEL: usize = 60;
 /// Longest label for one enum value, UTF-16 units (a navigation section label's bound).
 const MAX_VIEW_OPTION_LABEL: usize = 40;
+/// Longest view card localized title, UTF-16 units.
+const MAX_VIEW_CARD_TITLE: usize = 60;
+/// Longest view card localized subtitle, UTF-16 units.
+const MAX_VIEW_CARD_SUBTITLE: usize = 160;
+/// Most param fields a view card may surface.
+const MAX_VIEW_CARD_FIELDS: usize = 4;
+/// Most action buttons a view card may declare.
+const MAX_VIEW_CARD_ACTIONS: usize = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenViewCardIcon {
+    Mic,
+    Edit,
+    Upload,
+    Document,
+    Sparkle,
+    Calendar,
+    List,
+    View,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenViewCardActionRun {
+    OpenView,
+    OpenEditable,
+    AudioStart,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreenViewCardActionStyle {
+    Primary,
+    Secondary,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenViewCardField {
+    pub param: String,
+    #[serde(deserialize_with = "unique_view_card_locale_map")]
+    pub label: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenViewCardAction {
+    pub run: ScreenViewCardActionRun,
+    #[serde(deserialize_with = "unique_view_card_locale_map")]
+    pub label: BTreeMap<String, String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_action_style"
+    )]
+    pub style: Option<ScreenViewCardActionStyle>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_action_params"
+    )]
+    pub params: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenViewCard {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_card_icon"
+    )]
+    pub icon: Option<ScreenViewCardIcon>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_card_locale_map"
+    )]
+    pub title: Option<BTreeMap<String, String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_card_locale_map"
+    )]
+    pub subtitle: Option<BTreeMap<String, String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_card_fields"
+    )]
+    pub fields: Option<Vec<ScreenViewCardField>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_card_actions"
+    )]
+    pub actions: Option<Vec<ScreenViewCardAction>>,
+}
 
 /// CAD-2555: one declared app view — a named, parameterised place in a
 /// screen ("Profit and loss" for a date range). A declaration only; it grants
@@ -754,6 +853,13 @@ pub struct ScreenView {
         deserialize_with = "unique_view_params"
     )]
     pub params: BTreeMap<String, ScreenViewParam>,
+    /// CAD-3142: optional data-only card configuration rendered on host cards and Canvas header.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_view_card"
+    )]
+    pub card: Option<ScreenViewCard>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
@@ -849,6 +955,99 @@ fn unique_view_params<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<BTreeMap<String, ScreenViewParam>, D::Error> {
     unique_btreemap(d, "view param")
+}
+
+fn unique_view_card_locale_map<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<BTreeMap<String, String>, D::Error> {
+    unique_btreemap(d, "view card label locale")
+}
+
+fn non_null_view_card<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<ScreenViewCard>, D::Error> {
+    ScreenViewCard::deserialize(d).map(Some)
+}
+
+fn non_null_card_icon<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<ScreenViewCardIcon>, D::Error> {
+    ScreenViewCardIcon::deserialize(d).map(Some)
+}
+
+fn non_null_card_locale_map<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<BTreeMap<String, String>>, D::Error> {
+    unique_btreemap(d, "view card locale").map(Some)
+}
+
+fn non_null_card_fields<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<ScreenViewCardField>>, D::Error> {
+    Vec::<ScreenViewCardField>::deserialize(d).map(Some)
+}
+
+fn non_null_card_actions<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<ScreenViewCardAction>>, D::Error> {
+    Vec::<ScreenViewCardAction>::deserialize(d).map(Some)
+}
+
+fn non_null_action_style<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<ScreenViewCardActionStyle>, D::Error> {
+    ScreenViewCardActionStyle::deserialize(d).map(Some)
+}
+
+fn non_null_action_params<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<BTreeMap<String, String>>, D::Error> {
+    unique_btreemap(d, "view card action param").map(Some)
+}
+
+fn is_valid_calendar_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if !bytes[0..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return false;
+    }
+    let (Ok(year), Ok(month), Ok(day)) = (
+        value[0..4].parse::<u16>(),
+        value[5..7].parse::<u8>(),
+        value[8..10].parse::<u8>(),
+    ) else {
+        return false;
+    };
+    if !(100..=9999).contains(&year) || !(1..=12).contains(&month) {
+        return false;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=max_day).contains(&day)
+}
+
+fn valid_card_locale_map(texts: &BTreeMap<String, String>, max_units: usize) -> bool {
+    !texts.is_empty()
+        && texts.len() <= MAX_I18N_LOCALES
+        && texts.iter().all(|(locale, text)| {
+            valid_locale_tag(locale)
+                && !text.chars().all(|c| c.is_whitespace() || c == '\u{feff}')
+                && text.encode_utf16().count() <= max_units
+                && !text
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        })
 }
 
 /// The declared views of one screen, validated against its navigation.
@@ -952,6 +1151,97 @@ fn validate_views(views: &[ScreenView], nav: Option<&ScreenNavigation>) -> Resul
                     return Err(Error::rejected("only an enum view param declares values"));
                 }
                 (_, None) => {}
+            }
+        }
+        if let Some(card) = &view.card {
+            if card.icon.is_none()
+                && card.title.is_none()
+                && card.subtitle.is_none()
+                && card.fields.is_none()
+                && card.actions.is_none()
+            {
+                return Err(Error::rejected("view card cannot be empty"));
+            }
+            if let Some(title) = &card.title {
+                if !valid_card_locale_map(title, MAX_VIEW_CARD_TITLE) {
+                    return Err(Error::rejected("invalid view card title"));
+                }
+            }
+            if let Some(subtitle) = &card.subtitle {
+                if !valid_card_locale_map(subtitle, MAX_VIEW_CARD_SUBTITLE) {
+                    return Err(Error::rejected("invalid view card subtitle"));
+                }
+            }
+            if let Some(fields) = &card.fields {
+                if fields.is_empty() || fields.len() > MAX_VIEW_CARD_FIELDS {
+                    return Err(Error::rejected("invalid view card fields count"));
+                }
+                let mut seen_params = HashSet::new();
+                for field in fields {
+                    if !view.params.contains_key(&field.param)
+                        || !seen_params.insert(field.param.as_str())
+                        || !valid_card_locale_map(&field.label, MAX_VIEW_OPTION_LABEL)
+                    {
+                        return Err(Error::rejected("invalid view card field"));
+                    }
+                }
+            }
+            if let Some(actions) = &card.actions {
+                if actions.is_empty() || actions.len() > MAX_VIEW_CARD_ACTIONS {
+                    return Err(Error::rejected("invalid view card actions count"));
+                }
+                let primary_count = actions
+                    .iter()
+                    .filter(|a| a.style == Some(ScreenViewCardActionStyle::Primary))
+                    .count();
+                if primary_count > 1 {
+                    return Err(Error::rejected(
+                        "view card allows at most one primary action",
+                    ));
+                }
+                for action in actions {
+                    if !valid_card_locale_map(&action.label, MAX_VIEW_OPTION_LABEL) {
+                        return Err(Error::rejected("invalid view card action label"));
+                    }
+                    if let Some(params) = &action.params {
+                        if params.is_empty() {
+                            return Err(Error::rejected("view card action params cannot be empty"));
+                        }
+                        for (name, value) in params {
+                            let Some(decl) = view.params.get(name) else {
+                                return Err(Error::rejected(
+                                    "view card action param is not declared",
+                                ));
+                            };
+                            if !valid_view_param_value(value) {
+                                return Err(Error::rejected(
+                                    "invalid view card action param value",
+                                ));
+                            }
+                            match decl.kind {
+                                ScreenViewParamType::Enum => {
+                                    if !decl
+                                        .values
+                                        .as_ref()
+                                        .is_some_and(|vals| vals.iter().any(|v| v == value))
+                                    {
+                                        return Err(Error::rejected(
+                                            "view card action param value is not in enum",
+                                        ));
+                                    }
+                                }
+                                ScreenViewParamType::Date => {
+                                    if !is_valid_calendar_date(value) {
+                                        return Err(Error::rejected(
+                                            "view card action date param is invalid",
+                                        ));
+                                    }
+                                }
+                                ScreenViewParamType::String => {}
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2771,6 +3061,9 @@ mod tests {
             r#"{"id":"v","label":{"en":"V"},"section":"reports","params":{"a":{"type":"enum","values":["x"],"labels":{"x":"X"}}}}"#,
             r#"{"id":"v","label":{"en":"V"},"section":"reports","params":{"a":{"type":"enum","values":["x"],"labels":null}}}"#, // null labels
             r#"{"id":"v","label":{"en":"V","en":"W"},"section":"reports"}"#,
+            // CAD-3142: view card duplicate keys
+            r#"{"id":"v","label":{"en":"V"},"section":"reports","card":{"title":{"en":"A","en":"B"}}}"#,
+            r#"{"id":"v","label":{"en":"V"},"section":"reports","params":{"mode":{"type":"enum","values":["a","b"]}},"card":{"actions":[{"run":"open_view","label":{"en":"Open"},"params":{"mode":"a","mode":"b"}}]}}"#,
         ];
         for view in bad {
             assert!(ok(view).is_err(), "{view}");

@@ -1,9 +1,12 @@
 /** CAD-2475: view_ref parsing (agenticos-v2 fixtures), the card, its auto-open, and the canvas tab fixes. */
 import { createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "../src/lib/locale";
+import { HireBlock, WriteGate } from "../src/features/auth/WriteGate";
 import { appViewId, appViewRef, appViewTitle } from "../src/features/canvas/appView";
 import { canvasSnapshot, closeDrawer, closeTab, feedCanvas, openAppView, patchAppViewRoute, resetCanvas, setAppViewEditable, type FeedView } from "../src/features/canvas/canvasStore";
+import { declaredViewCard } from "../src/features/canvas/viewParams";
 import { feedParts } from "../src/features/canvas/feed";
 import { HOME_VIEW_SCOPE, parseViewRef, viewCardAppView, viewHere } from "../src/features/home/chatCards";
 import { asEntry, mergePage, threadItems } from "../src/features/home/thread";
@@ -11,7 +14,7 @@ import { ViewCard, ViewScopeContext, viewState } from "../src/features/home/View
 
 export {};
 declare function require(name: string): any;
-declare const process: { cwd(): string };
+declare const process: { cwd(): string; exit(code: number): never };
 
 const read = (name: string): any =>
   JSON.parse(require("fs").readFileSync(`${process.cwd()}/tests/fixtures/chat-cards/${name}.json`, "utf8"));
@@ -284,3 +287,185 @@ resetCanvas("c", "k", "app");
 const readCss = (path: string): string => require("fs").readFileSync(`${process.cwd()}/src/${path}`, "utf8");
 const rule = (css: string, selector: string): string => css.slice(css.indexOf(selector)).split("}")[0];
 check(rule(readCss("styles.css"), ".viewcard-params {").includes("-webkit-line-clamp: 2"), "card params clamp to two lines");
+
+// CAD-3151: generic app-bundled views[].card (icon, copy, fields, open_view/open_editable + fail-closed WriteGate downgrade + malformed parser safety).
+check(declaredViewCard(null, "record") === null, "declaredViewCard rejects non-array views");
+check(declaredViewCard([{ id: "record", card: { icon: "bogus", actions: [{ run: "eval_js", label: { en: "Run" } }] } }], "record") === null, "declaredViewCard rejects unknown icon/run");
+check(declaredViewCard([{ id: "record", card: { fields: [{ param: "a", label: { en: 123 } }], actions: [{ run: "open_view", label: { en: 42 } }] } }], "record") === null, "declaredViewCard rejects non-string labels");
+const sliced = declaredViewCard([{
+  id: "record",
+  card: {
+    icon: "document",
+    fields: Array.from({ length: 6 }, (_, i) => ({ param: `p${i}`, label: { en: `P${i}` } })),
+    actions: [
+      { run: "open_view", label: { en: "One" } },
+      { run: "open_editable", label: { en: "Two" } },
+      { run: "open_editable", label: { en: "Three" } },
+    ],
+  },
+}], "record");
+check(sliced?.fields?.length === 4 && sliced?.actions?.length === 2, "declaredViewCard slices fields to 4 and actions to 2");
+
+async function runActionCardChecks() {
+  const { Window } = require("happy-dom");
+  const win = new Window({ url: "http://localhost/", settings: { disableIframePageLoading: true } });
+  const prev = new Map<string, PropertyDescriptor | undefined>();
+  const setGlobal = (name: string, value: unknown) => {
+    prev.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  };
+  for (const name of ["window", "document", "location", "Node", "Element", "HTMLElement", "HTMLButtonElement", "SVGElement", "MouseEvent", "Event"]) {
+    if (win[name] !== undefined) setGlobal(name, name === "window" ? win : win[name]);
+  }
+  setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const origFetch = globalThis.fetch;
+  let currentViews: unknown[] = [
+    {
+      id: "record",
+      params: {
+        title: {},
+        language: { labels: { zh: { en: "Chinese / Cantonese" }, en: { en: "English" } } },
+        mode: { labels: { edit: { en: "Live editor" }, preview: { en: "Read-only preview" } } },
+      },
+      card: {
+        icon: "mic",
+        title: { en: "Ready to capture" },
+        subtitle: { en: "Structured draft with shared app params" },
+        fields: [
+          { param: "title", label: { en: "Title" } },
+          { param: "language", label: { en: "Language" } },
+        ],
+        actions: [
+          { run: "open_editable", label: { en: "Open editor" }, style: "primary", params: { mode: "edit" } },
+          { run: "open_view", label: { en: "Preview" }, style: "secondary", params: { mode: "preview" } },
+        ],
+      },
+    },
+  ];
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        install_id: "inst_mm_card",
+        name: "meeting-minutes",
+        title: "Meeting minutes",
+        state: "active",
+        removed: null,
+        digest: "d",
+        files: [],
+        navigation: {
+          section_query: "minutes",
+          default_section: "all",
+          sections: [{ id: "all", label: "All" }, { id: "new", label: "New meeting" }],
+        },
+        views: currentViews,
+      }),
+      { status: 200 },
+    )) as typeof fetch;
+
+  try {
+    const React = require("react") as typeof import("react");
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const settle = () => React.act(async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); });
+    const click = async (btn: Element | null) => {
+      check(btn instanceof HTMLElement, "action button missing");
+      await React.act(async () => { btn!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await settle();
+    };
+    const mmEntry = entryOf({
+      role: "agent",
+      kind: "view_ref",
+      text: "Ready to capture",
+      payload: {
+        v: 1,
+        app: "meeting-minutes",
+        app_label: "Meeting minutes",
+        install_id: "inst_mm_card",
+        screen_tag: "minutes",
+        section: "new",
+        title: "Product Sync",
+        view: "record",
+        view_label: "Record meeting",
+        params: { title: "Product Sync", language: "zh" },
+      },
+    });
+    const mmTabId = appViewId(viewCardAppView(parseViewRef(mmEntry)!)!);
+    const renderCard = async (writeGate: string | null, hireBlock: string | null) => {
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(
+              WriteGate.Provider,
+              { value: writeGate },
+              React.createElement(
+                HireBlock.Provider,
+                { value: hireBlock },
+                React.createElement(ViewCard, { entry: mmEntry }),
+              ),
+            ),
+          ),
+        );
+      });
+      await settle();
+    };
+
+    resetCanvas("c1", "k", "home");
+    await renderCard(null, null);
+    check(host.querySelector(".viewcard-icon svg") !== null, "card icon SVG renders");
+    check(Boolean(host.querySelector("[data-view-card-copy]")?.textContent?.includes("Ready to capture")), "card copy renders");
+    check(host.querySelectorAll("[data-view-fields] .viewcard-field").length === 2, "declared card fields render cleanly");
+    check(host.querySelector('[data-view-action="open_editable"]')?.textContent === "Open editor", "open_editable primary button renders");
+    check(host.querySelector('[data-view-action="open_view"]')?.textContent === "Preview", "open_view secondary button renders");
+
+    // Clicking open_editable opens Canvas editable with merged action params.
+    await click(host.querySelector('[data-view-action="open_editable"]'));
+    check(Boolean(canvasSnapshot().open && canvasSnapshot().tabs[0]?.app?.editable === true), "open_editable opens editable Canvas tab");
+    equal(canvasSnapshot().tabs[0]?.app?.route.params, { title: "Product Sync", language: "zh", mode: "edit" }, "action params merge into route");
+
+    // Showing & already editable hides duplicate card action buttons; read-only showing keeps them visible!
+    await renderCard(null, null);
+    check(host.querySelector("[data-view-action]") === null, "editable showing tab hides card actions");
+    setAppViewEditable(mmTabId, false);
+    await renderCard(null, null);
+    check(host.querySelector('[data-view-action="open_editable"]') !== null, "read-only showing tab still offers declared card action");
+
+    // Fail closed under WriteGate: opens read-only instead of editable.
+    resetCanvas("c1", "k", "home");
+    await renderCard("Member cannot write", null);
+    await click(host.querySelector('[data-view-action="open_editable"]'));
+    check(Boolean(canvasSnapshot().open && canvasSnapshot().tabs[0]?.app?.editable === undefined), "WriteGate degrades open_editable to read-only openAppView");
+
+    // audio_start actions are withheld in CAD-3151 until CAD-3147 lands synchronous mic handoff; falls back cleanly to Open.
+    resetCanvas("c1", "k", "home");
+    currentViews = [{
+      id: "record",
+      card: {
+        icon: "mic",
+        actions: [{ run: "audio_start", label: { en: "Start recording" }, style: "primary", params: { mode: "record" } }],
+      },
+    }];
+    await renderCard(null, null);
+    check(host.querySelector('[data-view-action="audio_start"]') === null, "audio_start CTA is withheld until CAD-3147 mic handoff lands");
+    check(host.querySelector('[data-view-open]')?.textContent === "Open", "card with only audio_start falls back to standard Open button");
+
+    await React.act(async () => { root.unmount(); });
+    host.remove();
+  } finally {
+    globalThis.fetch = origFetch;
+    for (const [name, desc] of prev.entries()) {
+      if (desc) Object.defineProperty(globalThis, name, desc);
+      else delete (globalThis as Record<string, unknown>)[name];
+    }
+  }
+}
+
+void runActionCardChecks().then(
+  () => console.log("viewCard checks pass"),
+  (err) => {
+    console.error(err);
+    process.exit(1);
+  },
+);

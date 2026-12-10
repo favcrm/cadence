@@ -361,6 +361,54 @@
         "section": "reports",
         "params": { "a": { "type": "enum", "values": [" ", "x"] } }
       }
+    },
+    {
+      "name": "card with full config, fields, and actions",
+      "view": {
+        "id": "record",
+        "label": { "en": "Record meeting", "zh-TW": "錄製會議" },
+        "section": "reports",
+        "params": {
+          "title": { "type": "string" },
+          "as_at": { "type": "date" },
+          "mode": { "type": "enum", "values": ["record", "upload"] }
+        },
+        "card": {
+          "icon": "mic",
+          "title": { "en": "Ready to record", "zh-TW": "準備好開始錄音" },
+          "subtitle": {
+            "en": "Live speech-to-text with auto-saved draft",
+            "zh-TW": "即時語音轉文字並自動儲存草稿"
+          },
+          "fields": [
+            { "param": "title", "label": { "en": "Title", "zh-TW": "標題" } },
+            { "param": "mode", "label": { "en": "Mode", "zh-TW": "模式" } }
+          ],
+          "actions": [
+            {
+              "run": "audio_start",
+              "label": { "en": "Start recording", "zh-TW": "開始錄音" },
+              "style": "primary",
+              "params": { "mode": "record", "as_at": "2026-02-28" }
+            },
+            {
+              "run": "open_editable",
+              "label": { "en": "Upload audio", "zh-TW": "上載音訊" },
+              "style": "secondary",
+              "params": { "mode": "upload" }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "card with icon only",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "card": { "icon": "sparkle" }
+      }
     }
   ],
   "invalid": [
@@ -1087,6 +1135,216 @@
         "section": "reports",
         "params": { "a": { "type": "date", "required": null } }
       }
+    },
+    {
+      "name": "card explicit null",
+      "view": { "id": "v", "label": { "en": "V" }, "section": "reports", "card": null }
+    },
+    {
+      "name": "card empty object",
+      "view": { "id": "v", "label": { "en": "V" }, "section": "reports", "card": {} }
+    },
+    {
+      "name": "card unknown key",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "card": { "icon": "mic", "html": "<b>x</b>" }
+      }
+    },
+    {
+      "name": "card invalid icon",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "card": { "icon": "rocket" }
+      }
+    },
+    {
+      "name": "card title too long",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "card": {
+          "title": { "en": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+        }
+      }
+    },
+    {
+      "name": "card title blank with feff",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "card": { "title": { "en": "\ufeff " } }
+      }
+    },
+    {
+      "name": "card subtitle too long",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "card": {
+          "subtitle": {
+            "en": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      }
+    },
+    {
+      "name": "card fields empty",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "params": { "a": { "type": "string" } },
+        "card": { "fields": [] }
+      }
+    },
+    {
+      "name": "card fields undeclared param",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "params": { "a": { "type": "string" } },
+        "card": { "fields": [{ "param": "b", "label": { "en": "B" } }] }
+      }
+    },
+    {
+      "name": "card fields duplicate param",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "params": { "a": { "type": "string" } },
+        "card": {
+          "fields": [
+            { "param": "a", "label": { "en": "A" } },
+            { "param": "a", "label": { "en": "A2" } }
+          ]
+        }
+      }
+    },
+    {
+      "name": "card too many fields",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "params": {
+          "a": { "type": "string" },
+          "b": { "type": "string" },
+          "c": { "type": "string" },
+          "d": { "type": "string" },
+          "e": { "type": "string" }
+        },
+        "card": {
+          "fields": [
+            { "param": "a", "label": { "en": "A" } },
+            { "param": "b", "label": { "en": "B" } },
+            { "param": "c", "label": { "en": "C" } },
+            { "param": "d", "label": { "en": "D" } },
+            { "param": "e", "label": { "en": "E" } }
+          ]
+        }
+      }
+    },
+    {
+      "name": "card actions empty",
+      "view": { "id": "v", "label": { "en": "V" }, "section": "reports", "card": { "actions": [] } }
+    },
+    {
+      "name": "card actions unknown run",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "card": { "actions": [{ "run": "eval_js", "label": { "en": "Run" } }] }
+      }
+    },
+    {
+      "name": "card actions too many primary",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "card": {
+          "actions": [
+            { "run": "open_view", "label": { "en": "One" }, "style": "primary" },
+            { "run": "open_editable", "label": { "en": "Two" }, "style": "primary" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "card actions too many entries",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "card": {
+          "actions": [
+            { "run": "open_view", "label": { "en": "One" } },
+            { "run": "open_editable", "label": { "en": "Two" } },
+            { "run": "audio_start", "label": { "en": "Three" } }
+          ]
+        }
+      }
+    },
+    {
+      "name": "card action params empty",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "params": { "a": { "type": "string" } },
+        "card": { "actions": [{ "run": "open_view", "label": { "en": "Go" }, "params": {} }] }
+      }
+    },
+    {
+      "name": "card action params undeclared",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "params": { "a": { "type": "string" } },
+        "card": {
+          "actions": [{ "run": "open_view", "label": { "en": "Go" }, "params": { "b": "x" } }]
+        }
+      }
+    },
+    {
+      "name": "card action params invalid enum value",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "params": { "mode": { "type": "enum", "values": ["record", "upload"] } },
+        "card": {
+          "actions": [
+            { "run": "audio_start", "label": { "en": "Go" }, "params": { "mode": "paste" } }
+          ]
+        }
+      }
+    },
+    {
+      "name": "card action params invalid date value",
+      "view": {
+        "id": "v",
+        "label": { "en": "V" },
+        "section": "reports",
+        "params": { "as_at": { "type": "date" } },
+        "card": {
+          "actions": [
+            { "run": "open_view", "label": { "en": "Go" }, "params": { "as_at": "2026-02-29" } }
+          ]
+        }
+      }
     }
   ],
   "projection": {
@@ -1138,7 +1396,25 @@
           "d": [{ "date": null }],
           "a": ["enum", ["x"], true, { "x": { "en": "Preferred", "EN": "Alternate" } }]
         }
-      ]
+      ],
+      {
+        "id": "carded",
+        "label": { "en": "Carded" },
+        "section": "reports",
+        "params": { "mode": { "type": "enum", "values": ["record", "upload"] } },
+        "card": {
+          "icon": "mic",
+          "title": { "en": "Ready" },
+          "actions": [
+            {
+              "run": "audio_start",
+              "label": { "en": "Start" },
+              "style": "primary",
+              "params": { "mode": "record" }
+            }
+          ]
+        }
+      }
     ],
     "views_out": [
       {
@@ -1186,6 +1462,24 @@
             "labels": { "x": { "EN": "Alternate", "en": "Preferred" } }
           },
           "d": { "type": "date" }
+        }
+      },
+      {
+        "id": "carded",
+        "label": { "en": "Carded" },
+        "section": "reports",
+        "params": { "mode": { "type": "enum", "values": ["record", "upload"] } },
+        "card": {
+          "icon": "mic",
+          "title": { "en": "Ready" },
+          "actions": [
+            {
+              "run": "audio_start",
+              "label": { "en": "Start" },
+              "style": "primary",
+              "params": { "mode": "record" }
+            }
+          ]
         }
       }
     ]

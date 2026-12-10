@@ -37,15 +37,21 @@ export default function ViewHeader({ mark, back, title, appName, options, note, 
   }, []);
   const tip = useId();
   const docked = tabRow !== undefined && pane === null;
+  const visibleEdit = !editing ? edit : null;
   const folded: RowMenuItem[] = [];
   if (pane) folded.push({ key: "tab", label: t("Move to tab"), onSelect: pane.onMoveToTab });
-  if (edit) folded.push({ key: "edit", label: edit.label, onSelect: edit.onToggle });
+  if (edit && !visibleEdit) folded.push({ key: "edit", label: edit.label, onSelect: edit.onToggle });
   if (open) folded.push({ key: "open", label: open.label, hint: editing ? undefined : (note ?? undefined), onSelect: () => { open.onOpen(); navigate(open.href); } });
   if (expand?.enabled) folded.push({ key: "expand", label: t(expand.expanded ? "Collapse canvas" : "Expand canvas"), onSelect: expand.onToggle });
   const actions = <>
     <span className="cv-meta" data-view-options title={[appName, options].filter(Boolean).join(" · ")}>
       {editing ? <span className="cv-editing" data-canvas-editing>{t("Editing")}</span> : note === null ? null : <span className="cv-ro" tabIndex={0} aria-describedby={tip} data-read-only>{t("Read-only")}<span id={tip} className="cv-tip" role="tooltip">{note}</span></span>}
     </span>
+    {visibleEdit ? (
+      <button type="button" className="btn btn-ghost cv-edit-btn" data-canvas-edit-toggle onClick={visibleEdit.onToggle}>
+        {visibleEdit.label}
+      </button>
+    ) : null}
     {folded.length ? <span ref={attachOverflow} className="cv-fold"><RowMenu label={t("More actions")} items={folded} /></span> : null}
     {back && !back.expanded ? null : <button type="button" className="cv-iconbtn" onClick={onClose} aria-label={t("Close canvas")}><IconClose size={12} /></button>}
   </>;

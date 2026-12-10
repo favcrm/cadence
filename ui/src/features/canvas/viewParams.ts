@@ -4,6 +4,14 @@
  * Generic: it knows no app, only that a param value shaped like a calendar day
  * reads better as one and that a raw value reads better humanized.
  */
+import type {
+  DeclaredViewCard,
+  DeclaredViewCardAction,
+  DeclaredViewCardActionRun,
+  DeclaredViewCardActionStyle,
+  DeclaredViewCardField,
+  DeclaredViewCardIcon,
+} from "../workspace-apps/workspaceApps";
 import type { RouteParams } from "../workspace-apps/screen/routeParams";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -42,6 +50,113 @@ function localeText(texts: Record<string, unknown>, locale: string): string | un
   const tag = locale.toLowerCase();
   const text = lower.get(tag) ?? lower.get(tag.split("-")[0]) ?? lower.get("en");
   return typeof text === "string" && text !== "" ? text : undefined;
+}
+
+/** Resolve a declared view-card localized string with fallback to the first non-empty entry. */
+export function viewCardText(texts: Record<string, string> | undefined, locale: string): string | undefined {
+  if (!texts) return undefined;
+  const preferred = localeText(texts, locale);
+  if (preferred !== undefined) return preferred;
+  const first = Object.values(texts).find((v) => typeof v === "string" && v !== "");
+  return first;
+}
+
+const VALID_CARD_ICONS = new Set<DeclaredViewCardIcon>([
+  "mic",
+  "edit",
+  "upload",
+  "document",
+  "sparkle",
+  "calendar",
+  "list",
+  "view",
+]);
+const VALID_ACTION_RUNS = new Set<DeclaredViewCardActionRun>([
+  "open_view",
+  "open_editable",
+  "audio_start",
+]);
+const VALID_ACTION_STYLES = new Set<DeclaredViewCardActionStyle>(["primary", "secondary"]);
+
+function parseLocaleRecord(raw: unknown): Record<string, string> | undefined {
+  if (!isObject(raw)) return undefined;
+  const entries = Object.entries(raw);
+  if (entries.length === 0) return undefined;
+  const out: [string, string][] = [];
+  for (const [k, v] of entries) {
+    if (typeof v !== "string") return undefined;
+    out.push([k, v]);
+  }
+  return Object.fromEntries(out);
+}
+
+/**
+ * Safely read an installed view's optional data-only `card` config (CAD-3142).
+ * Treats installation metadata as untrusted input: malformed shapes degrade to `null`.
+ */
+export function declaredViewCard(views: unknown, viewId: string | undefined): DeclaredViewCard | null {
+  if (viewId === undefined || !Array.isArray(views)) return null;
+  const view = views.find((v) => isObject(v) && v.id === viewId);
+  const raw = isObject(view) && isObject(view.card) ? view.card : null;
+  if (!raw) return null;
+
+  const icon =
+    typeof raw.icon === "string" && VALID_CARD_ICONS.has(raw.icon as DeclaredViewCardIcon)
+      ? (raw.icon as DeclaredViewCardIcon)
+      : undefined;
+  const title = parseLocaleRecord(raw.title);
+  const subtitle = parseLocaleRecord(raw.subtitle);
+
+  let fields: DeclaredViewCardField[] | undefined;
+  if (Array.isArray(raw.fields)) {
+    const parsed: DeclaredViewCardField[] = [];
+    for (const item of raw.fields.slice(0, 4)) {
+      if (!isObject(item) || typeof item.param !== "string") continue;
+      const label = parseLocaleRecord(item.label);
+      if (!label) continue;
+      parsed.push({ param: item.param, label });
+    }
+    if (parsed.length > 0) fields = parsed;
+  }
+
+  let actions: DeclaredViewCardAction[] | undefined;
+  if (Array.isArray(raw.actions)) {
+    const parsed: DeclaredViewCardAction[] = [];
+    for (const item of raw.actions.slice(0, 2)) {
+      if (!isObject(item) || typeof item.run !== "string") continue;
+      if (!VALID_ACTION_RUNS.has(item.run as DeclaredViewCardActionRun)) continue;
+      const label = parseLocaleRecord(item.label);
+      if (!label) continue;
+      const style =
+        typeof item.style === "string" && VALID_ACTION_STYLES.has(item.style as DeclaredViewCardActionStyle)
+          ? (item.style as DeclaredViewCardActionStyle)
+          : undefined;
+      let params: Record<string, string> | undefined;
+      if (isObject(item.params)) {
+        const paramEntries = Object.entries(item.params).filter(([, v]) => typeof v === "string") as [
+          string,
+          string,
+        ][];
+        if (paramEntries.length > 0) params = Object.fromEntries(paramEntries);
+      }
+      parsed.push({
+        run: item.run as DeclaredViewCardActionRun,
+        label,
+        ...(style ? { style } : {}),
+        ...(params ? { params } : {}),
+      });
+    }
+    if (parsed.length > 0) actions = parsed;
+  }
+
+  if (!icon && !title && !subtitle && !fields && !actions) return null;
+  return {
+    ...(icon ? { icon } : {}),
+    ...(title ? { title } : {}),
+    ...(subtitle ? { subtitle } : {}),
+    ...(fields ? { fields } : {}),
+    ...(actions ? { actions } : {}),
+  };
 }
 
 /**

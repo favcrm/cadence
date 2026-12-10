@@ -2,10 +2,12 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { ApiError } from "../../lib/api";
 import { useLocaleTag, useTranslate } from "../../lib/locale";
 import { TurnCard, type CardDensity } from "../../ui/TurnCard";
-import { appViewId, sameRoute } from "../canvas/appView";
-import { openAppView, useCanvas } from "../canvas/canvasStore";
-import { declaredOptionLabel, optionsLine } from "../canvas/viewParams";
-import { workspaceApps } from "../workspace-apps/workspaceApps";
+import { HireBlock, WriteGate } from "../auth/WriteGate";
+import { appViewId, sameRoute, type AppViewRef } from "../canvas/appView";
+import { openAppView, openAppViewEditable, useCanvas } from "../canvas/canvasStore";
+import { ViewCardIcon } from "../canvas/ViewCardIcon";
+import { declaredOptionLabel, declaredViewCard, optionsLine, viewCardText } from "../canvas/viewParams";
+import { workspaceApps, type DeclaredViewCardAction } from "../workspace-apps/workspaceApps";
 import { HOME_VIEW_SCOPE, parseViewRef, plainText, viewCardAppView, viewHere, type ViewScope } from "./chatCards";
 import type { ThreadEntry } from "./thread";
 
@@ -67,6 +69,8 @@ export function ViewCard({ entry, density = "full" }: { entry: ThreadEntry; dens
   const t = useTranslate();
   const locale = useLocaleTag();
   const scope = useContext(ViewScopeContext);
+  const writeGate = useContext(WriteGate);
+  const hireBlock = useContext(HireBlock);
   const canvas = useCanvas();
   const model = parseViewRef(entry);
   const probe = useInstallProbe(model?.installId ?? null);
@@ -76,9 +80,23 @@ export function ViewCard({ entry, density = "full" }: { entry: ThreadEntry; dens
   if (probe.sections !== null && !probe.sections.includes(model.section)) return line;
   const ref = viewCardAppView(model, scope);
   const tab = ref === null ? undefined : canvas.tabs.find((x) => x.id === appViewId(ref));
-  const moved = ref !== null && tab?.app !== undefined && !sameRoute(tab.app.route, ref.route);
+  const card = declaredViewCard(probe.views, model.view);
+  const supportedActions = card?.actions?.filter((action) => action.run !== "audio_start");
+  const declaredActions = supportedActions && supportedActions.length > 0 ? supportedActions : null;
+  const matchesActionRoute =
+    ref !== null &&
+    tab?.app !== undefined &&
+    (declaredActions?.some((action) =>
+      sameRoute(tab.app!.route, {
+        ...ref.route,
+        ...(action.params ? { params: { ...ref.route.params, ...action.params } } : {}),
+      }),
+    ) ??
+      false);
+  const moved = ref !== null && tab?.app !== undefined && !sameRoute(tab.app.route, ref.route) && !matchesActionRoute;
   const where: ViewPlace = viewHere(model, scope) ? "here" : moved ? "moved" : ref !== null && canvas.open && canvas.active === appViewId(ref) ? "showing" : "closed";
   const state = viewState(probe.status, ref !== null, where);
+  const canWrite = writeGate === null && hireBlock === null && probe.status !== "denied" && probe.status !== "missing";
   const status = {
     showing: { text: t("Open"), tone: "ok" as const },
     moved: { text: t("Opened"), tone: "muted" as const },
@@ -89,7 +107,36 @@ export function ViewCard({ entry, density = "full" }: { entry: ThreadEntry; dens
   }[state];
   // A declared view names its place by its label (CAD-2555) and shows its params on a line of their own.
   const place = model.viewLabel ?? (model.recordId === null ? model.section : `${model.section} / ${model.recordId}`);
-  const params = optionsLine(model.params, locale, t, declaredOptionLabel(probe.views, model.view, locale));
+  const optionLabel = declaredOptionLabel(probe.views, model.view, locale);
+  const cardTitle = card ? viewCardText(card.title, locale) : undefined;
+  const cardSubtitle = card ? viewCardText(card.subtitle, locale) : undefined;
+  const cardFields = (card?.fields ?? []).flatMap((field) => {
+    const value = model.params?.[field.param];
+    const label = viewCardText(field.label, locale);
+    if (value === undefined || !label) return [];
+    const formatted = optionsLine({ [field.param]: value }, locale, t, optionLabel);
+    return formatted ? [{ param: field.param, label, value: formatted }] : [];
+  });
+  const unshownParams = cardFields.length > 0 && model.params
+    ? Object.fromEntries(Object.entries(model.params).filter(([k]) => !cardFields.some((f) => f.param === k)))
+    : model.params;
+  const params = optionsLine(unshownParams, locale, t, optionLabel);
+  const runCardAction = (action: DeclaredViewCardAction) => {
+    if (!ref) return;
+    const nextRef: AppViewRef = action.params
+      ? { ...ref, route: { ...ref.route, params: { ...ref.route.params, ...action.params } } }
+      : ref;
+    if (!canWrite || action.run === "open_view") {
+      openAppView(nextRef);
+      return;
+    }
+    openAppViewEditable(nextRef);
+  };
+  const footerEligible =
+    ref !== null &&
+    state !== "denied" &&
+    state !== "missing";
+  const showDeclaredActions = footerEligible && state !== "here" && declaredActions !== null && (state !== "showing" || tab?.app?.editable !== true);
   return (
     <TurnCard
       kind="view"
@@ -99,16 +146,42 @@ export function ViewCard({ entry, density = "full" }: { entry: ThreadEntry; dens
       data-kind="view_ref"
       data-view-state={state}
       label={t("Canvas view card")}
-      icon={<span className="viewcard-initial" aria-hidden>{(Array.from(model.title)[0] ?? "?").toUpperCase()}</span>}
+      icon={
+        card?.icon ? (
+          <span className="viewcard-icon" aria-hidden>
+            <ViewCardIcon icon={card.icon} size={13} />
+          </span>
+        ) : (
+          <span className="viewcard-initial" aria-hidden>{(Array.from(model.title)[0] ?? "?").toUpperCase()}</span>
+        )
+      }
       kindLabel={t("View")}
       subject={<span className="viewcard-title" title={model.title}>{model.title}</span>}
       status={status}
       footer={
-        ref === null ? null : state === "here" ? (
+        !footerEligible ? null : state === "here" ? (
           <button type="button" className="btn btn-ghost" data-view-here onClick={() => scope.showHere?.(ref.route)}>
             {t("Shown in {app}").replace("{app}", model.appLabel)}
           </button>
-        ) : state === "closed" || state === "moved" ? (
+        ) : showDeclaredActions ? (
+          <div className="viewcard-actions">
+            {declaredActions.map((action, index) => {
+              const label = viewCardText(action.label, locale) ?? t("Open");
+              const primary = action.style ? action.style === "primary" : index === 0;
+              return (
+                <button
+                  key={`${action.run}-${index}`}
+                  type="button"
+                  className={primary ? "btn btn-primary" : "btn btn-ghost"}
+                  data-view-action={action.run}
+                  onClick={() => runCardAction(action)}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        ) : !declaredActions && (state === "closed" || state === "moved") ? (
           <button type="button" className="btn btn-primary" data-view-open onClick={() => openAppView(ref)}>
             {t("Open")}
           </button>
@@ -118,6 +191,21 @@ export function ViewCard({ entry, density = "full" }: { entry: ThreadEntry; dens
       <p className="text-label text-ink-300 viewcard-place" title={`${model.appLabel} · ${place}`}>
         {model.appLabel} · {place}
       </p>
+      {cardTitle || cardSubtitle ? (
+        <p className="text-micro text-ink-300 viewcard-subtitle" data-view-card-copy>
+          {[cardTitle, cardSubtitle].filter(Boolean).join(" — ")}
+        </p>
+      ) : null}
+      {cardFields.length > 0 ? (
+        <dl className="viewcard-fields" data-view-fields>
+          {cardFields.map((field) => (
+            <div key={field.param} className="viewcard-field">
+              <dt>{field.label}</dt>
+              <dd>{field.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
       {params === "" ? null : <p className="text-label text-ink-300 viewcard-params" data-view-params title={params}>{params}</p>}
     </TurnCard>
   );
