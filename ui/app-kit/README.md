@@ -448,10 +448,11 @@ providers can pass `mcp: true` (without `actions: true`):
 - Marks `mcp.write` and `mcp.connect` as `writeVerbs` and adds `mcp.connect` to
   `singleFlight` to prevent concurrent OAuth handshake starts.
 - Exposes typed helpers on the bridge:
-  - `bridge.mcpConnections(scope, args, options)` (`keepAliveOnTimeout: true` default)
-  - `bridge.mcpConnect(scope, args, options)` (`keepAliveOnForbidden: true` default)
-  - `bridge.mcpCall(scope, args, options)` (`keepAliveOnTimeout: true` default)
-  - `bridge.mcpWrite(scope, args, options)` (auto-generates `idempotency_key` if omitted; `keepAliveOnForbidden: true` default; rejects optional read deadlines)
+  - `bridge.mcpConnections(scope, args, options)` (`keepAliveOnTimeout: true` and `keepAliveOnForbidden: true` defaults)
+  - `bridge.mcpConnect(scope, args, options)` (`keepAliveOnForbidden: true` default; rejects optional read deadlines because `mcp.connect` is a single-flight write)
+  - `bridge.mcpCall(scope, args, options)` (`keepAliveOnTimeout: true` and `keepAliveOnForbidden: true` defaults)
+  - `bridge.mcpWrite(scope, args, options)` (auto-generates `idempotency_key` if omitted or blank; `keepAliveOnForbidden: true` default; rejects optional read deadlines)
+- Keeps the bridge alive on non-fatal MCP provider refusals (`auth_expired`, `scope_missing`, `needs_review`, `owner_required`) while still retiring on host `unauthorized` (401) and mount revocation (`"This app's access is no longer available."`). Exported helpers `classifyMcpRefusal(error)`, `isNonFatalMcpRefusal(error)`, and `MCP_REFUSAL_KINDS` normalize these structured refusals for UI state handling.
 
 ## Tests
 

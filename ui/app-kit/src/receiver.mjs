@@ -1066,6 +1066,18 @@ const MCP_CALL_DEF = Object.freeze({
   "mcp.write": ["connection_id", "tool_name", "arguments", "expected_revision", "idempotency_key"],
 });
 
+function makeMcpIdempotencyKey() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return `mcp-${globalThis.crypto.randomUUID()}`;
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(bytes);
+    return `mcp-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+  throw new ScreenBridgeError("Secure Web Crypto API is required for idempotency keys", 500, { code: "unavailable" });
+}
+
 export function createScreenBridge(options = {}) {
   const {
     tag, appName, records = false, actions = false, media = false, surfaces = false, canvas = false, routeParams = false,
@@ -1426,10 +1438,15 @@ export function createScreenBridge(options = {}) {
             status === 403 &&
             !accessRevoked &&
             (kind === "slot" || writeVerbSet.has(verb) || mapped.code === "owner_required" || extra.keepAliveOnForbidden === true);
+          const keepOnAuthExpired =
+            status === 401 &&
+            !accessRevoked &&
+            MCP_VERBS.includes(verb) &&
+            mapped.code === "auth_expired";
           const keepOnTimeout = status === 504 && !lockKey &&
             (verb === "catalog.call" || verb === "catalog.confirm" || verb === "catalog.status" ||
               (kind === "call" && !writeVerbSet.has(verb) && extra.keepAliveOnTimeout === true && err instanceof ScreenTimeoutError));
-          if (status === 401 || status === 502 || (status === 504 && !keepOnTimeout) || (status === 403 && !keepOnForbidden)) retire(mapped);
+          if ((status === 401 && !keepOnAuthExpired) || status === 502 || (status === 504 && !keepOnTimeout) || (status === 403 && !keepOnForbidden)) retire(mapped);
           throw mapped;
         },
       );
@@ -1534,24 +1551,29 @@ export function createScreenBridge(options = {}) {
     },
     mcpConnections(scope, args = {}, mcpOptions = {}) {
       if (!mcp) return Promise.reject(makeError("MCP bridge option is not enabled", 400, { code: "invalid" }));
-      return dispatch("call", scope, "mcp.connections.list", args, { keepAliveOnTimeout: true, ...mcpOptions });
+      if (!isPlain(args)) return Promise.reject(makeError("Invalid mcp.connections.list args", 400, { code: "invalid" }));
+      if (!isPlain(mcpOptions)) return Promise.reject(makeError("Invalid MCP call options", 400, { code: "invalid" }));
+      return dispatch("call", scope, "mcp.connections.list", args, { keepAliveOnTimeout: true, keepAliveOnForbidden: true, ...mcpOptions });
     },
     mcpConnect(scope, args = {}, mcpOptions = {}) {
       if (!mcp) return Promise.reject(makeError("MCP bridge option is not enabled", 400, { code: "invalid" }));
+      if (!isPlain(args)) return Promise.reject(makeError("Invalid mcp.connect args", 400, { code: "invalid" }));
+      if (!isPlain(mcpOptions)) return Promise.reject(makeError("Invalid MCP call options", 400, { code: "invalid" }));
       return dispatch("call", scope, "mcp.connect", args, { keepAliveOnForbidden: true, ...mcpOptions });
     },
     mcpCall(scope, args, mcpOptions = {}) {
       if (!mcp) return Promise.reject(makeError("MCP bridge option is not enabled", 400, { code: "invalid" }));
-      return dispatch("call", scope, "mcp.call", args, { keepAliveOnTimeout: true, ...mcpOptions });
+      if (!isPlain(args)) return Promise.reject(makeError("Invalid mcp.call args", 400, { code: "invalid" }));
+      if (!isPlain(mcpOptions)) return Promise.reject(makeError("Invalid MCP call options", 400, { code: "invalid" }));
+      return dispatch("call", scope, "mcp.call", args, { keepAliveOnTimeout: true, keepAliveOnForbidden: true, ...mcpOptions });
     },
     mcpWrite(scope, args, mcpOptions = {}) {
       if (!mcp) return Promise.reject(makeError("MCP bridge option is not enabled", 400, { code: "invalid" }));
       if (!isPlain(args)) return Promise.reject(makeError("Invalid mcp.write args", 400, { code: "invalid" }));
-      const key = typeof args.idempotency_key === "string" && args.idempotency_key.length > 0
-        ? args.idempotency_key
-        : (typeof globalThis.crypto?.randomUUID === "function"
-          ? `mcp-${globalThis.crypto.randomUUID()}`
-          : `mcp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+      if (!isPlain(mcpOptions)) return Promise.reject(makeError("Invalid MCP call options", 400, { code: "invalid" }));
+      const key = typeof args.idempotency_key === "string" && args.idempotency_key.trim().length > 0
+        ? args.idempotency_key.trim()
+        : makeMcpIdempotencyKey();
       const payload = { ...args, idempotency_key: key };
       return dispatch("call", scope, "mcp.write", payload, { keepAliveOnForbidden: true, ...mcpOptions });
     },

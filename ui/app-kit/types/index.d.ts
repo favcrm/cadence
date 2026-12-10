@@ -374,7 +374,7 @@ export interface ScreenBridge<
   mcpConnect<T = unknown>(
     scope: ScreenScope,
     args?: ScreenMcpConnectArgs,
-    options?: ScreenBridgeCallOptions,
+    options?: Omit<ScreenBridgeCallOptions, "timeoutMs" | "keepAliveOnTimeout">,
   ): Promise<T>;
   mcpCall<T = unknown>(
     scope: ScreenScope,
@@ -448,7 +448,23 @@ export declare class ScreenBridgeError extends Error {
   constructor(message: string, status?: number, options?: { code?: string });
 }
 
+export type ScreenMcpRefusalKind =
+  | "auth_expired"
+  | "needs_review"
+  | "scope_missing"
+  | "owner_required";
+
+export interface ScreenMcpRefusal {
+  readonly kind: ScreenMcpRefusalKind;
+  readonly code: ScreenMcpRefusalKind;
+  readonly status: number;
+  readonly text: string;
+}
+
+export declare const MCP_REFUSAL_KINDS: readonly ScreenMcpRefusalKind[];
 export declare const REFUSAL_STATUS: Readonly<Record<string, number>>;
+export declare function classifyMcpRefusal(error: unknown): ScreenMcpRefusal | null;
+export declare function isNonFatalMcpRefusal(error: unknown): boolean;
 export declare const MAX_STATE_BYTES: number;
 export declare const MAX_ASSET_BYTES: number;
 export declare const DEFAULT_TIMEOUT_MS: number;
