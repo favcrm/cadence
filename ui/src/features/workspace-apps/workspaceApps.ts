@@ -69,10 +69,35 @@ export interface Installation {
    */
   workflows?: { name: string; source_digest?: string; label?: string | null; capability_slots?: string[]; distinct?: string[]; execution?: "agent" | "host"; inputs: { name: string; ask?: string | null; optional?: boolean; kind?: string | null; example?: string | null; default?: string | null; context_default?: boolean }[] }[];
 }
-/** One declared app view: an enum param's `labels` are value -> locale -> text (CAD-2710). */
+export type DeclaredViewCardIcon = "mic" | "edit" | "upload" | "document" | "sparkle" | "calendar" | "list" | "view";
+export type DeclaredViewCardActionRun = "open_view" | "open_editable" | "audio_start";
+export type DeclaredViewCardActionStyle = "primary" | "secondary";
+
+export interface DeclaredViewCardField {
+  param: string;
+  label: Record<string, string>;
+}
+
+export interface DeclaredViewCardAction {
+  run: DeclaredViewCardActionRun;
+  label: Record<string, string>;
+  style?: DeclaredViewCardActionStyle;
+  params?: Record<string, string>;
+}
+
+export interface DeclaredViewCard {
+  icon?: DeclaredViewCardIcon;
+  title?: Record<string, string>;
+  subtitle?: Record<string, string>;
+  fields?: DeclaredViewCardField[];
+  actions?: DeclaredViewCardAction[];
+}
+
+/** One declared app view: an enum param's `labels` are value -> locale -> text (CAD-2710), plus optional `card` (CAD-3142). */
 export interface DeclaredView {
   id: string;
   params?: Record<string, { labels?: Record<string, Record<string, string>> }>;
+  card?: DeclaredViewCard;
 }
 /** A write acknowledgement, distinct from a later installation read. */
 export type CommittedInstallation = Installation & { committed: true };

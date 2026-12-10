@@ -261,7 +261,7 @@ async function main() {
     await click(host.querySelector('[aria-label="More actions"]'));
     assert(Array.from(host.querySelectorAll('[role="menuitem"]')).some((item) => item.textContent?.includes("Done editing")), "editing action is available in the overflow menu");
 
-    // Meeting-minutes app view opens read-only via openAppView and switches to Editing when toggled on.
+    // Meeting-minutes app view opens read-only via openAppView, exposes visible Edit here in ViewHeader, and switches cleanly.
     const minutesInstall = {
       ...WORKS_INSTALL,
       install_id: "install_minutes",
@@ -272,6 +272,15 @@ async function main() {
         default_section: "all",
         sections: [{ id: "all", label: "All meetings" }, { id: "new", label: "New meeting" }],
       },
+      views: [
+        {
+          id: "record",
+          card: {
+            icon: "mic",
+            actions: [{ run: "audio_start", label: { en: "Start recording" }, style: "primary", params: { mode: "record" } }],
+          },
+        },
+      ],
     };
     const minutesFetch = globalThis.fetch;
     globalThis.fetch = (async (input: unknown) => {
@@ -288,12 +297,49 @@ async function main() {
       return minutesFetch(input as RequestInfo);
     }) as typeof fetch;
     try {
+      // Visible Edit here button appears on read-only views (both Works and Meeting minutes).
+      const canvasCss = require("fs").readFileSync(`${process.cwd()}/src/features/canvas/canvas.css`, "utf8");
+      assert(canvasCss.includes("@media (max-width: 640px)") && canvasCss.includes("text-overflow: ellipsis"), "canvas.css protects .cv-edit-btn at sub-640px widths");
+      store.resetCanvas("conv_1", "k", "app");
+      assert(store.openAppView(sampleRef()), "open ordinary Works view read-only");
+      const worksTab = store.canvasSnapshot().tabs[0]!;
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(
+              WriteGate.Provider,
+              { value: null },
+              React.createElement(
+                HireBlock.Provider,
+                { value: null },
+                React.createElement(AppViewBody, {
+                  tab: worksTab,
+                  app: worksTab.app!,
+                  sheet: false,
+                  tabbed: false,
+                  tabRow: undefined,
+                  expanded: false,
+                  canExpand: true,
+                  onExpand: () => {},
+                  onClose: () => {},
+                }),
+              ),
+            ),
+          ),
+        );
+      });
+      await settle();
+      assert(host.querySelector("[data-canvas-edit-toggle]")?.textContent === "Edit here", "ordinary read-only tab exposes visible Edit here button in ViewHeader");
+
       store.resetCanvas("conv_1", "k", "app");
       const mmRef = sampleRef({
         installId: "install_minutes",
         tag: "minutes",
         appLabel: "Meeting minutes",
         title: "Record meeting",
+        viewId: "record",
         route: { section: "new", view: "new" as const, record_id: null, segment_id: null, params: { language: "zh" } },
         href: "/apps/meeting-minutes?install=install_minutes&ctx=default&minutes=new",
       });
@@ -332,9 +378,11 @@ async function main() {
       };
       await renderMinutesTab();
       assert(host.querySelector("[data-read-only]") !== null && host.querySelector("[data-canvas-editing]") === null, "meeting-minutes Canvas tab opens read-only first");
+      assert(host.querySelector("[data-canvas-edit-toggle]")?.textContent === "Edit here", "meeting-minutes read-only tab exposes visible Edit here in ViewHeader");
       store.setAppViewEditable(mmId, true);
       await renderMinutesTab();
       assert(host.querySelector("[data-canvas-editing]")?.textContent === "Editing", "toggling Edit here enables Editing for meeting-minutes Canvas tab");
+      assert(host.querySelector("[data-canvas-edit-toggle]") === null, "editing mode hides Edit here toggle from header");
     } finally {
       globalThis.fetch = minutesFetch;
     }
