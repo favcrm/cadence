@@ -1,11 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { resources } from "../../lib/resources";
 import { useMaybeResource } from "../../lib/useResource";
 import { useTranslate } from "../../lib/locale";
 import { isolate, visible } from "../decisions/stagedWrite";
 import { ageWords, kindSpec, type HomeNeed } from "./needs";
 import { cleanPermissionInline } from "./permissionFormat";
-import { todoPresentation } from "./railModel";
+import { formatRailErrorTitle, todoPresentation } from "./railModel";
 import { marksFor, useTodoLocal } from "./todoLocal";
 import { RailCard } from "./RailCard";
 
@@ -28,6 +28,8 @@ export default function TodoCard({
   need,
   doneText,
   approving = false,
+  inlineToggle,
+  belowCard,
   onOpen,
 }: {
   need: HomeNeed;
@@ -35,6 +37,10 @@ export default function TodoCard({
   doneText: string | undefined;
   /** True while this staged decision request is in flight. */
   approving?: boolean;
+  /** Optional sibling trigger (z-index > stretched title link) such as Quick preview. */
+  inlineToggle?: ReactNode;
+  /** Optional expanded panel mounted below the card only when open. */
+  belowCard?: ReactNode;
   onOpen: (need: HomeNeed, opener: HTMLElement) => void;
 }) {
   const t = useTranslate();
@@ -42,7 +48,9 @@ export default function TodoCard({
   const pres = todoPresentation(need);
   const issueTitle = useIssueTitle(need);
   const template = spec.title(need, { issueTitle });
-  const title = need.shortTitle ?? template;
+  const rawTitle = need.shortTitle ?? template;
+  const formattedError = pres.tone === "fail" ? formatRailErrorTitle(rawTitle) : null;
+  const title = formattedError ? formattedError.title : rawTitle;
   const { sent, sending } = marksFor(useTodoLocal(), need);
   const done = doneText !== undefined;
   const action = need.action;
@@ -110,7 +118,7 @@ export default function TodoCard({
       )}
     </div>
   ) : undefined;
-  const summary = done
+  const baseSummary = done
     ? doneText
     : action.type === "staged"
       ? (stagedDetail ? <bdi>{isolate(batch ? visible(stagedDetail) : stagedDetail)}</bdi> : undefined)
@@ -123,6 +131,9 @@ export default function TodoCard({
             : action.type === "plan" || action.type === "idea"
               ? need.summary ?? undefined
               : (need.why && need.why !== rawSource ? need.why : null) ?? need.summary ?? undefined;
+  const formattedSummary =
+    typeof baseSummary === "string" && pres.tone === "fail" ? formatRailErrorTitle(baseSummary) : null;
+  const summary = formattedSummary ? formattedSummary.title : baseSummary ?? formattedError?.detail;
 
   const projectMeta =
     action.type === "staged"
@@ -137,6 +148,14 @@ export default function TodoCard({
           .filter(Boolean).join(" · ") || undefined;
   const cardTone = approving ? ("info" as const) : batchTone;
   const status = done ? t("Done") : approving ? t("Approving…") : sending ? t("Sending…") : sent ? t("Sent to Master") : batchKindLabel;
+
+  const detailsNode =
+    batchDetails || inlineToggle ? (
+      <>
+        {batchDetails}
+        {inlineToggle}
+      </>
+    ) : undefined;
 
   return (
     <li
@@ -160,7 +179,7 @@ export default function TodoCard({
         title={<span className="todo-title" title={title}>{action.type === "staged" ? <bdi>{isolate(title)}</bdi> : title}</span>}
         subject={impact && !done && need.summary ? <bdi>{isolate(need.summary)}</bdi> : undefined}
         summary={impact && !done && need.summary ? undefined : summary}
-        details={batchDetails}
+        details={detailsNode}
         meta={impact ?? projectMeta}
         external={stagedExternal}
         onOpen={(event) => {
@@ -168,6 +187,7 @@ export default function TodoCard({
           onOpen(need, event.currentTarget);
         }}
       />
+      {belowCard}
     </li>
   );
 }

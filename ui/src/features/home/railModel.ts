@@ -7,7 +7,14 @@ import type {
   StagedRoutineProposal,
 } from "../../lib/types";
 import type { TemplateSummary } from "../templates/templatesApi";
-import { externalToolReceipt, isExternalToolDecision, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
+import {
+  externalToolReceipt,
+  hasPendingExternalUncertainty,
+  isExternalToolDecision,
+  isLegacyExternalRequest,
+  type StagedOutcome,
+  type StagedWrite,
+} from "../decisions/stagedWrite";
 import type { AgentUpdate } from "./agentUpdateModel";
 import type { HomeNeed } from "./needs";
 
@@ -40,6 +47,80 @@ export const FEED_CATEGORY_ORDER: readonly { key: FeedCategoryKey; label: string
 
 const APPROVAL_NEED_KINDS = new Set(["staged_write", "master_permission", "merge_decision", "approval"]);
 const REVIEW_NEED_KINDS = new Set(["plan", "idea_plan", "question"]);
+
+const INLINE_QUICK_KINDS = new Set<StagedWrite["kind"]>([
+  "app_call",
+  "connected_effect",
+  "custom_mcp_effect",
+  "create_issue",
+  "cadence_cli",
+]);
+
+/** App/connection group key for grouping pending staged approvals in Activity. */
+export function stagedApprovalGroupKey(write: Pick<StagedWrite, "app" | "connected" | "customMcp">): string {
+  const custom = write.customMcp?.connectionName?.trim();
+  if (custom) return custom;
+  const toolkit = write.connected?.preview?.toolkitLabel?.trim() || write.connected?.toolkit?.trim();
+  if (toolkit) return toolkit;
+  const app = write.app?.trim();
+  return app || "Workspace";
+}
+
+/** True only for simple, non-consent, non-batch, non-destructive pending staged writes safe for inline action. */
+export function isInlineQuickApprovable(
+  write: StagedWrite,
+  externalApprovalReceipts: boolean,
+): boolean {
+  if (write.status !== "pending") return false;
+  if (!INLINE_QUICK_KINDS.has(write.kind)) return false;
+  if ((write.consent?.length ?? 0) > 0 || write.canAlwaysGrant === true) return false;
+  if (isLegacyExternalRequest(write, externalApprovalReceipts)) return false;
+  if (hasPendingExternalUncertainty(write)) return false;
+  if (write.whatsapp?.destructive) return false;
+  return true;
+}
+
+/** Concise primary verb label for an inline-approvable staged write. */
+export function inlineApprovalVerb(write: Pick<StagedWrite, "kind" | "connected">): string {
+  if (write.connected?.effect === "send") return "Send";
+  if (write.connected?.effect === "draft") return "Draft";
+  if (write.kind === "create_issue") return "Create";
+  return "Approve";
+}
+
+/** Normalize raw HTTP+JSON provider errors and path-prefixed git errors into concise rail card titles. */
+export function formatRailErrorTitle(raw: string): { title: string; detail?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { title: raw };
+
+  const httpJson = /^(?:HTTP\s+)?(\d{3})\s+(\{[\s\S]*\})$/.exec(trimmed);
+  if (httpJson) {
+    try {
+      const parsed = JSON.parse(httpJson[2]!) as Record<string, unknown>;
+      const nested = typeof parsed.error === "object" && parsed.error !== null
+        ? (parsed.error as Record<string, unknown>)
+        : parsed;
+      const msg = typeof nested.message === "string" ? nested.message.trim() : "";
+      if (/credit balance is too low|insufficient.*credit|quota exceeded|billing/i.test(msg)) {
+        return { title: "Provider credit balance too low", detail: msg };
+      }
+      if (msg) {
+        const firstSentence = msg.split(/(?<=[.!?])\s+/)[0] ?? msg;
+        const concise = firstSentence.length > 96 ? `${firstSentence.slice(0, 93).trimEnd()}…` : firstSentence;
+        return { title: concise, detail: msg !== concise ? msg : undefined };
+      }
+      return { title: `Provider rejected request (HTTP ${httpJson[1]})` };
+    } catch {
+      // Fall through when JSON payload is truncated or malformed.
+    }
+  }
+
+  if (/^'[^']*'\s+is not inside a git repository\b/i.test(trimmed) || /\bnot inside a git repository\b/i.test(trimmed)) {
+    return { title: "Worktree is not inside a git repository", detail: trimmed };
+  }
+
+  return { title: raw };
+}
 
 /** Map one `HomeNeed` to its unified To do category pill. */
 export function todoCategoryForNeed(need: Pick<HomeNeed, "kind">): TodoCategoryKey {

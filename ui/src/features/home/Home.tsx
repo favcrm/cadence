@@ -894,6 +894,7 @@ function MasterHome({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [cmds, setCmds] = useState<CmdResult[]>([]);
   const [sessionReset, setSessionReset] = useState(false);
+  const [railFocusSeq, setRailFocusSeq] = useState(0);
   // Latest moves in the tab order as well as visually; desktop leaves
   // it after the transcript. Match the narrow Home layout in styles.css.
   const [compactHome, setCompactHome] = useState(false);
@@ -1555,6 +1556,7 @@ function MasterHome({
           streamHealthy={streamHealthy}
           deepLinkActionId={deepLinkActionId}
           onClearDeepLinkAction={onClearDeepLinkAction}
+          highlightApprovals={railFocusSeq}
           onAskFeedItem={!effectiveReadOnly ? (item) => setSeed((s) => ({
             text: `Check in with ${item.alias}${item.ticket_id ? ` on ${item.ticket_id}` : ""}. Latest update (${item.state_label}): ${item.latest_action}. What is the current progress, and does anything need my input?`,
             refs: [], n: s.n + 1,
@@ -1799,7 +1801,11 @@ function MasterHome({
                   : undefined,
                 onReview: () => {
                   const card = scrollRef.current?.querySelector<HTMLElement>("[data-permission-status='pending'], [data-staged-review]");
-                  chatScroll.revealElement(card ?? null);
+                  if (card) {
+                    chatScroll.revealElement(card);
+                    return;
+                  }
+                  setRailFocusSeq((n) => n + 1);
                 },
               }}
               permission={
