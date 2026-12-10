@@ -171,3 +171,84 @@ export function retentionWindow(
 export function isSupersededKnowledgePath(path: string | null): boolean {
   return typeof path === "string" && /^agents\/[^/]+\/knowledge\/.+/.test(path);
 }
+
+export type TrashScopeFilter = "all" | "knowledge" | "other";
+
+export interface TrashPathDisplay {
+  title: string;
+  parent: string | null;
+  scope: "knowledge" | "agent" | "project" | "global" | "personal" | "other";
+}
+
+function shortenSegment(segment: string): string {
+  const prefixedUuid = /^([a-z]{2,5}_[0-9a-f]{4})[0-9a-f]{2,}-[0-9a-f-]+$/i.exec(segment);
+  if (prefixedUuid) return `${prefixedUuid[1]}…`;
+  if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(segment) || /^[0-9a-f]{20,}$/i.test(segment)) {
+    return `${segment.slice(0, 8)}…`;
+  }
+  return segment;
+}
+
+function shortenTitle(name: string): string {
+  const hexStem = /^([0-9a-f]{8})[0-9a-f]{16,}(\.[a-z0-9]{1,8})$/i.exec(name);
+  if (hexStem) return `${hexStem[1]}…${hexStem[2]}`;
+  return shortenSegment(name);
+}
+
+function classifyScope(path: string): TrashPathDisplay["scope"] {
+  if (isSupersededKnowledgePath(path)) return "knowledge";
+  if (path.startsWith("agents/")) return "agent";
+  if (path.startsWith("projects/")) return "project";
+  if (path.startsWith("global/")) return "global";
+  if (path.startsWith("users/")) return "personal";
+  return "other";
+}
+
+/**
+ * CAD-3132: Present long hierarchical Trash paths cleanly with a readable leaf filename
+ * and shortened parent breadcrumb while preserving full paths for tooltips & detail views.
+ */
+export function describeTrashPath(path: string | null): TrashPathDisplay {
+  if (!path) return { title: "", parent: null, scope: "other" };
+  const parts = path.split("/").filter(Boolean);
+  if (parts.length === 0) return { title: "", parent: null, scope: "other" };
+  const rawTitle = parts[parts.length - 1] ?? path;
+  const parentParts = parts.slice(0, -1).map(shortenSegment);
+  return {
+    title: shortenTitle(rawTitle),
+    parent: parentParts.length > 0 ? parentParts.join(" / ") : null,
+    scope: classifyScope(path),
+  };
+}
+
+export function countTrashScopes(
+  landings: readonly Pick<TrashLanding, "path">[],
+): { all: number; knowledge: number; other: number } {
+  let knowledge = 0;
+  for (const landing of landings) {
+    if (isSupersededKnowledgePath(landing.path)) knowledge += 1;
+  }
+  return {
+    all: landings.length,
+    knowledge,
+    other: landings.length - knowledge,
+  };
+}
+
+export function filterTrashLandings<T extends Pick<TrashLanding, "path" | "actor" | "landing_id">>(
+  landings: readonly T[],
+  filter: TrashScopeFilter,
+  query: string,
+): T[] {
+  const needle = query.trim().toLowerCase();
+  return landings.filter((landing) => {
+    const isKnowledge = isSupersededKnowledgePath(landing.path);
+    if (filter === "knowledge" && !isKnowledge) return false;
+    if (filter === "other" && isKnowledge) return false;
+    if (!needle) return true;
+    const haystack = [landing.path ?? "", landing.actor ?? "", landing.landing_id]
+      .join("\n")
+      .toLowerCase();
+    return haystack.includes(needle);
+  });
+}
