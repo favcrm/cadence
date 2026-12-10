@@ -112,10 +112,7 @@ fn reap_child(pid: libc::pid_t) -> Result<std::process::ExitStatus, std::io::Err
 }
 
 fn kill_process_group(pid: libc::pid_t) {
-    // SAFETY: the limited runner only calls this while the child is either
-    // unreaped or known to be alive via waitid(WNOWAIT), so its process-group
-    // id cannot have been reused for an unrelated process group.
-    unsafe { libc::kill(-pid, libc::SIGKILL) };
+    let _ = crate::fd_fs::signal_process_group(pid, libc::SIGKILL);
 }
 
 fn receive_limited(
@@ -151,9 +148,9 @@ pub fn run_bounded(cmd: &mut Command, timeout: Duration) -> Result<Output, Bound
         }
     };
     if !matches!(status, Ok(Some(_))) {
-        // SAFETY: plain syscall; the child is unreaped, so its pid —
-        // also its process-group id — cannot have been reused.
-        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+        if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
+            let _ = crate::fd_fs::signal_process_group(pgid, libc::SIGKILL);
+        }
         let _ = child.wait();
     }
     let stdout = stdout.join().unwrap_or_default();
@@ -313,12 +310,8 @@ mod tests {
         };
         let pid: i32 = String::from_utf8_lossy(&stdout).trim().parse().unwrap();
         // Signal 0 probes existence: a zombie would still answer.
-        let probe = unsafe { libc::kill(pid, 0) };
-        assert_eq!(probe, -1, "pid {pid} still exists");
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH)
-        );
+        let err = crate::fd_fs::signal_pid(pid, 0).expect_err(&format!("pid {pid} still exists"));
+        assert_eq!(err.raw_os_error(), Some(libc::ESRCH));
     }
 
     #[test]

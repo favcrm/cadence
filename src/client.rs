@@ -266,8 +266,7 @@ fn end_child(child: &mut std::process::Child, grace: Duration, term_wait: Durati
         return;
     }
     if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: plain kill(2) on our own unreaped child's pid.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
+        let _ = crate::fd_fs::signal_pid(pid, libc::SIGTERM);
     }
     if exited_within(child, term_wait) {
         return;
@@ -1621,14 +1620,14 @@ mod tests {
         drop(spawned);
         assert!(begin.elapsed() < CHILD_EXIT_GRACE);
         // Still ours and unreaped: signal 0 finds it, and it is no zombie.
-        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        let alive = crate::fd_fs::signal_pid(pid, 0).is_ok();
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
         let running = stat
             .rsplit(')')
             .next()
             .is_some_and(|rest| !rest.trim_start().starts_with('Z'));
+        let _ = crate::fd_fs::signal_pid(pid, libc::SIGKILL);
         unsafe {
-            libc::kill(pid, libc::SIGKILL);
             libc::waitpid(pid, std::ptr::null_mut(), 0);
         }
         assert!(

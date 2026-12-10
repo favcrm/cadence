@@ -527,7 +527,7 @@ mod tests {
         };
         assert_eq!((count, reaped), (1, 0), "{oldest:?}");
         assert_eq!(oldest[0].pid, live);
-        unsafe { libc::kill(live as libc::pid_t, libc::SIGKILL) };
+        let _ = crate::fd_fs::signal_pid(live as libc::pid_t, libc::SIGKILL);
         owned_sleeper.kill().unwrap();
         assert!(owned_sleeper.wait().is_ok());
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
