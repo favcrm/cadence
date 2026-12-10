@@ -925,6 +925,7 @@ pub(super) fn run(
         local_state,
         command_path,
         local_agent::hosted_finish,
+        eprint_line,
     )
 }
 
@@ -935,6 +936,7 @@ fn run_with_finish<F>(
     local_state: Option<std::path::PathBuf>,
     command_path: Option<String>,
     finish: F,
+    recovery_note: impl Fn(&str),
 ) -> Result<i32>
 where
     F: FnOnce(
@@ -1368,6 +1370,24 @@ where
         args.get("tool").and_then(Value::as_str),
         Some("app_call" | "app_describe" | "app_skill" | "board_pending_actions")
     );
+    let private_review_apply = verb == "platform_call"
+        && args.get("operation").and_then(Value::as_str) == Some("call")
+        && args.get("tool").and_then(Value::as_str) == Some("private_app_review_apply");
+    // Retain only a validated caller-supplied ID after moving the request to
+    // transport. Never build a pasteable command from a server error's text.
+    let private_review_id = if private_review_apply {
+        args.get("body")
+            .and_then(|body| body.get("id"))
+            .and_then(Value::as_str)
+            .filter(|id| {
+                id.strip_prefix("par_").is_some_and(|hex| {
+                    hex.len() == 32 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                })
+            })
+            .and_then(|id| <[u8; 36]>::try_from(id.as_bytes()).ok())
+    } else {
+        None
+    };
     if verb == "platform_call" {
         use std::fmt::Write as _;
 
@@ -1543,7 +1563,7 @@ where
                 .filter(|_| error.kind() == "unknown")
                 .filter(|_| stage_operation)
             {
-                eprint_line(&format!(
+                recovery_note(&format!(
                     "remote stage `{key}` on org `{}` was not confirmed — nothing runs \
                      without an owner's approval, and repeating the same `platform stage` \
                      with `--request {key}` replays the same staged action instead of \
@@ -1551,10 +1571,22 @@ where
                     target.org
                 ));
             }
-            if let Some(key) = platform_key
+            if private_review_apply {
+                if let Some(line) = private_review_id
+                    .as_ref()
+                    .and_then(|id| std::str::from_utf8(id).ok())
+                    .filter(|_| error.kind() == "unknown")
+                    .and_then(|id| {
+                        let actor = cadence_agent::remote_cli::cli_actor();
+                        private_review_reconcile_line(&target.org, id, actor.as_ref())
+                    })
+                {
+                    recovery_note(&line);
+                }
+            } else if let Some(key) = platform_key
                 .filter(|_| error.kind() == "unknown" && !stage_operation && !app_action)
             {
-                eprint_line(&format!(
+                recovery_note(&format!(
                     "remote platform call `{key}` on org `{}` was not confirmed — \
                      reconcile read-only with `cadence --org {} platform status --request {key}` \
                      before repeating; replaying `platform call` returns a recorded outcome, \
@@ -1579,6 +1611,39 @@ where
         }
     };
     answer::render(&command, &target, out, deadline, wake_timeout)
+}
+
+/// A raw stderr line, not part of the JSON error: its input must survive
+/// copy/paste. The review ID has already been validated from the request.
+fn private_review_reconcile_line(
+    org: &str,
+    id: &str,
+    actor: Option<&cadence_agent::remote_cli::CliActor>,
+) -> Option<String> {
+    use cadence_agent::remote_cli::{valid_profile_id, CliActorMode};
+
+    if org.is_empty()
+        || !org
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    {
+        return None;
+    }
+    let (prefix, flag, profile) = match actor.map(|actor| (&actor.mode, actor.implicit_harness)) {
+        Some((CliActorMode::Agent(profile), _)) if valid_profile_id(profile) => {
+            ("", " --agent ", profile.as_str())
+        }
+        Some((CliActorMode::Agent(_), _)) => return None,
+        Some((CliActorMode::Human, _)) => ("", " --as-human", ""),
+        Some((CliActorMode::Assistant, false)) => ("CADENCE_CLI_ACTOR=assistant ", "", ""),
+        // Turning an implicit harness into an explicit assistant would refuse
+        // an enrolled CLI login that was allowed to send the original apply.
+        Some((CliActorMode::Assistant, true)) | None => ("", "", ""),
+    };
+    Some(format!(
+        "printf '%s\\n' '{{\"id\":\"{id}\"}}' | {prefix}cadence --org '{org}'{flag}{profile} \
+         platform call private_app_review_reconcile --input -"
+    ))
 }
 
 /// The connection acts a hosted org serves, named as the stable command a
@@ -2006,6 +2071,7 @@ mod tests {
                     state.unwrap(),
                 )
             },
+            eprint_line,
         )
         .unwrap_err();
         assert_eq!(error.kind(), "rejected");

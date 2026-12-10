@@ -640,8 +640,22 @@ pub(super) fn call_verb_until_retry(
                 return Err(error);
             }
         }
+        let platform_operation = (verb == "platform_call")
+            .then(|| arguments.get("operation").and_then(Value::as_str))
+            .flatten();
         if effect.is_mutation() {
-            if let Some(code) = explicit_mutation_uncertainty(body.as_ref()) {
+            let uncertainty = explicit_mutation_uncertainty(body.as_ref()).or_else(|| {
+                if platform_operation == Some("call")
+                    && arguments.get("tool").and_then(Value::as_str)
+                        == Some("private_app_review_apply")
+                {
+                    return refusal_fields(body.as_ref())
+                        .0
+                        .filter(|code| *code == "operation_uncertain");
+                }
+                None
+            });
+            if let Some(code) = uncertainty {
                 return Err(Error::unknown(format!(
                     "the remote action may already have committed \
                      (outcome_unknown, HTTP {status}, reason {code}); {}. \
@@ -650,9 +664,6 @@ pub(super) fn call_verb_until_retry(
                 )));
             }
         }
-        let platform_operation = (verb == "platform_call")
-            .then(|| arguments.get("operation").and_then(Value::as_str))
-            .flatten();
         if (200..300).contains(&status) {
             match platform_operation {
                 Some("call")

@@ -132,15 +132,18 @@ impl Drop for ScopedEnv {
 }
 
 #[derive(Clone)]
-struct HttpReply {
-    status: u16,
-    content_type: &'static str,
-    body: Vec<u8>,
+enum HttpReply {
+    Response {
+        status: u16,
+        content_type: &'static str,
+        body: Vec<u8>,
+    },
+    Hangup,
 }
 
 impl HttpReply {
     fn json(status: u16, value: Value) -> Self {
-        Self {
+        Self::Response {
             status,
             content_type: "application/json",
             body: serde_json::to_vec(&value).unwrap(),
@@ -148,7 +151,7 @@ impl HttpReply {
     }
 
     fn text(status: u16, text: &'static str) -> Self {
-        Self {
+        Self::Response {
             status,
             content_type: "text/plain; charset=utf-8",
             body: text.as_bytes().to_vec(),
@@ -315,7 +318,16 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
 }
 
 fn write_http_reply(stream: &mut TcpStream, reply: &HttpReply) {
-    let reason = match reply.status {
+    let HttpReply::Response {
+        status,
+        content_type,
+        body,
+    } = reply
+    else {
+        // The relay read and recorded the request but never answered.
+        return;
+    };
+    let reason = match status {
         200 => "OK",
         400 => "Bad Request",
         404 => "Not Found",
@@ -324,14 +336,11 @@ fn write_http_reply(stream: &mut TcpStream, reply: &HttpReply) {
         _ => "Status",
     };
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        reply.status,
-        reason,
-        reply.content_type,
-        reply.body.len()
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
     );
     let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(&reply.body);
+    let _ = stream.write_all(body);
     let _ = stream.flush();
 }
 
@@ -2351,4 +2360,256 @@ fn cad3060_approve_command_refuses_managed_caller_before_network() {
         let error = run_cmd(target.clone(), cmd).unwrap_err();
         assert_managed_refused_pre_network(&error, "cadence approve");
     }
+}
+
+#[test]
+fn cad2528_uncertain_private_app_apply_reconciles_only_the_exact_review() {
+    const APPLY: &str = "private_app_review_apply";
+    const RECONCILE: &str = "private_app_review_reconcile";
+    const ID: &str = "par_0123456789abcdef0123456789abcdef";
+    const FOREIGN_ID: &str = "par_ffffffffffffffffffffffffffffffff";
+    const MALFORMED_ID: &str = "par_0123456789abcdef0123456789abcde'";
+    const TRANSPORT_KEY: &str = "a-separate-transport-key";
+
+    let env = ScopedEnv::new();
+    let reply = Arc::new(Mutex::new(HttpReply::Hangup));
+    let next_reply = Arc::clone(&reply);
+    let server = StubRelayServer::start(
+        None,
+        Arc::new(move |_, _| next_reply.lock().unwrap().clone()),
+    );
+    let endpoint = server.endpoint();
+    env.write_credential(
+        &endpoint,
+        TEST_SUBJECT,
+        TEST_ISSUER,
+        &["cli.read", "cli.write"],
+    );
+    let target = target_with(&endpoint, None);
+    let uncertain = HttpReply::json(
+        503,
+        json!({
+            "ok": false, "error": {"code": "operation_uncertain",
+                "message": format!("untrusted server detail for {FOREIGN_ID}")}
+        }),
+    );
+    let contradictory_wake = HttpReply::json(
+        503,
+        json!({"ok":false, "state":"waking", "error":{"code":"operation_uncertain"}}),
+    );
+    let unavailable = HttpReply::text(502, "relay failed after forwarding");
+    let hint = format!(
+        "printf '%s\\n' '{{\"id\":\"{ID}\"}}' | cadence --org '{TEST_ORG}' platform call {RECONCILE} --input -"
+    );
+
+    for (tool, id, answer, kind, detail, exact_readback) in [
+        (
+            APPLY,
+            Some(ID),
+            uncertain.clone(),
+            "unknown",
+            "operation_uncertain",
+            true,
+        ),
+        (
+            APPLY,
+            Some(ID),
+            contradictory_wake,
+            "unknown",
+            "operation_uncertain",
+            true,
+        ),
+        (
+            APPLY,
+            Some(ID),
+            HttpReply::Hangup,
+            "unknown",
+            "read the private app review",
+            true,
+        ),
+        (
+            APPLY,
+            Some(ID),
+            unavailable.clone(),
+            "unknown",
+            "read the private app review",
+            true,
+        ),
+        (
+            APPLY,
+            Some(ID),
+            HttpReply::json(200, json!({"ok":true, "data":null})),
+            "unknown",
+            "no usable receipt",
+            true,
+        ),
+        (
+            APPLY,
+            None,
+            uncertain.clone(),
+            "unknown",
+            "read the private app review",
+            false,
+        ),
+        (
+            APPLY,
+            Some(MALFORMED_ID),
+            uncertain,
+            "unknown",
+            "read the private app review",
+            false,
+        ),
+        (
+            APPLY,
+            Some(ID),
+            HttpReply::json(
+                403,
+                json!({"ok":false, "error":{"code":"approval_required"}}),
+            ),
+            "rejected",
+            "HTTP 403",
+            false,
+        ),
+        (
+            RECONCILE,
+            Some(ID),
+            HttpReply::json(
+                501,
+                json!({"ok":false, "error":{"code":"unsupported_tool"}}),
+            ),
+            "rejected",
+            "HTTP 501",
+            false,
+        ),
+        (
+            "private_app_review_request",
+            Some(ID),
+            unavailable.clone(),
+            "unknown",
+            "platform status",
+            false,
+        ),
+        (
+            "generate_image",
+            Some(ID),
+            unavailable.clone(),
+            "unknown",
+            "platform status",
+            false,
+        ),
+        (
+            "app_call",
+            Some(ID),
+            unavailable,
+            "unknown",
+            "inspect the app's records",
+            false,
+        ),
+    ] {
+        *reply.lock().unwrap() = answer;
+        let mut input = json!({
+            "digest": format!("sha256:{}", "a".repeat(64)),
+            "zip_sha256": format!("sha256:{}", "b".repeat(64)),
+        });
+        if tool == RECONCILE {
+            input = json!({"id": id});
+        } else if let Some(id) = id {
+            input["id"] = json!(id);
+        }
+        let command = Commands::Platform {
+            action: PlatformAction::Call {
+                tool: tool.into(),
+                input: Some(input.to_string()),
+                query: None,
+                request: Some(TRANSPORT_KEY.into()),
+                platform: None,
+                account: None,
+                project: None,
+                connection: None,
+                max_charge: None,
+            },
+        };
+        let notes = std::cell::RefCell::new(Vec::new());
+        let error = run_with_finish(
+            target.clone(),
+            command,
+            5,
+            None,
+            None,
+            local_agent::hosted_finish,
+            |line| notes.borrow_mut().push(line.to_owned()),
+        )
+        .unwrap_err();
+        let notes = notes.into_inner();
+        assert_eq!(error.kind(), kind, "{tool}: {error}");
+        let text = error.to_string();
+        assert!(text.contains(detail), "{tool}: {text}");
+        assert!(
+            !text.contains("private_app_review_reconcile --input -"),
+            "{text}"
+        );
+        let recovery = notes
+            .iter()
+            .filter(|line| line.contains("private_app_review_reconcile --input -"))
+            .collect::<Vec<_>>();
+        if exact_readback {
+            assert_eq!(recovery, [&hint], "{tool}: {notes:?}");
+        } else {
+            assert!(recovery.is_empty(), "{tool}: {notes:?}");
+        }
+        if tool == APPLY {
+            for unwanted in ["platform status", FOREIGN_ID, MALFORMED_ID, TRANSPORT_KEY] {
+                assert!(!text.contains(unwanted), "{text}");
+                assert!(
+                    !notes.iter().any(|line| line.contains(unwanted)),
+                    "{notes:?}"
+                );
+            }
+        }
+        let calls = server.take_calls();
+        assert_eq!(calls.len(), 1, "{tool}: no action is replayed or broadened");
+        let (verb, arguments) = &calls[0];
+        assert_eq!(verb, "platform_call");
+        assert_eq!(arguments["tool"], tool);
+        assert_eq!(arguments["body"], input);
+    }
+}
+
+#[test]
+fn cad2528_private_app_readback_keeps_the_applied_actor() {
+    use cadence_agent::remote_cli::{CliActor, CliActorMode};
+
+    const ID: &str = "par_0123456789abcdef0123456789abcdef";
+    let actor = |mode, implicit_harness| {
+        Some(CliActor {
+            mode,
+            implicit_harness,
+        })
+    };
+    for (actor, expected_invocation) in [
+        (
+            actor(CliActorMode::Agent("ap_requesting_agent".into()), false),
+            "cadence --org 'acme' --agent ap_requesting_agent",
+        ),
+        (
+            actor(CliActorMode::Human, false),
+            "cadence --org 'acme' --as-human",
+        ),
+        (
+            actor(CliActorMode::Assistant, false),
+            "CADENCE_CLI_ACTOR=assistant cadence --org 'acme'",
+        ),
+        (actor(CliActorMode::Assistant, true), "cadence --org 'acme'"),
+        (None, "cadence --org 'acme'"),
+    ] {
+        assert_eq!(
+            private_review_reconcile_line(TEST_ORG, ID, actor.as_ref()).unwrap(),
+            format!(
+                "printf '%s\\n' '{{\"id\":\"{ID}\"}}' | {expected_invocation} \
+                 platform call private_app_review_reconcile --input -"
+            )
+        );
+    }
+    let unsafe_actor = actor(CliActorMode::Agent("ap_bad'".into()), false);
+    assert!(private_review_reconcile_line(TEST_ORG, ID, unsafe_actor.as_ref()).is_none());
 }

@@ -340,6 +340,7 @@ fn cli_finish(fx: &Fx, flags: Flags) -> (Result<i32>, Option<Value>) {
             *out.borrow_mut() = Some(value.clone());
             Ok(value)
         },
+        eprint_line,
     );
     (result, out.into_inner())
 }

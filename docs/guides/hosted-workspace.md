@@ -700,6 +700,24 @@ persistence, and **replaying `platform call` will start and charge a new call
 when the original request was not recorded**. To deliberately run the same
 input again after a recorded call, pass a fresh `--request <handle>`.
 
+Private app activation has a separate receipt. If `private_app_review_apply`
+has an uncertain outcome, read the same review with the original workspace
+and acting identity:
+
+```sh
+printf '%s\n' '{"id":"par_0123456789abcdef0123456789abcdef"}' |
+  cadence --org acme platform call private_app_review_reconcile --input -
+```
+
+Keep any actor selector in the printed command: omitting it can select a
+different workspace agent. In a managed or implicit harness session, run the
+read in the original session without adding an actor override.
+
+This reads the saved review without applying the app. The
+`platform status --request` ledger does not cover private app reviews.
+If the board does not have the private review lifecycle yet, the read
+is refused; that does not prove activation failed. Do not repeat the apply.
+
 When the workspace has a qualified Search Console tool and an existing
 connection, a read names that connection explicitly. The same connection and
 input are needed to derive and verify its status:
