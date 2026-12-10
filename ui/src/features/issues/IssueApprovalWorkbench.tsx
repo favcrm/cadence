@@ -83,10 +83,13 @@ export function plainMarkdownExcerpt(md: string | null | undefined, maxLen = 120
   const lines = md
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line && !/^#{1,6}\s+(?:verdict\b|spec\/security review\b|summary\b)/i.test(line));
+    .filter((line) => {
+      if (!line) return false;
+      return !/^#{1,6}\s+(?:verdict\b|spec\/security review\b|summary\b|concrete blockers\b|evidence\b|acceptance[- ]criterion verification\b)/i.test(line);
+    })
+    .map((line) => line.replace(/^#{1,6}\s+/, "").replace(/^[-*+]\s+/, ""));
   const joined = lines
     .join(" ")
-    .replace(/^#{1,6}\s+/g, "")
     .replace(/[`*_~]/g, "")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/\s+/g, " ")
@@ -95,7 +98,8 @@ export function plainMarkdownExcerpt(md: string | null | undefined, maxLen = 120
   if (joined.length <= maxLen) return joined;
   const cut = joined.slice(0, maxLen);
   const lastSpace = cut.lastIndexOf(" ");
-  return `${(lastSpace > maxLen * 0.5 ? cut.slice(0, lastSpace) : cut).trim()}…`;
+  const trimmed = (lastSpace > maxLen * 0.5 ? cut.slice(0, lastSpace) : cut).replace(/[.,;:!?…]+$/, "").trim();
+  return `${trimmed}…`;
 }
 
 function formatDeliverableStatus(status: string, t: TranslateFn): string {
@@ -304,7 +308,7 @@ export function IssueApprovalWorkbench({
     const distinctPrTitle = dedupTitle(gate.card?.title, detail.title);
     const scopeMetric =
       changedFiles.length > 0 || (gate.card?.details.changed_lines !== undefined && gate.card.details.changed_lines !== null)
-        ? `${changedFiles.length > 0 ? `${changedFiles.length} ${t("files")}` : ""}${changedFiles.length > 0 && gate.card?.details.changed_lines != null ? " · " : ""}${gate.card?.details.changed_lines != null ? `${gate.card.details.changed_lines} ${t("lines")}` : ""}`
+        ? `${changedFiles.length > 0 ? `${changedFiles.length} ${t(changedFiles.length === 1 ? "file" : "files")}` : ""}${changedFiles.length > 0 && gate.card?.details.changed_lines != null ? " · " : ""}${gate.card?.details.changed_lines != null ? `${gate.card.details.changed_lines} ${t(gate.card.details.changed_lines === 1 ? "line" : "lines")}` : ""}`
         : "—";
     const qaLines = browserQaExcerpt ? browserQaExcerpt.body.split(/\r?\n/).filter((l) => l.trim()).length : 0;
     const qaVerbose = Boolean(browserQaExcerpt && (browserQaExcerpt.body.length > 260 || qaLines > 4));
@@ -322,7 +326,7 @@ export function IssueApprovalWorkbench({
 
             <section className="iaw-card" aria-label={t("Outcome and impact")}>
               <div className="iaw-card-head">
-                <span className="kicker">
+                <span className="slabel">
                   {t("Pull request")} · #{parsedPr.number}
                 </span>
                 {prUrl && (
@@ -571,7 +575,7 @@ export function IssueApprovalWorkbench({
             <section className="iaw-decision" aria-label={t("Owner decision")}>
               <div className="iaw-pane-head">
                 <div className="min-w-0">
-                  <span className="kicker">{t("Owner decision")}</span>
+                  <span className="slabel">{t("Owner decision")}</span>
                   {reqExpiresText && (
                     <div className="text-micro text-ink-400 mt-0.5">
                       {t("Expires")} {reqExpiresText}
@@ -688,7 +692,7 @@ export function IssueApprovalWorkbench({
           <div className="iaw-evidence">
             <section className="iaw-card" aria-label={t("Outcome and impact")}>
               <div className="iaw-card-head">
-                <span className="kicker">
+                <span className="slabel">
                   {t("Deliverable")} · v{deliv.version}
                 </span>
                 {primaryArtifact && (
@@ -716,7 +720,7 @@ export function IssueApprovalWorkbench({
                 <div className="iaw-impact-cell">
                   <div className="iaw-impact-k">{t("Attachments")}</div>
                   <div className="iaw-impact-v num">
-                    {artifactCount} {t("files")} · {delivRefs.length} {t("links")}
+                    {artifactCount} {t(artifactCount === 1 ? "file" : "files")} · {delivRefs.length} {t(delivRefs.length === 1 ? "link" : "links")}
                   </div>
                 </div>
               </div>
@@ -816,7 +820,7 @@ export function IssueApprovalWorkbench({
             <section className="iaw-decision" aria-label={t("Owner decision")}>
               <div className="iaw-pane-head">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="kicker">{t("Owner decision")}</span>
+                  <span className="slabel">{t("Owner decision")}</span>
                   <span
                     className={`iaw-pill ${deliv.status === "approved" ? "iaw-pill-ok" : deliv.status === "changes_requested" ? "iaw-pill-warn" : "iaw-pill-accent"}`}
                   >

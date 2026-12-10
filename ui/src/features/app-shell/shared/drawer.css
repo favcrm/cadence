@@ -411,10 +411,20 @@ button.chip:focus-visible {
   font-size: var(--text-label);
   line-height: 1.45;
 }
+.rv-gate[data-compact="true"] {
+  gap: 0.5rem;
+}
 .rv-gate[data-compact="true"] .rv-gate-check {
-  padding: 0.35rem 0.55rem;
+  padding: 0.3rem 0.5rem;
   background: transparent;
   border-color: color-mix(in srgb, var(--color-ink-700) 65%, transparent);
+}
+.rv-gate[data-compact="true"] .rv-gate-check-summary {
+  display: none;
+}
+.rv-gate[data-compact="true"] .rv-gate-otp {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-ink-700));
+  padding: 0.6rem 0.7rem;
 }
 .rv-gate[data-compact="true"] .rv-gate-primary-btn {
   flex: 1 0 100%;

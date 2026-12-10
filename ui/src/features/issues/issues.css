@@ -351,6 +351,24 @@
   order: -1;
 }
 
+.iaw-rail .rv-gate-stepper {
+  padding: 0.55rem 0.35rem;
+  gap: 0.25rem;
+}
+
+.iaw-rail .rv-gate-step {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.25rem;
+  font-size: var(--text-micro);
+}
+
+.iaw-rail .rv-gate-step-label {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
 @media (min-width: 1024px) {
   .iaw-layout {
     grid-template-columns: minmax(0, 1fr) 340px;
