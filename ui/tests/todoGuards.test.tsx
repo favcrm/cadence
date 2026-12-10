@@ -214,6 +214,8 @@ async function render(needs: unknown[], readOnly: boolean, opts: { keepLocal?: b
 {
   const { host, card, done } = await render(Object.values(rows), true);
   await settle(() => assert(card("plan"), "cards render"));
+  const expandAttention = host.querySelector("[data-attention-expand]");
+  if (expandAttention) await click(expandAttention);
   const todoDrawer = () => document.querySelector('[data-drawer="todo-detail"]') as HTMLElement | null;
   const openTodo = async (el: HTMLElement) => {
     await click(el.querySelector(".todo-hit"));

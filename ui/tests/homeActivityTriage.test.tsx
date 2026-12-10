@@ -52,6 +52,7 @@ async function main() {
   const { resetTodoLocal, useHomeCount } = require("../src/features/home/todoLocal") as typeof import("../src/features/home/todoLocal");
   const { allowPrivateReads, resetPrivateSession } = require("../src/lib/privateSession") as typeof import("../src/lib/privateSession");
   const { resources } = require("../src/lib/resources") as typeof import("../src/lib/resources");
+  const { useResource } = require("../src/lib/useResource") as typeof import("../src/lib/useResource");
   resetPrivateSession();
   allowPrivateReads();
 
@@ -100,9 +101,14 @@ async function main() {
   const buttons = (scope: ParentNode) => Array.from(scope.querySelectorAll("button")) as HTMLButtonElement[];
   const labelled = (scope: ParentNode, text: string) => buttons(scope).find((b) => b.textContent?.trim() === text);
 
-  function Badge({ needs }: { needs: unknown[] }) {
+  function Badge({ needs, ovExtra }: { needs: unknown[]; ovExtra?: Record<string, unknown> }) {
     const stagedCount = useDecisions(true).pending.length;
-    return React.createElement("span", { "data-badge": true }, String(useHomeCount(needs as never, stagedCount)));
+    const feedItems = useResource(resources.agents).data?.feed_items;
+    return React.createElement(
+      "span",
+      { "data-badge": true },
+      String(useHomeCount(needs as never, stagedCount, ovExtra as never, undefined, feedItems)),
+    );
   }
 
   const AGO = 60_000;
@@ -151,22 +157,27 @@ async function main() {
     args: { mode: "live" },
   });
 
-  const renderRail = async (needs: unknown[], readOnly = false, highlightApprovals = 0) => {
+  const renderRail = async (
+    needs: unknown[],
+    readOnly = false,
+    highlightApprovals = 0,
+    ovExtra?: Record<string, unknown>,
+  ) => {
     resetTodoLocal();
     homeDecisions.resetDecisions();
     posts.length = 0;
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    const overview = { status: "ok", inFlight: false, error: null, asOf: Date.now(), data: { needs_me: needs } } as unknown as ResourceState<Overview>;
-    const mount = async (nextNeeds: unknown[], ro = readOnly, hi = highlightApprovals) => {
-      const ov = { status: "ok", inFlight: false, error: null, asOf: Date.now(), data: { needs_me: nextNeeds } } as unknown as ResourceState<Overview>;
+    const overview = { status: "ok", inFlight: false, error: null, asOf: Date.now(), data: { needs_me: needs, ...ovExtra } } as unknown as ResourceState<Overview>;
+    const mount = async (nextNeeds: unknown[], ro = readOnly, hi = highlightApprovals, nextExtra = ovExtra) => {
+      const ov = { status: "ok", inFlight: false, error: null, asOf: Date.now(), data: { needs_me: nextNeeds, ...nextExtra } } as unknown as ResourceState<Overview>;
       await React.act(async () => {
         root.render(
           React.createElement(
             React.Fragment,
             null,
-            React.createElement(Badge, { needs: nextNeeds }),
+            React.createElement(Badge, { needs: nextNeeds, ovExtra: nextExtra }),
             React.createElement(RailWithDetail, {
               overview: ov,
               decisions: true,
@@ -287,6 +298,14 @@ async function main() {
     const gmailGroup = v.host.querySelector('[data-approval-group="Gmail"]');
     const wsGroup = v.host.querySelector('[data-approval-group="Workspace"]');
     assert(gmailGroup && wsGroup, "Gmail (2) and Workspace (1) groups render");
+    assert(
+      gmailGroup.querySelector('[data-review-group="Gmail"]')?.textContent?.trim() === "Review group (2)",
+      "multi-item group renders Review group (2)",
+    );
+    assert(
+      !wsGroup.querySelector('[data-review-group]'),
+      "singleton Workspace (1) group must omit Review group (1)",
+    );
 
     // Collapsed DOM contracts on staged_write must hold strictly
     for (const card of Array.from(v.host.querySelectorAll('[data-need="staged_write"]'))) {
@@ -390,6 +409,120 @@ async function main() {
       feedCard.querySelector(".rc-summary")?.textContent?.includes("/home/ubuntu/wt/cad-1"),
       "raw git path preserved in summary",
     );
+    await v.done();
+  }
+
+  // ---- 4. CAD-3166: Count parity, Needs attention dedupe + 5-row cap + Show more, and clean runner labels ----
+  {
+    stagedRows = [
+      makeConnectedSend(gmailSendId, "Email onboarding checklist", "gmail", "Gmail"),
+    ];
+    agentsReply = {
+      daemon: "ok",
+      totals: null,
+      agents: [],
+      feed_items: [
+        // Duplicate of local_assignment_todos DEMOCOMPANY-3 -> must be deduped from Needs attention and badge
+        {
+          id: "feed-dup-demo3",
+          alias: "Local · local · session-ap_11223344",
+          look: "worker",
+          role: "Worker",
+          state: "failed",
+          state_label: "Blocked",
+          action_verb: "FAIL",
+          latest_action: "Duplicate copy of DEMOCOMPANY-3",
+          task_title: "Storyboard dup",
+          ticket_id: "DEMOCOMPANY-3",
+          updated_at: new Date(now - AGO).toISOString(),
+          started_at: null,
+          runner_label: "local",
+          steps: [],
+          category: "working",
+        },
+        ...Array.from({ length: 6 }, (_, i) => ({
+          id: `feed-att-${i + 1}`,
+          alias: i === 0 ? "Local · local · session-ap_99887766" : `worker-${i + 1}`,
+          look: "worker",
+          role: "Worker",
+          state: "blocked",
+          state_label: "Blocked",
+          action_verb: "FAIL",
+          latest_action: `Blocked item ${i + 1}`,
+          task_title: `Blocked task ${i + 1}`,
+          ticket_id: `CAD-20${i + 1}`,
+          updated_at: new Date(now - AGO * (i + 2)).toISOString(),
+          started_at: null,
+          runner_label: "local",
+          steps: [],
+          category: "working",
+        })),
+      ],
+      by_issue: {},
+    };
+    await React.act(async () => {
+      await resources.agents.revalidate();
+    });
+    const ovExtra = {
+      local_assignment_todos: [
+        {
+          issue_id: "DEMOCOMPANY-3",
+          issue_title: "Review storyboard deliverables",
+          category: "reviews",
+          runner_label: "Local · local · session-ap_deadbeef",
+          assignment: {
+            assignment_id: "hla_demo_3",
+            issue_id: "DEMOCOMPANY-3",
+            state: "completed",
+            generation: 1,
+            client_agent_id: "session-ap_deadbeef",
+          },
+        },
+      ],
+    };
+    const v = await renderRail([], false, 0, ovExtra);
+    // 1 staged approval + 1 local_assignment + 6 unique uncovered feed attention = 8 total
+    await settle(() => {
+      assert(v.host.querySelector('[data-triage-filter="all"]')?.textContent?.trim() === "All 8", "All chip equals 8");
+    });
+    assert(v.badge() === 8, `sidebar badge (${v.badge()}) must equal Activity All (8)`);
+    assert(
+      v.host.querySelector(".needbtn .chip")?.textContent?.trim() === "8",
+      `mobile Activity button count (${v.host.querySelector(".needbtn .chip")?.textContent}) must equal 8`,
+    );
+
+    const attentionSection = v.host.querySelector('[aria-label="Needs attention"]')!;
+    assert(attentionSection.querySelector("h3 .todo-count")?.textContent?.trim() === "7", "Needs attention heading shows total count 7");
+    assert(
+      attentionSection.querySelectorAll("ul.todo-list > li").length === 5,
+      "Needs attention caps initial display at 5 rows",
+    );
+    assert(
+      !attentionSection.querySelector('[data-feed-item="feed-dup-demo3"]'),
+      "duplicate feed item for DEMOCOMPANY-3 is deduped",
+    );
+    const localCardText = attentionSection.querySelector('[data-local-assignment-issue="DEMOCOMPANY-3"]')?.textContent ?? "";
+    assert(
+      localCardText.includes("Local runner") && !localCardText.includes("session-ap_"),
+      `local assignment subtitle should be cleaned, got: ${localCardText}`,
+    );
+    const noisyFeedCardText = attentionSection.querySelector('[data-feed-item="feed-att-1"]')?.textContent ?? "";
+    assert(
+      noisyFeedCardText.includes("Local") && !noisyFeedCardText.includes("session-ap_") && !noisyFeedCardText.includes("Local · local"),
+      `feed card subtitle should strip session ID & duplicate Local, got: ${noisyFeedCardText}`,
+    );
+
+    const expandBtn = attentionSection.querySelector<HTMLButtonElement>("[data-attention-expand]");
+    assert(expandBtn?.textContent?.trim() === "Show 2 more", `expected Show 2 more, got ${expandBtn?.textContent}`);
+    await click(expandBtn);
+    assert(
+      attentionSection.querySelectorAll("ul.todo-list > li").length === 7,
+      "clicking Show 2 more expands all 7 Needs attention rows",
+    );
+    assert(expandBtn?.textContent?.trim() === "Show fewer", "expanded button flips to Show fewer");
+    await click(expandBtn);
+    assert(attentionSection.querySelectorAll("ul.todo-list > li").length === 5, "Show fewer collapses back to 5 rows");
+
     await v.done();
   }
 

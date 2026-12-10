@@ -24,11 +24,14 @@ import {
   sortLiveFeedItems,
 } from "./feedRailModel";
 import {
+  coveredAttentionIssueIds,
   decidedWriteStatusLabel,
+  dedupeAttentionFeedItems,
   FEED_CATEGORY_ORDER,
   feedCategoriesForDecidedWrite,
   feedCategoriesForInfoNeed,
   formatRailErrorTitle,
+  formatRailSourceLabel,
   localAssignmentPresentation,
   sortUnifiedTodos,
   stagedApprovalGroupKey,
@@ -66,6 +69,7 @@ export { NeedMenu } from "./NeedMenu";
 export type DocumentFollowUpState = DocumentFollowUps | { status: "loading" };
 
 const APPROVAL_PREVIEW = 3;
+const ATTENTION_PREVIEW = 5;
 const LIVE_PREVIEW = 3;
 const RAIL_WIDTH = 1100;
 type ActivityFilter = FeedCategory | "tickets" | "workspace";
@@ -153,6 +157,7 @@ export default function NeedsRail({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [liveExpanded, setLiveExpanded] = useState(false);
+  const [attentionExpanded, setAttentionExpanded] = useState(false);
   const [inlineOpenId, setInlineOpenId] = useState<string | null>(null);
   const [todoFilter, setTodoFilter] = useState<TodoCategory>("all");
   const [highlightPin, setHighlightPin] = useState(false);
@@ -236,6 +241,7 @@ export default function NeedsRail({
   const scroll = useRef<HTMLDivElement | null>(null);
   const recentHeading = useRef<HTMLHeadingElement | null>(null);
   const approvalListId = useId();
+  const attentionListId = useId();
   const measureApprovalPin = useCallback((pin: HTMLElement | null) => {
     const viewport = pin?.closest<HTMLElement>(".activity-scroll");
     if (!pin || !viewport || typeof ResizeObserver === "undefined") return;
@@ -481,7 +487,6 @@ export default function NeedsRail({
 
   const waitingReceipts = countNonLegacyRequests(pendingToolReceipts, staged.externalApprovalReceipts);
   const count = pending.length + waitingReceipts + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
-  const countLabel = count > 0 ? `${count}${assignmentRead ? "+" : ""}` : null;
   const countKnown =
     !assignmentRead &&
     !deliveryUnchecked &&
@@ -888,7 +893,13 @@ export default function NeedsRail({
     </>
   );
 
-  const renderPanel = (items: readonly AgentFeedItem[], agentNotices: ReactNode, loading: boolean, agentKnown: boolean) => {
+  const renderPanel = (
+    items: readonly AgentFeedItem[],
+    agentNotices: ReactNode,
+    loading: boolean,
+    agentKnown: boolean,
+    attentionFeedIds: ReadonlySet<string>,
+  ) => {
     const recent: ActivityEntry[] = [];
     const attentionFeedEntries: { category: TodoCategoryKey; row: ReactNode }[] = [];
     const liveFeedItemsRaw: AgentFeedItem[] = [];
@@ -910,6 +921,8 @@ export default function NeedsRail({
         liveFeedItemsRaw.push(item);
         continue;
       }
+      const isAttentionFeed = Boolean(item.operator_action || feedBucketForState(item.state) === "attention");
+      if (isAttentionFeed && !attentionFeedIds.has(item.id)) continue;
       const at = activityTimeMs(item.updated_at);
       const tone = feedToneForState(item.state);
       const rawTitle = item.latest_action || item.task_title;
@@ -920,7 +933,7 @@ export default function NeedsRail({
             tone={tone}
             live={isLiveFeedState(item.state)}
             statusLabel={t(item.state_label)}
-            source={<bdi>{isolate(item.alias)}</bdi>}
+            source={<bdi>{isolate(formatRailSourceLabel(item.alias, "Worker"))}</bdi>}
             title={<bdi>{isolate(formatted ? formatted.title : rawTitle)}</bdi>}
             summary={formatted?.detail ? <bdi>{isolate(formatted.detail)}</bdi> : undefined}
             meta={item.ticket_id}
@@ -929,7 +942,7 @@ export default function NeedsRail({
           />
         </li>
       );
-      if (item.operator_action || feedBucketForState(item.state) === "attention") {
+      if (isAttentionFeed) {
         attentionFeedEntries.push({ category: tone === "fail" ? "blocked" : "reviews", row });
       } else {
         recent.push({ at, categories: feedCategoriesForItem(item), scope: item.ticket_id ? "tickets" : "workspace", row });
@@ -1051,7 +1064,6 @@ export default function NeedsRail({
         attentionFeedEntries.filter((entry) => entry.category === "reviews").length,
       blocked:
         attention.filter((item) => categoryOfAttention(item) === "blocked").length +
-        legacyRequests.length +
         attentionFeedEntries.filter((entry) => entry.category === "blocked").length,
     };
     const presentTriageCats = TODO_CATEGORY_ORDER.filter((c) => categoryCounts[c.key] > 0);
@@ -1128,14 +1140,16 @@ export default function NeedsRail({
                     <bdi>{isolate(groupName)}</bdi>{" "}
                     <span className="todo-count">{entries.length}</span>
                   </span>
-                  <button
-                    type="button"
-                    className="activity-expand"
-                    data-review-group={groupName}
-                    onClick={(event) => reviewStaged(groupIds, 0, event.currentTarget)}
-                  >
-                    {t("Review group")} ({entries.length})
-                  </button>
+                  {entries.length > 1 && (
+                    <button
+                      type="button"
+                      className="activity-expand"
+                      data-review-group={groupName}
+                      onClick={(event) => reviewStaged(groupIds, 0, event.currentTarget)}
+                    >
+                      {t("Review group")} ({entries.length})
+                    </button>
+                  )}
                 </div>
                 <ul className="rail-cards todo-list">
                   {entries.map((e) => renderApprovalItem(e.item))}
@@ -1209,35 +1223,57 @@ export default function NeedsRail({
             </section>
           )}
           {notices}
-          {hasAttention && (
-            <section className="activity-section" aria-label={t("Needs attention")}>
-              <div className="activity-section-head"><h3>{t("Needs attention")}</h3></div>
-              <ul className="rail-cards todo-list">
-                {filteredAttention.map(renderUnifiedTodoItem)}
-                {filteredLegacy.map((write) => {
-                  const activity = write.customMcp?.activity;
-                  const source = write.customMcp?.connectionName ?? write.app;
-                  const subject = mcpActivitySubject(activity, t);
-                  return (
-                    <li key={`legacy:${write.id}`} className="needrow">
-                      <RailCard
-                        tone="warn"
-                        statusLabel={t("Outcome unconfirmed")}
-                        source={source ? <bdi>{isolate(source)}</bdi> : t("Workspace")}
-                        title={<bdi>{isolate(activity ? mcpActivityTitle(activity, t) : titleOf(write, t))}</bdi>}
-                        subject={subject ? <bdi>{isolate(subject)}</bdi> : undefined}
-                        age={ageText(write.createdAt, t)}
-                        meta={activity?.impact ? t(activity.impact) : t("External")}
-                        external
-                        onOpen={(event) => reviewStaged([write.id], 0, event.currentTarget)}
-                      />
-                    </li>
-                  );
-                })}
-                {filteredNeedsAttention}
-              </ul>
-            </section>
-          )}
+          {hasAttention && (() => {
+            const attentionRows: ReactNode[] = [
+              ...filteredAttention.map(renderUnifiedTodoItem),
+              ...filteredLegacy.map((write) => {
+                const activity = write.customMcp?.activity;
+                const source = write.customMcp?.connectionName ?? write.app;
+                const subject = mcpActivitySubject(activity, t);
+                return (
+                  <li key={`legacy:${write.id}`} className="needrow">
+                    <RailCard
+                      tone="warn"
+                      statusLabel={t("Outcome unconfirmed")}
+                      source={source ? <bdi>{isolate(source)}</bdi> : t("Workspace")}
+                      title={<bdi>{isolate(activity ? mcpActivityTitle(activity, t) : titleOf(write, t))}</bdi>}
+                      subject={subject ? <bdi>{isolate(subject)}</bdi> : undefined}
+                      age={ageText(write.createdAt, t)}
+                      meta={activity?.impact ? t(activity.impact) : t("External")}
+                      external
+                      onOpen={(event) => reviewStaged([write.id], 0, event.currentTarget)}
+                    />
+                  </li>
+                );
+              }),
+              ...filteredNeedsAttention,
+            ];
+            const visibleAttention = attentionExpanded ? attentionRows : attentionRows.slice(0, ATTENTION_PREVIEW);
+            return (
+              <section className="activity-section" aria-label={t("Needs attention")}>
+                <div className="activity-section-head">
+                  <h3>{t("Needs attention")} <span className="todo-count">{attentionRows.length}</span></h3>
+                  {attentionRows.length > ATTENTION_PREVIEW && (
+                    <button
+                      type="button"
+                      className="activity-expand"
+                      data-attention-expand
+                      aria-expanded={attentionExpanded}
+                      aria-controls={attentionListId}
+                      onClick={() => setAttentionExpanded((open) => !open)}
+                    >
+                      {attentionExpanded
+                        ? t("Show fewer")
+                        : t("Show {count} more").replace("{count}", String(attentionRows.length - ATTENTION_PREVIEW))}
+                    </button>
+                  )}
+                </div>
+                <ul className="rail-cards todo-list" id={attentionListId}>
+                  {visibleAttention}
+                </ul>
+              </section>
+            );
+          })()}
           {(deliverySlowCount > 0 || deliveryFailures.length > 0) && (
             <section className="activity-section" aria-label={t("Delivery status")}>
               <div className="activity-section-head"><h3>{t("Delivery status")}</h3></div>
@@ -1397,54 +1433,78 @@ export default function NeedsRail({
     <>
       <AgentUpdates includeMasterReports={!privateHome}>
         {({ items, notices: agentNotices, loading, known }) => {
+          const coveredIssueIds = coveredAttentionIssueIds({
+            needs: cards.filter((n) => !isDone(n)),
+            localAssignments: localAssignmentTodos,
+            deliveryCards,
+          });
+          const dedupedAttentionFeed = dedupeAttentionFeedItems(items, {
+            coveredIssueIds,
+            skipItem: (item) =>
+              !readOnly &&
+              item.state === "action_required" &&
+              item.operator_action?.kind === "delivery_enqueue" &&
+              managedDelivery?.replaces(
+                item.ticket_id,
+                item.pr_ref,
+                item.operator_action?.head_sha ?? item.head_sha,
+              ) === true,
+          });
+          const attentionFeedIds = new Set(dedupedAttentionFeed.map((item) => item.id));
+          const mobileCount = count + dedupedAttentionFeed.length;
+          const mobileCountLabel = mobileCount > 0 ? `${mobileCount}${assignmentRead ? "+" : ""}` : null;
           const status = streamStatus(hasLiveAgents || items.some((item) => isLiveFeedState(item.state)));
-          const panel = renderPanel(items, agentNotices, loading, known);
-          return drawerToken === null ? (
-            <div className="hidden rail:block h-full min-h-0">
-              <section className="needsrail overflow-hidden rounded-lg" aria-label={t("Activity")}>
-                <header className="activity-header">
-                  <h2 ref={activityTitle} tabIndex={-1} data-home-activity-focus>{t("Activity")}</h2>
-                  {status}
-                </header>
-                {panel}
-              </section>
-            </div>
-          ) : (
-            <DrawerShell
-              key={drawerToken}
-              kind="needs"
-              scrim="board"
-              modal
-              trapFocus
-              size="sm"
-              className="needsdrawer rail:hidden"
-              scrimClassName="rail:hidden"
-              closeLabel={t("Close")}
-              label={t("Activity")}
-              title={t("Activity")}
-              headerActions={status}
-              onClose={() => setDrawerToken((cur) => cur === drawerToken ? null : cur)}
-            >
-              {panel}
-            </DrawerShell>
+          const panel = renderPanel(items, agentNotices, loading, known, attentionFeedIds);
+          return (
+            <>
+              {drawerToken === null ? (
+                <div className="hidden rail:block h-full min-h-0">
+                  <section className="needsrail overflow-hidden rounded-lg" aria-label={t("Activity")}>
+                    <header className="activity-header">
+                      <h2 ref={activityTitle} tabIndex={-1} data-home-activity-focus>{t("Activity")}</h2>
+                      {status}
+                    </header>
+                    {panel}
+                  </section>
+                </div>
+              ) : (
+                <DrawerShell
+                  key={drawerToken}
+                  kind="needs"
+                  scrim="board"
+                  modal
+                  trapFocus
+                  size="sm"
+                  className="needsdrawer rail:hidden"
+                  scrimClassName="rail:hidden"
+                  closeLabel={t("Close")}
+                  label={t("Activity")}
+                  title={t("Activity")}
+                  headerActions={status}
+                  onClose={() => setDrawerToken((cur) => cur === drawerToken ? null : cur)}
+                >
+                  {panel}
+                </DrawerShell>
+              )}
+              <button
+                type="button"
+                className="needbtn rail:hidden"
+                ref={needBtn}
+                onClick={openDrawer}
+                aria-expanded={drawer}
+                aria-label={mobileCountLabel !== null
+                  ? t("Activity — {count} waiting").replace("{count}", mobileCountLabel)
+                  : t("Open Activity")}
+              >
+                {t("Activity")}
+                {(!countKnown || mobileCount > 0) && (
+                  <span className="chip bg-warn/15 text-warn">{mobileCountLabel ?? "…"}</span>
+                )}
+              </button>
+            </>
           );
         }}
       </AgentUpdates>
-      <button
-        type="button"
-        className="needbtn rail:hidden"
-        ref={needBtn}
-        onClick={openDrawer}
-        aria-expanded={drawer}
-        aria-label={countLabel !== null
-          ? t("Activity — {count} waiting").replace("{count}", countLabel)
-          : t("Open Activity")}
-      >
-        {t("Activity")}
-        {(!countKnown || count > 0) && (
-          <span className="chip bg-warn/15 text-warn">{countLabel ?? "…"}</span>
-        )}
-      </button>
       {review !== null && (
         <StagedWriteDetail
           decisions={staged}

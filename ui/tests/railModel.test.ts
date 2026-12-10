@@ -192,4 +192,67 @@ assert(wtErr.detail === "'/tmp/wt/foo' is not inside a git repository", "git wor
 const plainErr = formatRailErrorTitle("Deploy staging failed on migration 04");
 assert(plainErr.title === "Deploy staging failed on migration 04" && plainErr.detail === undefined, "normal title passes through unchanged");
 
+// CAD-3166: formatRailSourceLabel & cross-source Needs attention dedupe
+const {
+  coveredAttentionIssueIds,
+  dedupeAttentionFeedItems,
+  formatRailSourceLabel,
+  localAssignmentPresentation,
+} = require("../src/features/home/railModel") as typeof import("../src/features/home/railModel");
+
+assert(
+  formatRailSourceLabel("Local · local · session-ap_1234abcd") === "Local runner",
+  `expected clean fallback for noisy local session label, got ${formatRailSourceLabel("Local · local · session-ap_1234abcd")}`,
+);
+assert(
+  formatRailSourceLabel("local · claude-3.7 · ap_99887766") === "local · claude-3.7",
+  "keeps distinct runner tokens while stripping profile id",
+);
+assert(
+  formatRailSourceLabel("session-ap_00112233", "Worker") === "Worker",
+  "empty label after session strip uses caller fallback",
+);
+assert(
+  localAssignmentPresentation({
+    issue_id: "DEMOCOMPANY-3",
+    issue_title: "Review storyboard",
+    category: "reviews",
+    runner_label: "Local · local · session-ap_abcdef12",
+    assignment: {
+      assignment_id: "hla_1",
+      issue_id: "DEMOCOMPANY-3",
+      state: "completed",
+      generation: 1,
+      client_agent_id: "session-ap_abcdef12",
+    },
+  } as any).sourceLabel === "Local runner",
+  "localAssignmentPresentation normalizes noisy runner_label",
+);
+
+const covered = coveredAttentionIssueIds({
+  needs: [blockedNeed],
+  localAssignments: [
+    {
+      issue_id: "DEMOCOMPANY-3",
+      issue_title: "Storyboard",
+      category: "reviews",
+      assignment: { assignment_id: "hla_1", issue_id: "DEMOCOMPANY-3", state: "completed", generation: 1 },
+    } as any,
+  ],
+  deliveryCards: [{ target: { issue: "CAD-77" }, placement: "attention" }],
+});
+const dedupedFeed = dedupeAttentionFeedItems(
+  [
+    { id: "f-dup-cov", alias: "a1", state: "failed", ticket_id: "democompany-3", task_title: "dup", latest_action: "", updated_at: "", category: "working" },
+    { id: "f-dup-1", alias: "a1", state: "blocked", ticket_id: "CAD-10", task_title: "first", latest_action: "", updated_at: "", category: "working" },
+    { id: "f-dup-2", alias: "a2", state: "failed", ticket_id: "cad-10", task_title: "second", latest_action: "", updated_at: "", category: "working" },
+    { id: "f-live", alias: "a3", state: "working", ticket_id: "CAD-11", task_title: "live", latest_action: "", updated_at: "", category: "working" },
+  ] as any,
+  { coveredIssueIds: covered },
+);
+assert(
+  dedupedFeed.map((i) => i.id).join(",") === "f-dup-1",
+  `dedupeAttentionFeedItems should keep only uncovered unique ticket attention item, got ${dedupedFeed.map((i) => i.id).join(",")}`,
+);
+
 console.log("railModel tests passed");

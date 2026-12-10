@@ -1,7 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { HostedLocalAssignmentTodo, NeedsMe, Overview } from "../../lib/types";
+import type { AgentFeedItem, HostedLocalAssignmentTodo, NeedsMe, Overview } from "../../lib/types";
 import { onPrivateSessionReset } from "../../lib/privateSession";
-import { needFingerprint, todoCount, todoSplit, type HomeNeed } from "./needs";
+import { needFingerprint, todoSplit, type HomeNeed } from "./needs";
+import { coveredAttentionIssueIds, dedupeAttentionFeedItems } from "./railModel";
 import type { ManagedDeliveryActivity } from "./useManagedDeliveryActivity";
 
 /**
@@ -236,6 +237,7 @@ export function useHomeCount(
   staged = 0,
   routines?: OverviewRoutines | null,
   managedDelivery?: ManagedDeliveryActivity,
+  feedItems?: readonly AgentFeedItem[] | null,
 ): number {
   const local = useTodoLocal();
   const needs = rows ? todoSplit(rows).todo : null;
@@ -256,15 +258,41 @@ export function useHomeCount(
   useEffect(() => {
     if (localAssignments) reconcileLocalAssignments(localAssignments);
   }, [localSig]);
-  // Staged decisions (CAD-2186), pending routines (CAD-2317), and local assignment todos count together.
+  const isNeedSettled = (need: HomeNeed) =>
+    isSettled(local, need) ||
+    (need.action.type === "merge" &&
+      managedDelivery?.replaces(need.action.issue, need.action.pr, need.action.sha) === true);
+  const activeNeeds = (needs ?? []).filter((need) => !isNeedSettled(need));
+  const activeLocalAssignments = (localAssignments ?? []).filter(
+    (item) => !isLocalAssignmentReviewed(local, item),
+  );
+  const coveredIssueIds = feedItems?.length
+    ? coveredAttentionIssueIds({
+        needs: activeNeeds,
+        localAssignments: activeLocalAssignments,
+        deliveryCards: managedDelivery?.cards,
+      })
+    : undefined;
+  const feedAttentionCount = feedItems?.length
+    ? dedupeAttentionFeedItems(feedItems, {
+        coveredIssueIds,
+        skipItem: (item) =>
+          item.state === "action_required" &&
+          item.operator_action?.kind === "delivery_enqueue" &&
+          managedDelivery?.replaces(
+            item.ticket_id,
+            item.pr_ref,
+            item.operator_action?.head_sha ?? item.head_sha,
+          ) === true,
+      }).length
+    : 0;
+  // Staged decisions (CAD-2186), pending routines (CAD-2317), local assignments, and uncovered feed items count together.
   return (
-    todoCount(rows, (need) => isSettled(local, need) || (
-      need.action.type === "merge" &&
-      managedDelivery?.replaces(need.action.issue, need.action.pr, need.action.sha) === true
-    )) +
+    activeNeeds.length +
     (managedDelivery?.pendingCount ?? 0) +
     staged +
     pendingRoutineCount(routines, local) +
-    pendingLocalAssignmentCount(localAssignments, local)
+    activeLocalAssignments.length +
+    feedAttentionCount
   );
 }

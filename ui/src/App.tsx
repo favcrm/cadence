@@ -1070,6 +1070,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       countNonLegacyRequests(decisions.pending, decisions.externalApprovalReceipts),
       privateAssistantView ? undefined : overviewState.data,
       managedDelivery,
+      privateAssistantView ? undefined : agentsState.data?.feed_items,
     ) +
     (!readOnly && documentFollowUps?.status === "ready" ? documentFollowUps.pending.length : 0) +
     (templateReviewCanApprove ? templatePendingCount : 0);
