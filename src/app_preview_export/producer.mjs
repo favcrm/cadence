@@ -266,7 +266,11 @@ var RECORD_CALL_VERBS = [
 	"catalog.status",
 	"brands.list",
 	"brands.show",
-	"media.artifact.read"
+	"media.artifact.read",
+	"mcp.connections.list",
+	"mcp.connect",
+	"mcp.call",
+	"mcp.write"
 ];
 var RECORD_SLOT_VERBS = [
 	"records.csv.import",
