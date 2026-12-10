@@ -457,13 +457,29 @@ async function main() {
       const tabTexts = Array.from(host.querySelectorAll(".section-nav-link")).map((el) => el.textContent?.trim() ?? "");
       assert(tabTexts.some((txt) => txt.startsWith("Review & Approve")), "renders Review & Approve tab");
       assert(tabTexts.some((txt) => txt.startsWith("Files & Links")), "renames Evidence tab to Files & Links");
-      assert(host.querySelector(".iaw-stack") !== null, "Review & Approve renders vertical evidence-first stack");
-      assert(host.textContent?.includes("Step 1 · Inspect real result"), "Review & Approve renders Step 1 heading");
-      assert(host.textContent?.includes("Step 2 · Owner decision"), "Review & Approve renders Step 2 heading");
+      assert(host.querySelector(".iaw-layout") !== null, "Review & Approve renders 2-column workbench layout");
+      assert(host.querySelector(".iaw-evidence") !== null, "Review & Approve renders left evidence canvas");
+      assert(host.querySelector(".iaw-rail") !== null, "Review & Approve renders right decision rail");
+      assert(host.querySelector(".iaw-impact-strip") !== null, "Review & Approve renders 4-cell impact strip");
+      assert(host.querySelector("aside.issue-context") === null, "Review & Approve reclaims outer Fields/Relations rail");
+      assert(host.querySelector(".iaw-quiet-disclosure") !== null, "Fields/Relations collapse inside quiet disclosure");
+      assert(host.textContent?.includes("Protected review"), "maps strict delivery class to Protected review");
+      assert(host.textContent?.includes("Standards review"), "maps verdict kind to human-readable review title");
+      assert(!host.querySelector(".iaw-acc-trigger")?.textContent?.includes("Risk:"), "collapsed review header omits raw Risk badge");
       assert(host.textContent?.includes("APR-58F62273"), "Review & Approve shows short approval code");
       assert(host.textContent?.includes("ui/src/features/issues/IssuePage.tsx"), "Review & Approve lists changed files");
       assert(host.textContent?.includes("Verified at 1440x900"), "Review & Approve shows Browser QA excerpt");
       assert(host.textContent?.includes("Standards pass: clean modular UI structure."), "Review & Approve shows review summary");
+      const revAccTrigger = Array.from(host.querySelectorAll(".iaw-acc-trigger")).find((b) =>
+        b.textContent?.includes("Standards review"),
+      ) as HTMLButtonElement | undefined;
+      assert(revAccTrigger !== undefined, "Standards review accordion trigger exists");
+      equal(revAccTrigger.getAttribute("aria-expanded"), "false", "review accordion starts collapsed");
+      await React.act(async () => {
+        revAccTrigger.click();
+      });
+      equal(revAccTrigger.getAttribute("aria-expanded"), "true", "review accordion expands on click");
+      assert(host.querySelector(".iaw-acc-body")?.textContent?.includes("std-bot"), "expanded review body shows reviewer metadata");
       equal(host.querySelectorAll("select").length, 0, "IssuePage renders zero native <select> elements");
 
       // Click Reject request -> Confirm reject
@@ -528,7 +544,7 @@ async function main() {
           },
         }),
         frontmatter: {},
-        body: "Design review",
+        body: "Design review\n\n## Acceptance\n- [x] Mobile checkout spacing verified\n- [ ] Copy client sign-off link",
         path: "issues/CAD-3120.md",
         links: { children: [], blocked_by: [], blocks: [], relates: [], duplicates: [] },
         comments: [],
@@ -556,10 +572,13 @@ async function main() {
         );
       });
       await flush();
-      assert(host.textContent?.includes("Step 1 · Inspect real result"), "deliverable mode renders Step 1");
+      assert(host.querySelector(".iaw-layout") !== null, "deliverable mode renders 2-column workbench");
+      assert(host.querySelector(".iaw-impact-strip") !== null, "deliverable mode renders impact strip");
       assert(host.textContent?.includes("New checkout flow visual deck"), "deliverable mode renders summary");
       assert(host.textContent?.includes("checkout-v2.png"), "deliverable mode lists artifact");
       assert(host.querySelector("img.iaw-artifact-img") !== null, "image deliverable renders preview img");
+      assert(host.textContent?.includes("Acceptance criteria"), "deliverable mode surfaces acceptance criteria");
+      assert(host.textContent?.includes("Mobile checkout spacing verified"), "deliverable mode renders acceptance item");
 
       // 6. Non-code Marketing/Project ticket hides Pull request tab + Activity suppresses 501 history banner
       const mktDetail: IssueDetail = {
@@ -637,7 +656,8 @@ async function main() {
         });
         assert(host.textContent?.includes("#ux"), `IssuePageSkeleton(${skTab}) preserves seeded tags`);
         assert(host.textContent?.includes("Loading issue…"), `IssuePageSkeleton(${skTab}) preserves sr-only loading status`);
-        equal(host.querySelector(".iaw-stack") !== null, skTab === "approve", `IssuePageSkeleton(${skTab}) renders .iaw-stack only on approve tab`);
+        equal(host.querySelector(".iaw-layout") !== null, skTab === "approve", `IssuePageSkeleton(${skTab}) renders .iaw-layout only on approve tab`);
+        equal(host.querySelector("aside.issue-context") === null, skTab === "approve", `IssuePageSkeleton(${skTab}) omits outer aside on approve tab`);
         equal(host.querySelectorAll("select").length, 0, `IssuePageSkeleton(${skTab}) renders zero native selects`);
       }
 

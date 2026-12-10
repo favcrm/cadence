@@ -782,6 +782,46 @@ async function main() {
     await view.unmount();
   }
 
+  // Ready state stepper truthfulness + calm author_self_review notice vs blocked Refusal reasons
+  nextGateResponse = () => ({
+    status: 200,
+    body: makeCard("ready", {
+      details: {
+        ...makeCard("ready").details,
+        reasons: ["author_self_review: operator exact-head approval accepts Browser QA"],
+      },
+    }),
+  });
+  {
+    const view = await mountDecisionPanel(true, false);
+    await settle(() => assert(view.host.querySelector('[data-gate-state="ready"]'), "ready card renders"));
+    const steps = Array.from(view.host.querySelectorAll(".rv-gate-step"));
+    assert(steps[0]?.getAttribute("data-stage-state") === "done", "ready state marks Checks as done");
+    assert(steps[1]?.getAttribute("data-stage-state") === "current", "ready state marks Approved as current");
+    assert(Boolean(view.host.querySelector(".rv-gate-ready-note")), "author_self_review shows calm ready notice");
+    const techWrap = view.host.querySelector(".rv-gate-techwrap") as HTMLDetailsElement | null;
+    assert(techWrap !== null && !techWrap.open, "ready state collapses technical gate notes by default");
+    assert(techWrap.querySelector("summary")?.textContent?.includes("Technical gate notes"), "ready state uses calm Technical gate notes label");
+    await view.unmount();
+  }
+  nextGateResponse = () => ({
+    status: 200,
+    body: makeCard("needs_1", {
+      details: {
+        ...makeCard("needs_1").details,
+        reasons: ["standards review missing"],
+      },
+    }),
+  });
+  {
+    const view = await mountDecisionPanel(true, false);
+    await settle(() => assert(view.host.querySelector('[data-gate-state="needs_1"]'), "blocked card renders"));
+    const techWrap = view.host.querySelector(".rv-gate-techwrap") as HTMLDetailsElement | null;
+    assert(techWrap !== null && techWrap.open, "blocked state auto-expands Refusal reasons");
+    assert(techWrap.querySelector("summary")?.textContent?.includes("Refusal reasons"), "blocked state keeps Refusal reasons label");
+    await view.unmount();
+  }
+
   console.log("hostedMergeGate: all hosted merge gate UI assertions passed");
 }
 

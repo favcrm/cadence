@@ -399,6 +399,28 @@ button.chip:focus-visible {
   gap: 0.5rem;
   min-width: 0;
 }
+.rv-gate-techwrap summary {
+  cursor: pointer;
+}
+.rv-gate-ready-note {
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--color-info) 34%, var(--color-ink-700));
+  background: color-mix(in srgb, var(--color-info) 11%, transparent);
+  color: var(--color-ink-200);
+  font-size: var(--text-label);
+  line-height: 1.45;
+}
+.rv-gate[data-compact="true"] .rv-gate-check {
+  padding: 0.35rem 0.55rem;
+  background: transparent;
+  border-color: color-mix(in srgb, var(--color-ink-700) 65%, transparent);
+}
+.rv-gate[data-compact="true"] .rv-gate-primary-btn {
+  flex: 1 0 100%;
+  justify-content: center;
+  min-height: 2.25rem;
+}
 
 .rv-gate[data-managed] .rv-gate-check,
 .rv-gate[data-managed] .rv-gate-stepper {

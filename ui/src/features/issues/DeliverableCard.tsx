@@ -51,11 +51,13 @@ export function parseLegacyAgentResult(body: string | null | undefined): ParsedL
 export default function DeliverableCard({
   issue,
   readOnly,
+  embedded = false,
   onUpdated,
   onToast,
 }: {
   issue: IssueDetail;
   readOnly: boolean;
+  embedded?: boolean;
   onUpdated: (resp: WriteResp) => void;
   onToast?: (msg: string) => void;
 }) {
@@ -142,34 +144,38 @@ export default function DeliverableCard({
   };
 
   return (
-    <section className="fin-card space-y-3" aria-label={t("Deliverable")}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="slabel text-accent">{t("Deliverable")}</span>
-          {deliverable && (
-            <>
-              <span className="pill num">v{deliverable.version}</span>
-              <span className={`pill ${deliverable.status === "approved" ? "text-ok" : deliverable.status === "changes_requested" ? "text-warn" : "text-ink-200"}`}>
-                {deliverable.status.replace("_", " ")}
+    <section className={embedded ? "space-y-3" : "fin-card space-y-3"} aria-label={t("Deliverable")}>
+      {!embedded && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="slabel text-accent">{t("Deliverable")}</span>
+              {deliverable && (
+                <>
+                  <span className="pill num">v{deliverable.version}</span>
+                  <span className={`pill ${deliverable.status === "approved" ? "text-ok" : deliverable.status === "changes_requested" ? "text-warn" : "text-ink-200"}`}>
+                    {deliverable.status.replace("_", " ")}
+                  </span>
+                </>
+              )}
+            </div>
+            {deliverable && (
+              <span className="text-micro text-ink-400">
+                {t("Submitted by")} {formatTicketOwner(deliverable.submitted_by) ?? deliverable.submitted_by}
               </span>
-            </>
+            )}
+          </div>
+
+          <p className="text-secondary text-ink-100 whitespace-pre-wrap">
+            {deliverable ? deliverable.summary : legacyComment?.summary}
+          </p>
+
+          {(deliverable?.artifact || legacyComment?.artifact) && (
+            <div className="text-micro text-ink-300">
+              {t("Attachment:")} <span className="num font-medium">{deliverable?.artifact ?? legacyComment?.artifact}</span>
+            </div>
           )}
-        </div>
-        {deliverable && (
-          <span className="text-micro text-ink-400">
-            {t("Submitted by")} {formatTicketOwner(deliverable.submitted_by) ?? deliverable.submitted_by}
-          </span>
-        )}
-      </div>
-
-      <p className="text-secondary text-ink-100 whitespace-pre-wrap">
-        {deliverable ? deliverable.summary : legacyComment?.summary}
-      </p>
-
-      {(deliverable?.artifact || legacyComment?.artifact) && (
-        <div className="text-micro text-ink-300">
-          {t("Attachment:")} <span className="num font-medium">{deliverable?.artifact ?? legacyComment?.artifact}</span>
-        </div>
+        </>
       )}
 
       {deliverable?.decision_note && (
@@ -185,18 +191,26 @@ export default function DeliverableCard({
       )}
 
       {deliverable && !readOnly && (
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        <div className={embedded ? "grid gap-2 pt-1" : "flex flex-wrap items-center gap-2 pt-1"}>
           {deliverable.status !== "approved" && (
-            <Button size="sm" variant="primary" loading={busy} onClick={() => void decide("approved")}>
+            <Button
+              size="sm"
+              variant="primary"
+              className={embedded ? "w-full justify-center" : undefined}
+              loading={busy}
+              onClick={() => void decide("approved")}
+            >
               {t("Approve")} v{deliverable.version}
             </Button>
           )}
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRequesting((v) => !v)}>
-            {requesting ? t("Cancel") : t("Request changes")}
-          </Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void createShare()}>
-            {t("Share sign-off link")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRequesting((v) => !v)}>
+              {requesting ? t("Cancel") : t("Request changes")}
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void createShare()}>
+              {t("Share sign-off link")}
+            </Button>
+          </div>
         </div>
       )}
 
