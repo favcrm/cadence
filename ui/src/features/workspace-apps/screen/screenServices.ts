@@ -110,6 +110,7 @@ const WRITES = new Set([
   "whatsapp.draft.discard", "whatsapp.ai_rules.upsert", "whatsapp.ai_rules.delete", "whatsapp.ai_pause.set",
   "works.create", "works.patch", "works.trash", "works.restore",
   "works.request_review", "campaign-work.save", "sends.cancel",
+  "mcp.write", "mcp.connect",
 ]);
 const SLOTS = new Set<string>(RECORD_SLOT_VERBS);
 /** Native `ScreenOperation::is_screen_read` plus hosted reads (`brands.list`, `brands.show`, `media.artifact.read`, `whatsapp.ai_rules.list`). */
@@ -532,7 +533,17 @@ export function recordServices(receipt: MountReceipt, domain: string, host: Reco
             // Drafts and approval receipts are private responses, not display observations.
             if (object(data) && data.state === "applied") invalidateDisplay(domain);
           } else if (WRITES.has(operation)) invalidateDisplay(domain);
-          else if (operation !== "catalog.status" && operation !== "connections.connect" && operation !== "connections.ads.campaigns" && operation !== "connections.ads.report.accounts" && operation !== "connections.ads.report.read" && receipt.display_scope_key) observeRead(receipt.display_scope_key, receipt.display_session_key!, domain, operation, args, data, epoch);
+          else if (
+            operation !== "catalog.status" &&
+            operation !== "connections.connect" &&
+            operation !== "connections.ads.campaigns" &&
+            operation !== "connections.ads.report.accounts" &&
+            operation !== "connections.ads.report.read" &&
+            operation !== "mcp.connections.list" &&
+            operation !== "mcp.connect" &&
+            operation !== "mcp.call" &&
+            receipt.display_scope_key
+          ) observeRead(receipt.display_scope_key, receipt.display_session_key!, domain, operation, args, data, epoch);
         }
         return { ok: true, data };
       } catch (error) {

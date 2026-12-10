@@ -428,6 +428,15 @@ pub enum ScreenOperation {
     // Hosted read-only investigation handoff; native execution remains unavailable.
     #[serde(rename = "ads.investigation.start")]
     AdsInvestigationStart,
+    // CAD-3134 / AOS-926: External public OAuth 2.1 + Streamable HTTP MCP screen bridge.
+    #[serde(rename = "mcp.connections.list")]
+    McpConnectionsList,
+    #[serde(rename = "mcp.connect")]
+    McpConnect,
+    #[serde(rename = "mcp.call")]
+    McpCall,
+    #[serde(rename = "mcp.write")]
+    McpWrite,
 }
 
 impl ScreenOperation {
@@ -560,6 +569,9 @@ impl ScreenOperation {
                 // host slot (review, export) and is refused here.
                 | Self::WorksQuery
                 | Self::WorksGet
+                // CAD-3134: external MCP read-only discovery & tool calls; connect and writes stay owner-only.
+                | Self::McpConnectionsList
+                | Self::McpCall
         )
     }
     pub fn args_limit(self) -> usize {
@@ -574,7 +586,8 @@ impl ScreenOperation {
             | Self::WhatsappReplyPrepare
             | Self::WhatsappReplySend
             | Self::WhatsappTemplatePrepare
-            | Self::WhatsappTemplateSend => 49_152,
+            | Self::WhatsappTemplateSend
+            | Self::McpWrite => 49_152,
             // CAD-1662: a Works revision holds up to 64 KiB of content plus
             // title, tags, operations and key overhead; not widened for others.
             Self::WorksCreate | Self::WorksPatch => 81_920,
@@ -2390,6 +2403,43 @@ mod tests {
         );
         let slot_only =
             records_declaration(BODY, &[MAY_RECORDS_SLOT], &["connections.ads.campaigns"]);
+        assert!(validate_map(&slot_only, &bodies).is_err());
+    }
+
+    /// CAD-3134 / AOS-926: External MCP bridge operations (`mcp.*`) parse under
+    /// `records.call`, never as SLOTs; reads allow `is_screen_read` while writes/connect stay owner-only.
+    #[test]
+    fn external_mcp_operations_validate_under_records_call() {
+        let bodies = BTreeMap::from([("client.js".to_string(), BODY.to_string())]);
+        let ops = [
+            "mcp.connections.list",
+            "mcp.connect",
+            "mcp.call",
+            "mcp.write",
+        ];
+        let call = records_declaration(BODY, &[MAY_RECORDS_CALL], &ops);
+        let checked = validate_map(&call, &bodies).expect("mcp.* operations validate");
+        assert_eq!(
+            checked.operations(),
+            &[
+                ScreenOperation::McpConnectionsList,
+                ScreenOperation::McpConnect,
+                ScreenOperation::McpCall,
+                ScreenOperation::McpWrite,
+            ]
+        );
+        for op in checked.operations() {
+            assert!(!op.is_slot());
+        }
+        assert!(ScreenOperation::McpConnectionsList.is_screen_read());
+        assert!(ScreenOperation::McpCall.is_screen_read());
+        assert!(!ScreenOperation::McpConnect.is_screen_read());
+        assert!(!ScreenOperation::McpWrite.is_screen_read());
+        assert_eq!(ScreenOperation::McpConnectionsList.args_limit(), 16_384);
+        assert_eq!(ScreenOperation::McpConnect.args_limit(), 16_384);
+        assert_eq!(ScreenOperation::McpCall.args_limit(), 16_384);
+        assert_eq!(ScreenOperation::McpWrite.args_limit(), 49_152);
+        let slot_only = records_declaration(BODY, &[MAY_RECORDS_SLOT], &["mcp.connections.list"]);
         assert!(validate_map(&slot_only, &bodies).is_err());
     }
 
