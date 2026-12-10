@@ -1,5 +1,8 @@
 //! Hosted delivery policy and review evidence replies and compatibility checks.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::protocol::mutating_cli_verb;
@@ -175,6 +178,43 @@ fn gate_blocker(reason: &str) -> Option<&'static str> {
     }
 }
 
+/// Render only the gateway's canonical enqueue failure, never a board refusal.
+pub(super) fn enqueue_failed_message(status: u16, body: Option<&Value>) -> Option<String> {
+    let body = body?;
+    if status != 409
+        || board_gate_refused(Some(body))
+        || body.get("ok").and_then(Value::as_bool) != Some(false)
+        || body.pointer("/error/code").and_then(Value::as_str) != Some("enqueue_failed")
+    {
+        return None;
+    }
+
+    // Reject control, formatting and separator characters rather than letting
+    // remote text change the display or impersonate local guidance.
+    static UNSAFE_TEXT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\p{C}\p{Zl}\p{Zp}]").expect("valid Unicode categories"));
+    let detail = body
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .filter(|text| {
+            !text.trim().is_empty()
+                && text.chars().take(301).count() <= 300
+                && !text
+                    .as_bytes()
+                    .windows(4)
+                    .any(|part| part.eq_ignore_ascii_case(b"hct_"))
+                && !UNSAFE_TEXT.is_match(text)
+        })
+        .and_then(|text| crate::secret::redact_text(text).ok());
+
+    let prefix = "the remote refused enqueue (HTTP 409, enqueue_failed)";
+    let message = match detail {
+        Some(detail) => format!("{prefix}: {detail} — Nothing was retried"),
+        None => format!("{prefix}. Nothing was retried"),
+    };
+    Some(message)
+}
+
 /// Only the enqueue verb interprets the approval receipt on an error reply.
 /// It neither replays the write nor reads another project to fill in blanks.
 pub(super) fn delivery_enqueue_failure(
@@ -239,6 +279,8 @@ pub(super) fn delivery_enqueue_failure(
             .find_map(gate_blocker)
             .unwrap_or("The PR did not pass the delivery gate; inspect the current rules");
         format!("the remote refused enqueue (HTTP 409, reason gate_refused) — {blocker}. Nothing was retried")
+    } else if let Some(message) = enqueue_failed_message(status, envelope) {
+        message
     } else {
         let (refusal, reason) = decode_refusal(status, body);
         let safe_reason = reason.as_deref().filter(|code| {

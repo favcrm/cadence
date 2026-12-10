@@ -1850,6 +1850,165 @@ fn cad2448_enqueue_refusal_reports_partial_approval_without_replay() {
     assert_eq!(server.take_calls().len(), 1);
 }
 
+#[test]
+fn cad3162_enqueue_failure_diagnostics_are_scoped_and_never_replayed() {
+    let env = ScopedEnv::new();
+    let reply = Arc::new(Mutex::new(Value::Null));
+    let stub_reply = Arc::clone(&reply);
+    let server = StubRelayServer::start(
+        None,
+        Arc::new(move |_, _| HttpReply::json(409, stub_reply.lock().unwrap().clone())),
+    );
+    let endpoint = server.endpoint();
+    env.write_credential(
+        &endpoint,
+        TEST_SUBJECT,
+        TEST_ISSUER,
+        &["cli.read", "cli.write", "audit.approve"],
+    );
+    let target = target_with(&endpoint, None);
+    let github_reason = "GitHub GraphQL: Pull request is not mergeable (HTTP 422, UNPROCESSABLE)";
+    let secret = format!("ghp_{}", "A".repeat(36));
+    let oversized = format!("oversized-marker-{}", "x".repeat(10000));
+
+    for verb in [
+        "delivery_enqueue",
+        "approval_request_decide",
+        "delivery_check",
+    ] {
+        for (code, detail, expose) in [
+            (
+                "enqueue_failed",
+                Some(github_reason),
+                verb != "delivery_check",
+            ),
+            ("enqueue_failed", Some("unsafe\u{1b}[31mcontrol"), false),
+            ("enqueue_failed", Some(secret.as_str()), false),
+            ("enqueue_failed", None, false),
+            ("enqueue_failed", Some(oversized.as_str()), false),
+            ("gate_refused", Some(github_reason), false),
+        ] {
+            let mut body = json!({
+                "ok": false,
+                "error": {"code": code},
+                "approval_recorded": true,
+                "approval_id": format!("merge-{TEST_PROJECT}-{TEST_ISSUE}-pr{TEST_PR}-{}", &HEAD_A[..12]),
+            });
+            if code == "gate_refused" {
+                body["project"] = json!("foreign-private-project");
+                body["issue"] = json!("FOREIGN-99");
+                body["repo"] = json!("foreign/private");
+                body["pr"] = json!(999);
+                body["head"] = json!(HEAD_B);
+            }
+            if let Some(detail) = detail {
+                body["error"]["message"] = json!(detail);
+            }
+            *reply.lock().unwrap() = body;
+            let error = match verb {
+                "delivery_enqueue" => {
+                    let mut command = cmd_delivery_enqueue();
+                    let Commands::Delivery {
+                        action: DeliveryAction::Enqueue { approve, .. },
+                    } = &mut command
+                    else {
+                        unreachable!();
+                    };
+                    *approve = Some("operator confirmation".into());
+                    run_cmd(target.clone(), command).unwrap_err()
+                }
+                "approval_request_decide" => {
+                    cadence_agent::delivery::hosted_gate::approval_request_decide(
+                        &target, 5, "APR-1234", "approve", None,
+                    )
+                    .unwrap_err()
+                }
+                _ => run_cmd(target.clone(), cmd_delivery_check()).unwrap_err(),
+            };
+            assert_eq!(error.kind(), "rejected", "{verb}: {error}");
+            let text = error.to_string();
+            assert!(text.contains("HTTP 409"), "{verb}: {text}");
+            if expose {
+                assert!(text.contains("enqueue_failed"), "{text}");
+                assert!(text.contains(github_reason), "{text}");
+            } else if let Some(detail) = detail {
+                assert!(!text.contains(detail), "{verb}: unexpected detail: {text}");
+            }
+            if detail == Some(oversized.as_str()) {
+                assert!(!text.contains("oversized-marker-"), "{text}");
+            }
+            if verb == "delivery_enqueue" {
+                let flags = format!("--repo {TEST_REPO} --pr {TEST_PR} --head {HEAD_A} --project {TEST_PROJECT} --issue {TEST_ISSUE}");
+                assert!(
+                    text.contains(&format!("cadence --org {TEST_ORG} audit approval {flags}")),
+                    "{text}"
+                );
+                assert!(
+                    text.contains(&format!("cadence --org {TEST_ORG} delivery check {flags}")),
+                    "{text}"
+                );
+                assert!(
+                    text.to_ascii_lowercase().contains("nothing was retried"),
+                    "{text}"
+                );
+                assert!(
+                    !text.contains("foreign-private-project")
+                        && !text.contains("FOREIGN-99")
+                        && !text.contains(HEAD_B),
+                    "{text}"
+                );
+                if expose {
+                    assert!(text.contains("this request recorded an approval"), "{text}");
+                }
+            }
+            let calls = server.take_calls();
+            assert_eq!(calls.len(), 1, "{verb} must not replay: {calls:?}");
+            assert_eq!(calls[0].0, verb);
+        }
+    }
+
+    *reply.lock().unwrap() = json!({
+        "ok": false,
+        "error": {"code": "enqueue_failed", "message": github_reason},
+        "project": "foreign-private-project", "issue": "FOREIGN-99",
+        "repo": "foreign/private", "pr": 999, "head": HEAD_B,
+        "approval_recorded": true,
+        "approval_id": format!("merge-{TEST_PROJECT}-{TEST_ISSUE}-pr{TEST_PR}-{}", &HEAD_A[..12]),
+    });
+    let mut command = cmd_delivery_enqueue();
+    let Commands::Delivery {
+        action: DeliveryAction::Enqueue { approve, .. },
+    } = &mut command
+    else {
+        unreachable!();
+    };
+    *approve = Some("operator confirmation".into());
+    let error = run_cmd(target, command).unwrap_err();
+    assert_eq!(error.kind(), "rejected", "{error}");
+    let text = error.to_string();
+    assert!(!text.contains(github_reason), "{text}");
+    assert!(
+        text.contains("does not confirm the approval outcome"),
+        "{text}"
+    );
+    let flags = format!("--repo {TEST_REPO} --pr {TEST_PR} --head {HEAD_A} --project {TEST_PROJECT} --issue {TEST_ISSUE}");
+    assert!(
+        text.contains(&format!("cadence --org {TEST_ORG} audit approval {flags}")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("cadence --org {TEST_ORG} delivery check {flags}")),
+        "{text}"
+    );
+    assert!(
+        !text.contains("foreign-private-project") && !text.contains(HEAD_B),
+        "{text}"
+    );
+    let calls = server.take_calls();
+    assert_eq!(calls.len(), 1, "must not replay: {calls:?}");
+    assert_eq!(calls[0].0, "delivery_enqueue");
+}
+
 // ---- Scenario 4: Unreachable / HTTP 503 fail-closed (no local SQLite/git-notes fallback) ----
 
 fn has_local_store_artifacts(root: &Path) -> bool {
