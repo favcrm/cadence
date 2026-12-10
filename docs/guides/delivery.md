@@ -376,12 +376,23 @@ the gate still requires that review.
 
 ## Hosted operator commands
 
+For staged PR reviews (`review_workflow.action: enqueue_pr`), move the ticket
+to Review before marking the PR ready or asking for reviews. Status is part of
+the reviewed ticket snapshot, so moving to Review only after the passes count
+can invalidate them without a new PR head. Keep the ticket in Review through
+approval staging. A handoff comment does not change the snapshot.
+
+If `delivery check` reports `missing_verdict`, repeat `issue review request`
+for the same exact PR target. With the reviewed ticket snapshot, PR, and policy
+unchanged, this retries settled slots that filed no verdict. It does not restart
+active slots or discard decided verdicts.
+
 Agents may run the read-only checks (`delivery requirements`, `delivery check`)
 and, once `owner_approval_ready: true`, stage an immutable exact-head approval
 request with `delivery request-enqueue` (`1..=200` UTF-8 byte `--summary`, no
 approving or enqueueing). Deciding and enqueueing (`approve`, `audit approve`,
 `delivery enqueue`, `audit accept-revise`) are operator-only, run in the
-operator's terminal: the board refuses managed agent callers.
+operator's terminal with a human-mode login. An agent cannot make the decision.
 
 ```sh
 # 1. Read the gate (read-only; exit 0 only when every rule passes).
@@ -396,7 +407,7 @@ cadence --org acme delivery request-enqueue --project <project-key> \
 # 3. Operator approves and enqueues the staged request in one command.
 #    In a TTY this prompts `[y/N]`; in a non-TTY shell it previews and exits
 #    without sending until re-run with `--yes`.
-cadence --org acme approve <APR-XXXX>
+cadence --org acme approve <APR-XXXX> --as-human
 ```
 
 When a tenant or client predates `CAD-3060` (`HTTP 501`), the operator records
