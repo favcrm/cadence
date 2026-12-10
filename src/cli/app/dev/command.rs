@@ -147,7 +147,15 @@ fn split_shell_words(text: &str) -> Result<Vec<String>> {
     Ok(words)
 }
 
-fn configure_app_env(
+#[derive(Clone, Copy)]
+pub(super) struct SandboxCommandEnv<'a> {
+    pub(super) org: &'a str,
+    pub(super) install_id: Option<&'a str>,
+    pub(super) once: bool,
+    pub(super) dry_run: bool,
+}
+
+fn set_contract_app_env(
     child: &mut std::process::Command,
     root: &Path,
     app: &str,
@@ -155,14 +163,57 @@ fn configure_app_env(
     host: &str,
 ) {
     child
-        .current_dir(root)
-        .env_clear()
         .env("CADENCE_APP_ROOT", root)
         .env("CADENCE_APP_NAME", app)
         .env("CADENCE_APP_PORT", port.to_string())
         .env("CADENCE_APP_HOST", host)
         .env("CADENCE_APP_CONTRACT", "1");
+}
+
+fn configure_app_env(
+    child: &mut std::process::Command,
+    root: &Path,
+    app: &str,
+    port: u16,
+    host: &str,
+) {
+    child.current_dir(root).env_clear();
     copy_preview_env(child);
+    set_contract_app_env(child, root, app, port, host);
+}
+
+fn configure_sandbox_env(child: &mut std::process::Command, sandbox: SandboxCommandEnv<'_>) {
+    for name in [
+        "CADENCE_STATE_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            child.env(name, value);
+        } else {
+            child.env_remove(name);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        child.env("CADENCE_BIN", exe);
+    }
+    child.env("CADENCE_APP_SANDBOX_ORG", sandbox.org);
+    if let Some(install_id) = sandbox.install_id {
+        child.env("CADENCE_APP_INSTALL_ID", install_id);
+    } else {
+        child.env_remove("CADENCE_APP_INSTALL_ID");
+    }
+    if sandbox.once {
+        child.env("CADENCE_APP_ONCE", "1");
+    } else {
+        child.env_remove("CADENCE_APP_ONCE");
+    }
+    if sandbox.dry_run {
+        child.env("CADENCE_APP_DRY_RUN", "1");
+    } else {
+        child.env_remove("CADENCE_APP_DRY_RUN");
+    }
 }
 
 fn shell_base(root: &Path, app: &str, port: u16, host: &str) -> std::process::Command {
@@ -171,22 +222,29 @@ fn shell_base(root: &Path, app: &str, port: u16, host: &str) -> std::process::Co
     child
 }
 
-/// Run the one parsed `dev` command directly, with leading `NAME=value`
-/// assignments applied to its environment. No shell means `exec` replaces
-/// Cadence cleanly and signals reach the app's own trap.
+/// Run the one parsed `dev` (or `sandbox_dev`) command directly, with
+/// leading `NAME=value` assignments applied before host-authoritative
+/// `CADENCE_APP_*` and sandbox environment variables. No shell means
+/// `exec` replaces Cadence cleanly and signals reach the app's own trap.
 pub(super) fn dev_command(
     command: &str,
     root: &Path,
     app: &str,
     port: u16,
     host: &str,
+    sandbox: Option<SandboxCommandEnv<'_>>,
 ) -> Result<std::process::Command> {
     let DevCommand { envs, argv } = parse_dev_command(command)?;
     let mut child = std::process::Command::new(&argv[0]);
     child.args(&argv[1..]);
-    configure_app_env(&mut child, root, app, port, host);
+    child.current_dir(root).env_clear();
+    copy_preview_env(&mut child);
     for (key, value) in envs {
         child.env(key, value);
+    }
+    set_contract_app_env(&mut child, root, app, port, host);
+    if let Some(sandbox) = sandbox {
+        configure_sandbox_env(&mut child, sandbox);
     }
     Ok(child)
 }

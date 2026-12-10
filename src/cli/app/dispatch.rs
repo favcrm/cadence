@@ -19,7 +19,7 @@ use super::runs::{
 };
 use super::{
     catalogue_params, install_source, run_dev, AccessAction, AppAction, AssistantAction,
-    CatalogAction, ContextAction, RunAction,
+    CatalogAction, ContextAction, RunAction, SandboxDevRequest,
 };
 
 fn context_params(action: &ContextAction) -> Result<(&'static str, serde_json::Value)> {
@@ -449,6 +449,9 @@ fn run_app(state_dir: &Path, action: AppAction) -> Result<i32> {
             port,
             host,
             allow_host,
+            install_id,
+            once,
+            dry_run,
         } => {
             return run_dev(
                 name.as_deref(),
@@ -457,6 +460,12 @@ fn run_app(state_dir: &Path, action: AppAction) -> Result<i32> {
                 *port,
                 host,
                 allow_host,
+                SandboxDevRequest {
+                    org: None,
+                    install_id: install_id.as_deref(),
+                    once: *once,
+                    dry_run: *dry_run,
+                },
             );
         }
         // Offline package commands dispatch before org/state-dir resolution.

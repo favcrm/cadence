@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { readWorkspaceAppSnapshot, readWorkspaceAppSnapshotFresh, readWorkspaceScreenSnapshotFresh, type Installation, type AppContext, type WorkspaceAppSnapshot } from "../workspaceApps";
+import { readWorkspaceAppSnapshot, readWorkspaceAppSnapshotFresh, readWorkspaceScreenSnapshotFresh, workspaceApps, type Installation, type AppContext, type WorkspaceAppSnapshot } from "../workspaceApps";
 import { runCall, makePlanner } from "./screenActions";
 import { useHref } from "../../../lib/useLocation";
+import { privateReadsAllowed } from "../../../lib/privateSession";
 import ScreenOutlet from "./ScreenOutlet";
 import { screenProjection } from "./screenProjection";
 import { useScreenExtras } from "./useScreenExtras";
@@ -27,6 +28,27 @@ export default function ScreenHost({ projection, fallback, loadAsset, actions, .
   // A canvas frame (it owns its route) never follows the board URL's back door.
   const native = !callbacks.route && new URLSearchParams(href.split("?")[1] ?? "").get("screen") === "native";
   return native ? fallback : <ScreenOutlet projection={projection} fallback={fallback} loadAsset={loadAsset} actions={actions} {...callbacks} />;
+}
+
+/**
+ * Allow background digest polling only on known sandbox workspaces (`demo-company`
+ * or local dev hosts) or when explicitly opted in via `?dev_sync=1`. Production
+ * workspaces never receive 4s private-app metadata polling.
+ */
+export function isSandboxDevSyncOrigin(hostname: string, search = ""): boolean {
+  const host = hostname.trim().replace(/\.+$/, "").toLowerCase();
+  if (
+    host === "demo-company.cadencecloud.app" ||
+    /^demo-company-[a-z0-9-]+\.cadencecloud\.app$/.test(host) ||
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "[::1]"
+  ) {
+    return true;
+  }
+  const query = search.startsWith("?") ? search.slice(1) : search;
+  return new URLSearchParams(query).get("dev_sync") === "1";
 }
 
 /** One generic installed screen, discovered only in a fresh verified installation
@@ -113,6 +135,80 @@ export function InstalledScreenOutlet({ installation, contexts, contextId, admit
       activeRead.current?.abort();
     };
   }, [installation, contexts, contextId, legacyPolling, preparedMount, onRefreshScope]);
+  // CAD-3136: On sandbox workspaces, private `screen-records.v1` mounts do not
+  // run legacy snapshot polling, so out-of-band `private_app_dev_sync` updates
+  // would otherwise leave the old iframe running until manual reload. Poll only
+  // the lightweight installation metadata (plus focus/visibility return) for
+  // approved active private installs on sandbox origins and invoke `onRefreshScope`
+  // if digest advances.
+  const href = useHref();
+  const queryIndex = href.indexOf("?");
+  const search = queryIndex >= 0 ? href.slice(queryIndex) : (typeof window === "undefined" ? "" : window.location.search);
+  const sandboxOrigin = isSandboxDevSyncOrigin(typeof window === "undefined" ? "" : window.location.hostname, search);
+  const privateRecordsWatch =
+    sandboxOrigin &&
+    installation.source_kind === "private" &&
+    admitted &&
+    tag !== null &&
+    mountKind === "records" &&
+    !callbacks.readOnly &&
+    installation.approval.state === "approved" &&
+    installation.removed == null &&
+    typeof onRefreshScope === "function";
+  useEffect(() => {
+    if (!privateRecordsWatch) return;
+    let live = true;
+    let stopped = false;
+    let consecutiveErrors = 0;
+    let inFlight: AbortController | null = null;
+    const checkDigest = (fromReturn = false) => {
+      if (fromReturn) {
+        stopped = false;
+        consecutiveErrors = 0;
+      }
+      if (!live || stopped || !privateReadsAllowed() || document.visibilityState === "hidden" || inFlight !== null) return;
+      const controller = new AbortController();
+      inFlight = controller;
+      workspaceApps.detail(installation.install_id, controller.signal).then(
+        (next) => {
+          if (!live || controller.signal.aborted) return;
+          consecutiveErrors = 0;
+          if (
+            next.install_id === installation.install_id &&
+            typeof next.digest === "string" &&
+            next.digest.length > 0 &&
+            next.digest !== installation.digest
+          ) {
+            onRefreshScope(next.digest);
+          }
+        },
+        (error: unknown) => {
+          if (!live || controller.signal.aborted) return;
+          const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : 0;
+          consecutiveErrors += 1;
+          if (status === 401 || status === 403 || status === 404 || consecutiveErrors >= 3) {
+            stopped = true;
+          }
+        },
+      ).finally(() => {
+        if (inFlight === controller) inFlight = null;
+      });
+    };
+    const onFocus = () => checkDigest(true);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") checkDigest(true);
+    };
+    const timer = window.setInterval(() => checkDigest(false), 4_000);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      inFlight?.abort();
+    };
+  }, [installation.install_id, installation.digest, privateRecordsWatch, onRefreshScope]);
   // Reuse snapshot bindings instead of issuing a separate workspaceApps.bindings call.
   const bindings = useMemo(
     () =>

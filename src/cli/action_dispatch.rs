@@ -1019,6 +1019,9 @@ fn try_run_offline_local_command(cli: &Cli) -> Result<Option<i32>> {
                 port,
                 host,
                 allow_host,
+                install_id,
+                once,
+                dry_run,
             },
     } = &cli.command
     {
@@ -1029,6 +1032,12 @@ fn try_run_offline_local_command(cli: &Cli) -> Result<Option<i32>> {
             *port,
             host,
             allow_host,
+            app::SandboxDevRequest {
+                org: cli.org.as_deref(),
+                install_id: install_id.as_deref(),
+                once: *once,
+                dry_run: *dry_run,
+            },
         )
         .map(Some);
     }
