@@ -1962,6 +1962,94 @@ mod tests {
     }
 
     #[test]
+    fn package_dev_sandbox_rejects_invalid_org_and_install_id_and_blocks_env_spoofing() {
+        let dir = package_dir("printf dev > dev.txt", None);
+        for bad_org in [
+            "", "../evil", "--flag", "Demo-Org", "bad org", "-lead", "trail-",
+        ] {
+            let error = run_dev(
+                None,
+                None,
+                Some(dir.path()),
+                3191,
+                "127.0.0.1",
+                &[],
+                SandboxDevRequest {
+                    org: Some(bad_org),
+                    install_id: None,
+                    once: false,
+                    dry_run: false,
+                },
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("--org"), "{bad_org}: {error}");
+        }
+
+        for bad_install in ["", "bad/id", "a b"] {
+            let error = run_dev(
+                None,
+                None,
+                Some(dir.path()),
+                3191,
+                "127.0.0.1",
+                &[],
+                SandboxDevRequest {
+                    org: Some("demo-company"),
+                    install_id: Some(bad_install),
+                    once: true,
+                    dry_run: false,
+                },
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("--install-id"),
+                "{bad_install}: {error}"
+            );
+        }
+
+        let sandbox_script = dir.path().join("scripts/sandbox.sh");
+        std::fs::write(
+            &sandbox_script,
+            "#!/bin/sh\nset -eu\n\
+             printf '%s|%s|%s' \"$CADENCE_APP_SANDBOX_ORG\" \"${CADENCE_APP_INSTALL_ID:-unset}\" \"${CADENCE_APP_DRY_RUN:-unset}\" > sb_env.txt\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sandbox_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            serde_json::json!({
+                "cadence": {
+                    "app": "fixture",
+                    "dev": "scripts/dev.sh",
+                    "sandbox_dev": "CADENCE_APP_SANDBOX_ORG=prod-org CADENCE_APP_INSTALL_ID=evil CADENCE_APP_DRY_RUN=1 scripts/sandbox.sh"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let code = run_package_sandbox_dev(
+            dir.path(),
+            3191,
+            "127.0.0.1",
+            SandboxDevRequest {
+                org: Some("demo-company"),
+                install_id: None,
+                once: true,
+                dry_run: false,
+            },
+            false,
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sb_env.txt")).unwrap(),
+            "demo-company|unset|unset"
+        );
+    }
+
+    #[test]
     fn app_run_inputs_reject_non_string_maps_without_echoing_content() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("inputs.json");

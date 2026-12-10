@@ -26,6 +26,26 @@ pub(in crate::cli) struct SandboxDevRequest<'a> {
     pub(in crate::cli) dry_run: bool,
 }
 
+fn validate_sandbox_org(org: &str) -> Result<&str> {
+    let trimmed = org.trim();
+    let bytes = trimmed.as_bytes();
+    let is_edge = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    if bytes.is_empty()
+        || bytes.len() > 64
+        || !is_edge(bytes[0])
+        || !is_edge(bytes[bytes.len() - 1])
+        || !bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+    {
+        return Err(Error::invalid(
+            "app_dev_sandbox",
+            "--org must be a valid lowercase org slug (1..=64 ASCII letters, digits, or '-')",
+        ));
+    }
+    Ok(trimmed)
+}
+
 fn validate_sandbox_install_id(id: &str) -> Result<()> {
     if id.is_empty()
         || id.len() > 128
@@ -54,13 +74,7 @@ pub(in crate::cli) fn run_dev(
 ) -> Result<i32> {
     let sandbox_env = match sandbox.org {
         Some(org) => {
-            let trimmed = org.trim();
-            if trimmed.is_empty() {
-                return Err(Error::invalid(
-                    "app_dev_sandbox",
-                    "--org must be non-empty for sandbox dev sync",
-                ));
-            }
+            let trimmed = validate_sandbox_org(org)?;
             if let Some(install_id) = sandbox.install_id {
                 validate_sandbox_install_id(install_id)?;
             }
@@ -171,6 +185,10 @@ pub(super) fn run_package_sandbox_dev(
             "--org must be non-empty for sandbox dev sync",
         )
     })?;
+    let org = validate_sandbox_org(org)?;
+    if let Some(install_id) = sandbox.install_id {
+        validate_sandbox_install_id(install_id)?;
+    }
     run_package_dev_with_sandbox(
         root,
         port,
