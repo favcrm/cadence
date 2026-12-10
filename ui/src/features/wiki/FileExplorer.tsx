@@ -35,28 +35,31 @@ export default function FileExplorer({ label, mobileLabel = label, rows, current
         {rows.map((row) => (
           <div key={row.path}
             className={`wk-trow${row.dir ? " dir" : ""}${row.expanded ? " open" : ""}${row.path === current || row.path === folder ? " on" : ""}`}
-            style={{ paddingLeft: 8 + row.depth * 16 }}>
+            style={{ paddingLeft: 6 + row.depth * 16 }}>
             {row.dir ? (
               <button type="button" className="wk-caret" aria-label={`${row.expanded ? "Collapse" : "Expand"} ${row.name}`} aria-expanded={row.expanded} onClick={() => onToggle(row.path)}>
                 <IconCaret />
               </button>
             ) : <span className="wk-caret-space" />}
-            <span className="wk-tkind"><KindIcon kind={row.kind} /></span>
-            <Link className="wk-tname" title={row.name} href={hrefFor(row.path)} aria-current={row.path === current ? "page" : undefined} onClick={() => setShown(false)}>
-              {row.name}{row.dir ? "/" : ""}
+            <Link className="wk-tname wk-tlink" title={row.name} href={hrefFor(row.path)} aria-current={row.path === current ? "page" : undefined} onClick={() => setShown(false)}>
+              <span className="wk-tkind"><KindIcon kind={row.kind} /></span>
+              <span className="wk-tlabel">{row.name}{row.dir ? "/" : ""}</span>
+              {row.own && <span className="kicker">you</span>}
+              {row.locked && <LockIcon />}
             </Link>
-            {row.own && <span className="kicker">you</span>}
-            {row.locked && <LockIcon />}
           </div>
         ))}
         {trash && (
-          <div className={`wk-trow wk-trash-row${trash.active ? " on" : ""}`} style={{ paddingLeft: 8 }}>
+          <Link
+            className={`wk-trow wk-trash-row wk-tname wk-tlink${trash.active ? " on" : ""}`}
+            href={trash.href}
+            aria-current={trash.active ? "page" : undefined}
+            onClick={() => setShown(false)}
+          >
             <span className="wk-caret-space" />
             <span className="wk-tkind"><IconTrash /></span>
-            <Link className="wk-tname" href={trash.href} aria-current={trash.active ? "page" : undefined} onClick={() => setShown(false)}>
-              {t("Trash")}
-            </Link>
-          </div>
+            <span className="wk-tlabel">{t("Trash")}</span>
+          </Link>
         )}
       </nav>
     </aside>
