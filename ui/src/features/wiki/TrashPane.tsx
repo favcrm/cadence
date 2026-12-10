@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Route } from "../../lib/router";
 import { fmtBytes } from "../../lib/fmt";
 import { useLocale, useTranslate } from "../../lib/locale";
@@ -10,13 +10,18 @@ import { wiki, WikiError, type TrashEntry, type TrashLanding } from "./api";
 import { baseName } from "./paths";
 import {
   confirmedRestoreDestination,
+  countTrashScopes,
+  describeTrashPath,
   destinationError,
+  filterTrashLandings,
   isSupersededKnowledgePath,
   kindWord,
   mergeEntries,
   mergeLandings,
   restoreBlock,
   retentionWindow,
+  TRASH_RETENTION_DAYS,
+  type TrashScopeFilter,
 } from "./trash";
 import { EmptyCard, Failure, KindIcon, Loading, Note } from "./shared";
 
@@ -121,6 +126,8 @@ function TrashBrowser({ navHref, readOnly, readOnlyReason, onToast, onRefresh }:
   const [more, setMore] = useState(false);
   const [moreError, setMoreError] = useState<string | null>(null);
   const [selected, setSelected] = useState<TrashLanding | null>(null);
+  const [filter, setFilter] = useState<TrashScopeFilter>("all");
+  const [query, setQuery] = useState("");
   const [announce, setAnnounce] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
@@ -202,11 +209,20 @@ function TrashBrowser({ navHref, readOnly, readOnlyReason, onToast, onRefresh }:
     onToast("ok", `restored ${baseName(to)}`);
   };
 
+  const counts = useMemo(
+    () => (landings ? countTrashScopes(landings) : { all: 0, knowledge: 0, other: 0 }),
+    [landings],
+  );
+  const filteredLandings = useMemo(
+    () => (landings ? filterTrashLandings(landings, filter, query) : []),
+    [landings, filter, query],
+  );
+
   return (
     <div ref={rootRef}>
       <TrashBar
         navHref={navHref}
-        leaf={selected ? (selected.path ? baseName(selected.path) : t("Landing")) : t("Trash")}
+        leaf={selected ? (selected.path ? describeTrashPath(selected.path).title : t("Landing")) : t("Trash")}
       />
       {selected ? (
         <LandingDetail
@@ -263,7 +279,36 @@ function TrashBrowser({ navHref, readOnly, readOnlyReason, onToast, onRefresh }:
 
           {status === "ready" && landings !== null && (
             <>
-              {landings.length > 0 && <TrashTable landings={landings} onOpen={openLanding} />}
+              {landings.length > 0 && (
+                <>
+                  <TrashToolbar
+                    counts={counts}
+                    filter={filter}
+                    query={query}
+                    onFilterChange={setFilter}
+                    onQueryChange={setQuery}
+                    onClear={() => {
+                      setFilter("all");
+                      setQuery("");
+                    }}
+                  />
+                  {filteredLandings.length > 0 ? (
+                    <TrashTable landings={filteredLandings} onOpen={openLanding} />
+                  ) : (
+                    <div className="card wk-trash-empty-filter">
+                      <p className="wk-sub">{t("No matching items in Trash")}</p>
+                      <Button
+                        onClick={() => {
+                          setFilter("all");
+                          setQuery("");
+                        }}
+                      >
+                        {t("Clear filters")}
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
               {moreError && (
                 <Note warn>
                   {t("More landings could not be read.")} <span className="num">{moreError}</span>
@@ -290,6 +335,97 @@ function TrashBrowser({ navHref, readOnly, readOnlyReason, onToast, onRefresh }:
   );
 }
 
+function TrashToolbar({
+  counts,
+  filter,
+  query,
+  onFilterChange,
+  onQueryChange,
+  onClear,
+}: {
+  counts: { all: number; knowledge: number; other: number };
+  filter: TrashScopeFilter;
+  query: string;
+  onFilterChange: (next: TrashScopeFilter) => void;
+  onQueryChange: (next: string) => void;
+  onClear: () => void;
+}) {
+  const t = useTranslate();
+  const filters: { id: TrashScopeFilter; label: string; count: number }[] = [
+    { id: "all", label: t("All"), count: counts.all },
+    { id: "knowledge", label: t("Knowledge snapshots"), count: counts.knowledge },
+    { id: "other", label: t("Other files"), count: counts.other },
+  ];
+  return (
+    <div className="wk-trash-toolbar">
+      <div className="wk-trash-filters" role="group" aria-label={t("Filter deleted landings")}>
+        {filters.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`wk-trash-filter${filter === item.id ? " on" : ""}`}
+            data-trash-filter={item.id}
+            aria-pressed={filter === item.id}
+            onClick={() => onFilterChange(item.id)}
+          >
+            <span>{item.label}</span>
+            <span className="wk-trash-filter-count num">{item.count}</span>
+          </button>
+        ))}
+      </div>
+      <div className="wk-trash-searchwrap">
+        <input
+          type="search"
+          className="field wk-trash-search"
+          aria-label={t("Filter by name, path, or actor…")}
+          placeholder={t("Filter by name, path, or actor…")}
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+        />
+        {(filter !== "all" || query.trim() !== "") && (
+          <button type="button" className="wk-trash-clear" onClick={onClear}>
+            {t("Clear")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RetentionBadge({
+  deletedAt,
+  long = false,
+}: {
+  deletedAt: number | null;
+  long?: boolean;
+}) {
+  const t = useTranslate();
+  if (deletedAt === null) return <span className="wk-trash-quiet">{t("unknown")}</span>;
+  const retention = retentionWindow(deletedAt);
+  if (!retention) return <span className="wk-trash-quiet">{t("unknown")}</span>;
+  const fullLabel = retention.expired
+    ? t("30-day window elapsed")
+    : t("{n}d left in 30-day archive").replace("{n}", String(retention.daysRemaining));
+  const compactLabel = retention.expired
+    ? t("Expired")
+    : t("{n}d left").replace("{n}", String(retention.daysRemaining));
+  const pct = Math.max(0, Math.min(100, Math.round((retention.daysRemaining / TRASH_RETENTION_DAYS) * 100)));
+  const toneClass = retention.expired || retention.daysRemaining <= 5 ? " wk-badge-warn" : "";
+  return (
+    <div className="wk-trash-retention" data-trash-retention title={fullLabel}>
+      <span className={`wk-badge num${toneClass}`}>{long ? fullLabel : compactLabel}</span>
+      {!long && (
+        <span className="wk-trash-meter" aria-hidden="true">
+          <span
+            className={`wk-trash-meter-fill${toneClass ? " warn" : ""}`}
+            style={{ width: `${pct}%` }}
+          />
+        </span>
+      )}
+    </div>
+  );
+}
+
 function TrashTable({ landings, onOpen }: {
   landings: TrashLanding[];
   onOpen: (landing: TrashLanding) => void;
@@ -307,10 +443,10 @@ function TrashTable({ landings, onOpen }: {
         <caption className="sr-only">{t("Deleted landings")}</caption>
         <thead>
           <tr>
-            <th scope="col">{t("Original path")}</th>
+            <th scope="col">{t("Item")}</th>
             <th scope="col">{t("Deleted")}</th>
+            <th scope="col">{t("Retention")}</th>
             <th scope="col">{t("By")}</th>
-            <th scope="col" className="wk-num">{t("Items")}</th>
             <th scope="col" className="wk-num">{t("Stored")}</th>
             <th scope="col">{t("State")}</th>
           </tr>
@@ -319,50 +455,54 @@ function TrashTable({ landings, onOpen }: {
           {landings.map((landing) => {
             const blocked = restoreBlock(landing);
             const unknownOrigin = landing.from === null;
-            const retention = retentionWindow(landing.deleted_at);
+            const display = describeTrashPath(landing.path);
             const knowledgeSnapshot = isSupersededKnowledgePath(landing.path);
             return (
               <tr key={landing.landing_id}>
                 <td>
-                  <span className="wk-trash-path">
+                  <div className="wk-trash-item-head">
                     {landing.kind && <span className="wk-tkind"><KindIcon kind={landing.kind} /></span>}
                     <button
                       type="button"
                       className="wk-trash-open"
                       data-landing={landing.landing_id}
+                      title={landing.path ?? landing.landing_id}
                       onClick={() => onOpen(landing)}
                     >
-                      {landing.path ?? t("Original path unknown")}
+                      {display.title || t("Original path unknown")}
                     </button>
-                  </span>
-                  <span className="wk-trash-id num">{landing.landing_id}</span>
-                  {knowledgeSnapshot && (
-                    <span className="wk-badge" data-knowledge-snapshot>{t("Knowledge snapshot")}</span>
-                  )}
+                    {knowledgeSnapshot && (
+                      <span className="wk-badge wk-badge-accent" data-knowledge-snapshot>
+                        {t("Knowledge snapshot")}
+                      </span>
+                    )}
+                    {landing.item_count !== null && landing.item_count > 1 && (
+                      <span className="wk-badge num">
+                        {t("{n} items").replace("{n}", String(landing.item_count))}
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className="wk-trash-parent num"
+                    title={landing.path ?? landing.landing_id}
+                  >
+                    {display.parent ?? landing.landing_id}
+                  </div>
                 </td>
-                <td data-label={t("Deleted")}>
+                <td data-label={t("Deleted")} className="wk-trash-date">
                   {landing.deleted_at === null ? (
                     <span className="wk-trash-quiet">{t("unknown")}</span>
                   ) : (
-                    <>
-                      <time dateTime={new Date(landing.deleted_at).toISOString()} title={new Date(landing.deleted_at).toLocaleString()}>
-                        {formatRelativeTime(new Date(landing.deleted_at))}
-                      </time>
-                      {retention && (
-                        <div className="wk-trash-quiet" data-trash-retention>
-                          {retention.expired
-                            ? t("30-day window elapsed")
-                            : t("{n}d left in 30-day archive").replace("{n}", String(retention.daysRemaining))}
-                        </div>
-                      )}
-                    </>
+                    <time dateTime={new Date(landing.deleted_at).toISOString()} title={new Date(landing.deleted_at).toLocaleString()}>
+                      {formatRelativeTime(new Date(landing.deleted_at))}
+                    </time>
                   )}
                 </td>
-                <td data-label={t("By")}>
-                  {landing.actor ?? <span className="wk-trash-quiet">{t("unknown")}</span>}
+                <td data-label={t("Retention")}>
+                  <RetentionBadge deletedAt={landing.deleted_at} />
                 </td>
-                <td data-label={t("Items")} className="wk-num">
-                  {landing.item_count ?? <span className="wk-trash-quiet">{t("unknown")}</span>}
+                <td data-label={t("By")} className="wk-trash-actor">
+                  {landing.actor ?? <span className="wk-trash-quiet">{t("unknown")}</span>}
                 </td>
                 <td data-label={t("Stored")} className="wk-num">
                   {landing.size === null ? <span className="wk-trash-quiet">{t("unknown")}</span> : fmtBytes(landing.size)}
@@ -632,12 +772,25 @@ function LandingDetail({ landing, navHref, readOnly, readOnlyReason, onBack, onR
     ? t("Reading the landing’s paths…")
     : `${entries.length} ${t(entries.length === 1 ? "path listed" : "paths listed")}`;
 
+  const detailDisplay = describeTrashPath(landing.path);
+  const knowledgeSnapshot = isSupersededKnowledgePath(landing.path);
+
   return (
     <>
       <div className="wk-pagehead">
-        <h1 className="wk-title" tabIndex={-1} ref={heading}>
-          {landing.path ? baseName(landing.path) : t("Landing")}
-        </h1>
+        <div className="wk-trash-detail-head">
+          <h1 className="wk-title" tabIndex={-1} ref={heading}>
+            {detailDisplay.title || t("Landing")}
+          </h1>
+          <div className="wk-trash-detail-badges">
+            {knowledgeSnapshot && (
+              <span className="wk-badge wk-badge-accent" data-knowledge-snapshot>
+                {t("Knowledge snapshot")}
+              </span>
+            )}
+            <RetentionBadge deletedAt={landing.deleted_at} long />
+          </div>
+        </div>
         <span className="wk-meta">
           {landing.path
             ? <span className="num">{landing.path}</span>
@@ -705,20 +858,12 @@ function LandingDetail({ landing, navHref, readOnly, readOnlyReason, onBack, onR
                 {landing.actor ? ` · ${landing.actor}` : ""}
               </dd>
             </div>
-            {landing.deleted_at !== null && (() => {
-              const retention = retentionWindow(landing.deleted_at);
-              if (!retention) return null;
-              return (
-                <div>
-                  <dt>{t("Archive window")}</dt>
-                  <dd data-trash-retention>
-                    {retention.expired
-                      ? t("30-day window elapsed")
-                      : t("{n}d left in 30-day archive").replace("{n}", String(retention.daysRemaining))}
-                  </dd>
-                </div>
-              );
-            })()}
+            {landing.deleted_at !== null && (
+              <div>
+                <dt>{t("Archive window")}</dt>
+                <dd><RetentionBadge deletedAt={landing.deleted_at} long /></dd>
+              </div>
+            )}
             <div>
               <dt>{t("Items")}</dt>
               <dd>{landing.item_count === null ? t("unknown") : landing.item_count}</dd>

@@ -2,7 +2,10 @@ import { trashItemsQuery, trashQuery, type TrashEntry, type TrashLanding } from 
 import {
   confirmedDeleteLanding,
   confirmedRestoreDestination,
+  countTrashScopes,
+  describeTrashPath,
   destinationError,
+  filterTrashLandings,
   isSupersededKnowledgePath,
   mergeEntries,
   mergeLandings,
@@ -228,5 +231,77 @@ equal(retentionWindow(1_790_000_000_000, 1_790_000_000_000 + 2 * DAY), { daysRem
 equal(retentionWindow(1_790_000_000_000, 1_790_000_000_000 + 30 * DAY), { daysRemaining: 0, expired: true }, "30 days elapsed marks window elapsed");
 equal(isSupersededKnowledgePath("agents/ap_support/knowledge/faq.md"), true, "identifies agent knowledge snapshot path");
 equal(isSupersededKnowledgePath("global/handbook.md"), false, "non-knowledge paths are not marked as knowledge snapshots");
+
+// --- CAD-3132: compact path formatting, scope counts, and filtering ---
+equal(
+  describeTrashPath("agents/ap_3e44b860-2bd0-4ad4-8827-a35b320dd9dc/knowledge/hours-faq.md"),
+  {
+    title: "hours-faq.md",
+    parent: "agents / ap_3e44… / knowledge",
+    scope: "knowledge",
+  },
+  "knowledge snapshot shortens prefixed agent UUID while preserving readable leaf filename",
+);
+equal(
+  describeTrashPath(
+    "users/usr_1fa8e0cd-80d1-4ee2-a643-616f25cb0a0f/video-exports/vid_f09837c3-276d-4f4b-b6fa-937d51d450c2/aac1bacfb3457e906acb087e61c19e844e75ea6d39e9172f93a4b87c66956ab3.mp4",
+  ),
+  {
+    title: "aac1bacf….mp4",
+    parent: "users / usr_1fa8… / video-exports / vid_f098…",
+    scope: "personal",
+  },
+  "shortens UUID parent directories and 64-hex export filename cleanly",
+);
+equal(
+  describeTrashPath(null),
+  { title: "", parent: null, scope: "other" },
+  "null path yields empty title and no parent",
+);
+
+const sampleLandings = [
+  wireLanding({
+    landing_id: "l-knowledge",
+    path: "agents/ap_3e44b860-2bd0-4ad4-8827-a35b320dd9dc/knowledge/hours-faq.md",
+    actor: "Chris Chiang",
+  }),
+  wireLanding({
+    landing_id: "l-global",
+    path: "global/handbook.md",
+    actor: "Nova",
+  }),
+  wireLanding({
+    landing_id: "l-unknown",
+    from: null,
+    path: null,
+    actor: null,
+  }),
+];
+
+equal(
+  countTrashScopes(sampleLandings),
+  { all: 3, knowledge: 1, other: 2 },
+  "counts all, knowledge snapshot, and non-knowledge landings accurately",
+);
+equal(
+  filterTrashLandings(sampleLandings, "knowledge", "").map((l) => l.landing_id),
+  ["l-knowledge"],
+  "knowledge filter keeps only agent knowledge snapshots",
+);
+equal(
+  filterTrashLandings(sampleLandings, "other", "").map((l) => l.landing_id),
+  ["l-global", "l-unknown"],
+  "other filter keeps non-knowledge landings",
+);
+equal(
+  filterTrashLandings(sampleLandings, "all", "nova").map((l) => l.landing_id),
+  ["l-global"],
+  "query matches actor case-insensitively",
+);
+equal(
+  filterTrashLandings(sampleLandings, "all", "hours-faq").map((l) => l.landing_id),
+  ["l-knowledge"],
+  "query matches path filename",
+);
 
 console.log("wiki trash checks passed");
