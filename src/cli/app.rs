@@ -7,9 +7,9 @@ mod dispatch;
 mod params;
 mod runs;
 
-pub(super) use dev::run_dev;
 #[cfg(test)]
-use dev::{parse_dev_command, run_package_dev, DevCommand};
+use dev::{parse_dev_command, run_package_dev, run_package_sandbox_dev, DevCommand};
+pub(super) use dev::{run_dev, SandboxDevRequest};
 pub(super) use dispatch::{run, run_check, run_inspect};
 #[cfg(test)]
 use params::{record_params, works_params};
@@ -194,10 +194,11 @@ pub(crate) enum AppAction {
         #[arg(long)]
         integrity_only: bool,
     },
-    /// Run the app's declared local preview. In a detached app repository,
-    /// `--package .` reads `package.json.cadence` and runs the app-owned
-    /// `dev` command with a scrubbed environment. The legacy `--source`
-    /// mode runs a trusted Cadence checkout's `scripts/app-dev.mjs`.
+    /// Run the app's declared local preview, or detached live-sandbox watch
+    /// sync when `--org <sandbox>` is paired with `--package`. In a detached
+    /// app repository, `--package .` reads `package.json.cadence` and runs
+    /// `cadence.dev` (or `cadence.sandbox_dev` with `--org`) with a scrubbed
+    /// environment. The legacy `--source` mode runs `scripts/app-dev.mjs`.
     Dev {
         /// Legacy preview directory name under app-previews/.
         name: Option<String>,
@@ -205,7 +206,7 @@ pub(crate) enum AppAction {
         #[arg(long, conflicts_with = "package")]
         source: Option<PathBuf>,
         /// Detached app package root; reads its `package.json.cadence`
-        /// contract and runs the app-owned `dev` command.
+        /// contract and runs the app-owned `dev` (or `sandbox_dev`) command.
         #[arg(long, conflicts_with_all = ["name", "source"])]
         package: Option<PathBuf>,
         #[arg(long, default_value_t = 3186, value_parser = clap::value_parser!(u16).range(3110..=3199))]
@@ -215,6 +216,20 @@ pub(crate) enum AppAction {
         /// Legacy private tailnet hostname; refused with --package.
         #[arg(long)]
         allow_host: Vec<String>,
+        /// Detached live-sandbox installation id forwarded to
+        /// `cadence.sandbox_dev` via `CADENCE_APP_INSTALL_ID` (requires
+        /// `--org` and `--package`).
+        #[arg(long)]
+        install_id: Option<String>,
+        /// Build, sync once, and exit cleanly (sets `CADENCE_APP_ONCE=1`;
+        /// requires `--org` and `--package`).
+        #[arg(long)]
+        once: bool,
+        /// Print the sandbox sync request without mutating the remote
+        /// install (sets `CADENCE_APP_DRY_RUN=1`; requires `--org` and
+        /// `--package`).
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Install an app folder into the project: `app.md` (frontmatter
     /// `app`, `title`, `version`, `needs.connections`) plus
@@ -1636,7 +1651,16 @@ mod tests {
                 .to_string(),
         )
         .unwrap();
-        let error = run_dev(None, None, Some(dir.path()), 3191, "127.0.0.1", &[]).unwrap_err();
+        let error = run_dev(
+            None,
+            None,
+            Some(dir.path()),
+            3191,
+            "127.0.0.1",
+            &[],
+            SandboxDevRequest::default(),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("one command"), "{error}");
     }
 
@@ -1673,7 +1697,16 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let error = run_dev(None, None, Some(dir.path()), 3191, "127.0.0.1", &[]).unwrap_err();
+        let error = run_dev(
+            None,
+            None,
+            Some(dir.path()),
+            3191,
+            "127.0.0.1",
+            &[],
+            SandboxDevRequest::default(),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("one command"), "{error}");
     }
 
@@ -1752,7 +1785,16 @@ mod tests {
     #[test]
     fn package_dev_refuses_non_loopback_hosts_and_allow_host() {
         let dir = package_dir("printf dev > dev.txt", None);
-        let error = run_dev(None, None, Some(dir.path()), 3191, "0.0.0.0", &[]).unwrap_err();
+        let error = run_dev(
+            None,
+            None,
+            Some(dir.path()),
+            3191,
+            "0.0.0.0",
+            &[],
+            SandboxDevRequest::default(),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("loopback"), "{error}");
         let error = run_dev(
             None,
@@ -1761,6 +1803,7 @@ mod tests {
             3191,
             "127.0.0.1",
             &["example.invalid".into()],
+            SandboxDevRequest::default(),
         )
         .unwrap_err();
         assert!(error.to_string().contains("--allow-host"), "{error}");
@@ -1771,7 +1814,16 @@ mod tests {
     fn package_dev_requires_the_app_manifest_and_dev_command() {
         let dir = package_dir("printf dev > dev.txt", None);
         std::fs::remove_file(dir.path().join("app/app.md")).unwrap();
-        let error = run_dev(None, None, Some(dir.path()), 3191, "127.0.0.1", &[]).unwrap_err();
+        let error = run_dev(
+            None,
+            None,
+            Some(dir.path()),
+            3191,
+            "127.0.0.1",
+            &[],
+            SandboxDevRequest::default(),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("app/app.md"), "{error}");
 
         let dir = package_dir("printf dev > dev.txt", None);
@@ -1780,8 +1832,129 @@ mod tests {
             serde_json::json!({"cadence": {"app": "fixture"}}).to_string(),
         )
         .unwrap();
-        let error = run_dev(None, None, Some(dir.path()), 3191, "127.0.0.1", &[]).unwrap_err();
+        let error = run_dev(
+            None,
+            None,
+            Some(dir.path()),
+            3191,
+            "127.0.0.1",
+            &[],
+            SandboxDevRequest::default(),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("cadence.dev"), "{error}");
+    }
+
+    #[test]
+    fn package_dev_sandbox_rejects_missing_org_for_sandbox_flags_and_source_mode() {
+        let dir = package_dir("printf dev > dev.txt", None);
+        let error = run_dev(
+            None,
+            None,
+            Some(dir.path()),
+            3191,
+            "127.0.0.1",
+            &[],
+            SandboxDevRequest {
+                org: None,
+                install_id: None,
+                once: true,
+                dry_run: false,
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("--org"), "{error}");
+
+        let error = run_dev(
+            Some("fixture"),
+            Some(dir.path()),
+            None,
+            3191,
+            "127.0.0.1",
+            &[],
+            SandboxDevRequest {
+                org: Some("demo-company"),
+                install_id: None,
+                once: false,
+                dry_run: false,
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("--package"), "{error}");
+    }
+
+    #[test]
+    fn package_dev_sandbox_requires_contract_and_passes_sandbox_env() {
+        let dir = package_dir("printf dev > dev.txt", None);
+        let missing = run_package_sandbox_dev(
+            dir.path(),
+            3191,
+            "127.0.0.1",
+            "demo-company",
+            Some("install_bookings"),
+            true,
+            true,
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            missing.to_string().contains("cadence.sandbox_dev"),
+            "{missing}"
+        );
+
+        let sandbox_script = dir.path().join("scripts/sandbox.sh");
+        std::fs::write(
+            &sandbox_script,
+            "#!/bin/sh\nset -eu\n\
+             printf '%s' \"$CADENCE_APP_SANDBOX_ORG\" > sb_org.txt\n\
+             printf '%s' \"$CADENCE_APP_INSTALL_ID\" > sb_install.txt\n\
+             printf '%s' \"$CADENCE_APP_ONCE\" > sb_once.txt\n\
+             printf '%s' \"$CADENCE_APP_DRY_RUN\" > sb_dry.txt\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sandbox_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            serde_json::json!({
+                "cadence": {
+                    "app": "fixture",
+                    "dev": "scripts/dev.sh",
+                    "sandbox_dev": "scripts/sandbox.sh"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let code = run_package_sandbox_dev(
+            dir.path(),
+            3191,
+            "127.0.0.1",
+            "demo-company",
+            Some("install_bookings"),
+            true,
+            true,
+            false,
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sb_org.txt")).unwrap(),
+            "demo-company"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sb_install.txt")).unwrap(),
+            "install_bookings"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sb_once.txt")).unwrap(),
+            "1"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sb_dry.txt")).unwrap(),
+            "1"
+        );
     }
 
     #[test]

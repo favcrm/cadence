@@ -147,6 +147,14 @@ fn split_shell_words(text: &str) -> Result<Vec<String>> {
     Ok(words)
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct SandboxCommandEnv<'a> {
+    pub(super) org: &'a str,
+    pub(super) install_id: Option<&'a str>,
+    pub(super) once: bool,
+    pub(super) dry_run: bool,
+}
+
 fn configure_app_env(
     child: &mut std::process::Command,
     root: &Path,
@@ -165,26 +173,53 @@ fn configure_app_env(
     copy_preview_env(child);
 }
 
+fn configure_sandbox_env(child: &mut std::process::Command, sandbox: SandboxCommandEnv<'_>) {
+    for name in [
+        "CADENCE_STATE_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            child.env(name, value);
+        }
+    }
+    child.env("CADENCE_APP_SANDBOX_ORG", sandbox.org);
+    if let Some(install_id) = sandbox.install_id {
+        child.env("CADENCE_APP_INSTALL_ID", install_id);
+    }
+    if sandbox.once {
+        child.env("CADENCE_APP_ONCE", "1");
+    }
+    if sandbox.dry_run {
+        child.env("CADENCE_APP_DRY_RUN", "1");
+    }
+}
+
 fn shell_base(root: &Path, app: &str, port: u16, host: &str) -> std::process::Command {
     let mut child = std::process::Command::new("sh");
     configure_app_env(&mut child, root, app, port, host);
     child
 }
 
-/// Run the one parsed `dev` command directly, with leading `NAME=value`
-/// assignments applied to its environment. No shell means `exec` replaces
-/// Cadence cleanly and signals reach the app's own trap.
+/// Run the one parsed `dev` (or `sandbox_dev`) command directly, with
+/// leading `NAME=value` assignments applied to its environment. No shell
+/// means `exec` replaces Cadence cleanly and signals reach the app's own trap.
 pub(super) fn dev_command(
     command: &str,
     root: &Path,
     app: &str,
     port: u16,
     host: &str,
+    sandbox: Option<SandboxCommandEnv<'_>>,
 ) -> Result<std::process::Command> {
     let DevCommand { envs, argv } = parse_dev_command(command)?;
     let mut child = std::process::Command::new(&argv[0]);
     child.args(&argv[1..]);
     configure_app_env(&mut child, root, app, port, host);
+    if let Some(sandbox) = sandbox {
+        configure_sandbox_env(&mut child, sandbox);
+    }
     for (key, value) in envs {
         child.env(key, value);
     }
