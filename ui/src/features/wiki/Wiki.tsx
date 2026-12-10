@@ -346,7 +346,7 @@ export default function Wiki({ route, navHref, readOnly, readOnlyReason, actor, 
           emptyText={dirError[root] ? t("Files unavailable") : missingRoot || open?.kind === "dir" ? t("No pages yet") : t("Loading…")}
           hrefFor={hrefFor}
           onToggle={toggle}
-          trash={!home && trashHref ? { href: trashHref, active: trashMode } : undefined}
+          trash={trashHref ? { href: trashHref, active: trashMode } : undefined}
         />
 
         <div className="wk-pane" data-mode={route.mode} ref={pane} tabIndex={-1}>

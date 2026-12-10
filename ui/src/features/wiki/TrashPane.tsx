@@ -117,7 +117,7 @@ function TrashBar({ navHref, leaf }: {
   );
 }
 
-function TrashBrowser({ navHref, readOnly, readOnlyReason, onToast, onRefresh }: TrashPaneProps) {
+function TrashBrowser({ operator, navHref, readOnly, readOnlyReason, onToast, onRefresh }: TrashPaneProps) {
   const t = useTranslate();
   const [landings, setLandings] = useState<TrashLanding[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -133,6 +133,7 @@ function TrashBrowser({ navHref, readOnly, readOnlyReason, onToast, onRefresh }:
   const listHeading = useRef<HTMLHeadingElement>(null);
   const returnTo = useRef<string | null>(null);
   const generation = useRef(0);
+  const prevOperator = useRef(operator);
 
   const load = useCallback(async (after: string | null, append: boolean) => {
     const run = ++generation.current;
@@ -175,6 +176,16 @@ function TrashBrowser({ navHref, readOnly, readOnlyReason, onToast, onRefresh }:
   useEffect(() => {
     void load(null, false);
   }, [load]);
+
+  // On direct cold load of `/wiki/trash`, session/meta resolution can transition
+  // `operator` from `null` to `true` after an initial denied/error fetch.
+  useEffect(() => {
+    const was = prevOperator.current;
+    prevOperator.current = operator;
+    if (was !== true && operator === true && (status === "denied" || status === "error")) {
+      void load(null, false);
+    }
+  }, [operator, status, load]);
 
   // Returning from a landing puts focus back on that landing's row, or on
   // the list heading when the landing was just restored away.
