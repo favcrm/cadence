@@ -80,4 +80,116 @@ assert(
   `countFeedCategories totals mismatch: ${JSON.stringify(feedTotals)}`,
 );
 
+// CAD-3152: stagedApprovalGroupKey priority order + fallback
+const {
+  stagedApprovalGroupKey,
+  isInlineQuickApprovable,
+  inlineApprovalVerb,
+  formatRailErrorTitle,
+} = require("../src/features/home/railModel") as typeof import("../src/features/home/railModel");
+assert(
+  stagedApprovalGroupKey({
+    app: "fallback-app",
+    connected: {
+      effect: "send",
+      slug: "gmail",
+      toolkit: "gmail",
+      account: "alex@example.com",
+      preview: { title: "Update", kind: "email", toolkitLabel: "Gmail", account: null, fields: [] },
+    },
+    customMcp: { connectionId: "c1", connectionName: "Linear Custom", endpointHost: "mcp.linear.app", tool: "create_issue", snapshotRevision: 1 },
+  }) === "Linear Custom",
+  "customMcp.connectionName should win stagedApprovalGroupKey",
+);
+assert(
+  stagedApprovalGroupKey({
+    app: "fallback-app",
+    connected: {
+      effect: "send",
+      slug: "gmail",
+      toolkit: "gmail",
+      account: "alex@example.com",
+      preview: { title: "Update", kind: "email", toolkitLabel: "Gmail", account: null, fields: [] },
+    },
+  }) === "Gmail",
+  "connected.preview.toolkitLabel should come before toolkit/app",
+);
+assert(
+  stagedApprovalGroupKey({
+    app: "fallback-app",
+    connected: { effect: "send", slug: "slack", toolkit: "slack", account: "#ops" },
+  }) === "slack",
+  "connected.toolkit should come before app",
+);
+assert(stagedApprovalGroupKey({ app: "github", connected: null }) === "github", "app should come before Workspace");
+assert(stagedApprovalGroupKey({ app: null, connected: null }) === "Workspace", "empty metadata falls back to Workspace");
+
+// CAD-3152: isInlineQuickApprovable + inlineApprovalVerb
+const makeStaged = (over: Record<string, unknown> = {}) => ({
+  id: "act_1",
+  kind: "connected_effect",
+  status: "pending",
+  title: "Send email",
+  createdAt: Date.now(),
+  externalApprovalReceipts: true,
+  decidedAt: null,
+  app: null,
+  changes: [],
+  unchangedCount: 0,
+  changesComplete: true,
+  target: null,
+  connected: { effect: "send", slug: "gmail", toolkit: "gmail", account: "alex@example.com" },
+  ...over,
+}) as unknown as Parameters<typeof isInlineQuickApprovable>[0];
+
+for (const kind of ["connected_effect", "app_call", "custom_mcp_effect", "create_issue", "cadence_cli"] as const) {
+  assert(isInlineQuickApprovable(makeStaged({ kind, connected: null }), true) === true, `expected ${kind} to be inline quick approvable`);
+}
+assert(isInlineQuickApprovable(makeStaged({ status: "applied" }), true) === false, "non-pending should not be inline approvable");
+for (const kind of ["share_request", "access_request", "action_batch", "reminder_propose"] as const) {
+  assert(isInlineQuickApprovable(makeStaged({ kind, connected: null }), true) === false, `${kind} must require Full review`);
+}
+assert(
+  isInlineQuickApprovable(makeStaged({ consent: [["scope", "Grant Gmail scope"]] }), true) === false,
+  "consent items must require Full review",
+);
+assert(isInlineQuickApprovable(makeStaged({ canAlwaysGrant: true }), true) === false, "canAlwaysGrant must require Full review");
+assert(
+  isInlineQuickApprovable(makeStaged({ whatsapp: { destructive: true } }), true) === false,
+  "destructive whatsapp action must require Full review",
+);
+assert(
+  isInlineQuickApprovable(makeStaged({ externalApprovalReceipts: false }), false) === false,
+  "legacy external request without receipts must require Full review",
+);
+assert(
+  isInlineQuickApprovable(makeStaged({ result: { ok: false, code: "uncertain" } }), true) === false,
+  "pending external uncertainty must require Full review",
+);
+
+assert(inlineApprovalVerb({ kind: "connected_effect", connected: { effect: "send", slug: "gmail", toolkit: "gmail", account: "a" } }) === "Send", "send verb");
+assert(inlineApprovalVerb({ kind: "connected_effect", connected: { effect: "draft", slug: "gmail", toolkit: "gmail", account: "a" } }) === "Draft", "draft verb");
+assert(inlineApprovalVerb({ kind: "create_issue", connected: null }) === "Create", "create_issue verb");
+assert(inlineApprovalVerb({ kind: "app_call", connected: null }) === "Approve", "default approve verb");
+
+// CAD-3152: formatRailErrorTitle normalization
+const creditErr = formatRailErrorTitle(
+  '400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing."}}',
+);
+assert(creditErr.title === "Provider credit balance too low", `credit error mismatch: ${creditErr.title}`);
+assert(creditErr.detail?.includes("Anthropic API"), "credit error detail should retain full message");
+
+const genericHttpErr = formatRailErrorTitle(
+  'HTTP 429 {"error":{"message":"Rate limit reached for workspace requests. Try again in 30s."}}',
+);
+assert(genericHttpErr.title === "Rate limit reached for workspace requests.", `generic HTTP error mismatch: ${genericHttpErr.title}`);
+assert(genericHttpErr.detail?.includes("Try again in 30s"), "generic HTTP error detail should retain full message");
+
+const wtErr = formatRailErrorTitle("'/tmp/wt/foo' is not inside a git repository");
+assert(wtErr.title === "Worktree is not inside a git repository", `git worktree error mismatch: ${wtErr.title}`);
+assert(wtErr.detail === "'/tmp/wt/foo' is not inside a git repository", "git worktree detail should retain raw string");
+
+const plainErr = formatRailErrorTitle("Deploy staging failed on migration 04");
+assert(plainErr.title === "Deploy staging failed on migration 04" && plainErr.detail === undefined, "normal title passes through unchanged");
+
 console.log("railModel tests passed");

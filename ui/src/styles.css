@@ -2749,6 +2749,196 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
   }
 }
 
+/* CAD-3152: Right-panel Activity triage filters, app-grouped staged approvals, and inline preview. */
+.activity-triage-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3125rem;
+  padding: 0 0 .5rem;
+}
+.activity-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-height: 1.5625rem;
+  padding: 0 .5625rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-850);
+  color: var(--color-ink-400);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+.activity-filter-chip:hover {
+  border-color: var(--color-edge);
+  color: var(--color-ink-100);
+}
+.activity-filter-chip[aria-pressed="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.activity-pin.is-highlighted {
+  outline: 2px solid color-mix(in srgb, var(--color-warn) 55%, transparent);
+  outline-offset: 2px;
+  border-radius: .6875rem;
+}
+.activity-app-group {
+  display: flex;
+  flex-direction: column;
+  gap: .375rem;
+  padding: .375rem .4375rem;
+  border-radius: .75rem;
+  border: 1px solid var(--board-surface-hairline);
+  background: color-mix(in srgb, var(--color-ink-850) 55%, var(--color-ink-875));
+}
+.activity-app-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .375rem;
+  padding-inline: .125rem;
+}
+.activity-app-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--color-ink-200);
+}
+.activity-app-group .rail-cards {
+  padding: 0;
+  gap: .375rem;
+}
+.staged-acc-toggle-wrap {
+  position: relative;
+  z-index: 2;
+  margin-top: .25rem;
+}
+.staged-acc-toggle {
+  font-size: var(--text-micro);
+  padding: 0;
+}
+.staged-acc-body {
+  margin-top: .25rem;
+  padding: .625rem .75rem;
+  border-radius: .625rem;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-900);
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+.staged-acc-preview,
+.staged-acc-diff {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  font-size: var(--text-micro);
+}
+.staged-acc-row,
+.staged-acc-diff-row {
+  display: flex;
+  gap: .5rem;
+  align-items: baseline;
+  min-width: 0;
+}
+.staged-acc-k {
+  flex: none;
+  min-width: 4rem;
+  color: var(--color-ink-500);
+  font-weight: 500;
+}
+.staged-acc-v,
+.staged-acc-diff-vals {
+  min-width: 0;
+  color: var(--color-ink-200);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.staged-acc-was {
+  color: var(--color-fail);
+  text-decoration: line-through;
+}
+.staged-acc-now {
+  color: var(--color-ok);
+}
+.staged-acc-summary {
+  margin: 0;
+  font-size: var(--text-micro);
+  color: var(--color-ink-300);
+  line-height: 1.45;
+}
+.staged-acc-err {
+  margin: 0;
+  font-size: var(--text-micro);
+  color: var(--color-fail);
+  line-height: 1.4;
+}
+.staged-acc-json {
+  margin: 0;
+  padding: .5rem;
+  max-height: 9rem;
+  overflow: auto;
+  border-radius: .375rem;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-950);
+  font-family: var(--font-mono);
+  font-size: .6875rem;
+  color: var(--color-ink-400);
+}
+.staged-acc-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.staged-acc-meta-btns,
+.staged-acc-decide-btns {
+  display: flex;
+  align-items: center;
+  gap: .375rem;
+}
+.staged-acc-ghost,
+.staged-acc-deny,
+.staged-acc-approve {
+  min-height: 1.625rem;
+  padding: 0 .5625rem;
+  border-radius: .375rem;
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
+.staged-acc-ghost {
+  border: 1px solid var(--color-ink-700);
+  background: transparent;
+  color: var(--color-ink-400);
+}
+.staged-acc-ghost:hover {
+  color: var(--color-ink-100);
+  border-color: var(--color-edge);
+}
+.staged-acc-deny {
+  border: 1px solid color-mix(in srgb, var(--color-fail) 35%, transparent);
+  background: transparent;
+  color: var(--color-fail);
+}
+.staged-acc-deny:hover:enabled {
+  background: color-mix(in srgb, var(--color-fail) 10%, transparent);
+}
+.staged-acc-approve {
+  border: 1px solid var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.staged-acc-approve:disabled,
+.staged-acc-deny:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
 
 /* The floating drawer button (<1100px) — above the chat's dock
    (CAD-600), whose measured height `--dock-h` carries, plus `<main>`'s `pb-3`

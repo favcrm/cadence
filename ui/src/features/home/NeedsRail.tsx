@@ -28,14 +28,20 @@ import {
   FEED_CATEGORY_ORDER,
   feedCategoriesForDecidedWrite,
   feedCategoriesForInfoNeed,
+  formatRailErrorTitle,
   localAssignmentPresentation,
   sortUnifiedTodos,
+  stagedApprovalGroupKey,
+  TODO_CATEGORY_ORDER,
   todoCategoryForNeed,
   waitingRoutineReason,
   type FeedCategory,
   type FeedCategoryKey,
+  type TodoCategory,
+  type TodoCategoryKey,
   type UnifiedTodoItem,
 } from "./railModel";
+import StagedApprovalCard from "./StagedApprovalCard";
 import { decisionReviewHead, nextDecisionToken, type HomeDecisionOpen } from "../../lib/workItems";
 import {
   beginTodoVisit,
@@ -107,6 +113,7 @@ export default function NeedsRail({
   streamHealthy = false,
   deepLinkActionId = null,
   onClearDeepLinkAction,
+  highlightApprovals = 0,
 }: {
   /** Only Master Home supplies the existing operator overview. */
   overview?: HomeOverview;
@@ -141,10 +148,14 @@ export default function NeedsRail({
   /** CAD-2825: staged action ID from `/?action=<actionId>` deep-link. */
   deepLinkActionId?: string | null;
   onClearDeepLinkAction?: () => void;
+  /** Incrementing signal from TurnBar to focus Pending approval in Activity. */
+  highlightApprovals?: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [liveExpanded, setLiveExpanded] = useState(false);
   const [inlineOpenId, setInlineOpenId] = useState<string | null>(null);
+  const [todoFilter, setTodoFilter] = useState<TodoCategory>("all");
+  const [highlightPin, setHighlightPin] = useState(false);
   const [feedFilter, setFeedFilter] = useState<ActivityFilter>("all");
   const [todoTarget, setTodoTarget] = useState<RailTodoTarget | null>(null);
   const [feedTarget, setFeedTarget] = useState<FeedSelection | null>(null);
@@ -173,6 +184,11 @@ export default function NeedsRail({
   const waitingRoutines = (overviewData?.routine_needs ?? []).filter((r) => !local.decidedRoutines.has(r.id));
   const routineProposals = (overviewData?.routine_proposals ?? []).filter((p) => !local.decidedRoutines.has(p.id));
   const routineStepHolds = (overviewData?.routine_step_holds ?? []).filter((run) => !local.decidedRoutines.has(run.id));
+
+  const stagedById = useMemo(
+    () => new Map(staged.pending.map((write) => [write.id, write])),
+    [staged.pending],
+  );
 
   const { stagedCards, pendingToolReceipts, legacyRequests } = useMemo(() => {
     const stagedCards: HomeNeed[] = [];
@@ -453,6 +469,15 @@ export default function NeedsRail({
   }
   const visibleApprovals = expanded ? approvals : approvals.slice(0, APPROVAL_PREVIEW);
   const settled = unifiedTodos.filter((row) => row.kind === "need" && isDone(row.need));
+  useEffect(() => {
+    if (highlightApprovals <= 0) return;
+    if (approvals.length > 0) setTodoFilter("approvals");
+    if (typeof window !== "undefined" && window.innerWidth < RAIL_WIDTH) openDrawer();
+    scroll.current?.scrollTo?.({ top: 0 });
+    setHighlightPin(true);
+    const timer = window.setTimeout(() => setHighlightPin(false), 1200);
+    return () => window.clearTimeout(timer);
+  }, [highlightApprovals]);
 
   const waitingReceipts = countNonLegacyRequests(pendingToolReceipts, staged.externalApprovalReceipts);
   const count = pending.length + waitingReceipts + deliveryWaiting + (templateList ? 0 : (templateCount ?? 0));
@@ -865,7 +890,7 @@ export default function NeedsRail({
 
   const renderPanel = (items: readonly AgentFeedItem[], agentNotices: ReactNode, loading: boolean, agentKnown: boolean) => {
     const recent: ActivityEntry[] = [];
-    const needsAttention: ReactNode[] = [];
+    const attentionFeedEntries: { category: TodoCategoryKey; row: ReactNode }[] = [];
     const liveFeedItemsRaw: AgentFeedItem[] = [];
     for (const card of deliveryCards) {
       if (card.placement === "recent")
@@ -886,22 +911,29 @@ export default function NeedsRail({
         continue;
       }
       const at = activityTimeMs(item.updated_at);
+      const tone = feedToneForState(item.state);
+      const rawTitle = item.latest_action || item.task_title;
+      const formatted = tone === "fail" ? formatRailErrorTitle(rawTitle) : null;
       const row = (
         <li key={`agent:${item.id}`} className="needrow" data-feed-item={item.id} data-feed-state={item.state}>
           <RailCard
-            tone={feedToneForState(item.state)}
+            tone={tone}
             live={isLiveFeedState(item.state)}
             statusLabel={t(item.state_label)}
             source={<bdi>{isolate(item.alias)}</bdi>}
-            title={<bdi>{isolate(item.latest_action || item.task_title)}</bdi>}
+            title={<bdi>{isolate(formatted ? formatted.title : rawTitle)}</bdi>}
+            summary={formatted?.detail ? <bdi>{isolate(formatted.detail)}</bdi> : undefined}
             meta={item.ticket_id}
             age={ageAt(at)}
             onOpen={(event) => openFeedDetail({ kind: "feed_item", item }, event.currentTarget)}
           />
         </li>
       );
-      if (item.operator_action || feedBucketForState(item.state) === "attention") needsAttention.push(row);
-      else recent.push({ at, categories: feedCategoriesForItem(item), scope: item.ticket_id ? "tickets" : "workspace", row });
+      if (item.operator_action || feedBucketForState(item.state) === "attention") {
+        attentionFeedEntries.push({ category: tone === "fail" ? "blocked" : "reviews", row });
+      } else {
+        recent.push({ at, categories: feedCategoriesForItem(item), scope: item.ticket_id ? "tickets" : "workspace", row });
+      }
     }
     const liveFeedItems = sortLiveFeedItems(liveFeedItemsRaw);
     const stalledCount = liveFeedItems.filter((item) => item.state === "unverifiable").length;
@@ -1010,7 +1042,112 @@ export default function NeedsRail({
       .filter((row) => feedFilter === "all" || (feedFilter === "tickets" || feedFilter === "workspace"
         ? row.scope === feedFilter : row.categories.includes(feedFilter)))
       .sort((a, b) => b.at - a.at);
-    const hasAttention = attention.length > 0 || legacyRequests.length > 0 || needsAttention.length > 0;
+    const categoryOfAttention = (item: UnifiedTodoItem | DeliveryCard): TodoCategoryKey =>
+      item.kind === "managed_delivery" ? (item.tone === "fail" ? "blocked" : "reviews") : item.category;
+    const categoryCounts: Record<TodoCategoryKey, number> = {
+      approvals: approvals.length + attention.filter((item) => categoryOfAttention(item) === "approvals").length,
+      reviews:
+        attention.filter((item) => categoryOfAttention(item) === "reviews").length +
+        attentionFeedEntries.filter((entry) => entry.category === "reviews").length,
+      blocked:
+        attention.filter((item) => categoryOfAttention(item) === "blocked").length +
+        legacyRequests.length +
+        attentionFeedEntries.filter((entry) => entry.category === "blocked").length,
+    };
+    const presentTriageCats = TODO_CATEGORY_ORDER.filter((c) => categoryCounts[c.key] > 0);
+    const totalTriageCount = categoryCounts.approvals + categoryCounts.reviews + categoryCounts.blocked;
+    const showTriageFilters = presentTriageCats.length >= 2;
+    const effectiveTodoFilter: TodoCategory =
+      showTriageFilters && (todoFilter === "all" || categoryCounts[todoFilter] > 0)
+        ? todoFilter
+        : "all";
+    const showApprovals = approvals.length > 0 && (effectiveTodoFilter === "all" || effectiveTodoFilter === "approvals");
+    const filteredAttention = effectiveTodoFilter === "all"
+      ? attention
+      : attention.filter((item) => categoryOfAttention(item) === effectiveTodoFilter);
+    const filteredLegacy = effectiveTodoFilter === "all" || effectiveTodoFilter === "blocked" ? legacyRequests : [];
+    const filteredNeedsAttention = (effectiveTodoFilter === "all"
+      ? attentionFeedEntries
+      : attentionFeedEntries.filter((entry) => entry.category === effectiveTodoFilter)
+    ).map((entry) => entry.row);
+    const hasAttention = filteredAttention.length > 0 || filteredLegacy.length > 0 || filteredNeedsAttention.length > 0;
+    const hasAnyAttention = attention.length > 0 || legacyRequests.length > 0 || attentionFeedEntries.length > 0;
+
+    const renderApprovalItem = (item: UnifiedTodoItem | DeliveryCard) => {
+      if (item.kind === "need" && item.need.action.type === "staged") {
+        const write = stagedById.get(item.need.action.id);
+        if (write) {
+          return (
+            <StagedApprovalCard
+              key={item.key}
+              need={item.need}
+              write={write}
+              attempt={staged.attempts.get(write.id)}
+              doneText={marksFor(local, item.need).doneText}
+              readOnly={readOnly}
+              externalApprovalReceipts={staged.externalApprovalReceipts}
+              onOpen={openNeedCard}
+              onOpenFull={(id, opener) => openDecision(`staged:${id}`, opener)}
+              onDecide={(id, verb) => {
+                void homeDecisions.decide(id, verb);
+              }}
+            />
+          );
+        }
+      }
+      return renderUnifiedTodoItem(item);
+    };
+
+    const visibleStagedWrites = visibleApprovals.flatMap((item) => {
+      if (item.kind !== "need" || item.need.action.type !== "staged") return [];
+      const write = stagedById.get(item.need.action.id);
+      return write ? [{ item, write }] : [];
+    });
+    const renderApprovalsBody = () => {
+      if (visibleStagedWrites.length < 2) {
+        return visibleApprovals.map(renderApprovalItem);
+      }
+      const groups = new Map<string, { item: UnifiedTodoItem | DeliveryCard; write: StagedWrite }[]>();
+      for (const entry of visibleStagedWrites) {
+        const key = stagedApprovalGroupKey(entry.write);
+        const list = groups.get(key) ?? [];
+        list.push(entry);
+        groups.set(key, list);
+      }
+      const nonStagedVisible = visibleApprovals.filter(
+        (item) => !(item.kind === "need" && item.need.action.type === "staged" && stagedById.has(item.need.action.id)),
+      );
+      return (
+        <>
+          {Array.from(groups.entries()).map(([groupName, entries]) => {
+            const groupIds = entries.map((e) => e.write.id);
+            return (
+              <li key={`grp:${groupName}`} className="activity-app-group" data-approval-group={groupName}>
+                <div className="activity-app-group-head">
+                  <span className="activity-app-group-title">
+                    <bdi>{isolate(groupName)}</bdi>{" "}
+                    <span className="todo-count">{entries.length}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="activity-expand"
+                    data-review-group={groupName}
+                    onClick={(event) => reviewStaged(groupIds, 0, event.currentTarget)}
+                  >
+                    {t("Review group")} ({entries.length})
+                  </button>
+                </div>
+                <ul className="rail-cards todo-list">
+                  {entries.map((e) => renderApprovalItem(e.item))}
+                </ul>
+              </li>
+            );
+          })}
+          {nonStagedVisible.map(renderApprovalItem)}
+        </>
+      );
+    };
+
     return (
       <div
         className="rail-scroll activity-scroll min-h-0"
@@ -1018,8 +1155,37 @@ export default function NeedsRail({
         tabIndex={-1}
       >
         <div className="activity-content">
-          {approvals.length > 0 && (
-            <section ref={measureApprovalPin} className={`activity-pin${expanded ? " is-expanded" : ""}`} aria-label={t("Pending approval")}>
+          {showTriageFilters && (
+            <div className="activity-triage-filters" role="group" aria-label={t("Filter pending items")}>
+              <button
+                type="button"
+                className="activity-filter-chip"
+                data-triage-filter="all"
+                aria-pressed={effectiveTodoFilter === "all"}
+                onClick={() => setTodoFilter("all")}
+              >
+                {t("All")} <span className="num">{totalTriageCount}</span>
+              </button>
+              {presentTriageCats.map((cat) => (
+                <button
+                  key={cat.key}
+                  type="button"
+                  className="activity-filter-chip"
+                  data-triage-filter={cat.key}
+                  aria-pressed={effectiveTodoFilter === cat.key}
+                  onClick={() => setTodoFilter(cat.key)}
+                >
+                  {t(cat.label)} <span className="num">{categoryCounts[cat.key]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {showApprovals && (
+            <section
+              ref={measureApprovalPin}
+              className={`activity-pin${expanded ? " is-expanded" : ""}${highlightPin ? " is-highlighted" : ""}`}
+              aria-label={t("Pending approval")}
+            >
               <div className="activity-approval-head activity-section-head">
                 <h3>{t("Pending approval")} <span className="todo-count on">{approvals.length}</span></h3>
                 {approvals.length > APPROVAL_PREVIEW && (
@@ -1038,7 +1204,7 @@ export default function NeedsRail({
                 )}
               </div>
               <ul className="rail-cards todo-list activity-approval-preview" id={approvalListId}>
-                {visibleApprovals.map(renderUnifiedTodoItem)}
+                {renderApprovalsBody()}
               </ul>
             </section>
           )}
@@ -1047,8 +1213,8 @@ export default function NeedsRail({
             <section className="activity-section" aria-label={t("Needs attention")}>
               <div className="activity-section-head"><h3>{t("Needs attention")}</h3></div>
               <ul className="rail-cards todo-list">
-                {attention.map(renderUnifiedTodoItem)}
-                {legacyRequests.map((write) => {
+                {filteredAttention.map(renderUnifiedTodoItem)}
+                {filteredLegacy.map((write) => {
                   const activity = write.customMcp?.activity;
                   const source = write.customMcp?.connectionName ?? write.app;
                   const subject = mcpActivitySubject(activity, t);
@@ -1068,7 +1234,7 @@ export default function NeedsRail({
                     </li>
                   );
                 })}
-                {needsAttention}
+                {filteredNeedsAttention}
               </ul>
             </section>
           )}
@@ -1117,7 +1283,7 @@ export default function NeedsRail({
               )}
             </section>
           )}
-          {count === 0 && !hasAttention && liveFeedItems.length === 0 && agentKnown && actionSourcesKnown && (
+          {count === 0 && !hasAnyAttention && liveFeedItems.length === 0 && agentKnown && actionSourcesKnown && (
             <p className="activity-empty">{t("No approvals or follow-ups pending.")}</p>
           )}
           {liveFeedItems.length > 0 && (
