@@ -437,6 +437,22 @@ malformed replies, and access revocations retain their normal retirement
 behavior. Handle the rejected timeout promise. Existing callers using custom or
 non-fatal deadlines on newly restricted operations must remove those options.
 
+## External MCP Bridge (`mcp: true`)
+
+Records screens integrating external public OAuth 2.1 + Streamable HTTP MCP
+providers can pass `mcp: true` (without `actions: true`):
+
+- Automatically registers `mcp.connections.list`, `mcp.connect`, `mcp.call`, and
+  `mcp.write` with their allowed argument fields and `49_152`-byte budgets for
+  `mcp.write` and `mcp.connect`.
+- Marks `mcp.write` and `mcp.connect` as `writeVerbs` and adds `mcp.connect` to
+  `singleFlight` to prevent concurrent OAuth handshake starts.
+- Exposes typed helpers on the bridge:
+  - `bridge.mcpConnections(scope, args, options)` (`keepAliveOnTimeout: true` default)
+  - `bridge.mcpConnect(scope, args, options)` (`keepAliveOnForbidden: true` default)
+  - `bridge.mcpCall(scope, args, options)` (`keepAliveOnTimeout: true` default)
+  - `bridge.mcpWrite(scope, args, options)` (auto-generates `idempotency_key` if omitted; `keepAliveOnForbidden: true` default; rejects optional read deadlines)
+
 ## Tests
 
 ```sh

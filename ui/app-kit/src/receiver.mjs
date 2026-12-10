@@ -1057,10 +1057,19 @@ export function createScreenReceiver(options = {}) {
 }
 
 /** Domain-agnostic reactive `screen.v2` bridge (`subscribe` + `getState`). */
+const MCP_VERBS = Object.freeze(["mcp.connections.list", "mcp.connect", "mcp.call", "mcp.write"]);
+const MCP_WRITE_BYTES = 49_152;
+const MCP_CALL_DEF = Object.freeze({
+  "mcp.connections.list": ["endpoint_url"],
+  "mcp.connect": ["endpoint_url", "name", "required_scopes", "section", "connection_id"],
+  "mcp.call": ["connection_id", "tool_name", "arguments", "expected_revision", "idempotency_key"],
+  "mcp.write": ["connection_id", "tool_name", "arguments", "expected_revision", "idempotency_key"],
+});
+
 export function createScreenBridge(options = {}) {
   const {
     tag, appName, records = false, actions = false, media = false, surfaces = false, canvas = false, routeParams = false,
-    presentation = false, locale = false, audio = false, calls: suppliedCalls = {}, slots: suppliedSlots = {}, catalog = false, argBytes = ACTION_ARGS_BYTES,
+    presentation = false, locale = false, audio = false, calls: suppliedCalls = {}, slots: suppliedSlots = {}, catalog = false, mcp = false, argBytes = ACTION_ARGS_BYTES,
     singleFlight = [], writeVerbs = [], route: routeConfig, observations: observationVerbs = [],
     pushKeys = DEFAULT_PUSH_KEYS, maxInFlight = 8, timeoutMs = 65_000, sandboxForms = false, createError,
   } = options;
@@ -1071,8 +1080,15 @@ export function createScreenBridge(options = {}) {
   if (typeof catalog !== "boolean" || (catalog && (!records || actions))) fail("catalog needs a records screen without screen-actions");
   if (catalog && (Object.hasOwn(suppliedCalls, "catalog.call") || Object.hasOwn(suppliedCalls, "catalog.status") || Object.hasOwn(suppliedSlots, "catalog.confirm")))
     fail("catalog verbs are configured by the catalog option");
+  if (typeof mcp !== "boolean" || (mcp && (!records || actions))) fail("mcp needs a records screen without screen-actions");
+  if (mcp && MCP_VERBS.some((verb) => Object.hasOwn(suppliedCalls, verb) || Object.hasOwn(suppliedSlots, verb)))
+    fail("mcp verbs are configured by the mcp option");
   const catalogFields = ["slot", "request_id", "input"];
-  const calls = catalog ? { ...suppliedCalls, "catalog.call": catalogFields, "catalog.status": catalogFields } : suppliedCalls;
+  const calls = {
+    ...suppliedCalls,
+    ...(catalog ? { "catalog.call": catalogFields, "catalog.status": catalogFields } : {}),
+    ...(mcp ? MCP_CALL_DEF : {}),
+  };
   const slots = catalog ? { ...suppliedSlots, "catalog.confirm": catalogFields } : suppliedSlots;
   if (!Number.isSafeInteger(maxInFlight) || maxInFlight < 1) fail("maxInFlight must be a positive safe integer");
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) fail("timeoutMs must be positive");
@@ -1090,6 +1106,13 @@ export function createScreenBridge(options = {}) {
     }
   } else {
     fail("argBytes must be a positive safe integer or a plain verb -> byte-limit map");
+  }
+  if (mcp) {
+    for (const writeVerb of ["mcp.write", "mcp.connect"]) {
+      if (!perVerbBytes.has(writeVerb)) {
+        perVerbBytes.set(writeVerb, Math.max(defaultArgBytes, MCP_WRITE_BYTES));
+      }
+    }
   }
   const receiverMaxArgsBytes = Math.max(defaultArgBytes, ...perVerbBytes.values());
 
@@ -1111,10 +1134,12 @@ export function createScreenBridge(options = {}) {
 
   const declaredOperations = Object.freeze([...new Set([...Object.keys(calls), ...Object.keys(slots)])]);
   const declaredSet = new Set(declaredOperations);
-  const writeVerbSet = new Set(writeVerbs);
+  const writeVerbSet = new Set([...writeVerbs, ...(mcp ? ["mcp.write", "mcp.connect"] : [])]);
   const observationSet = new Set(observationVerbs);
   const allowedPushKeys = [...pushKeys];
-  const singleFlightRules = [...singleFlight];
+  const singleFlightRules = mcp && !singleFlight.includes("mcp.connect")
+    ? [...singleFlight, "mcp.connect"]
+    : [...singleFlight];
   const negotiatedAudio =
     audio === "v2" ? [SCREEN_AUDIO_V2]
       : audio === true || audio === "v1" ? [SCREEN_AUDIO_V1]
@@ -1506,6 +1531,29 @@ export function createScreenBridge(options = {}) {
       try { args = catalogArgs(slot, input, requestId); }
       catch (error) { return Promise.reject(error); }
       return dispatch("call", scope, "catalog.status", args);
+    },
+    mcpConnections(scope, args = {}, mcpOptions = {}) {
+      if (!mcp) return Promise.reject(makeError("MCP bridge option is not enabled", 400, { code: "invalid" }));
+      return dispatch("call", scope, "mcp.connections.list", args, { keepAliveOnTimeout: true, ...mcpOptions });
+    },
+    mcpConnect(scope, args = {}, mcpOptions = {}) {
+      if (!mcp) return Promise.reject(makeError("MCP bridge option is not enabled", 400, { code: "invalid" }));
+      return dispatch("call", scope, "mcp.connect", args, { keepAliveOnForbidden: true, ...mcpOptions });
+    },
+    mcpCall(scope, args, mcpOptions = {}) {
+      if (!mcp) return Promise.reject(makeError("MCP bridge option is not enabled", 400, { code: "invalid" }));
+      return dispatch("call", scope, "mcp.call", args, { keepAliveOnTimeout: true, ...mcpOptions });
+    },
+    mcpWrite(scope, args, mcpOptions = {}) {
+      if (!mcp) return Promise.reject(makeError("MCP bridge option is not enabled", 400, { code: "invalid" }));
+      if (!isPlain(args)) return Promise.reject(makeError("Invalid mcp.write args", 400, { code: "invalid" }));
+      const key = typeof args.idempotency_key === "string" && args.idempotency_key.length > 0
+        ? args.idempotency_key
+        : (typeof globalThis.crypto?.randomUUID === "function"
+          ? `mcp-${globalThis.crypto.randomUUID()}`
+          : `mcp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+      const payload = { ...args, idempotency_key: key };
+      return dispatch("call", scope, "mcp.write", payload, { keepAliveOnForbidden: true, ...mcpOptions });
     },
     tool(scope, alias, input = {}, requestId, generationScope) {
       const live = receiver;

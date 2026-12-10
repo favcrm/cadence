@@ -1841,3 +1841,91 @@ test("a bridge without routeParams never sees params and cannot send them (CAD-2
   host.postMessage(fullPush({ actions: ["screen.route.patch"], route: { section: "open", view: "list", record_id: null, segment_id: null, params: { from: "2026-07-01" } } }));
   await waitFor(() => bridge.getState().status === "error", "an unrequested params key is refused");
 });
+
+test("mcp option auto-wires external MCP bridge helpers, singleFlight, read timeouts, and idempotency keys (CAD-3137)", async () => {
+  assert.throws(
+    () => createScreenBridge({ tag: "bookings", records: false, mcp: true }),
+    /mcp needs a records screen without screen-actions/,
+  );
+  assert.throws(
+    () => createScreenBridge({ tag: "bookings", records: true, mcp: true, calls: { "mcp.call": ["tool_name"] } }),
+    /mcp verbs are configured by the mcp option/,
+  );
+
+  const bridge = createScreenBridge({
+    tag: "bookings",
+    records: true,
+    surfaces: true,
+    mcp: true,
+    timeoutMs: 80,
+  });
+  assert.deepEqual(bridge.operations, [
+    "mcp.connections.list",
+    "mcp.connect",
+    "mcp.call",
+    "mcp.write",
+  ]);
+
+  const { host, inbox } = startBridge(bridge);
+  await tick();
+  host.postMessage({ v: 1, op: "surface", role: "primary", modal: false });
+  host.postMessage(fullPush({
+    tag: "bookings",
+    installation: {
+      install_id: "install-1",
+      name: "bookings",
+      title: "Bookings",
+      version: "0.1.0",
+      digest: "sha256:" + "b".repeat(64),
+      summary: "Bookings app",
+    },
+    actions: ["mcp.connections.list", "mcp.connect", "mcp.call", "mcp.write"],
+  }));
+  await waitFor(() => bridge.getState().status === "ready", "ready transition");
+  const scope = bridge.getSnapshot().scope;
+
+  // Read timeout with keepAliveOnTimeout keeps the bridge alive
+  await assert.rejects(
+    () => bridge.mcpConnections(scope, { endpoint_url: "https://api.favcrm.io/mcp/oauth" }, { timeoutMs: 20 }),
+    (err) => err?.status === 504 && err?.code === "timeout",
+  );
+  assert.equal(bridge.getState().status, "ready");
+
+  // Single-flight blocks concurrent mcp.connect
+  const firstConnect = bridge.mcpConnect(scope, { endpoint_url: "https://api.favcrm.io/mcp/oauth", name: "FavCRM" });
+  await assert.rejects(
+    () => bridge.mcpConnect(scope, { endpoint_url: "https://api.favcrm.io/mcp/oauth", name: "FavCRM" }),
+    (err) => err?.status === 429 && err?.code === "conflict",
+  );
+  const connectReq = await waitFor(() => inbox.find((m) => m.op === "call" && m.verb === "mcp.connect"), "connect call");
+  host.postMessage({ v: 2, op: "reply", id: connectReq.id, ok: false, refusal: { code: "owner_required", text: "Owner only" } });
+  await assert.rejects(() => firstConnect, (err) => err?.status === 403);
+  assert.equal(bridge.getState().status, "ready");
+
+  // mcpWrite refuses optional read deadlines and auto-generates idempotency_key when omitted
+  await assert.rejects(
+    () => bridge.mcpWrite(scope, { connection_id: "conn_1", tool_name: "request_action" }, { keepAliveOnTimeout: true }),
+    (err) => err?.status === 400 && err?.code === "invalid",
+  );
+  const writePromise = bridge.mcpWrite(scope, {
+    connection_id: "conn_1",
+    tool_name: "request_action",
+    arguments: { toolName: "create_booking" },
+  });
+  const writeReq = await waitFor(() => inbox.find((m) => m.op === "call" && m.verb === "mcp.write"), "write call");
+  assert.equal(typeof writeReq.args.idempotency_key, "string");
+  assert.ok(writeReq.args.idempotency_key.length > 4);
+  host.postMessage({ v: 2, op: "reply", id: writeReq.id, ok: true, data: { ok: true, status: "executed" } });
+  const writeResult = await writePromise;
+  assert.deepEqual(writeResult, { ok: true, status: "executed" });
+
+  // Clean read call succeeds
+  const readPromise = bridge.mcpCall(scope, {
+    connection_id: "conn_1",
+    tool_name: "execute_tool",
+    arguments: { toolName: "list_bookings" },
+  });
+  const readReq = await waitFor(() => inbox.find((m) => m.op === "call" && m.verb === "mcp.call"), "read call");
+  host.postMessage({ v: 2, op: "reply", id: readReq.id, ok: true, data: { ok: true, items: [] } });
+  assert.deepEqual(await readPromise, { ok: true, items: [] });
+});

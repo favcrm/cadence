@@ -270,6 +270,8 @@ export interface ScreenBridgeOptions<
   records?: boolean;
   /** Enable the hosted private-app catalogue bridge on a records screen. */
   catalog?: boolean;
+  /** Enable the external OAuth 2.1 + Streamable HTTP MCP screen bridge (`mcp.*`) on a records screen. */
+  mcp?: boolean;
   actions?: boolean;
   media?: boolean;
   surfaces?: boolean;
@@ -306,6 +308,23 @@ export type ScreenCatalogStatus<T = unknown> =
   | { state: "uncertain" }
   | { state: "settled"; result_available: false }
   | { state: "settled"; result_available: true; receipt: ScreenCatalogReceipt<T> };
+
+export type ScreenMcpConnectionsListArgs = { endpoint_url?: string };
+export type ScreenMcpConnectArgs = {
+  endpoint_url?: string;
+  name?: string;
+  required_scopes?: string[];
+  section?: string;
+  connection_id?: string;
+};
+export type ScreenMcpCallArgs = {
+  connection_id: string;
+  tool_name: string;
+  arguments?: Record<string, unknown>;
+  expected_revision?: number;
+  idempotency_key?: string;
+};
+export type ScreenMcpWriteArgs = ScreenMcpCallArgs;
 
 export interface ScreenBridge<
   Section extends string = string,
@@ -347,6 +366,26 @@ export interface ScreenBridge<
     input: ScreenCatalogInput,
     requestId: string,
   ): Promise<ScreenCatalogStatus<T>>;
+  mcpConnections<T = unknown>(
+    scope: ScreenScope,
+    args?: ScreenMcpConnectionsListArgs,
+    options?: ScreenBridgeCallOptions,
+  ): Promise<T>;
+  mcpConnect<T = unknown>(
+    scope: ScreenScope,
+    args?: ScreenMcpConnectArgs,
+    options?: ScreenBridgeCallOptions,
+  ): Promise<T>;
+  mcpCall<T = unknown>(
+    scope: ScreenScope,
+    args: ScreenMcpCallArgs,
+    options?: ScreenBridgeCallOptions,
+  ): Promise<T>;
+  mcpWrite<T = unknown>(
+    scope: ScreenScope,
+    args: ScreenMcpWriteArgs,
+    options?: Omit<ScreenBridgeCallOptions, "timeoutMs" | "keepAliveOnTimeout">,
+  ): Promise<T>;
   tool<T = unknown>(
     scope: ScreenScope,
     alias: string,
