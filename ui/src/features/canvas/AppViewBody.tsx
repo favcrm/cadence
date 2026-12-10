@@ -18,7 +18,8 @@ import { readAppScopeFresh, type AppContext, type Installation } from "../worksp
 import { closeTab, patchAppViewRoute, setAppViewEditable, type CanvasTab } from "./canvasStore";
 import type { AppViewRef } from "./appView";
 import { setQueryParams } from "../workspace-apps/screen/routeParams";
-import { declaredOptionLabel, optionsLine } from "./viewParams";
+import { cancelPendingAudioHandoff, startPendingAudioHandoff } from "../workspace-apps/screen/pendingAudioHandoff";
+import { declaredOptionLabel, declaredViewCard, optionsLine, resolveAudioLanguageParam, viewCardText } from "./viewParams";
 import ViewHeader from "./ViewHeader";
 
 type Load =
@@ -99,6 +100,31 @@ export default function AppViewBody({ tab, app, sheet, tabbed, tabRow, expanded,
   // The frame's own navigation stays on this tab; it never reaches the board URL.
   const onRoute = useCallback((patch: RoutePatch) => patchAppViewRoute(tab.id, patch), [tab.id]);
   const href = app.fromCard === true ? (load.status === "ready" ? installationHref(load.installation, app) : null) : app.href;
+  const card = load.status === "ready" ? declaredViewCard(load.installation.views, app.viewId) : null;
+  const audioAction = canEdit && !editing ? card?.actions?.find((action) => action.run === "audio_start") : undefined;
+  const audioActionLabel = audioAction ? viewCardText(audioAction.label, locale) : undefined;
+  const handleClose = useCallback(() => {
+    cancelPendingAudioHandoff(tab.id);
+    onClose();
+  }, [tab.id, onClose]);
+  useEffect(() => {
+    if (load.status !== "loading" && !editing) cancelPendingAudioHandoff(tab.id);
+  }, [load.status, editing, tab.id]);
+  const primaryAction =
+    audioAction && audioActionLabel
+      ? {
+          label: audioActionLabel,
+          icon: card?.icon,
+          onClick: () => {
+            const nextParams = { ...app.route.params, ...audioAction.params };
+            startPendingAudioHandoff(tab.id, resolveAudioLanguageParam(nextParams.language));
+            if (audioAction.params) {
+              patchAppViewRoute(tab.id, { params: nextParams });
+            }
+            setAppViewEditable(tab.id, true);
+          },
+        }
+      : null;
   const options = optionsLine(app.route.params, locale, t, declaredOptionLabel(load.status === "ready" ? load.installation.views : null, app.viewId, locale));
   const openLabel = t("Open in {app}").replace("{app}", appName);
   const denied = <p className="cv-appview-note" role="alert">{t("No access")}</p>;
@@ -128,18 +154,22 @@ export default function AppViewBody({ tab, app, sheet, tabbed, tabRow, expanded,
             ? {
                 active: editing,
                 label: editing ? t("Done editing") : t("Edit here"),
-                onToggle: () => setAppViewEditable(tab.id, !editing),
+                onToggle: () => {
+                  if (editing) cancelPendingAudioHandoff(tab.id);
+                  setAppViewEditable(tab.id, !editing);
+                },
               }
             : null
         }
+        primaryAction={primaryAction}
         open={noAccess || href === null ? null : {
           label: openLabel,
           href,
-          onOpen: sheet ? onClose : () => closeTab(tab.id),
+          onOpen: sheet ? handleClose : () => closeTab(tab.id),
         }}
         expand={sheet ? null : { expanded, enabled: canExpand, onToggle: onExpand }}
         pane={onPaneClose ? { onMoveToTab: onPaneClose } : null}
-        onClose={onPaneClose ?? onClose}
+        onClose={onPaneClose ?? handleClose}
         tabRow={tabbed && !onPaneClose ? tabRow : undefined}
       />
       <div className="cv-body cv-appview-body" data-canvas-body data-app-view>
@@ -159,6 +189,7 @@ export default function AppViewBody({ tab, app, sheet, tabbed, tabRow, expanded,
             contextId={app.contextId}
             admitted
             readOnly={!editing}
+            audioHandoffKey={editing ? tab.id : undefined}
             route={app.route}
             onRoute={onRoute}
             renderFailure={failure}
