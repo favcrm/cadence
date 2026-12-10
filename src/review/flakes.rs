@@ -67,13 +67,12 @@ pub(super) fn normalize_flake_repo(repo: &str) -> Result<String> {
 }
 
 pub(super) fn lock_flake_file(file: &std::fs::File, wait: Duration) -> Result<()> {
-    use std::os::unix::io::AsRawFd;
     let deadline = Instant::now() + wait;
     loop {
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(());
-        }
-        let error = std::io::Error::last_os_error();
+        let error = match cadence_agent::fd_fs::flock_exclusive_nonblocking(file) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
         if error.kind() != std::io::ErrorKind::WouldBlock
             && error.kind() != std::io::ErrorKind::Interrupted
         {

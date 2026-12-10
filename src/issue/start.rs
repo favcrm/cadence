@@ -1417,12 +1417,11 @@ fn write_slot_env(wt_dir: &Path, pm_dir: &Path) -> Result<PathBuf> {
         .open(&exclude)?;
     {
         use std::io::Read;
-        use std::os::unix::io::AsRawFd;
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        if let Err(e) = crate::fd_fs::flock_exclusive(&f) {
             return Err(Error::internal(format!(
                 "flock {}: {}",
                 exclude.display(),
-                std::io::Error::last_os_error()
+                e
             )));
         }
         let mut text = String::new();

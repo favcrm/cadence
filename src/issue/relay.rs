@@ -12,7 +12,6 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::os::unix::io::AsRawFd;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -402,8 +401,7 @@ pub fn acquire_lock(state_dir: &Path) -> Result<RelayLock> {
         .create(true)
         .truncate(false)
         .open(&path)?;
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc != 0 {
+    if crate::fd_fs::flock_exclusive_nonblocking(&file).is_err() {
         return Err(Error::rejected(
             "intake relay is already running; wait for the existing sync or inspect its state",
         ));

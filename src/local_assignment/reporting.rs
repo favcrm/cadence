@@ -6,7 +6,6 @@ use crate::private_app_update::{
 };
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
-use std::os::unix::io::AsRawFd;
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -1187,7 +1186,7 @@ struct FileLock {
     _file: File,
 }
 
-fn open_lock(binding: &Path, flags: libc::c_int) -> Result<Option<FileLock>> {
+fn open_lock(binding: &Path, nonblocking: bool) -> Result<Option<FileLock>> {
     let lock_path = binding.with_extension("lock");
     if let Some(parent) = lock_path.parent() {
         fs::create_dir_all(parent)?;
@@ -1199,19 +1198,23 @@ fn open_lock(binding: &Path, flags: libc::c_int) -> Result<Option<FileLock>> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&lock_path)?;
-    let rc = unsafe { libc::flock(file.as_raw_fd(), flags) };
-    if rc != 0 {
+    let locked = if nonblocking {
+        cadence_agent::fd_fs::flock_exclusive_nonblocking(&file)
+    } else {
+        cadence_agent::fd_fs::flock_exclusive(&file)
+    };
+    if locked.is_err() {
         return Ok(None);
     }
     Ok(Some(FileLock { _file: file }))
 }
 
 fn try_lock(binding: &Path) -> Result<Option<FileLock>> {
-    open_lock(binding, libc::LOCK_EX | libc::LOCK_NB)
+    open_lock(binding, true)
 }
 
 fn acquire_lock(binding: &Path) -> Result<FileLock> {
-    open_lock(binding, libc::LOCK_EX)?
+    open_lock(binding, false)?
         .ok_or_else(|| Error::busy("hosted kickoff binding lock could not be acquired"))
 }
 

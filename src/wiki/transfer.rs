@@ -30,7 +30,6 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -235,8 +234,7 @@ fn open_nofollow(path: &Path) -> Result<File> {
 }
 
 fn lock_exclusive(file: &File) -> Result<()> {
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
-    if rc != 0 {
+    if crate::fd_fs::flock_exclusive(file).is_err() {
         return Err(Error::internal("wiki transfer could not lock staged bytes"));
     }
     Ok(())

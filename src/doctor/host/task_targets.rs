@@ -329,17 +329,13 @@ pub(super) fn probe_lock_file(path: &Path) -> LockBit {
 /// another thread shares this descriptor until its child execs, and a
 /// closed probe would hold cargo's lock for that long (CAD-389).
 pub(super) fn try_lock_probe(file: &std::fs::File) -> LockBit {
-    use std::os::unix::io::AsRawFd;
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc == 0 {
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
-        return LockBit::Free;
-    }
-    let err = std::io::Error::last_os_error();
-    if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
-        LockBit::Held
-    } else {
-        LockBit::Unknown
+    match crate::fd_fs::flock_exclusive_nonblocking(file) {
+        Ok(()) => {
+            let _ = crate::fd_fs::flock_unlock(file);
+            LockBit::Free
+        }
+        Err(err) if err.raw_os_error() == Some(libc::EWOULDBLOCK) => LockBit::Held,
+        Err(_) => LockBit::Unknown,
     }
 }
 

@@ -438,9 +438,10 @@ fn lock_held(path: &Path) -> Result<bool> {
             path.display()
         ))
     })?;
-    use std::os::unix::io::AsRawFd;
-    let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    Ok(rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK))
+    Ok(matches!(
+        crate::fd_fs::flock_exclusive_nonblocking(&f),
+        Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK)
+    ))
 }
 
 /// Advisory lock check for diagnostics — a probe failure reads as
@@ -461,23 +462,13 @@ pub(crate) struct TestFileLock {
 impl TestFileLock {
     pub(crate) fn acquire(path: &Path) -> Self {
         let file = std::fs::File::open(path).expect("lock fixture");
-        use std::os::unix::io::AsRawFd;
-        assert_eq!(
-            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) },
-            0,
-            "lock fixture"
-        );
+        crate::fd_fs::flock_exclusive(&file).expect("lock fixture");
         Self { file: Some(file) }
     }
 
     pub(crate) fn release(mut self) {
         let file = self.file.take().expect("lock fixture already released");
-        use std::os::unix::io::AsRawFd;
-        assert_eq!(
-            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) },
-            0,
-            "unlock fixture"
-        );
+        crate::fd_fs::flock_unlock(&file).expect("unlock fixture");
     }
 }
 
@@ -487,8 +478,7 @@ impl Drop for TestFileLock {
         let Some(file) = self.file.take() else {
             return;
         };
-        use std::os::unix::io::AsRawFd;
-        let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+        let _ = crate::fd_fs::flock_unlock(&file);
     }
 }
 
@@ -893,11 +883,10 @@ mod tests {
         let lock = dir.path().join(".cargo-lock");
         std::fs::write(&lock, "").unwrap();
         let holder = std::fs::File::open(&lock).unwrap();
-        use std::os::unix::io::AsRawFd;
-        assert_eq!(unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX) }, 0);
+        crate::fd_fs::flock_exclusive(&holder).unwrap();
         let clone = holder.try_clone().unwrap();
         assert!(file_locked(&lock));
-        assert_eq!(unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_UN) }, 0);
+        crate::fd_fs::flock_unlock(&holder).unwrap();
         drop(holder);
         assert!(!file_locked(&lock));
         drop(clone);

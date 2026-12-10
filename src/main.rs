@@ -85,7 +85,11 @@ static CADENCE_TEST_STACK: unsafe extern "C" fn() = cadence_raise_test_stack;
 #[cfg(all(test, target_os = "linux"))]
 unsafe extern "C" fn cadence_raise_test_stack() {
     let key = c"RUST_MIN_STACK".as_ptr();
-    if libc::getenv(key).is_null() {
-        libc::setenv(key, c"8388608".as_ptr(), 0);
+    // SAFETY: runs single-threaded in `.init_array` before `main` or test
+    // worker threads spawn, with static NUL-terminated C string literals.
+    unsafe {
+        if libc::getenv(key).is_null() {
+            libc::setenv(key, c"8388608".as_ptr(), 0);
+        }
     }
 }

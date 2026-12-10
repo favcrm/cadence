@@ -183,10 +183,7 @@ impl LedgerLock {
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open(&path)?;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        use std::os::unix::io::AsRawFd;
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        crate::fd_fs::flock_exclusive(&file)?;
         Ok((dir, Self { _file: file }))
     }
 }

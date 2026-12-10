@@ -35,7 +35,6 @@
 //! the no-op.
 
 use std::fs::File;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -340,7 +339,7 @@ impl FileProvider {
             .open(self.lock_path())?;
         self.flock_ex(&file)?;
         let out = f();
-        let _ = flock(&file, libc::LOCK_UN);
+        let _ = crate::fd_fs::flock_unlock(&file);
         out
     }
 
@@ -348,7 +347,7 @@ impl FileProvider {
     fn flock_ex(&self, file: &File) -> Result<()> {
         let deadline = std::time::Instant::now() + LOCK_WAIT;
         loop {
-            match flock(file, libc::LOCK_EX | libc::LOCK_NB) {
+            match crate::fd_fs::flock_exclusive_nonblocking(file) {
                 Ok(()) => return Ok(()),
                 Err(e)
                     if e.kind() == std::io::ErrorKind::WouldBlock
@@ -366,16 +365,6 @@ impl FileProvider {
             }
         }
     }
-}
-
-/// `flock(2)` on `file` — the raw io error, so callers can tell
-/// `EWOULDBLOCK` (lock held) from a real failure.
-fn flock(file: &File, op: i32) -> std::io::Result<()> {
-    let rc = unsafe { libc::flock(file.as_raw_fd(), op) };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 impl Provider for FileProvider {
@@ -781,7 +770,7 @@ mod tests {
             .truncate(false)
             .open(p.lock_path())
             .unwrap();
-        flock(&wedged, libc::LOCK_EX).unwrap();
+        crate::fd_fs::flock_exclusive(&wedged).unwrap();
         let start = std::time::Instant::now();
         let e = p.acquire("a", 0).unwrap_err();
         assert!(
