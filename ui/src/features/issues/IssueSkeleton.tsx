@@ -57,46 +57,46 @@ export function ApprovalWorkbenchSkeleton({ embedded = false }: { embedded?: boo
 
   return (
     <div className="iaw-workbench">
-      <div className="iaw-stack">
-        <div className="iaw-inspector">
-          <div className="iaw-pane-head">
-            <div className="flex items-center gap-2">
-              <span className="issue-skel-chip issue-skel-pulse" style={{ width: "1.375rem" }} />
-              <SkelBar width="9.5rem" height="0.85rem" />
-              <span className="issue-skel-chip issue-skel-pulse" style={{ width: "3.25rem" }} />
+      <div className="iaw-layout">
+        <div className="iaw-evidence">
+          <div className="iaw-card">
+            <div className="iaw-card-head">
+              <SkelBar width="7rem" height="0.8rem" />
+              <SkelBar width="4.5rem" height="0.85rem" />
             </div>
-            <SkelBar width="4.5rem" height="0.85rem" />
+            <div className="iaw-impact-strip p-2 gap-2" style={{ display: "grid" }}>
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="iaw-impact-cell grid gap-1.5">
+                  <SkelBar width="3.5rem" height="0.65rem" />
+                  <SkelBar width="5.5rem" height="0.85rem" />
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="iaw-pr-banner grid gap-1.5">
-            <SkelBar width="min(24rem, 75%)" height="1.15rem" />
-            <SkelBar width="14rem" height="0.75rem" />
+          <div className="iaw-card">
+            <ApprovalWorkbenchSkeleton embedded />
           </div>
-          <ApprovalWorkbenchSkeleton embedded />
         </div>
 
-        <section className="iaw-decision" aria-hidden="true">
-          <div className="iaw-pane-head">
-            <div className="flex items-center gap-2">
-              <span className="issue-skel-chip issue-skel-pulse" style={{ width: "1.375rem" }} />
-              <SkelBar width="8.5rem" height="0.85rem" />
+        <div className="iaw-rail" aria-hidden="true">
+          <section className="iaw-decision">
+            <div className="iaw-pane-head">
+              <SkelBar width="7.5rem" height="0.85rem" />
+              <span className="issue-skel-chip issue-skel-pulse" style={{ width: "5.25rem" }} />
             </div>
-            <span className="issue-skel-chip issue-skel-pulse" style={{ width: "5.25rem" }} />
-          </div>
-          <div className="grid gap-3">
-            <div className="iaw-req-summary grid gap-1.5">
-              <SkelBar width="5rem" height="0.7rem" />
-              <SkelBar width="80%" height="0.85rem" />
+            <div className="grid gap-3">
+              <div className="iaw-req-summary grid gap-1.5">
+                <SkelBar width="5rem" height="0.7rem" />
+                <SkelBar width="80%" height="0.85rem" />
+              </div>
+              <div className="grid gap-2">
+                <SkelBar width="72%" height="0.85rem" />
+                <SkelBar width="58%" height="0.85rem" />
+              </div>
+              <SkelBar width="100%" height="2.25rem" />
             </div>
-            <div className="grid gap-2">
-              <SkelBar width="58%" height="0.85rem" />
-              <SkelBar width="48%" height="0.85rem" />
-            </div>
-            <div className="flex flex-wrap gap-2 pt-1">
-              <SkelBar width="8.5rem" height="2rem" />
-              <SkelBar width="6.5rem" height="2rem" />
-            </div>
-          </div>
-        </section>
+          </section>
+        </div>
       </div>
     </div>
   );
@@ -272,7 +272,7 @@ export function IssuePageSkeleton({
       </div>
 
       <div
-        className="issue-skeleton-surface grid grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_320px] items-start"
+        className={`issue-skeleton-surface grid grid-cols-[minmax(0,1fr)] ${tab === "approve" ? "" : "xl:grid-cols-[minmax(0,1fr)_320px]"} items-start`.trim()}
         aria-hidden="true"
       >
         <main className="min-w-0 px-4 lg:px-8 py-5 grid grid-cols-[minmax(0,1fr)] gap-5">
@@ -299,24 +299,26 @@ export function IssuePageSkeleton({
           )}
         </main>
 
-        <aside className="issue-context grid grid-cols-[minmax(0,1fr)] gap-5 px-4 lg:px-8 xl:px-6 xl:pr-8 py-5 xl:border-l xl:border-ink-850 min-w-0">
-          {!hosted && <LaneCardSkeletonBody />}
-          <section className="issue-fields grid grid-cols-[minmax(0,1fr)] gap-3">
-            <SkelBar width="3.5rem" height="0.95rem" />
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="issue-field">
-                <SkelBar width="3.25rem" height="0.8rem" />
-                <SkelBar width="100%" height="1.75rem" />
-              </div>
-            ))}
-            <SkelBar width="6.25rem" height="0.75rem" />
-          </section>
-          <section className="grid gap-2.5">
-            <SkelBar width="4.5rem" height="0.95rem" />
-            <SkelBar width="76%" height="0.85rem" />
-            <SkelBar width="100%" height="2rem" />
-          </section>
-        </aside>
+        {tab !== "approve" && (
+          <aside className="issue-context grid grid-cols-[minmax(0,1fr)] gap-5 px-4 lg:px-8 xl:px-6 xl:pr-8 py-5 xl:border-l xl:border-ink-850 min-w-0">
+            {!hosted && <LaneCardSkeletonBody />}
+            <section className="issue-fields grid grid-cols-[minmax(0,1fr)] gap-3">
+              <SkelBar width="3.5rem" height="0.95rem" />
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="issue-field">
+                  <SkelBar width="3.25rem" height="0.8rem" />
+                  <SkelBar width="100%" height="1.75rem" />
+                </div>
+              ))}
+              <SkelBar width="6.25rem" height="0.75rem" />
+            </section>
+            <section className="grid gap-2.5">
+              <SkelBar width="4.5rem" height="0.95rem" />
+              <SkelBar width="76%" height="0.85rem" />
+              <SkelBar width="100%" height="2rem" />
+            </section>
+          </aside>
+        )}
       </div>
     </div>
   );

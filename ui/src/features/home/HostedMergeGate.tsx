@@ -707,6 +707,7 @@ export function HostedGateBody({
   target,
   managedOnly = false,
   showActions = true,
+  compact = false,
 }: {
   gate: HostedMergeGateState;
   actions: HostedGateActions;
@@ -716,6 +717,7 @@ export function HostedGateBody({
   showActions?: boolean;
   target?: ManagedTarget;
   managedOnly?: boolean;
+  compact?: boolean;
 }) {
   const t = useTranslate();
   const card = gate.card;
@@ -758,22 +760,38 @@ export function HostedGateBody({
   const badge = managed
     ? { label: MANAGED_PHASE_LABELS[phase ?? ""] ?? "Unavailable", tone: "accent" }
     : STATE_BADGES[card.state];
-  const stageIdx = managed
+  const rawStageIdx = managed
     ? phase === "merged" ? 3 : phase === "queued" ? 2 : -1
     : card.progress_stage ? STAGE_STEPS.findIndex((step) => step.key === card.progress_stage) : -1;
+  // When checks are already green and the PR is ready for owner approval,
+  // Checks is done (✓) and Approved is the active step.
+  const stageIdx =
+    !managed && card.state === "ready" && card.progress_stage === "checks"
+      ? 1
+      : rawStageIdx;
+  const readyForDecision = !managed && card.state === "ready" && card.can_approve_and_merge;
+  const hasAuthorQaNotice =
+    readyForDecision && card.details.reasons.some((reason) => reason.includes("author_self_review"));
 
   return (
-    <div className="rv-gate" data-gate-state={card.state} data-managed={managed || undefined}>
+    <div
+      className="rv-gate"
+      data-gate-state={card.state}
+      data-managed={managed || undefined}
+      data-compact={compact ? "true" : undefined}
+    >
       <div className="rv-gate-head">
         <span className={`rv-gate-pill rv-gate-pill-${badge.tone}`} role="status">
           {t(badge.label)}
         </span>
-        {card.pr_url ? (
-          <SafeLink className="lnk rv-gate-prlink num" href={card.pr_url}>
-            {`${card.repo}#${card.pr}`}
-          </SafeLink>
-        ) : (
-          <span className="num rv-gate-prlink">{`${card.repo}#${card.pr}`}</span>
+        {!compact && (
+          card.pr_url ? (
+            <SafeLink className="lnk rv-gate-prlink num" href={card.pr_url}>
+              {`${card.repo}#${card.pr}`}
+            </SafeLink>
+          ) : (
+            <span className="num rv-gate-prlink">{`${card.repo}#${card.pr}`}</span>
+          )
         )}
       </div>
       {managed && (
@@ -794,7 +812,7 @@ export function HostedGateBody({
         </div>
       )}
 
-      {!managed && <p className="rv-gate-headline"><bdi>{isolate(card.headline)}</bdi></p>}
+      {!managed && !compact && <p className="rv-gate-headline"><bdi>{isolate(card.headline)}</bdi></p>}
 
       {(!managed || stageIdx >= 0) && <ol className="rv-gate-stepper" aria-label={t("Merge gate progress")}>
         {STAGE_STEPS.map((step, idx) => {
@@ -845,9 +863,17 @@ export function HostedGateBody({
         </>
       )}
 
+      {hasAuthorQaNotice && (
+        <div className="rv-gate-ready-note" role="status">
+          {t("Approving also accepts the author's Browser QA report for this head.")}
+        </div>
+      )}
+
       {card.details.reasons.length > 0 && (
-        <details className="rv-gate-techwrap" open={!managed || undefined}>
-          <summary className="rv-h">{t("Refusal reasons")}</summary>
+        <details className="rv-gate-techwrap" open={readyForDecision ? undefined : !managed || undefined}>
+          <summary className="rv-h">
+            {readyForDecision ? t("Technical gate notes") : t("Refusal reasons")}
+          </summary>
           <ul className="rv-gate-reasons">
             {card.details.reasons.map((reason, i) => (
               <li key={`${i}:${reason}`}>
@@ -962,6 +988,7 @@ export function HostedGateBody({
             <Button
               variant="primary"
               size="sm"
+              className={compact ? "rv-gate-primary-btn" : undefined}
               loading={actions.busy === "merge" || actions.busy === "verify_merge" || actions.busy === "send_code"}
               disabled={
                 actions.busy !== null ||

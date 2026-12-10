@@ -374,6 +374,51 @@ function PageBody({
     }
   };
 
+  const approveWorkbenchOpen = activeTab === "approve" && workbenchActive;
+  const contextContent = (
+    <>
+      {!hosted && laneState && (
+        laneLoading ? (
+          <LaneCardSkeleton />
+        ) : (
+          <ReadNotice
+            name="lane"
+            state={laneState}
+            retry={() => void resources.lane(id).refresh()}
+          />
+        )
+      )}
+      {!hosted && lane !== null && (!laneState?.error || lane.lane !== null) && (
+        <LaneCard
+          issue={id}
+          lane={lane?.lane ?? null}
+          providers={lane?.providers ?? []}
+          onCompose={composeWith}
+          onChanged={reloadLane}
+        />
+      )}
+      <Fields
+        detail={detail}
+        epics={epics}
+        projectPreset={projectPreset}
+        readOnly={readOnly}
+        hosted={hosted === true}
+        people={people}
+        profiles={agents?.profiles}
+        onWrite={onWrite}
+        onError={onError}
+        onPatch={patch}
+      />
+      <Links
+        detail={detail}
+        readOnly={readOnly}
+        hrefFor={hrefFor}
+        onWrite={onWrite}
+        onError={onError}
+      />
+    </>
+  );
+
   return (
     <div className="issue-workspace flex flex-col min-w-0" data-issue-page={id}>
       <header className="flex flex-wrap items-end justify-between gap-4 px-4 lg:px-8 pt-5 pb-3">
@@ -509,7 +554,7 @@ function PageBody({
         })}
       />
 
-      <div className="grid grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_320px] items-start">
+      <div className={approveWorkbenchOpen ? "grid grid-cols-[minmax(0,1fr)] items-start" : "grid grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_320px] items-start"}>
         <main className="min-w-0 px-4 lg:px-8 py-5 grid grid-cols-[minmax(0,1fr)] gap-5">
           {activeTab === "overview" && (detail.tags ?? []).includes("plan-ready") && (
             <section aria-label={t("Idea decision")}>
@@ -521,7 +566,7 @@ function PageBody({
               />
             </section>
           )}
-          {activeTab === "approve" && workbenchActive && (
+          {approveWorkbenchOpen && (
             <IssueApprovalWorkbench
               detail={detail}
               approvalId={approvalId}
@@ -529,6 +574,8 @@ function PageBody({
               readOnly={readOnly}
               onUpdated={onWrite}
               onRefresh={() => void resources.issue(id).invalidate()}
+              contextRail={contextContent}
+              contextRailId={fieldsId}
             />
           )}
           {activeTab === "overview" && (
@@ -672,47 +719,11 @@ function PageBody({
             />
           )}
         </main>
-        <aside id={fieldsId} tabIndex={-1} className="issue-context grid grid-cols-[minmax(0,1fr)] gap-5 px-4 lg:px-8 xl:px-6 xl:pr-8 xl:border-l xl:border-ink-850 py-5 min-w-0">
-          {!hosted && laneState && (
-            laneLoading ? (
-              <LaneCardSkeleton />
-            ) : (
-              <ReadNotice
-                name="lane"
-                state={laneState}
-                retry={() => void resources.lane(id).refresh()}
-              />
-            )
-          )}
-          {!hosted && lane !== null && (!laneState?.error || lane.lane !== null) && (
-            <LaneCard
-              issue={id}
-              lane={lane?.lane ?? null}
-              providers={lane?.providers ?? []}
-              onCompose={composeWith}
-              onChanged={reloadLane}
-            />
-          )}
-          <Fields
-            detail={detail}
-            epics={epics}
-            projectPreset={projectPreset}
-            readOnly={readOnly}
-            hosted={hosted === true}
-            people={people}
-            profiles={agents?.profiles}
-            onWrite={onWrite}
-            onError={onError}
-            onPatch={patch}
-          />
-          <Links
-            detail={detail}
-            readOnly={readOnly}
-            hrefFor={hrefFor}
-            onWrite={onWrite}
-            onError={onError}
-          />
-        </aside>
+        {!approveWorkbenchOpen && (
+          <aside id={fieldsId} tabIndex={-1} className="issue-context grid grid-cols-[minmax(0,1fr)] gap-5 px-4 lg:px-8 xl:px-6 xl:pr-8 xl:border-l xl:border-ink-850 py-5 min-w-0">
+            {contextContent}
+          </aside>
+        )}
       </div>
     </div>
   );
