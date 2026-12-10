@@ -42,6 +42,7 @@ const zhTW: Record<string, string> = {
   "Choose the signed PDF on this ticket.": "請選擇此議題上的已簽署 PDF。",
   "Verify the signature before confirming.": "請先核實簽署，再確認。",
   "Could not attach file.": "無法附加檔案。",
+  "Choose a PDF file with a valid PDF header.": "請選擇具有有效 PDF 檔案標頭的 PDF 檔案。",
   "Presentation": "簡報",
   "Quotation": "報價單",
   "Checklist": "檢查清單",

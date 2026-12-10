@@ -1168,7 +1168,9 @@ export const api = {
     op.assertCurrent();
     if (!response.ok) {
       notifyPrivateSessionRequired(response.status, body, op);
-      throw new ApiError(errorMessage(body, `${response.status} ${response.statusText}`), response.status);
+      throw new ApiError(errorMessage(body, `${response.status} ${response.statusText}`), response.status, {
+        code: refusedUpload(body, response.status, response.statusText).code,
+      });
     }
     return body as TenderReview;
   }),

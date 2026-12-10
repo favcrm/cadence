@@ -1,0 +1,34 @@
+{
+  "reference": "NB-FM-2027-04",
+  "revision": 1,
+  "status": "needs_input",
+  "can_update": true,
+  "actions": [
+    {
+      "id": "rate:6",
+      "kind": "rate",
+      "status": "open",
+      "label": "Accessibility validation · 獨立無障礙驗收及輔助技術測試",
+      "owner": "Commercial owner",
+      "evidence": "Selected rate is unresolved.",
+      "source": {
+        "path": "projects/northbank-preview/rates.md",
+        "rev": "1d377c97325974a79ccf5f47707b7d498a29f9510373b2ec152757034e37d2d4"
+      },
+      "line": 6
+    },
+    {
+      "id": "submission",
+      "kind": "declaration",
+      "status": "open",
+      "label": "Signed bidder declaration · 投標聲明",
+      "owner": "Bid owner / authorized signatory",
+      "evidence": "A signed declaration is still required before submission. 未取得授權簽署人簽署的聲明，不可提交。 Source: Tender v1 · Annex C, p. 14"
+    }
+  ],
+  "files": {
+    "presentation": "hosted:northbank-service-desk.html",
+    "quotation": "hosted:northbank-service-desk-quotation.html",
+    "checklist": "hosted:northbank-service-desk-internal-review.html"
+  }
+}

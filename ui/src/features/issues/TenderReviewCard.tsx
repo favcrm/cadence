@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, ApiError, type TenderReview, type TenderReviewCommand } from "../../lib/api";
 import { useLocale } from "../../lib/locale";
-import { onPrivateReadsPaused } from "../../lib/privateSession";
+import { onPrivateReadsPaused, privateReadsAllowed, privateSessionGeneration } from "../../lib/privateSession";
 import Button from "../../ui/Button";
 import Link from "../../ui/Link";
 import { deliverableDisplayName } from "./Evidence";
@@ -27,42 +27,87 @@ export function TenderReviewCard({ id, files, readOnly, evidenceHref, onWrite, o
   const [error, setError] = useState("");
   const [mustRecheck, setMustRecheck] = useState(false);
   const [saving, setSaving] = useState(false);
+  const sequence = useRef(0);
+  const privacyEpoch = useRef(0);
+  const loadingRef = useRef(false);
+  const savingRef = useRef(false);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const clearPrivateDetails = useCallback(() => {
+    privacyEpoch.current++;
+    sequence.current++;
+    loadingRef.current = false;
+    savingRef.current = false;
+    setReview(null);
+    setHidden(false);
+    setError("");
+    setMustRecheck(true);
+    setLoading(false);
+    setSaving(false);
+  }, []);
   const refresh = useCallback(async () => {
+    if (savingRef.current) return;
+    const request = ++sequence.current;
+    loadingRef.current = true;
     setLoading(true);
     setError("");
     try {
       const next = await api.tenderReview(id);
+      if (request !== sequence.current) return;
       setReview(next);
       setHidden(false);
       setMustRecheck(false);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
+      if (request !== sequence.current) return;
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearPrivateDetails();
+      } else if (err instanceof ApiError && (err.status === 404 || (err.status === 501 && err.code === "not_implemented"))) {
         setReview(null);
         setHidden(true);
       } else {
         setMustRecheck(true);
-        setError(err instanceof Error ? err.message : t("Could not load review."));
+        setError(err instanceof Error ? err.message : tRef.current("Could not load review."));
       }
     } finally {
-      setLoading(false);
+      if (request === sequence.current) {
+        loadingRef.current = false;
+        setLoading(false);
+      }
     }
-  }, [id, t]);
-  useEffect(() => { void refresh(); }, [refresh]);
-  useEffect(() => onPrivateReadsPaused(() => { setReview(null); setError(""); setMustRecheck(true); }), []);
+  }, [id, clearPrivateDetails]);
+  useEffect(() => {
+    setReview(null);
+    setHidden(false);
+    setSaving(false);
+    void refresh();
+    return () => { sequence.current++; savingRef.current = false; };
+  }, [refresh]);
+  useEffect(() => onPrivateReadsPaused(clearPrivateDetails), [clearPrivateDetails]);
 
   const update = async (command: TenderReviewCommand) => {
-    if (saving || loading || mustRecheck || readOnly || !review?.can_update) return;
+    if (savingRef.current || loadingRef.current || mustRecheck || readOnly || !review?.can_update) return;
+    savingRef.current = true;
+    const request = ++sequence.current;
     setSaving(true);
     setError("");
     try {
       const next = await api.updateTenderReview(id, command);
+      if (request !== sequence.current) return;
       setReview(next);
       onRefresh();
     } catch (err) {
-      setMustRecheck(true);
-      setError(`${err instanceof Error ? err.message : t("Could not update review.")} ${t("Recheck sources before making another change.")}`);
+      if (request !== sequence.current) return;
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearPrivateDetails();
+      } else {
+        setMustRecheck(true);
+        setError(`${err instanceof Error ? err.message : tRef.current("Could not update review.")} ${tRef.current("Recheck sources before making another change.")}`);
+      }
     } finally {
-      setSaving(false);
+      if (request === sequence.current) {
+        savingRef.current = false;
+        setSaving(false);
+      }
     }
   };
 
@@ -109,7 +154,7 @@ export function TenderReviewCard({ id, files, readOnly, evidenceHref, onWrite, o
             {review.can_update && !readOnly && action.status === "open" && action.kind === "declaration" && review.status !== "stale" &&
               <details className="min-w-0">
                 <summary className="lnk cursor-pointer text-label py-1.5">{t("Review signed declaration")}</summary>
-                <DeclarationForm key={`${action.id}:${review.revision}`} id={id} revision={review.revision} pdfs={pdfs} evidenceHref={evidenceHref} disabled={locked} onSubmit={update} onWrite={onWrite} onRefresh={onRefresh} />
+                <DeclarationForm key={`${action.id}:${review.revision}`} id={id} revision={review.revision} pdfs={pdfs} evidenceHref={evidenceHref} disabled={locked} onSubmit={update} onWrite={onWrite} onRefresh={onRefresh} onAccessDenied={clearPrivateDetails} privacyEpoch={privacyEpoch} />
               </details>}
           </li>)}
         </ul>
@@ -171,7 +216,7 @@ function RateForm({ action, revision, disabled, onSubmit }: { action: Action; re
   </form>;
 }
 
-function DeclarationForm({ id, revision, pdfs, evidenceHref, disabled, onSubmit, onWrite, onRefresh }: { id: string; revision: number; pdfs: Props["files"]; evidenceHref: string; disabled: boolean; onSubmit: (command: TenderReviewCommand) => void; onWrite: Props["onWrite"]; onRefresh: () => void }) {
+function DeclarationForm({ id, revision, pdfs, evidenceHref, disabled, onSubmit, onWrite, onRefresh, onAccessDenied, privacyEpoch }: { id: string; revision: number; pdfs: Props["files"]; evidenceHref: string; disabled: boolean; onSubmit: (command: TenderReviewCommand) => void; onWrite: Props["onWrite"]; onRefresh: () => void; onAccessDenied: () => void; privacyEpoch: { current: number } }) {
   const { t } = useLocale();
   const uid = useId();
   const [file, setFile] = useState("");
@@ -179,6 +224,14 @@ function DeclarationForm({ id, revision, pdfs, evidenceHref, disabled, onSubmit,
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [invalid, setInvalid] = useState<"file" | "signed" | null>(null);
+  const uploadSequence = useRef(0);
+  useEffect(() => () => { uploadSequence.current++; }, []);
+  useEffect(() => {
+    if (file && !pdfs.some((pdf) => pdf.name === file)) {
+      setFile("");
+      setSigned(false);
+    }
+  }, [file, pdfs]);
   return <form noValidate className="grid min-w-0 gap-2 mt-1" aria-label={t("Confirm signed declaration")} onSubmit={(event) => {
     event.preventDefault();
     const next = !pdfs.some((pdf) => pdf.name === file) ? "file" : !signed ? "signed" : null;
@@ -188,15 +241,39 @@ function DeclarationForm({ id, revision, pdfs, evidenceHref, disabled, onSubmit,
   }}>
     <p className="text-micro text-ink-400 m-0">{t("Preview the PDF and check its signature before confirming.")} <Link className="lnk" href={evidenceHref}>{t("Open Files & Links")}</Link></p>
     <label className="slabel" htmlFor={`${uid}-upload`}>{t("Attach signed PDF")}</label>
-    <input id={`${uid}-upload`} name="upload" type="file" accept="application/pdf" disabled={disabled || uploading} className="text-secondary min-w-0 w-full" onChange={(event) => {
+    <input id={`${uid}-upload`} name="upload" type="file" accept=".pdf,application/pdf" disabled={disabled || uploading} className="text-secondary min-w-0 w-full"
+      aria-invalid={!!error} aria-describedby={error ? `${uid}-upload-error` : undefined} onChange={(event) => {
       const selected = event.target.files?.[0];
       event.target.value = "";
       if (!selected) return;
+      const request = ++uploadSequence.current;
+      const session = privateSessionGeneration();
+      const epoch = privacyEpoch.current;
+      const current = () => request === uploadSequence.current && epoch === privacyEpoch.current && session === privateSessionGeneration() && privateReadsAllowed();
+      setFile(""); setSigned(false); setInvalid(null);
       setUploading(true); setError("");
-      void api.attach(id, selected.name, selected).then((result) => { onWrite(result, `${id} attach ${selected.name}`); onRefresh(); }).catch((err: unknown) => setError(err instanceof Error ? err.message : t("Could not attach file."))).finally(() => setUploading(false));
+      void (async () => {
+        try {
+          if (!/\.pdf$/i.test(selected.name) || await selected.slice(0, 5).text() !== "%PDF-") {
+            if (current()) setError(t("Choose a PDF file with a valid PDF header."));
+            return;
+          }
+          if (!current()) return;
+          const result = await api.attach(id, selected.name, selected);
+          if (!current()) return;
+          onWrite(result, `${id} attach ${selected.name}`);
+          onRefresh();
+        } catch (err) {
+          if (!current()) return;
+          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) onAccessDenied();
+          else setError(err instanceof Error ? err.message : t("Could not attach file."));
+        } finally {
+          if (current()) setUploading(false);
+        }
+      })();
     }} />
     {uploading && <p role="status" className="text-micro text-ink-400 m-0">{t("Uploading…")}</p>}
-    {error && <p role="alert" className="text-secondary text-warn m-0">{error}</p>}
+    {error && <p id={`${uid}-upload-error`} role="alert" className="text-secondary text-warn m-0">{error}</p>}
     <label className="slabel" htmlFor={`${uid}-pdf`}>{t("On-ticket PDF")}</label>
     <select id={`${uid}-pdf`} name="file" className="field w-full min-w-0"
       required aria-invalid={invalid === "file"} aria-describedby={invalid === "file" ? `${uid}-error` : undefined}
