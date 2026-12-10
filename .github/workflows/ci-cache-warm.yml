@@ -96,8 +96,8 @@ jobs:
       - name: Warm the clippy profile (not sccache-cacheable; rust-cache only)
         if: matrix.profile == 'clippy' && steps.cache.outputs.cache-hit != 'true'
         run: |
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo clippy --all-targets --locked --features test-seam -- -D warnings
+          scripts/ci-clippy
+          scripts/ci-clippy --test-seam
       - name: sccache statistics
         if: ${{ !cancelled() }}
         run: sh $GITHUB_WORKSPACE/scripts/ci-sccache stats
