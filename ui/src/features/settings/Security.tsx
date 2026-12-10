@@ -11,7 +11,16 @@ import "./security.css";
 
 type Translate = (english: string) => string;
 
-type RequiredWorkspace = { id: string; name: string };
+type OrgAuthPolicyMode = "optional" | "owners_only" | "required";
+
+const GRACE_PERIOD_DAYS = [0, 7, 14, 30] as const;
+
+type RequiredWorkspace = {
+  id: string;
+  name: string;
+  mode?: OrgAuthPolicyMode;
+  enforcementStartsAt?: string | null;
+};
 
 export type AccountSecurityState = {
   email: string;
@@ -21,9 +30,38 @@ export type AccountSecurityState = {
   requiredByWorkspaces: RequiredWorkspace[];
 };
 
+export type OrgTwoFactorMemberStatus = {
+  userId: string;
+  name: string;
+  email: string;
+  role: "owner" | "member";
+  twoFactorEnabled: boolean;
+};
+
+export type OrgAuthPolicyDetail = {
+  policy: {
+    requireTwoFactor: boolean;
+    mode: OrgAuthPolicyMode;
+    gracePeriodDays: number;
+    enforcementStartsAt: string | null;
+    revision: number;
+    updatedAt: string | null;
+  };
+  readiness: {
+    totalMembers: number;
+    enrolledMembers: number;
+    pendingMembers: OrgTwoFactorMemberStatus[];
+    totalOwners: number;
+    enrolledOwners: number;
+    pendingOwners: OrgTwoFactorMemberStatus[];
+  };
+};
+
 type TwoFactorSetup = { totpURI: string; backupCodes: string[] };
 
 type TwoFactorPanel = "none" | "enable-password" | "verify" | "regen" | "disable";
+
+type PolicyDraft = { mode: OrgAuthPolicyMode; gracePeriodDays: number };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -75,8 +113,119 @@ function downloadBackupCodes(codes: string[], heading: string): void {
   URL.revokeObjectURL(url);
 }
 
-function isRequiredWorkspace(entry: unknown): entry is RequiredWorkspace {
-  return isRecord(entry) && typeof entry.id === "string" && typeof entry.name === "string";
+function parseRequiredWorkspaces(raw: unknown): RequiredWorkspace[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RequiredWorkspace[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.name !== "string") continue;
+    const mode =
+      entry.mode === "optional" || entry.mode === "owners_only" || entry.mode === "required"
+        ? entry.mode
+        : undefined;
+    const enforcementStartsAt =
+      typeof entry.enforcementStartsAt === "string" || entry.enforcementStartsAt === null
+        ? entry.enforcementStartsAt
+        : undefined;
+    out.push({
+      id: entry.id,
+      name: entry.name,
+      ...(mode ? { mode } : {}),
+      ...(enforcementStartsAt !== undefined ? { enforcementStartsAt } : {}),
+    });
+  }
+  return out;
+}
+
+function parseMemberStatuses(raw: unknown): OrgTwoFactorMemberStatus[] {
+  if (!Array.isArray(raw)) return [];
+  const out: OrgTwoFactorMemberStatus[] = [];
+  for (const entry of raw) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.userId !== "string" ||
+      typeof entry.email !== "string"
+    ) {
+      continue;
+    }
+    out.push({
+      userId: entry.userId,
+      name: typeof entry.name === "string" ? entry.name : "",
+      email: entry.email,
+      role: entry.role === "owner" ? "owner" : "member",
+      twoFactorEnabled: entry.twoFactorEnabled === true,
+    });
+  }
+  return out;
+}
+
+function parseWorkspacePolicyDetail(payload: unknown): OrgAuthPolicyDetail {
+  if (!isRecord(payload) || !isRecord(payload.policy) || !isRecord(payload.readiness)) {
+    throw new Error("unexpected workspace policy");
+  }
+  const p = payload.policy;
+  const r = payload.readiness;
+  if (
+    typeof p.requireTwoFactor !== "boolean" ||
+    typeof p.revision !== "number" ||
+    typeof r.totalMembers !== "number" ||
+    typeof r.enrolledMembers !== "number"
+  ) {
+    throw new Error("unexpected workspace policy");
+  }
+  const mode: OrgAuthPolicyMode =
+    p.mode === "optional" || p.mode === "owners_only" || p.mode === "required"
+      ? p.mode
+      : p.requireTwoFactor
+        ? "required"
+        : "optional";
+  const gracePeriodDays = typeof p.gracePeriodDays === "number" ? p.gracePeriodDays : 0;
+  const enforcementStartsAt =
+    typeof p.enforcementStartsAt === "string" ? p.enforcementStartsAt : null;
+  const updatedAt = typeof p.updatedAt === "string" ? p.updatedAt : null;
+  const pendingMembers = parseMemberStatuses(r.pendingMembers);
+  const pendingOwners = Array.isArray(r.pendingOwners)
+    ? parseMemberStatuses(r.pendingOwners)
+    : pendingMembers.filter((m) => m.role === "owner");
+  const totalOwners =
+    typeof r.totalOwners === "number" ? r.totalOwners : pendingOwners.length;
+  const enrolledOwners =
+    typeof r.enrolledOwners === "number" ? r.enrolledOwners : 0;
+
+  return {
+    policy: {
+      requireTwoFactor: p.requireTwoFactor,
+      mode,
+      gracePeriodDays,
+      enforcementStartsAt,
+      revision: p.revision,
+      updatedAt,
+    },
+    readiness: {
+      totalMembers: r.totalMembers,
+      enrolledMembers: r.enrolledMembers,
+      pendingMembers,
+      totalOwners,
+      enrolledOwners,
+      pendingOwners,
+    },
+  };
+}
+
+function formatFutureDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms) || ms <= Date.now()) return null;
+  return new Date(ms).toLocaleDateString();
+}
+
+function defaultGraceDaysFor(detail: OrgAuthPolicyDetail, nextMode: OrgAuthPolicyMode): number {
+  if (nextMode === "optional") return 0;
+  if (detail.policy.mode === nextMode) return detail.policy.gracePeriodDays;
+  const pendingInScope =
+    nextMode === "owners_only"
+      ? detail.readiness.pendingOwners.length
+      : detail.readiness.pendingMembers.length;
+  return pendingInScope > 0 ? 7 : 0;
 }
 
 function replaceToken(template: string, token: string, value: string): string {
@@ -93,8 +242,7 @@ function parseSecurityState(payload: unknown): AccountSecurityState {
   ) {
     throw new Error("unexpected security state");
   }
-  const rawWorkspaces = Array.isArray(payload.requiredByWorkspaces) ? payload.requiredByWorkspaces : [];
-  const requiredByWorkspaces: RequiredWorkspace[] = rawWorkspaces.filter(isRequiredWorkspace);
+  const requiredByWorkspaces = parseRequiredWorkspaces(payload.requiredByWorkspaces);
   return {
     email: payload.email,
     hasPassword: payload.hasPassword,
@@ -133,6 +281,12 @@ function translateSecurityError(error: unknown, t: Translate, fallback: string):
       return t("Could not send the password reset email right now. Try again later.");
     case "membership_changed":
       return t("Your access changed. Reload the page and try again.");
+    case "owner_two_factor_required":
+      return t("Enable and verify two-factor authentication on your own account first before enforcing it for this workspace.");
+    case "owner_required":
+      return t("Only workspace owners can view or change organization security policy.");
+    case "version_conflict":
+      return t("The workspace policy changed elsewhere. The latest state has been loaded.");
     case "validation_failed":
       return t("Check your input and try again.");
     default:
@@ -148,6 +302,49 @@ async function readSecurity(signal?: AbortSignal): Promise<AccountSecurityState>
     if (!response.ok) throw buildApiError(parsed, response);
     return parseSecurityState(parsed);
   }, signal);
+}
+
+async function readWorkspacePolicy(signal?: AbortSignal): Promise<OrgAuthPolicyDetail | null> {
+  return withPrivateOperation(async (operation) => {
+    const response = await privateFetch(
+      "/api/account/security/workspace-policy",
+      { headers: sessionHeaders() },
+      operation,
+    );
+    const parsed: unknown = await response.json().catch(() => null);
+    operation.assertCurrent();
+    if (response.status === 404 || response.status === 403) {
+      return null;
+    }
+    if (!response.ok) throw buildApiError(parsed, response);
+    return parseWorkspacePolicyDetail(parsed);
+  }, signal);
+}
+
+async function putWorkspacePolicy(body: {
+  mode: OrgAuthPolicyMode;
+  gracePeriodDays: number;
+  expectedRevision: number;
+}): Promise<OrgAuthPolicyDetail> {
+  return withPrivateOperation(async (operation) => {
+    const response = await privateFetch(
+      "/api/account/security/workspace-policy",
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Cadence-Board": "1",
+          ...sessionHeaders(),
+        },
+        body: JSON.stringify(body),
+      },
+      operation,
+    );
+    const parsed: unknown = await response.json().catch(() => null);
+    operation.assertCurrent();
+    if (!response.ok) throw buildApiError(parsed, response);
+    return parseWorkspacePolicyDetail(parsed);
+  });
 }
 
 async function postSecurity(path: string, body: object): Promise<unknown> {
@@ -177,8 +374,10 @@ async function postSecurity(path: string, body: object): Promise<unknown> {
 
 export default function Security({
   onSessionInvalidated,
+  isOwner = false,
 }: {
   onSessionInvalidated?: () => void;
+  isOwner?: boolean;
 }) {
   const id = useId();
   const t = useTranslate();
@@ -213,6 +412,15 @@ export default function Security({
   const [revealedCodes, setRevealedCodes] = useState<string[] | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<"secret" | "codes" | null>(null);
 
+  // Workspace 2FA policy state (owners only)
+  const [orgPolicy, setOrgPolicy] = useState<OrgAuthPolicyDetail | null>(null);
+  const [orgPolicyUnavailable, setOrgPolicyUnavailable] = useState(false);
+  const [orgDraftMode, setOrgDraftMode] = useState<OrgAuthPolicyMode>("optional");
+  const [orgDraftGrace, setOrgDraftGrace] = useState<number>(0);
+  const [orgConfirm, setOrgConfirm] = useState<PolicyDraft | null>(null);
+  const [orgSaving, setOrgSaving] = useState(false);
+  const [orgError, setOrgError] = useState<string | null>(null);
+
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -245,6 +453,13 @@ export default function Security({
     setVerifyCode("");
     setRevealedCodes(null);
     setCopiedTarget(null);
+    setOrgConfirm(null);
+    setOrgError(null);
+  }, []);
+
+  const syncOrgDraft = useCallback((detail: OrgAuthPolicyDetail) => {
+    setOrgDraftMode(detail.policy.mode);
+    setOrgDraftGrace(detail.policy.gracePeriodDays);
   }, []);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -255,6 +470,27 @@ export default function Security({
       const next = await readSecurity(signal);
       if (gen !== loadGen.current || signal?.aborted) return;
       setState(next);
+      if (isOwner) {
+        try {
+          const policyDetail = await readWorkspacePolicy(signal);
+          if (gen !== loadGen.current || signal?.aborted) return;
+          if (policyDetail === null) {
+            setOrgPolicy(null);
+            setOrgPolicyUnavailable(true);
+          } else {
+            setOrgPolicyUnavailable(false);
+            setOrgPolicy(policyDetail);
+            syncOrgDraft(policyDetail);
+          }
+        } catch {
+          if (gen !== loadGen.current || signal?.aborted) return;
+          setOrgPolicy(null);
+          setOrgPolicyUnavailable(true);
+        }
+      } else {
+        setOrgPolicy(null);
+        setOrgPolicyUnavailable(true);
+      }
     } catch (failure) {
       if (gen !== loadGen.current || signal?.aborted) return;
       setLoadError(translateSecurityError(failure, tRef.current, "Could not load account security settings."));
@@ -263,7 +499,7 @@ export default function Security({
         setLoading(false);
       }
     }
-  }, []);
+  }, [isOwner, syncOrgDraft]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -275,6 +511,8 @@ export default function Security({
     return onPrivateSessionReset(() => {
       clearSecrets();
       setState(null);
+      setOrgPolicy(null);
+      setOrgPolicyUnavailable(false);
       setLoadError(null);
       setToast(null);
       setReauthNotice(false);
@@ -512,9 +750,73 @@ export default function Security({
   };
 
   const qrMatrix = setup ? encodeQrMatrix(setup.totpURI) : null;
+  const applyWorkspacePolicy = async (draft: PolicyDraft) => {
+    if (!orgPolicy || orgSaving) return;
+    setOrgSaving(true);
+    setOrgError(null);
+    try {
+      const updated = await putWorkspacePolicy({
+        mode: draft.mode,
+        gracePeriodDays: draft.mode === "optional" ? 0 : draft.gracePeriodDays,
+        expectedRevision: orgPolicy.policy.revision,
+      });
+      setOrgPolicy(updated);
+      syncOrgDraft(updated);
+      setOrgConfirm(null);
+      showToast("ok", t("Workspace security policy updated."));
+      try {
+        const refreshed = await readSecurity();
+        setState(refreshed);
+      } catch {
+        // Policy saved; personal security state will refresh on next mount.
+      }
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.code === "version_conflict") {
+        setOrgConfirm(null);
+        setOrgError(translateSecurityError(failure, t, "Could not update workspace security policy."));
+        try {
+          const latest = await readWorkspacePolicy();
+          if (latest) {
+            setOrgPolicy(latest);
+            syncOrgDraft(latest);
+          }
+        } catch {
+          // Keep conflict notice visible.
+        }
+        return;
+      }
+      if (failure instanceof ApiError && failure.code === "owner_two_factor_required") {
+        setOrgConfirm(null);
+      }
+      setOrgError(translateSecurityError(failure, t, "Could not update workspace security policy."));
+    } finally {
+      setOrgSaving(false);
+    }
+  };
+
   const manualSecret = setup ? extractSecret(setup.totpURI) : "";
   const orgLocked = (state?.requiredByWorkspaces.length ?? 0) > 0;
   const requiredNames = state?.requiredByWorkspaces.map((w) => w.name || w.id).join(", ") ?? "";
+  const graceWorkspaces =
+    state?.requiredByWorkspaces.filter((w) => formatFutureDate(w.enforcementStartsAt) !== null) ?? [];
+  const earliestGraceMs =
+    graceWorkspaces.length > 0
+      ? Math.min(...graceWorkspaces.map((w) => Date.parse(w.enforcementStartsAt!)))
+      : null;
+  const earliestGraceDate =
+    earliestGraceMs !== null ? new Date(earliestGraceMs).toLocaleDateString() : null;
+  const graceWorkspaceNames = graceWorkspaces.map((w) => w.name || w.id).join(", ");
+  const activeOrgGraceDate = orgPolicy ? formatFutureDate(orgPolicy.policy.enforcementStartsAt) : null;
+  const orgSingleOwnerRisk =
+    orgPolicy !== null &&
+    orgPolicy.readiness.enrolledOwners < 2 &&
+    (orgPolicy.policy.mode !== "optional" ||
+      orgDraftMode !== "optional" ||
+      (orgConfirm !== null && orgConfirm.mode !== "optional"));
+  const orgHasPendingChange =
+    orgPolicy !== null &&
+    (orgDraftMode !== orgPolicy.policy.mode ||
+      (orgDraftMode !== "optional" && orgDraftGrace !== orgPolicy.policy.gracePeriodDays));
 
   return (
     <main className="px-4 lg:px-8 py-5 min-w-0 max-w-3xl">
@@ -740,6 +1042,40 @@ export default function Security({
                   <p className="mt-1.5 text-label text-ink-300">
                     {replaceToken(t("Required by workspace policy ({names})."), "{names}", requiredNames)}
                   </p>
+                )}
+                {!state.twoFactorEnabled && orgLocked && (
+                  <div role="status" className="security-banner security-banner-warn">
+                    {earliestGraceDate && graceWorkspaceNames
+                      ? replaceToken(
+                          replaceToken(
+                            t(
+                              "2FA enrollment required by {date} for: {workspaces}. Set up two-factor authentication now to keep access.",
+                            ),
+                            "{date}",
+                            earliestGraceDate,
+                          ),
+                          "{workspaces}",
+                          graceWorkspaceNames,
+                        )
+                      : replaceToken(
+                          t("2FA is required for: {workspaces}. Enable two-factor authentication to keep access."),
+                          "{workspaces}",
+                          requiredNames,
+                        )}
+                  </div>
+                )}
+                {state.twoFactorEnabled && state.backupCodesRemaining <= 2 && (
+                  <div role="status" className="security-banner security-banner-warn">
+                    {state.backupCodesRemaining === 1
+                      ? t("Only 1 backup code left. Regenerate a fresh set and store them safely so you do not get locked out.")
+                      : replaceToken(
+                          t(
+                            "Only {count} backup codes left. Regenerate a fresh set and store them safely so you do not get locked out.",
+                          ),
+                          "{count}",
+                          String(state.backupCodesRemaining),
+                        )}
+                  </div>
                 )}
               </div>
 
@@ -1060,6 +1396,268 @@ export default function Security({
               </div>
             )}
           </section>
+
+          {isOwner && !orgPolicyUnavailable && orgPolicy && (
+            <section className="security-section" aria-labelledby={`${id}-org-policy`}>
+              <div className="security-row-head">
+                <div className="security-row-meta">
+                  <h2 id={`${id}-org-policy`} className="text-cardtitle font-medium text-ink-100">
+                    {t("Workspace two-factor policy")}
+                  </h2>
+                  <div className="security-status-line">
+                    <span
+                      className={`security-chip ${orgPolicy.policy.mode !== "optional" ? "security-chip-ok" : ""}`}
+                    >
+                      {t(
+                        orgPolicy.policy.mode === "required"
+                          ? "2FA required"
+                          : orgPolicy.policy.mode === "owners_only"
+                            ? "Owners only"
+                            : "Optional",
+                      )}
+                    </span>
+                    {activeOrgGraceDate && (
+                      <span className="security-chip security-chip-warn">
+                        {replaceToken(t("Grace period until {date}"), "{date}", activeOrgGraceDate)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-label leading-relaxed text-ink-400">
+                    {t(
+                      "Configure whether two-factor authentication is optional, required for workspace owners only, or required for all members.",
+                    )}
+                  </p>
+                </div>
+
+                {orgConfirm === null && (
+                  <div className="security-actions">
+                    {orgPolicy.policy.mode === "optional" && !orgHasPendingChange ? (
+                      <Button
+                        variant="primary"
+                        disabled={orgSaving}
+                        onClick={() => {
+                          setOrgError(null);
+                          const grace = defaultGraceDaysFor(orgPolicy, "required");
+                          setOrgDraftMode("required");
+                          setOrgDraftGrace(grace);
+                          setOrgConfirm({ mode: "required", gracePeriodDays: grace });
+                        }}
+                      >
+                        {t("Require 2FA for all members")}
+                      </Button>
+                    ) : (
+                      <>
+                        {orgHasPendingChange && (
+                          <Button
+                            variant="primary"
+                            disabled={orgSaving}
+                            onClick={() => {
+                              setOrgError(null);
+                              setOrgConfirm({
+                                mode: orgDraftMode,
+                                gracePeriodDays: orgDraftMode === "optional" ? 0 : orgDraftGrace,
+                              });
+                            }}
+                          >
+                            {t("Apply policy")}
+                          </Button>
+                        )}
+                        {orgPolicy.policy.mode !== "optional" && (
+                          <Button
+                            disabled={orgSaving}
+                            onClick={() => {
+                              setOrgError(null);
+                              setOrgDraftMode("optional");
+                              setOrgDraftGrace(0);
+                              setOrgConfirm({ mode: "optional", gracePeriodDays: 0 });
+                            }}
+                          >
+                            {t("Make 2FA optional")}
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="security-panel" style={{ maxInlineSize: "none" }}>
+                <div className="security-field">
+                  <span className="text-label font-medium text-ink-300">{t("Enforcement scope")}</span>
+                  <div
+                    className="security-mode-group"
+                    role="radiogroup"
+                    aria-label={t("Enforcement scope")}
+                  >
+                    {(["optional", "owners_only", "required"] as const).map((modeOption) => {
+                      const label =
+                        modeOption === "required"
+                          ? "All members"
+                          : modeOption === "owners_only"
+                            ? "Owners only"
+                            : "Optional";
+                      return (
+                        <button
+                          key={modeOption}
+                          type="button"
+                          role="radio"
+                          aria-checked={orgDraftMode === modeOption}
+                          disabled={orgSaving}
+                          className="security-mode-btn"
+                          onClick={() => {
+                            setOrgError(null);
+                            setOrgConfirm(null);
+                            setOrgDraftMode(modeOption);
+                            setOrgDraftGrace(defaultGraceDaysFor(orgPolicy, modeOption));
+                          }}
+                        >
+                          {t(label)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-label text-ink-400">
+                    {t(
+                      orgDraftMode === "required"
+                        ? "All members — every member must enroll and verify two-factor authentication."
+                        : orgDraftMode === "owners_only"
+                          ? "Owners only — workspace owners must enroll and verify two-factor authentication."
+                          : "Optional — members choose whether to enable two-factor authentication.",
+                    )}
+                  </p>
+                </div>
+
+                {orgDraftMode !== "optional" && (
+                  <div className="security-field">
+                    <label htmlFor={`${id}-org-grace`} className="text-label font-medium text-ink-300">
+                      {t("Rollout grace period")}
+                    </label>
+                    <select
+                      id={`${id}-org-grace`}
+                      value={orgDraftGrace}
+                      disabled={orgSaving}
+                      className="security-select"
+                      onChange={(e) => {
+                        setOrgConfirm(null);
+                        setOrgDraftGrace(Number(e.target.value));
+                      }}
+                    >
+                      {GRACE_PERIOD_DAYS.map((days) => (
+                        <option key={days} value={days}>
+                          {days === 0
+                            ? t("Immediate (no grace period)")
+                            : replaceToken(t("{days} days"), "{days}", String(days))}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {orgSingleOwnerRisk && (
+                <div role="status" className="security-banner security-banner-warn">
+                  {t(
+                    "Single-owner lockout risk: fewer than 2 owners have 2FA enrolled. Add a backup owner or store backup codes safely before enforcing.",
+                  )}
+                </div>
+              )}
+
+              <dl className="security-readiness-grid">
+                <div>
+                  <dt className="text-micro text-ink-400">{t("Owner readiness")}</dt>
+                  <dd className="mt-0.5 text-label font-medium text-ink-100">
+                    {replaceToken(
+                      replaceToken(
+                        t("{enrolled} of {total} owners enrolled"),
+                        "{enrolled}",
+                        String(orgPolicy.readiness.enrolledOwners),
+                      ),
+                      "{total}",
+                      String(orgPolicy.readiness.totalOwners),
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-micro text-ink-400">{t("Member readiness")}</dt>
+                  <dd className="mt-0.5 text-label font-medium text-ink-100">
+                    {replaceToken(
+                      replaceToken(
+                        t("{enrolled} of {total} members enrolled"),
+                        "{enrolled}",
+                        String(orgPolicy.readiness.enrolledMembers),
+                      ),
+                      "{total}",
+                      String(orgPolicy.readiness.totalMembers),
+                    )}
+                  </dd>
+                </div>
+              </dl>
+
+              {orgPolicy.readiness.pendingMembers.length > 0 && (
+                <div className="security-panel" style={{ maxInlineSize: "none" }}>
+                  <p className="text-label font-medium text-ink-300">
+                    {t("Members without 2FA yet")} ({orgPolicy.readiness.pendingMembers.length})
+                  </p>
+                  <ul className="security-pending-list">
+                    {orgPolicy.readiness.pendingMembers.map((member) => (
+                      <li key={member.userId} className="security-pending-item">
+                        <span>
+                          <strong className="font-medium text-ink-100">
+                            {member.name || member.email}
+                          </strong>{" "}
+                          · {t(member.role)}
+                        </span>
+                        <span className="font-mono text-ink-400">{member.email}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {orgConfirm !== null && (
+                <div className="security-panel" style={{ maxInlineSize: "none" }}>
+                  {orgConfirm.mode !== "optional" && (
+                    <p className="text-label text-ink-300">
+                      {t(
+                        orgConfirm.gracePeriodDays > 0
+                          ? "Members without 2FA can keep working until the grace deadline; already-enrolled members still verify 2FA on sign-in."
+                          : "In-scope members without 2FA will be prompted to set up an authenticator app before opening this workspace.",
+                      )}
+                    </p>
+                  )}
+                  <div className="security-actions">
+                    <Button
+                      variant="primary"
+                      loading={orgSaving}
+                      onClick={() => void applyWorkspacePolicy(orgConfirm)}
+                    >
+                      {t(
+                        orgConfirm.mode !== "optional"
+                          ? "Confirm policy change"
+                          : "Confirm optional policy",
+                      )}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      disabled={orgSaving}
+                      onClick={() => {
+                        syncOrgDraft(orgPolicy);
+                        setOrgConfirm(null);
+                      }}
+                    >
+                      {t("Cancel")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {orgError && (
+                <p role="alert" className="security-error mt-3">
+                  {orgError}
+                </p>
+              )}
+            </section>
+          )}
         </div>
       )}
 

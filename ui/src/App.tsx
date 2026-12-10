@@ -2354,7 +2354,15 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             )}
             {route.section === "preferences" && <Preferences organizationDefault={!meta?.settings_sections} />}
             {route.section === "security" && meta?.settings_sections?.includes("security") && (
-              <Security onSessionInvalidated={refresh} />
+              <Security
+                onSessionInvalidated={refresh}
+                isOwner={
+                  viewer.operator === true &&
+                  !readOnly &&
+                  viewerSub !== null &&
+                  !viewerSub.startsWith("operator-token:")
+                }
+              />
             )}
             {route.section === "support" && hostedBoard && meta.signed_in === true && meta.settings_sections?.includes("support") && (
               <TechnicalSupport search={search} />

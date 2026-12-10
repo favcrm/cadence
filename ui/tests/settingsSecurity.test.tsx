@@ -94,13 +94,19 @@ async function main() {
   const buttonByText = (root: Element, label: string) =>
     Array.from(root.querySelectorAll("button")).find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
 
-  const mount = async (props: { onSessionInvalidated?: () => void; zh?: boolean } = {}) => {
+  const mount = async (
+    props: { onSessionInvalidated?: () => void; zh?: boolean; isOwner?: boolean } = {},
+  ) => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
+    const secEl = React.createElement(Security, {
+      onSessionInvalidated: props.onSessionInvalidated,
+      ...(props.isOwner !== undefined ? { isOwner: props.isOwner } : {}),
+    });
     const node = props.zh
-      ? React.createElement(LocaleTextProvider, { value: (s: string) => translateUiText(s, "zh-TW") }, React.createElement(Security, { onSessionInvalidated: props.onSessionInvalidated }))
-      : React.createElement(Security, { onSessionInvalidated: props.onSessionInvalidated });
+      ? React.createElement(LocaleTextProvider, { value: (s: string) => translateUiText(s, "zh-TW") }, secEl)
+      : secEl;
     act(() => { root.render(node); });
     await flush();
     return {
@@ -339,6 +345,152 @@ async function main() {
     const { host, unmount } = await mount({ zh: true });
     ok(host.textContent?.includes("安全性") && host.textContent?.includes("雙重驗證") && host.textContent?.includes("變更密碼"), "zh-TW copy localized");
     unmount();
+  }
+
+  // 5. Low backup codes + grace-period deadline banner + non-owner skips workspace policy
+  {
+    calls.length = 0;
+    const futureIso = new Date(Date.now() + 5 * 86_400_000).toISOString();
+    routeHandler = (_method, path) => {
+      ok(path === "/api/account/security", "non-owner must not request workspace-policy");
+      return json({
+        email: "grace@example.com",
+        hasPassword: true,
+        twoFactorEnabled: false,
+        backupCodesRemaining: 0,
+        requiredByWorkspaces: [
+          { id: "ws_grace", name: "Grace Org", mode: "required", enforcementStartsAt: futureIso },
+        ],
+      });
+    };
+    const graceMount = await mount({ isOwner: false });
+    ok(graceMount.host.textContent?.includes("2FA enrollment required by"), "grace deadline banner shown");
+    ok(graceMount.host.textContent?.includes("Grace Org"), "grace workspace named");
+    ok(!graceMount.host.textContent?.includes("Workspace two-factor policy"), "non-owner hides workspace policy");
+    graceMount.unmount();
+
+    routeHandler = () =>
+      json({
+        email: "low@example.com",
+        hasPassword: true,
+        twoFactorEnabled: true,
+        backupCodesRemaining: 2,
+        requiredByWorkspaces: [],
+      });
+    const lowMount = await mount();
+    ok(lowMount.host.textContent?.includes("Only 2 backup codes left."), "low backup-code warning shown");
+    lowMount.unmount();
+  }
+
+  // 6. Owner workspace policy controls (CAD-3139) + graceful 404 hide
+  {
+    let policy = {
+      requireTwoFactor: false,
+      mode: "optional",
+      gracePeriodDays: 0,
+      enforcementStartsAt: null as string | null,
+      revision: 2,
+      updatedAt: null as string | null,
+    };
+    const readiness = {
+      totalMembers: 2,
+      enrolledMembers: 1,
+      pendingMembers: [
+        { userId: "usr_m1", name: "Sam Lee", email: "sam@example.com", role: "member", twoFactorEnabled: false },
+      ],
+      totalOwners: 1,
+      enrolledOwners: 1,
+      pendingOwners: [],
+    };
+    let ownerEnrolled = false;
+
+    routeHandler = (method, path, body) => {
+      if (method === "GET" && path === "/api/account/security") {
+        return json({
+          email: "owner@example.com",
+          hasPassword: true,
+          twoFactorEnabled: ownerEnrolled,
+          backupCodesRemaining: ownerEnrolled ? 8 : 0,
+          requiredByWorkspaces:
+            policy.requireTwoFactor ? [{ id: "ws_1", name: "Acme Corp", mode: policy.mode, enforcementStartsAt: policy.enforcementStartsAt }] : [],
+        });
+      }
+      if (method === "GET" && path === "/api/account/security/workspace-policy") {
+        return json({ policy, readiness });
+      }
+      if (method === "PUT" && path === "/api/account/security/workspace-policy") {
+        const b = body as { mode?: string; gracePeriodDays?: number; expectedRevision?: number };
+        if (!ownerEnrolled) {
+          return fail(409, "owner_two_factor_required", "Enroll 2FA first.");
+        }
+        policy = {
+          requireTwoFactor: b.mode !== "optional",
+          mode: b.mode ?? "optional",
+          gracePeriodDays: b.gracePeriodDays ?? 0,
+          enforcementStartsAt:
+            b.gracePeriodDays && b.gracePeriodDays > 0
+              ? new Date(Date.now() + b.gracePeriodDays * 86_400_000).toISOString()
+              : null,
+          revision: (b.expectedRevision ?? policy.revision) + 1,
+          updatedAt: new Date().toISOString(),
+        };
+        return json({ policy, readiness });
+      }
+      return fail(404, "not_found");
+    };
+
+    const ownerMount = await mount({ isOwner: true });
+    ok(ownerMount.host.textContent?.includes("Workspace two-factor policy"), "owner sees workspace policy section");
+    ok(ownerMount.host.textContent?.includes("1 of 1 owners enrolled"), "owner readiness shown");
+    ok(ownerMount.host.textContent?.includes("Sam Lee"), "pending member shown");
+
+    // Select "Owners only" -> shows single-owner warning -> Apply policy -> Confirm policy change
+    const ownersOnlyBtn = buttonByText(ownerMount.host, "Owners only");
+    ok(ownersOnlyBtn !== undefined, "Owners only radio rendered");
+    act(() => { ownersOnlyBtn.click(); });
+    await flush();
+    ok(ownerMount.host.textContent?.includes("Single-owner lockout risk"), "single-owner warning shown when enforcing");
+
+    const applyBtn = buttonByText(ownerMount.host, "Apply policy");
+    ok(applyBtn !== undefined, "Apply policy button rendered");
+    act(() => { applyBtn.click(); });
+    await flush();
+    const confirmBtn = buttonByText(ownerMount.host, "Confirm policy change");
+    ok(confirmBtn !== undefined, "Confirm policy change button rendered");
+    act(() => { confirmBtn.click(); });
+    await flush();
+    ok(ownerMount.host.textContent?.includes("Enable and verify two-factor authentication on your own account first"), "owner_two_factor_required translated");
+
+    // Now owner is enrolled: applying owners_only succeeds, sends X-Cadence-Board: 1, updates chip, and refreshes security state
+    ownerEnrolled = true;
+    act(() => { buttonByText(ownerMount.host, "Apply policy")?.click(); });
+    await flush();
+    act(() => { buttonByText(ownerMount.host, "Confirm policy change")?.click(); });
+    await flush();
+    const putCall = calls.find((c) => c.method === "PUT" && c.path === "/api/account/security/workspace-policy");
+    ok(putCall !== undefined, "PUT workspace-policy called");
+    ok(putCall.headers["X-Cadence-Board"] === "1", "PUT workspace-policy includes X-Cadence-Board");
+    ok(JSON.stringify(putCall.body) === JSON.stringify({ mode: "owners_only", gracePeriodDays: 0, expectedRevision: 2 }), "PUT workspace-policy sends mode and revision");
+    ok(ownerMount.host.textContent?.includes("Workspace security policy updated."), "success toast shown");
+    ownerMount.unmount();
+
+    // Older backend returning 404 hides Workspace two-factor policy silently
+    routeHandler = (_method, path) => {
+      if (path === "/api/account/security") {
+        return json({
+          email: "owner@example.com",
+          hasPassword: true,
+          twoFactorEnabled: false,
+          backupCodesRemaining: 0,
+          requiredByWorkspaces: [],
+        });
+      }
+      return fail(404, "not_found");
+    };
+    const oldMount = await mount({ isOwner: true });
+    ok(!oldMount.host.textContent?.includes("Workspace two-factor policy"), "404 hides workspace policy cleanly");
+    ok(!oldMount.host.textContent?.includes("Could not load"), "404 shows no error banner");
+    oldMount.unmount();
   }
 
   console.log("settingsSecurity tests passed");
