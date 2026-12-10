@@ -100,15 +100,27 @@ export interface ChatAutoScrollResult {
 
 /** Time constant (ms) for frame-rate-independent exponential tail following. */
 const CATCH_UP_MS = 70;
+/** Watchdog timeout (ms) before a stalled rAF glide falls back to an immediate jump. */
+const GLIDE_STALL_MS = 120;
+/** Timeout (ms) before a pending ignore-scroll lock is released if rAF stalls. */
+const IGNORE_CLEAR_MS = 80;
+/** Debounce window (ms) for DOM-mutation tail drift recovery when ResizeObserver misses or stalls. */
+const MUTATION_FALLBACK_MS = 60;
 /** Card height ratio past which revealing the card's top beats snapping to its bottom. */
 const TALL_CARD_RATIO = 0.65;
+
+/** Whether the hosting document is currently hidden (rAF / ResizeObserver may be throttled). */
+export function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
+}
 
 /**
  * Unified stick-to-bottom scroll controller for Home, MemberChat, and Sidebar chat.
  * Observes one stable inner content wrapper (`contentRef`) and the scroller (`scrollRef`),
  * checks `atTail` before upward unpin (so content shrinkage never unpins at the bottom),
- * tracks live-tail smooth glides via time-constant rAF, preserves anchors on prepend,
- * and restores scroll state across sidebar `display: none` collapse/expand.
+ * tracks live-tail smooth glides via time-constant rAF with a stall watchdog, recovers
+ * from throttled/late hydration expansion, preserves anchors on prepend, and restores
+ * scroll state across sidebar `display: none` collapse/expand.
  */
 export function useChatAutoScroll({
   scrollRef,
@@ -136,7 +148,10 @@ export function useChatAutoScroll({
   const lastScrollTopRef = useRef(0);
   const ignoreScrollRef = useRef(false);
   const ignoreRafRef = useRef(0);
+  const ignoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const glideRafRef = useRef(0);
+  const glideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mutationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const anchorRef = useRef<ScrollAnchor | null>(null);
   const anchorRestoredRef = useRef(false);
   const lastHeightRef = useRef(0);
@@ -149,33 +164,73 @@ export function useChatAutoScroll({
   const [activity, setActivity] = useState(false);
   const [away, setAway] = useState(false);
 
+  const clearMutationFallback = useCallback(() => {
+    if (mutationTimerRef.current !== null) {
+      clearTimeout(mutationTimerRef.current);
+      mutationTimerRef.current = null;
+    }
+  }, []);
+
+  const clearIgnorePending = useCallback(() => {
+    if (ignoreRafRef.current && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(ignoreRafRef.current);
+    }
+    ignoreRafRef.current = 0;
+    if (ignoreTimerRef.current !== null) {
+      clearTimeout(ignoreTimerRef.current);
+      ignoreTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleIgnoreClear = useCallback(() => {
+    clearIgnorePending();
+    if (isDocumentHidden() || typeof requestAnimationFrame !== "function") {
+      if (typeof setTimeout === "function") {
+        ignoreTimerRef.current = setTimeout(() => {
+          ignoreTimerRef.current = null;
+          ignoreScrollRef.current = false;
+        }, 0);
+      } else {
+        ignoreScrollRef.current = false;
+      }
+      return;
+    }
+    ignoreRafRef.current = requestAnimationFrame(() => {
+      clearIgnorePending();
+      ignoreScrollRef.current = false;
+    });
+    if (typeof setTimeout === "function") {
+      ignoreTimerRef.current = setTimeout(() => {
+        clearIgnorePending();
+        ignoreScrollRef.current = false;
+      }, IGNORE_CLEAR_MS);
+    }
+  }, [clearIgnorePending]);
+
   const cancelGlide = useCallback(() => {
     if (glideRafRef.current && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(glideRafRef.current);
     }
     glideRafRef.current = 0;
+    if (glideTimerRef.current !== null) {
+      clearTimeout(glideTimerRef.current);
+      glideTimerRef.current = null;
+    }
   }, []);
 
-  const setScrollTopImmediate = useCallback((el: HTMLElement, value: number) => {
-    if (ignoreRafRef.current && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(ignoreRafRef.current);
-      ignoreRafRef.current = 0;
-    }
-    ignoreScrollRef.current = true;
-    el.scrollTop = Math.max(0, value);
-    lastScrollTopRef.current = el.scrollTop;
-    if (el.clientHeight > 0) {
-      lastVisiblePosRef.current = { pinned: pinnedRef.current, scrollTop: el.scrollTop };
-    }
-    if (typeof requestAnimationFrame === "function") {
-      ignoreRafRef.current = requestAnimationFrame(() => {
-        ignoreRafRef.current = 0;
-        ignoreScrollRef.current = false;
-      });
-    } else {
-      ignoreScrollRef.current = false;
-    }
-  }, []);
+  const setScrollTopImmediate = useCallback(
+    (el: HTMLElement, value: number) => {
+      clearIgnorePending();
+      ignoreScrollRef.current = true;
+      el.scrollTop = Math.max(0, value);
+      lastScrollTopRef.current = el.scrollTop;
+      if (el.clientHeight > 0) {
+        lastVisiblePosRef.current = { pinned: pinnedRef.current, scrollTop: el.scrollTop };
+      }
+      scheduleIgnoreClear();
+    },
+    [clearIgnorePending, scheduleIgnoreClear],
+  );
 
   const syncAway = useCallback((el: HTMLElement) => {
     if (pinnedRef.current || el.clientHeight === 0) {
@@ -186,40 +241,80 @@ export function useChatAutoScroll({
     setAway(dist > AWAY_THRESHOLD);
   }, []);
 
-  const scrollToTail = useCallback((kind: ScrollKind = "jump") => {
-    const el = scrollRef.current;
-    if (!el || el.clientHeight === 0) return;
-    if (kind === "jump" || reducedMotion() || typeof requestAnimationFrame !== "function") {
+  const startGlide = useCallback(
+    (
+      el: HTMLElement,
+      getGoal: (targetEl: HTMLElement) => number,
+      shouldContinue: () => boolean,
+      bidirectional: boolean,
+    ) => {
       cancelGlide();
-      setScrollTopImmediate(el, tailTop(el.scrollHeight, el.clientHeight));
-      return;
-    }
-    cancelGlide();
-    let position = el.scrollTop;
-    let last = 0;
-    const step = (now: number) => {
-      const targetEl = scrollRef.current;
-      if (!targetEl || !pinnedRef.current || targetEl.clientHeight === 0) {
-        glideRafRef.current = 0;
-        return;
-      }
-      const target = tailTop(targetEl.scrollHeight, targetEl.clientHeight);
-      if (target <= position || target - position < 1) {
-        setScrollTopImmediate(targetEl, target);
-        glideRafRef.current = 0;
-        return;
-      }
-      const dt = last ? Math.min(now - last, 50) : 1000 / 60;
-      last = now;
-      position += (target - position) * (1 - Math.exp(-dt / CATCH_UP_MS));
-      setScrollTopImmediate(targetEl, position);
+      let position = el.scrollTop;
+      let last = 0;
+
+      const armWatchdog = () => {
+        if (typeof setTimeout !== "function") return;
+        glideTimerRef.current = setTimeout(() => {
+          glideTimerRef.current = null;
+          if (glideRafRef.current && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(glideRafRef.current);
+          }
+          glideRafRef.current = 0;
+          const targetEl = scrollRef.current;
+          if (targetEl && targetEl.clientHeight > 0 && shouldContinue()) {
+            setScrollTopImmediate(targetEl, getGoal(targetEl));
+          }
+        }, GLIDE_STALL_MS);
+      };
+
+      const step = (now: number) => {
+        if (glideTimerRef.current !== null) {
+          clearTimeout(glideTimerRef.current);
+          glideTimerRef.current = null;
+        }
+        const targetEl = scrollRef.current;
+        if (!targetEl || !shouldContinue() || targetEl.clientHeight === 0) {
+          glideRafRef.current = 0;
+          return;
+        }
+        const target = getGoal(targetEl);
+        const diff = target - position;
+        if (bidirectional ? Math.abs(diff) < 1 : target <= position || diff < 1) {
+          setScrollTopImmediate(targetEl, target);
+          glideRafRef.current = 0;
+          return;
+        }
+        const dt = last ? Math.min(now - last, 50) : 1000 / 60;
+        last = now;
+        position += diff * (1 - Math.exp(-dt / CATCH_UP_MS));
+        setScrollTopImmediate(targetEl, position);
+        glideRafRef.current = requestAnimationFrame(step);
+        armWatchdog();
+      };
+
       glideRafRef.current = requestAnimationFrame(step);
-    };
-    glideRafRef.current = requestAnimationFrame(step);
-  }, [cancelGlide, scrollRef, setScrollTopImmediate]);
+      armWatchdog();
+    },
+    [cancelGlide, scrollRef, setScrollTopImmediate],
+  );
+
+  const scrollToTail = useCallback(
+    (kind: ScrollKind = "jump") => {
+      const el = scrollRef.current;
+      if (!el || el.clientHeight === 0) return;
+      if (kind === "jump" || reducedMotion() || isDocumentHidden() || typeof requestAnimationFrame !== "function") {
+        cancelGlide();
+        setScrollTopImmediate(el, tailTop(el.scrollHeight, el.clientHeight));
+        return;
+      }
+      startGlide(el, (targetEl) => tailTop(targetEl.scrollHeight, targetEl.clientHeight), () => pinnedRef.current, false);
+    },
+    [cancelGlide, scrollRef, setScrollTopImmediate, startGlide],
+  );
 
   const unpinFromUser = useCallback(() => {
     cancelGlide();
+    clearMutationFallback();
     if (pinnedRef.current) {
       pinnedRef.current = false;
       setPinnedState(false);
@@ -231,24 +326,35 @@ export function useChatAutoScroll({
       }
       syncAway(el);
     }
-  }, [cancelGlide, scrollRef, syncAway]);
+  }, [cancelGlide, clearMutationFallback, scrollRef, syncAway]);
 
-  const pinToTail = useCallback((kind: ScrollKind) => {
-    pinnedRef.current = true;
-    setPinnedState(true);
-    setUnseen(0);
-    setActivity(false);
-    setAway(false);
-    const el = scrollRef.current;
-    if (el && el.clientHeight > 0) {
-      lastVisiblePosRef.current = { pinned: true, scrollTop: el.scrollTop };
-    }
-    scrollToTail(kind);
-  }, [scrollRef, scrollToTail]);
+  const pinToTail = useCallback(
+    (kind: ScrollKind) => {
+      clearMutationFallback();
+      pinnedRef.current = true;
+      setPinnedState(true);
+      setUnseen(0);
+      setActivity(false);
+      setAway(false);
+      const el = scrollRef.current;
+      if (el) {
+        lastScrollTopRef.current = el.scrollTop;
+        lastHeightRef.current = el.scrollHeight;
+        if (el.clientHeight > 0) {
+          lastVisiblePosRef.current = { pinned: true, scrollTop: el.scrollTop };
+        }
+      }
+      scrollToTail(kind);
+    },
+    [clearMutationFallback, scrollRef, scrollToTail],
+  );
 
   // Reset bookkeeping when switching conversations / scopes.
   useLayoutEffect(() => {
     cancelGlide();
+    clearIgnorePending();
+    clearMutationFallback();
+    ignoreScrollRef.current = false;
     pinnedRef.current = true;
     visitedRef.current = false;
     seenSeqRef.current = 0;
@@ -263,7 +369,7 @@ export function useChatAutoScroll({
     setUnseen(0);
     setActivity(false);
     setAway(false);
-  }, [resetKey, cancelGlide]);
+  }, [resetKey, cancelGlide, clearIgnorePending, clearMutationFallback]);
 
   // Preserve scroll position & pin across `display: none` collapse/reopen.
   useLayoutEffect(() => {
@@ -334,30 +440,107 @@ export function useChatAutoScroll({
     };
   }, [scrollRef, unpinFromUser]);
 
-  // Observe the single inner content wrapper + the scroller itself.
+  // Observe inner content + scroller size, DOM mutations, tab visibility, and font readiness.
+  const hasItems = items.length > 0;
   useEffect(() => {
     const el = scrollRef.current;
     const content = contentRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el) return;
+    let alive = true;
     lastHeightRef.current = el.scrollHeight;
-    const ro = new ResizeObserver(() => {
-      if (el.clientHeight === 0 || anchorRef.current !== null) return;
-      const height = el.scrollHeight;
-      const grew = height > lastHeightRef.current;
-      lastHeightRef.current = height;
-      if (pinnedRef.current) {
-        if (!glideRafRef.current) {
-          setScrollTopImmediate(el, tailTop(height, el.clientHeight));
-        }
-      } else {
-        if (grew) setActivity(true);
-        syncAway(el);
+
+    const snapIfPinnedAndDrifted = () => {
+      if (!alive || !pinnedRef.current || glideRafRef.current || anchorRef.current !== null) return;
+      if (el.clientHeight === 0) return;
+      const target = tailTop(el.scrollHeight, el.clientHeight);
+      if (Math.abs(el.scrollTop - target) > 1) {
+        lastHeightRef.current = el.scrollHeight;
+        setScrollTopImmediate(el, target);
       }
-    });
-    ro.observe(el);
-    if (content) ro.observe(content);
-    return () => ro.disconnect();
-  }, [scrollRef, contentRef, resetKey, collapsed, setScrollTopImmediate, syncAway]);
+    };
+
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            clearMutationFallback();
+            if (el.clientHeight === 0 || anchorRef.current !== null) return;
+            const height = el.scrollHeight;
+            const grew = height > lastHeightRef.current;
+            lastHeightRef.current = height;
+            if (pinnedRef.current) {
+              if (!glideRafRef.current) {
+                setScrollTopImmediate(el, tailTop(height, el.clientHeight));
+              }
+            } else {
+              if (grew) setActivity(true);
+              syncAway(el);
+            }
+          })
+        : null;
+    ro?.observe(el);
+    if (content) ro?.observe(content);
+
+    let mo: MutationObserver | null = null;
+    if (content && typeof MutationObserver !== "undefined") {
+      mo = new MutationObserver(() => {
+        if (!pinnedRef.current || glideRafRef.current || anchorRef.current !== null) return;
+        if (mutationTimerRef.current !== null || typeof setTimeout !== "function") return;
+        mutationTimerRef.current = setTimeout(() => {
+          mutationTimerRef.current = null;
+          snapIfPinnedAndDrifted();
+        }, MUTATION_FALLBACK_MS);
+      });
+      mo.observe(content, { childList: true, subtree: true });
+    }
+
+    const onVisibilityChange = () => {
+      if (!alive || isDocumentHidden()) return;
+      if (!pinnedRef.current || anchorRef.current !== null || el.clientHeight === 0) return;
+      const target = tailTop(el.scrollHeight, el.clientHeight);
+      if (Math.abs(el.scrollTop - target) > 1) {
+        cancelGlide();
+        lastHeightRef.current = el.scrollHeight;
+        setScrollTopImmediate(el, target);
+      }
+    };
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    if (
+      typeof document !== "undefined" &&
+      document.fonts &&
+      document.fonts.ready &&
+      typeof document.fonts.ready.then === "function"
+    ) {
+      void document.fonts.ready.then(
+        () => {
+          snapIfPinnedAndDrifted();
+        },
+        () => undefined,
+      );
+    }
+
+    return () => {
+      alive = false;
+      clearMutationFallback();
+      ro?.disconnect();
+      mo?.disconnect();
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+  }, [
+    scrollRef,
+    contentRef,
+    resetKey,
+    collapsed,
+    hasItems,
+    cancelGlide,
+    clearMutationFallback,
+    setScrollTopImmediate,
+    syncAway,
+  ]);
 
   // Restore reader scroll anchor after prepending older history.
   useLayoutEffect(() => {
@@ -365,10 +548,7 @@ export function useChatAutoScroll({
     const anchor = anchorRef.current;
     anchorRef.current = null;
     if (!el || !anchor) return;
-    if (ignoreRafRef.current && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(ignoreRafRef.current);
-      ignoreRafRef.current = 0;
-    }
+    clearIgnorePending();
     ignoreScrollRef.current = true;
     restoreScrollAnchor(el, anchor);
     anchorRestoredRef.current = true;
@@ -382,17 +562,20 @@ export function useChatAutoScroll({
     if (el.clientHeight > 0) {
       lastVisiblePosRef.current = { pinned: pinnedRef.current, scrollTop: el.scrollTop };
     }
-    if (typeof requestAnimationFrame === "function") {
-      ignoreRafRef.current = requestAnimationFrame(() => {
-        ignoreRafRef.current = 0;
-        ignoreScrollRef.current = false;
-      });
-    } else {
-      ignoreScrollRef.current = false;
-    }
-  }, [items, layoutKey, scrollRef, syncAway]);
+    scheduleIgnoreClear();
+  }, [items, layoutKey, scrollRef, clearIgnorePending, scheduleIgnoreClear, syncAway]);
 
-  // Handle initial tail landing, pending sends, and stored arrivals by sequence.
+  // Synchronous pre-paint initial tail landing when scroller layout is already measured.
+  useLayoutEffect(() => {
+    if (collapsed || visitedRef.current || anchorRestoredRef.current || items.length === 0) return;
+    const el = scrollRef.current;
+    if (!el || el.clientHeight === 0) return;
+    visitedRef.current = true;
+    lastHeightRef.current = el.scrollHeight;
+    setScrollTopImmediate(el, tailTop(el.scrollHeight, el.clientHeight));
+  }, [items, collapsed, scrollRef, setScrollTopImmediate]);
+
+  // Handle initial tail landing fallback, pending sends, and stored arrivals by sequence.
   useEffect(() => {
     const el = scrollRef.current;
     const { arrivals, maxSeq } = countSeqArrivals(items, seenSeqRef.current);
@@ -405,13 +588,18 @@ export function useChatAutoScroll({
       return;
     }
     if (!visitedRef.current) {
-      if (items.length === 0 || !el || el.clientHeight === 0) return;
+      if (collapsed || items.length === 0 || !el || el.clientHeight === 0) return;
       visitedRef.current = true;
+      lastHeightRef.current = el.scrollHeight;
       setScrollTopImmediate(el, tailTop(el.scrollHeight, el.clientHeight));
       return;
     }
     if (arrivals === 0) {
-      if (grew && pinnedRef.current && !glideRafRef.current) {
+      if (
+        pinnedRef.current &&
+        !glideRafRef.current &&
+        (grew || (el && el.clientHeight > 0 && Math.abs(el.scrollTop - tailTop(el.scrollHeight, el.clientHeight)) > 1))
+      ) {
         scrollToTail("jump");
       }
       return;
@@ -427,11 +615,10 @@ export function useChatAutoScroll({
   useEffect(() => {
     return () => {
       cancelGlide();
-      if (ignoreRafRef.current && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(ignoreRafRef.current);
-      }
+      clearIgnorePending();
+      clearMutationFallback();
     };
-  }, [cancelGlide]);
+  }, [cancelGlide, clearIgnorePending, clearMutationFallback]);
 
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -441,7 +628,15 @@ export function useChatAutoScroll({
     const wentUp = cur < lastScrollTopRef.current - 1;
     lastScrollTopRef.current = cur;
     if (near) {
-      cancelGlide();
+      if (glideRafRef.current) {
+        if (wentUp) {
+          unpinFromUser();
+          return;
+        }
+        if (Math.abs(cur - tailTop(el.scrollHeight, el.clientHeight)) <= 1) {
+          cancelGlide();
+        }
+      }
       pinnedRef.current = true;
       setPinnedState(true);
       setUnseen(0);
@@ -466,54 +661,36 @@ export function useChatAutoScroll({
     pinToTail("glide");
   }, [pinToTail]);
 
-  const revealElement = useCallback((target: HTMLElement | null) => {
-    const el = scrollRef.current;
-    if (!el || !target || !el.contains(target) || el.clientHeight === 0) {
-      pinToTail("glide");
-      return;
-    }
-    const targetRect = target.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    const maxTop = tailTop(el.scrollHeight, el.clientHeight);
-    const cardTop = Math.max(0, Math.min(maxTop, el.scrollTop + (targetRect.top - elRect.top) - 16));
-    const goal =
-      targetRect.height > el.clientHeight * TALL_CARD_RATIO
-        ? cardTop
-        : Math.max(0, Math.min(maxTop, el.scrollTop + (targetRect.bottom - elRect.bottom) + 16));
-    const atBottomAfter = atTail(goal, el.scrollHeight, el.clientHeight);
-    pinnedRef.current = atBottomAfter;
-    setPinnedState(atBottomAfter);
-    setUnseen(0);
-    setActivity(false);
-    setAway(!atBottomAfter && el.scrollHeight - goal - el.clientHeight > AWAY_THRESHOLD);
-    if (reducedMotion() || typeof requestAnimationFrame !== "function") {
-      cancelGlide();
-      setScrollTopImmediate(el, goal);
-      return;
-    }
-    cancelGlide();
-    let position = el.scrollTop;
-    let last = 0;
-    const step = (now: number) => {
-      const targetEl = scrollRef.current;
-      if (!targetEl || targetEl.clientHeight === 0) {
-        glideRafRef.current = 0;
+  const revealElement = useCallback(
+    (target: HTMLElement | null) => {
+      const el = scrollRef.current;
+      if (!el || !target || !el.contains(target) || el.clientHeight === 0) {
+        pinToTail("glide");
         return;
       }
-      const diff = goal - position;
-      if (Math.abs(diff) < 1) {
-        setScrollTopImmediate(targetEl, goal);
-        glideRafRef.current = 0;
+      const targetRect = target.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      const maxTop = tailTop(el.scrollHeight, el.clientHeight);
+      const cardTop = Math.max(0, Math.min(maxTop, el.scrollTop + (targetRect.top - elRect.top) - 16));
+      const goal =
+        targetRect.height > el.clientHeight * TALL_CARD_RATIO
+          ? cardTop
+          : Math.max(0, Math.min(maxTop, el.scrollTop + (targetRect.bottom - elRect.bottom) + 16));
+      const atBottomAfter = atTail(goal, el.scrollHeight, el.clientHeight);
+      pinnedRef.current = atBottomAfter;
+      setPinnedState(atBottomAfter);
+      setUnseen(0);
+      setActivity(false);
+      setAway(!atBottomAfter && el.scrollHeight - goal - el.clientHeight > AWAY_THRESHOLD);
+      if (reducedMotion() || isDocumentHidden() || typeof requestAnimationFrame !== "function") {
+        cancelGlide();
+        setScrollTopImmediate(el, goal);
         return;
       }
-      const dt = last ? Math.min(now - last, 50) : 1000 / 60;
-      last = now;
-      position += diff * (1 - Math.exp(-dt / CATCH_UP_MS));
-      setScrollTopImmediate(targetEl, position);
-      glideRafRef.current = requestAnimationFrame(step);
-    };
-    glideRafRef.current = requestAnimationFrame(step);
-  }, [cancelGlide, pinToTail, scrollRef, setScrollTopImmediate]);
+      startGlide(el, () => goal, () => true, true);
+    },
+    [cancelGlide, pinToTail, scrollRef, setScrollTopImmediate, startGlide],
+  );
 
   const captureAnchor = useCallback(() => {
     const el = scrollRef.current;
