@@ -4311,6 +4311,7 @@ button.refchip:hover {
 .header-control-wrap { position: relative; display: inline-flex; }
 .header-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border-radius: .3rem; border: none; background: transparent; transition: background-color .15s, color .15s; }
 .header-icon svg { width: 14px; height: 14px; }
+.header-search-icon > svg { width: 16px; height: 16px; }
 @media (width < 640px) { .header-icon { width: 1.75rem; height: 1.75rem; } .header-menu svg { width: 16px; height: 16px; } }
 /* The header's labelled state controls (read-only, update, sign-in)
    share the same borderless pill — sans micro text, no box outline. */
