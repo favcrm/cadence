@@ -23,6 +23,7 @@ import { applyDecisionDone, homeNeedIssueId, type HomeDecisionOpen, type MyWorkD
 import { presetPresentation } from "./features/projects/presetModel";
 import { isProjectViewer, readPolicy } from "./features/projects/policyContract";
 import { issuePath, refreshIssueIds } from "./features/issues/model";
+import { IssuePageSkeleton } from "./features/issues/IssueSkeleton";
 import { openIssueView } from "./features/canvas/canvasStore";
 import { onBrowserAlert } from "./features/canvas/browserStore";
 import { wikiHidesChatCanvas } from "./features/wiki/paths";
@@ -270,8 +271,9 @@ function mergePersonalCard(previous: MyWorkList, card: IssueCard): MyWorkList {
 function routeLoadingLabel(screen: Route["screen"]): string {
   switch (screen) {
     case "projects":
-    case "issue":
       return "Loading projects…";
+    case "issue":
+      return "Loading issue…";
     case "wiki":
       return "Loading wiki…";
     case "apps":
@@ -1726,7 +1728,23 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         )}
 
         <RouteErrorBoundary resetKey={href} onReload={reload}>
-        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t(routeLoadingLabel(route.screen))} /></div>}>
+        <Suspense
+          fallback={
+            route.screen === "issue" ? (
+              <IssuePageSkeleton
+                id={route.id}
+                project={route.project}
+                card={(viewedProjectArchived ? (archivedIssuesState.data ?? issues) : issues).find((item) => item.id === route.id) ?? null}
+                hosted={meta?.hosted === true}
+                tab={route.tab}
+              />
+            ) : (
+              <div className="px-4 lg:px-8 py-6">
+                <ScreenLoading label={t(routeLoadingLabel(route.screen))} />
+              </div>
+            )
+          }
+        >
         {route.screen === "myWork" && (
           myWorkOn ? (
             <MyWork
@@ -1894,7 +1912,23 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
           </div>
         )}
         <RouteErrorBoundary resetKey={href} onReload={reload}>
-        <Suspense fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t(routeLoadingLabel(route.screen))} /></div>}>
+        <Suspense
+          fallback={
+            route.screen === "issue" ? (
+              <IssuePageSkeleton
+                id={route.id}
+                project={route.project}
+                card={(viewedProjectArchived ? (archivedIssuesState.data ?? issues) : issues).find((item) => item.id === route.id) ?? null}
+                hosted={meta?.hosted === true}
+                tab={route.tab}
+              />
+            ) : (
+              <div className="px-4 lg:px-8 py-6">
+                <ScreenLoading label={t(routeLoadingLabel(route.screen))} />
+              </div>
+            )
+          }
+        >
         {route.screen === "projects" && route.section === "overview" && (
           <ProjectsOverview
             project={project}

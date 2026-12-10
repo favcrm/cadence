@@ -12,7 +12,6 @@ import type {
 import { navigate } from "../../lib/useLocation";
 import Button from "../../ui/Button";
 import Link from "../../ui/Link";
-import Md from "../../ui/Md";
 import SectionTabs from "../../ui/SectionTabs";
 import { buildMentionCandidates } from "../mentions/candidates";
 import { useWorkspacePeopleDirectory } from "../mentions/useWorkspacePeople";
@@ -38,6 +37,7 @@ import {
   workbenchRendersDeliverable,
 } from "./IssueApprovalWorkbench";
 import { Links } from "./Links";
+import { ReadinessCard } from "./ReadinessCard";
 import { type IssuePageProps as Props } from "./issuePageProps";
 import { useLocale } from "../../lib/locale";
 import { approvalGateKey } from "../../lib/hostedGate";
@@ -51,8 +51,8 @@ import {
   kickoffBlock,
   laneFenceBanner,
   nonPrDedupRefs,
+  prNumberBadge,
   prRef,
-  stripDuplicateLeadTitle,
   timelineRows,
   verdictNoteRefs,
   type IssueTab,
@@ -472,6 +472,17 @@ function PageBody({
         onError={onError}
         onPatch={patch}
       />
+      <ReadinessCard
+        detail={detail}
+        checksDone={done}
+        checksTotal={items.length}
+        codeDelivery={codeDelivery}
+        approvalActive={workbenchActive}
+        hosted={hosted === true}
+        lane={lane}
+        stagedActions={stagedActions}
+        tabHref={tabHref}
+      />
       <Links
         detail={detail}
         readOnly={readOnly}
@@ -482,33 +493,32 @@ function PageBody({
     </>
   );
 
+  const isClosed = detail.status === "done" || detail.status === "dropped";
+
   return (
     <div className="issue-workspace flex flex-col min-w-0" data-issue-page={id}>
-      <header className="flex flex-wrap items-end justify-between gap-4 px-4 lg:px-8 pt-5 pb-3">
-        <div className="min-w-0">
-          <div className="kicker flex items-center gap-1 flex-wrap">
-            <button
-              type="button"
-              className="issue-kicker-copy num normal-case"
-              onClick={copyId}
-              aria-label={t("Copy issue ID")}
-              title={t("Copy issue ID")}
-            >
-              <span>{id}</span>
-              {copied && <span className="text-micro text-ok">{t("Copied")}</span>}
-            </button>
-            <span aria-hidden="true">·</span>
-            <Link
-              className="hover:text-ink-200 transition-colors"
-              href={`/projects/${encodeURIComponent(project)}/issues`}
-            >
-              {project}
-            </Link>
-          </div>
-          <h1 className="issue-title font-semibold text-ink-100 tracking-tight mt-0.5">
-            {detail.title}
-          </h1>
-          <div className="flex flex-wrap items-center gap-2 mt-2">
+      <header className="px-4 lg:px-8 pt-5 pb-3 grid gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="kicker flex items-center gap-1 flex-wrap">
+              <button
+                type="button"
+                className="issue-kicker-copy num normal-case"
+                onClick={copyId}
+                aria-label={t("Copy issue ID")}
+                title={t("Copy issue ID")}
+              >
+                <span>{id}</span>
+                {copied && <span className="text-micro text-ok">{t("Copied")}</span>}
+              </button>
+              <span aria-hidden="true">·</span>
+              <Link
+                className="hover:text-ink-200 transition-colors"
+                href={`/projects/${encodeURIComponent(project)}/issues`}
+              >
+                {project}
+              </Link>
+            </div>
             <span
               className={`chip ${STATUS_CHIP[detail.status] ?? "bg-ink-800 text-ink-300"}`}
             >
@@ -520,10 +530,14 @@ function PageBody({
               {t(detail.priority)}
             </span>
             {detail.work?.stage && (
-              <span className="text-label text-ink-400">{stageLabel(detail.work.stage, t)}</span>
+              <span className="chip bg-ink-850 text-ink-300 border border-ink-800">
+                {stageLabel(detail.work.stage, t)}
+              </span>
             )}
             {detail.component && (
-              <span className="text-label text-ink-400">{detail.component}</span>
+              <span className="chip bg-ink-850 text-ink-300 border border-ink-800">
+                {detail.component}
+              </span>
             )}
             {(detail.tags ?? []).map((tag) => (
               <span key={tag} className="chip bg-ink-850 text-ink-300 border border-ink-800">
@@ -531,35 +545,39 @@ function PageBody({
               </span>
             ))}
             <a className="lnk text-label xl:hidden" href={`#${fieldsId}`}>
-              {t("Fields & links")}
+              {t("Properties & relations")}
             </a>
           </div>
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            {!isClosed && hosted && !readOnly && (canLocalDispatch || selectCloudSpecialists(agents?.profiles).length > 0) && (
+              <Button variant="primary" size="sm" onClick={() => setKickoff(true)}>
+                {t("Dispatch")}
+              </Button>
+            )}
+            {!isClosed && !hosted && (
+              <Button
+                size="sm"
+                variant={blocked ? "secondary" : "primary"}
+                disabled={!!blocked}
+                title={blocked == null ? undefined : t(blocked)}
+                onClick={() => setKickoff(true)}
+              >
+                {t("Kick off")}
+              </Button>
+            )}
+            {lane?.lane && (
+              <Button size="sm" href={tabHref("conversation")}>{t("Ask agent")}</Button>
+            )}
+            {pr?.href && (
+              <SafeLink className="btn btn-sm" warnClassName="btn btn-sm" href={pr.href}>
+                {`${pr.label} ↗`}
+              </SafeLink>
+            )}
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-          {hosted && !readOnly && (canLocalDispatch || selectCloudSpecialists(agents?.profiles).length > 0) && (
-            <Button variant="primary" onClick={() => setKickoff(true)}>
-              {t("Dispatch")}
-            </Button>
-          )}
-          {!hosted && (
-            <Button
-              variant={blocked ? "secondary" : "primary"}
-              disabled={!!blocked}
-              title={blocked == null ? undefined : t(blocked)}
-              onClick={() => setKickoff(true)}
-            >
-              {t("Kick off")}
-            </Button>
-          )}
-          {lane?.lane && (
-            <Button href={tabHref("conversation")}>{t("Ask agent")}</Button>
-          )}
-          {pr?.href && (
-            <SafeLink className="btn" warnClassName="btn" href={pr.href}>
-              {t("Open pull request")}
-            </SafeLink>
-          )}
-        </div>
+        <h1 className="issue-title font-semibold text-ink-100 tracking-tight m-0">
+          {detail.title}
+        </h1>
       </header>
 
       <div className="px-4 lg:px-8">
@@ -603,6 +621,9 @@ function PageBody({
           } else if (tabItem.id === "activity" && activityCount > 0) {
             badge = formatNumber(activityCount);
             badgeTone = "neutral";
+          } else if (tabItem.id === "pr") {
+            badge = prNumberBadge(pr);
+            badgeTone = badge ? "neutral" : undefined;
           } else if (tabItem.id === "evidence" && filesLinksCount > 0) {
             badge = formatNumber(filesLinksCount);
             badgeTone = "neutral";
@@ -643,21 +664,6 @@ function PageBody({
           )}
           {activeTab === "overview" && (
             <>
-              {workbenchActive && (
-                <div className="iaw-overview-callout">
-                  <div className="min-w-0">
-                    <div className="text-label font-medium text-ink-100">
-                      {t("Review & approval active")}
-                    </div>
-                    <p className="text-secondary text-ink-400 m-0 mt-0.5">
-                      {t("Inspect the real evidence and record your decision in the Review & Approve tab.")}
-                    </p>
-                  </div>
-                  <Button variant="primary" size="sm" href={tabHref("approve")}>
-                    {t("Open Review & Approve")}
-                  </Button>
-                </div>
-              )}
               {!hideStandaloneDeliverable && !workbenchActive && (
                 <DeliverableCard
                   issue={detail}
@@ -666,62 +672,59 @@ function PageBody({
                 />
               )}
               <WorkResult
-              detail={detail}
-              lane={lane}
-              laneLoading={laneLoading}
-              checksDone={done}
-              checksTotal={items.length}
-              checklistVisible={!editingDescription}
-              canEditDescription={hosted === true && !readOnly && Boolean(detail.rev)}
-              onEditDescription={() => {
-                setDescriptionConflict(false);
-                setDescriptionDraft({ body: detail.body, rev: detail.rev });
-              }}
-              blocked={blocked}
-              approvalActive={workbenchActive}
-              hosted={hosted === true}
-              canLocalDispatch={canLocalDispatch === true}
-              readOnly={readOnly}
-              codeDelivery={codeDelivery}
-              stagedActions={stagedActions}
-              tabHref={tabHref}
-              onCompose={composeWith}
-              onAssignmentMutated={() => void resources.issue(id).invalidate()}
-              onToast={onToast}
-              onOpen={onOpen}
-            >
-              {editingDescription ? (
-                <form noValidate className="grid gap-2" onSubmit={(event) => {
-                  event.preventDefault();
-                  void saveDescription();
-                }}>
-                  <label className="slabel" htmlFor="issue-description-draft">{t("Description")}</label>
-                  <textarea
-                    id="issue-description-draft"
-                    name="body"
-                    className="field w-full !h-auto py-2"
-                    rows={10}
-                    value={descriptionDraft.body}
-                    readOnly={savingDescription}
-                    onChange={(event) => setDescriptionDraft({ ...descriptionDraft, body: event.target.value })}
-                    autoFocus
-                  />
-                  {descriptionStale && (
-                    <p role="alert" className="text-secondary text-warn">
-                      {t("The issue changed while you were editing. Copy your draft, then reopen the editor to use the latest version.")}
-                    </p>
-                  )}
-                  <div className="flex flex-wrap gap-2">
-                    <Button type="submit" variant="primary" loading={savingDescription} disabled={descriptionStale}>
-                      {t("Save changes")}
-                    </Button>
-                    <Button disabled={savingDescription} onClick={() => setDescriptionDraft(null)}>{t("Cancel")}</Button>
-                  </div>
-                </form>
-              ) : (
-                <Md text={stripDuplicateLeadTitle(detail.body, detail.title)} onOpen={onOpen} />
-              )}
-            </WorkResult>
+                detail={detail}
+                lane={lane}
+                laneLoading={laneLoading}
+                checksDone={done}
+                checksTotal={items.length}
+                checklistVisible={!editingDescription}
+                canEditDescription={hosted === true && !readOnly && Boolean(detail.rev)}
+                onEditDescription={() => {
+                  setDescriptionConflict(false);
+                  setDescriptionDraft({ body: detail.body, rev: detail.rev });
+                }}
+                blocked={blocked}
+                approvalActive={workbenchActive}
+                hosted={hosted === true}
+                canLocalDispatch={canLocalDispatch === true}
+                readOnly={readOnly}
+                codeDelivery={codeDelivery}
+                tabHref={tabHref}
+                onCompose={composeWith}
+                onAssignmentMutated={() => void resources.issue(id).invalidate()}
+                onToast={onToast}
+                onOpen={onOpen}
+              >
+                {editingDescription ? (
+                  <form noValidate className="grid gap-2" onSubmit={(event) => {
+                    event.preventDefault();
+                    void saveDescription();
+                  }}>
+                    <label className="slabel" htmlFor="issue-description-draft">{t("Description")}</label>
+                    <textarea
+                      id="issue-description-draft"
+                      name="body"
+                      className="field w-full !h-auto py-2"
+                      rows={10}
+                      value={descriptionDraft.body}
+                      readOnly={savingDescription}
+                      onChange={(event) => setDescriptionDraft({ ...descriptionDraft, body: event.target.value })}
+                      autoFocus
+                    />
+                    {descriptionStale && (
+                      <p role="alert" className="text-secondary text-warn">
+                        {t("The issue changed while you were editing. Copy your draft, then reopen the editor to use the latest version.")}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="submit" variant="primary" loading={savingDescription} disabled={descriptionStale}>
+                        {t("Save changes")}
+                      </Button>
+                      <Button disabled={savingDescription} onClick={() => setDescriptionDraft(null)}>{t("Cancel")}</Button>
+                    </div>
+                  </form>
+                ) : null}
+              </WorkResult>
               <SubTasksSection
                 detail={detail}
                 profiles={agents?.profiles}
@@ -783,7 +786,7 @@ function PageBody({
           )}
         </main>
         {!approveWorkbenchOpen && (
-          <aside id={fieldsId} tabIndex={-1} className="issue-context grid grid-cols-[minmax(0,1fr)] gap-5 px-4 lg:px-8 xl:px-6 xl:pr-8 xl:border-l xl:border-ink-850 py-5 min-w-0">
+          <aside id={fieldsId} tabIndex={-1} className="issue-context grid grid-cols-[minmax(0,1fr)] gap-4 px-4 lg:px-8 xl:px-6 xl:pr-8 py-5 min-w-0">
             {contextContent}
           </aside>
         )}

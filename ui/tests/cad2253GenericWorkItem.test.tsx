@@ -336,17 +336,13 @@ async function main() {
     assert(!text.includes("alex · cancelled"), "hosted overview does not render older superseded assignment");
     const deliverableLink = host.querySelector('a[href="https://docs.example.com/q3-pricing-v2"]');
     assert(deliverableLink, "hosted Result renders link deliverable via SafeLink");
-    assert(text.includes("Approve Q3 enterprise pricing"), "hosted Approvals row surfaces matching staged action");
+    assert(text.includes("Approve Q3 enterprise pricing"), "hosted Readiness surfaces matching staged action");
     assert(host.querySelectorAll("bdi").length >= 2, "untrusted target and staged title are wrapped in <bdi>");
-    assert(text.includes("Related & follow-ups"), "hosted Verification surfaces follow-up links");
+    assert(text.includes("Relations"), "hosted right rail surfaces Relations card");
+    assert(text.includes("DEMOCOMPANY-2") && text.includes("Publish Q3 pricing FAQ"), "Relations card renders follow-up link and title");
 
     const tabLinks = Array.from(host.querySelectorAll(".section-nav-link")).map((a) => a.textContent?.trim());
-    equal(tabLinks, ["Overview", "Activity", "Evidence"], "non-dev hosted IssuePage shows only domain-neutral tabs");
-
-    const followUpBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "DEMOCOMPANY-2");
-    assert(followUpBtn, "follow-up link button renders in WorkResult");
-    await React.act(() => followUpBtn.click());
-    equal(opened, ["DEMOCOMPANY-2"], "clicking follow-up triggers onOpen");
+    equal(tabLinks, ["Overview", "Activity", "Files & Links"], "non-dev hosted IssuePage shows only domain-neutral tabs");
 
     const unlinkLabels = Array.from(host.querySelectorAll('aside button[aria-label^="Unlink "]')).map(
       (b) => b.getAttribute("aria-label"),
@@ -399,8 +395,11 @@ async function main() {
       await new Promise((r) => setTimeout(r, 20));
     });
     const text = host.textContent ?? "";
-    const tabLinks = Array.from(host.querySelectorAll(".section-nav-link")).map((a) => a.textContent?.trim());
-    equal(tabLinks, ["Overview", "Activity", "Pull request", "Evidence"], "PR-bearing hosted issue keeps Pull request tab");
+    const tabLinks = Array.from(host.querySelectorAll(".section-nav-link")).map((a) => a.textContent?.trim() ?? "");
+    equal(tabLinks[0], "Overview", "PR-bearing hosted issue keeps Overview tab");
+    equal(tabLinks[1], "Activity", "PR-bearing hosted issue keeps Activity tab");
+    assert(tabLinks[2].startsWith("Pull request") && tabLinks[2].includes("#1700"), "PR-bearing hosted issue keeps Pull request tab with #1700 badge");
+    equal(tabLinks[3], "Files & Links", "PR-bearing hosted issue keeps Files & Links tab");
     assert(text.includes("favcrm/cadence #1700 @ e2444a223202"), "WorkResult renders recorded approval head");
     assert(text.includes("in-force"), "WorkResult renders in-force approval state");
     assert(text.includes("Merge"), "PR-bearing issue keeps Merge row");

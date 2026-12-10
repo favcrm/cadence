@@ -17,8 +17,10 @@ import {
   nonPrDedupRefs,
   parseIssueTab,
   peekSummary,
+  prNumberBadge,
   refreshIssueIds,
   shownLinks,
+  splitBriefAndAcceptance,
   stripDuplicateLeadTitle,
   timelineRows,
   verdictNoteRefs,
@@ -225,5 +227,53 @@ equal(
 
 equal(isHistoryUnsupportedError({ status: 501, code: "not_implemented" }), true, "501 status detected as unsupported");
 equal(isHistoryUnsupportedError({ status: 500, message: "Internal error" }), false, "500 error is not hidden as unsupported");
+
+// splitBriefAndAcceptance & prNumberBadge
+{
+  const normal = splitBriefAndAcceptance(
+    "# Ship feature\n\nSummary paragraph.\n\n## Acceptance\n- [ ] First check\n- [x] Second check\n",
+    "Ship feature",
+  );
+  equal(normal.brief, "Summary paragraph.", "splitBriefAndAcceptance removes duplicate title and empty Acceptance section");
+  equal(
+    normal.items.map((i) => [i.checked, i.text]),
+    [[false, "First check"], [true, "Second check"]],
+    "splitBriefAndAcceptance extracts Acceptance items",
+  );
+
+  const emptyBrief = splitBriefAndAcceptance("## Acceptance\n- [ ] Only check\n", "Title");
+  equal(emptyBrief.brief, "", "splitBriefAndAcceptance yields empty brief when body is only Acceptance");
+  equal(emptyBrief.items.length, 1, "splitBriefAndAcceptance still extracts items when brief is empty");
+
+  const withExtraProse = splitBriefAndAcceptance(
+    "Intro.\n\n## Acceptance\nNotes before list.\n- [ ] Check A\n\n## Notes\nKeep me.",
+  );
+  equal(
+    withExtraProse.brief,
+    "Intro.\n\n## Acceptance\nNotes before list.\n\n## Notes\nKeep me.",
+    "splitBriefAndAcceptance preserves non-checkbox prose inside Acceptance and trailing sections",
+  );
+  equal(withExtraProse.items.length, 1, "splitBriefAndAcceptance extracts Check A while keeping prose");
+
+  const duplicateHeading = splitBriefAndAcceptance("## Acceptance\n- [ ] a\n## Acceptance\n- [ ] b");
+  equal(duplicateHeading.items.length, 0, "splitBriefAndAcceptance ignores duplicate Acceptance headings");
+  equal(
+    duplicateHeading.brief.includes("## Acceptance"),
+    true,
+    "splitBriefAndAcceptance keeps body untouched on duplicate Acceptance headings",
+  );
+
+  equal(
+    prNumberBadge({ label: "Pull request", href: "https://github.com/favcrm/cadence/pull/2490" }),
+    "#2490",
+    "prNumberBadge extracts PR number from URL",
+  );
+  equal(
+    prNumberBadge({ label: "PR #1700", href: null }),
+    "#1700",
+    "prNumberBadge falls back to label number",
+  );
+  equal(prNumberBadge(null), undefined, "prNumberBadge returns undefined for null");
+}
 
 console.log("issue page checks passed");

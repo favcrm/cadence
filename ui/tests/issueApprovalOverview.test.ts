@@ -418,7 +418,7 @@ async function main() {
         );
       });
       await flush();
-      assert(host.querySelector(".iaw-overview-callout") !== null, "Overview renders quiet callout when approval is active");
+      assert(host.querySelector(".issue-next-action-card") !== null, "Overview renders unified Next Action callout card when approval is active");
       assert(host.textContent?.includes("Open Review & Approve"), "Overview links to Review & Approve tab");
       assert(host.querySelector(".iaw-workbench") === null, "Overview no longer renders full workbench inline");
 
@@ -807,6 +807,111 @@ async function main() {
         issueCalls.length - beforeInFlightSendBack,
         1,
         "Send back while pre-mutation GET is in flight schedules exactly 1 trailing post-write GET",
+      );
+
+      // 9. Refactored Overview cards, Right Rail (Properties / Readiness / Relations), PR badge, and hidden Dispatch on done
+      const refactoredPrDetail: IssueDetail = {
+        ...cad3108Detail,
+        id: "CAD-3150",
+        status: "doing",
+        body: "Overview brief prose.\n\n## Acceptance\n- [x] First verified item\n- [ ] Pending item\n",
+        refs: [{ kind: "pr", url: "https://github.com/favcrm/cadence/pull/2520", label: "PR #2520" }],
+        pending_approval: null,
+        links: {
+          parent: { id: "CAD-75", title: "Parent epic", status: "doing", missing: false },
+          children: [],
+          blocked_by: [],
+          blocks: [],
+          relates: [],
+          duplicates: [],
+        },
+      };
+      api.issue = async (issueId: string) =>
+        issueId === "CAD-3150-DONE"
+          ? { ...refactoredPrDetail, id: "CAD-3150-DONE", status: "done" }
+          : refactoredPrDetail;
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(IssuePage, {
+              project: "cadence",
+              id: "CAD-3150",
+              tab: "overview",
+              tabHref: (tab) => `/projects/cadence/issues/CAD-3150?tab=${tab}`,
+              issues: [],
+              agents: { agents: [], profiles: [{ id: "coder", alias: "coder", role: "engineer" }] } as never,
+              readOnly: false,
+              writeBlock: null,
+              kickoffBlock: null,
+              hosted: true,
+              canLocalDispatch: true,
+              projectRepos: [{ name: "cadence" }],
+              planHref: "/projects/cadence",
+              onWrite: noop,
+              onError: noop,
+              onOpen: noop,
+              onToast: noop,
+            }),
+          ),
+        );
+      });
+      await flush();
+
+      const ovText = host.textContent ?? "";
+      assert(ovText.includes("Brief & Scope"), "Overview renders Brief & Scope card");
+      assert(ovText.includes("Overview brief prose."), "Brief & Scope renders prose without Acceptance heading");
+      assert(ovText.includes("Acceptance checklist"), "Overview renders Acceptance checklist card");
+      assert(ovText.includes("1 / 2"), "Acceptance checklist shows checked/total progress");
+      assert(ovText.includes("Properties"), "Right rail renders Properties card");
+      assert(ovText.includes("Readiness"), "Right rail renders Readiness card");
+      assert(ovText.includes("Relations"), "Right rail renders Relations card");
+      assert(host.querySelector('aside form') === null, "Relations hides link form behind + Add toggle by default");
+      assert(
+        Array.from(host.querySelectorAll(".section-nav-link")).some(
+          (el) => el.textContent?.includes("Pull request") && el.textContent?.includes("#2520"),
+        ),
+        "Pull request tab shows short #2520 badge",
+      );
+      assert(
+        Array.from(host.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Dispatch"),
+        "Open doing issue renders Dispatch when profiles/local dispatch exist",
+      );
+      equal(host.querySelectorAll("select").length, 0, "Refactored Overview renders zero native <select>");
+
+      // Closed done ticket hides Dispatch button
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(IssuePage, {
+              project: "cadence",
+              id: "CAD-3150-DONE",
+              tab: "overview",
+              tabHref: (tab) => `/projects/cadence/issues/CAD-3150-DONE?tab=${tab}`,
+              issues: [],
+              agents: { agents: [], profiles: [{ id: "coder", alias: "coder", role: "engineer" }] } as never,
+              readOnly: false,
+              writeBlock: null,
+              kickoffBlock: null,
+              hosted: true,
+              canLocalDispatch: true,
+              projectRepos: [{ name: "cadence" }],
+              planHref: "/projects/cadence",
+              onWrite: noop,
+              onError: noop,
+              onOpen: noop,
+              onToast: noop,
+            }),
+          ),
+        );
+      });
+      await flush();
+      assert(
+        !Array.from(host.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Dispatch"),
+        "Closed done ticket hides Dispatch button",
       );
     } finally {
       api.issue = origIssue;

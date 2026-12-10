@@ -205,14 +205,25 @@ export function Fields({
   const optionalVisible = showMoreFields || hasPopulatedOptional;
 
   return (
-    <section className="issue-fields grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={t("Fields")}>
+    <section className="issue-rail-card issue-fields grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={t("Properties")}>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-cardtitle font-semibold text-ink-100 m-0">{t("Fields")}</h2>
-        {savingField && (
-          <span className="text-micro text-ink-400" role="status">
-            {t("Saving…")}
-          </span>
-        )}
+        <h2 className="text-cardtitle font-semibold text-ink-100 m-0">{t("Properties")}</h2>
+        <div className="flex items-center gap-2">
+          {savingField && (
+            <span className="text-micro text-ink-400" role="status">
+              {t("Saving…")}
+            </span>
+          )}
+          {!hasPopulatedOptional && (
+            <button
+              type="button"
+              className="lnk text-micro bg-transparent border-0 p-0 cursor-pointer"
+              onClick={() => setShowMoreFields((v) => !v)}
+            >
+              {t(showMoreFields ? "Hide" : "+ Dates & type")}
+            </button>
+          )}
+        </div>
       </div>
       <label className="issue-field">
         <span>{t("Status")}</span>
@@ -375,17 +386,6 @@ export function Fields({
             </label>
           ))}
         </>
-      )}
-      {!hasPopulatedOptional && (
-        <div>
-          <button
-            type="button"
-            className="lnk text-micro bg-transparent border-0 p-0 cursor-pointer"
-            onClick={() => setShowMoreFields((v) => !v)}
-          >
-            {t(showMoreFields ? "Hide dates & type" : "+ Dates & type")}
-          </button>
-        </div>
       )}
       {detail.commercial && (
         <div className="fin-callout text-micro space-y-1">
