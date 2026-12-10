@@ -1,6 +1,7 @@
 import { useLocale } from "../../lib/locale";
 import type { IssueCard } from "../../lib/types";
 import { PRIORITY_CHIP, STATUS_CHIP } from "./chips";
+import "./issues.css";
 import type { IssueTab } from "./model";
 
 const SKELETON_TABS: { id: IssueTab; width: string; badgeWidth?: string }[] = [
@@ -104,49 +105,44 @@ export function ApprovalWorkbenchSkeleton({ embedded = false }: { embedded?: boo
 
 function OverviewSkeletonBody() {
   return (
-    <div className="issue-overview grid grid-cols-[minmax(0,1fr)] gap-6">
-      <section className="grid gap-1.5">
-        <SkelBar width="5rem" height="0.8rem" />
-        <SkelBar width="min(26rem, 80%)" height="1.15rem" />
-        <div className="flex items-center gap-3 pt-0.5">
-          <SkelBar width="4.5rem" height="0.8rem" />
-          <SkelBar width="5rem" height="0.8rem" />
+    <div className="issue-overview grid grid-cols-[minmax(0,1fr)] gap-4">
+      <section className="issue-card issue-next-action-card grid gap-2.5">
+        <SkelBar width="5rem" height="0.7rem" />
+        <SkelBar width="min(26rem, 80%)" height="1.05rem" />
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <SkelBar width="7.5rem" height="1.85rem" />
+          <SkelBar width="6.5rem" height="0.85rem" />
         </div>
-        <SkelBar width="10rem" height="0.8rem" />
       </section>
 
-      <section className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
-        <div className="flex items-center justify-between gap-2 pb-1 border-b border-ink-850">
-          <div className="flex items-center gap-3">
-            <SkelBar width="5.5rem" height="1.05rem" />
-            <SkelBar width="3.5rem" height="0.35rem" />
-          </div>
-          <SkelBar width="3rem" height="1.5rem" />
+      <section className="issue-card grid grid-cols-[minmax(0,1fr)] gap-3">
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-ink-850">
+          <SkelBar width="6.5rem" height="1rem" />
+          <SkelBar width="2.75rem" height="1.5rem" />
         </div>
         <div className="grid gap-2 max-w-[82ch]">
           <SkelBar width="92%" height="0.9rem" />
           <SkelBar width="86%" height="0.9rem" />
           <SkelBar width="64%" height="0.9rem" />
-          <div className="grid gap-2 pt-2">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="flex items-center gap-2">
-                <SkelBar width="0.9rem" height="0.9rem" />
-                <SkelBar width={i === 1 ? "58%" : "72%"} height="0.85rem" />
-              </div>
-            ))}
-          </div>
         </div>
       </section>
 
-      <section className="grid gap-2">
-        <SkelBar width="4rem" height="1.05rem" />
-        <SkelBar width="14rem" height="0.85rem" />
-        <SkelBar width="7rem" height="0.8rem" />
-      </section>
-
-      <section className="grid gap-2">
-        <SkelBar width="5.5rem" height="1.05rem" />
-        <SkelBar width="16rem" height="0.85rem" />
+      <section className="issue-card grid gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <SkelBar width="8.5rem" height="1rem" />
+          <div className="flex items-center gap-2">
+            <SkelBar width="2.5rem" height="0.8rem" />
+            <SkelBar width="3.5rem" height="0.35rem" />
+          </div>
+        </div>
+        <div className="grid gap-2">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="issue-check-row">
+              <SkelBar width="1rem" height="1rem" />
+              <SkelBar width={i === 1 ? "62%" : "78%"} height="0.85rem" />
+            </div>
+          ))}
+        </div>
       </section>
     </div>
   );
@@ -202,19 +198,16 @@ export function IssuePageSkeleton({
         {t("Loading issue…")}
       </div>
 
-      <header className="flex flex-wrap items-end justify-between gap-4 px-4 lg:px-8 pt-5 pb-3">
-        <div className="min-w-0">
-          <div className="kicker">
-            <span className="num normal-case">{id}</span>
-            {" · "}
-            {project}
-          </div>
-          {card ? (
-            <>
-              <h1 className="issue-title font-semibold text-ink-100 tracking-tight mt-0.5">
-                {card.title}
-              </h1>
-              <div className="flex flex-wrap items-center gap-2 mt-2">
+      <header className="px-4 lg:px-8 pt-5 pb-3 grid gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="kicker">
+              <span className="num normal-case">{id}</span>
+              {" · "}
+              {project}
+            </div>
+            {card ? (
+              <>
                 <span
                   className={`chip ${STATUS_CHIP[card.status] ?? "bg-ink-800 text-ink-300"}`}
                 >
@@ -235,22 +228,28 @@ export function IssuePageSkeleton({
                     #{tag}
                   </span>
                 ))}
-              </div>
-            </>
-          ) : (
-            <div className="issue-skeleton-surface mt-1.5 grid gap-2" aria-hidden="true">
-              <SkelBar width="min(28rem, 72vw)" height="1.625rem" />
-              <div className="flex flex-wrap items-center gap-2">
+              </>
+            ) : (
+              <div className="issue-skeleton-surface flex flex-wrap items-center gap-2" aria-hidden="true">
                 <span className="issue-skel-chip issue-skel-pulse" style={{ width: "4.5rem" }} />
                 <span className="issue-skel-chip issue-skel-pulse" style={{ width: "2.75rem" }} />
                 <span className="issue-skel-chip issue-skel-pulse" style={{ width: "4.75rem" }} />
               </div>
-            </div>
-          )}
+            )}
+          </div>
+          <div className="issue-skeleton-surface flex items-center gap-2 ml-auto" aria-hidden="true">
+            <SkelBar width="5.25rem" height="2rem" />
+          </div>
         </div>
-        <div className="issue-skeleton-surface flex items-center gap-2 sm:ml-auto" aria-hidden="true">
-          <SkelBar width="5.5rem" height="2rem" />
-        </div>
+        {card ? (
+          <h1 className="issue-title font-semibold text-ink-100 tracking-tight m-0">
+            {card.title}
+          </h1>
+        ) : (
+          <div className="issue-skeleton-surface mt-0.5" aria-hidden="true">
+            <SkelBar width="min(28rem, 72vw)" height="1.625rem" />
+          </div>
+        )}
       </header>
 
       <div
@@ -300,22 +299,36 @@ export function IssuePageSkeleton({
         </main>
 
         {tab !== "approve" && (
-          <aside className="issue-context grid grid-cols-[minmax(0,1fr)] gap-5 px-4 lg:px-8 xl:px-6 xl:pr-8 py-5 xl:border-l xl:border-ink-850 min-w-0">
+          <aside className="issue-context grid grid-cols-[minmax(0,1fr)] gap-4 px-4 lg:px-8 xl:px-6 xl:pr-8 py-5 min-w-0">
             {!hosted && <LaneCardSkeletonBody />}
-            <section className="issue-fields grid grid-cols-[minmax(0,1fr)] gap-3">
-              <SkelBar width="3.5rem" height="0.95rem" />
+            <section className="issue-rail-card issue-fields grid grid-cols-[minmax(0,1fr)] gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <SkelBar width="4.5rem" height="0.95rem" />
+                <SkelBar width="3.5rem" height="0.75rem" />
+              </div>
               {[0, 1, 2, 3].map((i) => (
                 <div key={i} className="issue-field">
                   <SkelBar width="3.25rem" height="0.8rem" />
                   <SkelBar width="100%" height="1.75rem" />
                 </div>
               ))}
-              <SkelBar width="6.25rem" height="0.75rem" />
             </section>
-            <section className="grid gap-2.5">
+            <section className="issue-rail-card grid gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <SkelBar width="4.5rem" height="0.95rem" />
+                <SkelBar width="2.25rem" height="0.8rem" />
+              </div>
+              <SkelBar width="100%" height="0.3rem" />
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex items-center justify-between gap-2">
+                  <SkelBar width="4.5rem" height="0.8rem" />
+                  <SkelBar width="5rem" height="0.8rem" />
+                </div>
+              ))}
+            </section>
+            <section className="issue-rail-card grid gap-2.5">
               <SkelBar width="4.5rem" height="0.95rem" />
-              <SkelBar width="76%" height="0.85rem" />
-              <SkelBar width="100%" height="2rem" />
+              <SkelBar width="100%" height="3.25rem" />
             </section>
           </aside>
         )}

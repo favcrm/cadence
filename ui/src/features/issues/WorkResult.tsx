@@ -1,35 +1,26 @@
-import { useContext, useId, useRef, type ReactNode } from "react";
+import { useContext, useId, useMemo, useRef, type ReactNode } from "react";
 import SafeLink from "../../ui/SafeLink";
 import Button from "../../ui/Button";
-import Link from "../../ui/Link";
 import Md from "../../ui/Md";
+import { IconCheck } from "../../ui/icons";
 import { fmtTime } from "../../lib/fmt";
 import { useLocale } from "../../lib/locale";
 import type { IssueDetail, TaskReport } from "../../lib/types";
 import { composerBlocked, type LanePayload } from "./lane";
 import { WriteGate } from "../auth/WriteGate";
-import { isolate, outcomeOf, type StagedWrite } from "../decisions/stagedWrite";
+import { isolate } from "../decisions/stagedWrite";
 import HostedLocalAssignmentCard from "./HostedLocalAssignmentCard";
 import {
   deployRefs,
   hostedAssignmentText,
   latestHostedAssignment,
-  matchingStagedActions,
   mergeState,
   nonPrDedupRefs,
   prRef,
   reportView,
-  shownLinks,
-  verdictStale,
+  splitBriefAndAcceptance,
   type IssueTab,
 } from "./model";
-
-const TONE_DOT: Record<string, string> = {
-  done: "bg-ok",
-  now: "bg-accent",
-  warn: "bg-warn",
-  wait: "bg-ink-600",
-};
 
 /** What an operator should do next, derived only from recorded state. */
 function nextAction({
@@ -129,10 +120,8 @@ function nextAction({
 }
 
 /**
- * CAD-1574 / CAD-2253 overview: objective, stage, next action, real output
- * links and the existing checks/reviews/approvals in one place. Non-repository
- * projects (`codeDelivery === false`) omit software-only Merge/Deployment rows
- * while surfacing recorded approvals and follow-up links cleanly.
+ * Issue Overview cards: Next Action, Brief & Scope, Acceptance/Deliverable
+ * checklist, and conditional worker Result card.
  */
 export function WorkResult({
   detail,
@@ -149,7 +138,6 @@ export function WorkResult({
   canLocalDispatch = false,
   readOnly = false,
   codeDelivery,
-  stagedActions,
   tabHref,
   onCompose,
   onAssignmentMutated,
@@ -171,235 +159,84 @@ export function WorkResult({
   canLocalDispatch?: boolean;
   readOnly?: boolean;
   codeDelivery: boolean;
-  stagedActions?: readonly StagedWrite[];
   tabHref: (tab: IssueTab) => string;
   onCompose: (mode: "ask" | "instruct") => void;
   onAssignmentMutated?: () => void;
   onToast?: (msg: string) => void;
-  children: ReactNode;
+  children?: ReactNode;
   onOpen: (id: string) => void;
 }) {
   const { t, formatNumber } = useLocale();
-  const briefRef = useRef<HTMLDivElement>(null);
-  const verificationId = useId();
+  const checklistRef = useRef<HTMLElement>(null);
+  const checklistId = useId();
   const writeBlock = useContext(WriteGate);
   const view = reportView(detail.reports ?? []);
   const pr = prRef(detail.refs);
   const merge = mergeState(detail, pr);
   const deploys = deployRefs(detail.refs);
-  const artifacts = detail.artifacts ?? [];
-  const dedupedLinkCount = nonPrDedupRefs(detail.refs).length;
-  const totalFilesAndLinks = artifacts.length + dedupedLinkCount;
+  const totalFilesAndLinks = (detail.artifacts?.length ?? 0) + nonPrDedupRefs(detail.refs).length;
   const latest = view.latest;
   const verdict = view.verdict;
-  const stale = verdict ? verdictStale(verdict, detail) : false;
   const laneView = lane?.lane ?? null;
   const workerOwn = latest?.agent && laneView?.agent === latest.agent;
   const feedbackBlocked = composerBlocked(laneView?.state) || writeBlock != null;
   const latestAssignment = latestHostedAssignment(detail);
-  const approvalHeads = detail.approvals?.heads ?? [];
-  const inForceHeads = approvalHeads.filter((h) => h.state === "in-force");
-  const stagedMatches = matchingStagedActions(detail.id, stagedActions);
-  const linkedRows = shownLinks(detail.links, detail.relates);
-  const progress = checksTotal > 0
-    ? `${formatNumber(checksDone)} ${t("of")} ${formatNumber(checksTotal)} ${t("checked")}`
-    : null;
-  const checkPct = checksTotal > 0 ? Math.min(100, Math.round((checksDone / checksTotal) * 100)) : 0;
-  const openChecklist = () => {
-    const brief = briefRef.current;
-    if (!brief) return;
-    const heading = Array.from(brief.querySelectorAll<HTMLElement>(":scope > h2")).find(
-      (el) => el.textContent?.trim().toLowerCase() === "acceptance",
-    );
-    const target = heading ?? brief;
-    target.tabIndex = -1;
-    target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: "start" });
-  };
+  const { brief, items } = useMemo(
+    () => splitBriefAndAcceptance(detail.body, detail.title),
+    [detail.body, detail.title],
+  );
+  const effectiveDone = items.length > 0 ? items.filter((item) => item.checked).length : checksDone;
+  const effectiveTotal = items.length > 0 ? items.length : checksTotal;
+  const checkPct = effectiveTotal > 0 ? Math.min(100, Math.round((effectiveDone / effectiveTotal) * 100)) : 0;
+  const isClosed = detail.status === "done" || detail.status === "dropped";
+  const hasBrief = brief.trim().length > 0;
+  const hasResultContent = Boolean(
+    latest ||
+      (latestAssignment && (latestAssignment.text || latestAssignment.deliverable)) ||
+      deploys.length > 0 ||
+      laneView,
+  );
 
-  const rows: { title: string; detail: ReactNode; tone: keyof typeof TONE_DOT }[] = [
-    {
-      title: t("Acceptance checks"),
-      tone: checksTotal === 0 || checksDone < checksTotal ? "wait" : "done",
-      detail: progress === null
-        ? t("No acceptance checklist on the issue.")
-        : checklistVisible
-          ? <button type="button" className="lnk" onClick={openChecklist}>{t("Open checklist")}</button>
-          : progress,
-    },
-    {
-      title: t("Worker report"),
-      tone: latest || latestAssignment?.text || latestAssignment?.deliverable ? "now" : "wait",
-      detail: latest
-        ? `${latest.agent ?? t("unknown agent")} · ${latest.kind ?? "report"}${
-            latest.at ? ` · ${fmtTime(latest.at)}` : ""
-          }`
-        : latestAssignment && (latestAssignment.text || latestAssignment.deliverable)
-          ? (
-              <>
-                <bdi>{isolate(latestAssignment.target ?? detail.owner ?? t("Assigned"))}</bdi>
-                {` · ${t(latestAssignment.state)}${
-                  latestAssignment.updated_at ? ` · ${fmtTime(latestAssignment.updated_at)}` : ""
-                }`}
-              </>
-            )
-          : t("Nothing reported yet — no completion claim exists."),
-    },
-  ];
+  const assignmentLabel = laneView
+    ? `${laneView.agent} · ${laneView.state}`
+    : hosted
+      ? hostedAssignmentText(detail, t)
+      : lane === null
+        ? laneLoading
+          ? t("Checking lane…")
+          : t("Lane state unavailable")
+        : t("No lane yet");
 
-  if (
-    approvalHeads.length > 0 ||
-    stagedMatches.length > 0 ||
-    (detail.approvals !== undefined && detail.approvals !== null && !detail.approvals.available) ||
-    !codeDelivery
-  ) {
-    const approvalsUnavailable = Boolean(detail.approvals && !detail.approvals.available);
-    const warnApprovals =
-      approvalsUnavailable ||
-      approvalHeads.some((h) => h.state === "unavailable") ||
-      stagedMatches.some((s) => {
-        const o = outcomeOf(s);
-        return o === "pending" || o === "failed" || o === "unconfirmed";
-      });
-    const appliedStaged = stagedMatches.some((s) => outcomeOf(s) === "applied");
-    rows.push({
-      title: t("Approvals"),
-      tone: warnApprovals
-        ? "warn"
-        : inForceHeads.length > 0 || appliedStaged
-          ? "done"
-          : "wait",
-      detail:
-        approvalsUnavailable && approvalHeads.length === 0 && stagedMatches.length === 0 ? (
-          t("Approval records could not be read.")
-        ) : approvalHeads.length > 0 || stagedMatches.length > 0 ? (
-          <div className="grid gap-1">
-            {approvalsUnavailable && (
-              <p className="m-0 text-warn">{t("Approval records could not be read.")}</p>
-            )}
-            <ul className="m-0 p-0 list-none grid gap-1">
-              {approvalHeads.map((head) => (
-                <li
-                  key={`${head.repo}#${head.pr}@${head.head_sha}`}
-                  className="num text-secondary"
-                >
-                  <span>{`${head.repo} #${head.pr} @ ${head.head_sha.slice(0, 12)}`}</span>
-                  {" · "}
-                  <span>{t(head.state)}</span>
-                  {head.source ? (
-                    <>
-                      {" · "}
-                      <bdi>{isolate(head.source)}</bdi>
-                    </>
-                  ) : null}
-                  {head.action ? ` (${head.action})` : ""}
-                  {head.recorded_at ? ` · ${fmtTime(head.recorded_at)}` : ""}
-                </li>
-              ))}
-              {stagedMatches.map((item) => (
-                <li key={item.id} className="text-secondary">
-                  <bdi>{isolate(item.title)}</bdi>
-                  {" · "}
-                  <span className="num">{t(outcomeOf(item))}</span>
-                  {item.decidedAt || item.createdAt
-                    ? ` · ${fmtTime(new Date(item.decidedAt ?? item.createdAt).toISOString())}`
-                    : ""}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : (
-          t("No approvals recorded on this item.")
-        ),
-    });
-  }
-
-  if (linkedRows.length > 0) {
-    rows.push({
-      title: t("Related & follow-ups"),
-      tone: "now",
-      detail: (
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          {linkedRows.map((row) => (
-            <span key={`${row.label}-${row.id}`} className="inline-flex items-center gap-1">
-              <span className="text-ink-500">{t(row.label)}:</span>
-              {row.missing ? (
-                <span className="num text-ink-500">{row.id}</span>
-              ) : (
-                <button
-                  type="button"
-                  className="lnk num bg-transparent border-0 p-0 cursor-pointer"
-                  onClick={() => onOpen(row.id)}
-                >
-                  {row.id}
-                </button>
-              )}
-              {row.status ? <span className="text-ink-500">{`(${t(row.status)})`}</span> : null}
-            </span>
-          ))}
-        </div>
-      ),
-    });
-  }
-
-  if (codeDelivery || verdict !== null) {
-    rows.push({
-      title: t("Independent review"),
-      tone: !verdict ? "wait" : stale || verdict.verdict !== "pass" ? "warn" : "done",
-      detail: !verdict ? (
-        t("No revision-bound verdict is recorded.")
-      ) : (
-        <>
-          {`${verdict.agent ?? t("unknown reviewer")} · ${verdict.verdict ?? "verdict"}${
-            verdict.at ? ` · ${fmtTime(verdict.at)}` : ""
-          }`}
-          {verdict.sha && ` · ${t("applies to")} ${verdict.sha.slice(0, 12)}`}
-          {stale && (
-            <p className="m-0 text-ink-400">
-              {t("Review coverage is unconfirmed — compare the recorded revision with newer evidence.")}
-            </p>
-          )}
-        </>
-      ),
-    });
-  }
-
-  if (codeDelivery) {
-    rows.push(
-      {
-        title: t("Merge"),
-        tone: merge.tone,
-        detail:
-          (merge.kind === "merged"
-            ? `${formatNumber(merge.count)} ${
-                merge.count === 1 ? t("commit") : t("commits")
-              } ${t("reachable from the default branch")}.`
-            : merge.kind === "not_default"
-              ? t("Linked commits are not on the default branch.")
-              : merge.kind === "unknown"
-                ? t("Linked commits found; the default-branch check is unknown.")
-                : merge.kind === "pr_linked"
-                  ? t("A pull request is linked; merge state is checked there, not here.")
-                  : t("No merge recorded — no pull request and no linked commits.")) +
-          (merge.skipped.length
-            ? ` ${t("Commit scan skipped:")} ${merge.skipped.join(", ")}.`
-            : ""),
-      },
-      {
-        title: t("Deployment"),
-        tone: "wait",
-        detail:
-          deploys.length > 0
-            ? t("Deployment references are recorded; no live deployment check exists here.")
-            : t("No deployment evidence is attached — this result is not a live-release claim."),
-      },
-    );
-  }
+  const actionCta = approvalActive ? (
+    <Button variant="primary" size="sm" href={tabHref("approve")}>
+      {t("Open Review & Approve")}
+    </Button>
+  ) : pr?.href && merge.kind !== "merged" ? (
+    <SafeLink className="btn btn-sm" warnClassName="btn btn-sm" href={pr.href}>
+      {`${t("Inspect")} ${pr.label}`}
+    </SafeLink>
+  ) : pr && merge.kind !== "merged" ? (
+    <Button size="sm" href={tabHref("pr")}>
+      {`${t("Inspect")} ${pr.label}`}
+    </Button>
+  ) : detail.status === "review" && totalFilesAndLinks > 0 ? (
+    <Button size="sm" href={tabHref("evidence")}>
+      {t("Open Files & Links")}
+    </Button>
+  ) : null;
 
   return (
-    <div className="issue-overview grid grid-cols-[minmax(0,1fr)] gap-6" data-testid="work-result">
-      <section className="grid gap-1">
-        <h2 className="text-label font-medium text-ink-400 m-0">{t("Next action")}</h2>
+    <div className="issue-overview grid grid-cols-[minmax(0,1fr)] gap-4" data-testid="work-result">
+      <section
+        className={`issue-card issue-next-action-card ${isClosed ? "issue-next-action-card-closed" : ""} grid gap-2.5`.trim()}
+      >
+        <h2
+          className={`text-micro font-semibold uppercase tracking-wider m-0 ${
+            isClosed ? "text-ink-400" : "text-accent"
+          }`}
+        >
+          {isClosed ? t("Status") : t("Next action")}
+        </h2>
         <p className="text-cardtitle font-medium text-ink-100 m-0">
           {nextAction({
             detail,
@@ -407,7 +244,7 @@ export function WorkResult({
             laneLoading,
             questions: view.questions,
             verdict,
-            checksTotal,
+            checksTotal: effectiveTotal,
             blocked,
             hosted,
             inspectPr: pr !== null && merge.kind !== "merged",
@@ -415,29 +252,15 @@ export function WorkResult({
             t,
           })}
         </p>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-label">
-          {progress !== null && checklistVisible && (
-            <button type="button" className="lnk" aria-label={`${t("Acceptance checks")}: ${progress}`} onClick={openChecklist}>
-              {progress}
-            </button>
-          )}
-          <a className="lnk" href={`#${verificationId}`}>{t("Verification")}</a>
-          {pr && <Link className="lnk" href={tabHref("pr")}>{pr.label}</Link>}
+        <div className="flex flex-wrap items-center gap-3">
+          {actionCta}
+          <dl className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-label m-0">
+            <dt className="text-ink-400">{hosted && !laneView ? t("Assignment") : t("Lane")}:</dt>
+            <dd className="m-0 text-ink-200">
+              <bdi>{isolate(assignmentLabel)}</bdi>
+            </dd>
+          </dl>
         </div>
-        <dl className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-label m-0">
-          <dt className="text-ink-400">{hosted && !laneView ? t("Assignment") : t("Lane")}</dt>
-          <dd className="m-0 text-ink-200">
-            {laneView
-              ? `${laneView.agent} · ${laneView.state}`
-              : hosted
-                ? hostedAssignmentText(detail, t)
-                : lane === null
-                  ? laneLoading
-                    ? t("Checking lane…")
-                    : t("Lane state unavailable")
-                  : t("No lane yet")}
-          </dd>
-        </dl>
         {hosted && !laneView && latestAssignment && (
           <HostedLocalAssignmentCard
             issueId={detail.id}
@@ -450,200 +273,179 @@ export function WorkResult({
         )}
       </section>
 
-      <section className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-ink-850">
-          <div className="flex flex-wrap items-center gap-3 min-w-0">
-            <h2 className="text-cardtitle font-semibold text-ink-100 m-0">
-              {t("Description")}
-            </h2>
-            {progress !== null && checklistVisible && (
-              <button
-                type="button"
-                className="inline-flex items-center gap-2 text-label text-ink-400 hover:text-ink-200 bg-transparent border-0 p-0 cursor-pointer"
-                aria-label={`${t("Acceptance checks")}: ${progress}`}
-                onClick={openChecklist}
-              >
-                <span className="issue-progress-track" aria-hidden="true">
-                  <span className="issue-progress-fill" style={{ width: `${checkPct}%` }} />
-                </span>
-                <span className="num">{formatNumber(checksDone)}/{formatNumber(checksTotal)}</span>
-              </button>
-            )}
-          </div>
-          {canEditDescription && onEditDescription && checklistVisible && (
+      <section className="issue-card grid grid-cols-[minmax(0,1fr)] gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-ink-850">
+          <h2 className="text-cardtitle font-semibold text-ink-100 m-0">
+            {t("Brief & Scope")}
+          </h2>
+          {canEditDescription && onEditDescription && checklistVisible && hasBrief && (
             <Button size="sm" variant="ghost" onClick={onEditDescription}>
               {t("Edit")}
             </Button>
           )}
         </div>
-        <div ref={briefRef} className="issue-description issue-reader min-w-0 max-w-[82ch] text-body text-ink-300">
-          {children}
-        </div>
-      </section>
-
-      <section className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-cardtitle font-semibold text-ink-100 m-0">
-            {t("Result")}
-          </h2>
-          {latest && (
-            <span
-              className={`chip ${
-                latest.kind === "blocked" || latest.error
-                  ? "bg-warn/15 text-warn"
-                  : "bg-info/15 text-info"
-              }`}
-            >
-              {latest.kind === "done"
-                ? t("Worker reported done")
-                : latest.kind === "question"
-                  ? t("Worker asked a question")
-                  : latest.kind === "blocked"
-                    ? t("Worker reported blocked")
-                    : `${t("Report")}: ${latest.kind ?? "report"}`}
-            </span>
-          )}
-        </div>
-        {latest ? (
-          <>
-            <p className="text-secondary text-ink-300 m-0">
-              {`${latest.agent ?? t("unknown agent")}${
-                workerOwn ? ` (${t("the bound agent")})` : ""
-              }${latest.at ? ` · ${fmtTime(latest.at)}` : ""}`}
-            </p>
-            {latest.body && (
-              <div className="issue-reader max-w-[84ch] text-secondary text-ink-300">
-                <Md text={latest.body} onOpen={onOpen} />
-              </div>
-            )}
-            {latest.error && <p className="text-fail m-0">{latest.error}</p>}
-          </>
-        ) : latestAssignment && (latestAssignment.text || latestAssignment.deliverable) ? (
-          <>
-            <p className="text-secondary text-ink-300 m-0">
-              <bdi>{isolate(latestAssignment.target ?? detail.owner ?? t("Assigned"))}</bdi>
-              {` · ${t(latestAssignment.state)}${
-                latestAssignment.updated_at ? ` · ${fmtTime(latestAssignment.updated_at)}` : ""
-              }`}
-            </p>
-            {latestAssignment.text && (
-              <div className="issue-reader max-w-[84ch] text-secondary text-ink-300">
-                <Md text={latestAssignment.text} onOpen={onOpen} />
-              </div>
-            )}
-            {latestAssignment.deliverable && (latestAssignment.deliverable.ref || latestAssignment.deliverable.title) && (
-              <p className="text-secondary text-ink-200 m-0">
-                {`${t("Deliverable")}: `}
-                {latestAssignment.deliverable.type === "link" && latestAssignment.deliverable.ref ? (
-                  <SafeLink className="lnk" href={latestAssignment.deliverable.ref}>
-                    {latestAssignment.deliverable.title ?? latestAssignment.deliverable.ref}
-                  </SafeLink>
-                ) : (
-                  <bdi>
-                    {isolate(
-                      latestAssignment.deliverable.title
-                        ? `${latestAssignment.deliverable.title}${
-                            latestAssignment.deliverable.ref ? ` (${latestAssignment.deliverable.ref})` : ""
-                          }`
-                        : latestAssignment.deliverable.ref,
-                    )}
-                  </bdi>
-                )}
-              </p>
-            )}
-          </>
-        ) : !approvalActive ? (
-          <p className="text-secondary text-ink-400 m-0">
-            {t("No worker report recorded yet.")}
-          </p>
-        ) : null}
-        {(pr || latest?.pr || deploys.length > 0) && (
-          <ul className="issue-output-links m-0 p-0 grid gap-1.5">
-            {pr?.href && (
-              <li className="num">
-                <SafeLink className="lnk" href={pr.href}>
-                  {pr.label}
-                </SafeLink>
-              </li>
-            )}
-            {pr && !pr.href && (
-              <li className="text-ink-400">{`${pr.label} — ${t("this reference has no URL")}`}</li>
-            )}
-            {latest?.pr && latest.pr !== pr?.href && (
-              <li className="num">
-                <SafeLink className="lnk" href={latest.pr}>
-                  {`${t("Pull request")} (${t("from the worker report")})`}
-                </SafeLink>
-              </li>
-            )}
-            {deploys.map((r, i) => (
-              <li key={`dep-${i}`} className="num">
-                <SafeLink className="lnk" href={r.url}>
-                  {r.label ?? r.url ?? r.kind}
-                </SafeLink>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          {laneView && (
-            <Button variant="primary" disabled={feedbackBlocked} onClick={() => onCompose("instruct")}>
-              {t("Leave feedback in the conversation")}
-            </Button>
-          )}
-          <Link className="lnk text-secondary" href={tabHref("evidence")}>
-            {totalFilesAndLinks > 0
-              ? `${t("Files & Links")} (${formatNumber(totalFilesAndLinks)})`
-              : t("Open Files & Links")}
-          </Link>
-        </div>
-        {laneView && composerBlocked(laneView.state) && (
-          <p className="text-secondary text-ink-400 m-0">
-            {t("Feedback is unavailable for this lane state. Open Conversation to read its history; recovery controls, when available, are on the lane card.")}
-          </p>
-        )}
-        {(latest || (latestAssignment && (latestAssignment.text || latestAssignment.deliverable))) && (
-          <p className="text-micro text-ink-500 m-0">
-            {codeDelivery
-              ? t("A worker report is the agent's own statement — not operator approval, not a merge, not a deployment.")
-              : t("A worker report is the agent's own statement — not operator approval.")}
-          </p>
-        )}
-      </section>
-
-      <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-labelledby={verificationId}>
-        <h2 id={verificationId} tabIndex={-1} className="text-cardtitle font-semibold text-ink-100 m-0">
-          {t("Verification")}
-        </h2>
-        {!latest &&
-        !(latestAssignment && (latestAssignment.text || latestAssignment.deliverable)) &&
-        !verdict &&
-        merge.kind === "none" &&
-        deploys.length === 0 &&
-        approvalHeads.length === 0 &&
-        stagedMatches.length === 0 &&
-        linkedRows.length === 0 &&
-        checksTotal === 0 ? (
-          <p className="text-secondary text-ink-400 m-0">
-            {t("No verification runs or approvals recorded yet.")}
-          </p>
+        {!checklistVisible ? (
+          children
+        ) : hasBrief ? (
+          <div className="issue-description issue-reader min-w-0 max-w-[82ch] text-body text-ink-300">
+            <Md text={brief} onOpen={onOpen} />
+          </div>
         ) : (
-          <ul className="issue-checks m-0 p-0 grid gap-2.5">
-            {rows.map((row) => (
-              <li key={row.title} className="flex gap-2.5 items-start">
-                <span
-                  className={`issue-check-dot mt-1.5 ${TONE_DOT[row.tone]}`}
-                  aria-hidden="true"
-                />
-                <div className="min-w-0">
-                  <strong className="text-ink-200">{row.title}</strong>
-                  <div className="text-secondary text-ink-400 m-0">{row.detail}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-secondary text-ink-500">
+            <span>{t("No brief added yet.")}</span>
+            {canEditDescription && onEditDescription && (
+              <Button size="sm" variant="ghost" onClick={onEditDescription}>
+                {t("Add brief")}
+              </Button>
+            )}
+          </div>
+        )}
+      </section>
+
+      {items.length > 0 && checklistVisible && (
+        <section
+          ref={checklistRef}
+          id={checklistId}
+          tabIndex={-1}
+          className="issue-card grid grid-cols-[minmax(0,1fr)] gap-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-cardtitle font-semibold text-ink-100 m-0">
+              {codeDelivery ? t("Acceptance checklist") : t("Deliverable checklist")}
+            </h2>
+            <div className="inline-flex items-center gap-2 text-label text-ink-400">
+              <span className="num">
+                {formatNumber(effectiveDone)} / {formatNumber(effectiveTotal)}
+              </span>
+              <span className="issue-progress-track" aria-hidden="true">
+                <span className="issue-progress-fill" style={{ width: `${checkPct}%` }} />
+              </span>
+            </div>
+          </div>
+          <ul className="issue-check-list m-0 p-0 list-none grid gap-2">
+            {items.map((item, idx) => (
+              <li
+                key={`${idx}-${item.text}`}
+                className={`issue-check-row ${item.checked ? "issue-check-row-done" : ""}`.trim()}
+              >
+                <span className="issue-check-box" aria-hidden="true">
+                  {item.checked ? <IconCheck size={12} /> : null}
+                </span>
+                <div className="issue-check-text min-w-0 flex-1 text-secondary">
+                  <Md text={item.text} onOpen={onOpen} />
                 </div>
+                <span className="sr-only">{item.checked ? t("Checked") : t("Unchecked")}</span>
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
+
+      {hasResultContent && (
+        <section className="issue-card grid grid-cols-[minmax(0,1fr)] gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-cardtitle font-semibold text-ink-100 m-0">
+              {t("Result")}
+            </h2>
+            {latest && (
+              <span
+                className={`chip ${
+                  latest.kind === "blocked" || latest.error
+                    ? "bg-warn/15 text-warn"
+                    : "bg-info/15 text-info"
+                }`}
+              >
+                {latest.kind === "done"
+                  ? t("Worker reported done")
+                  : latest.kind === "question"
+                    ? t("Worker asked a question")
+                    : latest.kind === "blocked"
+                      ? t("Worker reported blocked")
+                      : `${t("Report")}: ${latest.kind ?? "report"}`}
+              </span>
+            )}
+          </div>
+          {latest ? (
+            <>
+              <p className="text-secondary text-ink-300 m-0">
+                {`${latest.agent ?? t("unknown agent")}${
+                  workerOwn ? ` (${t("the bound agent")})` : ""
+                }${latest.at ? ` · ${fmtTime(latest.at)}` : ""}`}
+              </p>
+              {latest.body && (
+                <div className="issue-reader max-w-[84ch] text-secondary text-ink-300">
+                  <Md text={latest.body} onOpen={onOpen} />
+                </div>
+              )}
+              {latest.error && <p className="text-fail m-0">{latest.error}</p>}
+            </>
+          ) : latestAssignment && (latestAssignment.text || latestAssignment.deliverable) ? (
+            <>
+              <p className="text-secondary text-ink-300 m-0">
+                <bdi>{isolate(latestAssignment.target ?? detail.owner ?? t("Assigned"))}</bdi>
+                {` · ${t(latestAssignment.state)}${
+                  latestAssignment.updated_at ? ` · ${fmtTime(latestAssignment.updated_at)}` : ""
+                }`}
+              </p>
+              {latestAssignment.text && (
+                <div className="issue-reader max-w-[84ch] text-secondary text-ink-300">
+                  <Md text={latestAssignment.text} onOpen={onOpen} />
+                </div>
+              )}
+              {latestAssignment.deliverable && (latestAssignment.deliverable.ref || latestAssignment.deliverable.title) && (
+                <p className="text-secondary text-ink-200 m-0">
+                  {`${t("Deliverable")}: `}
+                  {latestAssignment.deliverable.type === "link" && latestAssignment.deliverable.ref ? (
+                    <SafeLink className="lnk" href={latestAssignment.deliverable.ref}>
+                      {latestAssignment.deliverable.title ?? latestAssignment.deliverable.ref}
+                    </SafeLink>
+                  ) : (
+                    <bdi>
+                      {isolate(
+                        latestAssignment.deliverable.title
+                          ? `${latestAssignment.deliverable.title}${
+                              latestAssignment.deliverable.ref ? ` (${latestAssignment.deliverable.ref})` : ""
+                            }`
+                          : latestAssignment.deliverable.ref,
+                      )}
+                    </bdi>
+                  )}
+                </p>
+              )}
+            </>
+          ) : null}
+          {deploys.length > 0 && (
+            <ul className="issue-output-links m-0 p-0 grid gap-1.5">
+              {deploys.map((r, i) => (
+                <li key={`dep-${i}`} className="num">
+                  <SafeLink className="lnk" href={r.url}>
+                    {r.label ?? r.url ?? r.kind}
+                  </SafeLink>
+                </li>
+              ))}
+            </ul>
+          )}
+          {laneView && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" disabled={feedbackBlocked} onClick={() => onCompose("instruct")}>
+                {t("Leave feedback in the conversation")}
+              </Button>
+            </div>
+          )}
+          {laneView && composerBlocked(laneView.state) && (
+            <p className="text-secondary text-ink-400 m-0">
+              {t("Feedback is unavailable for this lane state. Open Conversation to read its history; recovery controls, when available, are on the lane card.")}
+            </p>
+          )}
+          {(latest || (latestAssignment && (latestAssignment.text || latestAssignment.deliverable))) && (
+            <p className="text-micro text-ink-500 m-0">
+              {codeDelivery
+                ? t("A worker report is the agent's own statement — not operator approval, not a merge, not a deployment.")
+                : t("A worker report is the agent's own statement — not operator approval.")}
+            </p>
+          )}
+        </section>
+      )}
     </div>
   );
 }

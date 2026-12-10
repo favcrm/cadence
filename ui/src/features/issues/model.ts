@@ -171,14 +171,10 @@ function checkboxItem(line: string): AcceptanceItem | null {
   return body ? { text: body, checked } : null;
 }
 
-/**
- * Checkboxes under the single level-two `Acceptance` heading.
- * A duplicate heading, a fence, or an empty stub (`- [ ]`) is not an item.
- * Mirrors `acceptance_items` in `src/issue/parse.rs`.
- */
-export function acceptanceItems(body: string): AcceptanceItem[] {
-  const lines = body.split(/\r?\n/);
-  const sections: { start: number; end: number }[] = [];
+function findAcceptanceSection(
+  lines: readonly string[],
+): { headingLine: number; start: number; end: number } | null {
+  const sections: { headingLine: number; start: number; end: number }[] = [];
   let current: number | null = null;
   let fence: { marker: string; count: number } | null = null;
   for (let i = 0; i < lines.length; i++) {
@@ -196,13 +192,16 @@ export function acceptanceItems(body: string): AcceptanceItem[] {
       current = null;
     }
     if (h.level === 2 && h.title.toLowerCase() === "acceptance") {
-      sections.push({ start: i + 1, end: lines.length });
+      sections.push({ headingLine: i, start: i + 1, end: lines.length });
       current = sections.length - 1;
     }
   }
-  if (sections.length !== 1) return [];
-  const slice = lines.slice(sections[0].start, sections[0].end);
+  return sections.length === 1 ? sections[0] : null;
+}
+
+function scanAcceptanceSlice(slice: readonly string[]): { items: AcceptanceItem[]; keptLines: string[] } {
   const items: AcceptanceItem[] = [];
+  const keptLines: string[] = [];
   let open: { marker: string; count: number } | null = null;
   for (const line of slice) {
     const marker = fenceMarker(line);
@@ -210,13 +209,59 @@ export function acceptanceItems(body: string): AcceptanceItem[] {
       if (open && open.marker === marker.marker && isClosingFence(line, open.marker, open.count)) {
         open = null;
       } else if (!open) open = marker;
+      keptLines.push(line);
       continue;
     }
-    if (open) continue;
+    if (open) {
+      keptLines.push(line);
+      continue;
+    }
     const item = checkboxItem(line);
     if (item) items.push(item);
+    else keptLines.push(line);
   }
-  return items;
+  return { items, keptLines };
+}
+
+/**
+ * Checkboxes under the single level-two `Acceptance` heading.
+ * A duplicate heading, a fence, or an empty stub (`- [ ]`) is not an item.
+ * Mirrors `acceptance_items` in `src/issue/parse.rs`.
+ */
+export function acceptanceItems(body: string): AcceptanceItem[] {
+  const lines = body.split(/\r?\n/);
+  const section = findAcceptanceSection(lines);
+  if (!section) return [];
+  return scanAcceptanceSlice(lines.slice(section.start, section.end)).items;
+}
+
+/**
+ * Split the markdown body into the prose brief and extracted `## Acceptance` items.
+ * Preserves non-checkbox prose and fenced blocks inside `## Acceptance`, and strips
+ * a redundant leading title when `title` is supplied.
+ */
+export function splitBriefAndAcceptance(
+  body: string,
+  title?: string,
+): { brief: string; items: AcceptanceItem[] } {
+  const withTitle = (raw: string) => (title ? stripDuplicateLeadTitle(raw, title) : raw).trim();
+  const lines = body.split(/\r?\n/);
+  const section = findAcceptanceSection(lines);
+  if (!section) {
+    return { brief: withTitle(body), items: [] };
+  }
+  const { items, keptLines } = scanAcceptanceSlice(lines.slice(section.start, section.end));
+  if (items.length === 0) {
+    return { brief: withTitle(body), items: [] };
+  }
+  const hasKeptContent = keptLines.some((line) => line.trim() !== "");
+  const before = lines.slice(0, section.headingLine);
+  const after = lines.slice(section.end);
+  const merged = hasKeptContent
+    ? [...before, lines[section.headingLine], ...keptLines, ...after]
+    : [...before, ...after];
+  const collapsed = merged.join("\n").replace(/\n{3,}/g, "\n\n");
+  return { brief: withTitle(collapsed), items };
 }
 
 export const NO_ACCEPTANCE =
@@ -239,6 +284,14 @@ export function prRef(refs: Ref[]): PrRef | null {
   const fromUrl = ref.url?.match(/\/pull\/(\d+)/);
   const label = ref.label ?? (fromUrl ? `PR #${fromUrl[1]}` : "PR");
   return { label, href: ref.url ?? null };
+}
+
+export function prNumberBadge(pr: PrRef | null): string | undefined {
+  if (!pr) return undefined;
+  const fromUrl = pr.href?.match(/\/pull\/(\d+)/);
+  if (fromUrl) return `#${fromUrl[1]}`;
+  const fromLabel = pr.label.match(/#(\d+)/);
+  return fromLabel ? `#${fromLabel[1]}` : undefined;
 }
 
 /** First plain line of the body, for the peek. Titles and this line render as text. */

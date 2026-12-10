@@ -32,6 +32,7 @@ export function Links({
   const { t } = useLocale();
   const [kind, setKind] = useState("relates");
   const [target, setTarget] = useState("");
+  const [showForm, setShowForm] = useState(false);
   const rows = shownLinks(detail.links, detail.relates);
   const unlink = (unlinkKind: string, targetId: string) => {
     api
@@ -40,50 +41,62 @@ export function Links({
       .catch((err) => onError(err, "unlink"));
   };
   return (
-    <section className="grid grid-cols-[minmax(0,1fr)] gap-2" aria-label={t("Relations")}>
-      <h2 className="text-cardtitle font-semibold text-ink-100 m-0">{t("Relations")}</h2>
-      {rows.length === 0 && (
+    <section className="issue-rail-card grid grid-cols-[minmax(0,1fr)] gap-2.5" aria-label={t("Relations")}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-cardtitle font-semibold text-ink-100 m-0">{t("Relations")}</h2>
+        {!readOnly && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setShowForm((v) => !v)}
+          >
+            {t(showForm ? "Cancel" : "+ Add")}
+          </Button>
+        )}
+      </div>
+      {rows.length === 0 ? (
         <p className="text-secondary text-ink-500 m-0">{t("No ticket relations yet.")}</p>
-      )}
-      <dl className="issue-link-list m-0">
-        {rows.map((row) => (
-          <div key={`${row.label}-${row.id}`} className="contents">
-            <dt className="text-label text-ink-400">{t(row.label)}</dt>
-            <dd className="text-secondary m-0 min-w-0 flex items-start gap-1.5">
-              <span className="min-w-0">
+      ) : (
+        <ul className="m-0 p-0 list-none grid gap-2">
+          {rows.map((row) => (
+            <li key={`${row.label}-${row.id}`} className="issue-relation-card">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-micro uppercase tracking-wider text-ink-400">
+                  {t(row.label)}
+                  {row.status ? ` · ${t(row.status)}` : ""}
+                </span>
+                {row.unlinkKind && !readOnly && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="shrink-0 -mr-1 -my-1"
+                    aria-label={`Unlink ${row.label} ${row.id}`}
+                    title={t("Remove this link")}
+                    onClick={() => unlink(row.unlinkKind!, row.id)}
+                  >
+                    <IconClose />
+                  </Button>
+                )}
+              </div>
+              <div className="text-secondary text-ink-200 min-w-0">
                 {row.missing ? (
                   <span className="num text-ink-500">{row.id}</span>
                 ) : (
-                  <Link className="lnk num" href={hrefFor(row.id)}>
+                  <Link className="lnk num font-medium" href={hrefFor(row.id)}>
                     {row.id}
                   </Link>
                 )}
                 {row.title ? (
-                  <span className="text-ink-400"> · {row.title}</span>
+                  <span className="text-ink-300">{` ${row.title}`}</span>
                 ) : null}
-                {row.status ? (
-                  <span className="text-ink-500">{` (${t(row.status)})`}</span>
-                ) : null}
-              </span>
-              {row.unlinkKind && !readOnly && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="ml-auto shrink-0"
-                  aria-label={`Unlink ${row.label} ${row.id}`}
-                  title={t("Remove this link")}
-                  onClick={() => unlink(row.unlinkKind!, row.id)}
-                >
-                  <IconClose />
-                </Button>
-              )}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {!readOnly && (
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!readOnly && showForm && (
         <form noValidate
-          className="issue-link-form"
+          className="issue-link-form pt-1"
           onSubmit={(e) => {
             e.preventDefault();
             const trimmed = target.trim();
@@ -93,6 +106,7 @@ export function Links({
               .then((r) => {
                 onWrite(r, `${detail.id} ${kind} ${trimmed}`);
                 setTarget("");
+                setShowForm(false);
               })
               .catch((err) => onError(err, "link"));
           }}
