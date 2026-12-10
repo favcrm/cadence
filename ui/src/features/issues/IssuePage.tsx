@@ -26,6 +26,7 @@ import { LaneConversation } from "./LaneConversation";
 import { Activity } from "./Activity";
 import { PrPanel } from "./PrPanel";
 import { Evidence } from "./Evidence";
+import { TenderReviewCard } from "./TenderReviewCard";
 import { Fields } from "./Fields";
 import { PRIORITY_CHIP, STATUS_CHIP } from "./chips";
 import { SubTasksSection } from "./SubTasksSection";
@@ -360,6 +361,7 @@ function PageBody({
   const fenced = laneFenceBanner(lane?.lane?.state);
   const images = useMemo(() => detail.artifacts.filter((f) => IMG.test(f.name)), [detail.artifacts]);
   const files = useMemo(() => detail.artifacts.filter((f) => !IMG.test(f.name)), [detail.artifacts]);
+  const hasTenderReview = hosted === true && files.some((file) => /-internal-review\.html$/i.test(file.name));
   const activityCount = detail.activity.length > 0 ? detail.activity.length : detail.comments.length;
   const filesLinksCount = images.length + files.length + dedupedLinks.length;
   const [compose, setCompose] = useState<"ask" | "instruct">("ask");
@@ -664,6 +666,11 @@ function PageBody({
           )}
           {activeTab === "overview" && (
             <>
+              {hasTenderReview && (
+                <TenderReviewCard key={id} id={id} files={files} readOnly={readOnly}
+                  evidenceHref={tabHref("evidence")} onWrite={onWrite}
+                  onRefresh={() => void resources.issue(id).invalidate()} />
+              )}
               {!hideStandaloneDeliverable && !workbenchActive && (
                 <DeliverableCard
                   issue={detail}
@@ -773,16 +780,23 @@ function PageBody({
             />
           )}
           {activeTab === "evidence" && (
-            <Evidence
-              id={id}
-              images={images}
-              files={files}
-              refs={detail.refs}
-              readOnly={readOnly}
-              managedFiles={managedFiles}
-              onWrite={onWrite}
-              onError={onError}
-            />
+            <>
+              {hasTenderReview && (
+                <TenderReviewCard key={id} id={id} files={files} readOnly={readOnly}
+                  evidenceHref={tabHref("evidence")} onWrite={onWrite}
+                  onRefresh={() => void resources.issue(id).invalidate()} />
+              )}
+              <Evidence
+                id={id}
+                images={images}
+                files={files}
+                refs={detail.refs}
+                readOnly={readOnly}
+                managedFiles={managedFiles}
+                onWrite={onWrite}
+                onError={onError}
+              />
+            </>
           )}
         </main>
         {!approveWorkbenchOpen && (
