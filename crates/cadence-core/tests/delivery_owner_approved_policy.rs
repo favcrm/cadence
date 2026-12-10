@@ -15,7 +15,7 @@
 //! fail until the change lands).
 use cadence_core::delivery::{self, digest};
 use cadence_core::evaluate;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 // ---- fixtures --------------------------------------------------------
 

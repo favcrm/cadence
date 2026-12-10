@@ -47,9 +47,9 @@
 //! envelope, builds the envelope ([`crate::agent_form::compile`]) and runs
 //! the same check, so its value is the check's plus the `form`.
 
-use crate::app_compat::{parse_requires, Compat, ContractStage, HostContracts, SemVer};
+use crate::app_compat::{Compat, ContractStage, HostContracts, SemVer, parse_requires};
 use crate::app_screen_decl::{
-    validate_facts, validate_facts_asset_integrity, ScreenAssetFact, MAX_SCREENS,
+    MAX_SCREENS, ScreenAssetFact, validate_facts, validate_facts_asset_integrity,
 };
 use crate::frontmatter::split_front;
 use crate::issue::{self, ReadinessInput, ReadinessValue, ValidateInput, ValidateValue};
@@ -1017,14 +1017,14 @@ fn valid_contract_name(name: &str) -> bool {
 /// names the resolved policy beside the requirements so a reader can see which
 /// policy produced the class.
 fn delivery_requirements_value(input: &DeliveryRequirementsInput) -> Result<Value, Refusal> {
-    use crate::delivery::{effective, parse, section_front, Approved};
+    use crate::delivery::{Approved, effective, parse, section_front};
 
     let text = match (&input.policy, &input.policy_section) {
         (Some(_), Some(_)) => {
             return Err(refuse(
                 Code::InvalidCommand,
                 "policy contradicts a supplied policy_section".to_string(),
-            ))
+            ));
         }
         (Some(text), None) => Some(text.clone()),
         (None, Some(section)) => Some(section_front(section)),
@@ -1268,7 +1268,7 @@ mod tests {
     #[test]
     fn delivery_requirements_op_matches_the_native_evaluator() {
         use crate::delivery::{default_policy, effective};
-        use crate::delivery_requirements::{classify, TrustedLists};
+        use crate::delivery_requirements::{TrustedLists, classify};
 
         let request = |input: Value| {
             serde_json::to_vec(&serde_json::json!({

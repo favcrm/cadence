@@ -1092,15 +1092,14 @@ fn validate_views(views: &[ScreenView], nav: Option<&ScreenNavigation>) -> Resul
             return Err(Error::rejected("view section is not declared"));
         }
         // The route's record id grammar (`[a-z0-9_-]{1,64}`).
-        if let Some(record) = &view.record_id {
-            if record.is_empty()
+        if let Some(record) = &view.record_id
+            && (record.is_empty()
                 || record.len() > 64
                 || !record.bytes().all(|b| {
                     b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
-                })
-            {
-                return Err(Error::rejected("invalid view record_id"));
-            }
+                }))
+        {
+            return Err(Error::rejected("invalid view record_id"));
         }
         if view.params.len() > MAX_VIEW_PARAMS {
             return Err(Error::rejected(format!(
@@ -1162,15 +1161,15 @@ fn validate_views(views: &[ScreenView], nav: Option<&ScreenNavigation>) -> Resul
             {
                 return Err(Error::rejected("view card cannot be empty"));
             }
-            if let Some(title) = &card.title {
-                if !valid_card_locale_map(title, MAX_VIEW_CARD_TITLE) {
-                    return Err(Error::rejected("invalid view card title"));
-                }
+            if let Some(title) = &card.title
+                && !valid_card_locale_map(title, MAX_VIEW_CARD_TITLE)
+            {
+                return Err(Error::rejected("invalid view card title"));
             }
-            if let Some(subtitle) = &card.subtitle {
-                if !valid_card_locale_map(subtitle, MAX_VIEW_CARD_SUBTITLE) {
-                    return Err(Error::rejected("invalid view card subtitle"));
-                }
+            if let Some(subtitle) = &card.subtitle
+                && !valid_card_locale_map(subtitle, MAX_VIEW_CARD_SUBTITLE)
+            {
+                return Err(Error::rejected("invalid view card subtitle"));
             }
             if let Some(fields) = &card.fields {
                 if fields.is_empty() || fields.len() > MAX_VIEW_CARD_FIELDS {
@@ -1957,7 +1956,7 @@ where
             return Err(Error::rejected(format!(
                 "contract {other:?} — the only accepted contracts are \
                  {CONTRACT_V1:?} and {CONTRACT_V2:?}",
-            )))
+            )));
         }
     };
     if !valid_tag(&decl.app) {
@@ -2032,16 +2031,15 @@ where
             "host_contract and tools require contract app-screens/v2",
         ));
     }
-    if let Some(host) = &decl.host_contract {
-        if host != HOST_CONTRACT_ACTIONS
-            && host != HOST_CONTRACT_MEDIA
-            && host != HOST_CONTRACT_RECORDS
-        {
-            return Err(Error::rejected(format!(
-                "host_contract {host:?} — the only served contracts are \
+    if let Some(host) = &decl.host_contract
+        && host != HOST_CONTRACT_ACTIONS
+        && host != HOST_CONTRACT_MEDIA
+        && host != HOST_CONTRACT_RECORDS
+    {
+        return Err(Error::rejected(format!(
+            "host_contract {host:?} — the only served contracts are \
                  {HOST_CONTRACT_ACTIONS:?}, {HOST_CONTRACT_MEDIA:?} and {HOST_CONTRACT_RECORDS:?}",
-            )));
-        }
+        )));
     }
     // A screen that declares tools or a may-method must pin the host
     // contract it was built against; the pin alone grants nothing.
@@ -2226,7 +2224,7 @@ fn check_media(name: &str, media_type: &str) -> Result<()> {
         _ => {
             return Err(Error::rejected(format!(
                 "asset name {name:?} has no mapped media type"
-            )))
+            )));
         }
     };
     if media_type != want {
@@ -2910,11 +2908,13 @@ mod tests {
             assert!(validate_map(&m, &bodies).is_err(), "{bad_i18n}");
         }
         for bad_lbl in [r#""   ""#, r#""Bad\u2029Label""#] {
-            assert!(validate_map(
-                &base_manifest(&format!(r#"[{{"id":"c","label":{bad_lbl}}}]"#)),
-                &bodies
-            )
-            .is_err());
+            assert!(
+                validate_map(
+                    &base_manifest(&format!(r#"[{{"id":"c","label":{bad_lbl}}}]"#)),
+                    &bodies
+                )
+                .is_err()
+            );
         }
 
         for reserved in ["ctx", "generation", "digest", "proof"] {
@@ -2933,13 +2933,15 @@ mod tests {
             .map(|i| format!(r#""en-x{i}":{{"label":"S"}}"#))
             .collect::<Vec<_>>()
             .join(",");
-        assert!(validate_map(
-            &base_manifest(&format!(
-                r#"[{{"id":"customers","label":"C","i18n":{{{many}}}}}]"#
-            )),
-            &bodies
-        )
-        .is_err());
+        assert!(
+            validate_map(
+                &base_manifest(&format!(
+                    r#"[{{"id":"customers","label":"C","i18n":{{{many}}}}}]"#
+                )),
+                &bodies
+            )
+            .is_err()
+        );
     }
     /// CAD-2555: a records-contract manifest with navigation sections
     /// `customers` and `reports`, and `views` spliced in verbatim.

@@ -1,10 +1,10 @@
 //! CAD-2386: a repository that declares no trusted lists. `classify_without_lists`
 //! answers the lean default (one combined review, operator approval, full checks)
 //! for any path; a custom policy or incomplete evidence keeps the strict floor.
-use cadence_core::delivery::{default_policy, digest, Resolved};
+use cadence_core::delivery::{Resolved, default_policy, digest};
 use cadence_core::delivery_requirements::{
-    change, classify, classify_without_lists, default_resolved, Activation, DeliveryClass,
-    ReviewKind, TrustedLists,
+    Activation, DeliveryClass, ReviewKind, TrustedLists, change, classify, classify_without_lists,
+    default_resolved,
 };
 
 fn m(path: &str) -> cadence_core::delivery_requirements::Change {

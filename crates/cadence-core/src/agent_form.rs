@@ -24,7 +24,7 @@
 //! the result still goes through [`check`], which refuses an input whose
 //! `value` is not a `{"@path"}` binding.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
@@ -1418,9 +1418,11 @@ mod tests {
         refused(&v, "takes 1-40 components");
 
         let mut v = weekly();
-        components(&mut v)[3]["options"] = json!((0..13)
-            .map(|i| json!({"label": format!("o{i}"), "value": format!("o{i}")}))
-            .collect::<Vec<_>>());
+        components(&mut v)[3]["options"] = json!(
+            (0..13)
+                .map(|i| json!({"label": format!("o{i}"), "value": format!("o{i}")}))
+                .collect::<Vec<_>>()
+        );
         refused(&v, "/options: takes 1-12 entries");
 
         let mut v = weekly();
@@ -1472,19 +1474,26 @@ mod tests {
         spec_refused(&v, "spec /fields/1/options/1/value: 's' is used twice");
         let mut v = spec();
         v["fields"][0]["placeholder"] = json!("x\ny");
-        spec_refused(&v, "spec /fields/0/placeholder: must not carry control, bidi or (outside body text) newline characters");
+        spec_refused(
+            &v,
+            "spec /fields/0/placeholder: must not carry control, bidi or (outside body text) newline characters",
+        );
         let mut v = spec();
         v["fields"][2]["type"] = json!("slider");
-        assert!(compile(&v)
-            .unwrap_err()
-            .to_string()
-            .starts_with("spec /fields/2/type: must be one of"));
+        assert!(
+            compile(&v)
+                .unwrap_err()
+                .to_string()
+                .starts_with("spec /fields/2/type: must be one of")
+        );
         let mut v = spec();
         v["title"] = json!("a\nb");
-        assert!(compile(&v)
-            .unwrap_err()
-            .to_string()
-            .starts_with("spec /title:"));
+        assert!(
+            compile(&v)
+                .unwrap_err()
+                .to_string()
+                .starts_with("spec /title:")
+        );
         spec_refused(&json!({"fields": []}), "spec /fields: takes 1-12 entries");
         spec_refused(&json!({}), "spec /fields: is required");
     }

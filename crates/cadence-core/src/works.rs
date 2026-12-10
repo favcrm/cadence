@@ -12,8 +12,8 @@
 //! state, revision CAS, idempotency, nonces and audit stay host-side: the
 //! host passes the state it has already proven, and no caller-shaped proof
 //! flag can reach these functions.
-use crate::connection_dispatch::canonical::{canonical_bytes, APP_MATERIAL_DOMAIN};
-use serde_json::{json, Map, Value};
+use crate::connection_dispatch::canonical::{APP_MATERIAL_DOMAIN, canonical_bytes};
+use serde_json::{Map, Value, json};
 
 /// Longest title in UTF-8 bytes.
 pub const TITLE_BYTES: usize = 240;
@@ -221,12 +221,11 @@ pub fn validate_content(kind: &str, content: &Value) -> Result<(), Violation> {
                 if text.trim().is_empty() {
                     return Err(invalid("invalid", "works doc block text is required"));
                 }
-                if kind == "callout" {
-                    if let Some(label) = block.get("label") {
-                        if label.as_str().map(str::trim).is_none_or(str::is_empty) {
-                            return Err(invalid("invalid", "works callout label must be a string"));
-                        }
-                    }
+                if kind == "callout"
+                    && let Some(label) = block.get("label")
+                    && label.as_str().map(str::trim).is_none_or(str::is_empty)
+                {
+                    return Err(invalid("invalid", "works callout label must be a string"));
                 }
             }
         }
@@ -258,10 +257,10 @@ pub fn validate_content(kind: &str, content: &Value) -> Result<(), Violation> {
                         ));
                     }
                 }
-                if let Some(notes) = slide.get("notes") {
-                    if notes.as_str().map(str::trim).is_none_or(str::is_empty) {
-                        return Err(invalid("invalid", "works deck notes must be a string"));
-                    }
+                if let Some(notes) = slide.get("notes")
+                    && notes.as_str().map(str::trim).is_none_or(str::is_empty)
+                {
+                    return Err(invalid("invalid", "works deck notes must be a string"));
                 }
             }
         }
@@ -388,13 +387,13 @@ pub fn review_decision(decision: &str, note: Option<&str>) -> Result<Decision, V
             return Err(invalid(
                 "invalid",
                 "works decision must be approve or changes",
-            ))
+            ));
         }
     };
-    if let Some(note) = note {
-        if note.len() > NOTE_BYTES {
-            return Err(invalid("invalid", "works review note exceeds its bound"));
-        }
+    if let Some(note) = note
+        && note.len() > NOTE_BYTES
+    {
+        return Err(invalid("invalid", "works review note exceeds its bound"));
     }
     Ok(decision)
 }

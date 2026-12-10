@@ -5,7 +5,7 @@
 //! The chain binds the database epoch, a checked sequence and the previous
 //! digest. It never carries plaintext credentials or an unkeyed credential
 //! digest.
-use crate::connection_dispatch::canonical::{material_digest_value, PROTECTED_LEDGER_DOMAIN};
+use crate::connection_dispatch::canonical::{PROTECTED_LEDGER_DOMAIN, material_digest_value};
 use crate::connection_dispatch::dto::{DispatchError, ErrorCodeV1};
 use crate::connection_dispatch::primitives::{Counter, Digest, Ident, Revision};
 use schemars::JsonSchema;
@@ -219,14 +219,13 @@ pub fn verify_ledger_chain_v1(records: &[LedgerRecordV1]) -> Result<LedgerHeadV1
         if record.v != LEDGER_CONTRACT_VERSION || record.sequence.get() == 0 {
             return Err(LedgerError::Malformed);
         }
-        if let Some(previous) = previous_sequence {
-            if record.sequence
+        if let Some(previous) = previous_sequence
+            && record.sequence
                 != previous
                     .checked_next()
                     .map_err(|_| LedgerError::SequenceExhausted)?
-            {
-                return Err(LedgerError::Mismatch);
-            }
+        {
+            return Err(LedgerError::Mismatch);
         }
         if record.previous_digest != previous_digest {
             return Err(LedgerError::Mismatch);

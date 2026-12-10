@@ -1,1 +1,2 @@
-edition = "2021"
+# Deliberately omit `edition` so `cargo fmt` uses each crate's own
+# Cargo.toml edition across mixed 2021 / 2024 workspace crates.

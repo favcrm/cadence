@@ -5,23 +5,23 @@
 //! the exact durable dispatch row plus a new ledger head. The output is DATA:
 //! it never authorizes execution on its own.
 use crate::connection_dispatch::canonical::{
-    exact_byte_digest, material_digest_value, CONNECTION_DISPATCH_DOMAIN,
+    CONNECTION_DISPATCH_DOMAIN, exact_byte_digest, material_digest_value,
 };
 use crate::connection_dispatch::dto::{
-    destination_digest_for, messages_digest, operation_material, validate_agenticos_read_policy_v1,
-    validate_commit_v1, AdmissionRequestV1, AdmissionSnapshotV1, AgentOperationV1,
-    AgenticosReadResultKindV1, AgenticosReadResultV1, ConnectionInvokeV1, CurrencyV1,
-    DispatchCommitV1, DispatchError, DispatchReceiptV1, DispatchStateV1, ErrorCodeV1,
-    ExistingDispatchStatusV1, FrozenCredentialIdentityV1, GrantStateV1, HumanActionRecordV1,
-    OperationKindV1, OutcomeKindV1, OutcomeResultV1, PlanOutcomeV1, PreparedDispatchV1,
-    PrincipalKindV1, ProviderKindV1, ReceiptCostV1, ReceiptErrorV1, ReceiptResultV1,
-    ResolvedDestinationV1, SettlementV1, SmtpAcceptanceClaimV1, SmtpAcceptedV1,
-    SmtpVerificationClaimV1, SmtpVerifiedV1, TextGeneratedV1, ValidatedOutcomeV1,
-    AGENTICOS_PROVIDER_READ_PATH, AGENTICOS_SEARCH_CONSOLE_SLUG, RATE_WINDOW_MS,
+    AGENTICOS_PROVIDER_READ_PATH, AGENTICOS_SEARCH_CONSOLE_SLUG, AdmissionRequestV1,
+    AdmissionSnapshotV1, AgentOperationV1, AgenticosReadResultKindV1, AgenticosReadResultV1,
+    ConnectionInvokeV1, CurrencyV1, DispatchCommitV1, DispatchError, DispatchReceiptV1,
+    DispatchStateV1, ErrorCodeV1, ExistingDispatchStatusV1, FrozenCredentialIdentityV1,
+    GrantStateV1, HumanActionRecordV1, OperationKindV1, OutcomeKindV1, OutcomeResultV1,
+    PlanOutcomeV1, PreparedDispatchV1, PrincipalKindV1, ProviderKindV1, RATE_WINDOW_MS,
+    ReceiptCostV1, ReceiptErrorV1, ReceiptResultV1, ResolvedDestinationV1, SettlementV1,
+    SmtpAcceptanceClaimV1, SmtpAcceptedV1, SmtpVerificationClaimV1, SmtpVerifiedV1,
+    TextGeneratedV1, ValidatedOutcomeV1, destination_digest_for, messages_digest,
+    operation_material, validate_agenticos_read_policy_v1, validate_commit_v1,
 };
 use crate::connection_dispatch::policy::pi_model_decision;
 use crate::connection_dispatch::primitives::{
-    reserve_usd_micros, Counter, Digest, EpochMs, Ident, UsdMicros, UuidV1,
+    Counter, Digest, EpochMs, Ident, UsdMicros, UuidV1, reserve_usd_micros,
 };
 use serde_json::json;
 
@@ -619,12 +619,11 @@ pub fn plan_connection_dispatch_v1(
         }
         return Err(refusal(ErrorCodeV1::IdempotencyConflict));
     }
-    if let (OperationKindV1::TextGenerate, Some(quote)) = (kind, quote) {
-        if snapshot.now_ms.get() >= quote.metadata_expires_ms.get()
-            || snapshot.now_ms.get() < quote.metadata_observed_ms.get()
-        {
-            return Err(refusal(ErrorCodeV1::PriceChanged));
-        }
+    if let (OperationKindV1::TextGenerate, Some(quote)) = (kind, quote)
+        && (snapshot.now_ms.get() >= quote.metadata_expires_ms.get()
+            || snapshot.now_ms.get() < quote.metadata_observed_ms.get())
+    {
+        return Err(refusal(ErrorCodeV1::PriceChanged));
     }
     check_limits(snapshot, facts.reservation, facts.metered)?;
     // No fabricated journal head: the adapter finalizes the immutable binding
@@ -828,14 +827,14 @@ pub fn quote_age_is_current(
 mod agenticos_read_tests {
     use super::*;
     use crate::connection_dispatch::dto::{
-        validate_connection_invoke_v1, AgenticosReadOutcomeV1, AgenticosReadPolicyV1,
-        AgenticosReadPriceV1, AgenticosSearchConsoleReportKindV1, AgenticosSearchConsoleReportV1,
-        ArtifactKindV1, ArtifactV1, CapabilityV1, ConnectionFactsV1, DataScopeV1,
-        DestinationKindV1, EffectClassV1, ExposureFactsV1, ExposureScopeV1, FenceStateV1,
-        LimitSetV1, ManifestV1, NativeBindingKindV1, NativeRuntimeBindingV1, NativeSessionV1,
-        OperationPolicyV1, OwnerLimitsV1, PrincipalBindingV1, RequesterV1, ResolvedDestinationV1,
-        ResolvedMaterialV1, RoleV1, RuntimeBindingV1, RuntimeFactsV1, RuntimeProfileV1,
-        SearchConsoleDimensionV1, UidGrantV1,
+        AgenticosReadOutcomeV1, AgenticosReadPolicyV1, AgenticosReadPriceV1,
+        AgenticosSearchConsoleReportKindV1, AgenticosSearchConsoleReportV1, ArtifactKindV1,
+        ArtifactV1, CapabilityV1, ConnectionFactsV1, DataScopeV1, DestinationKindV1, EffectClassV1,
+        ExposureFactsV1, ExposureScopeV1, FenceStateV1, LimitSetV1, ManifestV1,
+        NativeBindingKindV1, NativeRuntimeBindingV1, NativeSessionV1, OperationPolicyV1,
+        OwnerLimitsV1, PrincipalBindingV1, RequesterV1, ResolvedDestinationV1, ResolvedMaterialV1,
+        RoleV1, RuntimeBindingV1, RuntimeFactsV1, RuntimeProfileV1, SearchConsoleDimensionV1,
+        UidGrantV1, validate_connection_invoke_v1,
     };
     use crate::connection_dispatch::ledger::genesis_ledger_head_v1;
     use crate::connection_dispatch::primitives::{AgentUid, Revision};
@@ -1204,7 +1203,7 @@ mod agenticos_read_tests {
     #[test]
     fn search_console_receipt_and_outcome_validation_rules() {
         use crate::connection_dispatch::dto::{
-            UsageV1, MAX_AGENTICOS_READ_BYTES, MAX_RECEIPT_METADATA_BYTES,
+            MAX_AGENTICOS_READ_BYTES, MAX_RECEIPT_METADATA_BYTES, UsageV1,
         };
 
         let endpoint = "https://api-v2.agenticos.hk/v1/runtime/tools/read";

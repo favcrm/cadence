@@ -8,26 +8,27 @@
 //! No custody crypto export exists in this build. Only the separate
 //! `custody-crypto` build adds `core_custody_*` (see the custody_wasm module).
 use crate::connection_dispatch::canonical::{
-    exact_byte_digest, material_digest_for_domain, parse_strict, ParseError,
+    ParseError, exact_byte_digest, material_digest_for_domain, parse_strict,
 };
-use crate::connection_dispatch::dto::validate_receipt_against_commit;
 use crate::connection_dispatch::dto::AdmissionRequestV1;
+use crate::connection_dispatch::dto::validate_receipt_against_commit;
 use crate::connection_dispatch::dto::{
-    checkpoint_matches_commit, validate_admission_snapshot_v1, validate_commit_v1,
-    validate_connection_invoke_v1, validate_credential_request_v1, validate_dispatch_receipt_v1,
-    validate_manifest_v1, validate_model_quote_v1, validate_session_call_v1, validate_snapshot_v1,
-    validate_verify_connection_v1, CredentialRequestV1, FrozenCredentialIdentityV1, ManifestV1,
-    PreparedDispatchV1, PrincipalBindingV1, SessionCallV1, SnapshotV1, VerifyConnectionV1,
-    MAX_MANAGEMENT_BYTES, MAX_RAW_CREDENTIAL_BYTES, MAX_REFUSAL_BYTES,
+    AdmissionSnapshotV1, CONNECTION_CONTRACT_VERSION, ConnectionInvokeV1, DispatchCommitV1,
+    DispatchError, DispatchReceiptV1, ErrorCodeV1, HumanSmtpVerifyAdmissionV1, ModelQuoteV1,
+    PlanOutcomeV1, ValidatedOutcomeV1,
 };
 use crate::connection_dispatch::dto::{
-    AdmissionSnapshotV1, ConnectionInvokeV1, DispatchCommitV1, DispatchError, DispatchReceiptV1,
-    ErrorCodeV1, HumanSmtpVerifyAdmissionV1, ModelQuoteV1, PlanOutcomeV1, ValidatedOutcomeV1,
-    CONNECTION_CONTRACT_VERSION,
+    CredentialRequestV1, FrozenCredentialIdentityV1, MAX_MANAGEMENT_BYTES,
+    MAX_RAW_CREDENTIAL_BYTES, MAX_REFUSAL_BYTES, ManifestV1, PreparedDispatchV1,
+    PrincipalBindingV1, SessionCallV1, SnapshotV1, VerifyConnectionV1, checkpoint_matches_commit,
+    validate_admission_snapshot_v1, validate_commit_v1, validate_connection_invoke_v1,
+    validate_credential_request_v1, validate_dispatch_receipt_v1, validate_manifest_v1,
+    validate_model_quote_v1, validate_session_call_v1, validate_snapshot_v1,
+    validate_verify_connection_v1,
 };
 use crate::connection_dispatch::ledger::{
-    extend_ledger_v1, genesis_ledger_head_v1, verify_ledger_chain_v1, CheckpointAckV1,
-    CheckpointV1, LedgerHeadV1, LedgerMutationV1, LedgerRecordV1, LedgerWatermarkV1,
+    CheckpointAckV1, CheckpointV1, LedgerHeadV1, LedgerMutationV1, LedgerRecordV1,
+    LedgerWatermarkV1, extend_ledger_v1, genesis_ledger_head_v1, verify_ledger_chain_v1,
 };
 use crate::connection_dispatch::plan::verify_frozen_dispatch_v1;
 use crate::connection_dispatch::plan::{
@@ -35,11 +36,11 @@ use crate::connection_dispatch::plan::{
 };
 use crate::connection_dispatch::primitives::Revision;
 use crate::connection_dispatch::secrets::{KnownSecretV1, ProjectionError};
-use crate::evaluate::{evaluate, refusal_bytes, Code, MAX_INPUT_BYTES};
-use serde::de::DeserializeOwned;
+use crate::evaluate::{Code, MAX_INPUT_BYTES, evaluate, refusal_bytes};
 use serde::Deserialize;
-use serde_json::json;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
+use serde_json::json;
 
 /// Largest single exchange through the Connection entries: a bounded snapshot
 /// (256 KiB) plus one bounded operation (1 MiB) plus the envelope.
@@ -47,7 +48,7 @@ pub const MAX_CONNECTION_EXCHANGE_BYTES: usize = 2 * 1024 * 1024;
 /// Buffer the host may allocate for either entry point.
 pub const MAX_ALLOC_BYTES: usize = MAX_CONNECTION_EXCHANGE_BYTES;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn core_alloc(length: usize) -> *mut u8 {
     if length > MAX_ALLOC_BYTES {
         return std::ptr::null_mut();
@@ -56,22 +57,22 @@ pub extern "C" fn core_alloc(length: usize) -> *mut u8 {
 }
 
 /// Returns `(length << 32) | ptr` of the JSON response.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_evaluate(ptr: *const u8, length: usize) -> u64 {
     let output = if ptr.is_null() || length > MAX_INPUT_BYTES {
         refusal_bytes(Code::InvalidCommand, "invalid input buffer")
     } else {
-        evaluate(std::slice::from_raw_parts(ptr, length))
+        // SAFETY: caller guarantees `[ptr, ptr + length)` is valid readable WASM memory.
+        evaluate(unsafe { std::slice::from_raw_parts(ptr, length) })
     };
     export(output)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_free(ptr: *mut u8, length: usize) {
     if !ptr.is_null() {
-        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-            ptr, length,
-        )));
+        // SAFETY: caller passes a slice pointer/length previously returned by `core_alloc`/`export`.
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, length)) });
     }
 }
 
@@ -253,35 +254,40 @@ unsafe fn exchange(ptr: *const u8, length: usize, handler: fn(&[u8]) -> Vec<u8>)
             ErrorCodeV1::PayloadTooLarge,
         )));
     }
-    export(handler(std::slice::from_raw_parts(ptr, length)))
+    // SAFETY: caller guarantees `[ptr, ptr + length)` is valid readable WASM memory.
+    export(handler(unsafe { std::slice::from_raw_parts(ptr, length) }))
 }
 
 /// Plan one agent invocation from trusted-adapter facts.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_connection_plan_v1(ptr: *const u8, length: usize) -> u64 {
-    exchange(ptr, length, plan_agent)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, plan_agent) }
 }
 
 /// Plan the internal human SMTP verification admission.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_connection_plan_human_verify_v1(
     ptr: *const u8,
     length: usize,
 ) -> u64 {
-    exchange(ptr, length, plan_human_verify)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, plan_human_verify) }
 }
 
 /// Recompute a settlement receipt from the exact durable commit + validated
 /// outcome. The adapter's durable CAS, not this call, guarantees one winner.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_connection_settle_v1(ptr: *const u8, length: usize) -> u64 {
-    exchange(ptr, length, settle)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, settle) }
 }
 
 /// Validate a dispatch receipt, optionally against the commit it claims.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_connection_receipt_v1(ptr: *const u8, length: usize) -> u64 {
-    exchange(ptr, length, receipt)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, receipt) }
 }
 
 // ---------------------------------------------------------------------------
@@ -522,13 +528,15 @@ unsafe fn bounded<'a>(ptr: *const u8, length: usize, max: usize) -> Option<&'a [
     if ptr.is_null() || length > max {
         return None;
     }
-    Some(std::slice::from_raw_parts(ptr, length))
+    // SAFETY: caller guarantees `[ptr, ptr + length)` is valid readable WASM memory.
+    Some(unsafe { std::slice::from_raw_parts(ptr, length) })
 }
 
 /// `sha256:<hex>` of exact bytes (provider body digest).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_exact_byte_digest_v1(ptr: *const u8, length: usize) -> u64 {
-    match bounded(ptr, length, MAX_CONNECTION_EXCHANGE_BYTES) {
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    match unsafe { bounded(ptr, length, MAX_CONNECTION_EXCHANGE_BYTES) } {
         Some(bytes) => export(exact_digest(bytes)),
         None => export(error_bytes(&DispatchError::new(
             ErrorCodeV1::PayloadTooLarge,
@@ -538,17 +546,20 @@ pub unsafe extern "C" fn core_exact_byte_digest_v1(ptr: *const u8, length: usize
 
 /// Canonical material digest for `<domain>\n<json>` (the same extractor the
 /// native app material and ledger use).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_material_digest_v1(
     domain_ptr: *const u8,
     domain_len: usize,
     json_ptr: *const u8,
     json_len: usize,
 ) -> u64 {
-    match (
-        bounded(domain_ptr, domain_len, 128),
-        bounded(json_ptr, json_len, MAX_CONNECTION_EXCHANGE_BYTES),
-    ) {
+    // SAFETY: pointer/length contracts forwarded from the WASM host.
+    match unsafe {
+        (
+            bounded(domain_ptr, domain_len, 128),
+            bounded(json_ptr, json_len, MAX_CONNECTION_EXCHANGE_BYTES),
+        )
+    } {
         (Some(domain), Some(json)) => export(digest_bytes(domain, json)),
         _ => export(error_bytes(&DispatchError::new(
             ErrorCodeV1::PayloadTooLarge,
@@ -557,7 +568,7 @@ pub unsafe extern "C" fn core_material_digest_v1(
 }
 
 /// Body bytes + frozen commit/identity comparison.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_connection_verify_frozen_v1(
     commit_ptr: *const u8,
     commit_len: usize,
@@ -566,11 +577,14 @@ pub unsafe extern "C" fn core_connection_verify_frozen_v1(
     identity_ptr: *const u8,
     identity_len: usize,
 ) -> u64 {
-    match (
-        bounded(commit_ptr, commit_len, MAX_MANAGEMENT_BYTES),
-        bounded(body_ptr, body_len, MAX_CONNECTION_EXCHANGE_BYTES),
-        bounded(identity_ptr, identity_len, MAX_REFUSAL_BYTES),
-    ) {
+    // SAFETY: pointer/length contracts forwarded from the WASM host.
+    match unsafe {
+        (
+            bounded(commit_ptr, commit_len, MAX_MANAGEMENT_BYTES),
+            bounded(body_ptr, body_len, MAX_CONNECTION_EXCHANGE_BYTES),
+            bounded(identity_ptr, identity_len, MAX_REFUSAL_BYTES),
+        )
+    } {
         (Some(commit), Some(body), Some(identity)) => export(verify_frozen(commit, body, identity)),
         _ => export(error_bytes(&DispatchError::new(
             ErrorCodeV1::PayloadTooLarge,
@@ -579,41 +593,48 @@ pub unsafe extern "C" fn core_connection_verify_frozen_v1(
 }
 
 /// Strict shared validation for one declared DTO kind.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_connection_validate_v1(ptr: *const u8, length: usize) -> u64 {
-    exchange(ptr, length, validate_any)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, validate_any) }
 }
 
 /// Bind a prepared dispatch to the ACTUAL journal head produced by the NEW
 /// durable transaction, returning the finalized `DispatchCommitV1` row.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_connection_finalize_v1(ptr: *const u8, length: usize) -> u64 {
-    exchange(ptr, length, finalize_commit)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, finalize_commit) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_ledger_genesis_v1(ptr: *const u8, length: usize) -> u64 {
-    exchange(ptr, length, ledger_genesis)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, ledger_genesis) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_ledger_extend_v1(ptr: *const u8, length: usize) -> u64 {
-    exchange(ptr, length, ledger_extend)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, ledger_extend) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_ledger_verify_v1(ptr: *const u8, length: usize) -> u64 {
-    exchange(ptr, length, ledger_verify)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, ledger_verify) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_ledger_watermark_advance_v1(ptr: *const u8, length: usize) -> u64 {
-    exchange(ptr, length, ledger_advance)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, ledger_advance) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_ledger_checkpoint_match_v1(ptr: *const u8, length: usize) -> u64 {
-    exchange(ptr, length, checkpoint_match)
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    unsafe { exchange(ptr, length, checkpoint_match) }
 }
 
 fn projection_error(error: ProjectionError) -> DispatchError {
@@ -660,7 +681,7 @@ fn known_secret(
 
 /// Screen decoded text against the credential + account metadata (existing
 /// native semantics: whole value or any 8-character window; a hit refuses).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_known_secret_screen_v1(
     secret_ptr: *const u8,
     secret_len: usize,
@@ -669,11 +690,14 @@ pub unsafe extern "C" fn core_known_secret_screen_v1(
     text_ptr: *const u8,
     text_len: usize,
 ) -> u64 {
-    match (
-        bounded(secret_ptr, secret_len, MAX_RAW_CREDENTIAL_BYTES),
-        bounded(metadata_ptr, metadata_len, MAX_MANAGEMENT_BYTES),
-        bounded(text_ptr, text_len, MAX_CONNECTION_EXCHANGE_BYTES),
-    ) {
+    // SAFETY: pointer/length contracts forwarded from the WASM host.
+    match unsafe {
+        (
+            bounded(secret_ptr, secret_len, MAX_RAW_CREDENTIAL_BYTES),
+            bounded(metadata_ptr, metadata_len, MAX_MANAGEMENT_BYTES),
+            bounded(text_ptr, text_len, MAX_CONNECTION_EXCHANGE_BYTES),
+        )
+    } {
         (Some(secret), Some(metadata), Some(text)) => {
             export(known_secret(secret, metadata, Some(text), None))
         }
@@ -684,7 +708,7 @@ pub unsafe extern "C" fn core_known_secret_screen_v1(
 }
 
 /// Structural companion: walk every decoded JSON string/key/scalar.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_known_secret_screen_json_v1(
     secret_ptr: *const u8,
     secret_len: usize,
@@ -693,11 +717,14 @@ pub unsafe extern "C" fn core_known_secret_screen_json_v1(
     json_ptr: *const u8,
     json_len: usize,
 ) -> u64 {
-    match (
-        bounded(secret_ptr, secret_len, MAX_RAW_CREDENTIAL_BYTES),
-        bounded(metadata_ptr, metadata_len, MAX_MANAGEMENT_BYTES),
-        bounded(json_ptr, json_len, MAX_CONNECTION_EXCHANGE_BYTES),
-    ) {
+    // SAFETY: pointer/length contracts forwarded from the WASM host.
+    match unsafe {
+        (
+            bounded(secret_ptr, secret_len, MAX_RAW_CREDENTIAL_BYTES),
+            bounded(metadata_ptr, metadata_len, MAX_MANAGEMENT_BYTES),
+            bounded(json_ptr, json_len, MAX_CONNECTION_EXCHANGE_BYTES),
+        )
+    } {
         (Some(secret), Some(metadata), Some(json_value)) => {
             export(known_secret(secret, metadata, None, Some(json_value)))
         }

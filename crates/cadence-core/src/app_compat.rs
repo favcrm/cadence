@@ -41,7 +41,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 
@@ -173,17 +173,16 @@ impl SemVer {
             Some((v, b)) => (v, Some(b)),
             None => (raw, None),
         };
-        if let Some(build) = build {
-            if build.is_empty()
+        if let Some(build) = build
+            && (build.is_empty()
                 || !build
                     .split('.')
-                    .all(|id| !id.is_empty() && id.bytes().all(is_ident_byte))
-            {
-                return Err(Error::rejected(format!(
-                    "version '{raw}': build metadata is non-empty dot-separated \
+                    .all(|id| !id.is_empty() && id.bytes().all(is_ident_byte)))
+        {
+            return Err(Error::rejected(format!(
+                "version '{raw}': build metadata is non-empty dot-separated \
                      [0-9A-Za-z-] identifiers"
-                )));
-            }
+            )));
         }
         // The first '-' opens the prerelease section; a '-' inside it
         // is an ordinary identifier byte.
@@ -837,8 +836,10 @@ mod tests {
         );
 
         // A later major is not this host's contract either.
-        assert!(required(&[("crm-campaign-work", &[2])])
-            .check(&host)
-            .is_err());
+        assert!(
+            required(&[("crm-campaign-work", &[2])])
+                .check(&host)
+                .is_err()
+        );
     }
 }

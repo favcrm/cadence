@@ -75,7 +75,7 @@ fn unknown_operation_is_refused_as_an_invalid_command() {
 // required table fails closed.
 #[test]
 fn the_trusted_lists_protect_themselves() {
-    use crate::delivery_requirements::{change, classify, default_resolved, TrustedLists};
+    use crate::delivery_requirements::{TrustedLists, change, classify, default_resolved};
     let roles = root().join("../../docs/roles");
     let risk = std::fs::read_to_string(roles.join("risk-paths.toml")).unwrap();
     let one = std::fs::read_to_string(roles.join("one-review-paths.toml")).unwrap();
