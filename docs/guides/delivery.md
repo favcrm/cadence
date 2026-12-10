@@ -427,8 +427,12 @@ manage delegated approvals.
 ## Refusals
 
 `delivery check` exits 0 with `state: pass` and exits 1 with `state: refused` and
-a `reasons` list. `delivery enqueue` answers `state: enqueued` or refuses. Read the
-`reasons`; each names the rule that failed.
+a `reasons` list. `delivery enqueue` answers `state: enqueued` or refuses. A
+refusal names known gate blockers without printing the raw reply. An approval
+can be recorded before queue admission fails. If the response cannot confirm
+the outcome, use its read-only `audit approval` and `delivery check` guidance
+for the original target. Verify the actual GitHub queue entry before repeating
+the write.
 
 | You see | Meaning and what to do |
 | --- | --- |

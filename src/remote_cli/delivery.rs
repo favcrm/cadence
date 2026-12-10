@@ -3,6 +3,11 @@
 use serde_json::{Map, Value};
 
 use super::protocol::mutating_cli_verb;
+use super::reply::{
+    board_gate_refused, decode_refusal, explicit_mutation_uncertainty, is_object_body,
+    post_forward_failure, refusal_fields, refusal_message, Refusal,
+};
+use crate::delivery::hosted_gate::valid_repo;
 use crate::error::Error;
 
 /// AOS-777: `review_claim` answers `{review:{reviewId,…}}` for the job it
@@ -92,6 +97,173 @@ pub(super) fn policy_receipt_correlates(reply: &Value, arguments: &Map<String, V
         && reply.pointer("/policy/visibility").and_then(Value::as_str) == Some(native_visibility)
         && members.map_or(grants.is_empty(), |value| value.as_array() == Some(grants));
     tenant || native
+}
+
+fn shell_selector(value: &str) -> bool {
+    value
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
+}
+
+fn enqueue_read_back(org: &str, args: &Map<String, Value>) -> String {
+    let flag = |name| {
+        args.get(name)
+            .and_then(Value::as_str)
+            .filter(|s| shell_selector(s))
+    };
+    let (true, Some(repo), Some(pr), Some(head)) = (
+        shell_selector(org),
+        flag("repo").filter(|s| valid_repo(s)),
+        args.get("pr").and_then(Value::as_u64).filter(|p| *p > 0),
+        flag("head").filter(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit())),
+    ) else {
+        return "Run read-only `audit approval` and `delivery check` in the same workspace \
+                for the requested PR and full head"
+            .into();
+    };
+    let (project, issue) = (flag("project"), flag("issue"));
+    let mut flags = format!("--repo {repo} --pr {pr} --head {head}");
+    if let Some(project) = project {
+        flags.push_str(&format!(" --project {project}"));
+    }
+    if let Some(issue) = issue {
+        flags.push_str(&format!(" --issue {issue}"));
+    }
+    let qa = if args.get("browser_qa").and_then(Value::as_bool) == Some(true) {
+        " --browser-qa"
+    } else {
+        ""
+    };
+    let check = format!("`cadence --org {org} delivery check {flags}{qa}`");
+    if project.is_some() && issue.is_some() {
+        format!("Read back with `cadence --org {org} audit approval {flags}` and {check}")
+    } else {
+        format!(
+            "Read back with {check}, then fill in any missing --project and --issue from that read \
+             for `cadence --org {org} audit approval {flags}`"
+        )
+    }
+}
+
+/// The evaluator's reason strings can include GitHub data, paths and reviewer
+/// names. Recognize blocker families without displaying any of that detail.
+fn gate_blocker(reason: &str) -> Option<&'static str> {
+    if reason.starts_with("required check ")
+        || reason.starts_with("trusted base does not declare workflow ")
+        || reason == "the base branch declares no required checks (fail closed)"
+    {
+        Some("Required CI checks are not proven for this head")
+    } else if reason.starts_with("missing passing assigned review for slot ")
+        || reason.starts_with("missing passing review for ")
+        || (reason.starts_with("assigned review slot ")
+            && reason.ends_with(" has a revise verdict"))
+    {
+        Some("A required review has not passed on this head")
+    } else if reason.starts_with("author_self_review:")
+        || reason.starts_with("ui/ change needs Browser QA:")
+        || reason.starts_with("Browser QA comment was edited;")
+    {
+        Some("Browser QA is not satisfied for this head")
+    } else if reason.starts_with("operator merge approval required for this head") {
+        Some("This head needs operator merge approval")
+    } else {
+        None
+    }
+}
+
+/// Only the enqueue verb interprets the approval receipt on an error reply.
+/// It neither replays the write nor reads another project to fill in blanks.
+pub(super) fn delivery_enqueue_failure(
+    org: &str,
+    args: &Map<String, Value>,
+    response: Option<(u16, Option<&Value>)>,
+) -> Option<Error> {
+    let (status, body) = response.unwrap_or((0, None));
+    let unknown = response.is_none()
+        || explicit_mutation_uncertainty(body).is_some()
+        || post_forward_failure(status, body, true)
+        || ((200..300).contains(&status) && !is_object_body(body));
+    if status == 501 && !unknown {
+        // Keep the release-order diagnosis without echoing an older tenant's
+        // arbitrary error code.
+        return tenant_cannot_serve("delivery_enqueue", status, None).map(Error::rejected);
+    }
+    if !unknown && (!(400..500).contains(&status) || board_gate_refused(body)) {
+        return None;
+    }
+    let envelope = body.filter(|reply| {
+        reply["ok"].as_bool() == Some(false)
+            && refusal_fields(Some(reply))
+                .0
+                .is_some_and(|code| !code.is_empty())
+            && ["project", "issue", "repo", "pr", "head"]
+                .iter()
+                .all(|&key| match (args.get(key), reply.get(key)) {
+                    (Some(Value::String(a)), Some(Value::String(b))) => a.eq_ignore_ascii_case(b),
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                })
+    });
+    // v2 includes both fields only after the approval write answered. A
+    // missing or mismatched receipt says nothing about the approval store.
+    let approval = envelope
+        .filter(|reply| {
+            args.contains_key("approve_source")
+                && reply["approval_id"].as_str().is_some_and(|id| {
+                    id.len() > "merge-".len() && id.starts_with("merge-") && shell_selector(id)
+                })
+        })
+        .and_then(|reply| reply["approval_recorded"].as_bool());
+    if !unknown && approval.is_none() {
+        if let Some(why) = tenant_cannot_serve("delivery_enqueue", status, body) {
+            return Some(Error::rejected(why));
+        }
+    }
+    let code = refusal_fields(body).0;
+    let message = if unknown {
+        if response.is_some() {
+            format!("the hosted enqueue outcome is unknown (outcome_unknown, HTTP {status}). Nothing was retried")
+        } else {
+            "the hosted enqueue did not return a usable receipt. Nothing was retried".into()
+        }
+    } else if status == 409 && code == Some("gate_refused") {
+        let blocker = envelope
+            .and_then(|reply| reply["reasons"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find_map(gate_blocker)
+            .unwrap_or("The PR did not pass the delivery gate; inspect the current rules");
+        format!("the remote refused enqueue (HTTP 409, reason gate_refused) — {blocker}. Nothing was retried")
+    } else {
+        let (refusal, reason) = decode_refusal(status, body);
+        let safe_reason = reason.as_deref().filter(|code| {
+            refusal != Refusal::Unknown
+                || matches!(
+                    *code,
+                    "head_moved" | "enqueue_in_progress" | "approval_revoked" | "project_archived"
+                )
+        });
+        refusal_message(refusal, safe_reason, status)
+    };
+    let approval = match approval {
+        Some(true) => "The server confirms this request recorded an approval",
+        Some(false) => "The server confirms this request did not record a new approval",
+        None => "This response does not confirm the approval outcome",
+    };
+    let text = format!(
+        "{message}. {approval}. {}. Check the actual GitHub queue entry before repeating the write",
+        enqueue_read_back(org, args)
+    );
+    Some(if unknown {
+        Error::unknown(text)
+    } else {
+        Error::rejected(text)
+    })
 }
 
 /// Stable code for a board that refused `include_body` on the verdict read.

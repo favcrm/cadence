@@ -15,10 +15,10 @@ use super::artifact::{
     template_store_refusal, template_tenant_too_old,
 };
 use super::delivery::{
-    policy_receipt_correlates, review_claim_receipt_correlates, review_diff_page_usable,
-    review_job_board_too_old, review_job_not_enrolled, review_submit_receipt_correlates,
-    tenant_cannot_serve, HOSTED_MERGE_GATE_VERBS, PROJECT_SCOPED_GATE_VERBS,
-    VERDICT_AGENT_REVIEWS_UNSUPPORTED, VERDICT_BODY_UNSUPPORTED,
+    delivery_enqueue_failure, policy_receipt_correlates, review_claim_receipt_correlates,
+    review_diff_page_usable, review_job_board_too_old, review_job_not_enrolled,
+    review_submit_receipt_correlates, tenant_cannot_serve, HOSTED_MERGE_GATE_VERBS,
+    PROJECT_SCOPED_GATE_VERBS, VERDICT_AGENT_REVIEWS_UNSUPPORTED, VERDICT_BODY_UNSUPPORTED,
 };
 use super::http::{post, request_timeout};
 use super::issue::{
@@ -627,7 +627,19 @@ pub(super) fn call_verb_until_retry(
             reissued = true;
             continue;
         }
-        let (status, retry_after, mut body) = answered?;
+        let (status, retry_after, mut body) = answered.map_err(|error| {
+            if verb == "delivery_enqueue" && error.kind() == "unknown" {
+                return delivery_enqueue_failure(&target.org, &arguments, None).unwrap_or(error);
+            }
+            error
+        })?;
+        if verb == "delivery_enqueue" {
+            if let Some(error) =
+                delivery_enqueue_failure(&target.org, &arguments, Some((status, body.as_ref())))
+            {
+                return Err(error);
+            }
+        }
         if effect.is_mutation() {
             if let Some(code) = explicit_mutation_uncertainty(body.as_ref()) {
                 return Err(Error::unknown(format!(

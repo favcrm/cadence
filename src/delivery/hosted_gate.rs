@@ -2256,10 +2256,9 @@ pub(crate) fn delivery_enqueue_answer(
     let verb = "delivery_enqueue";
     check_receipt(verb, || {
         if body["state"].as_str() != Some("enqueued") || body["ok"].as_bool() != Some(true) {
-            return Err(refuse(format!(
-                "`{verb}` did not enqueue the PR: {}",
-                short(body)
-            )));
+            return Err(refuse(
+                "`delivery_enqueue` returned no usable enqueue receipt",
+            ));
         }
         if let Some(p) = project {
             if body["project"].as_str() != Some(p) {
