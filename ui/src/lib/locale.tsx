@@ -1130,13 +1130,17 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     });
   }, [identity]);
 
+  // Keep `t` referentially stable across `/api/preferences` resolution when the
+  // resolved locale matches the initial browser locale so downstream effects do not refetch.
+  const t = useCallback((english: string) => translateUiText(english, locale), [locale]);
+
   const context = useMemo<LocaleContextValue>(() => ({
     locale,
     userLocale: identity ? preferences?.user_locale ?? null : localLocale,
     organizationLocale: preferences?.organization_locale ?? null,
     isHostedUser: identity !== null,
     canSetOrganizationLocale: identity !== null && meta?.session?.user?.role === "operator",
-    t: (english) => translateUiText(english, locale),
+    t,
     setSession,
     setPreference,
     formatDate: (value, options) => new Intl.DateTimeFormat(locale, options).format(value instanceof Date ? value : new Date(value)),
@@ -1147,11 +1151,11 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       const [unit, size] = units.find(([, unitSeconds]) => Math.abs(seconds) >= unitSeconds) ?? ["second", 1];
       return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(Math.round(seconds / size), unit);
     },
-  }), [identity, locale, localLocale, meta?.session?.user?.role, preferences, setPreference, setSession]);
+  }), [identity, locale, localLocale, meta?.session?.user?.role, preferences, setPreference, setSession, t]);
 
   return (
     <LocaleContext.Provider value={context}>
-      <LocaleTextProvider value={context.t}>{children}</LocaleTextProvider>
+      <LocaleTextProvider value={t}>{children}</LocaleTextProvider>
     </LocaleContext.Provider>
   );
 }

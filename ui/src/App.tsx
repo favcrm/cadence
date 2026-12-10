@@ -119,7 +119,9 @@ const WorkItemDetail = lazyRoute(() => import("./features/work-items/WorkItemDet
 const ProjectSettings = lazyRoute(() => import("./features/projects/ProjectSettings"));
 const ProjectFinancials = lazyRoute(() => import("./features/projects/ProjectFinancials"));
 const ProjectsOverview = lazyRoute(() => import("./features/projects/ProjectsOverview"));
-const IssuePage = lazyRoute(() => import("./features/issues/IssuePage"));
+const loadIssuePage = () => import("./features/issues/IssuePage");
+const IssuePage = lazyRoute(loadIssuePage);
+const warmIssuePage = () => { void loadIssuePage().catch(() => {}); };
 const Epics = lazyRoute(() => import("./features/projects/Epics"));
 const Milestones = lazyRoute(() => import("./features/projects/Milestones"));
 const Plan = lazyRoute(() => import("./features/projects/Plan"));
@@ -303,6 +305,12 @@ export default function App() {
   // It holds no credential, renders its selector-only "continue on the
   // board" handoff even when signed out, and the auth POST document mounts
   // it with the memory-only entry key.
+  // CAD-3141: preload the IssuePage chunk in parallel with AuthBoundary's `/api/meta`
+  // verification when deep-linking directly to an issue or approval link.
+  useEffect(() => {
+    const initial = currentLocation().route;
+    if (initial.screen === "issue") warmIssuePage();
+  }, []);
   const entry = matchRoute(window.location.pathname);
   if (entry.screen === "credentialEntry") {
     return (
@@ -826,7 +834,15 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   // Bootstrap is owned by AuthBoundary. A private refresh first verifies
   // the current session; failed verification pauses this entire Activity.
   const healthRequest = useRef(0);
-  const runRefreshReads = useCallback((generation: number, force = true) => {
+  const initialRouteRef = useRef(route);
+  const deferredBootTimer = useRef<number | null>(null);
+  const deferredBootUnsub = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    if (deferredBootTimer.current !== null) window.clearTimeout(deferredBootTimer.current);
+    deferredBootUnsub.current?.();
+  }, []);
+
+  const runWorkspaceWave = useCallback((generation: number, force: boolean) => {
     if (!privateReadsAllowed() || generation !== privateSessionGeneration()) return;
     const healthProbe = ++healthRequest.current;
     api.health()
@@ -845,17 +861,56 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     // CAD-2286: a probe that failed recovers on the routine recheck; a
     // latched `unavailable` answers from the store without a request.
     if (documentsHosted) void documentsProbe.revalidate();
+  }, [documentsHosted]);
+
+  const runRefreshReads = useCallback((generation: number, force = true, coldRoute: Route | null = null) => {
+    if (!privateReadsAllowed() || generation !== privateSessionGeneration()) return;
     loadDetail(force);
-  }, [loadDetail, documentsHosted]);
-  const runRefresh = useCallback((verifySession: boolean, force = true) => {
+    // CAD-3141: on a cold deep-link to an issue/approval URL, prioritize the issue +
+    // approval request reads first and defer heavy workspace-wide list scans until the
+    // initial issue read settles (or 1.5 s fallback) so they do not saturate the DO.
+    if (coldRoute?.screen === "issue") {
+      if (hostedRef.current && coldRoute.approvalId?.trim()) {
+        void resources.approvalRequest(coldRoute.approvalId.trim()).revalidate();
+      }
+      const issueStore = resources.issue(coldRoute.id);
+      const snap = issueStore.get();
+      if (!snap.inFlight && snap.status !== "loading") {
+        runWorkspaceWave(generation, force);
+        return;
+      }
+      let flushed = false;
+      const flush = () => {
+        if (flushed) return;
+        flushed = true;
+        if (deferredBootTimer.current !== null) {
+          window.clearTimeout(deferredBootTimer.current);
+          deferredBootTimer.current = null;
+        }
+        deferredBootUnsub.current?.();
+        deferredBootUnsub.current = null;
+        runWorkspaceWave(generation, force);
+      };
+      deferredBootUnsub.current?.();
+      deferredBootUnsub.current = issueStore.subscribe(() => {
+        const next = issueStore.get();
+        if (!next.inFlight && next.status !== "loading") flush();
+      });
+      if (deferredBootTimer.current !== null) window.clearTimeout(deferredBootTimer.current);
+      deferredBootTimer.current = window.setTimeout(flush, 1_500);
+      return;
+    }
+    runWorkspaceWave(generation, force);
+  }, [loadDetail, runWorkspaceWave]);
+  const runRefresh = useCallback((verifySession: boolean, force = true, coldRoute: Route | null = null) => {
     const generation = privateSessionGeneration();
     if (!verifySession) {
-      runRefreshReads(generation, force);
+      runRefreshReads(generation, force, coldRoute);
       return;
     }
     void recheck().then((verified) => {
       if (!verified) return;
-      runRefreshReads(generation, force);
+      runRefreshReads(generation, force, coldRoute);
     });
   }, [recheck, runRefreshReads]);
   const refresh = useCallback(() => {
@@ -881,10 +936,10 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     const generation = privateSessionGeneration();
     if (initialMountGenRef.current !== null && initialMountGenRef.current === generation && privateReadsAllowed()) {
       initialMountGenRef.current = null;
-      runRefresh(false, false);
+      runRefresh(false, false, initialRouteRef.current);
       return;
     }
-    runRefresh(true, false);
+    runRefresh(true, false, initialRouteRef.current);
   }, [runRefresh]);
 
   const reconcile = useCallback(() => {

@@ -2261,9 +2261,14 @@ export const api = {
   declineDelivery: (issue: string, reason: string) =>
     post<Record<string, unknown>>(`/api/delivery/${encodeURIComponent(issue)}/decline`, { reason }),
   /** Hosted tenant board's `GET /api/approvals/gate` (`CAD-1946`) — server-side merge gate card state. */
-  approvalGate: (repo: string, pr: number, context?: { issue?: string; project?: string; head?: string }, signal?: AbortSignal) =>
+  approvalGate: (
+    repo: string,
+    pr: number,
+    context?: { issue?: string; project?: string; head?: string; fresh?: boolean },
+    signal?: AbortSignal,
+  ) =>
     get<ApproveCardView>(
-      `/api/approvals/gate?repo=${encodeURIComponent(repo)}&pr=${pr}${context?.project ? `&project=${encodeURIComponent(context.project)}` : ""}${context?.issue ? `&issue=${encodeURIComponent(context.issue)}` : ""}${context?.head ? `&head=${encodeURIComponent(context.head)}` : ""}`,
+      `/api/approvals/gate?repo=${encodeURIComponent(repo)}&pr=${pr}${context?.project ? `&project=${encodeURIComponent(context.project)}` : ""}${context?.issue ? `&issue=${encodeURIComponent(context.issue)}` : ""}${context?.head ? `&head=${encodeURIComponent(context.head)}` : ""}${context?.fresh ? "&fresh=1" : ""}`,
       signal,
     ),
   /** Hosted tenant board's `GET /api/approvals/requests` (`AOS-919`) — list staged `apr_*` approval requests. */
