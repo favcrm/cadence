@@ -184,9 +184,12 @@ Review changes to this policy under the rules already on protected `main`.
    `main` (open as draft while iterating, then mark ready for review). No
    GitHub Actions review workflow runs automatically on PR open, ready, or
    push. On `fav-limited` `project: cadence` (`review_workflow.action:
-   enqueue_pr`), when the PR is ready for review, the **agent** triggers the
-   hosted agent-profile review slots directly in assistant mode (no
-   `--as-human`, no manual `audit producer --source` attestation):
+   enqueue_pr`), finish editing the ticket and move it to Review with
+   `cadence --org fav-limited issue set <ID> status=review --if-rev <rev>`
+   before any review trigger: opening or publishing a non-draft PR, marking
+   a draft ready, pushing to a ready PR, or requesting reviews. The **agent**
+   requests the hosted slots in assistant mode (no `--as-human`, no manual
+   `audit producer --source` attestation):
 
    ```bash
    cadence --org fav-limited issue review request <ID> \
@@ -207,8 +210,11 @@ Review changes to this policy under the rules already on protected `main`.
 
    - For staged `review_workflow` (`enqueue_pr`, active on `fav-limited`
      `project: cadence`), trigger or re-check runs with `issue review request`
-     as shown above; on a `revise`, fix the finding, push a new commit, and
-     re-run `issue review request` for the new head.
+     as shown above. On `missing_verdict`, re-request to recover settled
+     slots without a verdict. This keeps the other passes only while the
+     head, base, merge base, reviewed ticket snapshot, and policy match the
+     run. If any changed, get new evidence. On a `revise`, fix the finding,
+     push a new commit, and request reviews for that head.
    - For workflow-backed `assigned_reviews` (projects without `enqueue_pr`)
      when an already-open PR needs dispatch or retry after a rollout or
      failure, dispatch an unstarted head with `cadence --org <org> issue
@@ -246,8 +252,8 @@ Review changes to this policy under the rules already on protected `main`.
    report. An agent never switches credentials or impersonates the operator.
 4. **Check before requesting approval.** Resolve the owning ticket and current
    full PR head, and complete CI plus all required hosted assigned reviews (plus
-   Browser QA when `ui/**` changes) autonomously before putting the ticket in
-   Review and handing off to the operator. Run `cadence --org fav-limited
+   Browser QA when `ui/**` changes) autonomously before handing off to the
+   operator. Run `cadence --org fav-limited
    delivery check --project cadence --issue <ID> --repo favcrm/cadence --pr <n>
    --head <full-sha>`. Read `audit verdicts --body` with the same selectors on
    REVISE. Clear any missing CI, review, or Browser QA evidence before
@@ -265,25 +271,25 @@ Review changes to this policy under the rules already on protected `main`.
      --summary "<concise summary>" --json
    ```
 
-   Leave the issue in Review and post one handoff comment with the full head,
-   evidence links, exact remaining refusal or `APR-*` short code and board
+   Leave a staged-review ticket in Review and keep its title, body, checklist
+   and extra reviewers unchanged through approval staging. Use a comment,
+   which does not change that snapshot, for the full head, evidence links,
+   exact remaining refusal or `APR-*` short code and board
    review URL, and the 1-touch operator command (Approve via `APR-*`,
    `delivery enqueue` fallback if approval is already in force or the tenant
    predates `CAD-3060`, or `audit accept-revise` if a false-positive REVISE
    needs operator acceptance). A new head needs new evidence; do not reuse
    approval or request it for a stale head.
 5. **Operator: CLI first.** Once `delivery request-enqueue` returns an active
-   `APR-*` code, supply the 1-line operator command directly (no long flag
-   block needed):
+   `APR-*` code, give the operator this command to run from their own terminal
+   with a human-mode login, not from an agent pane:
 
    ```bash
-   cadence --org fav-limited approve <APR-XXXX>
+   cadence --org fav-limited approve <APR-XXXX> --as-human
    ```
 
-   In a TTY this prints the request summary and prompts `[y/N]`; in a non-TTY
-   shell (such as an agent `!` runner), it prints the preview and exits without
-   sending until re-run with `--yes` (keep the default handoff without `--yes`
-   so the operator always sees the preview first).
+   In a TTY this previews the request and prompts `[y/N]`. A non-TTY operator
+   shell needs `--yes` to send; omit it from the default handoff.
 
    If `delivery request-enqueue` is unavailable on an older tenant (`HTTP 501`)
    or CLI, fall back to a paste-ready block with literal issue, PR, full head,

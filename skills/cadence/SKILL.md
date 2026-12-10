@@ -842,10 +842,18 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    For the hosted gate use one of its trusted routes:
    - **Hosted assigned reviews (autonomous agent dispatch):**
      - On hosted projects configured with staged PR `review_workflow`
-       (`enqueue_pr`), the **agent** triggers hosted agent-profile reviews
-       directly in assistant mode via `cadence --org <org> issue review
-       request <ID> --target 'pr:<owner/repo>#<n>@<full-sha>'` (no
-       `--as-human`, no manual `audit producer --source` attestation).
+       (`enqueue_pr`), finish editing the ticket and put it in Review before
+       opening or publishing a non-draft PR, marking a draft ready, pushing
+       to a ready PR, or requesting reviews. Keep its status, title, body,
+       checklist and extra reviewers unchanged through approval staging.
+       Handoff comments are safe. The **agent** runs
+       `cadence --org <org> issue review request <ID>
+       --target 'pr:<owner/repo>#<n>@<full-sha>'` in assistant mode (no
+       `--as-human`, no manual `audit producer --source`).
+       On `missing_verdict`, repeat the request to recover settled slots with
+       no verdict. Other passes still count only if the head, base, merge
+       base, reviewed ticket snapshot and policy match the run. Get new
+       evidence if any changed, even at the same head.
      - On hosted projects configured with workflow-backed `assigned_reviews`,
        opening a same-repo, non-draft, non-bot PR, marking a draft PR ready
        (`ready_for_review`), pushing a new head (`synchronize`), or publishing
@@ -886,12 +894,13 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    why. Missing review, CI or Browser QA is not an approval request.
 4. **Stage approval and hand off through the CLI.** Complete CI and hosted
    assigned review dispatch (and any required fresh-session reviews or Browser
-   QA) autonomously first. Only when CI, required hosted reviews, and Browser
-   QA are green (`owner_approval_ready: true`) and just the operator step
-   remains, put the ticket in Review and stage an immutable exact-head
-   approval request autonomously in assistant mode (never `--as-human`; keep
-   `--summary` 1..=200 UTF-8 bytes with no control characters; in managed MCP
-   sessions call `delivery_request_enqueue` with the same selectors):
+   QA) autonomously first. Leave staged-review tickets in Review; for other
+   routes, follow the project's status workflow. Only when CI, required
+   hosted reviews, and Browser QA are green (`owner_approval_ready: true`) and
+   just the operator step remains, stage an immutable exact-head approval
+   request in assistant mode (never `--as-human`; keep `--summary` 1..=200
+   UTF-8 bytes with no control characters; in managed MCP sessions call
+   `delivery_request_enqueue` with the same selectors):
 
    ```bash
    cadence --org "$org" delivery request-enqueue --project "$project" \
@@ -904,13 +913,12 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    1-line operator command (replace variables with literal selectors):
 
    ```bash
-   cadence --org "$org" approve <APR-XXXX>
+   cadence --org "$org" approve <APR-XXXX> --as-human
    ```
 
-   In a TTY this prints the request summary and prompts `[y/N]`; in a non-TTY
-   shell (such as an agent `!` runner), it prints the preview and exits without
-   sending until re-run with `--yes` (keep the default handoff without `--yes`
-   so the operator always sees the preview first).
+   The operator runs this in their own terminal with a human-mode login, not
+   in an agent pane. A TTY previews the request and prompts `[y/N]`. In a
+   non-TTY operator shell `--yes` is required to send; omit it by default.
 
    Name any release triggered by the merge and get its required authorization.
    If `delivery request-enqueue` is unavailable on an older tenant (`HTTP 501`)
