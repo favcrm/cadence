@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { ApiError } from "../../lib/apiError";
 import {
   api,
@@ -7,7 +7,14 @@ import {
   type HostedStepUpChallenge,
 } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
+import {
+  approvalGateKey,
+  fetchHostedGateResult,
+  isApproveCardView,
+  lastApprovalGateError,
+} from "../../lib/hostedGate";
 import { resources } from "../../lib/resources";
+import { useMaybeResource } from "../../lib/useResource";
 import type { IssueDetail } from "../../lib/types";
 import Button from "../../ui/Button";
 import SafeLink from "../../ui/SafeLink";
@@ -17,8 +24,7 @@ import { READ_ONLY_COPY } from "./AnswerForm";
 import { prTarget } from "./ApproveHead";
 import { changeSize, type HomeNeed } from "./needs";
 
-const ROLE_RESTRICTED_CODES = new Set(["member_role", "owner_required", "approver_not_allowed"]);
-const UNSUPPORTED_404_CODES = new Set(["", "not_implemented", "unknown_route", "route_not_found"]);
+export { isApproveCardView };
 
 type TranslateFn = (key: string) => string;
 
@@ -118,21 +124,6 @@ const CHECKLIST_GLYPH: Record<"pass" | "fail" | "pending" | "info", string> = {
   info: "·",
 };
 
-export function isApproveCardView(value: unknown): value is ApproveCardView {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<ApproveCardView>;
-  return (
-    candidate.ok === true &&
-    typeof candidate.state === "string" &&
-    Object.hasOwn(STATE_BADGES, candidate.state) &&
-    Array.isArray(candidate.checklist) &&
-    candidate.details !== undefined &&
-    candidate.details !== null &&
-    typeof candidate.details.head_sha === "string" &&
-    Array.isArray(candidate.details.reasons)
-  );
-}
-
 function makeRequestId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -166,7 +157,6 @@ const MANAGED_SLOT_LABELS: Record<string, string> = {
   revise: "Changes requested", blocked: "Blocked",
 };
 
-
 export interface HostedMergeGateState {
   supported: boolean | null;
   loading: boolean;
@@ -176,11 +166,6 @@ export interface HostedMergeGateState {
   refresh: () => Promise<ApproveCardView | null>;
 }
 
-/**
- * Fetches `GET /api/approvals/gate` for hosted workspaces and detects older
- * servers / test mocks (`supported: false`) so `DecisionPanel` can fall back
- * cleanly to the legacy approval flow without breaking non-hosted tests.
- */
 export function useHostedMergeGate(params: {
   enabled: boolean;
   pr: string | null;
@@ -189,6 +174,8 @@ export function useHostedMergeGate(params: {
   project?: string | null;
 }): HostedMergeGateState {
   const t = useTranslate();
+  const tRef = useRef(t);
+  tRef.current = t;
   const target = params.enabled ? prTarget(params.pr) : null;
   const repo = target?.repo.toLowerCase() ?? null;
   const prNumber = target?.number ?? null;
@@ -196,98 +183,57 @@ export function useHostedMergeGate(params: {
   const issue = params.issue || undefined;
   const head = params.head && params.head.trim() ? params.head.trim() : undefined;
 
-  const [supported, setSupported] = useState<boolean | null>(params.enabled && target ? null : false);
-  const [loading, setLoading] = useState<boolean>(Boolean(params.enabled && target));
-  const [card, setCard] = useState<ApproveCardView | null>(null);
-  const [memberRestricted, setMemberRestricted] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const seqRef = useRef(0);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const load = useCallback(
-    async (background = false): Promise<ApproveCardView | null> => {
-      if (!params.enabled || !repo || prNumber === null) {
-        if (mountedRef.current) {
-          setSupported(false);
-          setLoading(false);
-          setCard(null);
-          setMemberRestricted(false);
-          setLoadError(null);
-        }
-        return null;
-      }
-
-      const seq = ++seqRef.current;
-      if (!background && mountedRef.current) {
-        setLoading(true);
-      }
-
-      try {
-        const data = await api.approvalGate(repo, prNumber, { issue, project, head });
-        if (!mountedRef.current || seq !== seqRef.current) return null;
-        if (!isApproveCardView(data)) {
-          setSupported(false);
-          setLoading(false);
-          setCard(null);
-          setMemberRestricted(false);
-          setLoadError(null);
-          return null;
-        }
-        setSupported(true);
-        setLoading(false);
-        setCard(data);
-        setMemberRestricted(false);
-        setLoadError(null);
-        return data;
-      } catch (err) {
-        if (!mountedRef.current || seq !== seqRef.current) return null;
-        if (err instanceof ApiError) {
-          const codes = apiErrorCodes(err);
-          const isUnsupported =
-            err.status === 501 ||
-            (err.status === 404 &&
-              !(err.check ?? "").trim() &&
-              UNSUPPORTED_404_CODES.has((err.code ?? "").trim()));
-          if (isUnsupported) {
-            setSupported(false);
-            setLoading(false);
-            setCard(null);
-            setMemberRestricted(false);
-            setLoadError(null);
-            return null;
-          }
-          if (err.status === 403 && codes.some((code) => ROLE_RESTRICTED_CODES.has(code))) {
-            setSupported(true);
-            setLoading(false);
-            setCard(null);
-            setMemberRestricted(true);
-            setLoadError(null);
-            return null;
-          }
-        }
-        setSupported(true);
-        setLoading(false);
-        setMemberRestricted(false);
-        setCard(null);
-        setLoadError(hostedGateRefusal(err, t));
-        return null;
-      }
-    },
-    [params.enabled, repo, prNumber, issue, project, head, t],
+  const gateKey = useMemo(
+    () =>
+      params.enabled && repo && prNumber !== null
+        ? approvalGateKey({ repo, pr: prNumber, project, issue, head })
+        : null,
+    [params.enabled, repo, prNumber, project, issue, head],
   );
+  const gateResource = useMemo(
+    () => (gateKey ? resources.approvalGate(gateKey) : null),
+    [gateKey],
+  );
+  const gateState = useMaybeResource(gateResource);
 
   useEffect(() => {
-    void load(false);
-  }, [load]);
+    if (gateResource) void gateResource.revalidate();
+  }, [gateResource]);
 
-  const refresh = useCallback(() => load(true), [load]);
+  const refresh = useCallback(async (): Promise<ApproveCardView | null> => {
+    if (!gateResource || !repo || prNumber === null) return null;
+    await gateResource.refreshUsing(() =>
+      fetchHostedGateResult({ repo, pr: prNumber, project, issue, head }, { fresh: true }),
+    );
+    const snap = gateResource.get();
+    return snap.data?.kind === "card" ? snap.data.card : null;
+  }, [gateResource, repo, prNumber, project, issue, head]);
+
+  if (!gateResource || !gateState) {
+    return {
+      supported: false,
+      loading: false,
+      card: null,
+      memberRestricted: false,
+      loadError: null,
+      refresh,
+    };
+  }
+
+  const supported =
+    gateState.data?.kind === "unsupported"
+      ? false
+      : gateState.data !== null || gateState.error !== null
+        ? true
+        : null;
+  const loading = Boolean(
+    !gateState.data && !gateState.error && (gateState.inFlight || gateState.status === "loading"),
+  );
+  const card = gateState.data?.kind === "card" && !gateState.error ? gateState.data.card : null;
+  const memberRestricted = gateState.data?.kind === "member_restricted" && !gateState.error;
+  const loadError = gateState.error
+    ? hostedGateRefusal(lastApprovalGateError(gateKey!) ?? new Error(gateState.error), tRef.current)
+    : null;
 
   return {
     supported,

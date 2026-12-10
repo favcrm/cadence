@@ -76,6 +76,7 @@ async function main() {
 
   const React = require("react") as typeof import("react");
   const { createRoot } = require("react-dom/client") as typeof import("react-dom/client");
+  const { allowPrivateReads, resetPrivateSession } = require("../src/lib/privateSession") as typeof import("../src/lib/privateSession");
   const { api, ApiError } = require("../src/lib/api") as typeof import("../src/lib/api");
   const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
   const { locationHref, readLocation, goTo } = require("../src/lib/router") as typeof import("../src/lib/router");
@@ -500,8 +501,10 @@ async function main() {
       await flush();
       equal(rejectCalls.length, 1, "submits POST /api/approvals/requests/:id/reject");
 
-      // 4. Clean 404 / 501 degradation
+      // 4. Clean 404 / 501 degradation & loading skeleton while request in flight
       for (const status of [404, 501] as const) {
+        resetPrivateSession();
+        allowPrivateReads();
         api.approvalRequest = async () => {
           throw new ApiError("missing", status, { code: status === 404 ? "not_found" : "not_implemented" });
         };
@@ -528,6 +531,41 @@ async function main() {
           `degrades cleanly on ${status}`,
         );
       }
+
+      // 4b. Renders ApprovalWorkbenchSkeleton (never blank fallback) while request is pending
+      resetPrivateSession();
+      allowPrivateReads();
+      let resolvePendingReq!: (val: { ok: true; request: HostedApprovalRequest }) => void;
+      api.approvalRequest = () =>
+        new Promise<{ ok: true; request: HostedApprovalRequest }>((resolve) => {
+          resolvePendingReq = resolve;
+        });
+      await React.act(async () => {
+        root.render(
+          React.createElement(
+            LocaleProvider,
+            null,
+            React.createElement(IssueApprovalWorkbench, {
+              key: "pending-skel",
+              detail: cad3108Detail,
+              approvalId: pendingReqSummary.id,
+              hosted: true,
+              readOnly: false,
+              onUpdated: noop,
+              onRefresh: noop,
+            }),
+          ),
+        );
+      });
+      await flush();
+      assert(
+        host.querySelector('[role="status"]') !== null,
+        "renders ApprovalWorkbenchSkeleton while approvalRequest is in flight",
+      );
+      await React.act(async () => {
+        resolvePendingReq({ ok: true, request: reqObj });
+      });
+      await flush();
 
       // 5. Deliverable mode (design / proposal asset without PR)
       const delivDetail: IssueDetail = {

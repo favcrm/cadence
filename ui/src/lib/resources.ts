@@ -1,5 +1,11 @@
-import { api, ApiError, type MyWorkMembership, type MyWorkPayload } from "./api";
+import { api, ApiError, type HostedApprovalRequest, type MyWorkMembership, type MyWorkPayload } from "./api";
 import { errorMessage } from "./apiError";
+import {
+  fetchApprovalRequestResult,
+  fetchHostedGateResult,
+  parseApprovalGateKey,
+  type HostedGateResourceResult,
+} from "./hostedGate";
 import { normalizeAgentsPayload } from "./agentOn";
 import { myWorkApiQuery, myWorkViewKey, type MyWorkView } from "./myWorkQuery";
 import { QueryCache, type Resource } from "./cache";
@@ -324,6 +330,24 @@ export const resources = {
   masterConversation: cache.family<string, MasterState>("masterConversation", (id) => api.masterState(id), {
     discardOnError: unavailablePrivateRecord,
   }),
+  /** `GET /api/approvals/requests/:id` (`AOS-919`) — SWR cache so parallel prefetch shares cleanly. */
+  approvalRequest: cache.family<string, HostedApprovalRequest>(
+    "approvalRequest",
+    (id) => fetchApprovalRequestResult(id),
+    {
+      freshMs: 15_000,
+      discardOnError: unavailablePrivateRecord,
+    },
+  ),
+  /** `GET /api/approvals/gate` (`CAD-1946` / `CAD-3141`) — SWR cache across tab switches and prefetches. */
+  approvalGate: cache.family<string, HostedGateResourceResult>(
+    "approvalGate",
+    (key) => fetchHostedGateResult(parseApprovalGateKey(key)),
+    {
+      freshMs: 15_000,
+      discardOnError: () => true,
+    },
+  ),
   /** `GET /api/issues/<id>` — one drawer's detail (and a plan card's epic). */
   issue: cache.family<string, IssueDetail>("issue", (id) => api.issue(id), (id) => ({
     discardOnError: unavailablePrivateRecord,

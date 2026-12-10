@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, type HostedApprovalRequest, type WriteResp } from "../../lib/api";
 import { useTranslate } from "../../lib/localeText";
+import { lastApprovalRequestError } from "../../lib/hostedGate";
+import { resources } from "../../lib/resources";
+import { useMaybeResource } from "../../lib/useResource";
 import type { IssueDetail, PendingApprovalSummary } from "../../lib/types";
 import { Button } from "../../ui/Button";
 import Md from "../../ui/Md";
@@ -150,9 +153,9 @@ export function IssueApprovalWorkbench({
   contextRailId?: string;
 }) {
   const t = useTranslate();
+  const tRef = useRef(t);
+  tRef.current = t;
   const normalizedApprovalId = approvalId?.trim() || null;
-  const [request, setRequest] = useState<HostedApprovalRequest | null>(null);
-  const [requestError, setRequestError] = useState<string | null>(null);
   const [showAllFiles, setShowAllFiles] = useState(false);
   const [expandedReviews, setExpandedReviews] = useState<Set<string>>(() => new Set(["__checks__"]));
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -170,33 +173,21 @@ export function IssueApprovalWorkbench({
     setRejectError(null);
   }, [detail.id, normalizedApprovalId]);
 
-  const loadRequest = useCallback(
-    async (id: string, signal?: AbortSignal) => {
-      setRequestError(null);
-      try {
-        const res = await api.approvalRequest(id, signal);
-        if (!signal?.aborted) {
-          setRequest(res.request);
-        }
-      } catch (err) {
-        if (signal?.aborted) return;
-        setRequest(null);
-        setRequestError(normalizedApprovalId ? approvalErrorMessage(err, t) : null);
-      }
-    },
-    [normalizedApprovalId, t],
+  const requestResource = useMemo(
+    () => (hosted && lookupId ? resources.approvalRequest(lookupId) : null),
+    [hosted, lookupId],
   );
+  const requestState = useMaybeResource(requestResource);
 
   useEffect(() => {
-    if (!hosted || !lookupId) {
-      setRequest(null);
-      setRequestError(null);
-      return;
-    }
-    const ac = new AbortController();
-    void loadRequest(lookupId, ac.signal);
-    return () => ac.abort();
-  }, [hosted, lookupId, loadRequest]);
+    if (requestResource) void requestResource.revalidate();
+  }, [requestResource]);
+
+  const request: HostedApprovalRequest | null = requestState?.data ?? null;
+  const requestError =
+    hosted && lookupId && normalizedApprovalId && requestState?.error && !requestState.data
+      ? approvalErrorMessage(lastApprovalRequestError(lookupId) ?? new Error(requestState.error), tRef.current)
+      : null;
 
   const activeSummary: PendingApprovalSummary | null = detail.pending_approval ?? null;
   const prSpec = resolvePrSpec(detail, request, normalizedApprovalId);
@@ -226,12 +217,12 @@ export function IssueApprovalWorkbench({
     gate,
     block: readOnly,
     onSentBack: () => {
-      if (lookupId && hosted) void loadRequest(lookupId);
+      if (requestResource) void requestResource.refresh();
       if (gate.card?.issue !== detail.id) onRefresh();
     },
     target: managedTarget,
     onChange: () => {
-      if (lookupId && hosted) void loadRequest(lookupId);
+      if (requestResource) void requestResource.refresh();
       if (gate.card?.issue !== detail.id) onRefresh();
     },
   });
@@ -243,7 +234,7 @@ export function IssueApprovalWorkbench({
     setRejectError(null);
     try {
       const res = await api.rejectApprovalRequest(id, rejectReason);
-      setRequest(res.request);
+      requestResource?.write(() => res.request);
       setRejectOpen(false);
       setRejectReason("");
       onRefresh();
@@ -665,6 +656,19 @@ export function IssueApprovalWorkbench({
 
   // Non-code deliverable mode (proposal, quotation, marketing campaign, project milestone, design)
   const deliv = detail.deliverable ?? null;
+  if (
+    !deliv &&
+    hosted &&
+    lookupId &&
+    !requestError &&
+    (requestState?.inFlight || requestState?.status === "loading")
+  ) {
+    return (
+      <section className="iaw-workbench" aria-label={t("Review & approval workbench")}>
+        <ApprovalWorkbenchSkeleton />
+      </section>
+    );
+  }
   const primaryArtifact = deliv?.artifact ?? null;
   const isImageArtifact = Boolean(primaryArtifact && IMAGE_ARTIFACT_RE.test(primaryArtifact));
   const otherArtifacts = (detail.artifacts ?? []).filter((a) => a.name !== primaryArtifact);

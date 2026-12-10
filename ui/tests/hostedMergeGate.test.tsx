@@ -209,7 +209,7 @@ async function main() {
   });
   let stepUpVerifyStatus = 200;
 
-  const requests: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+  const requests: { method: string; path: string; search: string; body?: Record<string, unknown> }[] = [];
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -219,7 +219,7 @@ async function main() {
       typeof init?.body === "string" && init.body.trim()
         ? (JSON.parse(init.body) as Record<string, unknown>)
         : undefined;
-    requests.push({ method, path: url.pathname, body: parsedBody });
+    requests.push({ method, path: url.pathname, search: url.search, body: parsedBody });
 
     const reply = (status: number, body: unknown) =>
       new Response(JSON.stringify(body), {
@@ -262,15 +262,19 @@ async function main() {
     if (url.pathname === "/api/overview") {
       return reply(200, { needs_me: [] });
     }
+    if (url.pathname === "/api/locale") {
+      return reply(200, { user_locale: null, organization_locale: null });
+    }
     return reply(200, {});
   }) as typeof fetch;
 
   const React = require("react") as typeof import("react");
   const { createRoot } = require("react-dom/client") as typeof import("react-dom/client");
-  const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
+  const { allowPrivateReads, resetPrivateSession } = require("../src/lib/privateSession") as typeof import("../src/lib/privateSession");
+  const { LocaleProvider, useLocale } = require("../src/lib/locale") as typeof import("../src/lib/locale");
   const DecisionPanel = (require("../src/features/home/DecisionPanel") as typeof import("../src/features/home/DecisionPanel")).default;
   const { PrPanel } = require("../src/features/issues/PrPanel") as typeof import("../src/features/issues/PrPanel");
-  const { HostedDeliveryActivityDrawer } = require("../src/features/home/HostedMergeGate") as { HostedDeliveryActivityDrawer: typeof HostedDeliveryActivityDrawerType };
+  const { HostedDeliveryActivityDrawer, useHostedMergeGate } = require("../src/features/home/HostedMergeGate") as typeof import("../src/features/home/HostedMergeGate") & { HostedDeliveryActivityDrawer: typeof HostedDeliveryActivityDrawerType };
 
   const flush = async () => {
     await React.act(async () => {
@@ -350,6 +354,8 @@ async function main() {
           root.unmount();
         });
         host.remove();
+        resetPrivateSession();
+        allowPrivateReads();
       },
     };
   }
@@ -633,7 +639,14 @@ async function main() {
         target, readOnly, onClose: () => {}, onChange: () => {},
       })));
     });
-    return { unmount: async () => { await React.act(async () => root.unmount()); host.remove(); } };
+    return {
+      unmount: async () => {
+        await React.act(async () => root.unmount());
+        host.remove();
+        resetPrivateSession();
+        allowPrivateReads();
+      },
+    };
   }
   requests.length = 0;
   nextGateResponse = () => ({ status: 200, body: makeCard("needs_n", {
@@ -773,6 +786,8 @@ async function main() {
     assert(btn(host, "Confirm start reviews"), "linked PR action requires confirmation");
     await React.act(async () => root.unmount());
     host.remove();
+    resetPrivateSession();
+    allowPrivateReads();
   }
   nextGateResponse = () => ({ status: 200, body: makeCard("ready") });
   {
@@ -820,6 +835,100 @@ async function main() {
     assert(techWrap !== null && techWrap.open, "blocked state auto-expands Refusal reasons");
     assert(techWrap.querySelector("summary")?.textContent?.includes("Refusal reasons"), "blocked state keeps Refusal reasons label");
     await view.unmount();
+  }
+
+  // CAD-3141: QueryCache SWR reuse, fresh=1 explicit refresh bypass, and LocaleProvider `t` stability
+  {
+    resetPrivateSession();
+    allowPrivateReads();
+    requests.length = 0;
+    const seenT: Array<(s: string) => string> = [];
+    let capturedRefresh: (() => Promise<ApproveCardView | null>) | null = null;
+    let triggerPrefs: (() => void) | null = null;
+    nextGateResponse = () => ({ status: 200, body: makeCard("ready") });
+
+    function Probe({ instanceKey }: { instanceKey: string }) {
+      const { t, setSession } = useLocale();
+      if (instanceKey === "first") seenT.push(t);
+      triggerPrefs = () =>
+        setSession({
+          hosted: true,
+          signed_in: true,
+          read_only: false,
+          operator: true,
+          actor: "owner",
+          session: {
+            id: "sess_1",
+            origin: "public",
+            user: { sub: "usr_1", name: "Owner", email: "owner@fav.hk", role: "operator", handle: "owner" },
+            created: 1,
+            last_used: 1,
+            idle_expires_at: 9999999999,
+            expires_at: 9999999999,
+            user_agent: "test",
+          },
+        } as never);
+      const gate = useHostedMergeGate({
+        enabled: true,
+        pr: "favcrm/cadence#42",
+        head: HEAD1,
+        issue: "CAD-1946",
+        project: "demo",
+      });
+      capturedRefresh = gate.refresh;
+      return React.createElement("div", { "data-gate-state": gate.card?.state ?? "loading", "data-inst": instanceKey }, t("Ready"));
+    }
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await React.act(async () => {
+      root.render(React.createElement(LocaleProvider, null, React.createElement(Probe, { key: "first", instanceKey: "first" })));
+    });
+    await settle(() =>
+      assert(host.querySelector('[data-gate-state="ready"]') !== null, "probe renders ready gate card"),
+    );
+
+    // Resolving /api/locale with same locale must keep `t` referentially identical and avoid refetching gate
+    await React.act(async () => {
+      triggerPrefs?.();
+    });
+    await settle(() =>
+      assert(requests.some((r) => r.path === "/api/locale"), "setSession triggers /api/locale read"),
+    );
+    await flush();
+    const initialGateCalls = requests.filter((r) => r.path === "/api/approvals/gate");
+    assert(initialGateCalls.length === 1, "fires exactly one initial /api/approvals/gate request even after locale preferences settle");
+    assert(
+      seenT.every((fn) => fn === seenT[0]),
+      "LocaleProvider keeps t referentially stable across /api/locale resolution",
+    );
+
+    // Remounting Probe inside the same provider within 15s paints immediately from QueryCache without refetching
+    await React.act(async () => {
+      root.render(React.createElement(LocaleProvider, null, React.createElement(Probe, { key: "second", instanceKey: "second" })));
+    });
+    await flush();
+    assert(
+      host.querySelector('[data-inst="second"][data-gate-state="ready"]') !== null,
+      "remount paints warm cached card immediately",
+    );
+    const afterRemountCalls = requests.filter((r) => r.path === "/api/approvals/gate");
+    assert(afterRemountCalls.length === 1, "remount within freshMs triggers zero extra gate fetches");
+
+    // Explicit refresh bypasses server/client caches with ?fresh=1
+    assert(capturedRefresh !== null, "refresh callback captured");
+    await React.act(async () => {
+      await capturedRefresh!();
+    });
+    const afterRefreshCalls = requests.filter((r) => r.path === "/api/approvals/gate");
+    assert(afterRefreshCalls.length === 2, "explicit refresh fires second gate request");
+    assert(afterRefreshCalls[1]?.search.includes("fresh=1"), "explicit refresh passes fresh=1");
+
+    await React.act(async () => root.unmount());
+    host.remove();
+    resetPrivateSession();
+    allowPrivateReads();
   }
 
   console.log("hostedMergeGate: all hosted merge gate UI assertions passed");

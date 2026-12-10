@@ -40,6 +40,8 @@ import {
 import { Links } from "./Links";
 import { type IssuePageProps as Props } from "./issuePageProps";
 import { useLocale } from "../../lib/locale";
+import { approvalGateKey } from "../../lib/hostedGate";
+import { prTarget } from "../home/ApproveHead";
 import { ReadNotice } from "./issuePageShared";
 import { IssuePageSkeleton, LaneCardSkeleton } from "./IssueSkeleton";
 import {
@@ -82,6 +84,16 @@ export default function IssuePage(props: Props) {
 
 function IssueWorkspace(props: Props) {
   const state = useQuery(resources.issue(props.id));
+  const normalizedApprovalId = props.hosted ? props.approvalId?.trim() || null : null;
+  const prefetchedReqResource = useMemo(
+    () => (normalizedApprovalId ? resources.approvalRequest(normalizedApprovalId) : null),
+    [normalizedApprovalId],
+  );
+  useEffect(() => {
+    if (prefetchedReqResource) void prefetchedReqResource.revalidate();
+  }, [prefetchedReqResource]);
+  const prefetchedReqState = useMaybeResource(prefetchedReqResource);
+
   const laneResource = props.hosted ? null : resources.lane(props.id);
   useEffect(() => {
     if (laneResource) void laneResource.revalidate();
@@ -89,6 +101,57 @@ function IssueWorkspace(props: Props) {
   const laneState = useMaybeResource(laneResource);
   const detail = state.data?.id === props.id ? state.data : null;
   const lane = laneState?.data?.issue === props.id ? laneState.data : null;
+
+  // CAD-3141: start GET /api/approvals/gate in parallel with GET /api/issues/:id as soon
+  // as PR target is known from the prefetched approval request or the loaded issue detail.
+  const prefetchedReq = prefetchedReqState?.data ?? null;
+  const earlyPr = useMemo(() => {
+    if (!props.hosted) return null;
+    if (prefetchedReq?.repo && prefetchedReq.pr) {
+      return {
+        repo: prefetchedReq.repo.toLowerCase(),
+        number: prefetchedReq.pr,
+        head: prefetchedReq.head ?? null,
+        issue: prefetchedReq.issue || props.id,
+        project: prefetchedReq.project || props.project,
+      };
+    }
+    if (detail?.pending_approval) {
+      return {
+        repo: detail.pending_approval.repo.toLowerCase(),
+        number: detail.pending_approval.pr,
+        head: detail.pending_approval.head ?? null,
+        issue: detail.id,
+        project: detail.project,
+      };
+    }
+    if (normalizedApprovalId && detail) {
+      const refTarget = prTarget(prRef(detail.refs)?.href ?? null);
+      if (refTarget) {
+        return {
+          repo: refTarget.repo.toLowerCase(),
+          number: refTarget.number,
+          head: null,
+          issue: detail.id,
+          project: detail.project,
+        };
+      }
+    }
+    return null;
+  }, [props.hosted, props.id, props.project, prefetchedReq, detail, normalizedApprovalId]);
+
+  const prefetchedGateKey = earlyPr
+    ? approvalGateKey({
+        repo: earlyPr.repo,
+        pr: earlyPr.number,
+        project: earlyPr.project,
+        issue: earlyPr.issue,
+        head: earlyPr.head ?? undefined,
+      })
+    : null;
+  useEffect(() => {
+    if (prefetchedGateKey) void resources.approvalGate(prefetchedGateKey).revalidate();
+  }, [prefetchedGateKey]);
   const wantHistory = props.tab === "activity";
   const historyResource = resources.issueHistory(props.id);
   useEffect(() => {
