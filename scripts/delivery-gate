@@ -147,27 +147,34 @@ def verify_oidc_live(repo, pr, head, evidence_id, verify_url, *, opener_factory=
         method="POST",
     )
     opener = opener_factory()
-    try:
-        with opener.open(req, timeout=15) as resp:
-            raw = resp.read().decode("utf-8")
-            status = resp.status
-    except urllib.error.HTTPError as e:
-        detail = ""
+    # Retry only the read-only verifier transport. An HTTP response has already
+    # resolved the attempt, even if reading a refusal's body fails.
+    for retry_available in (True, False):
         try:
-            err_body = e.read().decode("utf-8", errors="replace").strip()
-            if err_body:
-                parsed = json.loads(err_body)
-                if isinstance(parsed, dict):
-                    err = parsed.get("error")
-                    if isinstance(err, dict):
-                        detail = f" ({err.get('code') or ''}: {err.get('message') or ''})".strip()
-                    elif isinstance(parsed.get("reason"), str):
-                        detail = f" ({parsed['reason']})"
-        except Exception:
-            pass
-        return False, f"hosted verify returned HTTP {e.code}{detail}"
-    except (OSError, urllib.error.URLError) as e:
-        return False, f"hosted verify request failed: {e}"
+            with opener.open(req, timeout=15) as resp:
+                raw = resp.read().decode("utf-8")
+                status = resp.status
+            break
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                err_body = e.read().decode("utf-8", errors="replace").strip()
+                if err_body:
+                    parsed = json.loads(err_body)
+                    if isinstance(parsed, dict):
+                        err = parsed.get("error")
+                        if isinstance(err, dict):
+                            detail = f" ({err.get('code') or ''}: {err.get('message') or ''})".strip()
+                        elif isinstance(parsed.get("reason"), str):
+                            detail = f" ({parsed['reason']})"
+            except Exception:
+                pass
+            return False, f"hosted verify returned HTTP {e.code}{detail}"
+        except OSError as e:
+            cause = e.reason if isinstance(e, urllib.error.URLError) else e
+            if retry_available and isinstance(cause, TimeoutError):
+                continue
+            return False, f"hosted verify request failed: {e}"
 
     if status != 200:
         return False, f"hosted verify returned unexpected HTTP {status}"
