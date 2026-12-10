@@ -68,7 +68,6 @@
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::panic::Location;
 use std::path::{Path, PathBuf};
@@ -557,8 +556,7 @@ pub(crate) struct Unlock(pub(crate) File);
 
 impl Drop for Unlock {
     fn drop(&mut self) {
-        // SAFETY: a valid descriptor owned by the file.
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        let _ = crate::fd_fs::flock_unlock(&self.0);
     }
 }
 
@@ -784,15 +782,11 @@ fn open_coordination(path: &Path, create: bool) -> std::io::Result<Option<File>>
     Ok(Some(file))
 }
 
-fn flock(file: &File, op: i32) -> std::io::Result<bool> {
-    // SAFETY: a valid descriptor owned by `file`.
-    if unsafe { libc::flock(file.as_raw_fd(), op | libc::LOCK_NB) } == 0 {
-        return Ok(true);
-    }
-    let e = std::io::Error::last_os_error();
-    match e.raw_os_error() {
-        Some(libc::EWOULDBLOCK) => Ok(false),
-        _ => Err(e),
+fn try_flock_exclusive(file: &File) -> std::io::Result<bool> {
+    match crate::fd_fs::flock_exclusive_nonblocking(file) {
+        Ok(()) => Ok(true),
+        Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(false),
+        Err(e) => Err(e),
     }
 }
 
@@ -1079,7 +1073,7 @@ impl Pm {
                 let file = open_coordination(&flock_path, true)
                     .map_err(|e| io_unknown(&flock_path, "the coordination file", e))?
                     .expect("created");
-                match flock(&file, libc::LOCK_EX) {
+                match try_flock_exclusive(&file) {
                     Ok(true) => {}
                     Ok(false) => return Ok(Attempt::Held),
                     Err(e) => return Err(io_unknown(&flock_path, "flock", e)),
@@ -1314,13 +1308,11 @@ impl Pm {
         let spawned = std::thread::Builder::new()
             .name("pm-lock-wait".into())
             .spawn(move || {
-                // SAFETY: a valid descriptor owned by `file`.
                 let got = loop {
-                    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-                        break true;
-                    }
-                    if std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-                        break false;
+                    match crate::fd_fs::flock_exclusive(&file) {
+                        Ok(()) => break true,
+                        Err(e) if e.raw_os_error() == Some(libc::EINTR) => continue,
+                        Err(_) => break false,
                     }
                 };
                 if got {
@@ -1472,7 +1464,7 @@ impl Pm {
             return false;
         };
         match open_coordination(&dir.join(FLOCK_FILE), false) {
-            Ok(Some(f)) => match flock(&f, libc::LOCK_EX) {
+            Ok(Some(f)) => match try_flock_exclusive(&f) {
                 Ok(true) => {
                     drop(Unlock(f));
                     false
@@ -1507,7 +1499,7 @@ impl Pm {
         let flock_path = git_dir.join(FLOCK_FILE);
         // Held across the classification below, released on return.
         let _probe = match open_coordination(&flock_path, false) {
-            Ok(Some(f)) => match flock(&f, libc::LOCK_EX) {
+            Ok(Some(f)) => match try_flock_exclusive(&f) {
                 Ok(true) => Some(Unlock(f)),
                 Ok(false) => {
                     return LockState::Held {
@@ -1566,7 +1558,7 @@ impl Pm {
         };
         let flock_path = git_dir.join(FLOCK_FILE);
         let _probe = match open_coordination(&flock_path, false) {
-            Ok(Some(f)) => match flock(&f, libc::LOCK_EX) {
+            Ok(Some(f)) => match try_flock_exclusive(&f) {
                 Ok(true) => Some(Unlock(f)),
                 Ok(false) => {
                     return Err(self.busy_error(false));

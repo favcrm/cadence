@@ -566,11 +566,7 @@ fn fenced_lease(lock_dir: &Option<PathBuf>, port: u16) -> std::io::Result<Option
         .truncate(false)
         .write(true)
         .open(dir.join(format!("{port}.lock")))?;
-    use std::os::fd::AsRawFd;
-    // SAFETY: plain syscall on a descriptor this function owns.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
+    crate::fd_fs::flock_exclusive_nonblocking(&lock)?;
     Ok(Some(lock))
 }
 
@@ -961,14 +957,11 @@ pub(super) fn up_lock(sb: &Sandbox) -> Result<std::fs::File> {
         .write(true)
         .open(&path)
         .map_err(|e| Error::rejected(format!("cannot open {}: {e}", path.display())))?;
-    use std::os::fd::AsRawFd;
-    // SAFETY: plain syscall on a descriptor this function owns; the
-    // returned guard's drop releases it.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
+    if let Err(e) = crate::fd_fs::flock_exclusive(&lock) {
         return Err(Error::rejected(format!(
             "cannot lock {}: {}",
             path.display(),
-            std::io::Error::last_os_error()
+            e
         )));
     }
     Ok(lock)

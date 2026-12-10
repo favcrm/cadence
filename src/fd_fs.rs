@@ -453,11 +453,35 @@ mod unix {
         unsafe { libc::getuid() }
     }
 
+    fn flock_op(file: &File, op: libc::c_int) -> io::Result<()> {
+        // SAFETY: `file` owns a live open descriptor.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), op) };
+        check_zero(rc)
+    }
+
+    /// Acquire a blocking exclusive `flock` on `file`.
+    pub fn flock_exclusive(file: &File) -> io::Result<()> {
+        flock_op(file, libc::LOCK_EX)
+    }
+
     /// Acquire a non-blocking exclusive `flock` on `file`.
     pub fn flock_exclusive_nonblocking(file: &File) -> io::Result<()> {
-        // SAFETY: `file` owns a live open descriptor.
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        check_zero(rc)
+        flock_op(file, libc::LOCK_EX | libc::LOCK_NB)
+    }
+
+    /// Acquire a blocking shared `flock` on `file`.
+    pub fn flock_shared(file: &File) -> io::Result<()> {
+        flock_op(file, libc::LOCK_SH)
+    }
+
+    /// Acquire a non-blocking shared `flock` on `file`.
+    pub fn flock_shared_nonblocking(file: &File) -> io::Result<()> {
+        flock_op(file, libc::LOCK_SH | libc::LOCK_NB)
+    }
+
+    /// Release an `flock` held on `file`.
+    pub fn flock_unlock(file: &File) -> io::Result<()> {
+        flock_op(file, libc::LOCK_UN)
     }
 
     /// Set `O_NONBLOCK` on an open descriptor while preserving existing status
@@ -515,12 +539,16 @@ mod unix {
 
 #[cfg(unix)]
 pub use unix::{
-    flock_exclusive_nonblocking, fstat, geteuid, getuid, set_nonblocking, DirFd, DirIter,
+    flock_exclusive, flock_exclusive_nonblocking, flock_shared, flock_shared_nonblocking,
+    flock_unlock, fstat, geteuid, getuid, set_nonblocking, DirFd, DirIter,
 };
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{flock_exclusive_nonblocking, fstat, DirFd};
+    use super::{
+        flock_exclusive, flock_exclusive_nonblocking, flock_shared_nonblocking, flock_unlock,
+        fstat, DirFd,
+    };
     use std::ffi::CString;
     use std::io::Read;
     use std::os::fd::AsFd;
@@ -635,5 +663,33 @@ mod tests {
         spool.unlink_child(c"dup").unwrap();
         root.rmdir_child(c"spool").unwrap();
         assert!(root.open_child_dir(c"spool").is_err());
+    }
+
+    #[test]
+    fn flock_helpers_enforce_contention_and_unlock() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("lock");
+        let first = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)
+            .unwrap();
+        let second = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+
+        flock_exclusive(&first).unwrap();
+        let err = flock_exclusive_nonblocking(&second).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::EWOULDBLOCK));
+        let err_sh = flock_shared_nonblocking(&second).unwrap_err();
+        assert_eq!(err_sh.raw_os_error(), Some(libc::EWOULDBLOCK));
+
+        flock_unlock(&first).unwrap();
+        flock_shared_nonblocking(&second).unwrap();
+        flock_unlock(&second).unwrap();
     }
 }

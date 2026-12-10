@@ -81,7 +81,6 @@ const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// below is one transaction across processes. Bounded: on timeout or
 /// error the caller records the pause unlocked rather than drop it.
 fn lock_pause(state_dir: &Path) -> Option<std::fs::File> {
-    use std::os::fd::AsRawFd;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -90,8 +89,7 @@ fn lock_pause(state_dir: &Path) -> Option<std::fs::File> {
         .ok()?;
     let deadline = std::time::Instant::now() + LOCK_WAIT;
     loop {
-        // SAFETY: flock on an fd this function owns.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        if crate::fd_fs::flock_exclusive_nonblocking(&file).is_ok() {
             return Some(file);
         }
         if std::time::Instant::now() >= deadline {

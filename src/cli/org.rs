@@ -37,7 +37,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -122,10 +121,7 @@ impl RegistryFile {
         if !lock.metadata()?.is_file() {
             return Err(Error::rejected("org registry lock must be a regular file"));
         }
-        // SAFETY: flock acts only on the descriptor this guard owns.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        cadence_agent::fd_fs::flock_exclusive(&lock)?;
         Ok(Self { path, _lock: lock })
     }
     fn read(&self) -> Result<Registry> {

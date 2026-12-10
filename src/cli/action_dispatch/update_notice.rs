@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{IsTerminal, Read, Seek, SeekFrom, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -89,8 +88,7 @@ fn cache_file(prefix: &Path) -> Option<File> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }
-    // SAFETY: flock operates on the open file descriptor and is released when it is dropped.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    if cadence_agent::fd_fs::flock_exclusive_nonblocking(&file).is_err() {
         return None;
     }
     Some(file)

@@ -152,14 +152,14 @@ impl Flock {
 
     /// Exclusive, non-blocking: `None` while another holder has it.
     fn try_lock(path: &Path) -> Result<Option<Flock>> {
-        use std::os::unix::io::AsRawFd;
         let file = Self::open(path)?;
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        Ok(if rc == 0 {
-            Some(Flock { _file: file })
-        } else {
-            None
-        })
+        Ok(
+            if cadence_agent::fd_fs::flock_exclusive_nonblocking(&file).is_ok() {
+                Some(Flock { _file: file })
+            } else {
+                None
+            },
+        )
     }
 
     /// Exclusive with a deadline — the host-wide suite slot must not
