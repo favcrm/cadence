@@ -11,6 +11,7 @@ import { feedParts } from "../src/features/canvas/feed";
 import { HOME_VIEW_SCOPE, parseViewRef, viewCardAppView, viewHere } from "../src/features/home/chatCards";
 import { asEntry, mergePage, threadItems } from "../src/features/home/thread";
 import { ViewCard, ViewScopeContext, viewState } from "../src/features/home/ViewCard";
+import { claimPendingAudioHandoff, resetPendingAudioHandoffs } from "../src/features/workspace-apps/screen/pendingAudioHandoff";
 
 export {};
 declare function require(name: string): any;
@@ -317,50 +318,56 @@ async function runActionCardChecks() {
   for (const name of ["window", "document", "location", "Node", "Element", "HTMLElement", "HTMLButtonElement", "SVGElement", "MouseEvent", "Event"]) {
     if (win[name] !== undefined) setGlobal(name, name === "window" ? win : win[name]);
   }
-  setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const origFetch = globalThis.fetch;
-  let currentViews: unknown[] = [
-    {
-      id: "record",
-      params: {
-        title: {},
-        language: { labels: { zh: { en: "Chinese / Cantonese" }, en: { en: "English" } } },
-        mode: { labels: { edit: { en: "Live editor" }, preview: { en: "Read-only preview" } } },
-      },
-      card: {
-        icon: "mic",
-        title: { en: "Ready to capture" },
-        subtitle: { en: "Structured draft with shared app params" },
-        fields: [
-          { param: "title", label: { en: "Title" } },
-          { param: "language", label: { en: "Language" } },
-        ],
-        actions: [
-          { run: "open_editable", label: { en: "Open editor" }, style: "primary", params: { mode: "edit" } },
-          { run: "open_view", label: { en: "Preview" }, style: "secondary", params: { mode: "preview" } },
-        ],
+  let getUserMediaCalls = 0;
+  let trackStops = 0;
+  setGlobal("navigator", {
+    mediaDevices: {
+      async getUserMedia() {
+        getUserMediaCalls += 1;
+        return { getTracks: () => [{ stop: () => { trackStops += 1; } }] };
       },
     },
-  ];
-  globalThis.fetch = (async () =>
-    new Response(
-      JSON.stringify({
-        install_id: "inst_mm_card",
-        name: "meeting-minutes",
-        title: "Meeting minutes",
-        state: "active",
-        removed: null,
-        digest: "d",
-        files: [],
-        navigation: {
-          section_query: "minutes",
-          default_section: "all",
-          sections: [{ id: "all", label: "All" }, { id: "new", label: "New meeting" }],
+  });
+  setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const origFetch = globalThis.fetch;
+  const MM_INSTALL = {
+    install_id: "inst_mm_card",
+    name: "meeting-minutes",
+    title: "Meeting minutes",
+    state: "active",
+    removed: null,
+    digest: "d",
+    files: [],
+    navigation: {
+      section_query: "minutes",
+      default_section: "all",
+      sections: [{ id: "all", label: "All" }, { id: "new", label: "New meeting" }],
+    },
+    views: [
+      {
+        id: "record",
+        params: {
+          title: {},
+          language: { labels: { zh: { en: "Chinese / Cantonese" }, en: { en: "English" } } },
+          mode: { labels: { record: { en: "Live recording" }, upload: { en: "Upload audio" } } },
         },
-        views: currentViews,
-      }),
-      { status: 200 },
-    )) as typeof fetch;
+        card: {
+          icon: "mic",
+          title: { en: "Ready to record" },
+          subtitle: { en: "Live speech-to-text with auto-saved draft" },
+          fields: [
+            { param: "title", label: { en: "Title" } },
+            { param: "language", label: { en: "Language" } },
+          ],
+          actions: [
+            { run: "audio_start", label: { en: "Start recording" }, style: "primary", params: { mode: "record" } },
+            { run: "open_editable", label: { en: "Upload audio" }, style: "secondary", params: { mode: "upload" } },
+          ],
+        },
+      },
+    ],
+  };
+  globalThis.fetch = (async () => new Response(JSON.stringify(MM_INSTALL), { status: 200 })) as typeof fetch;
 
   try {
     const React = require("react") as typeof import("react");
@@ -413,47 +420,43 @@ async function runActionCardChecks() {
     };
 
     resetCanvas("c1", "k", "home");
+    resetPendingAudioHandoffs();
     await renderCard(null, null);
     check(host.querySelector(".viewcard-icon svg") !== null, "card icon SVG renders");
-    check(Boolean(host.querySelector("[data-view-card-copy]")?.textContent?.includes("Ready to capture")), "card copy renders");
+    check(Boolean(host.querySelector("[data-view-card-copy]")?.textContent?.includes("Ready to record")), "card copy renders");
     check(host.querySelectorAll("[data-view-fields] .viewcard-field").length === 2, "declared card fields render cleanly");
-    check(host.querySelector('[data-view-action="open_editable"]')?.textContent === "Open editor", "open_editable primary button renders");
-    check(host.querySelector('[data-view-action="open_view"]')?.textContent === "Preview", "open_view secondary button renders");
+    check(host.querySelector('[data-view-action="audio_start"]')?.textContent === "Start recording", "audio_start primary button renders");
+    check(host.querySelector('[data-view-action="open_editable"]')?.textContent === "Upload audio", "open_editable secondary button renders");
 
-    // Clicking open_editable opens Canvas editable with merged action params.
-    await click(host.querySelector('[data-view-action="open_editable"]'));
-    check(Boolean(canvasSnapshot().open && canvasSnapshot().tabs[0]?.app?.editable === true), "open_editable opens editable Canvas tab");
-    equal(canvasSnapshot().tabs[0]?.app?.route.params, { title: "Product Sync", language: "zh", mode: "edit" }, "action params merge into route");
+    // Clicking audio_start synchronously calls getUserMedia, parks handoff, and opens Canvas editable with merged params.
+    await click(host.querySelector('[data-view-action="audio_start"]'));
+    check(getUserMediaCalls === 1, "audio_start triggers synchronous getUserMedia inside click");
+    check(Boolean(canvasSnapshot().open && canvasSnapshot().tabs[0]?.app?.editable === true), "audio_start opens editable Canvas tab");
+    equal(canvasSnapshot().tabs[0]?.app?.route.params, { title: "Product Sync", language: "zh", mode: "record" }, "action params merge into route");
+    const handoff = claimPendingAudioHandoff(mmTabId);
+    check(handoff !== null && handoff.language === "zh", "pending audio handoff is parked for the exact tab id with resolved language");
+    check(claimPendingAudioHandoff(mmTabId) === null, "pending handoff can only be claimed once");
+    (await handoff!.streamPromise).getTracks().forEach((t) => t.stop());
+    check(trackStops === 1, "claimed stream tracks can be stopped cleanly");
 
     // Showing & already editable hides duplicate card action buttons; read-only showing keeps them visible!
     await renderCard(null, null);
     check(host.querySelector("[data-view-action]") === null, "editable showing tab hides card actions");
     setAppViewEditable(mmTabId, false);
     await renderCard(null, null);
-    check(host.querySelector('[data-view-action="open_editable"]') !== null, "read-only showing tab still offers declared card action");
+    check(host.querySelector('[data-view-action="audio_start"]') !== null, "read-only showing tab still offers declared card action");
 
-    // Fail closed under WriteGate: opens read-only instead of editable.
+    // Fail closed under WriteGate: never calls getUserMedia and opens read-only instead.
     resetCanvas("c1", "k", "home");
     await renderCard("Member cannot write", null);
-    await click(host.querySelector('[data-view-action="open_editable"]'));
-    check(Boolean(canvasSnapshot().open && canvasSnapshot().tabs[0]?.app?.editable === undefined), "WriteGate degrades open_editable to read-only openAppView");
-
-    // audio_start actions are withheld in CAD-3151 until CAD-3147 lands synchronous mic handoff; falls back cleanly to Open.
-    resetCanvas("c1", "k", "home");
-    currentViews = [{
-      id: "record",
-      card: {
-        icon: "mic",
-        actions: [{ run: "audio_start", label: { en: "Start recording" }, style: "primary", params: { mode: "record" } }],
-      },
-    }];
-    await renderCard(null, null);
-    check(host.querySelector('[data-view-action="audio_start"]') === null, "audio_start CTA is withheld until CAD-3147 mic handoff lands");
-    check(host.querySelector('[data-view-open]')?.textContent === "Open", "card with only audio_start falls back to standard Open button");
+    await click(host.querySelector('[data-view-action="audio_start"]'));
+    check(getUserMediaCalls === 1, "WriteGate must not call getUserMedia");
+    check(Boolean(canvasSnapshot().open && canvasSnapshot().tabs[0]?.app?.editable === undefined), "WriteGate degrades audio_start to read-only openAppView");
 
     await React.act(async () => { root.unmount(); });
     host.remove();
   } finally {
+    resetPendingAudioHandoffs();
     globalThis.fetch = origFetch;
     for (const [name, desc] of prev.entries()) {
       if (desc) Object.defineProperty(globalThis, name, desc);

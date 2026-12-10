@@ -378,11 +378,11 @@ async function main() {
       };
       await renderMinutesTab();
       assert(host.querySelector("[data-read-only]") !== null && host.querySelector("[data-canvas-editing]") === null, "meeting-minutes Canvas tab opens read-only first");
-      assert(host.querySelector("[data-canvas-edit-toggle]")?.textContent === "Edit here", "meeting-minutes read-only tab exposes visible Edit here in ViewHeader");
+      assert(host.querySelector("[data-canvas-card-action]")?.textContent?.includes("Start recording"), "views[].card audio_start action promotes visible primary CTA in ViewHeader");
       store.setAppViewEditable(mmId, true);
       await renderMinutesTab();
       assert(host.querySelector("[data-canvas-editing]")?.textContent === "Editing", "toggling Edit here enables Editing for meeting-minutes Canvas tab");
-      assert(host.querySelector("[data-canvas-edit-toggle]") === null, "editing mode hides Edit here toggle from header");
+      assert(host.querySelector("[data-canvas-card-action]") === null, "editing mode hides primary CTA from read-only header");
     } finally {
       globalThis.fetch = minutesFetch;
     }

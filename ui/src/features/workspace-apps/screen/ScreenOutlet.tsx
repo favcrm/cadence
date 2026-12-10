@@ -12,6 +12,7 @@ import ScreenSlotLayer from "./ScreenSlotLayer";
 import ScreenAudioModal from "./ScreenAudioModal";
 import CustomerSharing from "./CustomerSharing";
 import { createScreenAudioSession, type ScreenAudioSessionController } from "./screenAudioSession";
+import { cancelPendingAudioHandoff, claimPendingAudioHandoff } from "./pendingAudioHandoff";
 import { transcribeWhatsAppMedia } from "./whatsappMediaTranscribe";
 import { parseDraftImageRef, parseUploadImageRef, SOCIAL_SOURCES_INVALIDATED, textAssistMatchesSelection, type ActionResult, type AudioSessionRequest, type ScreenAudioMode, type ScreenPush, type ScreenSurfaceRole } from "./screenProtocol";
 import { DrawerRestorer } from "./drawerRestore";
@@ -137,7 +138,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export default function ScreenOutlet({ projection, fallback, renderFailure, onRefreshScope, loadAsset, actions, onMounted, onToolInvoked, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, presentation, readOnly = false, allowCrmLinkage = false, allowVideoEditor = false, route, surfaceRole = "primary", drawerSurface, drawerSize, drawerTarget, parentActionToken, drawerContext, restoreDrawer, onRestoreDrawerConsumed, socialSources, socialVisit, suppressLoadingOverlay = false, onStateChange, preparedMount }: {
+export default function ScreenOutlet({ projection, fallback, renderFailure, onRefreshScope, loadAsset, actions, onMounted, onToolInvoked, onRoute, onCommand, onNavigation, onMediaAttach, onScreenDrawer, presentation, readOnly = false, allowCrmLinkage = false, allowVideoEditor = false, route, surfaceRole = "primary", drawerSurface, drawerSize, drawerTarget, parentActionToken, drawerContext, restoreDrawer, onRestoreDrawerConsumed, socialSources, socialVisit, suppressLoadingOverlay = false, onStateChange, preparedMount, audioHandoffKey }: {
   projection: ScreenPush; fallback: ReactNode;
   /** Render the specific pane for a mount failure; absent keeps `fallback`. */
   renderFailure?: ScreenFailurePane;
@@ -209,6 +210,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   onStateChange?: (state: "loading" | "ready" | "fallback") => void;
   /** A one-use handoff for this primary outlet only; retries still request a fresh mount. */
   preparedMount?: PreparedScreenMount;
+  /** CAD-3142: optional host-initiated audio handoff key claimed once an editable mount is ready. */
+  audioHandoffKey?: string;
 }) {
   const { t, locale } = useLocale();
   const customerChat = useContext(CustomerChatLauncher);
@@ -272,6 +275,14 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
   const stateChangeRef = useRef(onStateChange);
   stateChangeRef.current = onStateChange;
   useEffect(() => { stateChangeRef.current?.(state); }, [state]);
+  const inlineAudioRef = useRef<ScreenAudioSessionController | null>(null);
+  const audioHandoffKeyRef = useRef(audioHandoffKey);
+  audioHandoffKeyRef.current = audioHandoffKey;
+  useEffect(() => {
+    if (state !== "ready" || readOnly || !audioHandoffKey) return;
+    const handoff = claimPendingAudioHandoff(audioHandoffKey);
+    if (handoff) void inlineAudioRef.current?.startWithStream(handoff);
+  }, [state, readOnly, audioHandoffKey, route]);
   // The board's applied pick, carried on the frame URL: a sandboxed frame is
   // its own document and never sees the board's `data-theme`. A later change is
   // pushed to the live frame (see the effect below) — never a re-mount, which
@@ -528,6 +539,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
       stopHandshakeWait();
       clearLeaveGuard();
       inlineAudio?.dispose();
+      inlineAudioRef.current = null;
+      if (audioHandoffKeyRef.current) cancelPendingAudioHandoff(audioHandoffKeyRef.current);
       pdfPreviewAbortRef.current?.abort();
       pdfPreviewAbortRef.current = null;
       setScreenPdfOverlay(null);
@@ -913,9 +926,10 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
               if (isCurrent()) owned?.sendAudioSessionEvent(nextState);
             },
           });
+          inlineAudioRef.current = inlineAudio;
         }
         owned = new ScreenChannel(frame.contentWindow, receipt, decorate(latest.current, receipt),
-          () => { clearLeaveGuard(); frame.remove(); }, () => fail({ kind: "frame_unavailable" }), () => { if (isCurrent()) { videoExportReady = true; stopHandshakeWait(); hiddenRetriedRef.current = null; setState("ready"); navigationCallbacks.current.onNavigation?.(receipt.navigation ?? null); } },
+          () => { clearLeaveGuard(); frame.remove(); }, () => { if (audioHandoffKeyRef.current) cancelPendingAudioHandoff(audioHandoffKeyRef.current); fail({ kind: "frame_unavailable" }); }, () => { if (isCurrent()) { videoExportReady = true; stopHandshakeWait(); hiddenRetriedRef.current = null; setState("ready"); const key = audioHandoffKeyRef.current; const handoff = key ? claimPendingAudioHandoff(key) : null; if (handoff && inlineAudio) void inlineAudio.startWithStream(handoff); navigationCallbacks.current.onNavigation?.(receipt.navigation ?? null); } },
           async ref => {
             const draft=parseDraftImageRef(ref);
             const upload=parseUploadImageRef(ref);
@@ -1233,6 +1247,8 @@ export default function ScreenOutlet({ projection, fallback, renderFailure, onRe
       session.dispose();
       clearLeaveGuard();
       inlineAudio?.dispose();
+      inlineAudioRef.current = null;
+      if (audioHandoffKeyRef.current) cancelPendingAudioHandoff(audioHandoffKeyRef.current);
       pdfPreviewAbortRef.current?.abort();
       pdfPreviewAbortRef.current = null;
       setScreenPdfOverlay(null);

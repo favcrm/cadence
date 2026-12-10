@@ -8,6 +8,7 @@ import {
   type LiveMicrophoneCapture,
   type WavAudioChunk,
 } from "./audioNormalize";
+import { stopMediaStreamTracks } from "./pendingAudioHandoff";
 import {
   AUDIO_TRANSCRIPT_CHARS_MAX,
   type ActionRefusal,
@@ -173,6 +174,10 @@ export function normalizeFailureMessage(
 
 export interface ScreenAudioSessionController {
   dispatch(request: AudioSessionRequest, callSignal: AbortSignal): Promise<ActionResult>;
+  startWithStream(input: {
+    streamPromise: Promise<MediaStream>;
+    language?: ScreenAudioLanguage;
+  }): Promise<ActionResult>;
   dispose(): void;
 }
 
@@ -477,6 +482,131 @@ export function createScreenAudioSession({
     lastError = null;
   };
 
+  const runLiveStart = async ({
+    requestedLanguage,
+    existingStreamPromise,
+    callSignal,
+  }: {
+    requestedLanguage?: ScreenAudioLanguage;
+    existingStreamPromise?: Promise<MediaStream>;
+    callSignal?: AbortSignal;
+  }): Promise<ActionResult> => {
+    const releaseHandoffStream = () => {
+      if (!existingStreamPromise) return;
+      void existingStreamPromise.then(
+        (stream) => stopMediaStreamTracks(stream),
+        () => undefined,
+      );
+    };
+    if (callSignal?.aborted) {
+      releaseHandoffStream();
+      return { ok: false, refusal: { code: "cancelled", text: "Audio capture was cancelled." } };
+    }
+    if (isBusyPhase()) {
+      releaseHandoffStream();
+      return { ok: false, refusal: { code: "conflict", text: "Audio capture is already active." } };
+    }
+    abortActiveWork();
+    const currentSession = randomAudioSessionId();
+    const ctrl = new AbortController();
+    const onCallAbort = () => {
+      ctrl.abort();
+      const waiters = drainWaiters;
+      drainWaiters = [];
+      for (const wake of waiters) wake();
+    };
+    callSignal?.addEventListener("abort", onCallAbort, { once: true });
+    sessionAbort = ctrl;
+    resetSessionState({
+      id: currentSession,
+      mode: "record",
+      phase: "starting",
+      heldAt: new Date().toISOString(),
+      language: requestedLanguage ?? "",
+    });
+    emit();
+
+    try {
+      const quoteRefusal = await ensureQuote(ctrl.signal);
+      if (disposed || ctrl.signal.aborted || sessionId !== currentSession) {
+        releaseHandoffStream();
+        return { ok: false, refusal: { code: "cancelled", text: "Audio capture was cancelled." } };
+      }
+      if (quoteRefusal) {
+        releaseHandoffStream();
+        phase = "error";
+        lastError = quoteRefusal;
+        emit();
+        return { ok: false, refusal: quoteRefusal };
+      }
+
+      const existingStream = existingStreamPromise ? await existingStreamPromise : undefined;
+      if (disposed || ctrl.signal.aborted || sessionId !== currentSession) {
+        stopMediaStreamTracks(existingStream);
+        return { ok: false, refusal: { code: "cancelled", text: "Audio capture was cancelled." } };
+      }
+
+      const capture = await startLiveMicrophoneCapture({
+        ...(existingStream ? { existingStream } : {}),
+        onLevel: (lvl) => {
+          if (sessionId !== currentSession || phase !== "recording") return;
+          const scaled = Math.max(0, Math.min(100, Math.round(lvl * 100)));
+          level = scaled;
+          peak = scaled >= peak ? scaled : Math.max(scaled, Math.round(peak * 0.88));
+          emitMeterIfDue();
+        },
+        onElapsedMs: (ms) => {
+          if (sessionId !== currentSession) return;
+          const nextSec = Math.floor(ms / 1000);
+          if (nextSec !== elapsedSeconds) {
+            elapsedSeconds = nextSec;
+            emit();
+          }
+        },
+        onSegment: (chunk) => {
+          if (sessionId !== currentSession || ctrl.signal.aborted) return;
+          segments.push({
+            chunk,
+            requestId: `aud_${currentSession}_${chunk.index}`,
+            status: "queued",
+            text: "",
+            errorCode: null,
+          });
+          emit();
+          pumpSegments();
+        },
+      });
+      if (disposed || ctrl.signal.aborted || sessionId !== currentSession) {
+        await capture.abort();
+        return { ok: false, refusal: { code: "cancelled", text: "Audio capture was cancelled." } };
+      }
+      liveRecorder = capture;
+      heldAt = capture.startedAtIso;
+      phase = "recording";
+      emit();
+      return { ok: true, data: buildSnapshot() };
+    } catch (err) {
+      if (disposed || ctrl.signal.aborted || sessionId !== currentSession) {
+        releaseHandoffStream();
+        return { ok: false, refusal: { code: "cancelled", text: "Audio capture was cancelled." } };
+      }
+      const name = err instanceof DOMException ? err.name : "";
+      const text =
+        name === "NotAllowedError" || name === "PermissionDeniedError"
+          ? t("Microphone access was blocked. Allow microphone permission in your browser settings and try again.")
+          : name === "NotFoundError" || name === "DevicesNotFoundError"
+            ? t("No microphone was found on this device.")
+            : t("Could not start microphone recording in this browser.");
+      const refusal: ActionRefusal = { code: "mic_unavailable", text };
+      phase = "error";
+      lastError = refusal;
+      emit();
+      return { ok: false, refusal };
+    } finally {
+      callSignal?.removeEventListener("abort", onCallAbort);
+    }
+  };
+
   const dispatch = async (
     request: AudioSessionRequest,
     callSignal: AbortSignal,
@@ -493,101 +623,7 @@ export function createScreenAudioSession({
     }
 
     if (request.action === "start") {
-      if (callSignal.aborted) {
-        return { ok: false, refusal: { code: "cancelled", text: "Audio capture was cancelled." } };
-      }
-      if (isBusyPhase()) {
-        return { ok: false, refusal: { code: "conflict", text: "Audio capture is already active." } };
-      }
-      abortActiveWork();
-      const currentSession = randomAudioSessionId();
-      const ctrl = new AbortController();
-      const onCallAbort = () => {
-        ctrl.abort();
-        const waiters = drainWaiters;
-        drainWaiters = [];
-        for (const wake of waiters) wake();
-      };
-      callSignal.addEventListener("abort", onCallAbort, { once: true });
-      sessionAbort = ctrl;
-      resetSessionState({
-        id: currentSession,
-        mode: "record",
-        phase: "starting",
-        heldAt: new Date().toISOString(),
-        language: request.language ?? "",
-      });
-      emit();
-
-      try {
-        const quoteRefusal = await ensureQuote(ctrl.signal);
-        if (disposed || ctrl.signal.aborted || sessionId !== currentSession) {
-          return { ok: false, refusal: { code: "cancelled", text: "Audio capture was cancelled." } };
-        }
-        if (quoteRefusal) {
-          phase = "error";
-          lastError = quoteRefusal;
-          emit();
-          return { ok: false, refusal: quoteRefusal };
-        }
-
-        const capture = await startLiveMicrophoneCapture({
-          onLevel: (lvl) => {
-            if (sessionId !== currentSession || phase !== "recording") return;
-            const scaled = Math.max(0, Math.min(100, Math.round(lvl * 100)));
-            level = scaled;
-            peak = scaled >= peak ? scaled : Math.max(scaled, Math.round(peak * 0.88));
-            emitMeterIfDue();
-          },
-          onElapsedMs: (ms) => {
-            if (sessionId !== currentSession) return;
-            const nextSec = Math.floor(ms / 1000);
-            if (nextSec !== elapsedSeconds) {
-              elapsedSeconds = nextSec;
-              emit();
-            }
-          },
-          onSegment: (chunk) => {
-            if (sessionId !== currentSession || ctrl.signal.aborted) return;
-            segments.push({
-              chunk,
-              requestId: `aud_${currentSession}_${chunk.index}`,
-              status: "queued",
-              text: "",
-              errorCode: null,
-            });
-            emit();
-            pumpSegments();
-          },
-        });
-        if (disposed || ctrl.signal.aborted || sessionId !== currentSession) {
-          await capture.abort();
-          return { ok: false, refusal: { code: "cancelled", text: "Audio capture was cancelled." } };
-        }
-        liveRecorder = capture;
-        heldAt = capture.startedAtIso;
-        phase = "recording";
-        emit();
-        return { ok: true, data: buildSnapshot() };
-      } catch (err) {
-        if (disposed || ctrl.signal.aborted || sessionId !== currentSession) {
-          return { ok: false, refusal: { code: "cancelled", text: "Audio capture was cancelled." } };
-        }
-        const name = err instanceof DOMException ? err.name : "";
-        const text =
-          name === "NotAllowedError" || name === "PermissionDeniedError"
-            ? t("Microphone access was blocked. Allow microphone permission in your browser settings and try again.")
-            : name === "NotFoundError" || name === "DevicesNotFoundError"
-              ? t("No microphone was found on this device.")
-              : t("Could not start microphone recording in this browser.");
-        const refusal: ActionRefusal = { code: "mic_unavailable", text };
-        phase = "error";
-        lastError = refusal;
-        emit();
-        return { ok: false, refusal };
-      } finally {
-        callSignal.removeEventListener("abort", onCallAbort);
-      }
+      return runLiveStart({ requestedLanguage: request.language, callSignal });
     }
 
     if (request.action === "pause") {
@@ -807,5 +843,22 @@ export function createScreenAudioSession({
     return { ok: true, data: buildSnapshot() };
   };
 
-  return { dispatch, dispose };
+  const startWithStream = async (input: {
+    streamPromise: Promise<MediaStream>;
+    language?: ScreenAudioLanguage;
+  }): Promise<ActionResult> => {
+    if (disposed || mountSignal.aborted) {
+      void input.streamPromise.then(
+        (stream) => stopMediaStreamTracks(stream),
+        () => undefined,
+      );
+      return { ok: false, refusal: { code: "cancelled", text: "Audio capture was cancelled." } };
+    }
+    return runLiveStart({
+      requestedLanguage: input.language,
+      existingStreamPromise: input.streamPromise,
+    });
+  };
+
+  return { dispatch, startWithStream, dispose };
 }

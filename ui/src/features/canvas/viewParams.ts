@@ -159,6 +159,12 @@ export function declaredViewCard(views: unknown, viewId: string | undefined): De
   };
 }
 
+/** Resolve audio wire language (`"auto"` / unset -> `""`, `"zh"`/`"en"` etc. -> itself). */
+export function resolveAudioLanguageParam(raw: string | undefined): "en" | "zh" | "" {
+  if (raw === "zh" || raw === "en") return raw;
+  return "";
+}
+
 /**
  * The declared labels of one view's enum params for a locale; undefined when the declaration has no such view.
  * The installation read is outside input: any malformed shape reads as no label, never an error.

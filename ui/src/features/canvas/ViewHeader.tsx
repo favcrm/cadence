@@ -2,8 +2,10 @@ import { useCallback, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslate } from "../../lib/locale";
 import { navigate } from "../../lib/useLocation";
+import type { DeclaredViewCardIcon } from "../workspace-apps/workspaceApps";
 import RowMenu, { type RowMenuItem } from "../../ui/RowMenu";
 import { IconClose } from "../../ui/icons";
+import { ViewCardIcon } from "./ViewCardIcon";
 
 export interface ViewHeaderProps {
   mark: ReactNode;
@@ -17,11 +19,12 @@ export interface ViewHeaderProps {
   pane?: { onMoveToTab: () => void } | null;
   editing?: boolean;
   edit?: { active: boolean; label: string; onToggle: () => void } | null;
+  primaryAction?: { label: string; icon?: DeclaredViewCardIcon; onClick: () => void } | null;
   onClose: () => void;
   tabRow?: HTMLElement | null;
 }
 
-export default function ViewHeader({ mark, back, title, appName, options, note, open, expand, pane = null, editing = false, edit = null, onClose, tabRow }: ViewHeaderProps) {
+export default function ViewHeader({ mark, back, title, appName, options, note, open, expand, pane = null, editing = false, edit = null, primaryAction = null, onClose, tabRow }: ViewHeaderProps) {
   const t = useTranslate();
   const overflow = useRef<HTMLSpanElement | null>(null);
   const restoreOverflowFocus = useRef(false);
@@ -37,7 +40,8 @@ export default function ViewHeader({ mark, back, title, appName, options, note, 
   }, []);
   const tip = useId();
   const docked = tabRow !== undefined && pane === null;
-  const visibleEdit = !editing ? edit : null;
+  const visiblePrimary = !editing ? primaryAction : null;
+  const visibleEdit = !editing && !visiblePrimary ? edit : null;
   const folded: RowMenuItem[] = [];
   if (pane) folded.push({ key: "tab", label: t("Move to tab"), onSelect: pane.onMoveToTab });
   if (edit && !visibleEdit) folded.push({ key: "edit", label: edit.label, onSelect: edit.onToggle });
@@ -47,7 +51,12 @@ export default function ViewHeader({ mark, back, title, appName, options, note, 
     <span className="cv-meta" data-view-options title={[appName, options].filter(Boolean).join(" · ")}>
       {editing ? <span className="cv-editing" data-canvas-editing>{t("Editing")}</span> : note === null ? null : <span className="cv-ro" tabIndex={0} aria-describedby={tip} data-read-only>{t("Read-only")}<span id={tip} className="cv-tip" role="tooltip">{note}</span></span>}
     </span>
-    {visibleEdit ? (
+    {visiblePrimary ? (
+      <button type="button" className="btn btn-primary cv-head-action" data-canvas-card-action onClick={visiblePrimary.onClick}>
+        {visiblePrimary.icon ? <ViewCardIcon icon={visiblePrimary.icon} size={13} /> : null}
+        <span>{visiblePrimary.label}</span>
+      </button>
+    ) : visibleEdit ? (
       <button type="button" className="btn btn-ghost cv-edit-btn" data-canvas-edit-toggle onClick={visibleEdit.onToggle}>
         {visibleEdit.label}
       </button>

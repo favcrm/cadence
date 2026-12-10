@@ -1,3 +1,9 @@
+import {
+  cancelPendingAudioHandoff,
+  claimPendingAudioHandoff,
+  resetPendingAudioHandoffs,
+  startPendingAudioHandoff,
+} from "../src/features/workspace-apps/screen/pendingAudioHandoff";
 import { encodeWav16kMonoPcm16 } from "../src/features/workspace-apps/screen/audioNormalize";
 import {
   clampTranscriptUtf8,
@@ -342,6 +348,45 @@ void (async () => {
     );
     hangTranscribe = false;
     session2.dispose();
+
+    // 6. Pending audio handoff + startWithStream lifecycle (happy path & quote-refusal track cleanup).
+    const getMicTrackStops = () => micTrackStops;
+    resetPendingAudioHandoffs();
+    check(startPendingAudioHandoff("tab_handoff", "zh"), "startPendingAudioHandoff acquires mic synchronously");
+    cancelPendingAudioHandoff("tab_handoff");
+    await Promise.resolve();
+    check(getMicTrackStops() === 4, "cancelling an unclaimed handoff stops its microphone tracks");
+    check(claimPendingAudioHandoff("tab_handoff") === null, "cancelled handoff cannot be claimed");
+
+    // Quote refusal stops the pre-acquired handoff stream tracks without leaking.
+    quoteAttempt = 0; // next /quote call returns 402 insufficient_funds
+    check(startPendingAudioHandoff("tab_quote_fail", "en"), "parks second handoff for quote refusal test");
+    const claimedFail = claimPendingAudioHandoff("tab_quote_fail")!;
+    const handoffAbort = new AbortController();
+    const handoffEvents: ScreenAudioSessionSnapshot[] = [];
+    const sessionHandoff = createScreenAudioSession({
+      actionToken: "tok_v2_handoff",
+      signal: handoffAbort.signal,
+      getLocale: () => "en",
+      onEvent: (snap) => handoffEvents.push(snap),
+    });
+    const quoteFailRes = await sessionHandoff.startWithStream(claimedFail);
+    await Promise.resolve();
+    check(!quoteFailRes.ok && quoteFailRes.refusal.code === "insufficient_funds", "startWithStream enforces /quote fail-closed");
+    check(getMicTrackStops() === 5, "quote refusal stops the pre-acquired handoff mic tracks");
+
+    // Quote passes -> startWithStream transitions cleanly into recording & completes stop.
+    check(startPendingAudioHandoff("tab_quote_ok", "zh"), "parks handoff for recording test");
+    const claimedOk = claimPendingAudioHandoff("tab_quote_ok")!;
+    const okRes = await sessionHandoff.startWithStream(claimedOk);
+    check(okRes.ok && (okRes.data as ScreenAudioSessionSnapshot).phase === "recording", "startWithStream enters recording phase with pre-acquired stream");
+    (processorFn as ((ev: { inputBuffer: { getChannelData: (ch: number) => Float32Array } }) => void) | null)?.({
+      inputBuffer: { getChannelData: () => oneSecBlock },
+    });
+    const stopHandoff = await sessionHandoff.dispatch({ v: 2, op: "audio-session", id: "sh_stop", action: "stop" }, new AbortController().signal);
+    check(stopHandoff.ok && getMicTrackStops() === 6, "stopping handed-off stream stops mic tracks cleanly");
+    sessionHandoff.dispose();
+    resetPendingAudioHandoffs();
 
     console.log("screenAudioSession checks pass");
   } finally {

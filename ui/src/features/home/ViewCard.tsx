@@ -6,7 +6,8 @@ import { HireBlock, WriteGate } from "../auth/WriteGate";
 import { appViewId, sameRoute, type AppViewRef } from "../canvas/appView";
 import { openAppView, openAppViewEditable, useCanvas } from "../canvas/canvasStore";
 import { ViewCardIcon } from "../canvas/ViewCardIcon";
-import { declaredOptionLabel, declaredViewCard, optionsLine, viewCardText } from "../canvas/viewParams";
+import { declaredOptionLabel, declaredViewCard, optionsLine, resolveAudioLanguageParam, viewCardText } from "../canvas/viewParams";
+import { startPendingAudioHandoff } from "../workspace-apps/screen/pendingAudioHandoff";
 import { workspaceApps, type DeclaredViewCardAction } from "../workspace-apps/workspaceApps";
 import { HOME_VIEW_SCOPE, parseViewRef, plainText, viewCardAppView, viewHere, type ViewScope } from "./chatCards";
 import type { ThreadEntry } from "./thread";
@@ -81,12 +82,10 @@ export function ViewCard({ entry, density = "full" }: { entry: ThreadEntry; dens
   const ref = viewCardAppView(model, scope);
   const tab = ref === null ? undefined : canvas.tabs.find((x) => x.id === appViewId(ref));
   const card = declaredViewCard(probe.views, model.view);
-  const supportedActions = card?.actions?.filter((action) => action.run !== "audio_start");
-  const declaredActions = supportedActions && supportedActions.length > 0 ? supportedActions : null;
   const matchesActionRoute =
     ref !== null &&
     tab?.app !== undefined &&
-    (declaredActions?.some((action) =>
+    (card?.actions?.some((action) =>
       sameRoute(tab.app!.route, {
         ...ref.route,
         ...(action.params ? { params: { ...ref.route.params, ...action.params } } : {}),
@@ -123,11 +122,19 @@ export function ViewCard({ entry, density = "full" }: { entry: ThreadEntry; dens
   const params = optionsLine(unshownParams, locale, t, optionLabel);
   const runCardAction = (action: DeclaredViewCardAction) => {
     if (!ref) return;
+    const mergedParams = action.params
+      ? { ...ref.route.params, ...action.params }
+      : ref.route.params;
     const nextRef: AppViewRef = action.params
-      ? { ...ref, route: { ...ref.route, params: { ...ref.route.params, ...action.params } } }
+      ? { ...ref, route: { ...ref.route, params: mergedParams } }
       : ref;
     if (!canWrite || action.run === "open_view") {
       openAppView(nextRef);
+      return;
+    }
+    if (action.run === "audio_start") {
+      startPendingAudioHandoff(appViewId(nextRef), resolveAudioLanguageParam(mergedParams?.language));
+      openAppViewEditable(nextRef);
       return;
     }
     openAppViewEditable(nextRef);
@@ -136,6 +143,7 @@ export function ViewCard({ entry, density = "full" }: { entry: ThreadEntry; dens
     ref !== null &&
     state !== "denied" &&
     state !== "missing";
+  const declaredActions = card?.actions?.length ? card.actions : null;
   const showDeclaredActions = footerEligible && state !== "here" && declaredActions !== null && (state !== "showing" || tab?.app?.editable !== true);
   return (
     <TurnCard
