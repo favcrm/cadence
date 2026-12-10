@@ -184,10 +184,11 @@ Review changes to this policy under the rules already on protected `main`.
    `main` (open as draft while iterating, then mark ready for review). No
    GitHub Actions review workflow runs automatically on PR open, ready, or
    push. On `fav-limited` `project: cadence` (`review_workflow.action:
-   enqueue_pr`), move the ticket to Review with
+   enqueue_pr`), finish editing the ticket and move it to Review with
    `cadence --org fav-limited issue set <ID> status=review --if-rev <rev>`
-   before marking the PR ready or requesting reviews. The **agent** triggers
-   the hosted slots in assistant mode (no `--as-human`, no manual
+   before any review trigger: opening or publishing a non-draft PR, marking
+   a draft ready, pushing to a ready PR, or requesting reviews. The **agent**
+   requests the hosted slots in assistant mode (no `--as-human`, no manual
    `audit producer --source` attestation):
 
    ```bash
@@ -209,10 +210,11 @@ Review changes to this policy under the rules already on protected `main`.
 
    - For staged `review_workflow` (`enqueue_pr`, active on `fav-limited`
      `project: cadence`), trigger or re-check runs with `issue review request`
-     as shown above. If the gate reports `missing_verdict`, re-request the
-     same target with the ticket and policy unchanged to retry the settled
-     slot and keep the other passes. On a `revise`, fix the finding, push a
-     new commit, and request reviews for that head.
+     as shown above. On `missing_verdict`, re-request to recover settled
+     slots without a verdict. This keeps the other passes only while the
+     head, base, merge base, reviewed ticket snapshot, and policy match the
+     run. If any changed, get new evidence. On a `revise`, fix the finding,
+     push a new commit, and request reviews for that head.
    - For workflow-backed `assigned_reviews` (projects without `enqueue_pr`)
      when an already-open PR needs dispatch or retry after a rollout or
      failure, dispatch an unstarted head with `cadence --org <org> issue
@@ -269,9 +271,10 @@ Review changes to this policy under the rules already on protected `main`.
      --summary "<concise summary>" --json
    ```
 
-   Leave the staged-review ticket in Review: changing status changes the
-   reviewed snapshot. Post one handoff comment with the full head, evidence
-   links, exact remaining refusal or `APR-*` short code and board
+   Leave a staged-review ticket in Review and keep its title, body, checklist
+   and extra reviewers unchanged through approval staging. Use a comment,
+   which does not change that snapshot, for the full head, evidence links,
+   exact remaining refusal or `APR-*` short code and board
    review URL, and the 1-touch operator command (Approve via `APR-*`,
    `delivery enqueue` fallback if approval is already in force or the tenant
    predates `CAD-3060`, or `audit accept-revise` if a false-positive REVISE

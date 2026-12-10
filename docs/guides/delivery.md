@@ -376,16 +376,18 @@ the gate still requires that review.
 
 ## Hosted operator commands
 
-For staged PR reviews (`review_workflow.action: enqueue_pr`), move the ticket
-to Review before marking the PR ready or asking for reviews. Status is part of
-the reviewed ticket snapshot, so moving to Review only after the passes count
-can invalidate them without a new PR head. Keep the ticket in Review through
-approval staging. A handoff comment does not change the snapshot.
+For staged PR reviews (`review_workflow.action: enqueue_pr`), finish editing
+the ticket and move it to Review before opening or publishing a non-draft PR,
+marking a draft ready, pushing to a ready PR, or requesting reviews. Keep its
+status, title, body, checklist and extra reviewers unchanged through approval
+staging. Editing those fields can stop verdicts from counting without a new PR
+head. A handoff comment does not change the reviewed ticket snapshot.
 
 If `delivery check` reports `missing_verdict`, repeat `issue review request`
-for the same exact PR target. With the reviewed ticket snapshot, PR, and policy
-unchanged, this retries settled slots that filed no verdict. It does not restart
-active slots or discard decided verdicts.
+for the exact target. With the same head, base, merge base, reviewed ticket
+snapshot and policy, it retries settled slots that filed no verdict, without
+restarting active slots or discarding decided verdicts. If any of those inputs
+changed, get new review evidence even if the PR head is unchanged.
 
 Agents may run the read-only checks (`delivery requirements`, `delivery check`)
 and, once `owner_approval_ready: true`, stage an immutable exact-head approval

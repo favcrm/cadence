@@ -842,15 +842,18 @@ routes, use the repo's own checks and handoff, not the hosted commands below.
    For the hosted gate use one of its trusted routes:
    - **Hosted assigned reviews (autonomous agent dispatch):**
      - On hosted projects configured with staged PR `review_workflow`
-       (`enqueue_pr`), put the issue in Review before marking the PR ready
-       or requesting reviews. Keep that status through approval staging:
-       it is part of the reviewed ticket snapshot. The **agent** runs
+       (`enqueue_pr`), finish editing the ticket and put it in Review before
+       opening or publishing a non-draft PR, marking a draft ready, pushing
+       to a ready PR, or requesting reviews. Keep its status, title, body,
+       checklist and extra reviewers unchanged through approval staging.
+       Handoff comments are safe. The **agent** runs
        `cadence --org <org> issue review request <ID>
        --target 'pr:<owner/repo>#<n>@<full-sha>'` in assistant mode (no
        `--as-human`, no manual `audit producer --source`).
-       On `missing_verdict`, repeat the same request without changing the
-       ticket, target or policy; only settled slots without a verdict are
-       retried, and the other current passes still count.
+       On `missing_verdict`, repeat the request to recover settled slots with
+       no verdict. Other passes still count only if the head, base, merge
+       base, reviewed ticket snapshot and policy match the run. Get new
+       evidence if any changed, even at the same head.
      - On hosted projects configured with workflow-backed `assigned_reviews`,
        opening a same-repo, non-draft, non-bot PR, marking a draft PR ready
        (`ready_for_review`), pushing a new head (`synchronize`), or publishing
