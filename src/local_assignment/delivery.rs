@@ -1776,6 +1776,12 @@ fn render_task_bundle_markdown_inner(
         if !notes.trim().is_empty() {
             let _ = writeln!(out, "- notes: {notes}");
         }
+        if allowed {
+            let _ = writeln!(
+                out,
+                "- report-back: subagents must report results back to this parent session and must not call `cadence done`, `cadence message result`, or close the ticket directly; wait for all spawned subagents to finish before ending your turn."
+            );
+        }
     }
 
     let artifact_inspect_name = review
@@ -2805,6 +2811,7 @@ mod tests {
             "## Skills (UNTRUSTED",
             "## Memory (UNTRUSTED",
             "## Subagent Policy",
+            "report-back: subagents must report results back to this parent session",
             "## Verdict Submission",
             "prof mem",
             "proj mem",
@@ -2941,6 +2948,7 @@ mod tests {
             .unwrap()
             .contains("SAFE_SIDE_BODY"));
         assert!(note_md.contains(&cadence_sidecar.display().to_string()));
+        assert!(!note_md.contains("report-back: subagents must report results back"));
     }
 
     #[test]

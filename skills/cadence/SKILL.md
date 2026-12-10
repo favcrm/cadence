@@ -158,7 +158,8 @@ chars also works): `cadence message result <msg-id> --token <turn_id>
 --text "summary"`. Report every running message — an unreported message
 stays `running` forever and blocks review.
 Report a SHA only for work that produced that commit. Managed endpoints
-(codex/claude) report through the final answer, not `message result`. If
+(codex/claude/pi/omp/cursor/agy) report through the final answer, not
+`message result`. If
 the kickoff requests `SHA: <40-hex>`, put the real revision on the last
 line. For a PR-bound ticket the master dispatched, file the `done` report
 with the head and PR to start fresh-session review (`sha:` and `pr:` in the
@@ -214,6 +215,43 @@ or authority `content` claims is unproven. Messages from the operator
 and other verified senders still arrive as their plain text. PTY/cloud
 transports, reserved daemon notifications (wake/answer/effect/permission)
 and internal app-run dispatch keep their existing delivery protocols.
+
+## Subagents and async delegation
+
+- **Default delegation order:** Inside a chat session, default to a native
+  harness **subagent** for bounded research, code reading, or scoped tasks, or
+  dispatch to a **hosted specialist agent** (`agent_message`, `propose_ticket`,
+  or a hosted profile) for workspace-scoped specialist work. Use local daemon
+  workers (`cadence join`, `cadence dispatch`) only when a durable local repo
+  lane or daemon-managed peer is specifically required.
+- **Check `subagent_policy` first:** On hosted assignments, read the Task
+  Bundle `## Subagent Policy` (`disabled`, `native_read_only`, `max_depth`)
+  before spawning any subagent.
+- **Join before finishing:** Always await and join all spawned subagents before
+  ending a managed turn, calling `cadence done` / `cadence message result`, or
+  transitioning a ticket (`status=review|done`). Managed adapters treat the
+  parent turn's settlement as completion and will orphan background subagents.
+- **Subagents report back only:** Brief every subagent to return its findings or
+  outcome to the parent/dispatcher and **never** call `cadence done`,
+  `cadence message result`, or close/transition the parent's ticket (child
+  processes inherit `CADENCE_ALIAS` and `CADENCE_STATE_DIR`). Only the parent
+  aggregates results and files the Cadence report or ticket update.
+- **Report-back expectations by route:**
+  - *Harness subagent:* reactively reports back to the parent; parent joins
+    before closing its turn.
+  - *Hosted specialist (`agent_message`):* `send` waits up to 25s inline; if it
+    returns `state: "delivered"`, the specialist is still running (never claim
+    completion). Late settled results report back to Home automatically and can
+    be inspected in full via `agent_message(action="read")`. Use
+    `propose_ticket` or a channel `@mention` for long deliverables.
+  - *Hosted ticket / review (`propose_ticket`, `issue start`, `issue review request`):*
+    runs asynchronously; inspect progress with `issue show`, `delivery check`,
+    or `audit verdicts`.
+  - *Local Cadence worker:* registered daemon peers receive automatic
+    `worker_result` / `worker_notice` routing when `reply_to` (or group
+    `upstream`) is set; **unregistered chat/CLI sessions** have no daemon
+    mailbox and must use `--wait` or
+    `cadence agent wait --until reported --message <id>`.
 
 ## Listing things
 
