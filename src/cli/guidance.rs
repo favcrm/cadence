@@ -326,7 +326,7 @@ fn same_scope_home(pid: u64) -> ScopeHome {
     let Some(uid) = uid else {
         return ScopeHome::Unreadable;
     };
-    if uid != unsafe { libc::getuid() }.to_string() {
+    if uid != cadence_agent::fd_fs::getuid().to_string() {
         return ScopeHome::OtherAccount;
     }
     let env = match std::fs::read(format!("/proc/{pid}/environ")) {

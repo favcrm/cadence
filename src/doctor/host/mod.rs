@@ -436,7 +436,7 @@ impl Scan {
             home,
             state_dir: state_dir.to_path_buf(),
             pm_dir,
-            uid: unsafe { libc::geteuid() },
+            uid: crate::fd_fs::geteuid(),
             now: SystemTime::now(),
             thresholds,
             linux: cfg!(target_os = "linux"),

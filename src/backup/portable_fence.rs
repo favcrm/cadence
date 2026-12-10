@@ -95,7 +95,7 @@ fn read_receipt(state_dir: &Path) -> Result<Option<Receipt>> {
         Ok(meta)
             if !meta.is_file()
                 || meta.nlink() != 1
-                || meta.uid() != unsafe { libc::geteuid() }
+                || meta.uid() != crate::fd_fs::geteuid()
                 || meta.mode() & 0o777 != 0o600 =>
         {
             Err(refuse(format!(

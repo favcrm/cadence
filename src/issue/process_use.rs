@@ -301,7 +301,7 @@ impl ProcView {
             // uid gets the CAD-1196 meaning; any other failure refuses.
             let foreign = file
                 .metadata()
-                .is_ok_and(|metadata| metadata.uid() != unsafe { libc::geteuid() });
+                .is_ok_and(|metadata| metadata.uid() != crate::fd_fs::geteuid());
             if error.raw_os_error() == Some(libc::EACCES) && foreign {
                 return Ok(None);
             }
@@ -1231,7 +1231,7 @@ pub(crate) fn process_use_under_from_proc_root(dir: &Path, proc_root: &Path) -> 
     };
     let me = std::process::id();
     let caller = Caller {
-        euid: unsafe { libc::geteuid() },
+        euid: crate::fd_fs::geteuid(),
         egid: unsafe { libc::getegid() },
         cap_prm: view
             .read_status_at("self/status")

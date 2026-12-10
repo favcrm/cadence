@@ -332,7 +332,7 @@ mod env_fixture {
             .unwrap_or_else(|_| panic!("{CA_ENV} file cannot be inspected"));
         assert!(
             meta.is_file()
-                && meta.uid() == unsafe { libc::geteuid() }
+                && meta.uid() == crate::fd_fs::geteuid()
                 && (meta.mode() & 0o777) == 0o600
                 && meta.len() <= 16384,
             "{CA_ENV} must be a private owned regular PEM file"
