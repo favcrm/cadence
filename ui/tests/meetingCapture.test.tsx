@@ -678,6 +678,13 @@ async function main() {
     check(scrollContainer.scrollTop >= 920, "Clicking Jump to live scrolls back to latest chunk");
     check(container.querySelector("[data-tr-jump-live]") === null, "Jump to live pill hides after returning to bottom");
 
+    // Verify full-width .cv-minutes-doc and opaque full-bleed .cv-min-nav in canvas.css
+    const canvasCss = require("node:fs").readFileSync(`${process.cwd()}/src/features/canvas/canvas.css`, "utf8") as string;
+    const minDocBlock = /\.cv-minutes-doc\s*\{([^}]*)\}/.exec(canvasCss)?.[1] ?? "";
+    check(!minDocBlock.includes("68ch") && !minDocBlock.includes("margin: 0 auto"), ".cv-minutes-doc fills full Canvas pane width");
+    const minNavBlock = /\.cv-min-nav\s*\{([^}]*)\}/.exec(canvasCss)?.[1] ?? "";
+    check(minNavBlock.includes("margin: 0 -12px 14px") && minNavBlock.includes("background: var(--color-ink-900)"), ".cv-min-nav is opaque and full-bleed inside .cv-body");
+
     console.log("meetingCapture checks passed");
   } finally {
     globalThis.fetch = previousFetch;
