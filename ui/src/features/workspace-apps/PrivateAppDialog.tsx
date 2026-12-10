@@ -745,6 +745,10 @@ function screenOperationLabel(operation: string, t: (english: string) => string)
     case "connections.ads.report.accounts": return t("List connected Meta ad accounts for live reporting");
     case "connections.ads.report.read": return t("Read live reporting metrics from a connected Meta ad account");
     case "catalog.call": return t("Run a granted platform tool with app data");
+    case "mcp.connections.list": return t("List connected external MCP providers");
+    case "mcp.connect": return t("Start connecting an external MCP provider");
+    case "mcp.call": return t("Read data from a connected external MCP provider");
+    case "mcp.write": return t("Perform write actions through a connected external MCP provider");
     case "smtp.test-send": return t("Send a test email through the configured account");
     default: return operation;
   }
