@@ -1620,7 +1620,7 @@ fn cad3097_hosted_conflict_diagnostics_give_a_next_action_without_replay() {
         (
             409,
             "gate_refused",
-            Some("cadence --org <workspace> delivery check"),
+            Some("cadence --org acme delivery check"),
         ),
         (409, "head_moved", Some("read the current head from GitHub")),
         (409, "target_changed", Some("pin its current revision")),
@@ -1650,10 +1650,12 @@ fn cad3097_hosted_conflict_diagnostics_give_a_next_action_without_replay() {
         };
         let err = run_cmd(target.clone(), cmd).unwrap_err();
         let msg = err.to_string();
-        assert!(
-            msg.contains(code) && msg.contains(&format!("HTTP {status}")),
-            "{msg}"
-        );
+        assert!(msg.contains(&format!("HTTP {status}")), "{msg}");
+        if code == "unlisted_delivery_conflict" {
+            assert!(!msg.contains(code), "{msg}");
+        } else {
+            assert!(msg.contains(code), "{msg}");
+        }
         if let Some(guidance) = guidance {
             assert!(
                 msg.contains(guidance) && msg.contains("Nothing was retried"),
@@ -1676,6 +1678,167 @@ fn cad3097_hosted_conflict_diagnostics_give_a_next_action_without_replay() {
             "{code}: refusal must not replay"
         );
     }
+}
+
+#[test]
+fn cad2448_enqueue_refusal_reports_partial_approval_without_replay() {
+    let env = ScopedEnv::new();
+    let reply = Arc::new(Mutex::new((409, Value::Null)));
+    let stub_reply = Arc::clone(&reply);
+    let server = StubRelayServer::start(
+        None,
+        Arc::new(move |_, _| {
+            let (status, body) = stub_reply.lock().unwrap().clone();
+            HttpReply::json(status, body)
+        }),
+    );
+    let endpoint = server.endpoint();
+    env.write_credential(
+        &endpoint,
+        TEST_SUBJECT,
+        TEST_ISSUER,
+        &["cli.read", "cli.write", "audit.approve"],
+    );
+    let target = target_with(&endpoint, None);
+    let refusal = json!({
+        "ok": false,
+        "error": {"code": "gate_refused", "message": "secret server message"},
+        "reasons": ["required check private-ci-name is in_progress/pending"],
+        "project": TEST_PROJECT, "issue": TEST_ISSUE, "repo": TEST_REPO,
+        "pr": TEST_PR, "head": HEAD_A,
+    });
+    let receipt = json!({
+        "ok": false,
+        "error": {"code": "capability_unavailable", "message": "secret server message"},
+        "approval_recorded": true,
+        "approval_id": format!("merge-{TEST_PROJECT}-{TEST_ISSUE}-pr{TEST_PR}-{}", &HEAD_A[..12]),
+    });
+    let mut duplicate = receipt.clone();
+    duplicate["approval_recorded"] = json!(false);
+    let mut foreign = receipt.clone();
+    foreign["head"] = json!(HEAD_B);
+    let mut incomplete = receipt.clone();
+    incomplete["error"] = Value::Null;
+    let unknown = json!({
+        "ok": false,
+        "error": {"code": "private_status", "message": "secret server message",
+            "details": {"remediation": "run this write again"}},
+        "approval_recorded": "true", "approval_id": "secret token",
+    });
+    let flags = format!("--repo {TEST_REPO} --pr {TEST_PR} --head {HEAD_A} --project {TEST_PROJECT} --issue {TEST_ISSUE}");
+
+    for (status, body, kind, needle) in [
+        (
+            409,
+            refusal,
+            "rejected",
+            "Required CI checks are not proven",
+        ),
+        (503, receipt, "unknown", "this request recorded an approval"),
+        (
+            503,
+            duplicate,
+            "unknown",
+            "this request did not record a new approval",
+        ),
+        (
+            503,
+            foreign,
+            "unknown",
+            "does not confirm the approval outcome",
+        ),
+        (
+            503,
+            incomplete,
+            "unknown",
+            "does not confirm the approval outcome",
+        ),
+        (
+            501,
+            json!({"ok": false, "error": {"code": "mutation_outcome_uncertain"}}),
+            "unknown",
+            "does not confirm the approval outcome",
+        ),
+        (
+            409,
+            unknown,
+            "rejected",
+            "does not confirm the approval outcome",
+        ),
+    ] {
+        *reply.lock().unwrap() = (status, body);
+        let mut cmd = cmd_delivery_enqueue();
+        let Commands::Delivery {
+            action: DeliveryAction::Enqueue { approve, .. },
+        } = &mut cmd
+        else {
+            unreachable!();
+        };
+        *approve = Some("private operator approval source".into());
+        let error = run_cmd(target.clone(), cmd).unwrap_err();
+        assert_eq!(error.kind(), kind, "{error}");
+        let text = error.to_string();
+        assert!(text.contains(needle), "{text}");
+        assert!(
+            text.contains(&format!("cadence --org {TEST_ORG} audit approval {flags}")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("cadence --org {TEST_ORG} delivery check {flags}")),
+            "{text}"
+        );
+        assert!(
+            text.to_ascii_lowercase().contains("nothing was retried"),
+            "{text}"
+        );
+        for hidden in [
+            "secret server message",
+            "private-ci-name",
+            "private_status",
+            "secret token",
+            "private operator approval source",
+            "run this write again",
+            HEAD_B,
+        ] {
+            assert!(!text.contains(hidden), "{text}");
+        }
+        let calls = server.take_calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].0, "delivery_enqueue");
+    }
+
+    *reply.lock().unwrap() = (
+        409,
+        json!({
+            "ok": false,
+            "error": {"code": "gate_refused"},
+            "project": "unrequested-private-project", "issue": "SECRET-25",
+            "repo": TEST_REPO, "pr": TEST_PR, "head": HEAD_A,
+        }),
+    );
+    let text = delivery_enqueue(
+        &target, 5, None, None, TEST_REPO, TEST_PR, HEAD_A, true, None,
+    )
+    .unwrap_err()
+    .to_string();
+    let target_flags = format!("--repo {TEST_REPO} --pr {TEST_PR} --head {HEAD_A}");
+    assert!(
+        text.contains(&format!("delivery check {target_flags} --browser-qa")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("audit approval {target_flags}")),
+        "{text}"
+    );
+    assert!(
+        text.contains("fill in any missing --project and --issue"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("unrequested-private-project") && !text.contains("SECRET-25"),
+        "{text}"
+    );
+    assert_eq!(server.take_calls().len(), 1);
 }
 
 // ---- Scenario 4: Unreachable / HTTP 503 fail-closed (no local SQLite/git-notes fallback) ----
