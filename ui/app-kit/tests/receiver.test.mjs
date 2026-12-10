@@ -10,14 +10,17 @@ import {
   MAX_AUDIO_UPLOAD_BYTES,
   MAX_REPLY_DATA_BYTES,
   MAX_STATE_BYTES,
+  MCP_REFUSAL_KINDS,
   SCREEN_AUDIO_V1,
   SCREEN_AUDIO_V2,
   ScreenBridgeError,
   ScreenClosedError,
   ScreenRefusalError,
   ScreenTimeoutError,
+  classifyMcpRefusal,
   createScreenBridge,
   createScreenReceiver,
+  isNonFatalMcpRefusal,
   readBoot,
   validateBoot,
 } from "../src/index.mjs";
@@ -1840,4 +1843,243 @@ test("a bridge without routeParams never sees params and cannot send them (CAD-2
   assert.equal(inbox.filter((m) => m.verb === "screen.route.patch").length, 0);
   host.postMessage(fullPush({ actions: ["screen.route.patch"], route: { section: "open", view: "list", record_id: null, segment_id: null, params: { from: "2026-07-01" } } }));
   await waitFor(() => bridge.getState().status === "error", "an unrequested params key is refused");
+});
+
+test("mcp option auto-wires external MCP bridge helpers, singleFlight, read timeouts, and idempotency keys (CAD-3137)", async () => {
+  assert.throws(
+    () => createScreenBridge({ tag: "bookings", records: false, mcp: true }),
+    /mcp needs a records screen without screen-actions/,
+  );
+  assert.throws(
+    () => createScreenBridge({ tag: "bookings", records: true, mcp: true, calls: { "mcp.call": ["tool_name"] } }),
+    /mcp verbs are configured by the mcp option/,
+  );
+
+  const bridge = createScreenBridge({
+    tag: "bookings",
+    records: true,
+    surfaces: true,
+    mcp: true,
+    timeoutMs: 80,
+  });
+  assert.deepEqual(bridge.operations, [
+    "mcp.connections.list",
+    "mcp.connect",
+    "mcp.call",
+    "mcp.write",
+  ]);
+
+  const { host, inbox } = startBridge(bridge);
+  await tick();
+  host.postMessage({ v: 1, op: "surface", role: "primary", modal: false });
+  host.postMessage(fullPush({
+    tag: "bookings",
+    installation: {
+      install_id: "install-1",
+      name: "bookings",
+      title: "Bookings",
+      version: "0.1.0",
+      digest: "sha256:" + "b".repeat(64),
+      summary: "Bookings app",
+    },
+    actions: ["mcp.connections.list", "mcp.connect", "mcp.call", "mcp.write"],
+  }));
+  await waitFor(() => bridge.getState().status === "ready", "ready transition");
+  const scope = bridge.getSnapshot().scope;
+
+  // Read timeout with keepAliveOnTimeout keeps the bridge alive
+  await assert.rejects(
+    () => bridge.mcpConnections(scope, { endpoint_url: "https://api.favcrm.io/mcp/oauth" }, { timeoutMs: 20 }),
+    (err) => err?.status === 504 && err?.code === "timeout",
+  );
+  assert.equal(bridge.getState().status, "ready");
+
+  // Single-flight blocks concurrent mcp.connect
+  const firstConnect = bridge.mcpConnect(scope, { endpoint_url: "https://api.favcrm.io/mcp/oauth", name: "FavCRM" });
+  await assert.rejects(
+    () => bridge.mcpConnect(scope, { endpoint_url: "https://api.favcrm.io/mcp/oauth", name: "FavCRM" }),
+    (err) => err?.status === 429 && err?.code === "conflict",
+  );
+  const connectReq = await waitFor(() => inbox.find((m) => m.op === "call" && m.verb === "mcp.connect"), "connect call");
+  host.postMessage({ v: 2, op: "reply", id: connectReq.id, ok: false, refusal: { code: "owner_required", text: "Owner only" } });
+  await assert.rejects(() => firstConnect, (err) => err?.status === 403);
+  assert.equal(bridge.getState().status, "ready");
+
+  // mcpWrite refuses optional read deadlines and auto-generates idempotency_key when omitted
+  await assert.rejects(
+    () => bridge.mcpWrite(scope, { connection_id: "conn_1", tool_name: "request_action" }, { keepAliveOnTimeout: true }),
+    (err) => err?.status === 400 && err?.code === "invalid",
+  );
+  const writePromise = bridge.mcpWrite(scope, {
+    connection_id: "conn_1",
+    tool_name: "request_action",
+    arguments: { toolName: "create_booking" },
+  });
+  const writeReq = await waitFor(() => inbox.find((m) => m.op === "call" && m.verb === "mcp.write"), "write call");
+  assert.equal(typeof writeReq.args.idempotency_key, "string");
+  assert.ok(writeReq.args.idempotency_key.length > 4);
+  host.postMessage({ v: 2, op: "reply", id: writeReq.id, ok: true, data: { ok: true, status: "executed" } });
+  const writeResult = await writePromise;
+  assert.deepEqual(writeResult, { ok: true, status: "executed" });
+
+  // Clean read call succeeds
+  const readPromise = bridge.mcpCall(scope, {
+    connection_id: "conn_1",
+    tool_name: "execute_tool",
+    arguments: { toolName: "list_bookings" },
+  });
+  const readReq = await waitFor(() => inbox.find((m) => m.op === "call" && m.verb === "mcp.call"), "read call");
+  host.postMessage({ v: 2, op: "reply", id: readReq.id, ok: true, data: { ok: true, items: [] } });
+  assert.deepEqual(await readPromise, { ok: true, items: [] });
+
+  // mcpConnect rejects optional read deadlines
+  await assert.rejects(
+    () => bridge.mcpConnect(scope, { endpoint_url: "https://api.favcrm.io/mcp/oauth" }, { timeoutMs: 20 }),
+    (err) => err?.status === 400 && err?.code === "invalid",
+  );
+  await assert.rejects(
+    () => bridge.mcpConnect(scope, { endpoint_url: "https://api.favcrm.io/mcp/oauth" }, { keepAliveOnTimeout: true }),
+    (err) => err?.status === 400 && err?.code === "invalid",
+  );
+
+  // Blank idempotency_key is replaced; explicit caller key is preserved
+  const blankKeyWrite = bridge.mcpWrite(scope, {
+    connection_id: "conn_1",
+    tool_name: "request_action",
+    idempotency_key: "   ",
+    arguments: { toolName: "update_booking" },
+  });
+  const blankWriteReq = await waitFor(
+    () => inbox.find((m) => m.op === "call" && m.verb === "mcp.write" && m.args.arguments?.toolName === "update_booking"),
+    "blank key write call",
+  );
+  assert.ok(blankWriteReq.args.idempotency_key.startsWith("mcp-"));
+  host.postMessage({ v: 2, op: "reply", id: blankWriteReq.id, ok: true, data: { ok: true } });
+  await blankKeyWrite;
+
+  const explicitKeyWrite = bridge.mcpWrite(scope, {
+    connection_id: "conn_1",
+    tool_name: "request_action",
+    idempotency_key: "booking-explicit-001",
+    arguments: { toolName: "cancel_booking" },
+  });
+  const explicitWriteReq = await waitFor(
+    () => inbox.find((m) => m.op === "call" && m.verb === "mcp.write" && m.args.idempotency_key === "booking-explicit-001"),
+    "explicit key write call",
+  );
+  host.postMessage({ v: 2, op: "reply", id: explicitWriteReq.id, ok: false, refusal: { code: "needs_review", text: "Tool definition changed" } });
+  await assert.rejects(
+    () => explicitKeyWrite,
+    (err) => {
+      const classified = classifyMcpRefusal(err);
+      return err?.status === 409 && classified?.kind === "needs_review" && isNonFatalMcpRefusal(err);
+    },
+  );
+  assert.equal(bridge.getState().status, "ready");
+
+  // auth_expired (401) and scope_missing (403) stay non-fatal on MCP verbs
+  assert.deepEqual(MCP_REFUSAL_KINDS, ["auth_expired", "needs_review", "scope_missing", "owner_required"]);
+  const expiredRead = bridge.mcpCall(scope, {
+    connection_id: "conn_1",
+    tool_name: "execute_tool",
+    arguments: { toolName: "get_booking" },
+  });
+  const expiredReq = await waitFor(
+    () => inbox.find((m) => m.op === "call" && m.verb === "mcp.call" && m.args.arguments?.toolName === "get_booking"),
+    "expired read call",
+  );
+  host.postMessage({ v: 2, op: "reply", id: expiredReq.id, ok: false, refusal: { code: "auth_expired", text: "Reconnect provider" } });
+  await assert.rejects(
+    () => expiredRead,
+    (err) => err?.status === 401 && classifyMcpRefusal(err)?.kind === "auth_expired" && isNonFatalMcpRefusal(err),
+  );
+  assert.equal(bridge.getState().status, "ready");
+
+  const listCountBefore = inbox.filter((m) => m.op === "call" && m.verb === "mcp.connections.list").length;
+  const expiredList = bridge.mcpConnections(scope, { endpoint_url: "https://api.favcrm.io/mcp/oauth" });
+  const expiredListReq = await waitFor(
+    () => {
+      const lists = inbox.filter((m) => m.op === "call" && m.verb === "mcp.connections.list");
+      return lists.length > listCountBefore ? lists.at(-1) : undefined;
+    },
+    "expired connections list call",
+  );
+  host.postMessage({ v: 2, op: "reply", id: expiredListReq.id, ok: false, refusal: { code: "auth_expired", text: "Reconnect provider" } });
+  await assert.rejects(
+    () => expiredList,
+    (err) => err?.status === 401 && classifyMcpRefusal(err)?.kind === "auth_expired",
+  );
+  assert.equal(bridge.getState().status, "ready");
+
+  const scopeMissingRead = bridge.mcpCall(scope, {
+    connection_id: "conn_1",
+    tool_name: "execute_tool",
+    arguments: { toolName: "list_events" },
+  });
+  const scopeMissingReq = await waitFor(
+    () => inbox.find((m) => m.op === "call" && m.verb === "mcp.call" && m.args.arguments?.toolName === "list_events"),
+    "scope missing read call",
+  );
+  host.postMessage({ v: 2, op: "reply", id: scopeMissingReq.id, ok: false, refusal: { code: "scope_missing", text: "Missing events:write" } });
+  await assert.rejects(
+    () => scopeMissingRead,
+    (err) => err?.status === 403 && classifyMcpRefusal(err)?.kind === "scope_missing" && isNonFatalMcpRefusal(err),
+  );
+  assert.equal(bridge.getState().status, "ready");
+});
+
+test("mcp option disabled rejects all helpers and fatal host refusals still retire the bridge (CAD-3137)", async () => {
+  const plainBridge = createScreenBridge({ tag: "bookings", records: true, surfaces: true, mcp: false });
+  const { host: plainHost } = startBridge(plainBridge);
+  await tick();
+  plainHost.postMessage({ v: 1, op: "surface", role: "primary", modal: false });
+  plainHost.postMessage(fullPush({
+    tag: "bookings",
+    installation: { install_id: "install-1", name: "bookings", title: "Bookings", version: "0.1.0", digest: "sha256:" + "b".repeat(64), summary: "Bookings app" },
+    actions: ["records.list"],
+  }));
+  await waitFor(() => plainBridge.getState().status === "ready", "plain bridge ready");
+  const plainScope = plainBridge.getSnapshot().scope;
+  for (const fn of [
+    () => plainBridge.mcpConnections(plainScope),
+    () => plainBridge.mcpConnect(plainScope),
+    () => plainBridge.mcpCall(plainScope, { connection_id: "conn_1", tool_name: "execute_tool" }),
+    () => plainBridge.mcpWrite(plainScope, { connection_id: "conn_1", tool_name: "request_action" }),
+  ]) {
+    await assert.rejects(fn, (err) => err?.status === 400 && err?.code === "invalid");
+  }
+
+  // Host 401 unauthorized retires the bridge
+  const unauthBridge = createScreenBridge({ tag: "bookings", records: true, surfaces: true, mcp: true });
+  const { host: unauthHost, inbox: unauthInbox } = startBridge(unauthBridge);
+  await tick();
+  unauthHost.postMessage({ v: 1, op: "surface", role: "primary", modal: false });
+  unauthHost.postMessage(fullPush({
+    tag: "bookings",
+    installation: { install_id: "install-1", name: "bookings", title: "Bookings", version: "0.1.0", digest: "sha256:" + "b".repeat(64), summary: "Bookings app" },
+    actions: ["mcp.call"],
+  }));
+  await waitFor(() => unauthBridge.getState().status === "ready", "unauth bridge ready");
+  const unauthCall = unauthBridge.mcpCall(unauthBridge.getSnapshot().scope, { connection_id: "conn_1", tool_name: "execute_tool" });
+  const unauthReq = await waitFor(() => unauthInbox.find((m) => m.op === "call" && m.verb === "mcp.call"), "unauth call");
+  unauthHost.postMessage({ v: 2, op: "reply", id: unauthReq.id, ok: false, refusal: { code: "unauthorized", text: "Session expired" } });
+  await assert.rejects(() => unauthCall, (err) => err?.status === 401 && err?.code === "unauthorized" && classifyMcpRefusal(err) === null);
+  assert.equal(unauthBridge.getState().status, "error");
+
+  // Mount revocation retires the bridge even with keepAliveOnForbidden
+  const revokedBridge = createScreenBridge({ tag: "bookings", records: true, surfaces: true, mcp: true });
+  const { host: revokedHost, inbox: revokedInbox } = startBridge(revokedBridge);
+  await tick();
+  revokedHost.postMessage({ v: 1, op: "surface", role: "primary", modal: false });
+  revokedHost.postMessage(fullPush({
+    tag: "bookings",
+    installation: { install_id: "install-1", name: "bookings", title: "Bookings", version: "0.1.0", digest: "sha256:" + "b".repeat(64), summary: "Bookings app" },
+    actions: ["mcp.call"],
+  }));
+  await waitFor(() => revokedBridge.getState().status === "ready", "revoked bridge ready");
+  const revokedCall = revokedBridge.mcpCall(revokedBridge.getSnapshot().scope, { connection_id: "conn_1", tool_name: "execute_tool" });
+  const revokedReq = await waitFor(() => revokedInbox.find((m) => m.op === "call" && m.verb === "mcp.call"), "revoked call");
+  revokedHost.postMessage({ v: 2, op: "reply", id: revokedReq.id, ok: false, refusal: { code: "forbidden", text: "This app's access is no longer available." } });
+  await assert.rejects(() => revokedCall, (err) => err?.status === 403 && classifyMcpRefusal(err) === null);
+  assert.equal(revokedBridge.getState().status, "error");
 });

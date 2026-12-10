@@ -437,6 +437,23 @@ malformed replies, and access revocations retain their normal retirement
 behavior. Handle the rejected timeout promise. Existing callers using custom or
 non-fatal deadlines on newly restricted operations must remove those options.
 
+## External MCP Bridge (`mcp: true`)
+
+Records screens integrating external public OAuth 2.1 + Streamable HTTP MCP
+providers can pass `mcp: true` (without `actions: true`):
+
+- Automatically registers `mcp.connections.list`, `mcp.connect`, `mcp.call`, and
+  `mcp.write` with their allowed argument fields and `49_152`-byte budgets for
+  `mcp.write` and `mcp.connect`.
+- Marks `mcp.write` and `mcp.connect` as `writeVerbs` and adds `mcp.connect` to
+  `singleFlight` to prevent concurrent OAuth handshake starts.
+- Exposes typed helpers on the bridge:
+  - `bridge.mcpConnections(scope, args, options)` (`keepAliveOnTimeout: true` and `keepAliveOnForbidden: true` defaults)
+  - `bridge.mcpConnect(scope, args, options)` (`keepAliveOnForbidden: true` default; rejects optional read deadlines because `mcp.connect` is a single-flight write)
+  - `bridge.mcpCall(scope, args, options)` (`keepAliveOnTimeout: true` and `keepAliveOnForbidden: true` defaults)
+  - `bridge.mcpWrite(scope, args, options)` (auto-generates `idempotency_key` if omitted or blank; `keepAliveOnForbidden: true` default; rejects optional read deadlines)
+- Keeps the bridge alive on non-fatal MCP provider refusals (`auth_expired`, `scope_missing`, `needs_review`, `owner_required`) while still retiring on host `unauthorized` (401) and mount revocation (`"This app's access is no longer available."`). Exported helpers `classifyMcpRefusal(error)`, `isNonFatalMcpRefusal(error)`, and `MCP_REFUSAL_KINDS` normalize these structured refusals for UI state handling.
+
 ## Tests
 
 ```sh

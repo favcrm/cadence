@@ -18,11 +18,14 @@ export {
   SCREEN_AUDIO_V2,
 } from "./receiver.mjs";
 export {
+  MCP_REFUSAL_KINDS,
   REFUSAL_STATUS,
   ScreenBridgeError,
   ScreenClosedError,
   ScreenRefusalError,
   ScreenTimeoutError,
+  classifyMcpRefusal,
+  isNonFatalMcpRefusal,
   readRefusal,
 } from "./refusal.mjs";
 export { installSandboxFormActions } from "./forms.mjs";

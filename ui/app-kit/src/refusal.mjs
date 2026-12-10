@@ -8,8 +8,10 @@ export const REFUSAL_STATUS = Object.freeze({
   refused: 400,
   cancelled: 400,
   unauthorized: 401,
+  auth_expired: 401,
   forbidden: 403,
   owner_required: 403,
+  scope_missing: 403,
   not_found: 404,
   missing: 404,
   stale_revision: 409,
@@ -18,10 +20,21 @@ export const REFUSAL_STATUS = Object.freeze({
   confirmation_invalid: 409,
   quote_changed: 409,
   grant_changed: 409,
+  needs_review: 409,
   uncertain: 409,
   unavailable: 503,
   timeout: 504,
 });
+
+export const MCP_REFUSAL_KINDS = Object.freeze([
+  "auth_expired",
+  "needs_review",
+  "scope_missing",
+  "owner_required",
+]);
+
+const MCP_REFUSAL_KIND_SET = new Set(MCP_REFUSAL_KINDS);
+const MOUNT_ACCESS_REVOKED_MESSAGE = "This app's access is no longer available.";
 
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_TEXT = 2000;
@@ -77,4 +90,28 @@ export function readRefusal(value) {
   if (typeof value.code !== "string" || !CODE.test(value.code)) return null;
   if (typeof value.text !== "string" || value.text.length > MAX_TEXT) return null;
   return { code: value.code, text: value.text };
+}
+
+/**
+ * Normalize structured non-fatal external MCP refusals (`auth_expired`,
+ * `needs_review`, `scope_missing`, `owner_required`) for screen UI handling.
+ * Fatal host mount revocations (`"This app's access is no longer available."`)
+ * and unrelated bridge errors return `null`.
+ */
+export function classifyMcpRefusal(error) {
+  if (!error || typeof error !== "object") return null;
+  if (error.message === MOUNT_ACCESS_REVOKED_MESSAGE || error.text === MOUNT_ACCESS_REVOKED_MESSAGE) {
+    return null;
+  }
+  const code = typeof error.code === "string" ? error.code : null;
+  if (!code || !MCP_REFUSAL_KIND_SET.has(code)) return null;
+  const status = typeof error.status === "number" ? error.status : (REFUSAL_STATUS[code] ?? 400);
+  const text = typeof error.text === "string"
+    ? error.text
+    : (typeof error.message === "string" ? error.message : code);
+  return Object.freeze({ kind: code, code, status, text });
+}
+
+export function isNonFatalMcpRefusal(error) {
+  return classifyMcpRefusal(error) !== null;
 }
