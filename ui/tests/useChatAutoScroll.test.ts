@@ -294,10 +294,317 @@ async function runHookChecks(): Promise<void> {
   }
 }
 
-runHookChecks().then(
-  () => console.log("useChatAutoScroll.test.ts: all assertions passed"),
-  (err) => {
-    console.error(err);
-    process.exit(1);
-  },
-);
+runHookChecks()
+  .then(runEdgeCaseChecks)
+  .then(
+    () => console.log("useChatAutoScroll.test.ts: all assertions passed"),
+    (err) => {
+      console.error(err);
+      process.exit(1);
+    },
+  );
+
+// ---- useChatAutoScroll: hydration gap, hidden/stalled glide, mid-glide slack, user unpin ----
+async function runEdgeCaseChecks(): Promise<void> {
+  const win = new Window({ url: "http://localhost/" });
+  const prevGlobals = new Map<string, PropertyDescriptor | undefined>();
+  const saveGlobal = (key: string, value: unknown) => {
+    prevGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  };
+  for (const key of [
+    "window",
+    "document",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "Event",
+    "WheelEvent",
+    "TouchEvent",
+    "KeyboardEvent",
+    "MutationObserver",
+  ] as const) {
+    saveGlobal(key, key === "window" ? win : win[key]);
+  }
+  // Stub ResizeObserver as silent no-op to prove MutationObserver / visibilitychange fallbacks recover.
+  saveGlobal(
+    "ResizeObserver",
+    class SilentResizeObserver {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
+
+  let hiddenFlag = false;
+  let visibilityStateValue: DocumentVisibilityState = "visible";
+  Object.defineProperty(win.document, "hidden", {
+    get: () => hiddenFlag,
+    configurable: true,
+  });
+  Object.defineProperty(win.document, "visibilityState", {
+    get: () => visibilityStateValue,
+    configurable: true,
+  });
+
+  let nowMs = 0;
+  let timerSeq = 0;
+  const timers = new Map<number, { runAt: number; fn: (...args: unknown[]) => void; args: unknown[] }>();
+  saveGlobal("setTimeout", (fn: (...args: unknown[]) => void, delay = 0, ...args: unknown[]) => {
+    const id = ++timerSeq;
+    timers.set(id, { runAt: nowMs + Math.max(0, delay), fn, args });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  });
+  saveGlobal("clearTimeout", (id: ReturnType<typeof setTimeout> | undefined) => {
+    if (id !== undefined) timers.delete(id as unknown as number);
+  });
+
+  const advanceTimers = (ms: number) => {
+    const target = nowMs + ms;
+    while (true) {
+      let nextId: number | null = null;
+      let nextAt = target + 1;
+      for (const [id, entry] of timers.entries()) {
+        if (entry.runAt <= target && entry.runAt < nextAt) {
+          nextAt = entry.runAt;
+          nextId = id;
+        }
+      }
+      if (nextId === null) break;
+      const entry = timers.get(nextId);
+      timers.delete(nextId);
+      nowMs = nextAt;
+      if (entry) entry.fn(...entry.args);
+    }
+    nowMs = target;
+  };
+
+  let rafSeq = 0;
+  let rafTime = 16;
+  const rafQueue = new Map<number, FrameRequestCallback>();
+  saveGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    const id = ++rafSeq;
+    rafQueue.set(id, cb);
+    return id;
+  });
+  saveGlobal("cancelAnimationFrame", (id: number) => {
+    rafQueue.delete(id);
+  });
+  saveGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
+  const flushFrames = (maxPasses = 40) => {
+    for (let pass = 0; pass < maxPasses && rafQueue.size > 0; pass++) {
+      const batch = [...rafQueue.entries()];
+      rafQueue.clear();
+      rafTime += 16;
+      for (const [, cb] of batch) cb(rafTime);
+    }
+  };
+  const stepOneFrame = () => {
+    const batch = [...rafQueue.entries()];
+    rafQueue.clear();
+    rafTime += 16;
+    for (const [, cb] of batch) cb(rafTime);
+  };
+
+  try {
+    const React = require("react") as typeof ReactModule;
+    const { createRoot } = require("react-dom/client") as typeof ReactDomClient;
+
+    let scrollHeight = 1000;
+    const clientHeight = 500;
+    let scrollTop = 0;
+    let latestCtrl: ReturnType<typeof useChatAutoScroll> | null = null;
+
+    function EdgeHarness({ items }: { items: readonly ThreadItem[] }) {
+      const scrollRef = React.useRef<HTMLDivElement | null>(null);
+      const contentRef = React.useRef<HTMLDivElement | null>(null);
+      const ctrl = useChatAutoScroll({
+        scrollRef,
+        contentRef,
+        items,
+        resetKey: "edge-test",
+        streaming: false,
+      });
+      latestCtrl = ctrl;
+      React.useLayoutEffect(() => {
+        const el = scrollRef.current;
+        if (!el) return;
+        Object.defineProperty(el, "scrollHeight", { get: () => scrollHeight, configurable: true });
+        Object.defineProperty(el, "clientHeight", { get: () => clientHeight, configurable: true });
+        Object.defineProperty(el, "scrollTop", {
+          get: () => scrollTop,
+          set: (v: number) => {
+            scrollTop = Math.max(0, Math.min(Math.max(0, scrollHeight - clientHeight), v));
+          },
+          configurable: true,
+        });
+      }, []);
+      return React.createElement(
+        "div",
+        {
+          ref: scrollRef,
+          onScroll: ctrl.onScroll,
+          "data-pill-show": String(ctrl.pill.show),
+          "data-pill-kind": ctrl.pill.kind,
+        },
+        React.createElement("div", { ref: contentRef }, "content"),
+      );
+    }
+
+    const hostEl = win.document.createElement("div");
+    win.document.body.appendChild(hostEl);
+    const host = hostEl as unknown as HTMLElement;
+    const root = createRoot(host);
+
+    const baseItems = [stored(10, "operator"), stored(11, "answer")];
+    await React.act(async () => {
+      root.render(React.createElement(EdgeHarness, { items: baseItems }));
+      flushFrames();
+    });
+    const scrollerDom = host.firstElementChild as unknown as HTMLElement;
+    const contentDom = scrollerDom.firstElementChild as unknown as HTMLElement;
+    equal(scrollTop, 500, "edge setup: initial mount lands at tail (1000 - 500)");
+
+    // 1. Post-hydration async DOM growth (+427px) when ResizeObserver does not fire.
+    const asyncCard = win.document.createElement("div") as unknown as HTMLElement;
+    asyncCard.textContent = "Async hydrated card";
+    scrollHeight = 1427;
+    await React.act(async () => {
+      contentDom.appendChild(asyncCard as unknown as Node);
+      await win.happyDOM.whenAsyncComplete();
+      advanceTimers(70);
+      flushFrames();
+    });
+    equal(scrollTop, 927, "1. post-hydration async DOM growth re-pins to tail (1427 - 500)");
+    equal(scrollerDom.getAttribute("data-pill-show"), "false", "1. stays pinned without showing jump pill");
+
+    // 2. visibilitychange -> visible while pinned with 427px gap snaps back to tail.
+    hiddenFlag = true;
+    visibilityStateValue = "hidden";
+    scrollHeight = 1854;
+    await React.act(async () => {
+      hiddenFlag = false;
+      visibilityStateValue = "visible";
+      win.document.dispatchEvent(new win.Event("visibilitychange"));
+      flushFrames();
+    });
+    equal(scrollTop, 1354, "2. visibilitychange -> visible recovers 427px hydration gap");
+
+    // 3. Send (engage()) while scrolled up 427px in a hidden tab jumps immediately to tail.
+    scrollTop = 927;
+    await React.act(async () => {
+      const wheelUp = new win.Event("wheel", { bubbles: true });
+      Object.defineProperty(wheelUp, "deltaY", { value: -50 });
+      scrollerDom.dispatchEvent(wheelUp as unknown as Event);
+      scrollerDom.dispatchEvent(new win.Event("scroll") as unknown as Event);
+      advanceTimers(10);
+    });
+    hiddenFlag = true;
+    visibilityStateValue = "hidden";
+    const itemsWithUser = [...baseItems, stored(12, "operator")];
+    await React.act(async () => {
+      latestCtrl?.engage();
+      advanceTimers(5);
+    });
+    equal(scrollTop, 1354, "3a. engage() while document is hidden jumps immediately to tail");
+    await React.act(async () => {
+      scrollHeight = 2000;
+      root.render(React.createElement(EdgeHarness, { items: itemsWithUser }));
+      advanceTimers(5);
+    });
+    equal(scrollTop, 1500, "3b. subsequent item arrival after hidden send keeps following tail");
+
+    // 4. Send (engage()) while scrolled up 427px with stalled rAF (queued frames never tick).
+    hiddenFlag = false;
+    visibilityStateValue = "visible";
+    scrollTop = 1073; // 427px above 1500
+    await React.act(async () => {
+      const wheelUp = new win.Event("wheel", { bubbles: true });
+      Object.defineProperty(wheelUp, "deltaY", { value: -50 });
+      scrollerDom.dispatchEvent(wheelUp as unknown as Event);
+      scrollerDom.dispatchEvent(new win.Event("scroll") as unknown as Event);
+      flushFrames();
+    });
+    equal(scrollerDom.getAttribute("data-pill-show"), "true", "4. wheel up shows jump pill before send");
+
+    await React.act(async () => {
+      latestCtrl?.engage();
+      // Do NOT run flushFrames() — simulate throttled/paused rAF! Advance watchdog timer instead.
+      advanceTimers(130);
+    });
+    equal(scrollTop, 1500, "4a. stalled rAF watchdog snaps scrolled-up engage() to tail");
+
+    // Confirm glideRafRef was cleared cleanly so subsequent items still auto-follow.
+    const itemsReply = [...itemsWithUser, stored(13, "answer")];
+    await React.act(async () => {
+      scrollHeight = 2250;
+      root.render(React.createElement(EdgeHarness, { items: itemsReply }));
+      flushFrames();
+    });
+    equal(scrollTop, 1750, "4b. subsequent items arrival after watchdog recovery keeps following tail");
+
+    // 5. Normal visible-tab engage() while 427px up finishes to gap === 0 even if scroll fires inside TAIL_SLACK (<= 48px).
+    scrollTop = 1323; // 427px gap
+    await React.act(async () => {
+      const wheelUp = new win.Event("wheel", { bubbles: true });
+      Object.defineProperty(wheelUp, "deltaY", { value: -50 });
+      scrollerDom.dispatchEvent(wheelUp as unknown as Event);
+      scrollerDom.dispatchEvent(new win.Event("scroll") as unknown as Event);
+      flushFrames();
+    });
+    await React.act(async () => {
+      latestCtrl?.engage();
+      // Step until within TAIL_SLACK (48px) and dispatch a mid-glide scroll event with ignoreScroll cleared.
+      for (let i = 0; i < 6 && 1750 - scrollTop > 40; i++) {
+        stepOneFrame();
+      }
+      advanceTimers(90); // release ignoreScrollRef via IGNORE_CLEAR_MS
+      scrollTop = 1710; // gap = 40px (inside 48px TAIL_SLACK, downward from 1323)
+      scrollerDom.dispatchEvent(new win.Event("scroll") as unknown as Event);
+      flushFrames();
+    });
+    equal(scrollTop, 1750, "5. mid-glide scroll inside 48px slack does NOT abort glide early (gap === 0)");
+
+    // 6. User wheel-up cancels an active glide + watchdog and is NOT yanked back by DOM mutations or new arrivals.
+    scrollTop = 1200;
+    await React.act(async () => {
+      const wheelUp = new win.Event("wheel", { bubbles: true });
+      Object.defineProperty(wheelUp, "deltaY", { value: -50 });
+      scrollerDom.dispatchEvent(wheelUp as unknown as Event);
+      scrollerDom.dispatchEvent(new win.Event("scroll") as unknown as Event);
+      flushFrames();
+    });
+    await React.act(async () => {
+      latestCtrl?.jumpToLatest();
+      stepOneFrame();
+      // User scrolls back up mid-glide.
+      scrollTop = 1000;
+      const wheelUp = new win.Event("wheel", { bubbles: true });
+      Object.defineProperty(wheelUp, "deltaY", { value: -80 });
+      scrollerDom.dispatchEvent(wheelUp as unknown as Event);
+      scrollerDom.dispatchEvent(new win.Event("scroll") as unknown as Event);
+      // Async DOM mutation + watchdog window + new message arrival must NOT yank user down.
+      const extraCard = win.document.createElement("div") as unknown as HTMLElement;
+      extraCard.textContent = "Incoming while reading history";
+      scrollHeight = 2600;
+      contentDom.appendChild(extraCard as unknown as Node);
+      await win.happyDOM.whenAsyncComplete();
+      advanceTimers(200);
+      root.render(React.createElement(EdgeHarness, { items: [...itemsReply, stored(14, "answer")] }));
+      flushFrames();
+    });
+    equal(scrollTop, 1000, "6a. user scroll-up cancels glide + watchdog and stays at 1000px");
+    equal(scrollerDom.getAttribute("data-pill-show"), "true", "6b. jump pill remains visible after new arrival");
+
+    await React.act(async () => {
+      root.unmount();
+    });
+  } finally {
+    for (const [key, desc] of prevGlobals.entries()) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    win.close();
+  }
+}
