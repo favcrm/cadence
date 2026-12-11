@@ -231,11 +231,21 @@ and internal app-run dispatch keep their existing delivery protocols.
   ending a managed turn, calling `cadence done` / `cadence message result`, or
   transitioning a ticket (`status=review|done`). Managed adapters treat the
   parent turn's settlement as completion and will orphan background subagents.
-- **Subagents report back only:** Brief every subagent to return its findings or
-  outcome to the parent/dispatcher and **never** call `cadence done`,
-  `cadence message result`, or close/transition the parent's ticket (child
-  processes inherit `CADENCE_ALIAS` and `CADENCE_STATE_DIR`). Only the parent
-  aggregates results and files the Cadence report or ticket update.
+- **Subagents vs independent profile-bound agents:** Distinguish short-lived
+  helper subagents from independent profile-bound agents:
+  - *Helper subagent* (spawned inside an existing turn with no distinct board
+    profile credential; child processes inherit `CADENCE_ALIAS` and
+    `CADENCE_STATE_DIR`): brief it to return findings or diffs to the parent
+    only and **never** call `cadence done`, `cadence message result`, file
+    verdicts, or close/transition the parent's ticket. Only the parent
+    aggregates results and files the Cadence report or ticket update.
+  - *Independent profile-bound agent* (a hosted specialist via `agent_message` /
+    ticket, a hosted review slot via `issue review request`, or an enrolled
+    profile session with its own scoped credential): receives or loads its own
+    profile, approved skills, `agents/<id>/knowledge`, `agents/<id>/memory`,
+    and context (automatically via `TaskBundle` / inbox guidance, or via
+    `cadence --org <org> agent context <id>` + `wiki cat`) and files its own
+    attributed result, comment, or verdict directly under its profile identity.
 - **Report-back expectations by route:**
   - *Harness subagent:* reactively reports back to the parent; parent joins
     before closing its turn.
