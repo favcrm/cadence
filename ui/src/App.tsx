@@ -1118,15 +1118,16 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const writeError = useCallback(
     (e: unknown, verb: string) => {
       const err = e as ApiError;
-      // A conflict carries the fresh card — resync so the board shows
-      // the state that won.
-      if (err.card && !resources.issue(err.card.id).get().discarded) {
-        applyIssueCollectionChange({ type: "upsert", card: err.card });
-        resources.myWork.mutate((body) => mergePersonalCard(body, err.card!));
+      // A delayed conflict snapshot can predate a newer move or removal.
+      // Re-read the authorized collections instead of replaying its card.
+      if (err.card) {
+        cache.invalidate("issues");
+        cache.invalidate("issue");
+        invalidatePersonal();
       }
       say("err", `${verb} failed: ${err.message ?? e}`);
     },
-    [say],
+    [say, invalidatePersonal],
   );
 
   /// Drag or drawer status change. `rev` is the card's if_rev token;
