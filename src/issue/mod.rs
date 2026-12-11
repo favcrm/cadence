@@ -1000,9 +1000,7 @@ fn git_cancellable(
     let group = child.id() as i32;
     let status = loop {
         if must_stop() {
-            // SAFETY: the group's leader is our child and stays
-            // unreaped until after the last signal, so the id is ours.
-            unsafe { libc::kill(-group, libc::SIGTERM) };
+            let _ = crate::fd_fs::signal_process_group(group, libc::SIGTERM);
             // The TERM grace plus the kill must fit in the lease's own
             // floor: half of it, at most the default grace.
             let grace = lease.map_or(CANCEL_TERM_GRACE, |l| {
@@ -1012,8 +1010,7 @@ fn git_cancellable(
             while std::time::Instant::now() < deadline && !leader_exited(group) {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            // SAFETY: as above; hooks that ignored TERM die here.
-            unsafe { libc::kill(-group, libc::SIGKILL) };
+            let _ = crate::fd_fs::signal_process_group(group, libc::SIGKILL);
             let _ = child.wait();
             // The drain threads end when the group's pipes close; they
             // are not joined — a straggler must not hold the worker.
@@ -1025,8 +1022,7 @@ fn git_cancellable(
             Ok(Some(status)) => break status,
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => {
-                // SAFETY: still our unreaped child's group.
-                unsafe { libc::kill(-group, libc::SIGKILL) };
+                let _ = crate::fd_fs::signal_process_group(group, libc::SIGKILL);
                 let _ = child.wait();
                 return Err(Error::internal(format!("waiting on git: {e}")));
             }

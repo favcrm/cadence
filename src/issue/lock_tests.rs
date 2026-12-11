@@ -223,7 +223,9 @@ pub(super) fn spawn_app_ticket_writer(
 }
 
 pub(super) fn sigkill(mut child: Child) {
-    unsafe { libc::kill(child.id() as i32, libc::SIGKILL) };
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        let _ = crate::fd_fs::signal_pid(pid, libc::SIGKILL);
+    }
     child.wait().unwrap();
 }
 

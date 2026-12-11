@@ -484,6 +484,37 @@ mod unix {
         flock_op(file, libc::LOCK_UN)
     }
 
+    /// Send `signal` to a single process (`pid > 0`).
+    ///
+    /// Rejects non-positive `pid` values so callers cannot accidentally target
+    /// the caller's own process group (`0`) or broadcast (`-1`).
+    pub fn signal_pid(pid: libc::pid_t, signal: libc::c_int) -> io::Result<()> {
+        if pid <= 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "signal_pid requires a positive pid",
+            ));
+        }
+        // SAFETY: `pid > 0` targets a single process via POSIX kill(2).
+        check_zero(unsafe { libc::kill(pid, signal) })
+    }
+
+    /// Send `signal` to a dedicated process group (`pgid > 1`).
+    ///
+    /// Rejects `pgid <= 1` so callers cannot target the caller's own process
+    /// group (`0`), broadcast (`-1`), or overflow on negation (`pid_t::MIN`).
+    pub fn signal_process_group(pgid: libc::pid_t, signal: libc::c_int) -> io::Result<()> {
+        if pgid <= 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "signal_process_group requires a process group id > 1",
+            ));
+        }
+        // SAFETY: `pgid > 1` guarantees `-pgid < -1`, targeting only that
+        // process group via POSIX kill(2).
+        check_zero(unsafe { libc::kill(-pgid, signal) })
+    }
+
     /// Set `O_NONBLOCK` on an open descriptor while preserving existing status
     /// flags.
     pub fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
@@ -540,14 +571,15 @@ mod unix {
 #[cfg(unix)]
 pub use unix::{
     flock_exclusive, flock_exclusive_nonblocking, flock_shared, flock_shared_nonblocking,
-    flock_unlock, fstat, geteuid, getuid, set_nonblocking, DirFd, DirIter,
+    flock_unlock, fstat, geteuid, getuid, set_nonblocking, signal_pid, signal_process_group, DirFd,
+    DirIter,
 };
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
         flock_exclusive, flock_exclusive_nonblocking, flock_shared_nonblocking, flock_unlock,
-        fstat, DirFd,
+        fstat, signal_pid, signal_process_group, DirFd,
     };
     use std::ffi::CString;
     use std::io::Read;
@@ -691,5 +723,22 @@ mod tests {
         flock_unlock(&first).unwrap();
         flock_shared_nonblocking(&second).unwrap();
         flock_unlock(&second).unwrap();
+    }
+
+    #[test]
+    fn signal_helpers_reject_non_positive_and_probe_self() {
+        for bad in [0, -1, libc::pid_t::MIN] {
+            assert_eq!(
+                signal_pid(bad, 0).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+        }
+        for bad in [0, 1, -1, libc::pid_t::MIN] {
+            assert_eq!(
+                signal_process_group(bad, 0).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+        }
+        signal_pid(std::process::id() as libc::pid_t, 0).unwrap();
     }
 }

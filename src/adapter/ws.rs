@@ -404,9 +404,8 @@ impl WsAdapter {
 
     fn kill_child(child: &mut Child) {
         if child.try_wait().ok().flatten().is_none() {
-            let pgid = -(child.id() as i32);
-            unsafe {
-                libc::kill(pgid, libc::SIGKILL);
+            if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
+                let _ = crate::fd_fs::signal_process_group(pgid, libc::SIGKILL);
             }
             let _ = child.wait();
         }
@@ -426,9 +425,9 @@ impl WsAdapter {
         }
         if let Some(mut child) = inner.child.take() {
             if child.try_wait().ok().flatten().is_none() {
-                let pgid = -(child.id() as i32);
-                unsafe {
-                    libc::kill(pgid, libc::SIGTERM);
+                let pgid = libc::pid_t::try_from(child.id()).ok();
+                if let Some(pgid) = pgid {
+                    let _ = crate::fd_fs::signal_process_group(pgid, libc::SIGTERM);
                 }
                 for _ in 0..50 {
                     if child.try_wait().ok().flatten().is_some() {
@@ -437,8 +436,8 @@ impl WsAdapter {
                     thread::sleep(Duration::from_millis(100));
                 }
                 if child.try_wait().ok().flatten().is_none() {
-                    unsafe {
-                        libc::kill(pgid, libc::SIGKILL);
+                    if let Some(pgid) = pgid {
+                        let _ = crate::fd_fs::signal_process_group(pgid, libc::SIGKILL);
                     }
                     let _ = child.wait();
                 }
