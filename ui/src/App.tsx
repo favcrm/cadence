@@ -2387,25 +2387,32 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               <Templates viewer={{ operator: viewer.operator, hosted: false }} />
             )}
             {route.section === "preferences" && <Preferences organizationDefault={!meta?.settings_sections} />}
-            {route.section === "security" && meta?.settings_sections?.includes("security") && (
-              <Security
-                onSessionInvalidated={refresh}
-                isOwner={
-                  viewer.operator === true &&
-                  !readOnly &&
-                  viewerSub !== null &&
-                  !viewerSub.startsWith("operator-token:")
-                }
-              />
-            )}
-            {route.section === "support" && hostedBoard && meta.signed_in === true && meta.settings_sections?.includes("support") && (
-              <TechnicalSupport search={search} />
-            )}
-            {route.section === "general" && <General documentPolicy={
-              managedFiles && viewer.operator === true && !readOnly && viewerSub && !viewerSub.startsWith("operator-token:")
-                ? { hosted: documentsHosted, viewer, viewerSub }
-                : undefined
-            } />}
+            {(() => {
+              const isPersonalOwner =
+                viewer.operator === true &&
+                !readOnly &&
+                viewerSub !== null &&
+                !viewerSub.startsWith("operator-token:");
+              return (
+                <>
+                  {route.section === "security" && meta?.settings_sections?.includes("security") && (
+                    <Security onSessionInvalidated={refresh} isOwner={isPersonalOwner} />
+                  )}
+                  {route.section === "support" && hostedBoard && meta.signed_in === true && meta.settings_sections?.includes("support") && (
+                    <TechnicalSupport search={search} />
+                  )}
+                  {route.section === "general" && (
+                    <General
+                      documentPolicy={
+                        managedFiles && isPersonalOwner
+                          ? { hosted: documentsHosted, viewer, viewerSub }
+                          : undefined
+                      }
+                    />
+                  )}
+                </>
+              );
+            })()}
             {route.section === "account" && <PlatformAccount key={personalIdentity} hosted={hostedBoard} />}
             {route.section === "daemons" && meta?.settings_sections?.includes("daemons") && (
               <Daemons onOpenIssue={openIssue} />
