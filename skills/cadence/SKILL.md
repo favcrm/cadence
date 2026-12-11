@@ -158,7 +158,7 @@ chars also works): `cadence message result <msg-id> --token <turn_id>
 --text "summary"`. Report every running message — an unreported message
 stays `running` forever and blocks review.
 Report a SHA only for work that produced that commit. Managed endpoints
-(codex/claude/pi/omp/cursor/agy) report through the final answer, not
+(codex/claude/pi/omp/agy) report through the final answer, not
 `message result`. If
 the kickoff requests `SHA: <40-hex>`, put the real revision on the last
 line. For a PR-bound ticket the master dispatched, file the `done` report
@@ -251,7 +251,7 @@ and internal app-run dispatch keep their existing delivery protocols.
     `worker_result` / `worker_notice` routing when `reply_to` (or group
     `upstream`) is set; **unregistered chat/CLI sessions** have no daemon
     mailbox and must use `--wait` or
-    `cadence agent wait --until reported --message <id>`.
+    `cadence agent wait <alias> --until reported --message <id>`.
 
 ## Listing things
 
