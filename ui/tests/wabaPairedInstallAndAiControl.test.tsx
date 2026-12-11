@@ -71,6 +71,12 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`wabaPairedInstallAndAiControl: ${msg}`);
 }
 
+function assertEq<T>(actual: T, expected: T, msg: string): void {
+  if (actual !== expected) {
+    throw new Error(`wabaPairedInstallAndAiControl: ${msg} (expected ${String(expected)}, got ${String(actual)})`);
+  }
+}
+
 async function flushUi(ticks = 8): Promise<void> {
   for (let i = 0; i < ticks; i += 1) {
     await Promise.resolve();
@@ -85,45 +91,57 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-async function testReleasePanelWabaPairedProvision(): Promise<void> {
+async function testReleasePanelGenericPostInstallPair(): Promise<void> {
   const digest = `sha256:${"cd".repeat(32)}`;
-  const app: PublicApp = {
-    id: "waba",
-    app: "waba",
-    title: "WhatsApp Business",
-    summary: "WhatsApp inbox and AI responder",
-    version: "0.9.0",
-    listing: { publisher: "Cadence" },
-    digest,
-    installable: true,
-  };
-  const release: PublicRelease = {
-    version: "0.9.0",
-    digest,
-    installable: true,
-    unavailableReason: null,
-    release_notes: null,
-  };
-  const versions: PublicVersions = {
-    app_id: "waba",
-    app: "waba",
-    recommended_version: "0.9.0",
-    releases: [release],
-  };
-
   const navAdapter: NavigationAdapter = {
     navigate: () => undefined,
     href: (href) => href,
     modifiedClicks: "browser",
   };
 
+  const rolesList = [
+    {
+      id: "whatsapp-cs",
+      category: "support",
+      title: "WhatsApp AI 客服專員",
+      look: "whatsapp-cs",
+      team_role: "worker",
+      kind: "apps",
+      job: "Handle WhatsApp customer chats",
+      does: ["Reply to customer inquiries"],
+      skills: [],
+      tools: [],
+      first_tasks: [],
+      instructions: "Handle WhatsApp CS.",
+      recommended_apps: [{ app_key: "waba", access: "draft", default_bind: true }],
+    },
+    {
+      id: "bookkeeper",
+      category: "finance",
+      title: "Bookkeeper",
+      look: "finance",
+      team_role: "worker",
+      kind: "apps",
+      job: "Track invoices and bookkeeping",
+      does: ["Reconcile accounting entries"],
+      skills: [],
+      tools: [],
+      first_tasks: [],
+      instructions: "Handle accounting.",
+      recommended_apps: [{ app_key: "accounting", access: "draft", default_bind: true }],
+    },
+  ];
+
   const tracker = {
-    existingProfiles: [] as Array<{ id: string; name: string; status: "active" | "archived"; catalogue: string | null }>,
+    activeAppKey: "waba" as "waba" | "accounting",
     uploadBody: null as Record<string, unknown> | null,
-    createBody: null as Record<string, unknown> | null,
-    bindBody: null as Record<string, unknown> | null,
     createCalls: 0,
-    failCreate: false,
+    createBody: null as Record<string, unknown> | null,
+    bindCalls: 0,
+    bindBody: null as Record<string, unknown> | null,
+    failFirstBind: false,
+    existingProfiles: [] as Array<{ id: string; name: string; status: "active"; catalogue: string | null }>,
+    boundAgent: null as { profile_id: string; profile_revision: number; profile: { id: string; name: string; revision: number; status: "active" } } | null,
   };
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -133,14 +151,14 @@ async function testReleasePanelWabaPairedProvision(): Promise<void> {
     if (url.endsWith("/api/app-installations/upload/check") && method === "POST") {
       return jsonResponse({
         schema: 1,
-        name: "waba",
+        name: tracker.activeAppKey,
         version: "0.9.0",
         digest,
         files: ["app.md"],
         committed: false,
         notes: ["No secrets detected."],
         secret_warnings: [],
-        catalogue: { id: "waba", version: "0.9.0", digest },
+        catalogue: { id: tracker.activeAppKey, version: "0.9.0", digest },
         access_diff: { connections: { added: [], removed: [] }, capabilities: {} },
         compatibility: { schema: 1, declared: true, ok: true, compatible: true, checks: [] },
       });
@@ -150,11 +168,11 @@ async function testReleasePanelWabaPairedProvision(): Promise<void> {
       return jsonResponse(
         {
           committed: true,
-          install_id: "install_waba",
-          name: "waba",
-          title: "WhatsApp Business",
+          install_id: `install_${tracker.activeAppKey}`,
+          name: tracker.activeAppKey,
+          title: tracker.activeAppKey === "waba" ? "WhatsApp Business" : "Accounting",
           version: "0.9.0",
-          summary: "WhatsApp inbox and AI responder",
+          summary: `${tracker.activeAppKey} app`,
           digest,
           catalog_generation: "gen-1",
           storage_kind: "workspace",
@@ -166,18 +184,20 @@ async function testReleasePanelWabaPairedProvision(): Promise<void> {
           files: ["app.md"],
           capabilities: {},
           connection_slots: [],
-          catalogue: { id: "waba", version: "0.9.0", digest },
+          catalogue: { id: tracker.activeAppKey, version: "0.9.0", digest },
         },
         201,
       );
     }
-    if (url.endsWith("/api/app-installations/install_waba") && method === "GET") {
+    const instGetMatch = url.match(/\/api\/app-installations\/install_([^/]+)$/);
+    if (instGetMatch && method === "GET") {
+      const key = instGetMatch[1];
       return jsonResponse({
-        install_id: "install_waba",
-        name: "waba",
-        title: "WhatsApp Business",
+        install_id: `install_${key}`,
+        name: key,
+        title: key === "waba" ? "WhatsApp Business" : "Accounting",
         version: "0.9.0",
-        summary: "WhatsApp inbox and AI responder",
+        summary: `${key} app`,
         digest,
         catalog_generation: "gen-1",
         storage_kind: "workspace",
@@ -189,30 +209,11 @@ async function testReleasePanelWabaPairedProvision(): Promise<void> {
         files: ["app.md"],
         capabilities: {},
         connection_slots: [],
-        catalogue: { id: "waba", version: "0.9.0", digest },
+        catalogue: { id: key, version: "0.9.0", digest },
       });
     }
     if (url.endsWith("/api/agent-roles") && method === "GET") {
-      return jsonResponse({
-        categories: [{ id: "support", label: "Support" }],
-        roles: [
-          {
-            id: "whatsapp-cs",
-            category: "support",
-            title: "WhatsApp CS Agent",
-            look: "whatsapp-cs",
-            team_role: "worker",
-            kind: "apps",
-            job: "Replies on WhatsApp.",
-            does: ["Replies to FAQs"],
-            skills: [],
-            tools: [],
-            first_tasks: [],
-            instructions: "You are WhatsApp CS Agent.",
-          },
-        ],
-        install: { hosted: true, provider: "pi", endpoint_kind: "durable_object" },
-      });
+      return jsonResponse({ categories: [], roles: rolesList });
     }
     if (url.endsWith("/api/agent-profiles") && method === "GET") {
       return jsonResponse({ profiles: tracker.existingProfiles });
@@ -223,17 +224,17 @@ async function testReleasePanelWabaPairedProvision(): Promise<void> {
     if (url.endsWith("/api/agent-profiles") && method === "POST") {
       tracker.createCalls += 1;
       tracker.createBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-      if (tracker.failCreate) {
-        return jsonResponse({ code: "temporary_error", error: "Profile store unavailable" }, 503);
-      }
+      const cat = String(tracker.createBody.catalogue ?? "whatsapp-cs");
+      const alias = String(tracker.createBody.alias ?? `${cat}-1`);
+      const id = `prof_${cat}`;
       return jsonResponse(
         {
           profile: {
-            id: "prof_wa_1",
-            alias: "whatsapp-cs-1",
-            catalogue: "whatsapp-cs",
+            id,
+            alias,
+            catalogue: cat,
             model: "inherit",
-            role: "WhatsApp CS Agent",
+            role: cat,
             runtimes: [],
             team_role: "worker",
           },
@@ -241,37 +242,79 @@ async function testReleasePanelWabaPairedProvision(): Promise<void> {
         201,
       );
     }
-    if (url.endsWith("/api/app-installations/install_waba/agent") && method === "GET") {
+    const agentMatch = url.match(/\/api\/app-installations\/install_([^/]+)\/agent$/);
+    if (agentMatch && method === "GET") {
       return jsonResponse({
-        install_id: "install_waba",
+        install_id: `install_${agentMatch[1]}`,
         digest,
-        revision: 0,
+        revision: tracker.boundAgent ? 1 : 0,
         stale: false,
-        agent: null,
+        agent: tracker.boundAgent,
       });
     }
-    if (url.endsWith("/api/app-installations/install_waba/agent") && method === "POST") {
+    if (agentMatch && method === "POST") {
+      if (tracker.failFirstBind) {
+        tracker.failFirstBind = false;
+        return jsonResponse({ code: "temporary_error", error: "Agent binding busy" }, 503);
+      }
+      tracker.bindCalls += 1;
       tracker.bindBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      const pid = String(tracker.bindBody.profile_id ?? "");
+      tracker.boundAgent = {
+        profile_id: pid,
+        profile_revision: 1,
+        profile: {
+          id: pid,
+          name: tracker.existingProfiles.find((p) => p.id === pid)?.name ?? "whatsapp-cs-1",
+          revision: 1,
+          status: "active",
+        },
+      };
       return jsonResponse({
-        install_id: "install_waba",
+        install_id: `install_${agentMatch[1]}`,
         digest,
         revision: 1,
         stale: false,
-        agent: {
-          profile_id: "prof_wa_1",
-          profile_revision: 1,
-          profile: { id: "prof_wa_1", name: "whatsapp-cs-1", revision: 1, status: "active" },
-        },
+        agent: tracker.boundAgent,
       });
     }
     return jsonResponse({}, 404);
   }) as typeof fetch;
 
+  const makeCatalog = (key: "waba" | "accounting", title: string) => {
+    const app: PublicApp = {
+      id: key,
+      app: key,
+      title,
+      summary: title,
+      version: "0.9.0",
+      listing: { publisher: "Cadence" },
+      digest,
+      installable: true,
+    };
+    const release: PublicRelease = {
+      version: "0.9.0",
+      digest,
+      installable: true,
+      unavailableReason: null,
+      release_notes: null,
+    };
+    const versions: PublicVersions = {
+      app_id: key,
+      app: key,
+      recommended_version: "0.9.0",
+      releases: [release],
+    };
+    return { app, release, versions };
+  };
+
   const container = document.createElement("div");
   document.body.appendChild(container);
   let root = createRoot(container);
 
-  const renderPanel = async () => {
+  const renderFor = async (key: "waba" | "accounting", title: string) => {
+    tracker.activeAppKey = key;
+    const { app, release, versions } = makeCatalog(key, title);
     await React.act(async () => {
       root.render(
         <LocaleProvider>
@@ -308,126 +351,126 @@ async function testReleasePanelWabaPairedProvision(): Promise<void> {
       | undefined;
 
   try {
-    // 1. Fresh install with no active whatsapp-cs profile -> default-checked checkbox,
-    //    sequential upload + createAgentProfile + setAppAgent.
+    // 1. Clean Step 1 (no checkbox), then generic Step 2 PostInstallSpecialistCard for WABA:
+    //    Add & Bind @whatsapp-cs-1, plus graceful recovery if binding fails after profile create.
     allowPrivateReads();
-    await renderPanel();
+    tracker.failFirstBind = true;
+    await renderFor("waba", "WhatsApp Business");
     await React.act(async () => {
       buttonWith("Review & install")!.click();
       await flushUi();
     });
-
-    const opt = container.querySelector('[data-paired-specialist="whatsapp-cs"]');
-    assert(opt !== null, "renders paired whatsapp-cs option on fresh waba install");
-    const checkbox = opt.querySelector('input[type="checkbox"]') as HTMLInputElement;
-    assert(checkbox.checked === true, "paired whatsapp-cs option is default-checked");
     assert(
-      opt.textContent?.includes("WhatsApp AI 客服專員") &&
-        opt.textContent?.includes("Human-only + Lightning auto-suggest mode"),
-      "shows paired specialist label and human-only hint",
+      container.querySelector('input[type="checkbox"]') === null,
+      "Step 1 install review dialog has no inline specialist checkbox",
     );
 
     await React.act(async () => {
       buttonWith("Install 0.9.0")!.click();
       await flushUi();
     });
-
     assert(
       tracker.uploadBody !== null && !("provision_agent" in tracker.uploadBody),
       "upload sends exact locator shape without provision_agent",
     );
+    assertEq(tracker.createCalls, 0, "fresh install finishes cleanly before pairing step");
+
+    const pairCard = container.querySelector('[data-post-install-pair="install_waba"]');
+    assert(pairCard !== null, "renders Post-Install Specialist Card after fresh install");
+    const addBindBtn = pairCard.querySelector(
+      '[data-pair-action="create-bind"][data-pair-role="whatsapp-cs"]',
+    ) as HTMLButtonElement;
     assert(
-      tracker.createCalls === 1 &&
-        tracker.createBody?.alias === "whatsapp-cs-1" &&
-        tracker.createBody?.catalogue === "whatsapp-cs",
-      "creates whatsapp-cs-1 profile sequentially after upload",
-    );
-    assert(
-      tracker.bindBody?.profile_id === "prof_wa_1",
-      "binds created profile as default WABA agent via setAppAgent",
-    );
-    assert(
-      container.textContent?.includes("Added @whatsapp-cs-1 as default inbox AI"),
-      "Ready dialog confirms paired specialist added and bound",
+      addBindBtn?.textContent?.includes("Add & Bind @whatsapp-cs-1") ?? false,
+      "offers 1-click Add & Bind @whatsapp-cs-1",
     );
 
-    // 2. Unchecking keeps WABA install only without creating profile.
+    // First click creates @whatsapp-cs-1 and hits mocked 503 on bind -> preserves created profile and swaps CTA to Bind existing!
+    await React.act(async () => {
+      addBindBtn.click();
+      await flushUi();
+    });
+    assertEq(tracker.createCalls, 1, "creates whatsapp-cs-1 profile");
+    assert(
+      pairCard.textContent?.includes("Added @whatsapp-cs-1, but could not bind") ?? false,
+      "reports isolated binding failure after profile created",
+    );
+    const retryBindBtn = pairCard.querySelector(
+      '[data-pair-action="bind-existing"][data-pair-role="whatsapp-cs"]',
+    ) as HTMLButtonElement;
+    assert(
+      retryBindBtn?.textContent?.includes("Bind existing @whatsapp-cs-1") ?? false,
+      "switches CTA to Bind existing @whatsapp-cs-1 on bind error so retry won't duplicate profile",
+    );
+    await React.act(async () => {
+      retryBindBtn.click();
+      await flushUi();
+    });
+    assertEq(tracker.createCalls, 1, "retry binds without creating duplicate profile");
+    assertEq(tracker.bindCalls, 1, "binds created profile");
+    assert(pairCard.textContent?.includes("Bound ✓") ?? false, "marks row Bound ✓");
+
+    // 2. Non-WABA app (`accounting`) dynamically matches `bookkeeper` with existing active profile -> Bind existing @finance-lead,
+    //    and Skip dismisses cleanly.
     resetPrivateSession();
     allowPrivateReads();
     tracker.uploadBody = null;
-    tracker.createBody = null;
-    tracker.bindBody = null;
     tracker.createCalls = 0;
-    React.act(() => {
-      root.unmount();
-    });
-    root = createRoot(container);
-    await renderPanel();
-    await React.act(async () => {
-      buttonWith("Review & install")!.click();
-      await flushUi();
-    });
-    const checkbox2 = container.querySelector(
-      '[data-paired-specialist="whatsapp-cs"] input[type="checkbox"]',
-    ) as HTMLInputElement;
-    await React.act(async () => {
-      checkbox2.click();
-      await flushUi(3);
-    });
-    await React.act(async () => {
-      buttonWith("Install 0.9.0")!.click();
-      await flushUi();
-    });
-    assert(
-      tracker.uploadBody !== null && tracker.createCalls === 0 && tracker.bindBody === null,
-      "unchecked option skips profile creation and bind",
-    );
-
-    // 3. Failure in step 2 after install succeeds emits non-fatal notice with Add @whatsapp-cs link.
-    resetPrivateSession();
-    allowPrivateReads();
-    tracker.failCreate = true;
-    tracker.createCalls = 0;
-    React.act(() => {
-      root.unmount();
-    });
-    root = createRoot(container);
-    await renderPanel();
-    await React.act(async () => {
-      buttonWith("Review & install")!.click();
-      await flushUi();
-    });
-    await React.act(async () => {
-      buttonWith("Install 0.9.0")!.click();
-      await flushUi();
-    });
-    assert(
-      container.textContent?.includes("WhatsApp Business 0.9.0 installed") &&
-        container.textContent?.includes("could not add @whatsapp-cs automatically") &&
-        container.querySelector('a[href="/agents?recruit=1&role=whatsapp-cs"]') !== null,
-      "step 2 failure keeps install successful and renders non-fatal notice with hire link",
-    );
-
-    // 4. Existing active whatsapp-cs profile hides the paired option.
-    resetPrivateSession();
-    allowPrivateReads();
-    tracker.failCreate = false;
+    tracker.bindCalls = 0;
+    tracker.boundAgent = null;
     tracker.existingProfiles = [
-      { id: "prof_wa_existing", name: "whatsapp-cs-1", status: "active", catalogue: "whatsapp-cs" },
+      { id: "prof_fin_1", name: "finance-lead", status: "active", catalogue: "bookkeeper" },
     ];
     React.act(() => {
       root.unmount();
     });
     root = createRoot(container);
-    await renderPanel();
+    await renderFor("accounting", "Accounting");
     await React.act(async () => {
       buttonWith("Review & install")!.click();
       await flushUi();
     });
+    await React.act(async () => {
+      buttonWith("Install 0.9.0")!.click();
+      await flushUi();
+    });
+    const accCard = container.querySelector('[data-post-install-pair="install_accounting"]');
+    assert(accCard !== null, "renders Post-Install Specialist Card generically for accounting app");
+    const bindExistingBtn = accCard.querySelector(
+      '[data-pair-action="bind-existing"][data-pair-role="bookkeeper"]',
+    ) as HTMLButtonElement;
     assert(
-      container.querySelector('[data-paired-specialist="whatsapp-cs"]') === null,
-      "hides paired specialist option when an active whatsapp-cs profile already exists",
+      bindExistingBtn?.textContent?.includes("Bind existing @finance-lead") ?? false,
+      "offers Bind existing @finance-lead for matching role",
     );
+
+    const skipBtn = accCard.querySelector('[data-pair-skip="true"]') as HTMLButtonElement;
+    assert(skipBtn !== null, "shows Skip — use without AI specialist option");
+    await React.act(async () => {
+      skipBtn.click();
+      await flushUi(3);
+    });
+    assert(
+      container.querySelector('[data-pair-dismissed="true"]')?.textContent?.includes("Human-only mode") ??
+        false,
+      "Skip shows Human-only mode confirmation without binding",
+    );
+    assertEq(tracker.bindCalls, 0, "Skip leaves app unbound");
+
+    // Check translations for new Step 2 explorer keys
+    for (const label of [
+      "Pair an AI Specialist",
+      "Default AI set to @{alias}.",
+      "Optionally connect a specialist to handle {title} automatically.",
+      "Bind existing @{alias}",
+      "Add & Bind @{alias}",
+      "Bound ✓",
+      "Skip — use without AI specialist",
+      "{title} stays in Human-only mode. You can bind an AI specialist anytime in Manage.",
+      "Installed package {version} and bound @{alias} as default AI.",
+    ]) {
+      assert(translateUiText(label, "zh-TW") !== label, `missing zh-TW translation for ${label}`);
+    }
   } finally {
     React.act(() => {
       root.unmount();
@@ -651,16 +694,8 @@ async function testWhatsAppAiControlAgentStatusAndRefusal(): Promise<void> {
       "handles waba_agent_profile_required refusal with clear message and hire CTA",
     );
 
-    // 5. Verify zh-TW/zh-HK translations for all new ReleasePanel + WhatsAppAiControlSection strings
+    // 5. Verify zh-TW/zh-HK translations for Flow C labels
     for (const label of [
-      "Also add `WhatsApp AI 客服專員` (`@whatsapp-cs`) as default inbox AI",
-      "Unchecking keeps WABA in Human-only + Lightning auto-suggest mode.",
-      "Adding @whatsapp-cs…",
-      "Added @{alias} as default inbox AI. Connections and execution keep their own approval checks.",
-      "Installed {version} and added @{alias}, but could not bind it as default inbox AI: {reason}. You can bind it in Manage.",
-      "Installed {version}, but could not add @whatsapp-cs automatically: {reason}. You can add it from Agents.",
-      "Installed package {version} and added @{alias} as default inbox AI.",
-      "Add @whatsapp-cs",
       "Add and bind a WhatsApp AI specialist (@whatsapp-cs) before enabling WhatsApp AI auto-reply.",
       "Add a WhatsApp AI specialist (@whatsapp-cs)",
       "No WABA agent profile",
@@ -687,7 +722,7 @@ async function testWhatsAppAiControlAgentStatusAndRefusal(): Promise<void> {
 
 async function main() {
   try {
-    await testReleasePanelWabaPairedProvision();
+    await testReleasePanelGenericPostInstallPair();
     await testWhatsAppAiControlAgentStatusAndRefusal();
     console.log("wabaPairedInstallAndAiControl checks passed");
   } finally {

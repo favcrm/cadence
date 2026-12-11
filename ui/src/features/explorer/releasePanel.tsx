@@ -2,10 +2,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "../../ui/Link";
 import Button from "../../ui/Button";
 import { useLocale, useTranslate } from "../../lib/locale";
-import { api, ApiError } from "../../lib/api";
-import { resources } from "../../lib/resources";
-import { nextAlias } from "../agents/agentRoles";
+import { ApiError } from "../../lib/apiError";
 import { localizedAppTitle } from "../workspace-apps/appLocale";
+import PostInstallSpecialistCard from "./PostInstallSpecialistCard";
 import {
   onPrivateReadsPaused,
   onPrivateSessionReset,
@@ -439,17 +438,9 @@ export default function ReleasePanel({
     version: string;
     action: ReviewAction;
     pairedAlias?: string | null;
-    pairedWarning?: string | null;
-    pairedCreatedAlias?: string | null;
   } | null>(null);
   const justAppliedId = useRef<string | null>(null);
   const [flow, setFlow] = useState<Flow>({ kind: "none" });
-  const [pairedSpecialist, setPairedSpecialist] = useState<{
-    eligible: boolean;
-    nextAlias: string;
-  } | null>(null);
-  const [provisionWhatsappCs, setProvisionWhatsappCs] = useState(true);
-  const [provisioning, setProvisioning] = useState(false);
   const retainedLock = useSyncExternalStore(
     subscribeOutcomes,
     () => outcomeLocks.get(app.id) ?? null,
@@ -466,51 +457,6 @@ export default function ReleasePanel({
   const installKey = install?.install_id ?? null;
   const removed = install !== null && (install.state === "removed" ||
     (install.removed != null && install.removed !== 0));
-  const isFreshWabaInstall =
-    (app.app === "waba" || app.id === "waba") &&
-    operator &&
-    reviewAction === "install";
-
-  useEffect(() => {
-    if (!reviewOpen || appliedSuccess !== null || !isFreshWabaInstall || !privateReadsAllowed()) {
-      setPairedSpecialist(null);
-      return;
-    }
-    setProvisionWhatsappCs(true);
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const [rolesPayload, profileSummaries, agentsPayload] = await Promise.all([
-          api.agentRoles(),
-          workspaceApps.activeAgentProfileSummaries(controller.signal),
-          api.agents().catch(() => null),
-        ]);
-        if (controller.signal.aborted) return;
-        const hasRole = rolesPayload.roles.some((role) => role.id === "whatsapp-cs");
-        const hasActiveWhatsappCs = profileSummaries.some(
-          (profile) => profile.status === "active" && profile.catalogue === "whatsapp-cs",
-        );
-        if (!hasRole || hasActiveWhatsappCs) {
-          setPairedSpecialist({ eligible: false, nextAlias: "whatsapp-cs-1" });
-          return;
-        }
-        const taken = new Set<string>([
-          ...profileSummaries.map((profile) => profile.name),
-          ...(agentsPayload?.agents ?? []).map((agent) => agent.alias),
-          ...(agentsPayload?.profiles ?? []).map((profile) => profile.alias),
-        ]);
-        setPairedSpecialist({
-          eligible: true,
-          nextAlias: nextAlias("whatsapp-cs", taken),
-        });
-      } catch {
-        if (!controller.signal.aborted) {
-          setPairedSpecialist(null);
-        }
-      }
-    })();
-    return () => controller.abort();
-  }, [reviewOpen, appliedSuccess, isFreshWabaInstall]);
 
   // Changing app, selected release, or operator permission dismisses any modal/success state.
   useEffect(() => {
@@ -722,7 +668,7 @@ export default function ReleasePanel({
           mode === "replace_private" ||
           mode === "update")));
   const cancelInstallReview = () => {
-    if (applying || provisioning) return;
+    if (applying) return;
     installDialog.current?.close();
     installOpener.current?.focus();
     serial.current += 1;
@@ -948,12 +894,6 @@ export default function ReleasePanel({
           : receipt.install
             ? "reinstall"
             : "install";
-    const shouldProvisionSpecialist =
-      receipt.kind === "install" &&
-      (app.app === "waba" || app.id === "waba") &&
-      pairedSpecialist?.eligible === true &&
-      provisionWhatsappCs;
-    const specialistAliasToCreate = pairedSpecialist?.nextAlias ?? "whatsapp-cs-1";
     void (async () => {
       const row = await applyCheckedRelease(app, release, receipt);
       settleOutcome(app.id, pending, false);
@@ -962,55 +902,12 @@ export default function ReleasePanel({
       if (currentSession()) notifyAppsChanged();
       if (!live()) return;
 
-      let pairedAlias: string | null = null;
-      let pairedWarning: string | null = null;
-      let pairedCreatedAlias: string | null = null;
-      if (shouldProvisionSpecialist) {
-        setProvisioning(true);
-        try {
-          const { profile } = await api.createAgentProfile({
-            alias: specialistAliasToCreate,
-            catalogue: "whatsapp-cs",
-          });
-          pairedCreatedAlias = profile.alias;
-          void resources.agents.refresh();
-          const current = await workspaceApps.appAgent(row.install_id);
-          if (!current.agent || current.stale) {
-            await workspaceApps.setAppAgent(row.install_id, current, profile.id);
-          }
-          pairedAlias = profile.alias;
-        } catch (provisionError) {
-          const reason =
-            provisionError instanceof ApiError || provisionError instanceof Error
-              ? provisionError.message
-              : String(provisionError);
-          pairedWarning = pairedCreatedAlias
-            ? t(
-                "Installed {version} and added @{alias}, but could not bind it as default inbox AI: {reason}. You can bind it in Manage.",
-              )
-                .replace("{version}", () => row.version)
-                .replace("{alias}", () => pairedCreatedAlias!)
-                .replace("{reason}", () => reason)
-            : t(
-                "Installed {version}, but could not add @whatsapp-cs automatically: {reason}. You can add it from Agents.",
-              )
-                .replace("{version}", () => row.version)
-                .replace("{reason}", () => reason);
-        } finally {
-          if (mounted.current) setProvisioning(false);
-        }
-        if (!live()) return;
-      }
-
       justAppliedId.current = row.install_id;
       setFlow({ kind: "none" });
       setAppliedSuccess({
         installId: row.install_id,
         version: row.version,
         action: appliedAction,
-        pairedAlias,
-        pairedWarning,
-        pairedCreatedAlias,
       });
       setReviewOpen(true);
       setNote({
@@ -1020,21 +917,15 @@ export default function ReleasePanel({
           version: row.version,
           selectionVersion: release.version,
         },
-        text:
-          pairedWarning ??
-          (pairedAlias
-            ? t("Installed package {version} and added @{alias} as default inbox AI.")
-                .replace("{version}", () => row.version)
-                .replace("{alias}", () => pairedAlias!)
-            : t(
-                appliedAction === "replace_private"
-                  ? "Switched to store release {version}. Retained workspace data stays intact; connection grants must be approved again."
-                  : appliedAction === "reinstall"
-                    ? "Reinstalled package {version}. Connections and execution keep their own approval checks."
-                    : receipt.kind === "install"
-                      ? "Installed package {version}. Connections and execution keep their own approval checks."
-                      : "Updated package to {version}. Connections and execution keep their own approval checks.",
-              ).replace("{version}", row.version)),
+        text: t(
+          appliedAction === "replace_private"
+            ? "Switched to store release {version}. Retained workspace data stays intact; connection grants must be approved again."
+            : appliedAction === "reinstall"
+              ? "Reinstalled package {version}. Connections and execution keep their own approval checks."
+              : receipt.kind === "install"
+                ? "Installed package {version}. Connections and execution keep their own approval checks."
+                : "Updated package to {version}. Connections and execution keep their own approval checks.",
+        ).replace("{version}", row.version),
       });
       onApplied(row);
     })()
@@ -1387,26 +1278,38 @@ export default function ReleasePanel({
               </div>
               <p className="pub-dialog-summary">
                 {appliedSuccess.pairedAlias
-                  ? t("Added @{alias} as default inbox AI. Connections and execution keep their own approval checks.")
-                      .replace("{alias}", () => appliedSuccess.pairedAlias!)
+                  ? t(
+                      "Default AI set to @{alias}. Connections and execution keep their own approval checks.",
+                    ).replace("{alias}", () => appliedSuccess.pairedAlias!)
                   : t("Connections and execution keep their own approval checks.")}
               </p>
-              {appliedSuccess.pairedWarning && (
-                <p className="pub-note" data-tone="alert" role="status">
-                  {appliedSuccess.pairedWarning}
-                </p>
+              {appliedSuccess.action === "install" && (
+                <PostInstallSpecialistCard
+                  installId={appliedSuccess.installId}
+                  appKeys={[app.app, app.id]}
+                  appTitle={displayTitle}
+                  operator={operator}
+                  onPaired={(alias) => {
+                    setAppliedSuccess((prev) =>
+                      prev ? { ...prev, pairedAlias: alias } : prev,
+                    );
+                    setNote((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            text: t(
+                              "Installed package {version} and bound @{alias} as default AI.",
+                            )
+                              .replace("{version}", () => appliedSuccess.version)
+                              .replace("{alias}", () => alias),
+                          }
+                        : prev,
+                    );
+                  }}
+                />
               )}
               <div className="pub-actions">
                 <Button onClick={cancelInstallReview}>{t("Close")}</Button>
-                {appliedSuccess.pairedWarning && !appliedSuccess.pairedCreatedAlias && (
-                  <Link
-                    className="btn"
-                    href="/agents?recruit=1&role=whatsapp-cs"
-                    onClick={cancelInstallReview}
-                  >
-                    {t("Add @whatsapp-cs")}
-                  </Link>
-                )}
                 <Link
                   className="btn"
                   href={`/apps/manage/${encodeURIComponent(appliedSuccess.installId)}`}
@@ -1547,28 +1450,10 @@ export default function ReleasePanel({
                         {t("Catalogue")}: {app.id}
                       </p>
                     </details>
-                    {isFreshWabaInstall && pairedSpecialist?.eligible && (
-                      <label className="pub-paired-specialist" data-paired-specialist="whatsapp-cs">
-                        <input
-                          type="checkbox"
-                          checked={provisionWhatsappCs}
-                          disabled={applying || provisioning}
-                          onChange={(event) => setProvisionWhatsappCs(event.target.checked)}
-                        />
-                        <span className="pub-paired-specialist-copy">
-                          <span className="pub-paired-specialist-title">
-                            {t("Also add `WhatsApp AI 客服專員` (`@whatsapp-cs`) as default inbox AI")}
-                          </span>
-                          <span className="pub-paired-specialist-hint">
-                            {t("Unchecking keeps WABA in Human-only + Lightning auto-suggest mode.")}
-                          </span>
-                        </span>
-                      </label>
-                    )}
                   </>
                 )}
                 <div className="pub-actions">
-                  <Button onClick={cancelInstallReview} disabled={applying || provisioning}>
+                  <Button onClick={cancelInstallReview} disabled={applying}>
                     {t("Cancel")}
                   </Button>
                   {!checking && !proposalMatches && (
@@ -1579,12 +1464,10 @@ export default function ReleasePanel({
                   {offered && (
                     <Button
                       variant="primary"
-                      disabled={applying || provisioning}
+                      disabled={applying}
                       onClick={startApply}
                     >
-                      {provisioning
-                        ? t("Adding @whatsapp-cs…")
-                        : applying
+                      {applying
                         ? t(
                             reviewAction === "update"
                               ? "Updating…"
