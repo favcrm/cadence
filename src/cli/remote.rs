@@ -93,6 +93,8 @@ fn verb_for(command: &Commands, command_path: Option<&str>) -> Result<Built> {
             nudge,
             steer,
             wait,
+            mode,
+            context_app,
         } => message::send(message::SendArgs {
             alias,
             to,
@@ -106,6 +108,8 @@ fn verb_for(command: &Commands, command_path: Option<&str>) -> Result<Built> {
             nudge,
             steer,
             wait,
+            mode,
+            context_app,
         }),
         Commands::Inbox {
             alias,

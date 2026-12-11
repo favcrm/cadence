@@ -132,7 +132,7 @@ use cadence_agent::error::Result;
 use channel::ChannelAction;
 use clap::Parser;
 use clap::Subcommand;
-use commands::{Commands, PlacementArg};
+use commands::{Commands, PlacementArg, RemoteSendMode};
 use connection::ConnectionAction;
 use daemon::DaemonAction;
 use delivery::DeliveryAction;

@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 
 use super::{
     read_body_capped, unavailable, unsupported, Built, ChannelAction, Ctx, Error, InboxAction,
-    MessageAction, Result, SteerArgs, Uuid,
+    MessageAction, RemoteSendMode, Result, SteerArgs, Uuid,
 };
 
 pub(super) fn build(action: &MessageAction, ctx: &Ctx<'_>) -> Result<Built> {
@@ -37,9 +37,22 @@ pub(super) fn build(action: &MessageAction, ctx: &Ctx<'_>) -> Result<Built> {
             force,
             nudge,
             steer,
+            mode,
+            context_app,
         } => {
             return remote_send_args(
-                alias, text, file, message, reply_to, task, *ready, *force, *nudge, steer,
+                alias,
+                text,
+                file,
+                message,
+                reply_to,
+                task,
+                *ready,
+                *force,
+                *nudge,
+                steer,
+                *mode,
+                context_app,
             )
             .map(|args| ("message_send", args));
         }
@@ -61,6 +74,8 @@ pub(super) struct SendArgs<'a> {
     pub(super) nudge: &'a bool,
     pub(super) steer: &'a SteerArgs,
     pub(super) wait: &'a Option<u64>,
+    pub(super) mode: &'a Option<RemoteSendMode>,
+    pub(super) context_app: &'a Option<String>,
 }
 
 // CAD-1568: `cadence send` and `cadence message send` map to
@@ -86,6 +101,8 @@ pub(super) fn send(input: SendArgs<'_>) -> Result<Built> {
         nudge,
         steer,
         wait,
+        mode,
+        context_app,
     } = input;
     if wait.is_some() {
         return Err(unsupported(
@@ -96,7 +113,18 @@ pub(super) fn send(input: SendArgs<'_>) -> Result<Built> {
     }
     let recipient = alias.as_deref().or(to.as_deref()).unwrap_or_default();
     remote_send_args(
-        recipient, text, file, message, reply_to, task, *ready, *force, *nudge, steer,
+        recipient,
+        text,
+        file,
+        message,
+        reply_to,
+        task,
+        *ready,
+        *force,
+        *nudge,
+        steer,
+        *mode,
+        context_app,
     )
     .map(|args| ("message_send", args))
 }
@@ -270,12 +298,11 @@ pub(super) fn inbox(input: InboxArgs<'_>) -> Result<Built> {
     Ok((verb, args))
 }
 
-/// CAD-1568: `send`/`message send` → `message_send` arguments. Exactly
-/// `{alias, text, message}` crosses the wire — three strings, the same
-/// recipient + body + stable-id the local `agent_send` call would take,
-/// minus every surface that cannot ride the remote envelope faithfully.
-/// Sender identity lives only in the verified envelope; no flag in this
-/// build may name a sender, a role, or a different recipient class.
+/// CAD-1568 / CAD-3188: `send`/`message send` → `message_send` arguments.
+/// Passes `{alias, text, message}` plus optional hosted specialist controls
+/// `{mode, context_app}`, minus every local-only surface that cannot ride the
+/// remote envelope faithfully. Sender identity lives only in the verified
+/// envelope; no flag in this build may name a sender or a role.
 #[allow(clippy::too_many_arguments)]
 fn remote_send_args(
     recipient: &str,
@@ -288,6 +315,8 @@ fn remote_send_args(
     force: bool,
     nudge: bool,
     steer: &SteerArgs,
+    mode: Option<RemoteSendMode>,
+    context_app: &Option<String>,
 ) -> Result<serde_json::Map<String, Value>> {
     if ready || force {
         return Err(unsupported(
@@ -345,6 +374,27 @@ fn remote_send_args(
             "remote `send` needs a recipient alias — nothing was sent",
         ));
     }
+    if recipient.trim().eq_ignore_ascii_case("master") && (mode.is_some() || context_app.is_some())
+    {
+        return Err(Error::rejected(
+            "remote `send` `--mode` and `--context-app` apply only to hired specialist aliases, not `master` — nothing was sent",
+        ));
+    }
+    let normalized_context_app = match context_app.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty()
+                || trimmed.len() > 128
+                || trimmed.bytes().any(|b| b.is_ascii_control())
+            {
+                return Err(Error::rejected(
+                    "remote `send` `--context-app` must be 1..=128 non-control bytes — nothing was sent",
+                ));
+            }
+            Some(trimmed.to_string())
+        }
+        None => None,
+    };
     // Body: `--text` verbatim, or a client-side file/stdin read bounded by
     // the daemon's enqueue cap — a hosted caller has no file access, and an
     // oversized body is refused whole rather than truncated (no silent cut).
@@ -367,6 +417,12 @@ fn remote_send_args(
     args.insert("alias".into(), json!(recipient));
     args.insert("text".into(), json!(body));
     args.insert("message".into(), json!(id));
+    if let Some(m) = mode {
+        args.insert("mode".into(), json!(m.as_str()));
+    }
+    if let Some(app) = normalized_context_app {
+        args.insert("context_app".into(), json!(app));
+    }
     Ok(args)
 }
 

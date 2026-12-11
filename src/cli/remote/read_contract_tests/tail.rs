@@ -202,6 +202,8 @@ fn remote_send_accepts_specialist_alias() {
         nudge: false,
         steer: SteerArgs::default(),
         wait: None,
+        mode: None,
+        context_app: None,
     };
     let (verb, args) = outcome(&cmd).unwrap();
     assert_eq!(verb, "message_send");
@@ -209,6 +211,107 @@ fn remote_send_accepts_specialist_alias() {
         args,
         json!({"alias": "bookkeeper", "text": "Check bill #104", "message": "bk-msg-1"})
     );
+}
+
+#[test]
+fn remote_send_forwards_mode_and_context_app_and_refuses_bad_inputs() {
+    let specialist = Commands::Send {
+        alias: Some("growth-marketer".into()),
+        to: None,
+        text: Some("Draft campaign post".into()),
+        file: None,
+        message: Some("gm-stage-1".into()),
+        reply_to: None,
+        task: None,
+        ready: false,
+        force: false,
+        nudge: false,
+        steer: SteerArgs::default(),
+        wait: None,
+        mode: Some(RemoteSendMode::DraftStage),
+        context_app: Some(" social-content ".into()),
+    };
+    let (verb, args) = outcome(&specialist).unwrap();
+    assert_eq!(verb, "message_send");
+    assert_eq!(
+        args,
+        json!({
+            "alias": "growth-marketer",
+            "text": "Draft campaign post",
+            "message": "gm-stage-1",
+            "mode": "draft_stage",
+            "context_app": "social-content",
+        })
+    );
+
+    let msg_send = Commands::Message {
+        action: MessageAction::Send {
+            alias: "growth-marketer".into(),
+            text: Some("Audit".into()),
+            file: None,
+            message: Some("gm-ro-1".into()),
+            reply_to: None,
+            task: None,
+            ready: false,
+            force: false,
+            nudge: false,
+            steer: SteerArgs::default(),
+            mode: Some(RemoteSendMode::ReadOnly),
+            context_app: None,
+        },
+    };
+    let (verb, args) = outcome(&msg_send).unwrap();
+    assert_eq!(verb, "message_send");
+    assert_eq!(
+        args,
+        json!({
+            "alias": "growth-marketer",
+            "text": "Audit",
+            "message": "gm-ro-1",
+            "mode": "read_only",
+        })
+    );
+
+    // Master rejects both --mode and --context-app.
+    let master_mode = send_cmd(|c| {
+        let Commands::Send { mode, .. } = c else {
+            unreachable!()
+        };
+        *mode = Some(RemoteSendMode::ReadOnly);
+    });
+    assert!(outcome(&master_mode).is_err());
+
+    let master_app = send_cmd(|c| {
+        let Commands::Send { context_app, .. } = c else {
+            unreachable!()
+        };
+        *context_app = Some("social-content".into());
+    });
+    assert!(outcome(&master_app).is_err());
+
+    // Empty, >128B, and control-char --context-app fail closed before sending.
+    for bad in ["   ", &"a".repeat(129), "social\ncontent"] {
+        let invalid = Commands::Send {
+            alias: Some("growth-marketer".into()),
+            to: None,
+            text: Some("hi".into()),
+            file: None,
+            message: Some("gm-bad-app".into()),
+            reply_to: None,
+            task: None,
+            ready: false,
+            force: false,
+            nudge: false,
+            steer: SteerArgs::default(),
+            wait: None,
+            mode: Some(RemoteSendMode::DraftStage),
+            context_app: Some(bad.into()),
+        };
+        assert!(
+            outcome(&invalid).is_err(),
+            "accepted bad context_app {bad:?}"
+        );
+    }
 }
 
 #[test]
@@ -640,6 +743,8 @@ fn send_cmd(f: impl FnOnce(&mut Commands)) -> Commands {
         nudge: false,
         steer: SteerArgs::default(),
         wait: None,
+        mode: None,
+        context_app: None,
     };
     f(&mut command);
     command
