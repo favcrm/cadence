@@ -515,10 +515,10 @@ impl TryFrom<String> for HttpsUrl {
         if authority.starts_with('.') || authority.ends_with('.') || authority.contains("..") {
             return Err(ValueError::new("url host is not canonical"));
         }
-        if let Some(path) = path {
-            if path.contains("//") {
-                return Err(ValueError::new("url path is not canonical"));
-            }
+        if let Some(path) = path
+            && path.contains("//")
+        {
+            return Err(ValueError::new("url path is not canonical"));
         }
         Ok(Self(value))
     }

@@ -10,10 +10,10 @@
 //! The new `Requirements` fields (`required_reviews`, `required_checks`) are
 //! read through `serde_json::to_value`, so this file compiles before the
 //! engine change lands. Fields that exist today are asserted directly.
-use cadence_core::delivery::{self, default_policy, digest, DeliveryPolicy, Resolved};
+use cadence_core::delivery::{self, DeliveryPolicy, Resolved, default_policy, digest};
 use cadence_core::delivery_requirements::{
-    change, classify, default_resolved, Activation, Change, DeliveryClass, Requirements,
-    ReviewKind, TrustedLists,
+    Activation, Change, DeliveryClass, Requirements, ReviewKind, TrustedLists, change, classify,
+    default_resolved,
 };
 use serde_json::Value;
 

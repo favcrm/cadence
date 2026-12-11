@@ -513,14 +513,14 @@ impl DeliveryPolicy {
                     None => {
                         return Err(err(format!(
                             "risk[{i}].require names undefined review {req:?}"
-                        )))
+                        )));
                     }
                     Some(r) if !r.blocking() => {
                         return Err(err(format!(
                             "risk[{i}].require names {req:?}, an advisory check — \
                              advisory reviews never block: use mode: required or drop \
                              it from require"
-                        )))
+                        )));
                     }
                     _ => {}
                 }
@@ -713,14 +713,14 @@ impl RawReview {
                         return Err(err(format!(
                             "reviews.{name:?}: a 'check' review needs a 'mode' \
                              (advisory|required)"
-                        )))
+                        )));
                     }
                     Some("advisory") => CheckMode::Advisory,
                     Some("required") => CheckMode::Required,
                     Some(m) => {
                         return Err(err(format!(
                             "reviews.{name:?}.mode {m:?}: advisory|required"
-                        )))
+                        )));
                     }
                 };
                 Ok(Review::Check { app, mode })
@@ -769,20 +769,20 @@ impl RawDelivery {
         for (name, raw) in self.reviews {
             reviews.insert(name.clone(), raw.into_review(&name)?);
         }
-        if let Some(s) = &self.solo_operator {
-            if s.version != 1 {
-                return Err(err(format!(
-                    "solo_operator.version {}: the only supported version is 1",
-                    s.version
-                )));
-            }
+        if let Some(s) = &self.solo_operator
+            && s.version != 1
+        {
+            return Err(err(format!(
+                "solo_operator.version {}: the only supported version is 1",
+                s.version
+            )));
         }
-        if let Some(b) = &self.integration_branch {
-            if !valid_branch_name(b) {
-                return Err(err(format!(
-                    "integration_branch {b:?}: not a canonical GitHub branch name"
-                )));
-            }
+        if let Some(b) = &self.integration_branch
+            && !valid_branch_name(b)
+        {
+            return Err(err(format!(
+                "integration_branch {b:?}: not a canonical GitHub branch name"
+            )));
         }
         Ok(DeliveryPolicy {
             merge: MergePolicy {
@@ -929,13 +929,12 @@ mod tests {
             "ap_standards-123",
         );
         assert_ne!(digest(&assigned), digest(&legacy));
-        assert!(legacy
-            .reviews
-            .values()
-            .all(|review| serde_json::to_value(review)
+        assert!(legacy.reviews.values().all(|review| {
+            serde_json::to_value(review)
                 .unwrap()
                 .get("profile")
-                .is_none()));
+                .is_none()
+        }));
         let duplicate = yaml.replace("ap_spec-12345", "ap_standards-123");
         assert!(err_of(&duplicate).contains("already assigned"));
         let bad_id = yaml.replace("ap_spec-12345", "spec");
@@ -1038,16 +1037,43 @@ mod tests {
             ("delivery: {bogus: 1}", "bogus"),
             ("delivery: {merge: {bogus: 1}}", "bogus"),
             ("delivery: {merge: {method: fold}}", "fold"),
-            ("delivery: {reviews: {r: {kind: agent, focus: general, bogus: 1}}, risk: [{require: [r]}]}", "bogus"),
-            ("delivery: {reviews: {r: {kind: check, app: a, mode: advisory, bogus: 1}}, risk: [{require: [r]}]}", "bogus"),
-            ("delivery: {reviews: {r: {kind: operator, bogus: 1}}, risk: [{require: [r]}]}", "bogus"),
-            ("delivery: {reviews: {r: {kind: robot}}, risk: [{require: [r]}]}", "robot"),
-            ("delivery: {reviews: {r: {kind: agent, focus: general}}, risk: [{bogus: 1, require: [r]}]}", "bogus"),
-            ("delivery: {reviews: {r: {kind: agent, focus: general}}, risk: [{when: {bogus: 1}, require: [r]}]}", "bogus"),
-            ("delivery: {reviews: {r: {kind: agent, focus: general}}, risk: [{require: [r]}], heavy: {bogus: 3}}", "bogus"),
-            ("delivery: {reviews: {r: {kind: agent, focus: general}}, risk: [{require: [r]}], oversized: {bogus: 3}}", "bogus"),
+            (
+                "delivery: {reviews: {r: {kind: agent, focus: general, bogus: 1}}, risk: [{require: [r]}]}",
+                "bogus",
+            ),
+            (
+                "delivery: {reviews: {r: {kind: check, app: a, mode: advisory, bogus: 1}}, risk: [{require: [r]}]}",
+                "bogus",
+            ),
+            (
+                "delivery: {reviews: {r: {kind: operator, bogus: 1}}, risk: [{require: [r]}]}",
+                "bogus",
+            ),
+            (
+                "delivery: {reviews: {r: {kind: robot}}, risk: [{require: [r]}]}",
+                "robot",
+            ),
+            (
+                "delivery: {reviews: {r: {kind: agent, focus: general}}, risk: [{bogus: 1, require: [r]}]}",
+                "bogus",
+            ),
+            (
+                "delivery: {reviews: {r: {kind: agent, focus: general}}, risk: [{when: {bogus: 1}, require: [r]}]}",
+                "bogus",
+            ),
+            (
+                "delivery: {reviews: {r: {kind: agent, focus: general}}, risk: [{require: [r]}], heavy: {bogus: 3}}",
+                "bogus",
+            ),
+            (
+                "delivery: {reviews: {r: {kind: agent, focus: general}}, risk: [{require: [r]}], oversized: {bogus: 3}}",
+                "bogus",
+            ),
             // unknown enum variants
-            ("delivery: {reviews: {r: {kind: check, app: a, mode: sometimes}}, risk: [{require: [r]}]}", "sometimes"),
+            (
+                "delivery: {reviews: {r: {kind: check, app: a, mode: sometimes}}, risk: [{require: [r]}]}",
+                "sometimes",
+            ),
         ] {
             let e = err_of(yaml);
             assert!(e.contains(key), "{yaml} -> {e}");
@@ -1068,7 +1094,10 @@ mod tests {
     fn validation_rules_each_refuse() {
         for (yaml, why) in [
             // 1: reviews non-empty; names are tags.
-            ("delivery: {reviews: {}, risk: [{require: [r]}]}", "at least one review"),
+            (
+                "delivery: {reviews: {}, risk: [{require: [r]}]}",
+                "at least one review",
+            ),
             (
                 "delivery: {reviews: {Bad: {kind: agent, focus: general}}, risk: [{require: [Bad]}]}",
                 "not a valid name",

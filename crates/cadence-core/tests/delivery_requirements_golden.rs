@@ -7,11 +7,11 @@
 //! unreadable-list `ui/` cases amended for the operator decision of
 //! 2026-11-17 (`browser_qa` false). It reads the live lists, so a later
 //! deliberate list edit updates the affected cases with it.
-use cadence_core::delivery::{default_policy, digest, Resolved};
+use cadence_core::delivery::{Resolved, default_policy, digest};
 use cadence_core::delivery_requirements::{
-    classify, default_resolved, Change, Requirements, TrustedLists,
+    Change, Requirements, TrustedLists, classify, default_resolved,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn resolved(kind: &str) -> Resolved {
     match kind {

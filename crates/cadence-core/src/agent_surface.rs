@@ -11,13 +11,13 @@
 //! and pass through [`check`] before returning. No external URLs, no HTML/JS,
 //! no `functionCall` actions, no `obscured` fields, and no reserved proof keys.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::agent_form::{
-    self, bad, binding, body, boolean, fields, ident, ident_ok, kind, object, refuse, required,
-    spec_text, text, unreserved, Form, ALIGN, BASIC_CATALOG, JUSTIFY, MAX_BYTES, MAX_COMPONENTS,
-    MAX_CONTEXT, MAX_DATA_BYTES, MAX_DEPTH, MAX_FALLBACK, MAX_ID, MAX_LABEL, MAX_TEXT,
+    self, ALIGN, BASIC_CATALOG, Form, JUSTIFY, MAX_BYTES, MAX_COMPONENTS, MAX_CONTEXT,
+    MAX_DATA_BYTES, MAX_DEPTH, MAX_FALLBACK, MAX_ID, MAX_LABEL, MAX_TEXT, bad, binding, body,
+    boolean, fields, ident, ident_ok, kind, object, refuse, required, spec_text, text, unreserved,
 };
 use crate::error::Result;
 
@@ -745,10 +745,10 @@ fn check_series_list(series: &Value, path: &str) -> Result<()> {
         if !val.as_f64().is_some_and(f64::is_finite) {
             return Err(bad(&format!("{pp}/value"), "must be a finite number"));
         }
-        if let Some(sec) = p.get("secondary") {
-            if !sec.as_f64().is_some_and(f64::is_finite) {
-                return Err(bad(&format!("{pp}/secondary"), "must be a finite number"));
-            }
+        if let Some(sec) = p.get("secondary")
+            && !sec.as_f64().is_some_and(f64::is_finite)
+        {
+            return Err(bad(&format!("{pp}/secondary"), "must be a finite number"));
         }
     }
     Ok(())
@@ -839,13 +839,13 @@ fn check_breakdown(obj: &Map<String, Value>, path: &str, data: Option<&Value>) -
             text(v, &format!("{path}/{opt_str}"), MAX_LABEL)?;
         }
     }
-    if let Some(t) = obj.get("target") {
-        if !t.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0) {
-            return Err(bad(
-                &format!("{path}/target"),
-                "must be a non-negative finite number",
-            ));
-        }
+    if let Some(t) = obj.get("target")
+        && !t.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0)
+    {
+        return Err(bad(
+            &format!("{path}/target"),
+            "must be a non-negative finite number",
+        ));
     }
     Ok(())
 }
@@ -910,13 +910,13 @@ fn check_data_table(obj: &Map<String, Value>, path: &str, data: Option<&Value>) 
         }
         None => None,
     };
-    if let Some(tc) = obj.get("totalCount") {
-        if !tc.is_u64() {
-            return Err(bad(
-                &format!("{path}/totalCount"),
-                "must be a non-negative integer",
-            ));
-        }
+    if let Some(tc) = obj.get("totalCount")
+        && !tc.is_u64()
+    {
+        return Err(bad(
+            &format!("{path}/totalCount"),
+            "must be a non-negative integer",
+        ));
     }
 
     let rows_ref = required(obj, path, "rows")?;
@@ -966,13 +966,13 @@ fn check_data_table(obj: &Map<String, Value>, path: &str, data: Option<&Value>) 
                 return Err(bad(&format!("{rp}/{ck}"), "is required for every row"));
             }
         }
-        if let Some(fc) = filter_col {
-            if !ro.get(fc).is_some_and(Value::is_string) {
-                return Err(bad(
-                    &format!("{rp}/{fc}"),
-                    "filterColumn cell must be a string",
-                ));
-            }
+        if let Some(fc) = filter_col
+            && !ro.get(fc).is_some_and(Value::is_string)
+        {
+            return Err(bad(
+                &format!("{rp}/{fc}"),
+                "filterColumn cell must be a string",
+            ));
         }
     }
     Ok(())
@@ -1198,38 +1198,38 @@ fn v2_fallback(order: &[&Map<String, Value>], data: Option<&Value>) -> String {
                 }
             }
             "MetricStrip" => {
-                if let Ok(items) = resolve_data(&c["items"], data, "/items") {
-                    if let Some(arr) = items.as_array() {
-                        for k in arr {
-                            let label = k["label"].as_str().unwrap_or_default();
-                            let val = k["value"].as_str().unwrap_or_default();
-                            let delta = k.get("delta").and_then(Value::as_str).unwrap_or("");
-                            if delta.is_empty() {
-                                lines.push(format!("- {label}: {val}"));
-                            } else {
-                                lines.push(format!("- {label}: {val} ({delta})"));
-                            }
+                if let Ok(items) = resolve_data(&c["items"], data, "/items")
+                    && let Some(arr) = items.as_array()
+                {
+                    for k in arr {
+                        let label = k["label"].as_str().unwrap_or_default();
+                        let val = k["value"].as_str().unwrap_or_default();
+                        let delta = k.get("delta").and_then(Value::as_str).unwrap_or("");
+                        if delta.is_empty() {
+                            lines.push(format!("- {label}: {val}"));
+                        } else {
+                            lines.push(format!("- {label}: {val} ({delta})"));
                         }
                     }
                 }
             }
             "Breakdown" => {
-                if let Ok(items) = resolve_data(&c["items"], data, "/items") {
-                    if let Some(arr) = items.as_array() {
-                        let currency = c.get("currency").and_then(Value::as_str).unwrap_or("");
-                        let unit = c.get("unit").and_then(Value::as_str).unwrap_or("");
-                        for it in arr {
-                            let label = it["label"].as_str().unwrap_or_default();
-                            let amt = it["amount"].as_f64().unwrap_or(0.0);
-                            let formatted = if !currency.is_empty() {
-                                format!("{currency} {amt}")
-                            } else if !unit.is_empty() {
-                                format!("{amt} {unit}")
-                            } else {
-                                format!("{amt}")
-                            };
-                            lines.push(format!("- {label}: {formatted}"));
-                        }
+                if let Ok(items) = resolve_data(&c["items"], data, "/items")
+                    && let Some(arr) = items.as_array()
+                {
+                    let currency = c.get("currency").and_then(Value::as_str).unwrap_or("");
+                    let unit = c.get("unit").and_then(Value::as_str).unwrap_or("");
+                    for it in arr {
+                        let label = it["label"].as_str().unwrap_or_default();
+                        let amt = it["amount"].as_f64().unwrap_or(0.0);
+                        let formatted = if !currency.is_empty() {
+                            format!("{currency} {amt}")
+                        } else if !unit.is_empty() {
+                            format!("{amt} {unit}")
+                        } else {
+                            format!("{amt}")
+                        };
+                        lines.push(format!("- {label}: {formatted}"));
                     }
                 }
             }
@@ -1237,52 +1237,51 @@ fn v2_fallback(order: &[&Map<String, Value>], data: Option<&Value>) -> String {
                 if let (Some(cols), Ok(rows)) = (
                     c.get("columns").and_then(Value::as_array),
                     resolve_data(&c["rows"], data, "/rows"),
-                ) {
-                    if let Some(arr) = rows.as_array() {
-                        for r in arr {
-                            let parts: Vec<String> = cols
-                                .iter()
-                                .filter_map(|col| {
-                                    let k = col["key"].as_str()?;
-                                    let lbl = col["label"].as_str().unwrap_or(k);
-                                    let val = match &r[k] {
-                                        Value::String(s) => s.clone(),
-                                        Value::Number(n) => n.to_string(),
-                                        _ => String::new(),
-                                    };
-                                    Some(format!("{lbl}: {val}"))
-                                })
-                                .collect();
-                            lines.push(format!("- {}", parts.join(" · ")));
-                        }
+                ) && let Some(arr) = rows.as_array()
+                {
+                    for r in arr {
+                        let parts: Vec<String> = cols
+                            .iter()
+                            .filter_map(|col| {
+                                let k = col["key"].as_str()?;
+                                let lbl = col["label"].as_str().unwrap_or(k);
+                                let val = match &r[k] {
+                                    Value::String(s) => s.clone(),
+                                    Value::Number(n) => n.to_string(),
+                                    _ => String::new(),
+                                };
+                                Some(format!("{lbl}: {val}"))
+                            })
+                            .collect();
+                        lines.push(format!("- {}", parts.join(" · ")));
                     }
                 }
             }
             "OptionCompare" => {
-                if let Ok(opts) = resolve_data(&c["options"], data, "/options") {
-                    if let Some(arr) = opts.as_array() {
-                        for o in arr {
-                            let title = o["title"].as_str().unwrap_or_default();
-                            let badge = o.get("badge").and_then(Value::as_str).unwrap_or("");
-                            let details: Vec<String> = o["details"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|d| {
-                                    Some(format!(
-                                        "{}: {}",
-                                        d["label"].as_str()?,
-                                        d["value"].as_str()?
-                                    ))
-                                })
-                                .collect();
-                            let head = if badge.is_empty() {
-                                title.to_string()
-                            } else {
-                                format!("{title} ({badge})")
-                            };
-                            lines.push(format!("- {head}: {}", details.join(", ")));
-                        }
+                if let Ok(opts) = resolve_data(&c["options"], data, "/options")
+                    && let Some(arr) = opts.as_array()
+                {
+                    for o in arr {
+                        let title = o["title"].as_str().unwrap_or_default();
+                        let badge = o.get("badge").and_then(Value::as_str).unwrap_or("");
+                        let details: Vec<String> = o["details"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|d| {
+                                Some(format!(
+                                    "{}: {}",
+                                    d["label"].as_str()?,
+                                    d["value"].as_str()?
+                                ))
+                            })
+                            .collect();
+                        let head = if badge.is_empty() {
+                            title.to_string()
+                        } else {
+                            format!("{title} ({badge})")
+                        };
+                        lines.push(format!("- {head}: {}", details.join(", ")));
                     }
                 }
             }
@@ -1362,9 +1361,11 @@ mod tests {
             ]
         }))
         .expect("compare compiles");
-        assert!(compare
-            .fallback
-            .contains("Dec 18 (Recommended): SLA: 97.8%"));
+        assert!(
+            compare
+                .fallback
+                .contains("Dec 18 (Recommended): SLA: 97.8%")
+        );
     }
 
     #[test]

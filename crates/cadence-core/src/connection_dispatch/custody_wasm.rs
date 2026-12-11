@@ -24,10 +24,10 @@
 //! and length bounds, then zeroize secret inputs and outputs before freeing.
 use crate::connection_dispatch::canonical::parse_strict;
 use crate::connection_dispatch::crypto::{
-    hosted_record_aad, native_record_aad, open_hosted_header, open_hosted_record,
-    open_native_header, open_native_record, seal_hosted_header, seal_hosted_record,
-    seal_native_header, seal_native_record, CustodyKey, HostedCustodyIdentityV1,
-    NativeCustodyIdentityV1,
+    CustodyKey, HostedCustodyIdentityV1, NativeCustodyIdentityV1, hosted_record_aad,
+    native_record_aad, open_hosted_header, open_hosted_record, open_native_header,
+    open_native_record, seal_hosted_header, seal_hosted_record, seal_native_header,
+    seal_native_record,
 };
 
 const IDENTITY_MAX_BYTES: usize = 4_096;
@@ -52,15 +52,18 @@ unsafe fn slice<'a>(pointer: *const u8, length: usize) -> Option<&'a [u8]> {
     if pointer.is_null() {
         return None;
     }
-    Some(std::slice::from_raw_parts(pointer, length))
+    // SAFETY: caller guarantees `[pointer, pointer + length)` is valid readable WASM memory.
+    Some(unsafe { std::slice::from_raw_parts(pointer, length) })
 }
 
 unsafe fn fixed<const N: usize>(pointer: *const u8) -> Option<[u8; N]> {
-    slice(pointer, N).and_then(|bytes| bytes.try_into().ok())
+    // SAFETY: caller guarantees `N` readable bytes at `pointer` when non-null.
+    unsafe { slice(pointer, N) }.and_then(|bytes| bytes.try_into().ok())
 }
 
 unsafe fn key(pointer: *const u8) -> Option<CustodyKey> {
-    slice(pointer, crate::connection_dispatch::crypto::KEY_BYTES)
+    // SAFETY: caller guarantees `KEY_BYTES` readable bytes at `pointer` when non-null.
+    unsafe { slice(pointer, crate::connection_dispatch::crypto::KEY_BYTES) }
         .and_then(|bytes| CustodyKey::from_bytes(bytes).ok())
 }
 
@@ -80,17 +83,19 @@ fn workspace(bytes: &[u8]) -> Option<&str> {
     std::str::from_utf8(bytes).ok()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_custody_record_aad_v1(
     kind: u32,
     identity_ptr: *const u8,
     identity_len: usize,
     locator_ptr: *const u8,
 ) -> u64 {
-    let Some(identity_bytes) = slice(identity_ptr, identity_len) else {
+    // SAFETY: pointer/length contracts forwarded from the WASM host.
+    let Some(identity_bytes) = (unsafe { slice(identity_ptr, identity_len) }) else {
         return FAILED;
     };
-    let Some(locator) = fixed::<16>(locator_ptr) else {
+    // SAFETY: caller guarantees 16 readable bytes at `locator_ptr` when non-null.
+    let Some(locator) = (unsafe { fixed::<16>(locator_ptr) }) else {
         return FAILED;
     };
     match identity(kind, identity_bytes) {
@@ -100,7 +105,7 @@ pub unsafe extern "C" fn core_custody_record_aad_v1(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_custody_header_aad_v1(
     kind: u32,
     workspace_ptr: *const u8,
@@ -108,13 +113,15 @@ pub unsafe extern "C" fn core_custody_header_aad_v1(
     key_id_ptr: *const u8,
     custody_epoch: u64,
 ) -> u64 {
-    let Some(workspace_bytes) = slice(workspace_ptr, workspace_len) else {
+    // SAFETY: pointer/length contracts forwarded from the WASM host.
+    let Some(workspace_bytes) = (unsafe { slice(workspace_ptr, workspace_len) }) else {
         return FAILED;
     };
     let Some(workspace) = workspace(workspace_bytes) else {
         return FAILED;
     };
-    let Some(key_id) = fixed::<16>(key_id_ptr) else {
+    // SAFETY: caller guarantees 16 readable bytes at `key_id_ptr` when non-null.
+    let Some(key_id) = (unsafe { fixed::<16>(key_id_ptr) }) else {
         return FAILED;
     };
     match kind {
@@ -131,7 +138,7 @@ pub unsafe extern "C" fn core_custody_header_aad_v1(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_custody_seal_v1(
     kind: u32,
     identity_ptr: *const u8,
@@ -142,19 +149,24 @@ pub unsafe extern "C" fn core_custody_seal_v1(
     plaintext_ptr: *const u8,
     plaintext_len: usize,
 ) -> u64 {
-    let Some(identity_bytes) = slice(identity_ptr, identity_len) else {
+    // SAFETY: pointer/length contracts forwarded from the WASM host.
+    let Some(identity_bytes) = (unsafe { slice(identity_ptr, identity_len) }) else {
         return FAILED;
     };
-    let Some(locator) = fixed::<16>(locator_ptr) else {
+    // SAFETY: caller guarantees 16 readable bytes at `locator_ptr` when non-null.
+    let Some(locator) = (unsafe { fixed::<16>(locator_ptr) }) else {
         return FAILED;
     };
-    let Some(key) = key(key_ptr) else {
+    // SAFETY: caller guarantees `KEY_BYTES` readable bytes at `key_ptr` when non-null.
+    let Some(key) = (unsafe { key(key_ptr) }) else {
         return FAILED;
     };
-    let Some(nonce) = fixed::<24>(nonce_ptr) else {
+    // SAFETY: caller guarantees 24 readable bytes at `nonce_ptr` when non-null.
+    let Some(nonce) = (unsafe { fixed::<24>(nonce_ptr) }) else {
         return FAILED;
     };
-    let Some(plaintext) = slice(plaintext_ptr, plaintext_len) else {
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    let Some(plaintext) = (unsafe { slice(plaintext_ptr, plaintext_len) }) else {
         return FAILED;
     };
     let sealed = match identity(kind, identity_bytes) {
@@ -173,7 +185,7 @@ pub unsafe extern "C" fn core_custody_seal_v1(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_custody_open_v1(
     kind: u32,
     identity_ptr: *const u8,
@@ -184,19 +196,24 @@ pub unsafe extern "C" fn core_custody_open_v1(
     ciphertext_ptr: *const u8,
     ciphertext_len: usize,
 ) -> u64 {
-    let Some(identity_bytes) = slice(identity_ptr, identity_len) else {
+    // SAFETY: pointer/length contracts forwarded from the WASM host.
+    let Some(identity_bytes) = (unsafe { slice(identity_ptr, identity_len) }) else {
         return FAILED;
     };
-    let Some(locator) = fixed::<16>(locator_ptr) else {
+    // SAFETY: caller guarantees 16 readable bytes at `locator_ptr` when non-null.
+    let Some(locator) = (unsafe { fixed::<16>(locator_ptr) }) else {
         return FAILED;
     };
-    let Some(key) = key(key_ptr) else {
+    // SAFETY: caller guarantees `KEY_BYTES` readable bytes at `key_ptr` when non-null.
+    let Some(key) = (unsafe { key(key_ptr) }) else {
         return FAILED;
     };
-    let Some(nonce) = fixed::<24>(nonce_ptr) else {
+    // SAFETY: caller guarantees 24 readable bytes at `nonce_ptr` when non-null.
+    let Some(nonce) = (unsafe { fixed::<24>(nonce_ptr) }) else {
         return FAILED;
     };
-    let Some(ciphertext) = slice(ciphertext_ptr, ciphertext_len) else {
+    // SAFETY: pointer/length contract forwarded from the WASM host.
+    let Some(ciphertext) = (unsafe { slice(ciphertext_ptr, ciphertext_len) }) else {
         return FAILED;
     };
     let opened = match identity(kind, identity_bytes) {
@@ -216,7 +233,7 @@ pub unsafe extern "C" fn core_custody_open_v1(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_custody_seal_header_v1(
     kind: u32,
     workspace_ptr: *const u8,
@@ -226,19 +243,23 @@ pub unsafe extern "C" fn core_custody_seal_header_v1(
     key_ptr: *const u8,
     nonce_ptr: *const u8,
 ) -> u64 {
-    let Some(workspace_bytes) = slice(workspace_ptr, workspace_len) else {
+    // SAFETY: pointer/length contracts forwarded from the WASM host.
+    let Some(workspace_bytes) = (unsafe { slice(workspace_ptr, workspace_len) }) else {
         return FAILED;
     };
     let Some(workspace) = workspace(workspace_bytes) else {
         return FAILED;
     };
-    let Some(key_id) = fixed::<16>(key_id_ptr) else {
+    // SAFETY: caller guarantees 16 readable bytes at `key_id_ptr` when non-null.
+    let Some(key_id) = (unsafe { fixed::<16>(key_id_ptr) }) else {
         return FAILED;
     };
-    let Some(key) = key(key_ptr) else {
+    // SAFETY: caller guarantees `KEY_BYTES` readable bytes at `key_ptr` when non-null.
+    let Some(key) = (unsafe { key(key_ptr) }) else {
         return FAILED;
     };
-    let Some(nonce) = fixed::<24>(nonce_ptr) else {
+    // SAFETY: caller guarantees 24 readable bytes at `nonce_ptr` when non-null.
+    let Some(nonce) = (unsafe { fixed::<24>(nonce_ptr) }) else {
         return FAILED;
     };
     let sealed = match kind {
@@ -253,7 +274,7 @@ pub unsafe extern "C" fn core_custody_seal_header_v1(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn core_custody_open_header_v1(
     kind: u32,
     workspace_ptr: *const u8,
@@ -264,22 +285,28 @@ pub unsafe extern "C" fn core_custody_open_header_v1(
     nonce_ptr: *const u8,
     tag_ptr: *const u8,
 ) -> u64 {
-    let Some(workspace_bytes) = slice(workspace_ptr, workspace_len) else {
+    // SAFETY: pointer/length contracts forwarded from the WASM host.
+    let Some(workspace_bytes) = (unsafe { slice(workspace_ptr, workspace_len) }) else {
         return FAILED;
     };
     let Some(workspace) = workspace(workspace_bytes) else {
         return FAILED;
     };
-    let Some(key_id) = fixed::<16>(key_id_ptr) else {
+    // SAFETY: caller guarantees 16 readable bytes at `key_id_ptr` when non-null.
+    let Some(key_id) = (unsafe { fixed::<16>(key_id_ptr) }) else {
         return FAILED;
     };
-    let Some(key) = key(key_ptr) else {
+    // SAFETY: caller guarantees `KEY_BYTES` readable bytes at `key_ptr` when non-null.
+    let Some(key) = (unsafe { key(key_ptr) }) else {
         return FAILED;
     };
-    let Some(nonce) = fixed::<24>(nonce_ptr) else {
+    // SAFETY: caller guarantees 24 readable bytes at `nonce_ptr` when non-null.
+    let Some(nonce) = (unsafe { fixed::<24>(nonce_ptr) }) else {
         return FAILED;
     };
-    let Some(tag) = slice(tag_ptr, crate::connection_dispatch::crypto::TAG_BYTES) else {
+    // SAFETY: caller guarantees `TAG_BYTES` readable bytes at `tag_ptr` when non-null.
+    let Some(tag) = (unsafe { slice(tag_ptr, crate::connection_dispatch::crypto::TAG_BYTES) })
+    else {
         return FAILED;
     };
     let opened = match kind {

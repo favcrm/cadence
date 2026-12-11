@@ -53,7 +53,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::delivery::{default_policy, Resolved};
+use crate::delivery::{Resolved, default_policy};
 
 /// One changed file of the PR diff — the shape `git diff --raw -z
 /// --no-renames` emits and `scripts/enqueue-reviewed` collects.

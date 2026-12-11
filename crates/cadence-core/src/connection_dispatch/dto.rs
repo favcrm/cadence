@@ -3,7 +3,7 @@
 //! selector is a bounded identifier, canonical UUID, digest or exact integer
 //! string. No DTO accepts secrets, URLs the caller chooses, actor/role
 //! assertions, runtime proofs or `authorized` booleans.
-use crate::connection_dispatch::canonical::{parse_strict, ParseError, CONNECTION_DISPATCH_DOMAIN};
+use crate::connection_dispatch::canonical::{CONNECTION_DISPATCH_DOMAIN, ParseError, parse_strict};
 use crate::connection_dispatch::ledger::{CheckpointAckV1, LedgerHeadV1, LedgerRecordV1};
 use crate::connection_dispatch::primitives::{
     AgentUid, Counter, Digest, EpochMs, HttpsUrl, Ident, MaxOutputTokens, ModelId, PicoUsd,
@@ -619,10 +619,10 @@ pub fn validate_connection_invoke_v1(invoke: &ConnectionInvokeV1) -> Result<(), 
             {
                 return Err(validation_error(ErrorCodeV1::InvalidRequest));
             }
-            if let Some(limit) = operation.row_limit {
-                if !(1..=1000).contains(&limit) {
-                    return Err(validation_error(ErrorCodeV1::InvalidRequest));
-                }
+            if let Some(limit) = operation.row_limit
+                && !(1..=1000).contains(&limit)
+            {
+                return Err(validation_error(ErrorCodeV1::InvalidRequest));
             }
         }
     }
@@ -1422,10 +1422,10 @@ pub fn validate_admission_snapshot_v1(snapshot: &AdmissionSnapshotV1) -> Result<
     for scope in &snapshot.policy.data_scopes {
         match scope.source {
             DataScopeSourceV1::CallerText if !scope.allow_caller_text => {
-                return Err(validation_error(ErrorCodeV1::DataPolicyRefused))
+                return Err(validation_error(ErrorCodeV1::DataPolicyRefused));
             }
             DataScopeSourceV1::ImmutableSource if scope.content_digest.is_none() => {
-                return Err(validation_error(ErrorCodeV1::DataPolicyRefused))
+                return Err(validation_error(ErrorCodeV1::DataPolicyRefused));
             }
             _ => {}
         }
