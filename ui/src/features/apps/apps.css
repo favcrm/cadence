@@ -476,14 +476,25 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 13%;
-  background: #f8fafc;
-  color: #0f172a;
-  border: 1px solid color-mix(in srgb, var(--color-ink-700) 40%, rgb(15 23 42 / 0.08));
+  background: var(--color-ink-100);
+  color: var(--color-ink-875);
+  border: 1px solid color-mix(in srgb, var(--color-ink-700) 40%, transparent);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .app-glyph-icon-custom {
+    background: var(--color-ink-950);
+    color: var(--color-ink-100);
+    border-color: color-mix(in srgb, var(--color-ink-700) 75%, transparent);
+  }
+}
+:root[data-theme="light"] .app-glyph-icon-custom {
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+  border-color: color-mix(in srgb, var(--color-ink-700) 75%, transparent);
 }
 .app-glyph-img {
-  width: 100%;
-  height: 100%;
+  width: 74%;
+  height: 74%;
   object-fit: contain;
   display: block;
 }
