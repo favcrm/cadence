@@ -8,7 +8,7 @@ import type { HomeOverview } from "../../lib/useDeferredOverview";
 import { resources, threadReader } from "../../lib/resources";
 import { routePath } from "../../lib/router";
 import { navigate } from "../../lib/useLocation";
-import { useQuery } from "../../lib/useResource";
+import { useQuery, useResource } from "../../lib/useResource";
 import { useTranslate } from "../../lib/locale";
 import type { MasterAppOrigin, MasterCommandResult, ThreadRef } from "../../lib/types";
 import Link from "../../ui/Link";
@@ -890,7 +890,13 @@ function MasterHome({
 }) {
   const t = useTranslate();
   const thread = useQuery(resources.masterThread);
-  const agents = useQuery(resources.agents);
+  const agents = useResource(resources.agents);
+  useEffect(() => {
+    const snap = resources.agents.get();
+    if (snap.asOf === null || Date.now() - snap.asOf >= 3_000) {
+      void resources.agents.revalidate();
+    }
+  }, []);
   const teammates = useWorkspaceTeammates(hosted === true, viewerSub);
   const [seed, setSeed] = useState<{ text: string; n: number; refs?: ThreadRef[] }>({
     text: "",
@@ -1207,7 +1213,10 @@ function MasterHome({
   // frame (CAD-1700: turn, queue, tool steps and permissions in any
   // conversation). A daemon that answered 501 (no master_state) stops the
   // follow — send/command refreshes still retry it explicitly.
+  const lastAgentsDataRef = useRef(agents.data);
   useEffect(() => {
+    if (agents.data === lastAgentsDataRef.current) return;
+    lastAgentsDataRef.current = agents.data;
     if (master.status !== "failed") void resources.masterState.refresh();
   }, [agents.data, master.status]);
   // A read already out may predate the stored send, so ask for one after it.

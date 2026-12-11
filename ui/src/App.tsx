@@ -94,7 +94,12 @@ import { cache, onIssueUnavailable, resources, type MyWorkList } from "./lib/res
 import { useMaybeResource, useResource } from "./lib/useResource";
 import { useDeferredOverview } from "./lib/useDeferredOverview";
 
-const Home = lazyRoute(() => import("./features/home/Home"));
+const loadHome = () => import("./features/home/Home");
+const Home = lazyRoute(loadHome);
+if (typeof window !== "undefined" && (window.location.pathname === "/" || window.location.pathname === "/home")) {
+  // Warm the Home bundle in parallel with AuthBoundary's initial `/api/meta` probe.
+  void loadHome().catch(() => {});
+}
 const MyWork = lazyRoute(() => import("./features/home/MyWork"));
 const Agents = lazyRoute(() => import("./features/agents/Agents"));
 const Apps = lazyRoute(() => import("./features/apps/Apps"));

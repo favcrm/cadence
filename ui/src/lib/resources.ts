@@ -208,8 +208,10 @@ function retirePersonalIssue(id: string): void {
  * loads only what the store does not hold yet and keeps its pending
  * messages; the Home screen streams the rest in (`streamInto`).
  */
-const masterThread: Resource<ThreadState> = cache.resource<ThreadState>("thread:master", () =>
-  loadThread(threadReader("master"), masterThread.get().data),
+const masterThread: Resource<ThreadState> = cache.resource<ThreadState>(
+  "thread:master",
+  () => loadThread(threadReader("master"), masterThread.get().data),
+  { freshMs: 3_000 },
 );
 const assignmentTextFields = ["assignment_id", "client_agent_id", "reported_head_sha", "target_agent_id", "text", "updated_at"] as const;
 const assignmentRunnerFields = ["runner_id", "model", "effort", "lane_alias"] as const;
@@ -325,9 +327,10 @@ export const resources = {
    * fetch and the header falls back to the agents row. Home revalidates
    * it when `agents` moves and after a `masterCommand`.
    */
-  masterState: cache.resource<MasterState>("master", () => api.masterState()),
+  masterState: cache.resource<MasterState>("master", () => api.masterState(), { freshMs: 3_000 }),
   /** Hosted identity/status for one server-selected conversation, never Home's cached actor. */
   masterConversation: cache.family<string, MasterState>("masterConversation", (id) => api.masterState(id), {
+    freshMs: 3_000,
     discardOnError: unavailablePrivateRecord,
   }),
   /** `GET /api/approvals/requests/:id` (`AOS-919`) — SWR cache so parallel prefetch shares cleanly. */
