@@ -88,6 +88,7 @@ const { createRoot } = require<typeof ReactDOM>("react-dom/client");
 const { LocaleProvider } = require<typeof Locale>("../src/lib/locale");
 const { setConversationPreview } = require<typeof Preview>("../src/features/app-shell/chat/conversationPreview");
 const { ThreadItemView, ThreadTurn } = require<typeof ThreadViewModule>("../src/features/home/ThreadView");
+const Conversation = require<any>("../src/features/app-shell/chat/Conversation").default;
 const { useSmoothedPreview } = require<typeof SmoothedPreviewModule>("../src/features/app-shell/chat/useSmoothedPreview");
 loader.prototype.require = originalRequire;
 
@@ -258,12 +259,77 @@ async function main() {
     const busyRerun = host.querySelector("[data-user-rerun]") as HTMLButtonElement | null;
     ok(busyRerun?.disabled === true, "turnBusy disables Re-run");
 
-    // readOnly hides Edit & resend and Re-run, keeping Copy
+    // readOnly without callbacks still renders Copy while hiding Edit & resend and Re-run
     await React.act(async () => {
-      root.render(renderOp({ readOnly: true, turnBusy: false }));
+      root.render(
+        React.createElement(
+          LocaleProvider,
+          null,
+          React.createElement(ThreadItemView, {
+            item: opItem,
+            readOnly: true,
+            onRetry: () => {},
+            onDiscard: () => {},
+          }),
+        ),
+      );
     });
-    ok(host.querySelector("[data-user-copy]") !== null, "readOnly preserves Copy");
+    ok(host.querySelector("[data-user-copy]") !== null, "readOnly without callbacks preserves Copy");
     ok(host.querySelector("[data-user-edit]") === null && host.querySelector("[data-user-rerun]") === null, "readOnly hides mutating controls");
+
+    // Conversation Home wiring with readOnly=true also preserves Copy and hides Edit/Re-run
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          LocaleProvider,
+          null,
+          React.createElement(Conversation, {
+            mode: { kind: "home" },
+            items: [opItem],
+            readOnly: true,
+            liveAfter: Number.MAX_SAFE_INTEGER,
+            legacyTranscript: false,
+            onOpenIssue: () => {},
+            onRetry: () => {},
+            onDiscard: () => {},
+          }),
+        ),
+      );
+    });
+    ok(host.querySelector("[data-user-copy]") !== null, "Conversation readOnly wiring preserves Copy");
+    ok(host.querySelector("[data-user-edit]") === null && host.querySelector("[data-user-rerun]") === null, "Conversation readOnly wiring hides Edit/Re-run");
+
+    // Form-answer bubbles (isFormAnswer(refs) === true) omit operator action strip
+    const formItem: ThreadItem = {
+      type: "operator",
+      key: "e6",
+      entry: {
+        seq: 6,
+        role: "operator",
+        kind: "message",
+        text: "Approved budget\n\nA2UI action: {\"submit\":true}",
+        created: "2026-12-11T10:02:00Z",
+        payload: { refs: [{ kind: "surface", id: "form-budget" }] },
+      },
+      formUnbound: true,
+    };
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          LocaleProvider,
+          null,
+          React.createElement(ThreadItemView, {
+            item: formItem,
+            readOnly: false,
+            onRetry: () => {},
+            onDiscard: () => {},
+            onReusePrompt: () => {},
+            onRerunPrompt: () => {},
+          }),
+        ),
+      );
+    });
+    ok(host.querySelector("[data-user-turn-actions]") === null, "form-answer bubbles exclude user turn action strip");
 
     await React.act(async () => root.unmount());
     host.remove();

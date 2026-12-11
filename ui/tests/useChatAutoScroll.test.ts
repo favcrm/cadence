@@ -328,13 +328,22 @@ async function runEdgeCaseChecks(): Promise<void> {
   ] as const) {
     saveGlobal(key, key === "window" ? win : win[key]);
   }
-  // Stub ResizeObserver as silent no-op to prove MutationObserver / visibilitychange fallbacks recover.
+  // Track optional active ResizeObserver callback so scrollbar-drag checks can fire resize growth directly.
+  let roCallback: (() => void) | null = null;
   saveGlobal(
     "ResizeObserver",
-    class SilentResizeObserver {
-      observe(): void {}
+    class MockResizeObserver {
+      private cb: () => void;
+      constructor(cb: () => void) {
+        this.cb = cb;
+      }
+      observe(): void {
+        roCallback = this.cb;
+      }
       unobserve(): void {}
-      disconnect(): void {}
+      disconnect(): void {
+        if (roCallback === this.cb) roCallback = null;
+      }
     },
   );
 
@@ -653,6 +662,32 @@ async function runEdgeCaseChecks(): Promise<void> {
     });
     equal(scrollTop, 1900, "9a. upward scroll right after programmatic write is not swallowed");
     equal(scrollerDom.getAttribute("data-pill-show"), "true", "9b. value-matched ignore lock unpins cleanly");
+
+    // 10. Scrollbar thumb drag (pointerdown on track): suppresses ResizeObserver tail snap while dragging and unpins on upward drag.
+    await React.act(async () => {
+      latestCtrl?.jumpToLatest();
+      flushFrames();
+    });
+    equal(scrollTop, 2450, "10 setup: pinned at 2950 - 500");
+    await React.act(async () => {
+      const pd = new win.Event("pointerdown", { bubbles: true });
+      Object.defineProperty(pd, "target", { value: scrollerDom });
+      scrollerDom.dispatchEvent(pd as unknown as Event);
+      // Stream grows while thumb is held down: RO snap must be suppressed (pointerScrollingRef).
+      scrollHeight = 3150;
+      roCallback?.();
+      flushFrames();
+    });
+    equal(scrollTop, 2450, "10a. pointerdown on scrollbar track suppresses ResizeObserver programmatic snap");
+    await React.act(async () => {
+      // User drags thumb upward and releases:
+      scrollTop = 2420; // inside 48px slack
+      scrollerDom.dispatchEvent(new win.Event("scroll") as unknown as Event);
+      win.dispatchEvent(new win.Event("pointerup"));
+      flushFrames();
+    });
+    equal(scrollTop, 2420, "10b. upward drag while holding scrollbar unpins inside TAIL_SLACK");
+    equal(scrollerDom.getAttribute("data-pill-show"), "true", "10c. jump pill shown after scrollbar drag unpin");
 
     await React.act(async () => {
       root.unmount();

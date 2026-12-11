@@ -724,7 +724,7 @@ export function ThreadItemView({
           </div>
           {!item.formUnbound && isFormAnswer(refs) && <div className="text-micro text-ink-500 mt-1">{t("Answered with the form")}</div>}
           <RefChips refs={refs} onOpenIssue={onOpenIssue} />
-          {canCopyPrompt && (onReusePrompt || onRerunPrompt) && (
+          {canCopyPrompt && !isFormAnswer(refs) && (
             <div className="turn-user-actions" data-user-turn-actions>
               <CopyControl text={promptText} label={t("Copy message")} userCopy />
               {!readOnly && onReusePrompt && (
