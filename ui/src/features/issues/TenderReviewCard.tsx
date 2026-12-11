@@ -144,7 +144,7 @@ export function TenderReviewCard({ id, files, readOnly, evidenceHref, onWrite, o
               <span className={`text-micro font-medium ${action.status === "verified" ? "text-ok" : "text-warn"}`}>{action.status === "verified" ? t("Verified") : action.status === "stale" ? t("Stale") : t("Open")}</span>
             </div>
             <p className="text-secondary text-ink-400 m-0 break-words">{t("Owner")}: {action.owner}</p>
-            <p className="text-secondary text-ink-300 m-0 break-words">{t("Evidence")}: {action.evidence}</p>
+            <p className="text-secondary text-ink-300 m-0 [overflow-wrap:anywhere]">{t("Evidence")}: {action.evidence}</p>
             {action.source && <EvidenceSource action={action} />}
             {review.can_update && !readOnly && action.status === "open" && action.kind === "rate" && action.line != null && !governingSourceChanged &&
               <details className="min-w-0">
