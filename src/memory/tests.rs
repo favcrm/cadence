@@ -1,0 +1,2137 @@
+use super::*;
+
+fn proof(alias: &str, registration: u64) -> IdentityProof {
+    IdentityProof {
+        alias: alias.to_string(),
+        registration,
+        generation: format!("gen-{registration}"),
+        process_start: registration + 100,
+        role: if alias == "pm" || alias.starts_with("pm-") {
+            "pm".to_string()
+        } else {
+            "worker".to_string()
+        },
+        uid: None,
+    }
+}
+
+fn memory(status: &str, cycle: u64, author: Option<IdentityProof>) -> Memory {
+    Memory {
+        project: "demo".to_string(),
+        front: Front {
+            id: "lesson".to_string(),
+            kind: "rule".to_string(),
+            status: status.to_string(),
+            scope: Scope {
+                project: true,
+                ..Scope::default()
+            },
+            source: Some("CAD-191".to_string()),
+            confidence: "medium".to_string(),
+            created: "2026-01-01T00:00:00Z".to_string(),
+            verified_at: None,
+            stale: None,
+            supersedes: None,
+            author: author.as_ref().map(|p| p.alias.clone()),
+            author_proof: author,
+            contributors: Vec::new(),
+            review_cycle: cycle,
+            active_operation: None,
+            reviews: Vec::new(),
+            finalizations: Vec::new(),
+            policy: None,
+        },
+        body: "fact\n\n**Why:** evidence\n\n**How to apply:** use it\n".to_string(),
+        path: PathBuf::from("/tmp/lesson.md"),
+    }
+}
+
+fn fresh_at(now: &str) -> Freshness {
+    Freshness {
+        window_days: DEFAULT_STALE_DAYS,
+        now: iso_epoch(now).unwrap(),
+    }
+}
+
+fn receipt(actor: &IdentityProof, operation: &str, cycle: u64, digest: &str) -> ReviewReceipt {
+    ReviewReceipt {
+        reviewer: actor.alias.clone(),
+        identity: actor.stable_id(),
+        generation: actor.generation.clone(),
+        process_start: actor.process_start,
+        role: actor.role.clone(),
+        operation: operation.to_string(),
+        cycle,
+        digest: digest.to_string(),
+        verdict: "pass".to_string(),
+        evidence: "independent evidence".to_string(),
+        recorded_at: "2026-01-01T00:00:00Z".to_string(),
+    }
+}
+
+fn finalization(
+    actor: &IdentityProof,
+    operation: &str,
+    cycle: u64,
+    digest: &str,
+) -> FinalizationReceipt {
+    FinalizationReceipt {
+        operation: operation.to_string(),
+        cycle,
+        digest: digest.to_string(),
+        finalizer: actor.clone(),
+        finalized_at: "2026-01-01T00:00:00Z".to_string(),
+    }
+}
+
+fn mutation_fixture() -> (tempfile::TempDir, Pm) {
+    let dir = tempfile::tempdir().unwrap();
+    let pm = Pm::init(dir.path()).unwrap();
+    let project_dir = dir.path().join("demo");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::write(
+        project_dir.join("project.yaml"),
+        "key: demo\nprefix: D\ncomponents: []\n",
+    )
+    .unwrap();
+    pm.commit(
+        &[project_dir.join("project.yaml")],
+        "project fixture\n\nActor: test\n",
+    )
+    .unwrap();
+    (dir, pm)
+}
+
+fn native(alias: &str, registration: u64) -> policy::NativeActor {
+    policy::NativeActor::Agent {
+        identity: NativeIdentity {
+            proof: proof(alias, registration),
+        },
+        model: None,
+    }
+}
+
+fn legacy_candidate(
+    pm: &Pm,
+    slug: &str,
+    body: &str,
+    confidence: &str,
+    author: &policy::NativeActor,
+) -> Memory {
+    let author = author
+        .agent()
+        .expect("legacy fixture requires a native agent snapshot");
+    assert!(
+        author.proof.uid.is_none(),
+        "historical v1 proof must not be adopted"
+    );
+    let mut candidate = memory("proposed", 0, Some(author.proof.clone()));
+    candidate.front.id = slug.to_string();
+    candidate.front.confidence = confidence.to_string();
+    candidate.front.policy = None;
+    candidate.body = body.to_string();
+    candidate.path = memory_dir(pm, "demo").join(format!("{slug}.md"));
+    assert!(candidate.front.reviews.is_empty());
+    assert!(candidate.front.finalizations.is_empty());
+    assert!(candidate.front.active_operation.is_none());
+    check_front(&candidate, &[]).expect("valid historical candidate fixture");
+    let digest = semantic_digest(&candidate);
+    {
+        let lock = pm
+            .lock_for_paths(std::slice::from_ref(&candidate.path))
+            .expect("historical candidate fixture lock");
+        assert!(
+            !candidate.path.exists(),
+            "historical fixture must not overwrite a record"
+        );
+        std::fs::create_dir_all(memory_dir(pm, "demo")).unwrap();
+        save_and_commit_mem(
+            pm,
+            &lock,
+            &candidate,
+            "Historical v1 candidate fixture; not a new proposal",
+            "test",
+        )
+        .expect("persist only the historical fixture file");
+    }
+    let (_, loaded) = find(pm, Some("demo"), slug).unwrap();
+    assert!(loaded.front.policy.is_none());
+    assert_eq!(loaded.body, body);
+    assert_eq!(semantic_digest(&loaded), digest);
+    loaded
+}
+
+fn proposal_actor(alias: &str) -> policy::NativeActor {
+    let root = tempfile::tempdir().expect("isolated native proposal identity store");
+    let store = crate::store::Store::open(&root.path().join("proposal-identities.sqlite3"))
+        .expect("native proposal identity store");
+    store
+        .register_agent(&crate::store::NewAgent {
+            alias,
+            provider: "inbox",
+            endpoint_kind: "inbox",
+            role: "worker",
+            cwd: root.path().to_str().unwrap(),
+            sandbox: "read-only",
+            instructions: None,
+            params: None,
+            team_role: None,
+            model_policy: None,
+        })
+        .expect("native participant registration");
+    store
+        .set_identity(
+            alias,
+            &crate::adapter::Identity {
+                thread_id: format!("{alias}-thread"),
+                session_id: format!("{alias}-session"),
+                model: None,
+                effort: None,
+                pid: std::process::id(),
+                endpoint: None,
+                generation: Some(uuid::Uuid::new_v4().simple().to_string()),
+                attach: None,
+            },
+        )
+        .expect("native endpoint identity snapshot");
+    let row = store.agent(alias).expect("registered native participant");
+    let identity = NativeIdentity {
+        proof: IdentityProof {
+            alias: row.alias,
+            registration: row.created.to_bits(),
+            generation: row.generation.expect("recorded endpoint generation"),
+            process_start: u64::try_from(row.pid_start.expect("recorded process start"))
+                .expect("positive native process start"),
+            role: row.role,
+            uid: Some(row.uid),
+        },
+    };
+    assert!(valid_identity_proof(&identity.proof));
+    assert!(identity
+        .proof
+        .uid
+        .as_deref()
+        .is_some_and(|uid| !uid.is_empty()));
+    policy::NativeActor::Agent {
+        identity,
+        model: None,
+    }
+}
+
+/// CAD-192: a credential-shaped candidate is refused at propose, since
+/// the file is in git the moment it is written. Nothing lands on disk.
+#[test]
+fn propose_refuses_credential_shaped_candidate() {
+    use sha2::{Digest, Sha256};
+    let (_dir, pm) = mutation_fixture();
+    let author = proposal_actor("worker-author");
+    let digest: String = Sha256::digest(b"memory-fixture")
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let token = ["figd", "_", &digest[..40]].concat();
+    let body = format!("fact\n\n**Why:** the run printed {token}\n\n**How to apply:** use it\n");
+    for (text, source) in [
+        (body.as_str(), Some("CAD-192")),
+        ("fact", Some(token.as_str())),
+    ] {
+        let err = propose_native(
+            &pm,
+            "demo",
+            "rule",
+            Scope {
+                project: true,
+                ..Scope::default()
+            },
+            source,
+            None,
+            None,
+            Some(text),
+            Some("leaky"),
+            policy::ProposalOptions::default(),
+            &author,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), Some("secret_detected"));
+        let msg = err.to_string();
+        assert!(msg.contains("rule cadence-figma-token"), "{msg}");
+        assert!(!msg.contains(&digest[..40]), "{msg}");
+        assert!(!memory_dir(&pm, "demo").join("leaky.md").exists());
+    }
+}
+
+fn tracker_head(pm: &Pm) -> String {
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&pm.dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "tracker rev-parse");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn propose_lesson(
+    pm: &Pm,
+    author: &policy::NativeActor,
+    slug: &str,
+    scope: Scope,
+    source: Option<&str>,
+    from_text: Option<&str>,
+    options: policy::ProposalOptions,
+) -> Result<Value> {
+    let body = "fact\n\n**Why:** evidence\n\n**How to apply:** use it\n";
+    propose_native(
+        pm,
+        "demo",
+        "rule",
+        scope,
+        source,
+        Some("medium"),
+        from_text,
+        from_text.is_none().then_some(body),
+        Some(slug),
+        options,
+        author,
+    )
+}
+
+/// CAD-1947: a proposal that cannot be retrieved is refused before
+/// any tracker commit. A role selector is not a retrieval axis.
+#[test]
+fn propose_refuses_empty_source_or_empty_scope_before_commit() {
+    let (_dir, pm) = mutation_fixture();
+    let author = proposal_actor("worker-author");
+    let head = tracker_head(&pm);
+    let body_path = |slug: &str| memory_dir(&pm, "demo").join(format!("{slug}.md"));
+
+    let err = propose_lesson(
+        &pm,
+        &author,
+        "no-axis",
+        Scope::default(),
+        None,
+        None,
+        policy::ProposalOptions::default(),
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("source is empty"), "{msg}");
+    assert!(msg.contains("scope has no retrieval axis"), "{msg}");
+    assert!(!body_path("no-axis").exists());
+
+    let err = propose_lesson(
+        &pm,
+        &author,
+        "blank-source",
+        Scope {
+            project: true,
+            ..Scope::default()
+        },
+        Some(" \t"),
+        None,
+        policy::ProposalOptions::default(),
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("source is empty"), "{msg}");
+    assert!(!msg.contains("scope has no retrieval axis"), "{msg}");
+    assert!(!body_path("blank-source").exists());
+
+    let err = propose_lesson(
+        &pm,
+        &author,
+        "no-scope",
+        Scope {
+            components: vec!["  ".to_string()],
+            ..Scope::default()
+        },
+        Some("CAD-1947"),
+        None,
+        policy::ProposalOptions::default(),
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("scope has no retrieval axis"), "{msg}");
+    assert!(!msg.contains("source is empty"), "{msg}");
+    assert!(!body_path("no-scope").exists());
+
+    let roles = policy::ProposalOptions {
+        audience: policy::Audience::Role,
+        roles: vec!["dev".to_string()],
+        ..policy::ProposalOptions::default()
+    };
+    let err = propose_lesson(
+        &pm,
+        &author,
+        "role-only",
+        Scope::default(),
+        Some("CAD-1947"),
+        None,
+        roles,
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("role selector is not a scope axis"), "{msg}");
+    assert!(!body_path("role-only").exists());
+    assert_eq!(tracker_head(&pm), head);
+}
+
+/// CAD-1947: one axis is enough. An http(s) source stays quarantined.
+#[test]
+fn propose_accepts_one_scope_axis_and_quarantines_external_source() {
+    let (_dir, pm) = mutation_fixture();
+    let author = proposal_actor("worker-author");
+    let cases = [
+        (
+            "by-project",
+            Scope {
+                project: true,
+                ..Scope::default()
+            },
+            "CAD-1947",
+            "proposed",
+        ),
+        (
+            "by-component",
+            Scope {
+                components: vec!["api".to_string()],
+                ..Scope::default()
+            },
+            "CAD-1947",
+            "proposed",
+        ),
+        (
+            "by-path",
+            Scope {
+                paths: vec!["src/**".to_string()],
+                ..Scope::default()
+            },
+            "CAD-1947",
+            "proposed",
+        ),
+        (
+            "by-tag",
+            Scope {
+                tags: vec!["memory".to_string()],
+                ..Scope::default()
+            },
+            "CAD-1947",
+            "proposed",
+        ),
+        (
+            "by-provider",
+            Scope {
+                providers: vec!["pi".to_string()],
+                ..Scope::default()
+            },
+            "CAD-1947",
+            "proposed",
+        ),
+        (
+            "external-url",
+            Scope {
+                project: true,
+                ..Scope::default()
+            },
+            "https://example.com/notes/lesson",
+            "quarantined",
+        ),
+    ];
+    for (slug, scope, source, status) in cases {
+        let proposed = propose_lesson(
+            &pm,
+            &author,
+            slug,
+            scope,
+            Some(source),
+            None,
+            policy::ProposalOptions::default(),
+        )
+        .unwrap_or_else(|err| panic!("{slug}: {err}"));
+        assert_eq!(proposed["status"], status, "{slug}");
+        let (_, stored) = find(&pm, Some("demo"), slug).unwrap();
+        assert_eq!(stored.front.status, status, "{slug}");
+        assert_ne!(stored.front.status, "accepted", "{slug}");
+    }
+}
+
+/// CAD-1947: caller-supplied status, author, or approval fields cannot
+/// make a new file accepted.
+#[test]
+fn propose_rejects_caller_supplied_acceptance() {
+    let (_dir, pm) = mutation_fixture();
+    let author = proposal_actor("worker-author");
+    let head = tracker_head(&pm);
+    let accepted = "---\nstatus: accepted\nsource: CAD-1947\n---\n\n\
+        fact\n\n**Why:** evidence\n\n**How to apply:** use it\n";
+    let err = propose_lesson(
+        &pm,
+        &author,
+        "forged-status",
+        Scope {
+            project: true,
+            ..Scope::default()
+        },
+        Some("CAD-1947"),
+        Some(accepted),
+        policy::ProposalOptions::default(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("lifecycle decision"), "{err}");
+    assert!(!memory_dir(&pm, "demo").join("forged-status.md").exists());
+
+    let forged_author = "---\nauthor: intruder\nstatus: accepted\nsource: CAD-1947\n---\n\n\
+        fact\n\n**Why:** evidence\n\n**How to apply:** use it\n";
+    let err = propose_lesson(
+        &pm,
+        &author,
+        "forged-author",
+        Scope {
+            project: true,
+            ..Scope::default()
+        },
+        Some("CAD-1947"),
+        Some(forged_author),
+        policy::ProposalOptions::default(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("author"), "{err}");
+    assert!(!memory_dir(&pm, "demo").join("forged-author.md").exists());
+    assert_eq!(tracker_head(&pm), head);
+}
+
+/// CAD-1947: lint reports a stored file with a blank source or an
+/// empty scope and does not rewrite it. A file that has both lints
+/// as it did before.
+#[test]
+fn lint_reports_blank_source_or_empty_scope_without_rewriting() {
+    let (dir, pm) = mutation_fixture();
+    let proj = project::list(&pm.dir)
+        .unwrap()
+        .into_iter()
+        .find(|project| project.key == "demo")
+        .unwrap();
+    let mdir = dir.path().join("demo").join("memory");
+    std::fs::create_dir_all(&mdir).unwrap();
+    let mut blank_source = memory("proposed", 0, None);
+    blank_source.front.id = "blank-source".to_string();
+    blank_source.front.source = Some("  ".to_string());
+    let mut empty_scope = memory("accepted", 0, None);
+    empty_scope.front.id = "empty-scope".to_string();
+    empty_scope.front.scope = Scope::default();
+    empty_scope.front.source = Some("CAD-1947".to_string());
+    let mut kept = memory("proposed", 0, None);
+    kept.front.id = "kept-rule".to_string();
+    let mut written = Vec::new();
+    for mem in [&blank_source, &empty_scope, &kept] {
+        let path = mdir.join(format!("{}.md", mem.front.id));
+        let text = parse::render(&mem.front, &mem.body).unwrap();
+        std::fs::write(&path, &text).unwrap();
+        written.push((path, text));
+    }
+    let head = tracker_head(&pm);
+    let mut errs = Vec::new();
+    let mut warns = Vec::new();
+    lint_dir(&mdir, &proj, &mut |err| errs.push(err), &mut |warn| {
+        warns.push(warn)
+    });
+    assert!(
+        errs.iter()
+            .any(|err| err.contains("blank-source") && err.contains("source is empty")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter().any(|err| {
+            err.contains("empty-scope") && err.contains("scope has no retrieval axis")
+        }),
+        "{errs:?}"
+    );
+    assert!(
+        !errs.iter().any(|err| err.contains("kept-rule")),
+        "{errs:?}"
+    );
+    assert!(
+        !warns
+            .iter()
+            .any(|warn| { warn.contains("blank-source") || warn.contains("empty-scope") }),
+        "blank source and empty scope are errors, not warnings: {warns:?}"
+    );
+    for (path, text) in written {
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+    assert_eq!(tracker_head(&pm), head);
+}
+
+/// A project that declares components used to reject a whitespace
+/// component as unknown before the retrieval check, so a missing
+/// source was never named.
+#[test]
+fn propose_names_retrieval_gaps_when_whitespace_is_not_a_component() {
+    let (dir, pm) = mutation_fixture();
+    std::fs::write(
+        dir.path().join("demo").join("project.yaml"),
+        "key: demo\nprefix: D\ncomponents:\n  - api\n",
+    )
+    .unwrap();
+    let author = proposal_actor("worker-author");
+    let err = propose_lesson(
+        &pm,
+        &author,
+        "whitespace-component",
+        Scope {
+            components: vec![" ".to_string()],
+            ..Scope::default()
+        },
+        None,
+        None,
+        policy::ProposalOptions::default(),
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("source is empty"), "{msg}");
+    assert!(msg.contains("scope has no retrieval axis"), "{msg}");
+    assert!(!msg.contains("Unknown component"), "{msg}");
+    assert!(!memory_dir(&pm, "demo")
+        .join("whitespace-component.md")
+        .exists());
+}
+
+/// Committing one memory file must not fail because a different,
+/// unstaged lesson has no source or retrieval axis. Full lint still
+/// reports that historical file.
+#[test]
+fn staged_lint_does_not_let_an_unstaged_gap_refuse_the_commit() {
+    let (dir, pm) = mutation_fixture();
+    let mdir = dir.path().join("demo").join("memory");
+    std::fs::create_dir_all(&mdir).unwrap();
+    let write = |id: &str| {
+        let mut mem = memory("proposed", 0, None);
+        mem.front.id = id.to_string();
+        mem.front.source = None;
+        mem.front.scope = Scope::default();
+        let path = mdir.join(format!("{id}.md"));
+        std::fs::write(&path, parse::render(&mem.front, &mem.body).unwrap()).unwrap();
+    };
+    write("historical-gap");
+    write("staged-gap");
+    let added = std::process::Command::new("git")
+        .args(["add", "--", "demo/memory/staged-gap.md"])
+        .current_dir(&pm.dir)
+        .status()
+        .unwrap();
+    assert!(added.success(), "git add staged memory file");
+
+    let staged = crate::issue::lint::run_staged(&pm).unwrap();
+    let errors = staged["errors"].to_string();
+    let warnings = staged["warnings"].to_string();
+    assert!(errors.contains("staged-gap"), "{errors}");
+    assert!(errors.contains("source is empty"), "{errors}");
+    assert!(!errors.contains("historical-gap"), "{errors}");
+    assert!(warnings.contains("historical-gap"), "{warnings}");
+    assert!(staged["ok"].as_bool() == Some(false), "{staged}");
+
+    let full = crate::issue::lint::run(&pm, None).unwrap();
+    let full_errors = full["errors"].to_string();
+    assert!(full_errors.contains("historical-gap"), "{full_errors}");
+    assert!(full_errors.contains("staged-gap"), "{full_errors}");
+    assert!(full["ok"].as_bool() == Some(false), "{full}");
+}
+
+/// A downgraded historical retrieval gap downgrades that gap alone. An
+/// undeclared component in the same file still refuses the commit, as
+/// it did before the downgrade existed.
+#[test]
+fn a_downgraded_historical_gap_still_refuses_an_invalid_component() {
+    let dir = tempfile::tempdir().unwrap();
+    let pm = Pm::init(dir.path()).unwrap();
+    let project_dir = dir.path().join("demo");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::write(
+        project_dir.join("project.yaml"),
+        "key: demo\nprefix: D\ncomponents: [api]\n",
+    )
+    .unwrap();
+    pm.commit(
+        &[project_dir.join("project.yaml")],
+        "project fixture\n\nActor: test\n",
+    )
+    .unwrap();
+    let mdir = project_dir.join("memory");
+    std::fs::create_dir_all(&mdir).unwrap();
+    let write = |id: &str, source: Option<&str>, components: Vec<String>| {
+        let mut mem = memory("proposed", 0, None);
+        mem.front.id = id.to_string();
+        mem.front.source = source.map(str::to_string);
+        mem.front.scope = Scope {
+            components,
+            ..Scope::default()
+        };
+        let path = mdir.join(format!("{id}.md"));
+        std::fs::write(&path, parse::render(&mem.front, &mem.body).unwrap()).unwrap();
+    };
+    // Unstaged: no source, no retrieval axis (a whitespace component is
+    // not one), and a component `demo` does not declare.
+    write("historical-bad-component", None, vec![" ".to_string()]);
+    // Staged: a retrievable lesson that is valid on its own.
+    write("staged-ok", Some("CAD-1946"), vec!["api".to_string()]);
+
+    let added = std::process::Command::new("git")
+        .args(["add", "--", "demo/memory/staged-ok.md"])
+        .current_dir(&pm.dir)
+        .status()
+        .unwrap();
+    assert!(added.success(), "git add staged memory file");
+
+    let staged = crate::issue::lint::run_staged(&pm).unwrap();
+    let errors = staged["errors"].to_string();
+    let warnings = staged["warnings"].to_string();
+    assert!(warnings.contains("historical-bad-component"), "{warnings}");
+    assert!(warnings.contains("source is empty"), "{warnings}");
+    assert!(
+        errors.contains("historical-bad-component") && errors.contains("Unknown component"),
+        "{errors}"
+    );
+    assert!(!errors.contains("staged-ok"), "{errors}");
+    assert!(staged["ok"].as_bool() == Some(false), "{staged}");
+}
+
+#[test]
+fn native_review_finalize_consumes_cycle_and_requires_new_verify_cycle() {
+    let (_dir, pm) = mutation_fixture();
+    let author = native("worker-author", 1);
+    let pm_actor = native("pm", 4);
+    let worker_a = native("worker-a", 2);
+    let worker_b = native("worker-b", 3);
+    let body = "fact\n\n**Why:** evidence\n\n**How to apply:** use it\n";
+    legacy_candidate(&pm, "lesson", body, "high", &author);
+    let (_, mem) = find(&pm, Some("demo"), "lesson").unwrap();
+    let digest = semantic_digest(&mem);
+    submit_review(
+        &pm,
+        Some("demo"),
+        "lesson",
+        &ReviewRequest {
+            operation: "accept",
+            verdict: "pass",
+            evidence: "worker-a acceptance evidence",
+            expected_digest: &digest,
+        },
+        &worker_a,
+    )
+    .unwrap();
+    submit_review(
+        &pm,
+        Some("demo"),
+        "lesson",
+        &ReviewRequest {
+            operation: "accept",
+            verdict: "pass",
+            evidence: "worker-b acceptance evidence",
+            expected_digest: &digest,
+        },
+        &worker_b,
+    )
+    .unwrap();
+    finalize_native(
+        &pm,
+        Some("demo"),
+        "lesson",
+        "accept",
+        &digest,
+        None,
+        &pm_actor,
+    )
+    .unwrap();
+    let (_, accepted) = find(&pm, Some("demo"), "lesson").unwrap();
+    assert!(retrieval_status(&accepted).0);
+    // CAD-203: acceptance records the review, not a re-check of the
+    // evidence — only verify writes verified_at.
+    assert_eq!(accepted.front.verified_at, None);
+    assert_eq!(last_verified(&accepted), None);
+    assert_eq!(
+        evidence_label(&accepted, &Freshness::for_project(None)),
+        "unverified"
+    );
+
+    let bytes_after_accept = std::fs::read(&accepted.path).unwrap();
+    let repeated = finalize_native(
+        &pm,
+        Some("demo"),
+        "lesson",
+        "accept",
+        &digest,
+        None,
+        &pm_actor,
+    )
+    .unwrap_err();
+    assert!(repeated.to_string().contains("already finalized"));
+    assert_eq!(bytes_after_accept, std::fs::read(&accepted.path).unwrap());
+
+    for (worker, evidence) in [
+        (&worker_a, "worker-a verify evidence"),
+        (&worker_b, "worker-b verify evidence"),
+    ] {
+        submit_review(
+            &pm,
+            Some("demo"),
+            "lesson",
+            &ReviewRequest {
+                operation: "verify",
+                verdict: "pass",
+                evidence,
+                expected_digest: &digest,
+            },
+            worker,
+        )
+        .unwrap();
+    }
+    let (_, before_verify_finalize) = find(&pm, Some("demo"), "lesson").unwrap();
+    assert_eq!(before_verify_finalize.front.review_cycle, 2);
+    assert!(!retrieval_status(&before_verify_finalize).0);
+    finalize_native(
+        &pm,
+        Some("demo"),
+        "lesson",
+        "verify",
+        &digest,
+        None,
+        &pm_actor,
+    )
+    .unwrap();
+    let (_, verified) = find(&pm, Some("demo"), "lesson").unwrap();
+    assert!(retrieval_status(&verified).0);
+    let stamped = verified.front.verified_at.clone().expect("verify stamps");
+    assert_eq!(last_verified(&verified), Some(stamped.as_str()));
+    assert!(evidence_label(&verified, &Freshness::for_project(None)).starts_with("verified "));
+
+    let bytes_after_verify = std::fs::read(&verified.path).unwrap();
+    let repeated = finalize_native(
+        &pm,
+        Some("demo"),
+        "lesson",
+        "verify",
+        &digest,
+        None,
+        &pm_actor,
+    )
+    .unwrap_err();
+    assert!(repeated.to_string().contains("already finalized"));
+    assert_eq!(bytes_after_verify, std::fs::read(&verified.path).unwrap());
+
+    // The same two authenticated workers may review again, but only in
+    // cycle three.  Cycle-two receipts cannot make this cycle eligible.
+    for (worker, evidence) in [
+        (&worker_a, "worker-a cycle-three evidence"),
+        (&worker_b, "worker-b cycle-three evidence"),
+    ] {
+        submit_review(
+            &pm,
+            Some("demo"),
+            "lesson",
+            &ReviewRequest {
+                operation: "verify",
+                verdict: "pass",
+                evidence,
+                expected_digest: &digest,
+            },
+            worker,
+        )
+        .unwrap();
+    }
+    let (_, cycle_three) = find(&pm, Some("demo"), "lesson").unwrap();
+    assert_eq!(cycle_three.front.review_cycle, 3);
+    assert!(!retrieval_status(&cycle_three).0);
+    finalize_native(
+        &pm,
+        Some("demo"),
+        "lesson",
+        "verify",
+        &digest,
+        None,
+        &pm_actor,
+    )
+    .unwrap();
+    let (_, final_memory) = find(&pm, Some("demo"), "lesson").unwrap();
+    assert_eq!(final_memory.front.finalizations.len(), 3);
+    assert!(retrieval_status(&final_memory).0);
+}
+
+#[test]
+fn leading_blank_memory_body_keeps_digest_through_acceptance() {
+    let (_dir, pm) = mutation_fixture();
+    let author = native("worker-author", 1);
+    let pm_actor = native("pm", 4);
+    let worker_a = native("worker-a", 2);
+    let worker_b = native("worker-b", 3);
+    let body =
+        "\nleading blank fact\n\n**Why:** preserve the exact body\n\n**How to apply:** retain it\n";
+    let proposed = legacy_candidate(&pm, "leading-blank", body, "high", &author);
+    let digest = semantic_digest(&proposed);
+    let (_, loaded) = find(&pm, Some("demo"), "leading-blank").unwrap();
+    assert_eq!(loaded.body, body);
+    assert_eq!(semantic_digest(&loaded), digest);
+
+    for (worker, evidence) in [
+        (&worker_a, "worker-a inspected the preserved body"),
+        (&worker_b, "worker-b inspected the preserved body"),
+    ] {
+        submit_review(
+            &pm,
+            Some("demo"),
+            "leading-blank",
+            &ReviewRequest {
+                operation: "accept",
+                verdict: "pass",
+                evidence,
+                expected_digest: &digest,
+            },
+            worker,
+        )
+        .unwrap();
+    }
+    finalize_native(
+        &pm,
+        Some("demo"),
+        "leading-blank",
+        "accept",
+        &digest,
+        None,
+        &pm_actor,
+    )
+    .unwrap();
+    let (_, accepted) = find(&pm, Some("demo"), "leading-blank").unwrap();
+    assert_eq!(accepted.body, body);
+    assert_eq!(semantic_digest(&accepted), digest);
+    assert!(retrieval_status(&accepted).0);
+}
+
+#[test]
+fn new_v2_proposal_leading_blank_body_keeps_digest_through_operator_acceptance() {
+    let (_dir, pm) = mutation_fixture();
+    let author = proposal_actor("worker-author");
+    let body =
+        "\nleading blank fact\n\n**Why:** preserve the exact body\n\n**How to apply:** retain it\n";
+    let proposed = propose_native(
+        &pm,
+        "demo",
+        "rule",
+        Scope {
+            project: true,
+            ..Scope::default()
+        },
+        Some("CAD-191"),
+        Some("high"),
+        None,
+        Some(body),
+        Some("leading-blank-v2"),
+        policy::ProposalOptions::default(),
+        &author,
+    )
+    .unwrap();
+    assert_eq!(proposed["policy_revision"].as_u64(), Some(2));
+    let digest = proposed["digest"].as_str().unwrap().to_string();
+    let (_, loaded) = find(&pm, Some("demo"), "leading-blank-v2").unwrap();
+    assert_eq!(loaded.body, body);
+    assert_eq!(semantic_digest(&loaded), digest);
+    let policy = loaded
+        .front
+        .policy
+        .as_ref()
+        .expect("server-stamped v2 policy");
+    assert_eq!(policy.revision, 2);
+    assert_eq!(policy.nature, policy::Nature::Judgement);
+    assert_eq!(policy.provenance, policy::Provenance::AgentClaimed);
+    assert!(!retrieval_status(&loaded).0);
+    match &policy.author.actor {
+        policy::ActorSnapshot::Agent { identity } => {
+            assert_eq!(identity.uid, author.agent().unwrap().proof.uid);
+            assert!(identity.uid.as_deref().is_some_and(|uid| !uid.is_empty()));
+        }
+        policy::ActorSnapshot::Operator { .. } => {
+            panic!("native worker became operator author")
+        }
+    }
+    // Unit-core actor fixture only; daemon ancestry/operator proof is
+    // independently exercised by the real-RPC acceptance oracles.
+    let operator = policy::NativeActor::Operator {
+        uid: unsafe { libc::geteuid() },
+    };
+    finalize_native(
+        &pm,
+        Some("demo"),
+        "leading-blank-v2",
+        "accept",
+        &digest,
+        None,
+        &operator,
+    )
+    .unwrap();
+    let (_, accepted) = find(&pm, Some("demo"), "leading-blank-v2").unwrap();
+    assert_eq!(accepted.body, body);
+    assert_eq!(semantic_digest(&accepted), digest);
+    assert!(retrieval_status(&accepted).0);
+    assert_eq!(accepted.front.policy.as_ref().unwrap().revision, 2);
+    assert!(accepted.front.verified_at.is_none());
+    assert!(last_verified(&accepted).is_none());
+}
+
+#[test]
+fn native_review_refuses_scope_and_source_changes_after_load() {
+    let (_dir, pm) = mutation_fixture();
+    let author = native("worker-author", 1);
+    let reviewer = native("worker-reviewer", 2);
+    let body = "fact\n\n**Why:** evidence\n\n**How to apply:** use it\n";
+    legacy_candidate(&pm, "stale-review", body, "high", &author);
+    let (_, loaded) = find(&pm, Some("demo"), "stale-review").unwrap();
+    let digest = semantic_digest(&loaded);
+    let path = loaded.path.clone();
+
+    // Simulate another writer changing the file after a reviewer loaded
+    // its digest. The RPC reloads under the PM lock and must refuse the
+    // stale review without appending a receipt.
+    let mut changed_source = loaded.clone();
+    changed_source.front.source = Some("CAD-191-revised".to_string());
+    save_mem(&changed_source).unwrap();
+    let before_refused_source = std::fs::read(&path).unwrap();
+    let err = submit_review(
+        &pm,
+        Some("demo"),
+        "stale-review",
+        &ReviewRequest {
+            operation: "accept",
+            verdict: "pass",
+            evidence: "stale source review",
+            expected_digest: &digest,
+        },
+        &reviewer,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("revision changed"), "{err}");
+    assert_eq!(before_refused_source, std::fs::read(&path).unwrap());
+    let (_, after_source) = find(&pm, Some("demo"), "stale-review").unwrap();
+    assert!(after_source.front.reviews.is_empty());
+    assert_eq!(
+        after_source.front.source.as_deref(),
+        Some("CAD-191-revised")
+    );
+
+    // Restore the original loaded revision, then exercise the same
+    // reload boundary with an applicability change rather than source.
+    save_mem(&loaded).unwrap();
+    let mut changed_scope = loaded.clone();
+    changed_scope.front.scope.paths = vec!["src/**".to_string()];
+    save_mem(&changed_scope).unwrap();
+    let before_refused_scope = std::fs::read(&path).unwrap();
+    let err = submit_review(
+        &pm,
+        Some("demo"),
+        "stale-review",
+        &ReviewRequest {
+            operation: "accept",
+            verdict: "pass",
+            evidence: "stale scope review",
+            expected_digest: &digest,
+        },
+        &reviewer,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("revision changed"), "{err}");
+    assert_eq!(before_refused_scope, std::fs::read(&path).unwrap());
+    let (_, after_scope) = find(&pm, Some("demo"), "stale-review").unwrap();
+    assert!(after_scope.front.reviews.is_empty());
+    assert_eq!(after_scope.front.scope.paths, vec!["src/**".to_string()]);
+}
+
+#[test]
+fn native_review_reloads_after_overlapping_writer_update() {
+    let (_dir, pm) = mutation_fixture();
+    let author = native("worker-author", 1);
+    let reviewer = native("worker-reviewer", 2);
+    legacy_candidate(
+        &pm,
+        "overlap-review",
+        "fact\n\n**Why:** evidence\n\n**How to apply:** use it\n",
+        "high",
+        &author,
+    );
+    let (_, loaded) = find(&pm, Some("demo"), "overlap-review").unwrap();
+    let digest = semantic_digest(&loaded);
+    let path = loaded.path.clone();
+    let (reached_tx, reached_rx) = std::sync::mpsc::channel();
+    let (proceed_tx, proceed_rx) = std::sync::mpsc::channel();
+    let (bytes_tx, bytes_rx) = std::sync::mpsc::channel();
+    let writer_dir = pm.dir.clone();
+    let writer_path = path.clone();
+    let writer = std::thread::spawn(move || {
+        reached_rx
+            .recv_timeout(TEST_COORDINATION_TIMEOUT)
+            .unwrap_or_else(|error| {
+                panic!("review did not reach writer handoff within 15s: {error}")
+            });
+        let writer_pm = Pm::at(&writer_dir).unwrap();
+        let lock = writer_pm.lock().unwrap();
+        let (_, mut changed) = find(&writer_pm, Some("demo"), "overlap-review").unwrap();
+        changed.front.source = Some("CAD-191-concurrent-update".to_string());
+        save_mem(&changed).unwrap();
+        writer_pm
+            .commit(
+                std::slice::from_ref(&changed.path),
+                "concurrent memory update\n\nActor: writer\n",
+            )
+            .unwrap();
+        drop(lock);
+        bytes_tx.send(std::fs::read(writer_path).unwrap()).unwrap();
+        proceed_tx.send(()).unwrap();
+    });
+    AFTER_INITIAL_FIND_HOOK.with(|slot| {
+        *slot.borrow_mut() = Some(AfterInitialFindHook {
+            path: path.clone(),
+            reached: reached_tx,
+            proceed: proceed_rx,
+        });
+    });
+
+    // submit_review's first find has completed, but its PM lock has not
+    // yet been acquired. The writer owns that interval, commits a source
+    // change, and releases the lock; the review must reload and refuse
+    // the stale digest rather than append a receipt to the new revision.
+    let err = submit_review(
+        &pm,
+        Some("demo"),
+        "overlap-review",
+        &ReviewRequest {
+            operation: "accept",
+            verdict: "pass",
+            evidence: "stale overlapping review",
+            expected_digest: &digest,
+        },
+        &reviewer,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("revision changed"), "{err}");
+    let writer_bytes = bytes_rx
+        .recv_timeout(TEST_COORDINATION_TIMEOUT)
+        .unwrap_or_else(|error| panic!("writer bytes were not published within 15s: {error}"));
+    assert_eq!(writer_bytes, std::fs::read(&path).unwrap());
+    writer.join().unwrap();
+    let (_, after) = find(&pm, Some("demo"), "overlap-review").unwrap();
+    assert!(after.front.reviews.is_empty());
+    assert!(after.front.active_operation.is_none());
+    assert_eq!(
+        after.front.source.as_deref(),
+        Some("CAD-191-concurrent-update")
+    );
+}
+
+#[test]
+fn review_in_wrong_project_refuses_without_mutating_memory() {
+    let (dir, pm) = mutation_fixture();
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        other.join("project.yaml"),
+        "key: other\nprefix: O\ncomponents: []\n",
+    )
+    .unwrap();
+    let author = native("worker-author", 1);
+    let reviewer = native("worker-reviewer", 2);
+    legacy_candidate(
+        &pm,
+        "project-bound",
+        "fact\n\n**Why:** evidence\n\n**How to apply:** use it\n",
+        "high",
+        &author,
+    );
+    let (_, mem) = find(&pm, Some("demo"), "project-bound").unwrap();
+    let digest = semantic_digest(&mem);
+    let before = std::fs::read(&mem.path).unwrap();
+    let err = submit_review(
+        &pm,
+        Some("other"),
+        "project-bound",
+        &ReviewRequest {
+            operation: "accept",
+            verdict: "pass",
+            evidence: "wrong project",
+            expected_digest: &digest,
+        },
+        &reviewer,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("Unknown memory"), "{err}");
+    assert_eq!(before, std::fs::read(&mem.path).unwrap());
+    let (_, unchanged) = find(&pm, Some("demo"), "project-bound").unwrap();
+    assert!(unchanged.front.reviews.is_empty());
+    assert!(unchanged.front.active_operation.is_none());
+}
+
+#[test]
+fn supersede_refusal_preserves_existing_memory_bytes() {
+    let (_dir, pm) = mutation_fixture();
+    let author = proposal_actor("worker-author");
+    let pm_actor = native("pm", 2);
+    let proposed = propose_native(
+        &pm,
+        "demo",
+        "rule",
+        Scope {
+            project: true,
+            ..Scope::default()
+        },
+        Some("CAD-191"),
+        Some("medium"),
+        None,
+        Some("old fact\n\n**Why:** evidence\n\n**How to apply:** use it\n"),
+        Some("old-memory"),
+        policy::ProposalOptions::default(),
+        &author,
+    )
+    .unwrap();
+    assert_eq!(proposed["policy_revision"].as_u64(), Some(2));
+    let (_, old) = find(&pm, Some("demo"), "old-memory").unwrap();
+    let before = std::fs::read(&old.path).unwrap();
+    let err =
+        supersede_native(&pm, Some("demo"), "old-memory", "new-memory", &pm_actor).unwrap_err();
+    assert!(
+        err.to_string().contains("crash-atomic pair recovery"),
+        "{err}"
+    );
+    assert_eq!(before, std::fs::read(&old.path).unwrap());
+    assert!(!memory_dir(&pm, "demo").join("new-memory.md").exists());
+}
+
+#[test]
+fn retrieval_rejects_persisted_self_finalizer_corruption() {
+    let (_dir, pm) = mutation_fixture();
+    let author = native("pm-author", 1);
+    legacy_candidate(
+                &pm,
+                "corrupt-finalizer",
+                "self-finalized fact\n\n**Why:** corrupt persisted receipt\n\n**How to apply:** refuse it\n",
+                "high",
+                &author,
+            );
+    let (_, mut corrupted) = find(&pm, Some("demo"), "corrupt-finalizer").unwrap();
+    corrupted.front.status = "accepted".to_string();
+    corrupted.front.review_cycle = 1;
+    let digest = semantic_digest(&corrupted);
+    corrupted.front.reviews = vec![
+        receipt(&proof("worker-a", 2), "accept", 1, &digest),
+        receipt(&proof("worker-b", 3), "accept", 1, &digest),
+    ];
+    // Use a distinct registration to prove alias reuse cannot launder a
+    // proposer into an authenticated PM finalizer after persistence.
+    corrupted.front.finalizations =
+        vec![finalization(&proof("pm-author", 99), "accept", 1, &digest)];
+    corrupted.front.active_operation = None;
+    save_mem(&corrupted).unwrap();
+
+    let (_, loaded) = find(&pm, Some("demo"), "corrupt-finalizer").unwrap();
+    let before = std::fs::read(&loaded.path).unwrap();
+    let (eligible, reason) = retrieval_status(&loaded);
+    assert!(!eligible);
+    assert!(reason.contains("no matching PM acceptance finalization"));
+    assert_eq!(before, std::fs::read(&loaded.path).unwrap());
+}
+
+#[test]
+fn proposer_cannot_finalize_its_own_acceptance() {
+    let (_dir, pm) = mutation_fixture();
+    let author = native("pm-author", 1);
+    let finalizer = native("pm", 4);
+    let worker_a = native("worker-a", 2);
+    let worker_b = native("worker-b", 3);
+    let body = "fact\n\n**Why:** evidence\n\n**How to apply:** use it\n";
+    legacy_candidate(&pm, "pm-authored", body, "high", &author);
+    let (_, mem) = find(&pm, Some("demo"), "pm-authored").unwrap();
+    let digest = semantic_digest(&mem);
+    for (worker, evidence) in [
+        (&worker_a, "worker-a evidence"),
+        (&worker_b, "worker-b evidence"),
+    ] {
+        submit_review(
+            &pm,
+            Some("demo"),
+            "pm-authored",
+            &ReviewRequest {
+                operation: "accept",
+                verdict: "pass",
+                evidence,
+                expected_digest: &digest,
+            },
+            worker,
+        )
+        .unwrap();
+    }
+    let path = find(&pm, Some("demo"), "pm-authored").unwrap().1.path;
+    let before = std::fs::read(&path).unwrap();
+    let err = finalize_native(
+        &pm,
+        Some("demo"),
+        "pm-authored",
+        "accept",
+        &digest,
+        None,
+        &author,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("proposer or contributor"));
+    assert_eq!(before, std::fs::read(&path).unwrap());
+    assert!(!retrieval_status(&find(&pm, Some("demo"), "pm-authored").unwrap().1).0);
+
+    finalize_native(
+        &pm,
+        Some("demo"),
+        "pm-authored",
+        "accept",
+        &digest,
+        None,
+        &finalizer,
+    )
+    .unwrap();
+    let (_, accepted) = find(&pm, Some("demo"), "pm-authored").unwrap();
+    assert!(retrieval_status(&accepted).0);
+}
+
+#[test]
+fn accepted_retrieval_requires_two_distinct_worker_aliases() {
+    let mut mem = memory("accepted", 1, Some(proof("author", 1)));
+    let digest = semantic_digest(&mem);
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-a", 2), "accept", 1, &digest));
+    assert!(!retrieval_status(&mem).0);
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-b", 3), "accept", 1, &digest));
+    assert!(!retrieval_status(&mem).0);
+    mem.front
+        .finalizations
+        .push(finalization(&proof("pm", 4), "accept", 1, &digest));
+    assert!(retrieval_status(&mem).0);
+    assert_eq!(
+        match_memories(
+            &[mem],
+            &MatchCtx {
+                ..Default::default()
+            },
+            &fresh_at("2026-01-15T00:00:00Z")
+        )
+        .lessons
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn quorum_status_reports_legacy_identity_before_cycle_state() {
+    let mem = memory("proposed", 0, None);
+    let (eligible, reason) = quorum_status(&mem, "accept");
+    assert!(!eligible);
+    assert!(reason.contains("no authenticated native identity"));
+}
+
+/// An accepted, PM-finalized lesson; with `verified_at`, also a
+/// finalized verify cycle 2 at that time.
+fn finalized(id: &str, verified_at: Option<&str>) -> Memory {
+    let mut mem = memory("accepted", 1, Some(proof("author", 1)));
+    mem.front.id = id.to_string();
+    let digest = semantic_digest(&mem);
+    for (op, cycle) in [("accept", 1)]
+        .into_iter()
+        .chain(verified_at.map(|_| ("verify", 2)))
+    {
+        mem.front
+            .reviews
+            .push(receipt(&proof("worker-a", 2), op, cycle, &digest));
+        mem.front
+            .reviews
+            .push(receipt(&proof("worker-b", 3), op, cycle, &digest));
+        let mut fin = finalization(&proof("pm", 4), op, cycle, &digest);
+        if op == "verify" {
+            fin.finalized_at = verified_at.unwrap().to_string();
+            mem.front.verified_at = verified_at.map(str::to_string);
+        }
+        mem.front.finalizations.push(fin);
+        mem.front.review_cycle = cycle;
+    }
+    assert!(retrieval_status(&mem).0, "{}", retrieval_status(&mem).1);
+    mem
+}
+
+fn slugs(list: &[Memory]) -> Vec<&str> {
+    list.iter().map(|m| m.front.id.as_str()).collect()
+}
+
+#[test]
+fn verified_and_fresh_lesson_is_injected_with_its_verified_label() {
+    let mem = finalized("fresh", Some("2026-01-10T00:00:00Z"));
+    let matched = match_memories(
+        &[mem],
+        &MatchCtx::default(),
+        &fresh_at("2026-02-01T00:00:00Z"),
+    );
+    assert_eq!(slugs(&matched.lessons), vec!["fresh"]);
+    assert!(matched.withheld.is_empty());
+    let (text, injected) = render_lessons(&matched);
+    assert_eq!(injected, vec!["fresh"]);
+    assert!(
+        text.contains("- `fresh` (rule, verified 2026-01-10): fact"),
+        "{text}"
+    );
+    assert!(!text.contains("Withheld"), "{text}");
+}
+
+#[test]
+fn explicitly_stale_lesson_is_withheld_with_the_recorded_reason() {
+    let mut marked = finalized("marked", Some("2026-02-28T00:00:00Z"));
+    marked.front.stale = Some("CAD-1 reverted the fix it cites".to_string());
+    let pool = [marked, finalized("fresh", Some("2026-02-20T00:00:00Z"))];
+    // Inside the window: the mark alone withholds.
+    let matched = match_memories(
+        &pool,
+        &MatchCtx::default(),
+        &fresh_at("2026-03-01T00:00:00Z"),
+    );
+    assert_eq!(slugs(&matched.lessons), vec!["fresh"]);
+    assert_eq!(matched.withheld.len(), 1);
+    let (withheld, reason) = &matched.withheld[0];
+    assert_eq!(withheld.front.id, "marked");
+    assert_eq!(
+        reason,
+        "evidence marked stale: CAD-1 reverted the fix it cites"
+    );
+    // The dispatch lessons file names the withheld lesson and why.
+    let (text, injected) = render_lessons(&matched);
+    assert_eq!(injected, vec!["fresh"]);
+    assert!(
+        text.contains("- `marked`: evidence marked stale: CAD-1 reverted the fix it cites"),
+        "{text}"
+    );
+    // An empty mark still withholds, with a generic reason.
+    let mut bare = finalized("bare", None);
+    bare.front.stale = Some(String::new());
+    let matched = match_memories(
+        &[bare],
+        &MatchCtx::default(),
+        &fresh_at("2026-03-01T00:00:00Z"),
+    );
+    assert!(matched.lessons.is_empty());
+    assert_eq!(matched.withheld[0].1, "evidence marked stale");
+}
+
+#[test]
+fn past_window_lesson_is_injected_with_its_decayed_label() {
+    let pool = [
+        finalized("aged", Some("2026-01-10T00:00:00Z")),
+        finalized("fresh", Some("2026-02-20T00:00:00Z")),
+    ];
+    // 50 days after verification: outside the default 30-day window.
+    // Age alone never withholds — it decays to unverified, labelled.
+    let now = fresh_at("2026-03-01T00:00:00Z");
+    let matched = match_memories(&pool, &MatchCtx::default(), &now);
+    assert_eq!(slugs(&matched.lessons), vec!["fresh", "aged"]);
+    assert!(matched.withheld.is_empty());
+    let (text, injected) = render_lessons(&matched);
+    assert_eq!(injected, vec!["fresh", "aged"]);
+    assert!(
+        text.contains("- `aged` (rule, unverified (last verified 2026-01-10)): fact"),
+        "{text}"
+    );
+    assert!(
+        text.contains("- `fresh` (rule, verified 2026-02-20): fact"),
+        "{text}"
+    );
+    assert!(!text.contains("Withheld"), "{text}");
+
+    // The window is the project's: inside a 90-day window it is
+    // still verified.
+    let wide = Freshness {
+        window_days: 90,
+        ..now
+    };
+    assert_eq!(evidence_label(&pool[0], &wide), "verified 2026-01-10");
+
+    // An unreadable verify time is never presented as verified.
+    let mut garbled = finalized("garbled", Some("2026-02-28T00:00:00Z"));
+    garbled.front.finalizations[1].finalized_at = "yesterday".to_string();
+    let matched = match_memories(&[garbled], &MatchCtx::default(), &now);
+    assert!(matched.withheld.is_empty());
+    assert_eq!(
+        matched.label(&matched.lessons[0]),
+        "unverified (last verified yesterday)"
+    );
+}
+
+#[test]
+fn accepted_but_unverified_lesson_is_injected_with_its_label() {
+    // A legacy record whose verified_at was stamped at accept time,
+    // long before `now`: it reads as unverified, not verified and not
+    // stale, because no verify cycle was ever finalized.
+    let mut legacy = finalized("legacy", None);
+    legacy.front.verified_at = Some("2025-01-01T00:00:00Z".to_string());
+    let pool = [finalized("never", None), legacy];
+    let matched = match_memories(
+        &pool,
+        &MatchCtx::default(),
+        &fresh_at("2027-01-01T00:00:00Z"),
+    );
+    assert_eq!(slugs(&matched.lessons), vec!["legacy", "never"]);
+    assert!(matched.withheld.is_empty());
+    let (text, _) = render_lessons(&matched);
+    assert!(
+        text.contains("- `legacy` (rule, unverified): fact"),
+        "{text}"
+    );
+    assert!(
+        text.contains("- `never` (rule, unverified): fact"),
+        "{text}"
+    );
+    assert!(!text.contains("verified 2025"), "{text}");
+    for needle in [
+        "cadence memory match",
+        "cadence memory propose",
+        LESSON_DISCOVERY_INSTRUCTION.trim_end(),
+        LESSON_USE_INSTRUCTION.trim_end(),
+    ] {
+        assert!(text.contains(needle), "{needle} missing from {text}");
+    }
+}
+
+#[test]
+fn every_match_withheld_still_renders_the_withheld_section() {
+    let slug = "all-withheld-lesson";
+    let cause = "CAD-1 reverted the fix it cites";
+    let mut marked = finalized(slug, Some("2026-02-28T00:00:00Z"));
+    let fact = fact_line(&marked.body);
+    let instruction = apply_line(&marked.body);
+    assert!(!fact.is_empty(), "fixture must contain an actual claim");
+    assert!(
+        !instruction.is_empty(),
+        "fixture must contain application instructions"
+    );
+    marked.front.stale = Some(cause.to_string());
+    let matched = match_memories(
+        &[marked],
+        &MatchCtx::default(),
+        &fresh_at("2026-03-01T00:00:00Z"),
+    );
+    assert!(matched.lessons.is_empty());
+    assert_eq!(matched.withheld.len(), 1);
+    assert_eq!(matched.withheld[0].0.front.id, slug);
+    assert!(
+        matched.withheld[0].1.contains(cause),
+        "withholding must retain the recorded audit cause"
+    );
+
+    let (text, injected) = render_lessons(&matched);
+    assert!(
+        injected.is_empty(),
+        "withheld lessons are not supplied lesson IDs"
+    );
+    assert!(
+        !text.is_empty(),
+        "an all-withheld match must still disclose why guidance is absent"
+    );
+    assert!(
+        text.contains(slug),
+        "disclosure must identify the withheld lesson"
+    );
+    assert!(
+        text.contains(cause),
+        "disclosure must carry the recorded withholding cause"
+    );
+    assert!(
+        !text.contains(&fact),
+        "withheld claims must not become supplied guidance"
+    );
+    assert!(
+        !text.contains(&instruction),
+        "withheld application instructions must not become supplied guidance"
+    );
+    assert!(
+        text.contains(LESSON_USE_INSTRUCTION.trim_end()),
+        "a withheld-only lessons file still names authenticated used-feedback: {text}"
+    );
+    for flag in ["--kind used", "--digest", "--message", "--token"] {
+        assert!(text.contains(flag), "{flag} missing from {text}");
+    }
+
+    // Nothing matched at all: still no file, and no feedback instruction.
+    let none = match_memories(&[], &MatchCtx::default(), &fresh_at("2026-03-01T00:00:00Z"));
+    let (empty, slugs) = render_lessons(&none);
+    assert_eq!((empty.as_str(), slugs.as_slice()), ("", [].as_slice()));
+    assert!(!empty.contains("cadence memory feedback"));
+}
+
+#[test]
+fn evidence_json_reads_freshness_like_retrieval() {
+    let now = fresh_at("2026-03-01T00:00:00Z");
+    let fresh = finalized("fresh", Some("2026-02-20T00:00:00Z"));
+    let v = evidence_json(&fresh, &now);
+    assert_eq!(v["state"], "verified");
+    assert_eq!(v["label"], "verified 2026-02-20");
+    assert_eq!(v["reason"], Value::Null);
+    // Past the window: decayed, never "verified".
+    let aged = finalized("aged", Some("2026-01-10T00:00:00Z"));
+    let v = evidence_json(&aged, &now);
+    assert_eq!(v["state"], "unverified");
+    assert_eq!(v["label"], "unverified (last verified 2026-01-10)");
+    assert_eq!(v["last_verified"], "2026-01-10T00:00:00Z");
+    // A stale mark withholds even a fresh verify, with its reason.
+    let mut marked = fresh.clone();
+    marked.front.stale = Some("CAD-1 reverted the fix it cites".to_string());
+    let v = evidence_json(&marked, &now);
+    assert_eq!(v["state"], "withheld");
+    assert_eq!(v["label"], "withheld");
+    assert_eq!(
+        v["reason"],
+        "evidence marked stale: CAD-1 reverted the fix it cites"
+    );
+    // A raw verified_at is not a verify receipt.
+    let mut legacy = finalized("legacy", None);
+    legacy.front.verified_at = Some("2026-02-28T00:00:00Z".to_string());
+    let v = evidence_json(&legacy, &now);
+    assert_eq!(v["state"], "unverified");
+    assert_eq!(v["label"], "unverified");
+    assert_eq!(v["last_verified"], Value::Null);
+    // The card carries the same reading.
+    assert_eq!(
+        card_json(&aged, &now)["evidence"],
+        evidence_json(&aged, &now)
+    );
+}
+
+#[test]
+fn project_rules_withhold_stale_marked_rules_with_their_reason() {
+    let (dir, pm) = mutation_fixture();
+    let mdir = dir.path().join("demo").join("memory");
+    std::fs::create_dir_all(&mdir).unwrap();
+    let kept = finalized("kept", None);
+    let mut marked = finalized("marked", None);
+    marked.front.stale = Some("CAD-1 reverted the fix it cites".to_string());
+    for m in [&kept, &marked] {
+        std::fs::write(
+            mdir.join(format!("{}.md", m.front.id)),
+            crate::issue::parse::render(&m.front, &m.body).unwrap(),
+        )
+        .unwrap();
+    }
+    let (matched, errors) = project_rules(&pm, "demo", None);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(slugs(&matched.lessons), vec!["kept"]);
+    assert_eq!(matched.withheld.len(), 1);
+    assert_eq!(matched.withheld[0].0.front.id, "marked");
+    assert_eq!(
+        matched.withheld[0].1,
+        "evidence marked stale: CAD-1 reverted the fix it cites"
+    );
+}
+
+#[test]
+fn staleness_window_is_read_from_project_yaml() {
+    let (dir, _pm) = mutation_fixture();
+    assert_eq!(
+        Freshness::for_key(dir.path(), "demo").window_days,
+        DEFAULT_STALE_DAYS
+    );
+    assert_eq!(
+        Freshness::for_key(dir.path(), "absent").window_days,
+        DEFAULT_STALE_DAYS
+    );
+    std::fs::write(
+        dir.path().join("demo").join("project.yaml"),
+        "key: demo\nprefix: D\nmemory:\n  stale_days: 7\n",
+    )
+    .unwrap();
+    assert_eq!(Freshness::for_key(dir.path(), "demo").window_days, 7);
+}
+
+#[test]
+fn match_ranking_and_union_semantics_use_only_finalized_memories() {
+    fn eligible(
+        id: &str,
+        kind: &str,
+        confidence: &str,
+        scope: Scope,
+        verified_at: &str,
+        registration: u64,
+    ) -> Memory {
+        let author = proof(&format!("author-{id}"), registration);
+        let mut mem = memory("accepted", 1, Some(author));
+        mem.front.id = id.to_string();
+        mem.front.kind = kind.to_string();
+        mem.front.confidence = confidence.to_string();
+        mem.front.scope = scope;
+        mem.front.verified_at = Some(verified_at.to_string());
+        mem.path = PathBuf::from(format!("/tmp/{id}.md"));
+        let digest = semantic_digest(&mem);
+        mem.front.reviews.push(receipt(
+            &proof(&format!("review-a-{id}"), registration + 100),
+            "accept",
+            1,
+            &digest,
+        ));
+        mem.front.reviews.push(receipt(
+            &proof(&format!("review-b-{id}"), registration + 200),
+            "accept",
+            1,
+            &digest,
+        ));
+        mem.front.finalizations.push(finalization(
+            &proof(&format!("pm-{id}"), registration + 300),
+            "accept",
+            1,
+            &digest,
+        ));
+        mem
+    }
+
+    let memories = vec![
+        eligible(
+            "r-project",
+            "rule",
+            "high",
+            Scope {
+                project: true,
+                ..Scope::default()
+            },
+            "2026-01-01T00:00:00Z",
+            1000,
+        ),
+        eligible(
+            "r-comp",
+            "rule",
+            "medium",
+            Scope {
+                components: vec!["daemon".to_string()],
+                ..Scope::default()
+            },
+            "2026-01-01T00:00:00Z",
+            2000,
+        ),
+        eligible(
+            "r-low",
+            "rule",
+            "low",
+            Scope {
+                project: true,
+                ..Scope::default()
+            },
+            "2026-01-01T00:00:00Z",
+            3000,
+        ),
+        eligible(
+            "g-comp-hi",
+            "gotcha",
+            "high",
+            Scope {
+                components: vec!["daemon".to_string()],
+                ..Scope::default()
+            },
+            "2026-01-01T00:00:00Z",
+            4000,
+        ),
+        eligible(
+            "g-tag",
+            "gotcha",
+            "medium",
+            Scope {
+                tags: vec!["flaky".to_string()],
+                ..Scope::default()
+            },
+            "2026-01-01T00:00:00Z",
+            5000,
+        ),
+        eligible(
+            "g-comp-lo",
+            "gotcha",
+            "low",
+            Scope {
+                components: vec!["daemon".to_string()],
+                ..Scope::default()
+            },
+            "2026-01-01T00:00:00Z",
+            6000,
+        ),
+        eligible(
+            "c-path",
+            "recipe",
+            "medium",
+            Scope {
+                paths: vec!["src/**".to_string()],
+                ..Scope::default()
+            },
+            "2026-01-01T00:00:00Z",
+            7000,
+        ),
+        eligible(
+            "c-prov",
+            "recipe",
+            "medium",
+            Scope {
+                providers: vec!["claude".to_string()],
+                ..Scope::default()
+            },
+            "2026-01-01T00:00:00Z",
+            8000,
+        ),
+        eligible(
+            "d-prov",
+            "decision",
+            "high",
+            Scope {
+                providers: vec!["claude".to_string()],
+                ..Scope::default()
+            },
+            "2026-01-01T00:00:00Z",
+            9000,
+        ),
+        eligible(
+            "x-other",
+            "gotcha",
+            "medium",
+            Scope {
+                components: vec!["other".to_string()],
+                ..Scope::default()
+            },
+            "2026-01-01T00:00:00Z",
+            10000,
+        ),
+        memory("proposed", 0, Some(proof("pending-author", 11000))),
+    ];
+    let names = |ctx: MatchCtx| {
+        match_memories(&memories, &ctx, &fresh_at("2026-01-15T00:00:00Z"))
+            .lessons
+            .into_iter()
+            .map(|m| m.front.id)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        names(MatchCtx {
+            components: vec!["daemon".to_string()],
+            paths: vec!["src/adapter/x.rs".to_string()],
+            tags: vec!["flaky".to_string()],
+            providers: vec!["claude".to_string()],
+            roles: vec![],
+        }),
+        vec![
+            "r-project",
+            "r-comp",
+            "r-low",
+            "g-comp-hi",
+            "g-tag",
+            "g-comp-lo",
+            "c-path",
+            "c-prov",
+            "d-prov",
+        ]
+    );
+    assert_eq!(names(MatchCtx::default()), vec!["r-project", "r-low"]);
+    assert_eq!(
+        names(MatchCtx {
+            components: vec!["other".to_string()],
+            ..MatchCtx::default()
+        }),
+        vec!["r-project", "r-low", "x-other"]
+    );
+}
+
+#[test]
+fn alias_reuse_cannot_supply_the_second_vote() {
+    let mut mem = memory("accepted", 1, Some(proof("author", 1)));
+    let digest = semantic_digest(&mem);
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-a", 2), "accept", 1, &digest));
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-b", 3), "accept", 1, &digest));
+    mem.front
+        .finalizations
+        .push(finalization(&proof("pm", 4), "accept", 1, &digest));
+    assert!(retrieval_status(&mem).0);
+    // A later record corruption cannot make a finalized cycle eligible:
+    // the PM receipt is durable evidence of what was finalized, not a
+    // replacement for rechecking its retained reviewer receipts.
+    mem.front.reviews[1] = receipt(&proof("worker-a", 9), "accept", 1, &digest);
+    assert!(!retrieval_status(&mem).0);
+}
+
+#[test]
+fn finalized_quorum_requires_both_retained_receipts() {
+    let mut mem = memory("accepted", 1, Some(proof("author", 1)));
+    let digest = semantic_digest(&mem);
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-a", 2), "accept", 1, &digest));
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-b", 3), "accept", 1, &digest));
+    mem.front
+        .finalizations
+        .push(finalization(&proof("pm", 4), "accept", 1, &digest));
+    assert!(retrieval_status(&mem).0);
+    mem.front.reviews.pop();
+    assert!(!retrieval_status(&mem).0);
+}
+
+#[test]
+fn author_alias_cannot_vote_after_reregistration() {
+    let mut mem = memory("accepted", 1, Some(proof("author", 1)));
+    let digest = semantic_digest(&mem);
+    mem.front
+        .reviews
+        .push(receipt(&proof("author", 99), "accept", 1, &digest));
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-b", 3), "accept", 1, &digest));
+    mem.front
+        .finalizations
+        .push(finalization(&proof("pm", 4), "accept", 1, &digest));
+    assert!(!retrieval_status(&mem).0);
+}
+
+#[test]
+fn authenticated_pm_can_be_a_non_author_reviewer() {
+    let mut mem = memory("accepted", 1, Some(proof("author", 1)));
+    let digest = semantic_digest(&mem);
+    mem.front
+        .reviews
+        .push(receipt(&proof("pm-reviewer", 4), "accept", 1, &digest));
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-a", 2), "accept", 1, &digest));
+    mem.front
+        .finalizations
+        .push(finalization(&proof("pm", 5), "accept", 1, &digest));
+    assert!(retrieval_status(&mem).0);
+}
+
+#[test]
+fn changed_claim_invalidates_old_receipts() {
+    let mut mem = memory("accepted", 1, Some(proof("author", 1)));
+    let digest = semantic_digest(&mem);
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-a", 2), "accept", 1, &digest));
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-b", 3), "accept", 1, &digest));
+    mem.front
+        .finalizations
+        .push(finalization(&proof("pm", 4), "accept", 1, &digest));
+    mem.body = "changed\n\n**Why:** new\n\n**How to apply:** new\n".to_string();
+    assert!(!retrieval_status(&mem).0);
+}
+
+#[test]
+fn accepted_legacy_record_is_visible_but_blocked() {
+    let mem = memory("accepted", 1, None);
+    let (eligible, reason) = retrieval_status(&mem);
+    assert!(!eligible);
+    assert!(reason.contains("authenticated proposer"));
+}
+
+#[test]
+fn verify_requires_a_fresh_cycle() {
+    let mut mem = memory("accepted", 1, Some(proof("author", 1)));
+    let digest = semantic_digest(&mem);
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-a", 2), "accept", 1, &digest));
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-b", 3), "accept", 1, &digest));
+    mem.front
+        .finalizations
+        .push(finalization(&proof("pm", 4), "accept", 1, &digest));
+    assert!(retrieval_status(&mem).0);
+    mem.front.active_operation = Some("verify".to_string());
+    mem.front.review_cycle = 2;
+    assert!(!retrieval_status(&mem).0);
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-a", 2), "verify", 2, &digest));
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-b", 3), "verify", 2, &digest));
+    assert!(!retrieval_status(&mem).0);
+    mem.front
+        .finalizations
+        .push(finalization(&proof("pm", 4), "verify", 2, &digest));
+    mem.front.active_operation = None;
+    assert!(retrieval_status(&mem).0);
+    mem.front.reviews[2].verdict = "revise".to_string();
+    assert!(!retrieval_status(&mem).0);
+    mem.front.reviews[2].verdict = "pass".to_string();
+
+    // A finalized verify cycle is consumed.  The next cycle starts at
+    // three and cannot reuse the two workers' cycle-two receipts.
+    mem.front.active_operation = Some("verify".to_string());
+    mem.front.review_cycle = 3;
+    assert!(!retrieval_status(&mem).0);
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-a", 2), "verify", 3, &digest));
+    mem.front
+        .reviews
+        .push(receipt(&proof("worker-b", 3), "verify", 3, &digest));
+    assert!(!retrieval_status(&mem).0);
+    mem.front
+        .finalizations
+        .push(finalization(&proof("pm", 4), "verify", 3, &digest));
+    mem.front.active_operation = None;
+    assert!(retrieval_status(&mem).0);
+    // The latest finalized verify cycle is authoritative.  Keeping an
+    // older valid cycle cannot hide corruption in cycle three.
+    let latest = mem.front.finalizations.pop().unwrap();
+    assert!(!retrieval_status(&mem).0);
+    mem.front.finalizations.push(latest);
+    mem.front.finalizations[2].digest = "0".repeat(64);
+    assert!(!retrieval_status(&mem).0);
+    mem.front.finalizations[2].digest = digest.clone();
+    mem.front.reviews[4].verdict = "revise".to_string();
+    assert!(!retrieval_status(&mem).0);
+}
+
+/// CAD-454: a memory write's commit carries only the memory file —
+/// a file planted elsewhere in the tracker is never swept in and
+/// stays untracked.
+#[test]
+fn memory_commit_stages_only_its_own_file() {
+    let (dir, pm) = mutation_fixture();
+    let author = proposal_actor("worker-author");
+    std::fs::write(dir.path().join("demo/planted.md"), "planted\n").unwrap();
+    let proposed = propose_native(
+        &pm,
+        "demo",
+        "rule",
+        Scope {
+            project: true,
+            ..Scope::default()
+        },
+        Some("CAD-454"),
+        Some("high"),
+        None,
+        Some("fact\n\n**Why:** e\n\n**How to apply:** use it\n"),
+        Some("no-sweep"),
+        policy::ProposalOptions::default(),
+        &author,
+    )
+    .unwrap();
+    assert_eq!(proposed["policy_revision"].as_u64(), Some(2));
+    let (_, mem) = find(&pm, Some("demo"), "no-sweep").unwrap();
+    let rel = mem
+        .path
+        .strip_prefix(&pm.dir)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let committed: Vec<String> = git(
+        &pm.dir,
+        &["show", "--pretty=format:", "--name-only", "HEAD"],
+    )
+    .unwrap()
+    .lines()
+    .filter(|l| !l.is_empty())
+    .map(str::to_string)
+    .collect();
+    assert_eq!(committed, [rel]);
+    let status = git(&pm.dir, &["status", "--porcelain"]).unwrap();
+    assert_eq!(status.trim(), "?? demo/planted.md");
+}
+
+fn supply_fixture() -> (tempfile::TempDir, Pm, board::Issue) {
+    let dir = tempfile::tempdir().unwrap();
+    let pm = Pm::init(dir.path()).unwrap();
+    supply::fixture::two_projects(dir.path());
+    let issue = board::Issue {
+        project: "alpha".into(),
+        dir: dir.path().join("alpha").join("A-1"),
+        front: crate::issue::model::Front::new("A-1", "t", "2026-11-22T00:00:00Z"),
+        body: String::new(),
+        comments: vec![],
+        artifacts: vec![],
+    };
+    (dir, pm, issue)
+}
+
+#[test]
+fn cad2662_lookup_supplies_only_the_turn_projects_lessons() {
+    let (_dir, pm, issue) = supply_fixture();
+    let supply =
+        supply::supply_for_issue(&pm, &issue, "codex", None, &supply::Axes::default()).unwrap();
+    let response = &supply.response;
+    let supplied: Vec<&str> = response["supplied"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["slug"].as_str().unwrap())
+        .collect();
+    assert_eq!(supplied, vec!["alpha-wide"], "{response}");
+    assert_eq!(response["project"], "alpha");
+    assert_eq!(response["issue"], "A-1");
+    assert!(response["lessons"]
+        .as_str()
+        .unwrap()
+        .contains("ALPHA_WIDE_FACT"));
+    // The other project's lesson is nowhere in the answer or receipt.
+    assert!(!response.to_string().contains("beta"), "{response}");
+    assert!(!supply.receipt.to_string().contains("beta"));
+    // The stale lesson is its slug and reason, never its body.
+    assert_eq!(
+        response["withheld"],
+        json!([{"slug": "alpha-stale", "reason": "evidence marked stale: CAD-9 reverted the fix"}])
+    );
+    assert!(
+        !response.to_string().contains("ALPHA_STALE_BODY"),
+        "{response}"
+    );
+    // Each supplied lesson carries the digest a use report needs.
+    let digest = response["supplied"][0]["digest"].as_str().unwrap();
+    assert_eq!(digest.len(), 64, "{digest}");
+    // The receipt names the same lessons and fingerprints the rendered text.
+    assert_eq!(supply.receipt["supplied"], response["supplied"]);
+    assert_eq!(supply.receipt["withheld"], response["withheld"]);
+    assert_eq!(
+        supply.receipt["lessons_bytes"],
+        json!(response["lessons"].as_str().unwrap().len())
+    );
+}
+
+#[test]
+fn cad2662_extra_paths_widen_only_within_the_project() {
+    let (_dir, pm, issue) = supply_fixture();
+    let axes = supply::Axes::new(vec![], vec!["src/adapter/codex.rs".into()], vec![]).unwrap();
+    let supply = supply::supply_for_issue(&pm, &issue, "codex", None, &axes).unwrap();
+    let mut supplied: Vec<&str> = supply.response["supplied"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["slug"].as_str().unwrap())
+        .collect();
+    supplied.sort_unstable();
+    assert_eq!(supplied, vec!["alpha-adapter", "alpha-wide"]);
+    assert!(supply.response["context"]["paths"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("src/adapter/codex.rs")));
+}
+
+#[test]
+fn cad2662_lookup_axes_are_bounded_and_repo_relative() {
+    assert!(supply::Axes::new(vec![], vec!["../etc/passwd".into()], vec![]).is_err());
+    assert!(supply::Axes::new(vec![], vec!["/etc/passwd".into()], vec![]).is_err());
+    assert!(supply::Axes::new(vec![" ".into()], vec![], vec![]).is_err());
+    assert!(supply::Axes::new(vec![], vec![], vec!["a\u{7}".into()]).is_err());
+    let many = vec!["c".to_string(); supply::AXIS_MAX + 1];
+    assert!(supply::Axes::new(many, vec![], vec![]).is_err());
+    assert!(supply::Axes::new(
+        vec!["daemon".into()],
+        vec!["src/**".into()],
+        vec!["t".into()]
+    )
+    .is_ok());
+}
