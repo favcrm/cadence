@@ -163,6 +163,7 @@ async function main(): Promise<void> {
           const state = scheduledRepeatIds.has(reminder.request_id) ? repeatSettled ?? "scheduled" : "scheduled";
           scheduledRepeatIds.add(reminder.request_id);
           if (loseRepeatReply) throw new TypeError("connection lost after scheduling");
+          if (state === "cancelled") return Response.json({ error: { code: "reminder_cancelled", message: "This reminder was cancelled." } }, { status: 409 });
           return Response.json({ ok: true, routine: {
             ...directReminder, id: `rtn_${reminder.request_id}`, status: state === "scheduled" ? "on" : "paused", reminder_state: state,
             reminder_schedule: reminder.schedule,
@@ -1441,6 +1442,8 @@ async function main(): Promise<void> {
   await React.act(async () => { directRoot.unmount(); });
   loseRepeatReply = false;
   repeatSettled = "cancelled";
+  const beforeDue = now;
+  now = scheduledFixture.one_time.reminder.next_due_at * 1000 + 60_000;
   const reloadedRoot = await mountReminderChat("sess_posted_reloaded:user_member");
   const reloaded = host.querySelector('[data-card-kind="reminder-delivery"]');
   if (!reloaded) throw new Error("expected the posted reminder after reloading");
@@ -1449,6 +1452,7 @@ async function main(): Promise<void> {
   assert(reloaded.textContent?.includes("The previous reminder request is no longer scheduled.") && reloaded.textContent.includes("Posted in Home"),
     "reconciliation reports the saved outcome and does not claim a cancelled repeat was newly scheduled");
   assert(scheduledRepeatIds.size === 1, "retrying the same repeat after leaving Home does not create a duplicate");
+  now = beforeDue;
   await reminderButton("Set another reminder", reloaded);
   await reminderButton("Repeat reminder", reloaded);
   assert(Number(scheduledRepeatIds.size) === 2 && reloaded.textContent?.includes("A new reminder was scheduled."),
