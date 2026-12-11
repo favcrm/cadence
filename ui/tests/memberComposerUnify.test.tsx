@@ -1411,7 +1411,9 @@ async function main(): Promise<void> {
   await reminderButton("Save");
   assert(receipt.textContent?.includes("Send the new print proofs"), "saving updates the existing receipt");
   await reminderButton("Cancel reminder");
+  assert(receipt.textContent?.includes("Reminder cancelled."), "the receipt announces its confirmed cancellation");
   await reminderButton("Undo cancellation");
+  assert(receipt.textContent?.includes("Reminder restored."), "the receipt announces its confirmed restoration");
   const calls = requests.filter((request) => request.method === "POST" && request.url === `/api/routines/${scheduledFixture.one_time.reminder.id}/update`);
   assert(calls.length === 3, "Edit, Cancel and Undo address the same server record");
   assert(JSON.stringify(calls[1]?.body) === JSON.stringify({ reminder: { action: "cancel" } }), "cancelling records a reversible cancellation");

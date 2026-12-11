@@ -146,6 +146,7 @@ export function ReminderControls({ routine, onChange, startEditing = false, refr
 }) {
   const t = useTranslate();
   const [draft, setDraft] = useState(() => startEditing ? draftSchedule(routine.reminder_schedule) : null);
+  const [draftRepeat, setDraftRepeat] = useState(startEditing);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -154,7 +155,9 @@ export function ReminderControls({ routine, onChange, startEditing = false, refr
   const active = state === "scheduled" || state === "waiting";
   const completed = canRepeat(state);
   const locked = busy || refreshing || state === "posting";
+  const showDraft = draft && draftRepeat === completed && (active || completed || state === "posting");
   const openDraft = () => {
+    setDraftRepeat(completed);
     setDraft(draftSchedule(routine.reminder_schedule));
     setError(null);
   };
@@ -199,9 +202,9 @@ export function ReminderControls({ routine, onChange, startEditing = false, refr
     <div className="flex flex-wrap gap-2">
       {active && <><button type="button" className="lnk" disabled={locked} onClick={openDraft}>{t("Edit")}</button><button type="button" className="lnk" disabled={locked} onClick={() => void act("cancel")}>{t("Cancel reminder")}</button></>}
       {state === "cancelled" && <button type="button" className="lnk" disabled={locked} onClick={() => void act("restore")}>{t("Undo cancellation")}</button>}
-      {completed && !draft && <button type="button" className="lnk" disabled={locked} onClick={openDraft}>{t("Set another reminder")}</button>}
+      {completed && !showDraft && <button type="button" className="lnk" disabled={locked} onClick={openDraft}>{t("Set another reminder")}</button>}
     </div>
-    {draft && <form noValidate className="rtn-drawer-form" onSubmit={(e) => {
+    {draft && showDraft && <form noValidate className="rtn-drawer-form" onSubmit={(e) => {
       e.preventDefault();
       if (!draft.text.trim() || ("when" in draft
         ? !draft.when.issueId.trim() || !draft.when.toStatus.trim()
@@ -332,7 +335,6 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
     {state === "waiting" && receipt.already_at_target && when?.issueId === receipt.when?.issueId &&
       when?.toStatus === receipt.when?.toStatus && <p>{t("Already at this status. The reminder waits for the next change into it.")}</p>}
     {routine?.reminder_state && routine.reminder_schedule && <ReminderControls
-      key={canRepeat(routine.reminder_state) ? "repeat" : routine.reminder_state === "cancelled" ? "cancelled" : "pending"}
       refreshing={!lookup}
       routine={routine}
       onChange={(next, action) => { if (action !== "repeat") setSnapshot({ revision, routine: next }); }}
