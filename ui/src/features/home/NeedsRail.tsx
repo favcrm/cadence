@@ -217,7 +217,7 @@ export default function NeedsRail({
   ), stagedCards), [split.todo, stagedCards, readOnly, managedDelivery]);
 
   // The staged detail: the ids that were waiting when it opened, and where in them it is.
-  const [review, setReview] = useState<{ queue: string[]; at: number } | null>(null);
+  const [review, setReview] = useState<{ queue: string[]; at: number; initialView?: "single" | "overview" } | null>(null);
   const [drawerToken, setDrawerToken] = useState<number | null>(null);
   const drawerSeq = useRef(0);
   const drawer = drawerToken !== null;
@@ -530,10 +530,15 @@ export default function NeedsRail({
     ask: (lead) => ask(need, lead),
   });
 
-  const reviewStaged = (queue: string[], at: number, opener: Element | null = document.activeElement) => {
+  const reviewStaged = (
+    queue: string[],
+    at: number,
+    opener: Element | null = document.activeElement,
+    initialView: "single" | "overview" = "single",
+  ) => {
     stagedOpener.current = opener;
     homeDecisions.clearNotice();
-    setReview({ queue, at });
+    setReview({ queue, at, initialView });
   };
 
   const stagedQueue = useCallback((id: string) => {
@@ -1145,7 +1150,7 @@ export default function NeedsRail({
                       type="button"
                       className="activity-expand"
                       data-review-group={groupName}
-                      onClick={(event) => reviewStaged(groupIds, 0, event.currentTarget)}
+                      onClick={(event) => reviewStaged(groupIds, 0, event.currentTarget, "overview")}
                     >
                       {t("Review group")} ({entries.length})
                     </button>
@@ -1513,6 +1518,7 @@ export default function NeedsRail({
           at={review.at}
           readOnly={readOnly}
           home
+          initialView={review.initialView}
           onAt={(at) => setReview((r) => (r === null ? r : { ...r, at }))}
           onClose={closeStaged}
         />

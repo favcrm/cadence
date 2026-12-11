@@ -1924,3 +1924,280 @@
     flex: 1 1 120px;
   }
 }
+
+/* ---- Canvas Version Compare (Pillar 4 / CAD-3178) ---- */
+.cv-compare-toggle {
+  height: 24px;
+  padding: 0 9px;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  border-radius: 6px;
+}
+.cv-compare-toggle[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--board-surface-card));
+  color: var(--color-accent);
+  border-color: color-mix(in srgb, var(--color-accent) 38%, var(--board-surface-hairline));
+}
+
+.cv-compare-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--board-surface-hairline);
+  background: var(--board-surface-recessed);
+}
+
+.cv-compare-versions,
+.cv-compare-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cv-compare-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+}
+
+.cv-compare-lbl {
+  font-weight: 500;
+}
+
+.cv-compare-select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--board-surface-hairline);
+  background: var(--board-surface-card);
+  color: var(--color-ink-100);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
+
+.cv-compare-arrow {
+  color: var(--color-ink-500);
+  font-size: var(--text-micro);
+}
+
+.cv-compare-headver {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 32%, var(--board-surface-hairline));
+  background: color-mix(in srgb, var(--color-accent) 10%, var(--board-surface-card));
+  color: var(--color-ink-100);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+
+.cv-compare-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--board-surface-hairline);
+  background: var(--board-surface-card);
+  color: var(--color-ink-300);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.cv-compare-badge-warn {
+  color: var(--color-warn);
+}
+.cv-delta-add { color: var(--color-ok); font-weight: 600; }
+.cv-delta-del { color: var(--color-fail); font-weight: 600; }
+.cv-delta-sep { color: var(--color-ink-500); }
+
+.cv-compare-exit {
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--text-micro);
+}
+
+.cv-compare-diff {
+  padding: 12px 14px 18px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cv-compare-note,
+.cv-compare-empty {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--color-ink-400);
+}
+.cv-compare-empty {
+  padding: 16px;
+  border: 1px dashed var(--board-surface-hairline);
+  border-radius: 8px;
+  text-align: center;
+  background: var(--board-surface-recessed);
+}
+
+.cv-diff-table {
+  border: 1px solid var(--board-surface-hairline);
+  border-radius: 8px;
+  background: var(--board-surface-card);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.cv-diff-row {
+  display: grid;
+  grid-template-columns: 36px 36px 18px minmax(0, 1fr);
+  align-items: start;
+  padding: 1px 10px 1px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cv-diff-add {
+  background: color-mix(in srgb, var(--color-ok) 12%, transparent);
+}
+.cv-diff-del {
+  background: color-mix(in srgb, var(--color-fail) 11%, transparent);
+}
+.cv-diff-ctx {
+  color: var(--color-ink-300);
+}
+.cv-diff-add .cv-diff-sign,
+.cv-diff-add .cv-diff-code {
+  color: var(--color-ok);
+}
+.cv-diff-del .cv-diff-sign,
+.cv-diff-del .cv-diff-code {
+  color: var(--color-fail);
+}
+
+.cv-diff-num {
+  padding: 0 6px;
+  text-align: right;
+  color: var(--color-ink-500);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.cv-diff-sign {
+  text-align: center;
+  user-select: none;
+  font-weight: 600;
+}
+.cv-diff-code {
+  min-width: 0;
+  color: var(--color-ink-100);
+}
+.cv-diff-fold {
+  padding: 4px 12px;
+  background: var(--board-surface-recessed);
+  border-block: 1px solid var(--board-surface-hairline);
+  color: var(--color-ink-400);
+  font-size: 11px;
+  text-align: center;
+}
+
+.cv-compare-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px 14px 18px;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.cv-split-pane {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--board-surface-hairline);
+  border-radius: 10px;
+  background: var(--board-surface-card);
+  overflow: hidden;
+}
+.cv-split-pane-headver {
+  border-color: color-mix(in srgb, var(--color-accent) 34%, var(--board-surface-hairline));
+}
+.cv-split-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--board-surface-hairline);
+  background: var(--board-surface-recessed);
+}
+.cv-split-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-ink-200);
+}
+.cv-split-tag-head {
+  color: var(--color-accent);
+}
+.cv-split-role {
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+}
+.cv-split-pane-body {
+  padding: 10px 12px;
+  overflow: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.cv-split-frame-wrap {
+  padding: 0;
+  min-height: 360px;
+  display: flex;
+}
+.cv-split-frame-wrap .canvas-frame {
+  width: 100%;
+  min-height: 360px;
+  flex: 1 1 auto;
+}
+.cv-split-img-wrap {
+  display: grid;
+  place-items: center;
+  background: var(--board-surface-recessed);
+}
+.cv-compare-img {
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+@media (max-width: 640px) {
+  .cv-compare-strip {
+    padding: 8px 12px;
+  }
+  .cv-compare-diff,
+  .cv-compare-split {
+    padding: 10px 12px 16px;
+  }
+  .cv-compare-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cv-split-frame-wrap,
+  .cv-split-frame-wrap .canvas-frame {
+    min-height: 260px;
+  }
+}
