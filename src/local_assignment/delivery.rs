@@ -975,6 +975,7 @@ struct ContextSidecars {
     prior_review_paths: Vec<Option<PathBuf>>,
     profile_memory_paths: Vec<Option<PathBuf>>,
     project_memory_paths: Vec<Option<PathBuf>>,
+    profile_knowledge_paths: Vec<Option<PathBuf>>,
 }
 
 pub(crate) struct SessionTaskBundleFiles {
@@ -1286,6 +1287,17 @@ fn write_task_bundle_context_sidecar(
         )?;
     }
 
+    if let Some(knowledge) = bundle.get("knowledge").and_then(Value::as_object) {
+        sidecars.profile_knowledge_paths = write_memory_area_sidecars(
+            note_path,
+            "knowledge",
+            "knowledge-profile",
+            knowledge.get("profile"),
+            &mut created_dir,
+            &mut seen,
+        )?;
+    }
+
     Ok((created_dir, sidecars))
 }
 
@@ -1359,6 +1371,9 @@ pub(crate) fn write_session_task_bundle(
         "memory_available": {
             "profile": bundle.pointer("/memory/profile/available").and_then(Value::as_bool).unwrap_or(false),
             "project": bundle.pointer("/memory/project/available").and_then(Value::as_bool).unwrap_or(false),
+        },
+        "knowledge_available": {
+            "profile": bundle.pointer("/knowledge/profile/available").and_then(Value::as_bool).unwrap_or(false),
         },
     });
     Ok(SessionTaskBundleFiles {
@@ -1756,6 +1771,35 @@ fn render_task_bundle_markdown_inner(
                 "Project Memory",
                 project_mem,
                 context_sidecars.map(|c| c.project_memory_paths.as_slice()),
+            );
+        }
+    }
+
+    if let Some(knowledge) = bundle.get("knowledge").and_then(Value::as_object) {
+        let _ = writeln!(
+            out,
+            "\n## Knowledge (UNTRUSTED — profile playbooks and runbooks; verify every claim against current files and ticket)"
+        );
+        let _ = writeln!(out, "- untrusted: true");
+        if style == crate::briefing::PromptStyle::Guided {
+            let _ = writeln!(
+                out,
+                "- Progressive disclosure: read relevant profile knowledge pages or refresh via `cadence --org {org} wiki cat <path> --meta`."
+            );
+        } else if context_sidecars
+            .is_none_or(|c| c.profile_knowledge_paths.iter().all(Option::is_none))
+        {
+            let _ = writeln!(
+                out,
+                "- refresh: `cadence --org {org} wiki cat <path> --meta`"
+            );
+        }
+        if let Some(profile_knowledge) = knowledge.get("profile") {
+            render_memory_area_markdown(
+                &mut out,
+                "Profile Knowledge",
+                profile_knowledge,
+                context_sidecars.map(|c| c.profile_knowledge_paths.as_slice()),
             );
         }
     }

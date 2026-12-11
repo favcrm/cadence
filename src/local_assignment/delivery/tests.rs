@@ -998,3 +998,83 @@ fn minimal_prompt_style_trims_bundle_and_kickoffs_while_keeping_contracts() {
     assert!(line_minimal.contains("SHA:<40-or-64-lowercase-hex>"));
     assert!(line_minimal.contains("cadence message result msg-1"));
 }
+
+#[test]
+fn render_task_bundle_renders_optional_profile_knowledge_and_sidecar() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_bundle = json!({
+        "schema_version": "cadence-task-bundle.v1",
+        "assignment_kind": "worker",
+        "assignment_id": "hla_know_base",
+        "organization_id": "org_1",
+        "project": "demo",
+        "issue_id": "CAD-3177",
+        "profile": {
+            "id": "ap_1",
+            "revision": 1,
+            "name": "developer",
+            "role": "developer",
+            "responsibilities": "Build cleanly",
+            "skills": [],
+            "model": "inherit"
+        },
+        "context": {
+            "project": { "key": "demo", "name": "Demo", "preset": "software", "goal": null },
+            "ticket": {
+                "id": "CAD-3177",
+                "title": "Knowledge test",
+                "status": "doing",
+                "priority": "P2",
+                "body": "Body",
+                "acceptance": { "done": 0, "total": 1 }
+            },
+            "company": { "available": false, "summary": null, "soul": null }
+        },
+        "skills": { "untrusted": true, "skills": [], "truncated": false },
+        "memory": {
+            "untrusted": true,
+            "profile": { "available": false, "reason": "no such wiki folder" },
+            "project": { "available": false, "reason": "no such wiki folder" }
+        },
+        "subagent_policy": {
+            "allowed": true,
+            "mode": "native_read_write",
+            "max_depth": 2,
+            "notes": "Worker may dispatch subagents"
+        }
+    });
+    let omitted =
+        write_session_task_bundle(dir.path(), "demo-org", "hla_know_base", &base_bundle).unwrap();
+    assert_eq!(
+        omitted.summary.pointer("/knowledge_available/profile"),
+        Some(&json!(false))
+    );
+    assert!(!fs::read_to_string(&omitted.path)
+        .unwrap()
+        .contains("## Knowledge"));
+
+    let mut with_knowledge = base_bundle.clone();
+    with_knowledge["assignment_id"] = json!("hla_know_full");
+    with_knowledge["knowledge"] = json!({
+        "untrusted": true,
+        "profile": {
+            "available": true,
+            "pages": [{
+                "path": "agents/ap_1/knowledge/playbook.md",
+                "rev": "rev_1",
+                "text": "Always inspect acceptance before editing."
+            }]
+        }
+    });
+    let saved = write_session_task_bundle(dir.path(), "demo-org", "hla_know_full", &with_knowledge)
+        .unwrap();
+    assert_eq!(
+        saved.summary.pointer("/knowledge_available/profile"),
+        Some(&json!(true))
+    );
+    let md = fs::read_to_string(&saved.path).unwrap();
+    assert!(md.contains("## Knowledge (UNTRUSTED"));
+    assert!(md.contains("Profile Knowledge"));
+    assert!(md.contains("agents/ap_1/knowledge/playbook.md"));
+    assert!(md.contains("knowledge-profile-"));
+}
