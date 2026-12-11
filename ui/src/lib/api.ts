@@ -566,6 +566,28 @@ export interface MemberAssistantMorningBriefSetRequest {
 
 export { ApiError } from "./apiError";
 
+export interface TenderReview {
+  reference: string;
+  revision: number;
+  status: "needs_input" | "stale" | "ready";
+  can_update: boolean;
+  actions: {
+    id: string;
+    kind: "rate" | "declaration" | "submission" | "payment" | "source";
+    status: "open" | "verified" | "stale";
+    label: string;
+    owner: string;
+    evidence: string;
+    source?: { path: string; rev: string };
+    line?: number;
+  }[];
+  files: { presentation: string; quotation: string; checklist: string };
+}
+
+export type TenderReviewCommand =
+  | { revision: number; action: "confirm_rate"; line: number; rate: string; evidence: string }
+  | { revision: number; action: "confirm_declaration"; file: string; signed: true };
+
 const conditional = new ConditionalGet(
   (input, init) => fetch(input, init),
   () => `${sessionKey() ?? ""}:${privateSessionGeneration()}`,
@@ -1137,6 +1159,23 @@ export const api = {
       project ? `/api/issues?project=${encodeURIComponent(project)}` : "/api/issues",
     ),
   issue: (id: string) => get<IssueDetail>(`/api/issues/${id}`),
+  tenderReview: (id: string) => usingPrivateOperation(undefined, async (op) => {
+    const response = await privateFetch(`/api/issues/${encodeURIComponent(id)}/tender-review`, {
+      headers: sessionHeaders(),
+      cache: "no-store",
+    }, op);
+    const body = await response.json().catch(() => null);
+    op.assertCurrent();
+    if (!response.ok) {
+      notifyPrivateSessionRequired(response.status, body, op);
+      throw new ApiError(errorMessage(body, `${response.status} ${response.statusText}`), response.status, {
+        code: refusedUpload(body, response.status, response.statusText).code,
+      });
+    }
+    return body as TenderReview;
+  }),
+  updateTenderReview: (id: string, command: TenderReviewCommand) =>
+    post<TenderReview>(`/api/issues/${encodeURIComponent(id)}/tender-review`, command),
   history: (id: string, limit = 10) =>
     get<{ id: string; history: IssueHistoryEntry[] }>(
       `/api/issues/${id}/history?limit=${limit}`,
