@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   type MemberAssistantMorningBrief,
@@ -171,6 +171,10 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [detail, setDetail] = useState<Routine | null>(null);
+  const [detailRefresh, setDetailRefresh] = useState(0);
+  const [detailRefreshing, setDetailRefreshing] = useState(false);
+  const [detailRefreshFailed, setDetailRefreshFailed] = useState(false);
+  const detailGeneration = useRef(0);
   const [busy, setBusy] = useState(false);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [repointThread, setRepointThread] = useState("");
@@ -313,26 +317,40 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   useEffect(() => {
     if (!openId || !canAccess) {
       setDetail(null);
+      setDetailRefreshing(false);
+      setDetailRefreshFailed(false);
       return;
     }
     let live = true;
-    routinesApi
-      .show(openId)
-      .then((res) => {
-        if (!live) return;
+    let timer: number | undefined;
+    let remaining = 3;
+    const generation = detailGeneration.current;
+    const refresh = () => {
+      setDetailRefreshing(true);
+      routinesApi.show(openId).then((res) => {
+        if (!live || generation !== detailGeneration.current) return;
         setDetail(res.routine);
-        syncRoutineEdits(res.routine);
-      })
-      .catch(() => {
-        if (!live) return;
+        setDetailRefreshing(false);
+        setDetailRefreshFailed(false);
+        if (res.routine.target_kind !== "reminder") syncRoutineEdits(res.routine);
+        if (res.routine.reminder_state === "posting" && remaining-- > 0) {
+          timer = window.setTimeout(refresh, 500);
+        }
+      }).catch(() => {
+        if (!live || generation !== detailGeneration.current) return;
         const fallback = routines?.find((item) => item.id === openId) ?? null;
-        setDetail(fallback);
-        if (fallback) syncRoutineEdits(fallback);
+        if (fallback && fallback.target_kind !== "reminder") syncRoutineEdits(fallback);
+        setDetail((current) => current?.id === openId && current.target_kind === "reminder" ? current : fallback);
+        setDetailRefreshing(false);
+        setDetailRefreshFailed(true);
       });
+    };
+    refresh();
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
-  }, [openId, canAccess, routines, syncRoutineEdits]);
+  }, [openId, canAccess, routines, detailRefresh, syncRoutineEdits]);
 
   const scheduled = useMemo(
     () => (routines ?? []).filter((r) => r.trigger_kind === "schedule" && !(c.personalAssistant && r.target_kind === "reminder")),
@@ -559,7 +577,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
     }
   };
 
-  const activeRoutine = detail ?? routines?.find((item) => item.id === openId) ?? null;
+  const activeRoutine = (detail?.id === openId ? detail : null) ?? routines?.find((item) => item.id === openId) ?? null;
 
   const approveRoutine = async (r: Routine) => {
     if (busy) return;
@@ -1702,7 +1720,22 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                   <div className="rtn-card-box">
                     <span className="slabel">{t(activeRoutine.target_kind === "reminder" ? "Reminder" : "What runs")}</span>
                     {activeRoutine.target_kind === "reminder" && <p className="text-label whitespace-pre-wrap break-words">{activeRoutine.reminder_text}</p>}
-                    {canMutate && activeRoutine.reminder_state && <ReminderControls routine={activeRoutine} onChange={(routine, action) => { if (action === "repeat") { setRoutines((items) => items ? [...items.filter((item) => item.id !== routine.id), routine] : [routine]); } else { setDetail(routine); setRoutines((items) => items?.map((item) => item.id === routine.id ? routine : item) ?? null); } }} />}
+                    {canMutate && activeRoutine.reminder_state && <ReminderControls routine={activeRoutine} refreshing={detailRefreshing || detailRefreshFailed} onChange={(routine, action) => {
+                      detailGeneration.current++;
+                      if (action === "repeat") {
+                        if (routine.id !== activeRoutine.id) setRoutines((items) => items ? [...items.filter((item) => item.id !== routine.id), routine] : [routine]);
+                      } else {
+                        setDetail(routine);
+                        setRoutines((items) => items?.map((item) => item.id === routine.id ? routine : item) ?? null);
+                      }
+                      setDetailRefreshing(true);
+                      setDetailRefresh((n) => n + 1);
+                    }} />}
+                    {activeRoutine.reminder_state && (activeRoutine.reminder_state === "posting" || detailRefreshFailed) && <button type="button" className="lnk" disabled={detailRefreshing} onClick={() => {
+                      detailGeneration.current++;
+                      setDetailRefreshing(true);
+                      setDetailRefresh((n) => n + 1);
+                    }}>{t("Check status")}</button>}
                     {activeRoutine.markdown_path && (
                       <dl className="space-y-1">
                         <div className="rtn-kv">

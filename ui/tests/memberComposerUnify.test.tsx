@@ -53,6 +53,14 @@ async function main(): Promise<void> {
       writable: true,
     });
   }
+  // Sequential lost-reply/reload fixture only; contention is covered in real Chrome.
+  Object.defineProperty(win.navigator, "locks", {
+    value: {
+      request: async <T,>(_name: string, optionsOrRun: LockOptions | (() => T), run?: () => T) =>
+        (typeof optionsOrRun === "function" ? optionsOrRun : run!)(),
+    },
+    configurable: true,
+  });
   Object.defineProperty(globalThis, "PointerEvent", { value: pointerCtor, configurable: true, writable: true });
   for (const name of ["addEventListener", "removeEventListener"]) {
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });

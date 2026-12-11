@@ -112,30 +112,58 @@ function canRepeat(state: Routine["reminder_state"]): boolean {
   return state === "posted" || state === "posted_late" || state === "missed" || state === "failed";
 }
 
-async function repeatRequest(routineId: string, schedule: ReminderSchedule): Promise<{ key: string; id: string } | null> {
+async function repeatRequest<T>(routineId: string, schedule: ReminderSchedule, send: (id: string) => Promise<T>, storageError: string): Promise<{ result: T } | null> {
   // Serialize explicit fields in a stable order; only the digest reaches storage.
   const normalized = "when" in schedule
     ? [schedule.text, "ticket_status", schedule.when.issueId, schedule.when.toStatus]
     : "at" in schedule
       ? [schedule.text, schedule.timezone, schedule.at]
       : [schedule.text, schedule.timezone, schedule.weekday, schedule.hour, schedule.minute];
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([routineId, normalized])));
-  const key = `cadence-reminder-repeat:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-  const storage = window.localStorage;
-  let id = storage.getItem(key);
-  if (id && !/^[a-f0-9]{32}$/.test(id)) throw new Error("Invalid reminder request");
-  if (!id && "at" in schedule && Date.parse(schedule.at) <= Date.now()) return null;
-  if (!id) {
-    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-    storage.setItem(key, id);
-    if (storage.getItem(key) !== id) throw new Error("Reminder request storage unavailable");
+  let key: string;
+  let locks: LockManager;
+  let storage: Storage;
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([routineId, normalized])));
+    key = `cadence-reminder-repeat:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+    locks = navigator.locks;
+    if (!locks) throw new Error();
+    storage = window.localStorage;
+  } catch {
+    throw new Error(storageError);
   }
-  return { key, id };
-}
-
-function clearRepeatRequest(request: { key: string; id: string }) {
-  const storage = window.localStorage;
-  if (storage.getItem(request.key) === request.id) storage.removeItem(request.key);
+  let cleanup: Promise<void> | undefined;
+  const result = await locks.request(`${key}:inflight`, { mode: "shared" }, async () => {
+    let id: string | null;
+    try {
+      id = await locks.request(key, () => {
+        let stored = storage.getItem(key);
+        if (stored && !/^[a-f0-9]{32}$/.test(stored)) throw new Error();
+        if (!stored && "at" in schedule && Date.parse(schedule.at) <= Date.now()) return null;
+        if (!stored) {
+          stored = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+          storage.setItem(key, stored);
+          if (storage.getItem(key) !== stored) throw new Error();
+        }
+        return stored;
+      });
+    } catch {
+      throw new Error(storageError);
+    }
+    if (!id) return null;
+    const value = await send(id);
+    // Queue cleanup while still holding the shared lock. It runs after every
+    // overlapping attempt has finished, before a later attempt can allocate.
+    cleanup = locks.request(`${key}:inflight`, async () => {
+      await locks.request(key, () => {
+        if (storage.getItem(key) === id) storage.removeItem(key);
+      });
+    });
+    return { result: value };
+  });
+  if (cleanup) {
+    try { await cleanup; } catch { throw new Error(storageError); }
+  }
+  return result;
 }
 
 export function ReminderControls({ routine, onChange, startEditing = false, refreshing = false }: {
@@ -155,7 +183,7 @@ export function ReminderControls({ routine, onChange, startEditing = false, refr
   const active = state === "scheduled" || state === "waiting";
   const completed = canRepeat(state);
   const locked = busy || refreshing || state === "posting";
-  const showDraft = draft && draftRepeat === completed && (active || completed || state === "posting");
+  const showDraft = draft && (state === "posting" || (draftRepeat === completed && (active || completed)));
   const openDraft = () => {
     setDraftRepeat(completed);
     setDraft(draftSchedule(routine.reminder_schedule));
@@ -165,30 +193,24 @@ export function ReminderControls({ routine, onChange, startEditing = false, refr
     if (locked) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      let request: { key: string; id: string } | undefined;
-      if (action === "repeat" && schedule) {
-        try {
-          const priorOrNew = await repeatRequest(routine.id, schedule);
-          if (priorOrNew === null) { setError(t("Choose a future date and time.")); return; }
-          request = priorOrNew;
-        } catch {
-          throw new Error(t("Cannot safely save this request. Check browser storage and try again."));
-        }
-      }
-      const response = await routinesApi.update(routine.id, { reminder: { action, ...(schedule ? { schedule } : {}), ...(request ? { request_id: request.id } : {}) } })
+      const update = (requestId?: string) => routinesApi.update(routine.id, { reminder: { action, ...(schedule ? { schedule } : {}), ...(requestId ? { request_id: requestId } : {}) } })
         .catch((error: unknown) => {
-          if (request && error instanceof ApiError && error.status === 409 && error.code === "reminder_cancelled") return null;
+          if (requestId && error instanceof ApiError && error.status === 409 && error.code === "reminder_cancelled") return null;
           throw error;
+        })
+        .then((response) => {
+          if (response && (response.ok !== true || !response.routine)) throw new Error(t("The result could not be confirmed. Check again before making another change."));
+          return response;
         });
-      if (response && (response.ok !== true || !response.routine)) throw new Error(t("The result could not be confirmed. Check again before making another change."));
-      if (request) {
-        try {
-          clearRepeatRequest(request);
-        } catch {
-          throw new Error(t("Cannot safely save this request. Check browser storage and try again."));
-        }
+      let response: { ok: boolean; routine: Routine } | null;
+      if (action === "repeat" && schedule) {
+        const attempt = await repeatRequest(routine.id, schedule, update, t("Cannot safely save this request. Check browser storage and try again."));
+        if (attempt === null) { setError(t("Choose a future date and time.")); return; }
+        response = attempt.result;
+      } else {
+        response = await update();
       }
-      if (response) onChange?.(response.routine, action);
+      onChange?.(response?.routine ?? routine, action);
       setDraft(null);
       setNotice(t(action === "repeat"
         ? response?.routine.reminder_state === "scheduled" || response?.routine.reminder_state === "waiting"
@@ -272,22 +294,26 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
   const [requested, setRequested] = useState(0);
   const [snapshot, setSnapshot] = useState<{ revision: string; routine: Routine | null } | null>(null);
   const refreshedDue = useRef<number | undefined>(undefined);
+  const generation = useRef(0);
   const revision = `${delivered ?? ""}/${requested}`;
+  const currentRevision = useRef(revision);
+  currentRevision.current = revision;
   const lookup = snapshot?.revision === revision ? snapshot : null;
   const routine = lookup ? lookup.routine : snapshot?.routine;
   useEffect(() => {
     let live = true;
     let timer: number | undefined;
+    const started = generation.current;
     let remaining = delivered ? 3 : 0;
     const refresh = () => {
       routinesApi.show(receipt.id).then((res) => {
-        if (!live) return;
+        if (!live || started !== generation.current || currentRevision.current !== revision) return;
         setSnapshot({ revision, routine: res.routine });
         if (res.routine.reminder_state === "posting" && remaining-- > 0) {
           timer = window.setTimeout(refresh, 500);
         }
       }).catch(() => {
-        if (live) setSnapshot({ revision, routine: null });
+        if (live && started === generation.current && currentRevision.current === revision) setSnapshot({ revision, routine: null });
       });
     };
     refresh();
@@ -337,7 +363,7 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
     {routine?.reminder_state && routine.reminder_schedule && <ReminderControls
       refreshing={!lookup}
       routine={routine}
-      onChange={(next, action) => { if (action !== "repeat") setSnapshot({ revision, routine: next }); }}
+      onChange={() => { generation.current++; setRequested((n) => n + 1); }}
     />}
     {routine && !routine.reminder_schedule && <p>{t("Reminder management is unavailable.")}</p>}
     {(state === "posting" || (state === "scheduled" && nextDue != null && nextDue > 0 && nextDue * 1000 <= Date.now())) &&
