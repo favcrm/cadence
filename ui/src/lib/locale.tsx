@@ -6624,6 +6624,8 @@ Object.assign(zhTW, {
   "Will create @{alias} and bind as default AI": "將建立 @{alias} 並綁定為預設 AI",
   "Bound ✓": "已綁定 ✓",
   "Bind existing @{alias}": "綁定現有 @{alias}",
+  "Recommended AI specialist": "推薦 AI 專員",
+  "Connect a specialist role so {app} has a dedicated default AI.": "連結專員角色，讓 {app} 擁有專屬預設 AI。",
   "Adding & binding…": "正在新增並綁定…",
   "Add & Bind @{alias}": "新增並綁定 @{alias}",
   "Skip — use without AI specialist": "略過 — 暫不使用 AI 專員",

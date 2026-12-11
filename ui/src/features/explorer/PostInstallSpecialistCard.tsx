@@ -5,14 +5,11 @@ import { privateReadsAllowed } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
 import type { AgentRole } from "../../lib/types";
 import AgentAvatar from "../agents/AgentAvatar";
-import { nextAlias } from "../agents/agentRoles";
+import {
+  matchSpecialistOptions,
+  type SpecialistMatchOption,
+} from "../agents/recommendedAppsSetup";
 import { workspaceApps } from "../workspace-apps/workspaceApps";
-
-interface SpecialistOption {
-  role: AgentRole;
-  existingProfile: { id: string; alias: string } | null;
-  suggestedAlias: string;
-}
 
 function errorText(error: unknown): string {
   if (error instanceof ApiError || error instanceof Error) return error.message;
@@ -35,7 +32,7 @@ export default function PostInstallSpecialistCard({
   onPaired?: (alias: string) => void;
 }) {
   const t = useTranslate();
-  const [options, setOptions] = useState<SpecialistOption[] | null>(null);
+  const [options, setOptions] = useState<SpecialistMatchOption[] | null>(null);
   const [createdByRole, setCreatedByRole] = useState<
     Record<string, { id: string; alias: string }>
   >({});
@@ -76,35 +73,15 @@ export default function PostInstallSpecialistCard({
           return;
         }
 
-        const matchingRoles = rolesPayload.roles.filter((role) =>
-          role.recommended_apps?.some(
-            (rec) => rec.default_bind && keys.includes(rec.app_key),
-          ),
+        const computed = matchSpecialistOptions(
+          rolesPayload.roles,
+          profileSummaries,
+          keys,
+          [
+            ...(agentsPayload?.agents ?? []).map((agent) => agent.alias),
+            ...(agentsPayload?.profiles ?? []).map((profile) => profile.alias),
+          ],
         );
-        if (matchingRoles.length === 0) {
-          setOptions([]);
-          return;
-        }
-
-        const taken = new Set<string>([
-          ...profileSummaries.map((profile) => profile.name),
-          ...(agentsPayload?.agents ?? []).map((agent) => agent.alias),
-          ...(agentsPayload?.profiles ?? []).map((profile) => profile.alias),
-        ]);
-
-        const computed: SpecialistOption[] = matchingRoles.map((role) => {
-          const existing = profileSummaries.find(
-            (profile) => profile.status === "active" && profile.catalogue === role.id,
-          );
-          const suggestedAlias = existing ? existing.name : nextAlias(role.id, taken);
-          if (!existing) taken.add(suggestedAlias);
-          return {
-            role,
-            existingProfile: existing ? { id: existing.id, alias: existing.name } : null,
-            suggestedAlias,
-          };
-        });
-
         setOptions(computed);
       } catch {
         if (!controller.signal.aborted) {

@@ -1337,3 +1337,93 @@ textarea.wa-prompt-input {
     transition: none;
   }
 }
+
+.wa-bound-status-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.wa-bound-status-row p {
+  margin: 0;
+}
+.wa-bound-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--color-ok) 38%, var(--color-ink-700));
+  background: color-mix(in srgb, var(--color-ok) 12%, var(--color-ink-900));
+  color: var(--color-ink-100);
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+.wa-bound-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--color-ok);
+  flex: none;
+}
+.wa-specialist-card {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, var(--color-ink-700));
+  background: color-mix(in srgb, var(--color-accent) 6%, var(--color-ink-900));
+}
+.wa-specialist-card-head {
+  display: grid;
+  gap: 0.15rem;
+}
+.wa-specialist-card-head strong {
+  font-size: var(--text-label);
+  color: var(--color-ink-100);
+  font-weight: 600;
+}
+.wa-specialist-card-head p {
+  margin: 0;
+  font-size: var(--text-micro);
+}
+.wa-specialist-list {
+  display: grid;
+  gap: 0.5rem;
+}
+.wa-specialist-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-850);
+}
+.wa-specialist-id {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+.wa-specialist-copy {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.wa-specialist-copy strong {
+  font-size: var(--text-label);
+  color: var(--color-ink-100);
+  font-weight: 600;
+}
+.wa-specialist-copy small {
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+  line-height: 1.35;
+}
+.wa-specialist-action {
+  flex: none;
+}

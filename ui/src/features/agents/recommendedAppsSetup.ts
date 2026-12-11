@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "../../lib/apiError";
 import { resources } from "../../lib/resources";
-import type { RoleRecommendedApp } from "../../lib/types";
+import type { AgentRole, RoleRecommendedApp } from "../../lib/types";
+import { nextAlias } from "./agentRoles";
 import { loadPublicApp, loadPublicVersions, selectedRelease } from "../explorer/publicDirectory";
 import {
   appExplorer,
@@ -336,4 +337,46 @@ export async function installRecommendedApp(
       bindError: errorMessage(bindError),
     };
   }
+}
+
+export interface SpecialistMatchOption {
+  role: AgentRole;
+  existingProfile: { id: string; alias: string } | null;
+  suggestedAlias: string;
+}
+
+/** Matches specialist roles whose `recommended_apps` declares `default_bind: true` for any key in `appKeys`. */
+export function matchSpecialistOptions(
+  roles: readonly AgentRole[] | null | undefined,
+  profileSummaries: readonly {
+    id: string;
+    name: string;
+    status: string;
+    catalogue: string | null;
+  }[],
+  appKeys: readonly string[],
+  extraTaken: Iterable<string> = [],
+): SpecialistMatchOption[] {
+  const keys = appKeys.filter(Boolean);
+  if (!roles || keys.length === 0) return [];
+  const matchingRoles = roles.filter((role) =>
+    role.recommended_apps?.some((rec) => rec.default_bind && keys.includes(rec.app_key)),
+  );
+  if (matchingRoles.length === 0) return [];
+  const taken = new Set<string>([
+    ...profileSummaries.map((profile) => profile.name),
+    ...extraTaken,
+  ]);
+  return matchingRoles.map((role) => {
+    const existing = profileSummaries.find(
+      (profile) => profile.status === "active" && profile.catalogue === role.id,
+    );
+    const suggestedAlias = existing ? existing.name : nextAlias(role.id, taken);
+    if (!existing) taken.add(suggestedAlias);
+    return {
+      role,
+      existingProfile: existing ? { id: existing.id, alias: existing.name } : null,
+      suggestedAlias,
+    };
+  });
 }

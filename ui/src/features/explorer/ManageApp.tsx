@@ -569,7 +569,7 @@ export default function ManageApp({
         {appAgentSession && !removed && !off && inst.install_id === installId &&
           (inst.state === undefined || inst.state === "active") &&
           (inst.approved === true || inst.approval?.state === "approved") &&
-          <AppAgentSettings key={appAgentSession} installId={installId} installedDigest={inst.digest} busy={applying || removing || restoring} />}
+          <AppAgentSettings key={appAgentSession} installId={installId} appName={inst.name} installedDigest={inst.digest} busy={applying || removing || restoring} />}
         {hosted && isOp && appAgentSession && !removed && !off && inst.install_id === installId &&
           (inst.state === undefined || inst.state === "active") &&
           (inst.approved === true || inst.approval?.state === "approved") &&
