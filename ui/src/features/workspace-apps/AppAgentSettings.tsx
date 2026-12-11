@@ -6,7 +6,7 @@ import { resources } from "../../lib/resources";
 import type { AgentRole } from "../../lib/types";
 import Button from "../../ui/Button";
 import AgentAvatar from "../agents/AgentAvatar";
-import { matchSpecialistOptions } from "../agents/recommendedAppsSetup";
+import { errorMessage, matchSpecialistOptions } from "../agents/recommendedAppsSetup";
 import {
   workspaceApps,
   type AgentProfileSummary,
@@ -20,12 +20,8 @@ type Snapshot = {
   profiles: Map<string, string>;
   profileSummaries: AgentProfileSummary[];
   roles: AgentRole[];
+  extraTaken: string[];
 };
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError || error instanceof Error) return error.message;
-  return String(error);
-}
 
 function buildProfilesMap(summaries: readonly AgentProfileSummary[]): Map<string, string> {
   const profiles = new Map<string, string>();
@@ -80,6 +76,7 @@ export function AppAgentSettings({
       setSnapshot(null);
       setDraft(undefined);
       setNotice(null);
+      setCreatedByRole({});
       setPairError(null);
       setPairBusyRoleId(null);
       setFailure("sign-in");
@@ -91,10 +88,15 @@ export function AppAgentSettings({
       try {
         // Read the private binding first; a host that doesn't offer it need not read the roster.
         const binding = await workspaceApps.appAgent(installId, controller.signal);
-        const [profileSummaries, rolesPayload] = await Promise.all([
+        const [profileSummaries, rolesPayload, agentsPayload] = await Promise.all([
           workspaceApps.activeAgentProfileSummaries(controller.signal),
           appName ? api.agentRoles().catch(() => null) : Promise.resolve(null),
+          appName ? api.agents().catch(() => null) : Promise.resolve(null),
         ]);
+        const extraTaken = [
+          ...(agentsPayload?.agents ?? []).map((agent) => agent.alias),
+          ...(agentsPayload?.profiles ?? []).map((profile) => profile.alias),
+        ];
         if (!controller.signal.aborted) {
           setSnapshot({
             installedDigest,
@@ -102,6 +104,7 @@ export function AppAgentSettings({
             profiles: buildProfilesMap(profileSummaries),
             profileSummaries,
             roles: rolesPayload?.roles ?? [],
+            extraTaken,
           });
         }
       } catch (error) {
@@ -142,7 +145,12 @@ export function AppAgentSettings({
   const isBound = Boolean(binding?.agent && !binding.stale);
   const specialistOptions = useMemo(() => {
     if (!snapshot || !appName || isBound) return [];
-    return matchSpecialistOptions(snapshot.roles, snapshot.profileSummaries, [appName]);
+    return matchSpecialistOptions(
+      snapshot.roles,
+      snapshot.profileSummaries,
+      [appName],
+      snapshot.extraTaken,
+    );
   }, [appName, isBound, snapshot]);
 
   async function save() {
@@ -185,13 +193,15 @@ export function AppAgentSettings({
     }
   }
 
-  async function bindSpecialist(profile: { id: string; alias: string }) {
-    if (!snapshot) return;
+  async function bindSpecialist(profile: { id: string; alias: string }, signal: AbortSignal) {
+    if (!snapshot || signal.aborted) return;
     const updatedBinding = await workspaceApps.setAppAgent(
       installId,
       snapshot.binding,
       profile.id,
+      signal,
     );
+    if (signal.aborted) return;
     setSnapshot((prev) => (prev ? { ...prev, binding: updatedBinding } : prev));
     setDraft(undefined);
     setNotice("saved");
@@ -201,13 +211,16 @@ export function AppAgentSettings({
     role: AgentRole,
     existing: { id: string; alias: string },
   ) {
-    if (!snapshot || pending || busy || pairBusyRoleId !== null) return;
+    if (!snapshot || pending || busy || pairBusyRoleId !== null || inFlight.current) return;
+    const controller = new AbortController();
+    inFlight.current = controller;
     setPairBusyRoleId(role.id);
     setPairError(null);
     setNotice(null);
     try {
-      await bindSpecialist(existing);
+      await bindSpecialist(existing, controller.signal);
     } catch (error) {
+      if (controller.signal.aborted) return;
       if (error instanceof ApiError && [401, 403].includes(error.status)) {
         setFailure(error.status === 401 ? "sign-in" : "unavailable");
         return;
@@ -219,15 +232,22 @@ export function AppAgentSettings({
       setPairError(
         t("Could not bind @{alias} as default AI: {reason}.")
           .replace("{alias}", () => existing.alias)
-          .replace("{reason}", () => errorText(error)),
+          .replace("{reason}", () => errorMessage(error)),
       );
     } finally {
-      setPairBusyRoleId(null);
+      if (inFlight.current === controller) {
+        inFlight.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setPairBusyRoleId(null);
+      }
     }
   }
 
   async function handleCreateAndBind(role: AgentRole, aliasToCreate: string) {
-    if (!snapshot || pending || busy || pairBusyRoleId !== null) return;
+    if (!snapshot || pending || busy || pairBusyRoleId !== null || inFlight.current) return;
+    const controller = new AbortController();
+    inFlight.current = controller;
     setPairBusyRoleId(role.id);
     setPairError(null);
     setNotice(null);
@@ -237,6 +257,7 @@ export function AppAgentSettings({
         alias: aliasToCreate,
         catalogue: role.id,
       });
+      if (controller.signal.aborted) return;
       created = { id: result.profile.id, alias: result.profile.alias };
       const createdProfile = created;
       setCreatedByRole((prev) => ({ ...prev, [role.id]: createdProfile }));
@@ -261,8 +282,9 @@ export function AppAgentSettings({
       });
       void resources.agents.refresh();
 
-      await bindSpecialist(created);
+      await bindSpecialist(created, controller.signal);
     } catch (error) {
+      if (controller.signal.aborted) return;
       if (error instanceof ApiError && [401, 403].includes(error.status)) {
         setFailure(error.status === 401 ? "sign-in" : "unavailable");
         return;
@@ -271,7 +293,7 @@ export function AppAgentSettings({
         setNotice("conflict");
         setReload((count) => count + 1);
       }
-      const reason = errorText(error);
+      const reason = errorMessage(error);
       setPairError(
         created
           ? t("Added @{alias}, but could not bind it as default AI: {reason}.")
@@ -282,7 +304,12 @@ export function AppAgentSettings({
               .replace("{reason}", () => reason),
       );
     } finally {
-      setPairBusyRoleId(null);
+      if (inFlight.current === controller) {
+        inFlight.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setPairBusyRoleId(null);
+      }
     }
   }
 

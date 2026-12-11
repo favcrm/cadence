@@ -219,6 +219,8 @@ async function main() {
     "Install & Bind",
     "Install all primary ({count})",
     "Set as default AI",
+    "Binding…",
+    "Pre-filled for the role. Edit or keep as is.",
     "Connected ✓",
     "Installed ✓",
     "Do this later",

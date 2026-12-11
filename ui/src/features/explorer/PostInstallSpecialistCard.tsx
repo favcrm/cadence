@@ -1,20 +1,16 @@
 import { useEffect, useState } from "react";
-import { api, ApiError } from "../../lib/api";
+import { api } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import { privateReadsAllowed } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
 import type { AgentRole } from "../../lib/types";
 import AgentAvatar from "../agents/AgentAvatar";
 import {
+  errorMessage,
   matchSpecialistOptions,
   type SpecialistMatchOption,
 } from "../agents/recommendedAppsSetup";
 import { workspaceApps } from "../workspace-apps/workspaceApps";
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError || error instanceof Error) return error.message;
-  return String(error);
-}
 
 /** Generic post-install companion card offering 1-click pairing of matching
  *  workspace AI specialists after a fresh catalog app install completes. */
@@ -107,11 +103,15 @@ export default function PostInstallSpecialistCard({
 
   const bindProfile = async (roleId: string, profile: { id: string; alias: string }) => {
     const current = await workspaceApps.appAgent(installId);
+    let boundAlias = profile.alias;
     if (!current.agent || current.stale) {
-      await workspaceApps.setAppAgent(installId, current, profile.id);
+      const updated = await workspaceApps.setAppAgent(installId, current, profile.id);
+      boundAlias = updated.agent?.name ?? profile.alias;
+    } else {
+      boundAlias = current.agent.name;
     }
-    setBoundRole({ roleId, alias: profile.alias });
-    onPaired?.(profile.alias);
+    setBoundRole({ roleId, alias: boundAlias });
+    onPaired?.(boundAlias);
   };
 
   const handleBindExisting = async (
@@ -131,7 +131,7 @@ export default function PostInstallSpecialistCard({
         ...prev,
         [role.id]: t("Could not bind @{alias} as default AI: {reason}.")
           .replace("{alias}", () => existing.alias)
-          .replace("{reason}", () => errorText(error)),
+          .replace("{reason}", () => errorMessage(error)),
       }));
     } finally {
       setBusyRoleId(null);
@@ -156,7 +156,7 @@ export default function PostInstallSpecialistCard({
       void resources.agents.refresh();
       await bindProfile(role.id, created);
     } catch (error) {
-      const reason = errorText(error);
+      const reason = errorMessage(error);
       setRowErrors((prev) => ({
         ...prev,
         [role.id]: created

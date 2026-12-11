@@ -187,6 +187,7 @@ async function testRecommendedSpecialistActions(
     profiles: [
       { id: "keeper", name: "Bookkeeper", status: "active", revision: 1, catalogue: null as string | null },
     ],
+    extraAgents: [] as Array<{ alias: string }>,
     boundProfile: null as { id: string; name: string; status: "active"; revision: number } | null,
     revision: 0,
     createCalls: 0,
@@ -230,6 +231,9 @@ async function testRecommendedSpecialistActions(
           },
         ],
       });
+    }
+    if (url === "/api/agents" && method === "GET") {
+      return json({ agents: tracker.extraAgents, profiles: [] });
     }
     if (url === "/api/agent-profiles" && method === "GET") {
       return json({ profiles: tracker.profiles });
@@ -339,7 +343,19 @@ async function testRecommendedSpecialistActions(
     "Shows @accountant-lead bound chip after binding existing profile",
   );
 
+  // 3. Non-profile agent alias from /api/agents (`accountant-1`) avoids alias collision -> suggests @accountant-2.
+  tracker.boundProfile = null;
+  tracker.profiles = [];
+  tracker.extraAgents = [{ alias: "accountant-1" }];
+  await render("owner-spec-3", true, true);
+  const collisionCreateBtn = selector()?.querySelector<HTMLButtonElement>('[data-app-agent-action="create-bind"][data-role-id="accountant"]');
+  assertFn(
+    collisionCreateBtn?.textContent?.includes("Add & Bind @accountant-2"),
+    "Avoids collision with non-profile registered agent alias from /api/agents",
+  );
+
   for (const label of [
+    "Binding…",
     "Recommended AI specialist",
     "Connect a specialist role so {app} has a dedicated default AI.",
   ]) {

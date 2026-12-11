@@ -140,6 +140,7 @@ async function testReleasePanelGenericPostInstallPair(): Promise<void> {
     bindCalls: 0,
     bindBody: null as Record<string, unknown> | null,
     failFirstBind: false,
+    alreadyBoundOnClick: null as { id: string; name: string } | null,
     existingProfiles: [] as Array<{ id: string; name: string; status: "active"; catalogue: string | null }>,
     boundAgent: null as { profile_id: string; profile_revision: number; profile: { id: string; name: string; revision: number; status: "active" } } | null,
   };
@@ -244,12 +245,21 @@ async function testReleasePanelGenericPostInstallPair(): Promise<void> {
     }
     const agentMatch = url.match(/\/api\/app-installations\/install_([^/]+)\/agent$/);
     if (agentMatch && method === "GET") {
+      const current = tracker.boundAgent ?? (tracker.alreadyBoundOnClick && tracker.createCalls === 0
+        ? null
+        : tracker.alreadyBoundOnClick
+          ? {
+              profile_id: tracker.alreadyBoundOnClick.id,
+              profile_revision: 1,
+              profile: { id: tracker.alreadyBoundOnClick.id, name: tracker.alreadyBoundOnClick.name, revision: 1, status: "active" as const },
+            }
+          : null);
       return jsonResponse({
         install_id: `install_${agentMatch[1]}`,
         digest,
-        revision: tracker.boundAgent ? 1 : 0,
+        revision: current ? 1 : 0,
         stale: false,
-        agent: tracker.boundAgent,
+        agent: current,
       });
     }
     if (agentMatch && method === "POST") {
@@ -457,8 +467,47 @@ async function testReleasePanelGenericPostInstallPair(): Promise<void> {
     );
     assertEq(tracker.bindCalls, 0, "Skip leaves app unbound");
 
+    // 3. When an active agent was already bound between open and click, reports current.agent.name.
+    resetPrivateSession();
+    allowPrivateReads();
+    tracker.boundAgent = null;
+    tracker.createCalls = 0;
+    tracker.bindCalls = 0;
+    tracker.existingProfiles = [];
+    tracker.alreadyBoundOnClick = { id: "prof_other_wa", name: "existing-owner-wa" };
+    React.act(() => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await renderFor("waba", "WhatsApp Business");
+    await React.act(async () => {
+      buttonWith("Review & install")!.click();
+      await flushUi();
+    });
+    await React.act(async () => {
+      buttonWith("Install 0.9.0")!.click();
+      await flushUi();
+    });
+    const pairCard3 = container.querySelector('[data-post-install-pair="install_waba"]');
+    const addBind3 = pairCard3?.querySelector(
+      '[data-pair-action="create-bind"][data-pair-role="whatsapp-cs"]',
+    ) as HTMLButtonElement;
+    // Simulate another owner binding `existing-owner-wa` right before user clicks Add & Bind:
+    tracker.createCalls = 1;
+    await React.act(async () => {
+      addBind3.click();
+      await flushUi();
+    });
+    assertEq(tracker.bindCalls, 0, "does not overwrite already-bound active agent");
+    assert(
+      pairCard3?.textContent?.includes("Default AI set to @existing-owner-wa") ?? false,
+      "reports current.agent.name when active agent is already bound",
+    );
+    tracker.alreadyBoundOnClick = null;
+
     // Check translations for new Step 2 explorer keys
     for (const label of [
+      "Binding…",
       "Pair an AI Specialist",
       "Default AI set to @{alias}.",
       "Optionally connect a specialist to handle {title} automatically.",
