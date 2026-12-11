@@ -1288,3 +1288,27 @@
   margin: 0;
   color: var(--color-ink-200);
 }
+
+.wa-section-icon--warn {
+  color: var(--color-warn);
+  background: color-mix(in srgb, var(--color-warn) 10%, var(--color-ink-900));
+}
+
+.wa-agent-status-card.is-empty,
+.wa-agent-status-card.is-unbound {
+  border-color: color-mix(in srgb, var(--color-warn) 38%, var(--color-ink-700));
+}
+
+.wa-agent-status-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wa-agent-status-title-row h3 {
+  margin: 0;
+  font-size: var(--text-cardtitle);
+  font-weight: 600;
+  color: var(--color-ink-100);
+}

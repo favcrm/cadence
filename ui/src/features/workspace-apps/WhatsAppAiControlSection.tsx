@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState, type MouseEvent } from "react";
 import Button from "../../ui/Button";
 import { IconCheck, IconLock, IconRefresh, IconThreads, IconWarning } from "../../ui/icons";
 import { ApiError } from "../../lib/apiError";
 import { useTranslate } from "../../lib/locale";
+import { navigate } from "../../lib/useLocation";
+import {
+  workspaceApps,
+  type AgentProfileSummary,
+  type AppAgentSelection,
+} from "./workspaceApps";
 import {
   deleteWabaAiRule,
   readWabaAiControlState,
@@ -22,6 +28,32 @@ import {
 } from "./whatsappSettings";
 
 export type WhatsAppSettingsTab = "ai" | "connection" | "debug";
+
+const HIRE_WHATSAPP_CS_HREF = "/agents?recruit=1&role=whatsapp-cs";
+
+type AppAgentReadState =
+  | { supported: true; selection: AppAgentSelection }
+  | { supported: false };
+
+function isProfileRequiredError(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "waba_agent_profile_required";
+}
+
+function handleSpaNavigation(href: string) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    ) {
+      return;
+    }
+    event.preventDefault();
+    navigate(href);
+  };
+}
 
 const MODE_OPTIONS: ReadonlyArray<{ value: WabaChatMode; label: string; hint: string }> = [
   { value: "auto", label: "Auto-Reply", hint: "Replies automatically from grounded FAQs; escalates unknowns." },
@@ -88,6 +120,11 @@ export default function WhatsAppAiControlSection({
   const [state, setState] = useState<WabaAiControlState | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorCode, setLoadErrorCode] = useState<string | null>(null);
+  const [appAgentState, setAppAgentState] = useState<AppAgentReadState | null>(null);
+  const [profileSummaries, setProfileSummaries] = useState<AgentProfileSummary[] | null>(null);
+  const [wabaProfileRequired, setWabaProfileRequired] = useState(false);
+  const [bindingBusy, setBindingBusy] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -128,14 +165,54 @@ export default function WhatsAppAiControlSection({
   const refreshAiState = useCallback(
     async (signal?: AbortSignal) => {
       try {
-        const next = await readWabaAiControlState(installId, signal);
+        const [aiResult, agentResult, profilesResult] = await Promise.allSettled([
+          readWabaAiControlState(installId, signal),
+          workspaceApps.appAgent(installId, signal),
+          workspaceApps.activeAgentProfileSummaries(signal),
+        ]);
         if (signal?.aborted) return;
+
+        if (agentResult.status === "fulfilled") {
+          setAppAgentState({ supported: true, selection: agentResult.value });
+        } else {
+          setAppAgentState({ supported: false });
+        }
+
+        if (profilesResult.status === "fulfilled") {
+          setProfileSummaries(profilesResult.value);
+        } else {
+          setProfileSummaries(null);
+        }
+
+        if (aiResult.status === "rejected") {
+          const err = aiResult.reason;
+          if (isProfileRequiredError(err)) {
+            setLoadErrorCode("waba_agent_profile_required");
+            setWabaProfileRequired(true);
+            setLoadError(
+              t(
+                "Add and bind a WhatsApp AI specialist (@whatsapp-cs) before enabling WhatsApp AI auto-reply.",
+              ),
+            );
+          } else {
+            setLoadErrorCode(err instanceof ApiError ? (err.code ?? null) : null);
+            setLoadError(formatErr(err, t("Could not load AI Agent settings.")));
+          }
+          return;
+        }
+
+        const next = aiResult.value;
         setState(next);
         setLoadError(null);
+        setLoadErrorCode(null);
+        if (
+          agentResult.status === "fulfilled" &&
+          agentResult.value.agent !== null &&
+          !agentResult.value.stale
+        ) {
+          setWabaProfileRequired(false);
+        }
         if (next) syncPolicyDraft(next);
-      } catch (err) {
-        if (signal?.aborted) return;
-        setLoadError(formatErr(err, t("Could not load AI Agent settings.")));
       } finally {
         if (!signal?.aborted) setLoaded(true);
       }
@@ -163,6 +240,10 @@ export default function WhatsAppAiControlSection({
     setLoaded(false);
     setState(null);
     setLoadError(null);
+    setLoadErrorCode(null);
+    setAppAgentState(null);
+    setProfileSummaries(null);
+    setWabaProfileRequired(false);
     setNotice(null);
     setActionError(null);
     setDebugStatus(null);
@@ -184,7 +265,59 @@ export default function WhatsAppAiControlSection({
     return null;
   }
 
+  const renderMissingAgentCard = (alertMessage?: string) => (
+    <section
+      className="wa-conn-card wa-agent-status-card is-empty"
+      data-waba-agent-status="missing"
+    >
+      <div className="wa-conn-head">
+        <div className="wa-conn-identity">
+          <span className="wa-section-icon wa-section-icon--warn" aria-hidden="true">
+            <IconWarning size={18} />
+          </span>
+          <div className="wa-conn-identity-text">
+            <div className="wa-agent-status-title-row">
+              <h3>{t("Add a WhatsApp AI specialist (@whatsapp-cs)")}</h3>
+              <span className="wa-badge warn">{t("No WABA agent profile")}</span>
+            </div>
+            <p>
+              {alertMessage ??
+                t(
+                  "WhatsApp AI auto-reply requires a dedicated WhatsApp CS Agent profile rather than your Personal Assistant.",
+                )}
+            </p>
+          </div>
+        </div>
+        <div className="wa-conn-head-right">
+          {isOwner ? (
+            <a
+              className="btn btn-primary btn-sm"
+              href={HIRE_WHATSAPP_CS_HREF}
+              onClick={handleSpaNavigation(HIRE_WHATSAPP_CS_HREF)}
+            >
+              {t("Add @whatsapp-cs")}
+            </a>
+          ) : (
+            <span className="wa-badge muted">
+              {t("Ask a workspace owner to add @whatsapp-cs in Agents.")}
+            </span>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+
   if (loadError && !state) {
+    if (loadErrorCode === "waba_agent_profile_required") {
+      return (
+        <section className="wa-ai-stack" aria-labelledby={headingId}>
+          <h2 id={headingId} className="sr-only">
+            {t("AI Agent & Auto-Response")}
+          </h2>
+          {renderMissingAgentCard(loadError)}
+        </section>
+      );
+    }
     return (
       <section className="wa-conn-card wa-ai-card" aria-labelledby={headingId}>
         <div className="wa-feedback" data-tone="warn" role="status">
@@ -203,6 +336,37 @@ export default function WhatsAppAiControlSection({
   const anyAutoReplyTool = state.routines.some((r) => r.auto_reply_tool_enabled);
   const gapPause = state.pauses.find((p) => p.reason === "knowledge_gap") ?? null;
 
+  const reportAiError = (err: unknown, fallback: string, setter: (msg: string | null) => void) => {
+    if (isProfileRequiredError(err)) {
+      setWabaProfileRequired(true);
+      setter(
+        t(
+          "Add and bind a WhatsApp AI specialist (@whatsapp-cs) before enabling WhatsApp AI auto-reply.",
+        ),
+      );
+      return;
+    }
+    setter(formatErr(err, fallback));
+  };
+
+  const handleBindAgent = async (profileId: string) => {
+    if (!isOwner || bindingBusy || !appAgentState?.supported) return;
+    setBindingBusy(true);
+    setActionError(null);
+    setNotice(null);
+    try {
+      await workspaceApps.setAppAgent(installId, appAgentState.selection, profileId);
+      setWabaProfileRequired(false);
+      await refreshAiState();
+      setNotice(t("WhatsApp AI specialist bound."));
+      onChanged?.();
+    } catch (err) {
+      reportAiError(err, t("Could not bind WhatsApp AI specialist."), setActionError);
+    } finally {
+      setBindingBusy(false);
+    }
+  };
+
   const handleModeChange = async (mode: WabaChatMode) => {
     if (!isOwner || busy !== null) return;
     setBusy(`mode:${mode}`);
@@ -214,7 +378,7 @@ export default function WhatsAppAiControlSection({
       setNotice(t("Reply mode updated."));
       onChanged?.();
     } catch (err) {
-      setActionError(formatErr(err, t("Could not update reply mode.")));
+      reportAiError(err, t("Could not update reply mode."), setActionError);
     } finally {
       setBusy(null);
     }
@@ -236,7 +400,7 @@ export default function WhatsAppAiControlSection({
       setNotice(t("Unknown-question escalation policy saved."));
       onChanged?.();
     } catch (err) {
-      setActionError(formatErr(err, t("Could not save escalation policy.")));
+      reportAiError(err, t("Could not save escalation policy."), setActionError);
     } finally {
       setBusy(null);
     }
@@ -254,7 +418,7 @@ export default function WhatsAppAiControlSection({
       setNotice(t("AI auto-reply resumed for chat."));
       onChanged?.();
     } catch (err) {
-      setActionError(formatErr(err, t("Could not resume AI for chat.")));
+      reportAiError(err, t("Could not resume AI for chat."), setActionError);
     } finally {
       setBusy(null);
     }
@@ -277,7 +441,7 @@ export default function WhatsAppAiControlSection({
       setNotice(t("Chat override saved."));
       onChanged?.();
     } catch (err) {
-      setActionError(formatErr(err, t("Could not save chat rule.")));
+      reportAiError(err, t("Could not save chat rule."), setActionError);
     } finally {
       setBusy(null);
     }
@@ -294,7 +458,7 @@ export default function WhatsAppAiControlSection({
       setNotice(t("Chat override removed."));
       onChanged?.();
     } catch (err) {
-      setActionError(formatErr(err, t("Could not delete chat rule.")));
+      reportAiError(err, t("Could not delete chat rule."), setActionError);
     } finally {
       setBusy(null);
     }
@@ -326,7 +490,7 @@ export default function WhatsAppAiControlSection({
       setDebugLastResult(result);
       await Promise.all([refreshAiState(), refreshDebug()]);
     } catch (err) {
-      setDebugError(formatErr(err, t("Debug trigger failed.")));
+      reportAiError(err, t("Debug trigger failed."), setDebugError);
     } finally {
       setDebugBusy(null);
     }
@@ -696,6 +860,15 @@ export default function WhatsAppAiControlSection({
             <div className="wa-feedback" data-tone="bad" role="alert">
               <IconWarning size={15} className="wa-feedback-icon" />
               <span className="wa-feedback-text">{debugError}</span>
+              {wabaProfileRequired && (
+                <a
+                  className="btn btn-sm"
+                  href={HIRE_WHATSAPP_CS_HREF}
+                  onClick={handleSpaNavigation(HIRE_WHATSAPP_CS_HREF)}
+                >
+                  {t("Add @whatsapp-cs")}
+                </a>
+              )}
             </div>
           )}
 
@@ -877,12 +1050,139 @@ export default function WhatsAppAiControlSection({
     );
   }
 
+  const boundAgent =
+    appAgentState?.supported && !appAgentState.selection.stale
+      ? appAgentState.selection.agent
+      : null;
+  const activeWhatsappProfile =
+    profileSummaries?.find((p) => p.status === "active" && p.catalogue === "whatsapp-cs") ?? null;
+  const boundProfile = boundAgent
+    ? profileSummaries?.find((p) => p.id === boundAgent.id) ?? null
+    : null;
+  const noWabaProfile =
+    wabaProfileRequired ||
+    (profileSummaries !== null && !activeWhatsappProfile && !boundAgent) ||
+    (appAgentState?.supported === true && !boundAgent && !activeWhatsappProfile && !activeRoutine);
+
+  const renderWabaAgentStatusCard = () => {
+    if (boundAgent) {
+      const manageHref = `/apps/manage/${encodeURIComponent(installId)}`;
+      return (
+        <section
+          className="wa-conn-card wa-agent-status-card is-bound"
+          data-waba-agent-status="bound"
+        >
+          <div className="wa-conn-head">
+            <div className="wa-conn-identity">
+              <span className="wa-section-icon" aria-hidden="true">
+                <IconCheck size={18} />
+              </span>
+              <div className="wa-conn-identity-text">
+                <div className="wa-agent-status-title-row">
+                  <h3>{t("WhatsApp AI specialist")}</h3>
+                  <span className="wa-badge ok">{t("Bound")}</span>
+                </div>
+                <p>
+                  @{boundAgent.name}
+                  {boundProfile?.catalogue === "whatsapp-cs"
+                    ? " · @whatsapp-cs"
+                    : activeRoutine
+                      ? ` · ${activeRoutine.name}`
+                      : ""}
+                </p>
+              </div>
+            </div>
+            {isOwner && (
+              <div className="wa-conn-head-right">
+                <a
+                  className="btn btn-secondary btn-sm"
+                  href={manageHref}
+                  onClick={handleSpaNavigation(manageHref)}
+                >
+                  {t("Manage agent")}
+                </a>
+              </div>
+            )}
+          </div>
+        </section>
+      );
+    }
+
+    if (activeWhatsappProfile) {
+      const manageHref = `/apps/manage/${encodeURIComponent(installId)}`;
+      return (
+        <section
+          className="wa-conn-card wa-agent-status-card is-unbound"
+          data-waba-agent-status="unbound"
+        >
+          <div className="wa-conn-head">
+            <div className="wa-conn-identity">
+              <span className="wa-section-icon wa-section-icon--warn" aria-hidden="true">
+                <IconWarning size={18} />
+              </span>
+              <div className="wa-conn-identity-text">
+                <div className="wa-agent-status-title-row">
+                  <h3>{t("No specialist bound to WhatsApp")}</h3>
+                  <span className="wa-badge warn">{t("Unassigned")}</span>
+                </div>
+                <p>
+                  {t(
+                    "@{name} is ready in your workspace. Bind it as the default WhatsApp AI agent so auto-replies use your CS specialist instead of Personal Assistant.",
+                  ).replace("{name}", () => activeWhatsappProfile.name)}
+                </p>
+              </div>
+            </div>
+            {isOwner && (
+              <div className="wa-conn-head-right">
+                {appAgentState?.supported ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    loading={bindingBusy}
+                    disabled={busy !== null || bindingBusy}
+                    onClick={() => void handleBindAgent(activeWhatsappProfile.id)}
+                  >
+                    {t("Bind @{name}").replace("{name}", () => activeWhatsappProfile.name)}
+                  </Button>
+                ) : (
+                  <a
+                    className="btn btn-primary btn-sm"
+                    href={manageHref}
+                    onClick={handleSpaNavigation(manageHref)}
+                  >
+                    {t("Manage agent")}
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+      );
+    }
+
+    if (noWabaProfile) {
+      return renderMissingAgentCard();
+    }
+
+    return null;
+  };
+
   return (
     <section className="wa-ai-stack" aria-labelledby={headingId}>
       {actionError && (
         <div className="wa-feedback" data-tone="bad" role="alert">
           <IconWarning size={15} className="wa-feedback-icon" />
           <span className="wa-feedback-text">{actionError}</span>
+          {wabaProfileRequired && isOwner && (
+            <a
+              className="btn btn-sm"
+              href={HIRE_WHATSAPP_CS_HREF}
+              onClick={handleSpaNavigation(HIRE_WHATSAPP_CS_HREF)}
+            >
+              {t("Add @whatsapp-cs")}
+            </a>
+          )}
         </div>
       )}
 
@@ -893,52 +1193,61 @@ export default function WhatsAppAiControlSection({
         </div>
       )}
 
+      {renderWabaAgentStatusCard()}
+
       {!activeRoutine ? (
         <>
-          <section className="wa-conn-card wa-onboard-hero">
-            <div className="wa-onboard-hero-copy">
-              <h2 id={headingId}>{t("Set up your WhatsApp CS Agent")}</h2>
-              <p>
-                {t(
-                  "Start setup in Assistant chat to share your business info, FAQs, and tone using guided A2UI forms. Automatic replies stay paused until you review and activate.",
-                )}
-              </p>
-            </div>
-            <div className="wa-onboard-actions">
-              {isOwner ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    icon={<IconThreads size={14} />}
-                    onClick={() => launchOnboardingChat("Set up my WhatsApp CS Agent")}
-                  >
-                    {t("Start Setup in Chat")}
-                  </Button>
-                  {onSwitchTab && (
+          {!noWabaProfile && (
+            <section className="wa-conn-card wa-onboard-hero">
+              <div className="wa-onboard-hero-copy">
+                <h2 id={headingId}>{t("Set up your WhatsApp CS Agent")}</h2>
+                <p>
+                  {t(
+                    "Start setup in Assistant chat to share your business info, FAQs, and tone using guided A2UI forms. Automatic replies stay paused until you review and activate.",
+                  )}
+                </p>
+              </div>
+              <div className="wa-onboard-actions">
+                {isOwner ? (
+                  <>
                     <Button
                       type="button"
-                      variant="ghost"
-                      onClick={() => onSwitchTab("debug")}
+                      variant="primary"
+                      icon={<IconThreads size={14} />}
+                      onClick={() => launchOnboardingChat("Set up my WhatsApp CS Agent")}
                     >
-                      {t("Test dry-run gate")}
+                      {t("Start Setup in Chat")}
                     </Button>
-                  )}
-                </>
-              ) : (
-                <span className="wa-badge muted">
-                  {t("Ask a workspace owner to run CS Agent setup")}
-                </span>
-              )}
-            </div>
-            <div className="wa-onboard-foot">
-              <span>{t("Grounded answers only")}</span>
-              <span aria-hidden="true">·</span>
-              <span>{t("Pauses 30m on human takeover")}</span>
-              <span aria-hidden="true">·</span>
-              <span>{t("Escalates unknown questions")}</span>
-            </div>
-          </section>
+                    {onSwitchTab && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => onSwitchTab("debug")}
+                      >
+                        {t("Test dry-run gate")}
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <span className="wa-badge muted">
+                    {t("Ask a workspace owner to run CS Agent setup")}
+                  </span>
+                )}
+              </div>
+              <div className="wa-onboard-foot">
+                <span>{t("Grounded answers only")}</span>
+                <span aria-hidden="true">·</span>
+                <span>{t("Pauses 30m on human takeover")}</span>
+                <span aria-hidden="true">·</span>
+                <span>{t("Escalates unknown questions")}</span>
+              </div>
+            </section>
+          )}
+          {noWabaProfile && (
+            <h2 id={headingId} className="sr-only">
+              {t("AI Agent & Auto-Response")}
+            </h2>
+          )}
 
           <div className="wa-accordion" data-open={manualSetupOpen ? "true" : "false"}>
             <button

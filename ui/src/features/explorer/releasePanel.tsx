@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "../../ui/Link";
 import Button from "../../ui/Button";
 import { useLocale, useTranslate } from "../../lib/locale";
-import { ApiError } from "../../lib/api";
+import { ApiError } from "../../lib/apiError";
 import { localizedAppTitle } from "../workspace-apps/appLocale";
+import PostInstallSpecialistCard from "./PostInstallSpecialistCard";
 import {
   onPrivateReadsPaused,
   onPrivateSessionReset,
@@ -436,6 +437,7 @@ export default function ReleasePanel({
     installId: string;
     version: string;
     action: ReviewAction;
+    pairedAlias?: string | null;
   } | null>(null);
   const justAppliedId = useRef<string | null>(null);
   const [flow, setFlow] = useState<Flow>({ kind: "none" });
@@ -899,6 +901,7 @@ export default function ReleasePanel({
       // Never publish old-session installation data into a new private session.
       if (currentSession()) notifyAppsChanged();
       if (!live()) return;
+
       justAppliedId.current = row.install_id;
       setFlow({ kind: "none" });
       setAppliedSuccess({
@@ -1274,8 +1277,37 @@ export default function ReleasePanel({
                 </h2>
               </div>
               <p className="pub-dialog-summary">
-                {t("Connections and execution keep their own approval checks.")}
+                {appliedSuccess.pairedAlias
+                  ? t(
+                      "Default AI set to @{alias}. Connections and execution keep their own approval checks.",
+                    ).replace("{alias}", () => appliedSuccess.pairedAlias!)
+                  : t("Connections and execution keep their own approval checks.")}
               </p>
+              {appliedSuccess.action === "install" && (
+                <PostInstallSpecialistCard
+                  installId={appliedSuccess.installId}
+                  appKeys={[app.app, app.id]}
+                  appTitle={displayTitle}
+                  operator={operator}
+                  onPaired={(alias) => {
+                    setAppliedSuccess((prev) =>
+                      prev ? { ...prev, pairedAlias: alias } : prev,
+                    );
+                    setNote((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            text: t(
+                              "Installed package {version} and bound @{alias} as default AI.",
+                            )
+                              .replace("{version}", () => appliedSuccess.version)
+                              .replace("{alias}", () => alias),
+                          }
+                        : prev,
+                    );
+                  }}
+                />
+              )}
               <div className="pub-actions">
                 <Button onClick={cancelInstallReview}>{t("Close")}</Button>
                 <Link
@@ -1430,7 +1462,11 @@ export default function ReleasePanel({
                     </Button>
                   )}
                   {offered && (
-                    <Button variant="primary" disabled={applying} onClick={startApply}>
+                    <Button
+                      variant="primary"
+                      disabled={applying}
+                      onClick={startApply}
+                    >
                       {applying
                         ? t(
                             reviewAction === "update"

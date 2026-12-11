@@ -26,7 +26,7 @@ loader.prototype.require = function (this: unknown, id: string) {
 
 const React = require("react") as typeof ReactTypes;
 const { createRoot } = require("react-dom/client") as typeof ReactDomClient;
-const { LocaleProvider } = require("../src/lib/locale") as typeof Locale;
+const { LocaleProvider, translateUiText } = require("../src/lib/locale") as typeof Locale;
 const ManageApp = (require("../src/features/explorer/ManageApp") as typeof Manage).default;
 const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof Navigation;
 const { hostNavigation } = require("../src/ui/hostNavigation") as typeof HostNavigation;
@@ -130,6 +130,10 @@ async function main() {
   try {
     await render("owner-a");
     assert(selector()?.textContent?.includes("Current agent: Bookkeeper"), "Screen-only Accounting exposes the current role in Manage");
+    assert(
+      selector()?.querySelector('[data-app-agent-bound-chip="Bookkeeper"]')?.textContent?.includes("@Bookkeeper"),
+      "Bound agent renders clean @name status chip",
+    );
     assert(Boolean(updateButton("Remove app…")), "Native Manage shows Remove app button");
     await render("owner-a", true, true);
     assert(!updateButton("Remove app…"), "Hosted Manage hides the unsupported Remove app button");
@@ -163,10 +167,199 @@ async function main() {
     assert(!selector() && reads === allowedReads, "A platform operator without a private session does not read or see the setting");
     await render("member", false);
     assert(!selector() && reads === allowedReads, "Members do not read or see the owner setting");
+
+    await testRecommendedSpecialistActions(render, selector, choice, assert);
   } finally {
     await React.act(async () => { root.unmount(); });
     await win.happyDOM.close();
   }
   console.log("Private app agent Manage checks passed");
+}
+
+async function testRecommendedSpecialistActions(
+  render: (session: string | null, operator?: boolean, hosted?: boolean) => Promise<void>,
+  selector: () => HTMLElement | null,
+  choice: () => HTMLSelectElement | null | undefined,
+  assertFn: (value: unknown, message: string) => void,
+) {
+  const digest = "sha256:" + "c".repeat(64);
+  const tracker = {
+    profiles: [
+      { id: "keeper", name: "Bookkeeper", status: "active", revision: 1, catalogue: null as string | null },
+    ],
+    extraAgents: [] as Array<{ alias: string }>,
+    boundProfile: null as { id: string; name: string; status: "active"; revision: number } | null,
+    revision: 0,
+    createCalls: 0,
+    failNextBind: true,
+    writes: [] as string[],
+  };
+
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), win.location.href).pathname;
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url === path) {
+      return json({
+        ...install,
+        digest,
+        name: "accounting",
+        title: "Accounting",
+      });
+    }
+    if (url === "/api/app-installations") {
+      return json([{ ...install, digest, name: "accounting", title: "Accounting" }]);
+    }
+    if (url === "/api/app-home") return json({ installations: [{ install_id: installId, attention: { state: "ok" } }] });
+    if (url === "/api/agent-roles" && method === "GET") {
+      return json({
+        categories: [{ id: "finance", label: "Finance" }],
+        roles: [
+          {
+            id: "accountant",
+            category: "finance",
+            title: "Accountant",
+            look: "finance",
+            team_role: "worker",
+            kind: "apps",
+            job: "Reconciles accounting books.",
+            does: ["Reconciles entries"],
+            skills: [],
+            tools: [],
+            first_tasks: [],
+            instructions: "You are Accountant.",
+            recommended_apps: [{ app_key: "accounting", access: "draft", default_bind: true }],
+          },
+        ],
+      });
+    }
+    if (url === "/api/agents" && method === "GET") {
+      return json({ agents: tracker.extraAgents, profiles: [] });
+    }
+    if (url === "/api/agent-profiles" && method === "GET") {
+      return json({ profiles: tracker.profiles });
+    }
+    if (url === "/api/agent-profiles" && method === "POST") {
+      tracker.createCalls += 1;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { alias?: string; catalogue?: string };
+      const created = {
+        id: "prof_acct_new",
+        name: body.alias ?? "accountant-1",
+        status: "active" as const,
+        revision: 1,
+        catalogue: body.catalogue ?? "accountant",
+      };
+      tracker.profiles.push(created);
+      return json({
+        profile: {
+          id: created.id,
+          alias: created.name,
+          catalogue: created.catalogue,
+          model: "inherit",
+          role: "Accountant",
+          runtimes: [],
+          team_role: "worker",
+        },
+      }, 201);
+    }
+    if (url === `${path}/agent`) {
+      if (method !== "POST") {
+        return json({
+          install_id: installId,
+          digest,
+          revision: tracker.revision,
+          stale: false,
+          agent: tracker.boundProfile ? { profile_id: tracker.boundProfile.id, profile_revision: 1, profile: tracker.boundProfile } : null,
+          consultations: true,
+        });
+      }
+      if (tracker.failNextBind) {
+        tracker.failNextBind = false;
+        return json({ error: "binding temporarily unavailable" }, 503);
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as { profile_id?: string | null };
+      tracker.writes.push(String(body.profile_id ?? ""));
+      tracker.revision += 1;
+      const found = tracker.profiles.find((p) => p.id === body.profile_id) ?? null;
+      tracker.boundProfile = found ? { id: found.id, name: found.name, status: "active", revision: 1 } : null;
+      return json({
+        install_id: installId,
+        digest,
+        revision: tracker.revision,
+        stale: false,
+        agent: tracker.boundProfile ? { profile_id: tracker.boundProfile.id, profile_revision: 1, profile: tracker.boundProfile } : null,
+      });
+    }
+    return json({}, 404);
+  };
+
+  // 1. Unbound `accounting` with NO matching `accountant` profile -> shows Add & Bind @accountant-1,
+  //    preserves created profile on bind failure so retry calls Bind existing without duplicate create.
+  await render("owner-spec-1", true, true);
+  const card1 = selector()?.querySelector('[data-app-agent-suggestions="accounting"]');
+  assertFn(card1 !== null, "Unbound accounting renders recommended specialist card");
+  assertFn(choice() !== null, "Manual select switcher remains available below specialist card");
+  const createBtn = card1?.querySelector<HTMLButtonElement>('[data-app-agent-action="create-bind"][data-role-id="accountant"]');
+  assertFn(createBtn?.textContent?.includes("Add & Bind @accountant-1"), "Offers Add & Bind @accountant-1");
+
+  await React.act(async () => {
+    createBtn!.click();
+  });
+  assertFn(tracker.createCalls === 1, "Creates @accountant-1 profile once");
+  assertFn(selector()?.textContent?.includes("Added @accountant-1, but could not bind"), "Reports isolated bind error after profile creation");
+
+  const retryBindBtn = selector()?.querySelector<HTMLButtonElement>('[data-app-agent-action="bind-existing"][data-role-id="accountant"]');
+  assertFn(retryBindBtn?.textContent?.includes("Bind existing @accountant-1"), "Switches CTA to Bind existing @accountant-1 on bind error");
+  await React.act(async () => {
+    retryBindBtn!.click();
+  });
+  assertFn(tracker.createCalls === 1, "Retry binds without creating duplicate profile");
+  assertFn(tracker.writes.join(",") === "prof_acct_new", "Retry binds newly created accountant profile");
+  assertFn(
+    selector()?.querySelector('[data-app-agent-bound-chip="accountant-1"]') !== null,
+    "Renders @accountant-1 bound chip after Add & Bind completes",
+  );
+  assertFn(
+    selector()?.querySelector('[data-app-agent-suggestions]') === null,
+    "Hides unbound suggestions card once bound",
+  );
+
+  // 2. Unbound `accounting` when matching active profile already exists -> shows Bind existing @{alias}.
+  tracker.boundProfile = null;
+  tracker.createCalls = 0;
+  tracker.writes = [];
+  tracker.profiles = [
+    { id: "acct_existing", name: "accountant-lead", status: "active", revision: 1, catalogue: "accountant" },
+  ];
+  await render("owner-spec-2", true, true);
+  const bindExistingBtn = selector()?.querySelector<HTMLButtonElement>('[data-app-agent-action="bind-existing"][data-role-id="accountant"]');
+  assertFn(bindExistingBtn?.textContent?.includes("Bind existing @accountant-lead"), "Offers 1-click Bind existing @accountant-lead");
+  await React.act(async () => {
+    bindExistingBtn!.click();
+  });
+  assertFn(tracker.createCalls === 0, "Bind existing skips createAgentProfile");
+  assertFn(tracker.writes.join(",") === "acct_existing", "Binds existing matching profile");
+  assertFn(
+    selector()?.querySelector('[data-app-agent-bound-chip="accountant-lead"]') !== null,
+    "Shows @accountant-lead bound chip after binding existing profile",
+  );
+
+  // 3. Non-profile agent alias from /api/agents (`accountant-1`) avoids alias collision -> suggests @accountant-2.
+  tracker.boundProfile = null;
+  tracker.profiles = [];
+  tracker.extraAgents = [{ alias: "accountant-1" }];
+  await render("owner-spec-3", true, true);
+  const collisionCreateBtn = selector()?.querySelector<HTMLButtonElement>('[data-app-agent-action="create-bind"][data-role-id="accountant"]');
+  assertFn(
+    collisionCreateBtn?.textContent?.includes("Add & Bind @accountant-2"),
+    "Avoids collision with non-profile registered agent alias from /api/agents",
+  );
+
+  for (const label of [
+    "Binding…",
+    "Recommended AI specialist",
+    "Connect a specialist role so {app} has a dedicated default AI.",
+  ]) {
+    assertFn(translateUiText(label, "zh-TW") !== label, `missing zh-TW translation for ${label}`);
+  }
 }
 void main();

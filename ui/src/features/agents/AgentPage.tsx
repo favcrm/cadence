@@ -5,7 +5,8 @@ import { navigate } from "../../lib/useLocation";
 import { requestComposerFocus, setComposerDraft } from "../app-shell/chat/composerStore";
 import Button from "../../ui/Button";
 import { IconSettings } from "../../ui/icons";
-import { WriteGate } from "../auth/WriteGate";
+import { HireBlock, WriteGate } from "../auth/WriteGate";
+import RecommendedAppsReminder from "./RecommendedAppsReminder";
 import type { Agent, AgentDetail, HiredProfile } from "../../lib/types";
 import AgentAvatar, { agentLook } from "./AgentAvatar";
 import { AgentChannels } from "./AgentChannels";
@@ -111,6 +112,7 @@ export default function AgentPage({
   onToast: (kind: ToastMsg["kind"], text: string) => void;
 }) {
   const boardBlock = useContext(WriteGate);
+  const hireBlock = useContext(HireBlock);
   const t = useTranslate();
   const [detail, setDetail] = useState<AgentDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -496,6 +498,14 @@ export default function AgentPage({
       </header>
 
       {cloudCards}
+
+      {hired && !isMaster && (
+        <RecommendedAppsReminder
+          profile={hired}
+          role={role}
+          canManage={boardIsHosted && hireBlock === null && operator !== false}
+        />
+      )}
 
       {!hired && notices}
 
