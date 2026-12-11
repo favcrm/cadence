@@ -1151,6 +1151,45 @@ pre {
 @media (hover: none) {
   .turn-copy { opacity: 1; }
 }
+.turn-streaming-phase {
+  margin-bottom: .3rem;
+  font-size: var(--text-micro);
+  color: var(--color-accent);
+  letter-spacing: .01em;
+}
+.turn-user-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .65rem;
+  margin-top: .28rem;
+  font-size: var(--text-micro);
+  color: var(--color-ink-500);
+  opacity: 0;
+  transition: opacity .14s ease;
+}
+.turn-user-actions .lnk {
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+  text-decoration: none;
+}
+.turn-user-actions .lnk:hover:not(:disabled) {
+  color: var(--color-ink-100);
+}
+.turn-user-actions .lnk:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.chat-me:hover .turn-user-actions,
+.chat-me:focus-within .turn-user-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .turn-user-actions { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-user-actions { transition: none; }
+}
 .answer-body {
   padding: 0;
   color: var(--color-ink-200);

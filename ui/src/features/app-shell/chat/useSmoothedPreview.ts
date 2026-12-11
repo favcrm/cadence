@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff;
@@ -91,46 +91,75 @@ export function useSmoothedPreview(text: string | null, active: boolean): string
     return firstPreviewSlice(text);
   });
 
+  const targetRef = useRef<string | null>(text);
+  const activeRef = useRef<boolean>(active);
+  const bypassRef = useRef<boolean>(bypass);
+  const displayedRef = useRef<string | null>(displayed);
+  const rafIdRef = useRef<number>(0);
+  const lastTsRef = useRef<number | null>(null);
+  targetRef.current = text;
+  activeRef.current = active;
+  bypassRef.current = bypass;
+  displayedRef.current = displayed;
+
+  const stopRaf = () => {
+    if (rafIdRef.current !== 0 && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafIdRef.current);
+    }
+    rafIdRef.current = 0;
+    lastTsRef.current = null;
+  };
+
+  useEffect(() => stopRaf, []);
+
   useEffect(() => {
     if (!active || text === null) {
+      stopRaf();
       setDisplayed(null);
       return;
     }
     if (bypass || text.trim() === "") {
+      stopRaf();
       setDisplayed(text);
       return;
     }
-    let current = displayed;
+
+    let current = displayedRef.current;
     if (current === null) {
       current = firstPreviewSlice(text);
+      displayedRef.current = current;
       setDisplayed(current);
     } else if (!text.startsWith(current) || text.length < current.length) {
       current = text;
+      displayedRef.current = current;
       setDisplayed(current);
     }
-    if (current === text) return;
+    if (current === text) {
+      stopRaf();
+      return;
+    }
+    if (rafIdRef.current !== 0) return;
 
-    let frameId = 0;
-    let cancelled = false;
-    let lastTs: number | null = null;
     const step = (ts: number) => {
-      if (cancelled) return;
-      const elapsed = lastTs === null ? 16 : ts - lastTs;
-      lastTs = ts;
-      setDisplayed((prev) => {
-        const base = prev === null ? firstPreviewSlice(text) : prev;
-        const next = advancePreviewReveal(base, text, elapsed);
-        if (next !== text && !cancelled) {
-          frameId = requestAnimationFrame(step);
-        }
-        return next;
-      });
+      rafIdRef.current = 0;
+      const latestTarget = targetRef.current;
+      if (!activeRef.current || latestTarget === null || bypassRef.current) {
+        lastTsRef.current = null;
+        return;
+      }
+      const elapsed = lastTsRef.current === null ? 16 : ts - lastTsRef.current;
+      lastTsRef.current = ts;
+      const base = displayedRef.current === null ? firstPreviewSlice(latestTarget) : displayedRef.current;
+      const next = advancePreviewReveal(base, latestTarget, elapsed);
+      displayedRef.current = next;
+      setDisplayed(next);
+      if (next !== latestTarget) {
+        rafIdRef.current = requestAnimationFrame(step);
+      } else {
+        lastTsRef.current = null;
+      }
     };
-    frameId = requestAnimationFrame(step);
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(frameId);
-    };
+    rafIdRef.current = requestAnimationFrame(step);
   }, [active, text, bypass]);
 
   if (!active || text === null) return null;
