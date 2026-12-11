@@ -1898,18 +1898,6 @@ fn hosted_review_workflow_uses_shared_wire_fixture() {
         ),
         ("review_claim", vec!["issue", "claim", "revjob_example"]),
         (
-            "review_claim",
-            vec![
-                "issue",
-                "claim",
-                "revjob_example",
-                "--harness",
-                "omp",
-                "--session-id",
-                "omp-sess-1",
-            ],
-        ),
-        (
             "review_submit",
             vec![
                 "issue",
@@ -1948,6 +1936,33 @@ fn hosted_review_workflow_uses_shared_wire_fixture() {
         assert_eq!(actual, verb);
         assert_eq!(body, fixture["calls"][verb]);
     }
+
+    let parsed = crate::cli::Cli::try_parse_from([
+        "cadence",
+        "issue",
+        "claim",
+        "revjob_example",
+        "--harness",
+        "omp",
+        "--session-id",
+        "omp-sess-1",
+    ])
+    .unwrap();
+    assert!(
+        parsed.agent.is_none(),
+        "recipient --agent must not select the caller"
+    );
+    let (actual, body) = outcome(&parsed.command).unwrap();
+    assert_eq!(actual, "review_claim");
+    assert_eq!(
+        body,
+        json!({
+            "version": fixture["version"],
+            "review_id": "revjob_example",
+            "harness": "omp",
+            "session_id": "omp-sess-1",
+        })
+    );
 }
 #[test]
 fn issue_review_diff_maps_to_the_scoped_read_verb() {
