@@ -25,7 +25,7 @@ mod hosted_source_board_fixture;
 pub use cadence_agent::test_web_issuer_tls;
 pub use cadence_agent::{
     adapter, agent_roles, agent_uid, board_identity, cli_actor, client, delivery, doctor, error,
-    filter, gh_guard, ident, issue, issuer_transport, lease, master, memory, model_defaults,
+    fd_fs, filter, gh_guard, ident, issue, issuer_transport, lease, master, memory, model_defaults,
     needs_dismiss, operator_auth, peer, platform, project_policy, proto, reaper, rollout, secret,
     skill, store, tailnet_proof, test_seam, wiki, worktree, Error, Result,
 };

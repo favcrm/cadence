@@ -203,7 +203,7 @@ pub(crate) fn board_identity(proc_root: &Path, pid: i32, state_dir: &Path) -> Bo
     // The board runs as whoever started it — the owner of this state
     // dir. Never the exe path: an update's recovery stops the board the
     // previous release binary still runs.
-    let me = unsafe { libc::getuid() }.to_string();
+    let me = crate::fd_fs::getuid().to_string();
     if tgid != pid.to_string() || state.starts_with('Z') || uid != me {
         return BoardPid::NotBoard;
     }
@@ -694,11 +694,11 @@ pub(crate) fn reap_unready_child(child: &mut std::process::Child, state_dir: &Pa
 /// callers (stop, the tailscale verbs) that print their own result.
 pub(crate) fn kill_detached(state_dir: &Path) -> Option<i32> {
     let pid = read_pid(state_dir)?;
-    unsafe { libc::kill(pid, libc::SIGTERM) };
+    let _ = crate::fd_fs::signal_pid(pid, libc::SIGTERM);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while unsafe { libc::kill(pid, 0) == 0 } {
+    while crate::fd_fs::signal_pid(pid, 0).is_ok() {
         if Instant::now() >= deadline {
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+            let _ = crate::fd_fs::signal_pid(pid, libc::SIGKILL);
             break;
         }
         std::thread::sleep(Duration::from_millis(50));

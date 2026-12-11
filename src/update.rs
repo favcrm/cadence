@@ -51,7 +51,6 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -155,8 +154,7 @@ pub fn open_private(path: &Path, append: bool, truncate: bool) -> Result<std::fs
             path.display()
         )));
     }
-    // SAFETY: geteuid takes no arguments and cannot fail.
-    let uid = unsafe { libc::geteuid() };
+    let uid = crate::fd_fs::geteuid();
     if meta.uid() != uid {
         return Err(Error::rejected(format!(
             "{} is owned by uid {}, not this run's uid {uid} — refusing to write it",
@@ -201,8 +199,7 @@ impl RunLock {
     pub fn acquire(state_dir: &Path) -> Result<RunLock> {
         let path = lock_file(state_dir);
         let file = open_private(&path, false, false)?;
-        // SAFETY: plain syscall on a descriptor this function owns.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if crate::fd_fs::flock_exclusive_nonblocking(&file).is_err() {
             return Err(Error::rejected(format!(
                 "an update is already running on this state dir ({} is held) — wait \
                  for it to finish; `cadence update status` shows what it is doing",
