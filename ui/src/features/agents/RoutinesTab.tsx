@@ -21,13 +21,23 @@ import DrawerShell, { type DrawerMenuItem } from "../app-shell/shared/DrawerShel
 import { ticketReminderCondition } from "../decisions/reminderPreview";
 import type { TabContext } from "./AgentTabs";
 import { IncomingEndpointsSection, formatEndpointEmail } from "./IncomingEndpointsSection";
+import {
+  describeRoutineRun,
+  describeRunState,
+  filterRoutineRuns,
+  isHeartbeatNotifyRoutine,
+  notifyModeLabel,
+  readNotifyMode,
+  summarizeRoutineRuns,
+  type HeartbeatNotifyMode,
+  type RunFilter,
+} from "./routineRunsView";
 import { routinesApi } from "./routinesApi";
 import "./routines.css";
 
 const HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 type FrequencyPreset = "daily" | "weekdays" | "weekly" | "hourly" | "heartbeat" | "custom";
-type HeartbeatNotifyMode = "changes_only" | "escalations_only" | "always";
 
 const PRESET_CRON: Record<Exclude<FrequencyPreset, "hourly" | "heartbeat" | "custom">, string> = {
   daily: "0 9 * * *",
@@ -163,6 +173,15 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [repointThread, setRepointThread] = useState("");
   const [editConnAccount, setEditConnAccount] = useState("");
+  const [runFilter, setRunFilter] = useState<RunFilter>("all");
+  const [editNotifyMode, setEditNotifyMode] = useState<HeartbeatNotifyMode>("changes_only");
+  const [editActiveEnabled, setEditActiveEnabled] = useState(false);
+  const [editActiveStart, setEditActiveStart] = useState("09:00");
+  const [editActiveEnd, setEditActiveEnd] = useState("18:00");
+  const [editIdleOnly, setEditIdleOnly] = useState(false);
+  const [editMaxPerDay, setEditMaxPerDay] = useState("");
+  const [editMaxRuns, setEditMaxRuns] = useState("");
+  const [guardrailErr, setGuardrailErr] = useState<string | null>(null);
 
   // New routine drawer state
   const [newName, setNewName] = useState("");
@@ -271,7 +290,23 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
     loadBrief();
   }, [loadBrief]);
 
-  useEffect(() => setActionErr(null), [openId]);
+  const syncRoutineEdits = useCallback((r: Routine) => {
+    setRepointThread(r.destination_thread ?? "");
+    setEditConnAccount(r.connection_account ?? "");
+    setEditNotifyMode(readNotifyMode(r));
+    setEditActiveEnabled(Boolean(r.active_hours));
+    setEditActiveStart(r.active_hours?.start ?? "09:00");
+    setEditActiveEnd(r.active_hours?.end ?? "18:00");
+    setEditIdleOnly(Boolean(r.idle_only));
+    setEditMaxPerDay(r.max_runs_per_day != null ? String(r.max_runs_per_day) : "");
+    setEditMaxRuns(r.max_runs != null ? String(r.max_runs) : "");
+  }, []);
+
+  useEffect(() => {
+    setActionErr(null);
+    setGuardrailErr(null);
+    setRunFilter("all");
+  }, [openId]);
 
   useEffect(() => {
     if (!openId || !canAccess) {
@@ -284,18 +319,18 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
       .then((res) => {
         if (!live) return;
         setDetail(res.routine);
-        setRepointThread(res.routine.destination_thread ?? "");
-        setEditConnAccount(res.routine.connection_account ?? "");
+        syncRoutineEdits(res.routine);
       })
       .catch(() => {
         if (!live) return;
         const fallback = routines?.find((item) => item.id === openId) ?? null;
         setDetail(fallback);
+        if (fallback) syncRoutineEdits(fallback);
       });
     return () => {
       live = false;
     };
-  }, [openId, canAccess, routines]);
+  }, [openId, canAccess, routines, syncRoutineEdits]);
 
   const scheduled = useMemo(
     () => (routines ?? []).filter((r) => r.trigger_kind === "schedule"),
@@ -595,10 +630,97 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           : {}),
       });
       setDetail(res.routine);
+      syncRoutineEdits(res.routine);
       load();
       c.toast("ok", t("Delivery settings updated."));
     } catch (e: unknown) {
       setActionErr(e instanceof ApiError ? e.message : t("Could not update delivery settings."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const guardrailsDirty = (r: Routine): boolean => {
+    if (isHeartbeatNotifyRoutine(r) && editNotifyMode !== readNotifyMode(r)) return true;
+    if (r.trigger_kind === "schedule") {
+      if (editActiveEnabled !== Boolean(r.active_hours)) return true;
+      if (
+        editActiveEnabled &&
+        (editActiveStart.trim() !== (r.active_hours?.start ?? "09:00") ||
+          editActiveEnd.trim() !== (r.active_hours?.end ?? "18:00"))
+      ) {
+        return true;
+      }
+      if (editIdleOnly !== Boolean(r.idle_only)) return true;
+    }
+    if (editMaxPerDay.trim() !== (r.max_runs_per_day != null ? String(r.max_runs_per_day) : "")) return true;
+    if (editMaxRuns.trim() !== (r.max_runs != null ? String(r.max_runs) : "")) return true;
+    return false;
+  };
+
+  const saveGuardrails = async (r: Routine) => {
+    if (busy || !canMutate) return;
+    const body: Record<string, unknown> = {};
+    if (r.trigger_kind === "schedule") {
+      if (editActiveEnabled) {
+        const start = editActiveStart.trim();
+        const end = editActiveEnd.trim();
+        if (!HH_MM_RE.test(start) || !HH_MM_RE.test(end)) {
+          setGuardrailErr(t("Active hours must use 24-hour HH:MM start and end times."));
+          return;
+        }
+        if (start === end) {
+          setGuardrailErr(t("Active hours start and end must differ."));
+          return;
+        }
+        body.active_hours = { start, end };
+      } else {
+        body.active_hours = null;
+      }
+      body.idle_only = editIdleOnly;
+    }
+    if (editMaxPerDay.trim()) {
+      const n = Number(editMaxPerDay.trim());
+      if (!Number.isInteger(n) || n < 1) {
+        setGuardrailErr(t("Max runs per day must be a whole number of at least 1."));
+        return;
+      }
+      body.max_runs_per_day = n;
+    } else {
+      body.max_runs_per_day = null;
+    }
+    if (editMaxRuns.trim()) {
+      const n = Number(editMaxRuns.trim());
+      if (!Number.isInteger(n) || n < 1) {
+        setGuardrailErr(t("Max total runs must be a whole number of at least 1."));
+        return;
+      }
+      const used = r.bound_runs_used ?? 0;
+      if (n <= used) {
+        setGuardrailErr(
+          t("Max total runs must be greater than runs already used ({used}).").replace("{used}", String(used)),
+        );
+        return;
+      }
+      body.max_runs = n;
+    } else {
+      body.max_runs = null;
+    }
+    if (isHeartbeatNotifyRoutine(r)) {
+      body.inputs = { ...r.inputs, notify_mode: editNotifyMode };
+    }
+
+    setBusy(true);
+    setGuardrailErr(null);
+    setActionErr(null);
+    try {
+      const res = await routinesApi.update(r.id, body);
+      setDetail(res.routine);
+      syncRoutineEdits(res.routine);
+      load();
+      c.toast("ok", t("Proactivity & guardrails updated."));
+    } catch (e: unknown) {
+      setGuardrailErr(e instanceof ApiError ? e.message : t("Could not update proactivity & guardrails."));
     } finally {
       setBusy(false);
     }
@@ -704,6 +826,11 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           </small>
           {r.target_kind === "reminder" && (isEventReminder(r) || r.last_run_state !== null) && (
             <small>{t("Last outcome")}: {t(reminderOutcome(r.last_run_state))}</small>
+          )}
+          {r.target_kind !== "reminder" && r.last_run_state !== null && (
+            <small className="rtn-row-outcome">
+              {t("Last run")}: {t(describeRunState(r.last_run_state).label)}
+            </small>
           )}
           <span className="rtn-row-path">{targetPathLabel(r)}</span>
           {guardrailChips.length > 0 && (
@@ -848,6 +975,26 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
             <p className="text-label text-fail" role="alert">
               {briefErr}
             </p>
+          )}
+          {(brief.next_due_at != null || brief.last_sent_date != null) && (
+            <div className="rtn-brief-meta" data-brief-schedule-status>
+              {brief.enabled && brief.next_due_at != null ? (
+                <span>
+                  {t("Next brief")}:{" "}
+                  <strong className="num">
+                    {fmtInZone(brief.next_due_at, viewerZone) ?? fmtTime(brief.next_due_at)}
+                  </strong>
+                </span>
+              ) : (
+                <span>
+                  {t("Next brief")}: <strong className="num">{t("Paused")}</strong>
+                </span>
+              )}
+              <span>
+                {t("Last sent")}:{" "}
+                <strong className="num">{brief.last_sent_date ?? t("Not sent yet")}</strong>
+              </span>
+            </div>
           )}
         </section>
       )}
@@ -1668,6 +1815,191 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                     )}
                   </div>
 
+                  {activeRoutine.target_kind !== "reminder" && !activeRoutine.once_at && (
+                    <div className="rtn-card-box" data-routine-guardrails>
+                      <span className="slabel">{t("Proactivity & guardrails")}</span>
+                      {canMutate ? (
+                        <>
+                          {isHeartbeatNotifyRoutine(activeRoutine) && (
+                            <div className="rtn-field">
+                              <label htmlFor="rtn-edit-notify">{t("Notification mode")}</label>
+                              <select
+                                id="rtn-edit-notify"
+                                className="rtn-input"
+                                value={editNotifyMode}
+                                disabled={busy}
+                                onChange={(e) => {
+                                  setEditNotifyMode(e.target.value as HeartbeatNotifyMode);
+                                  setGuardrailErr(null);
+                                }}
+                              >
+                                <option value="changes_only">{t("Only when changed (0-token skip)")}</option>
+                                <option value="escalations_only">{t("Only @guard escalations")}</option>
+                                <option value="always">{t("Always notify")}</option>
+                              </select>
+                            </div>
+                          )}
+                          {activeRoutine.trigger_kind === "schedule" && (
+                            <>
+                              <label className="rtn-check-row">
+                                <input
+                                  type="checkbox"
+                                  checked={editActiveEnabled}
+                                  disabled={busy}
+                                  onChange={(e) => {
+                                    setEditActiveEnabled(e.target.checked);
+                                    setGuardrailErr(null);
+                                  }}
+                                />
+                                <span>
+                                  {t("Limit to active hours")} ({activeRoutine.timezone ?? companyZone})
+                                </span>
+                              </label>
+                              {editActiveEnabled && (
+                                <div className="rtn-guardrails-hours">
+                                  <div className="rtn-field">
+                                    <label htmlFor="rtn-edit-active-start">{t("Start (HH:MM)")}</label>
+                                    <input
+                                      id="rtn-edit-active-start"
+                                      type="time"
+                                      className="rtn-input num"
+                                      value={editActiveStart}
+                                      disabled={busy}
+                                      onChange={(e) => {
+                                        setEditActiveStart(e.target.value);
+                                        setGuardrailErr(null);
+                                      }}
+                                    />
+                                  </div>
+                                  <div className="rtn-field">
+                                    <label htmlFor="rtn-edit-active-end">{t("End (HH:MM)")}</label>
+                                    <input
+                                      id="rtn-edit-active-end"
+                                      type="time"
+                                      className="rtn-input num"
+                                      value={editActiveEnd}
+                                      disabled={busy}
+                                      onChange={(e) => {
+                                        setEditActiveEnd(e.target.value);
+                                        setGuardrailErr(null);
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                              <label className="rtn-check-row">
+                                <input
+                                  type="checkbox"
+                                  checked={editIdleOnly}
+                                  disabled={busy}
+                                  onChange={(e) => {
+                                    setEditIdleOnly(e.target.checked);
+                                    setGuardrailErr(null);
+                                  }}
+                                />
+                                <span>{t("Only run when session is idle")}</span>
+                              </label>
+                            </>
+                          )}
+                          <div className="rtn-guardrails-caps">
+                            <div className="rtn-field">
+                              <label htmlFor="rtn-edit-max-day">{t("Max runs per day")}</label>
+                              <input
+                                id="rtn-edit-max-day"
+                                type="number"
+                                min={1}
+                                step={1}
+                                className="rtn-input num"
+                                value={editMaxPerDay}
+                                disabled={busy}
+                                placeholder={t("Unlimited")}
+                                onChange={(e) => {
+                                  setEditMaxPerDay(e.target.value);
+                                  setGuardrailErr(null);
+                                }}
+                              />
+                            </div>
+                            <div className="rtn-field">
+                              <label htmlFor="rtn-edit-max-total">{t("Max total runs")}</label>
+                              <input
+                                id="rtn-edit-max-total"
+                                type="number"
+                                min={1}
+                                step={1}
+                                className="rtn-input num"
+                                value={editMaxRuns}
+                                disabled={busy}
+                                placeholder={t("Unlimited")}
+                                onChange={(e) => {
+                                  setEditMaxRuns(e.target.value);
+                                  setGuardrailErr(null);
+                                }}
+                              />
+                              {(activeRoutine.bound_runs_used ?? 0) > 0 && (
+                                <span className="text-micro text-ink-500 num">
+                                  {t("Used {used} runs").replace("{used}", String(activeRoutine.bound_runs_used ?? 0))}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {guardrailErr && (
+                            <p className="text-label text-fail" role="alert">
+                              {guardrailErr}
+                            </p>
+                          )}
+                          <div className="rtn-guardrails-foot">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={busy || !guardrailsDirty(activeRoutine)}
+                              loading={busy}
+                              onClick={() => void saveGuardrails(activeRoutine)}
+                            >
+                              {t("Save guardrails")}
+                            </Button>
+                          </div>
+                        </>
+                      ) : (
+                        <dl className="space-y-1">
+                          {isHeartbeatNotifyRoutine(activeRoutine) && (
+                            <div className="rtn-kv">
+                              <dt>{t("Notification mode")}</dt>
+                              <dd>{t(notifyModeLabel(readNotifyMode(activeRoutine)))}</dd>
+                            </div>
+                          )}
+                          {activeRoutine.trigger_kind === "schedule" && (
+                            <>
+                              <div className="rtn-kv">
+                                <dt>{t("Active hours")}</dt>
+                                <dd className="num">
+                                  {activeRoutine.active_hours
+                                    ? `${activeRoutine.active_hours.start}–${activeRoutine.active_hours.end}`
+                                    : t("Any time")}
+                                </dd>
+                              </div>
+                              <div className="rtn-kv">
+                                <dt>{t("Idle only")}</dt>
+                                <dd>{activeRoutine.idle_only ? t("On") : t("Off")}</dd>
+                              </div>
+                            </>
+                          )}
+                          <div className="rtn-kv">
+                            <dt>{t("Max runs per day")}</dt>
+                            <dd className="num">
+                              {activeRoutine.max_runs_per_day != null ? activeRoutine.max_runs_per_day : t("Unlimited")}
+                            </dd>
+                          </div>
+                          <div className="rtn-kv">
+                            <dt>{t("Max total runs")}</dt>
+                            <dd className="num">
+                              {activeRoutine.max_runs != null ? activeRoutine.max_runs : t("Unlimited")}
+                            </dd>
+                          </div>
+                        </dl>
+                      )}
+                    </div>
+                  )}
+
                   {activeRoutine.target_kind !== "reminder" && activeRoutine.checklist.length > 0 && (
                     <div className="rtn-card-box">
                       <span className="slabel">{t("Checklist")}</span>
@@ -1695,66 +2027,148 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                 <div className="rtn-drawer-form">
                   {!activeRoutine.runs || activeRoutine.runs.length === 0 ? (
                     <p className="text-label text-ink-500">{t("No runs recorded yet.")}</p>
-                  ) : (
-                    <div className="ap-rows">
-                      {activeRoutine.runs.map((run) => (
-                        <div key={run.id} className="ap-row flex-wrap gap-2">
-                          <span className="min-w-0">
-                            <b className="text-ink-200">{run.state}</b>{" "}
-                            <span className="text-ink-500 text-micro">({run.trigger_source})</span>
-                            {run.state === "skipped_empty" && (
-                              <span className="block text-micro text-ink-500">
-                                {run.skip_reason === "no_changes"
-                                  ? t("Skipped (no changes) — 0 LLM tokens used")
-                                  : t("Script found 0 items — 0 LLM tokens used")}
+                  ) : (() => {
+                    const summary = summarizeRoutineRuns(activeRoutine.runs);
+                    const visibleRuns = filterRoutineRuns(activeRoutine.runs, runFilter);
+                    const pct = (n: number) => `${Math.round((n / Math.max(1, summary.total)) * 100)}%`;
+                    return (
+                      <>
+                        <section className="rtn-digest-card" data-digest-breakdown aria-label={t("Digest breakdown")}>
+                          <div className="rtn-digest-top">
+                            <span className="rtn-digest-headline num">
+                              {t("{total} runs · {raised} raised · {held} held back")
+                                .replace("{total}", String(summary.total))
+                                .replace("{raised}", String(summary.raised))
+                                .replace("{held}", String(summary.held))}
+                              {summary.errors > 0
+                                ? ` · ${summary.errors} ${t("failed")}`
+                                : ""}
+                            </span>
+                            {summary.zeroTokenCount > 0 && (
+                              <span className="rtn-digest-savings num">
+                                {t("{n} skipped · 0 LLM tokens").replace("{n}", String(summary.zeroTokenCount))}
                               </span>
                             )}
-                            {run.state === "skipped_quiet_hours" && (
-                              <span className="block text-micro text-ink-500">
-                                {t("Skipped (quiet hours) — 0 LLM tokens used")}
-                              </span>
+                          </div>
+                          <div className="rtn-digest-bar" aria-hidden="true">
+                            {summary.raised > 0 && (
+                              <div className="rtn-digest-bar-seg raised" style={{ width: pct(summary.raised) }} />
                             )}
-                            {run.state === "skipped_busy" && (
-                              <span className="block text-micro text-ink-500">
-                                {t("Skipped (agent busy) — 0 LLM tokens used")}
-                              </span>
+                            {summary.held > 0 && (
+                              <div className="rtn-digest-bar-seg held" style={{ width: pct(summary.held) }} />
                             )}
-                            {run.state === "skipped_daily_cap" && (
-                              <span className="block text-micro text-ink-500">
-                                {t("Skipped (daily cap) — 0 LLM tokens used")}
-                              </span>
+                            {summary.errors > 0 && (
+                              <div className="rtn-digest-bar-seg err" style={{ width: pct(summary.errors) }} />
                             )}
-                            {run.error && (
-                              <span className="block text-micro text-fail break-words">{run.error}</span>
-                            )}
-                          </span>
-                          <span className="flex flex-wrap items-center gap-1.5">
-                            {c.writable && run.state === "waiting_approval" && (
-                              <>
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  onClick={() => void decideRun(run.id, "approve")}
-                                  disabled={busy}
-                                >
-                                  {t("Approve & send")}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  onClick={() => void decideRun(run.id, "dismiss")}
-                                  disabled={busy}
-                                >
-                                  {t("Dismiss")}
-                                </Button>
-                              </>
-                            )}
-                            <small className="num">{fmtInZone(run.started_at, viewerZone) ?? fmtTime(run.started_at)}</small>
-                          </span>
+                          </div>
+                          {summary.reasons.length > 0 && (
+                            <div className="rtn-digest-reasons">
+                              {summary.reasons.map((item) => (
+                                <span key={item.key} className="rtn-digest-reason-chip num">
+                                  {item.count} {t(item.label)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </section>
+
+                        <div className="rtn-run-filters" data-run-filters role="group" aria-label={t("Filter recent runs")}>
+                          <button
+                            type="button"
+                            className="rtn-filter-chip num"
+                            data-run-filter="all"
+                            aria-pressed={runFilter === "all"}
+                            onClick={() => setRunFilter("all")}
+                          >
+                            {t("All")} {summary.total}
+                          </button>
+                          <button
+                            type="button"
+                            className="rtn-filter-chip num"
+                            data-run-filter="raised"
+                            aria-pressed={runFilter === "raised"}
+                            onClick={() => setRunFilter("raised")}
+                          >
+                            {t("Raised")} {summary.raised}
+                          </button>
+                          <button
+                            type="button"
+                            className="rtn-filter-chip num"
+                            data-run-filter="held"
+                            aria-pressed={runFilter === "held"}
+                            onClick={() => setRunFilter("held")}
+                          >
+                            {t("Held back")} {summary.held}
+                          </button>
+                          {summary.errors > 0 && (
+                            <button
+                              type="button"
+                              className="rtn-filter-chip num"
+                              data-run-filter="errors"
+                              aria-pressed={runFilter === "errors"}
+                              onClick={() => setRunFilter("errors")}
+                            >
+                              {t("Errors")} {summary.errors}
+                            </button>
+                          )}
                         </div>
-                      ))}
-                    </div>
-                  )}
+
+                        {visibleRuns.length === 0 ? (
+                          <p className="text-label text-ink-500">{t("No runs match this filter.")}</p>
+                        ) : (
+                          <div className="ap-rows">
+                            {visibleRuns.map((run) => {
+                              const disp = describeRoutineRun(run);
+                              return (
+                                <div key={run.id} className="ap-row rtn-run-row" data-run-id={run.id}>
+                                  <span className="rtn-run-main min-w-0">
+                                    <span className="rtn-run-head">
+                                      <span className="rtn-pill" data-tone={disp.tone}>
+                                        <span className="rtn-pill-dot" aria-hidden />
+                                        {t(disp.label)}
+                                      </span>
+                                      <span className="text-ink-500 text-micro">({run.trigger_source})</span>
+                                    </span>
+                                    {disp.detail && (
+                                      <span className="block text-micro text-ink-500">{t(disp.detail)}</span>
+                                    )}
+                                    {run.error && (
+                                      <span className="block text-micro text-fail break-words">{run.error}</span>
+                                    )}
+                                  </span>
+                                  <span className="rtn-run-side">
+                                    {c.writable && run.state === "waiting_approval" && (
+                                      <span className="flex flex-wrap items-center gap-1.5">
+                                        <Button
+                                          size="sm"
+                                          variant="primary"
+                                          onClick={() => void decideRun(run.id, "approve")}
+                                          disabled={busy}
+                                        >
+                                          {t("Approve & send")}
+                                        </Button>
+                                        <Button
+                                          size="sm"
+                                          variant="secondary"
+                                          onClick={() => void decideRun(run.id, "dismiss")}
+                                          disabled={busy}
+                                        >
+                                          {t("Dismiss")}
+                                        </Button>
+                                      </span>
+                                    )}
+                                    <small className="num">
+                                      {fmtInZone(run.started_at, viewerZone) ?? fmtTime(run.started_at)}
+                                    </small>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               ),
             },
