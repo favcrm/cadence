@@ -146,12 +146,14 @@ export function useChatAutoScroll({
   const seenSeqRef = useRef(0);
   const prevLenRef = useRef(0);
   const lastScrollTopRef = useRef(0);
-  const ignoreScrollRef = useRef(false);
+  const programmaticTopRef = useRef<number | null>(null);
   const ignoreRafRef = useRef(0);
   const ignoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const glideRafRef = useRef(0);
   const glideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mutationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerScrollingRef = useRef(false);
+  const roFiredRef = useRef(false);
   const anchorRef = useRef<ScrollAnchor | null>(null);
   const anchorRestoredRef = useRef(false);
   const lastHeightRef = useRef(0);
@@ -188,21 +190,21 @@ export function useChatAutoScroll({
       if (typeof setTimeout === "function") {
         ignoreTimerRef.current = setTimeout(() => {
           ignoreTimerRef.current = null;
-          ignoreScrollRef.current = false;
+          programmaticTopRef.current = null;
         }, 0);
       } else {
-        ignoreScrollRef.current = false;
+        programmaticTopRef.current = null;
       }
       return;
     }
     ignoreRafRef.current = requestAnimationFrame(() => {
       clearIgnorePending();
-      ignoreScrollRef.current = false;
+      programmaticTopRef.current = null;
     });
     if (typeof setTimeout === "function") {
       ignoreTimerRef.current = setTimeout(() => {
         clearIgnorePending();
-        ignoreScrollRef.current = false;
+        programmaticTopRef.current = null;
       }, IGNORE_CLEAR_MS);
     }
   }, [clearIgnorePending]);
@@ -221,11 +223,12 @@ export function useChatAutoScroll({
   const setScrollTopImmediate = useCallback(
     (el: HTMLElement, value: number) => {
       clearIgnorePending();
-      ignoreScrollRef.current = true;
       el.scrollTop = Math.max(0, value);
-      lastScrollTopRef.current = el.scrollTop;
+      const written = el.scrollTop;
+      programmaticTopRef.current = written;
+      lastScrollTopRef.current = written;
       if (el.clientHeight > 0) {
-        lastVisiblePosRef.current = { pinned: pinnedRef.current, scrollTop: el.scrollTop };
+        lastVisiblePosRef.current = { pinned: pinnedRef.current, scrollTop: written };
       }
       scheduleIgnoreClear();
     },
@@ -354,7 +357,9 @@ export function useChatAutoScroll({
     cancelGlide();
     clearIgnorePending();
     clearMutationFallback();
-    ignoreScrollRef.current = false;
+    programmaticTopRef.current = null;
+    pointerScrollingRef.current = false;
+    roFiredRef.current = false;
     pinnedRef.current = true;
     visitedRef.current = false;
     seenSeqRef.current = 0;
@@ -410,16 +415,19 @@ export function useChatAutoScroll({
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (e.deltaY < -4 && el.scrollHeight > el.clientHeight + 2) unpinFromUser();
+      if (e.deltaY < -0.5 && el.scrollHeight > el.clientHeight + 2) unpinFromUser();
     };
-    let touchY = 0;
+    let touchAnchorY = 0;
     const onTouchStart = (e: TouchEvent) => {
-      touchY = e.touches[0]?.clientY ?? 0;
+      touchAnchorY = e.touches[0]?.clientY ?? 0;
     };
     const onTouchMove = (e: TouchEvent) => {
-      const y = e.touches[0]?.clientY ?? touchY;
-      if (y > touchY + 12) unpinFromUser();
-      touchY = y;
+      const y = e.touches[0]?.clientY ?? touchAnchorY;
+      if (y < touchAnchorY) {
+        touchAnchorY = y;
+      } else if (y - touchAnchorY > 8 && el.scrollHeight > el.clientHeight + 2) {
+        unpinFromUser();
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "ArrowUp" && e.key !== "PageUp" && e.key !== "Home") return;
@@ -428,17 +436,38 @@ export function useChatAutoScroll({
       if (target instanceof Element && target.closest("textarea, input, [contenteditable='true']")) return;
       unpinFromUser();
     };
+    const onPointerDown = (e: PointerEvent) => {
+      if (el.scrollHeight <= el.clientHeight + 2) return;
+      const rect = el.getBoundingClientRect();
+      if (e.target === el || e.clientX >= rect.right - 20) {
+        pointerScrollingRef.current = true;
+        cancelGlide();
+      }
+    };
+    const onPointerEnd = () => {
+      pointerScrollingRef.current = false;
+    };
     el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
     el.addEventListener("touchmove", onTouchMove, { passive: true });
     el.addEventListener("keydown", onKey);
+    el.addEventListener("pointerdown", onPointerDown);
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("pointerup", onPointerEnd);
+      window.addEventListener("pointercancel", onPointerEnd);
+    }
     return () => {
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchstart", onTouchStart);
       el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("keydown", onKey);
+      el.removeEventListener("pointerdown", onPointerDown);
+      if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("pointerup", onPointerEnd);
+        window.removeEventListener("pointercancel", onPointerEnd);
+      }
     };
-  }, [scrollRef, unpinFromUser]);
+  }, [cancelGlide, scrollRef, unpinFromUser]);
 
   // Observe inner content + scroller size, DOM mutations, tab visibility, and font readiness.
   const hasItems = items.length > 0;
@@ -450,7 +479,7 @@ export function useChatAutoScroll({
     lastHeightRef.current = el.scrollHeight;
 
     const snapIfPinnedAndDrifted = () => {
-      if (!alive || !pinnedRef.current || glideRafRef.current || anchorRef.current !== null) return;
+      if (!alive || !pinnedRef.current || pointerScrollingRef.current || glideRafRef.current || anchorRef.current !== null) return;
       if (el.clientHeight === 0) return;
       const target = tailTop(el.scrollHeight, el.clientHeight);
       if (Math.abs(el.scrollTop - target) > 1) {
@@ -462,12 +491,13 @@ export function useChatAutoScroll({
     const ro =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => {
+            roFiredRef.current = true;
             clearMutationFallback();
             if (el.clientHeight === 0 || anchorRef.current !== null) return;
             const height = el.scrollHeight;
             const grew = height > lastHeightRef.current;
             lastHeightRef.current = height;
-            if (pinnedRef.current) {
+            if (pinnedRef.current && !pointerScrollingRef.current) {
               if (!glideRafRef.current) {
                 setScrollTopImmediate(el, tailTop(height, el.clientHeight));
               }
@@ -483,11 +513,12 @@ export function useChatAutoScroll({
     let mo: MutationObserver | null = null;
     if (content && typeof MutationObserver !== "undefined") {
       mo = new MutationObserver(() => {
-        if (!pinnedRef.current || glideRafRef.current || anchorRef.current !== null) return;
+        if (!pinnedRef.current || pointerScrollingRef.current || glideRafRef.current || anchorRef.current !== null) return;
+        roFiredRef.current = false;
         if (mutationTimerRef.current !== null || typeof setTimeout !== "function") return;
         mutationTimerRef.current = setTimeout(() => {
           mutationTimerRef.current = null;
-          snapIfPinnedAndDrifted();
+          if (!roFiredRef.current) snapIfPinnedAndDrifted();
         }, MUTATION_FALLBACK_MS);
       });
       mo.observe(content, { childList: true, subtree: true });
@@ -549,8 +580,8 @@ export function useChatAutoScroll({
     anchorRef.current = null;
     if (!el || !anchor) return;
     clearIgnorePending();
-    ignoreScrollRef.current = true;
     restoreScrollAnchor(el, anchor);
+    programmaticTopRef.current = el.scrollTop;
     anchorRestoredRef.current = true;
     lastHeightRef.current = el.scrollHeight;
     lastScrollTopRef.current = el.scrollTop;
@@ -622,18 +653,43 @@ export function useChatAutoScroll({
 
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
-    if (!el || ignoreScrollRef.current || el.clientHeight === 0) return;
+    if (!el || el.clientHeight === 0) return;
     const cur = el.scrollTop;
-    const near = atTail(cur, el.scrollHeight, el.clientHeight);
+    if (programmaticTopRef.current !== null) {
+      const expected = programmaticTopRef.current;
+      if (Math.abs(cur - expected) <= 2) {
+        programmaticTopRef.current = null;
+        clearIgnorePending();
+        lastScrollTopRef.current = cur;
+        lastVisiblePosRef.current = { pinned: pinnedRef.current, scrollTop: cur };
+        return;
+      }
+      programmaticTopRef.current = null;
+      clearIgnorePending();
+      if (cur < expected - 2) {
+        lastScrollTopRef.current = cur;
+        lastHeightRef.current = el.scrollHeight;
+        unpinFromUser();
+        return;
+      }
+    }
+    const height = el.scrollHeight;
+    const shrunk = height < lastHeightRef.current - 1;
+    lastHeightRef.current = height;
+    const near = atTail(cur, height, el.clientHeight);
     const wentUp = cur < lastScrollTopRef.current - 1;
     lastScrollTopRef.current = cur;
+    if (wentUp) {
+      if (shrunk && near && pinnedRef.current) {
+        lastVisiblePosRef.current = { pinned: true, scrollTop: cur };
+        return;
+      }
+      unpinFromUser();
+      return;
+    }
     if (near) {
       if (glideRafRef.current) {
-        if (wentUp) {
-          unpinFromUser();
-          return;
-        }
-        if (Math.abs(cur - tailTop(el.scrollHeight, el.clientHeight)) <= 1) {
+        if (Math.abs(cur - tailTop(height, el.clientHeight)) <= 1) {
           cancelGlide();
         }
       }
@@ -642,13 +698,11 @@ export function useChatAutoScroll({
       setUnseen(0);
       setActivity(false);
       setAway(false);
-    } else if (wentUp) {
-      unpinFromUser();
     } else {
       syncAway(el);
     }
     lastVisiblePosRef.current = { pinned: pinnedRef.current, scrollTop: cur };
-  }, [scrollRef, unpinFromUser, cancelGlide, syncAway]);
+  }, [scrollRef, clearIgnorePending, unpinFromUser, cancelGlide, syncAway]);
 
   const engage = useCallback(() => {
     const el = scrollRef.current;

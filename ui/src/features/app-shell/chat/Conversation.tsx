@@ -93,6 +93,7 @@ import {
   requestComposerFocus,
   restoreSavedIntent,
   savedIntentsFor,
+  setComposerContent,
   setComposerDraft,
   setComposerScope,
   subscribeDraft,
@@ -213,6 +214,9 @@ export interface HomeListProps {
     attachments?: PendingAttachment[],
   ) => void;
   onDiscard: (message: string) => void;
+  onReusePrompt?: (text: string, refs?: ThreadRef[]) => void;
+  onRerunPrompt?: (text: string, refs?: ThreadRef[]) => void;
+  turnBusy?: boolean;
   /** Extra content under a row (Home's plan cards). */
   after?: (item: ThreadItem) => ReactNode;
   /** CAD-1462: the running turn's activity for this item — a `header`
@@ -284,6 +288,9 @@ function HomeList({
   onOpenIssue,
   onRetry,
   onDiscard,
+  onReusePrompt,
+  onRerunPrompt,
+  turnBusy = false,
   after,
   activity,
 }: HomeListProps) {
@@ -465,7 +472,7 @@ function HomeList({
               onInspect={toolSource ? (id, opener) => toolSource.requestReview(id, opener) : undefined}
             />
           )) :
-          <ThreadItemView item={item} readOnly={readOnly} highlightSkillCommand={highlightSkillCommand} onOpenIssue={onOpenIssue} onRetry={onRetry} onDiscard={onDiscard} activity={act?.kind === "header" ? act.node : undefined} />}
+          <ThreadItemView item={item} readOnly={readOnly} highlightSkillCommand={highlightSkillCommand} onOpenIssue={onOpenIssue} onRetry={onRetry} onDiscard={onDiscard} onReusePrompt={onReusePrompt} onRerunPrompt={onRerunPrompt} turnBusy={turnBusy} activity={act?.kind === "header" ? act.node : undefined} />}
         {item.type === "answer" && <CorrectionReport question={visibleQuestion(items, items.indexOf(item))} answer={item.entry.text} />}
         {act?.kind === "row" && act.position === "after" && !hoist ? act.node : null}
         {after?.(item)}
@@ -670,6 +677,9 @@ function AppRow({
   onFail,
   onRetry,
   onDiscard,
+  onReusePrompt,
+  onRerunPrompt,
+  turnBusy = false,
   question = "",
 }: {
   item: ThreadItem;
@@ -687,6 +697,9 @@ function AppRow({
     attachments?: PendingAttachment[],
   ) => void;
   onDiscard: (message: string) => void;
+  onReusePrompt?: (text: string, refs?: ThreadRef[]) => void;
+  onRerunPrompt?: (text: string, refs?: ThreadRef[]) => void;
+  turnBusy?: boolean;
   question?: string;
 }) {
   const { t } = useLocale();
@@ -718,6 +731,9 @@ function AppRow({
         readOnly={readOnly}
         onRetry={onRetry}
         onDiscard={onDiscard}
+        onReusePrompt={onReusePrompt}
+        onRerunPrompt={onRerunPrompt}
+        turnBusy={turnBusy}
       />
       {shown.type === "answer" && <CorrectionReport question={hideIds(question)} answer={shown.entry.text} />}
     </>
@@ -2054,6 +2070,26 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
             // divider appearing as its sibling must not remount the row.
             rows.push(isValidElement(node) ? cloneElement(node, { key }) : <Fragment key={key}>{node}</Fragment>);
           };
+          const paneTurnBusy =
+            !canSend ||
+            turnState.kind === "sending" ||
+            turnState.kind === "working" ||
+            turnState.kind === "writing" ||
+            turnState.kind === "approval" ||
+            turnState.kind === "queued";
+          const reusePrompt = canSend
+            ? (text: string, refs?: ThreadRef[]) => {
+                setComposerContent(composerKey, text, refs ?? []);
+                requestComposerFocus(composerKey);
+              }
+            : undefined;
+          const rerunPrompt = canSend
+            ? (text: string, refs?: ThreadRef[]) => {
+                if (paneTurnBusy) return;
+                chatScroll.engage();
+                void send(text, refs ?? []);
+              }
+            : undefined;
           const row = (item: ThreadItem, index: number) => (
             <AppRow
               item={item}
@@ -2066,6 +2102,9 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
               onFail={onFrameFail}
               onRetry={retry}
               onDiscard={discard}
+              onReusePrompt={reusePrompt}
+              onRerunPrompt={rerunPrompt}
+              turnBusy={paneTurnBusy}
               question={visibleQuestion(shown, index)}
             />
           );

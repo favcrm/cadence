@@ -484,6 +484,9 @@ const ThreadList = memo(function ThreadList({
   onOpenIssue,
   liveAfter,
   onRetry,
+  onReusePrompt,
+  onRerunPrompt,
+  turnBusy = false,
   working,
   queued,
   stale,
@@ -499,7 +502,6 @@ const ThreadList = memo(function ThreadList({
   readOnly: boolean;
   hosted: boolean;
   onOpenIssue: (id: string) => void;
-  liveAfter: number;
   onRetry: (
     message: string,
     text: string,
@@ -507,6 +509,10 @@ const ThreadList = memo(function ThreadList({
     attachments?: PendingAttachment[],
     conversation?: string,
   ) => void;
+  onReusePrompt?: (text: string, refs?: ThreadRef[]) => void;
+  onRerunPrompt?: (text: string, refs?: ThreadRef[]) => void;
+  turnBusy?: boolean;
+  liveAfter: number;
   /** The live turn: its own `message` id picks the row the activity
    *  belongs to; `since` drives the elapsed clock. Null otherwise. */
   /** `unnamed`: the host verified a turn is working but gave no id for it. */
@@ -589,6 +595,9 @@ const ThreadList = memo(function ThreadList({
         legacyTranscript={!items.some((item) => item.type === "answer")}
         onOpenIssue={onOpenIssue}
         onRetry={onRetry}
+        onReusePrompt={onReusePrompt}
+        onRerunPrompt={onRerunPrompt}
+        turnBusy={turnBusy}
         onDiscard={discard}
         activity={(item) => {
           if (flightKey !== null && !flightFlat) return null;
@@ -1707,6 +1716,24 @@ function MasterHome({
                   onOpenIssue={onOpenIssue}
                   liveAfter={liveAfter.current ?? 0}
                   onRetry={onRetrySend}
+                  onReusePrompt={
+                    !effectiveReadOnly && !block
+                      ? (text, refs) => {
+                          setSeed((s) => ({ text, refs, n: s.n + 1 }));
+                          focusHomeComposer();
+                        }
+                      : undefined
+                  }
+                  onRerunPrompt={
+                    !effectiveReadOnly && !block && homeConversation !== undefined
+                      ? (text, refs) => {
+                          if (isTurnBusy) return;
+                          engage();
+                          void sendToMaster(text, newMessageId(), refs, undefined, homeConversation);
+                        }
+                      : undefined
+                  }
+                  turnBusy={isTurnBusy}
                   working={workingActivity}
                   queued={(master.data?.queue ?? []).map((q) => q.message)}
                   stale={streamReconnecting && activeTurn}

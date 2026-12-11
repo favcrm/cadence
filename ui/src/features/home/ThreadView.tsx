@@ -660,6 +660,9 @@ export function ThreadItemView({
   onOpenIssue,
   onRetry,
   onDiscard,
+  onReusePrompt,
+  onRerunPrompt,
+  turnBusy = false,
   activity,
 }: {
   item: ThreadItem;
@@ -675,6 +678,9 @@ export function ThreadItemView({
     conversation?: string,
   ) => void;
   onDiscard: (message: string) => void;
+  onReusePrompt?: (text: string, refs?: ThreadRef[]) => void;
+  onRerunPrompt?: (text: string, refs?: ThreadRef[]) => void;
+  turnBusy?: boolean;
   /** CAD-1462: the item's own header activity — rendered right-aligned
    *  on its bubble's name row. Only an `answer` bubble carries it (in-
    *  flight tools/commentary get a standalone name row instead). */
@@ -708,14 +714,42 @@ export function ThreadItemView({
           </div>
         );
       }
+      const promptText = formAnswerText(item.entry.text, refs);
+      const canCopyPrompt = promptText.trim() !== "";
       return (
         <Bubble who={t("You")} at={time(item.entry.created)} me>
           <div className={`chat-bubble ${bodyText} text-ink-100`}>
-            <OperatorText text={formAnswerText(item.entry.text, refs)} highlightSkillCommand={highlightSkillCommand} />
+            <OperatorText text={promptText} highlightSkillCommand={highlightSkillCommand} />
             <AttachmentRows files={files} sent />
           </div>
           {!item.formUnbound && isFormAnswer(refs) && <div className="text-micro text-ink-500 mt-1">{t("Answered with the form")}</div>}
           <RefChips refs={refs} onOpenIssue={onOpenIssue} />
+          {canCopyPrompt && (onReusePrompt || onRerunPrompt) && (
+            <div className="turn-user-actions" data-user-turn-actions>
+              <CopyControl text={promptText} label={t("Copy message")} userCopy />
+              {!readOnly && onReusePrompt && (
+                <button
+                  type="button"
+                  className="lnk"
+                  data-user-edit
+                  onClick={() => onReusePrompt(promptText, refs.length ? refs : undefined)}
+                >
+                  {t("Edit & resend")}
+                </button>
+              )}
+              {!readOnly && onRerunPrompt && (
+                <button
+                  type="button"
+                  className="lnk"
+                  data-user-rerun
+                  disabled={turnBusy || undefined}
+                  onClick={() => onRerunPrompt(promptText, refs.length ? refs : undefined)}
+                >
+                  {t("Re-run")}
+                </button>
+              )}
+            </div>
+          )}
         </Bubble>
       );
     }
@@ -1571,11 +1605,12 @@ export const TraceRenderObserverContext = createContext<(() => void) | null>(nul
  *  1px vertical rail, grouped consecutive calls, and lazy per-step detail
  *  drawers. Wrapped in `memo` so streamed preview tokens never re-render it. */
 const TurnTrace = memo(function TurnTrace({
-  items, steps, running, paused = false, summary, errors, elapsed, failed, answered, density = "full", activeSteps = EMPTY_ACTIVE_STEPS,
+  items, steps, running, writing = false, paused = false, summary, errors, elapsed, failed, answered, density = "full", activeSteps = EMPTY_ACTIVE_STEPS,
 }: {
   items: ThreadItem[];
   steps: number;
   running: boolean;
+  writing?: boolean;
   paused?: boolean;
   summary: string;
   errors: number;
@@ -1599,18 +1634,19 @@ const TurnTrace = memo(function TurnTrace({
         : items.flatMap((it) => (it.type === "tools" ? toolSteps(it.entries).filter((s) => s.done && !s.error && !s.refused) : [])),
     [items, running, paused, failed, errors],
   );
-  const status: "ok" | "fail" | "wait" | "live" = paused ? "wait" : running ? "live" : failed || errors > 0 ? "fail" : "ok";
+  const workingSteps = running && !writing;
+  const status: "ok" | "fail" | "wait" | "live" = paused ? "wait" : workingSteps ? "live" : failed || errors > 0 ? "fail" : "ok";
   const title = paused ? t("Waiting for approval")
-    : running ? t("Working")
+    : workingSteps ? t("Working")
       : failed ? t("Stopped")
         : elapsed ? `${t("Worked for")} ${elapsed}`
-          : answered ? t("Finished") : t("Reasoning");
+          : answered || writing ? t("Finished") : t("Reasoning");
   return (
-    <div className="steps turntrace min-w-0" data-kind="turn-trace" data-density={density} data-open={open || undefined} data-running={running || undefined}>
+    <div className="steps turntrace min-w-0" data-kind="turn-trace" data-density={density} data-open={open || undefined} data-running={workingSteps || undefined} data-writing={(running && writing) || undefined}>
       <div className="steps-head-row flex flex-wrap items-center justify-between gap-2 min-w-0">
         <button type="button" className="steps-head turntrace-head min-w-0" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
           <TraceStatusIcon state={status} />
-          <span className={`turntrace-title shrink-0 ${running && !paused ? "turntrace-shimmer" : ""}`}>{title}</span>
+          <span className={`turntrace-title shrink-0 ${workingSteps && !paused ? "turntrace-shimmer" : ""}`}>{title}</span>
           {summary !== "" && <span className="turntrace-summary truncate min-w-0" title={summary}>· {summary}</span>}
           <span className="turntrace-count num shrink-0" data-warn={errors > 0 || undefined}>
             {steps} {steps === 1 ? t("step") : t("steps")}{errors > 0 ? ` · ${errors} ${errors === 1 ? t("error") : t("errors")}` : ""}
@@ -1699,6 +1735,7 @@ const TurnTrace = memo(function TurnTrace({
     !Object.is(prev.items, next.items) ||
     prev.steps !== next.steps ||
     prev.running !== next.running ||
+    prev.writing !== next.writing ||
     prev.paused !== next.paused ||
     prev.summary !== next.summary ||
     prev.errors !== next.errors ||
@@ -1748,6 +1785,7 @@ function LiveTurnPreview({
   onOpenIssue?: (id: string) => void;
   fallbackLabel: string;
 }) {
+  const t = useTranslate();
   const preview = useConversationPreview(previewConversation, streaming);
   const generating = streaming && (!stagedPending || continuing || preview !== null);
   const previewText =
@@ -1760,16 +1798,23 @@ function LiveTurnPreview({
   return (
     <>
       {hasVisiblePreview && shownPreviewText !== null && (
-        <div
-          className="answer"
-          data-kind="preview"
-          data-streaming={generating ? "true" : undefined}
-          aria-live="off"
-        >
-          <div className={`answer-body issue-reader ${density === "compact" ? "text-secondary" : "text-body"}`}>
-            <Md text={healStreamingMarkdown(shownPreviewText)} onOpen={onOpenIssue} idTokens />
+        <>
+          {generating && (
+            <div className="turn-streaming-phase num" data-streaming-phase="writing">
+              {t("Writing response…")}
+            </div>
+          )}
+          <div
+            className="answer"
+            data-kind="preview"
+            data-streaming={generating ? "true" : undefined}
+            aria-live="off"
+          >
+            <div className={`answer-body issue-reader ${density === "compact" ? "text-secondary" : "text-body"}`}>
+              <Md text={healStreamingMarkdown(shownPreviewText)} onOpen={onOpenIssue} idTokens />
+            </div>
           </div>
-        </div>
+        </>
       )}
       {generating && !hasTrace && !hasPreview && (
         <TypingDots label={fallbackLabel} />
@@ -1799,7 +1844,7 @@ function TurnClock({ since, showDot = true }: { since: number; showDot?: boolean
 /** The one Copy affordance for an answer, hover/focus-revealed in the turn
  *  head so it never sits on top of the answer text. With a `label` it is a
  *  plain always-visible link (a folded operator message's foot). */
-function CopyControl({ text, label }: { text: string; label?: string }) {
+function CopyControl({ text, label, userCopy = false }: { text: string; label?: string; userCopy?: boolean }) {
   const t = useTranslate();
   const [copied, setCopied] = useState(false);
   return (
@@ -1807,6 +1852,7 @@ function CopyControl({ text, label }: { text: string; label?: string }) {
       type="button"
       className={label ? "lnk" : "lnk turn-copy"}
       aria-label={label ?? t("Copy answer")}
+      data-user-copy={userCopy || undefined}
       onClick={() => {
         void navigator.clipboard
           ?.writeText(text)
@@ -1977,10 +2023,8 @@ export function ThreadTurn({
   // Streaming is a turn the host says is running AND that has no answer yet:
   // a turn whose answer already landed keeps its finished look.
   const streaming = running && shown === null;
-  const hasPreview = useHasConversationPreview(
-    previewConversation,
-    streaming && Boolean(stagedTools?.length) && !homeTools?.continuing,
-  );
+  const hasLivePreview = useHasConversationPreview(previewConversation, streaming);
+  const hasPreview = Boolean(stagedTools?.length) && !homeTools?.continuing ? hasLivePreview : false;
   // Staging pauses that tool. A newer trace step or live preview can prove
   // that independent work has started while the review card is still pending.
   const generating = streaming && (!stagedTools?.length || homeTools?.continuing || hasPreview);
@@ -2090,6 +2134,7 @@ export function ThreadTurn({
             items={seg.items}
             steps={meta.steps}
             running={generating && isLastTrace}
+            writing={generating && isLastTrace && hasLivePreview}
             paused={paused && isLastTrace}
             summary={meta.digest.summary}
             errors={meta.digest.errors}
