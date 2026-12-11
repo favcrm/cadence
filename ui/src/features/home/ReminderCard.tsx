@@ -131,7 +131,6 @@ async function repeatRequest<T>(routineId: string, schedule: ReminderSchedule, s
   } catch {
     throw new Error(storageError);
   }
-  let cleanup: Promise<void> | undefined;
   const result = await locks.request(`${key}:inflight`, { mode: "shared" }, async () => {
     let id: string | null;
     try {
@@ -150,25 +149,24 @@ async function repeatRequest<T>(routineId: string, schedule: ReminderSchedule, s
       throw new Error(storageError);
     }
     if (!id) return null;
-    const value = await send(id);
-    // Queue cleanup while still holding the shared lock. It runs after every
-    // overlapping attempt has finished, before a later attempt can allocate.
-    cleanup = locks.request(`${key}:inflight`, async () => {
-      await locks.request(key, () => {
-        if (storage.getItem(key) === id) storage.removeItem(key);
-      });
-    });
-    return { result: value };
+    return { id, value: await send(id) };
   });
-  if (cleanup) {
-    try { await cleanup; } catch { throw new Error(storageError); }
+  if (!result) return null;
+  // Never queue an exclusive cleanup in front of later overlapping attempts.
+  // If the last attempt loses its reply, leave the ID for reconciliation.
+  try {
+    await locks.request(`${key}:inflight`, { ifAvailable: true }, (lock) => {
+      if (lock && storage.getItem(key) === result.id) storage.removeItem(key);
+    });
+  } catch {
+    throw new Error(storageError);
   }
-  return result;
+  return { result: result.value };
 }
 
 export function ReminderControls({ routine, onChange, startEditing = false, refreshing = false }: {
   routine: Routine;
-  onChange?: (routine: Routine, action: "edit" | "cancel" | "restore" | "repeat") => void;
+  onChange?: (routine: Routine | null, action: "edit" | "cancel" | "restore" | "repeat") => void;
   startEditing?: boolean;
   refreshing?: boolean;
 }) {
@@ -217,7 +215,10 @@ export function ReminderControls({ routine, onChange, startEditing = false, refr
           ? "A new reminder was scheduled."
           : "The previous reminder request is no longer scheduled. You can set another reminder."
         : action === "cancel" ? "Reminder cancelled." : action === "restore" ? "Reminder restored." : "Reminder updated."));
-    } catch (e) { setError(e instanceof Error ? e.message : t("Could not update reminder.")); }
+    } catch (e) {
+      if (action !== "repeat") onChange?.(null, action);
+      setError(e instanceof Error ? e.message : t("Could not update reminder."));
+    }
     finally { setBusy(false); }
   };
   return <div className="space-y-2" data-reminder-controls>

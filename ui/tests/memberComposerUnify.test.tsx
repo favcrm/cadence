@@ -56,8 +56,8 @@ async function main(): Promise<void> {
   // Sequential lost-reply/reload fixture only; contention is covered in real Chrome.
   Object.defineProperty(win.navigator, "locks", {
     value: {
-      request: async <T,>(_name: string, optionsOrRun: LockOptions | (() => T), run?: () => T) =>
-        (typeof optionsOrRun === "function" ? optionsOrRun : run!)(),
+      request: async <T,>(_name: string, optionsOrRun: LockOptions | ((lock: object) => T), run?: (lock: object) => T) =>
+        (typeof optionsOrRun === "function" ? optionsOrRun : run!)({}),
     },
     configurable: true,
   });
@@ -106,6 +106,7 @@ async function main(): Promise<void> {
   let decisionRows: unknown[] = [];
   let loseReminderResponse = false;
   let loseRepeatReply = false;
+  let loseCancelReply = false;
   let failRoutineLookup = false;
   const scheduledRepeatIds = new Set<string>();
   let repeatSettled: "cancelled" | "posted" | undefined;
@@ -182,6 +183,7 @@ async function main(): Promise<void> {
           reminder_state: reminder.action === "cancel" ? "cancelled" : "scheduled",
           ...(reminder.schedule && { reminder_text: reminder.schedule.text, reminder_schedule: reminder.schedule }),
         };
+        if (loseCancelReply && reminder.action === "cancel") throw new TypeError("connection lost after cancelling");
         return Response.json({ ok: true, routine: directReminder });
       }
       if (url.pathname === "/api/assist/actions") {
@@ -1426,6 +1428,12 @@ async function main(): Promise<void> {
   assert(calls.length === 3, "Edit, Cancel and Undo address the same server record");
   assert(JSON.stringify(calls[1]?.body) === JSON.stringify({ reminder: { action: "cancel" } }), "cancelling records a reversible cancellation");
   assert(JSON.stringify(calls[2]?.body) === JSON.stringify({ reminder: { action: "restore" } }), "undo restores the existing reminder");
+  loseCancelReply = true;
+  await reminderButton("Cancel reminder");
+  assert(receipt.textContent?.includes("connection lost after cancelling"), "a lost cancel response is not reported as confirmed");
+  assert(receipt.textContent?.includes("Undo cancellation"), "a fresh read exposes Undo after a lost cancellation response");
+  loseCancelReply = false;
+  await reminderButton("Undo cancellation");
   if (!directReminder) throw new Error("expected a reminder to post");
   directReminder = { ...directReminder, reminder_state: "posting" };
   const postingRechecked = new Promise<void>((resolve, reject) => {

@@ -1722,9 +1722,9 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                     {activeRoutine.target_kind === "reminder" && <p className="text-label whitespace-pre-wrap break-words">{activeRoutine.reminder_text}</p>}
                     {canMutate && activeRoutine.reminder_state && <ReminderControls routine={activeRoutine} refreshing={detailRefreshing || detailRefreshFailed} onChange={(routine, action) => {
                       detailGeneration.current++;
-                      if (action === "repeat") {
+                      if (routine && action === "repeat") {
                         if (routine.id !== activeRoutine.id) setRoutines((items) => items ? [...items.filter((item) => item.id !== routine.id), routine] : [routine]);
-                      } else {
+                      } else if (routine) {
                         setDetail(routine);
                         setRoutines((items) => items?.map((item) => item.id === routine.id ? routine : item) ?? null);
                       }
