@@ -1,5 +1,6 @@
 import type {
   Agent,
+  AgentFeedItem,
   DocumentFollowUp,
   HostedLocalAssignmentTodo,
   Routine,
@@ -16,6 +17,7 @@ import {
   type StagedWrite,
 } from "../decisions/stagedWrite";
 import type { AgentUpdate } from "./agentUpdateModel";
+import { feedBucketForState } from "./feedRailModel";
 import type { HomeNeed } from "./needs";
 
 export type TodoCategory = "all" | "approvals" | "reviews" | "blocked";
@@ -162,6 +164,84 @@ export interface LocalAssignmentPresentation {
   summaryText: string;
 }
 
+/** Strip internal session/profile tokens and duplicate segments from rail source subtitles. */
+export function formatRailSourceLabel(raw: string | null | undefined, fallback = "Local runner"): string {
+  const cleaned = (raw ?? "")
+    .replace(/\bsession[-_][a-z0-9_-]{6,}\b/gi, "")
+    .replace(/\bap_[a-z0-9_-]{6,}\b/gi, "");
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const part of cleaned.split(/\s*[·|]\s*/)) {
+    const seg = part.replace(/^[\s\-:]+|[\s\-:]+$/g, "").trim();
+    if (!seg) continue;
+    const key = seg.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    parts.push(seg);
+  }
+  if (parts.length === 0) return fallback;
+  if (parts.length === 1 && parts[0]!.toLowerCase() === "local" && fallback === "Local runner") {
+    return fallback;
+  }
+  return parts.join(" · ");
+}
+
+/** Normalize an issue identifier for deduplication across overview and feed rows. */
+export function normalizeIssueKey(id: string | null | undefined): string | null {
+  const trimmed = id?.trim();
+  return trimmed ? trimmed.toUpperCase() : null;
+}
+
+/** Collect issue identifiers already represented in Pending approval or Needs attention. */
+export function coveredAttentionIssueIds(input: {
+  needs?: readonly HomeNeed[];
+  localAssignments?: readonly HostedLocalAssignmentTodo[];
+  deliveryCards?: readonly { target: { issue: string }; placement: string }[];
+}): Set<string> {
+  const covered = new Set<string>();
+  const add = (id: string | null | undefined) => {
+    const key = normalizeIssueKey(id);
+    if (key) covered.add(key);
+  };
+  for (const item of input.localAssignments ?? []) add(item.issue_id);
+  for (const card of input.deliveryCards ?? []) {
+    if (card.placement === "approval" || card.placement === "attention") add(card.target.issue);
+  }
+  for (const need of input.needs ?? []) {
+    add(need.issue);
+    const a = need.action;
+    if (a.type === "plan") add(a.epic);
+    else if (a.type === "idea" || a.type === "merge" || a.type === "answer") add(a.issue);
+  }
+  return covered;
+}
+
+/** Keep attention-bucket feed items while removing items already covered by higher-priority rows or earlier feed entries. */
+export function dedupeAttentionFeedItems(
+  items: readonly AgentFeedItem[] | null | undefined,
+  options?: {
+    coveredIssueIds?: ReadonlySet<string>;
+    skipItem?: (item: AgentFeedItem) => boolean;
+  },
+): AgentFeedItem[] {
+  if (!items || items.length === 0) return [];
+  const seenIssues = new Set<string>(options?.coveredIssueIds ?? []);
+  const result: AgentFeedItem[] = [];
+  for (const item of items) {
+    if (options?.skipItem?.(item)) continue;
+    const isLive = !item.operator_action && feedBucketForState(item.state) === "live";
+    if (isLive) continue;
+    if (!item.operator_action && feedBucketForState(item.state) !== "attention") continue;
+    const issueKey = normalizeIssueKey(item.ticket_id);
+    if (issueKey) {
+      if (seenIssues.has(issueKey)) continue;
+      seenIssues.add(issueKey);
+    }
+    result.push(item);
+  }
+  return result;
+}
+
 /** Calm presentation for a hosted local assignment surfaced in Home -> To do. */
 export function localAssignmentPresentation(item: HostedLocalAssignmentTodo): LocalAssignmentPresentation {
   const { assignment } = item;
@@ -172,7 +252,7 @@ export function localAssignmentPresentation(item: HostedLocalAssignmentTodo): Lo
       : isBlocked
         ? "Blocked · Local"
         : "Review · Local";
-  const sourceLabel = item.runner_label ?? assignment.client_agent_id ?? "local daemon";
+  const sourceLabel = formatRailSourceLabel(item.runner_label ?? assignment.client_agent_id, "Local runner");
   const metaParts: string[] = [item.issue_id];
   if (typeof assignment.generation === "number") metaParts.push(`g${assignment.generation}`);
   const model = assignment.spawn?.model ?? assignment.resume?.model;
