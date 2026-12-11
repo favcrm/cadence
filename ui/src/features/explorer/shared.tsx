@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslate } from "../../lib/locale";
 import { AppIconSvg } from "./AppIconSvg";
 /**
@@ -7,19 +7,26 @@ import { AppIconSvg } from "./AppIconSvg";
  * and the home tile read the same way.
  */
 
-/** Bespoke macOS-squircle app icon for known apps, with a clean gradient
- * monogram fallback for custom/private apps. */
+/** Bespoke macOS-squircle app icon for known apps, with optional bundle
+ * SVG image rendering and clean squircle fallback for custom/private apps. */
 export function AppGlyph({
   name,
   icon,
+  iconSrc,
   title,
   size,
 }: {
   name: string;
   icon?: string;
+  iconSrc?: string;
   title?: string;
   size?: "xs" | "sm" | "lg" | "xl";
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [iconSrc]);
+
   const cls =
     size === "xl"
       ? "w-16 h-16 rounded-2xl"
@@ -30,13 +37,25 @@ export function AppGlyph({
           : size === "xs"
             ? "w-4 h-4 rounded"
             : "w-11 h-11 rounded-xl";
+  const showCustom = Boolean(iconSrc) && !imgFailed;
   return (
     <span
       aria-hidden
       title={icon ? `${title ?? name} · ${icon}` : (title ?? name)}
-      className={`shrink-0 inline-block overflow-hidden app-glyph-icon ${cls}`}
+      className={`shrink-0 inline-block overflow-hidden app-glyph-icon${showCustom ? " app-glyph-icon-custom" : ""} ${cls}`}
     >
-      <AppIconSvg name={name} icon={icon} title={title} />
+      {showCustom ? (
+        <img
+          src={iconSrc}
+          alt=""
+          className="app-glyph-img"
+          loading="lazy"
+          decoding="async"
+          onError={() => setImgFailed(true)}
+        />
+      ) : (
+        <AppIconSvg name={name} icon={icon} title={title} />
+      )}
     </span>
   );
 }

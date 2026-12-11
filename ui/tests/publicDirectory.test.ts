@@ -271,8 +271,47 @@ async function main() {
     ["bad-note-65", { listing: { i18n: { "zh-TW": { access_notes: { ["k".repeat(65)]: "x" } } } } }],
     ["bad-note-ctrl", { listing: { i18n: { "zh-TW": { access_notes: { "bad\nkey": "x" } } } } }],
     ["bad-title-num", { i18n: { "zh-TW": { title: 123 } } }],
+    ["bad-pub-verified", { publisherVerified: "yes" }],
+    ["shot-forbidden-path", { listing: { screenshots: [{ file: "assets/ok.svg", path: "/etc/passwd" }] } }],
+    ["shot-forbidden-cost", { listing: { screenshots: [{ file: "assets/ok.svg", cost: 1 }] } }],
   ];
   for (const [why, patch] of badPatches) assert(directory.parsePublicApp({ ...app, ...patch }) === null, why);
+
+  const richApp = directory.parsePublicApp({
+    ...app,
+    digest,
+    installable: true,
+    publisherVerified: true,
+    listing: {
+      icon: "assets/bookings.svg",
+      screenshots: [
+        { file: "assets/screenshot-today.svg", caption: "  Today queue  " },
+        { file: "../escape.svg", caption: "bad" },
+        { file: "https://evil.example/a.svg" },
+        { file: "assets/raster.png" },
+        { file: "assets/screenshot-2.svg" },
+      ],
+    },
+  });
+  assert(richApp?.publisherVerified === true, "boolean publisherVerified parses");
+  assert(richApp?.listing.icon === "assets/bookings.svg", "valid icon path parses");
+  assert(
+    richApp?.listing.screenshots?.length === 2
+      && richApp.listing.screenshots[0].file === "assets/screenshot-today.svg"
+      && richApp.listing.screenshots[0].caption === "Today queue"
+      && richApp.listing.screenshots[1].file === "assets/screenshot-2.svg"
+      && richApp.listing.screenshots[1].caption === undefined,
+    "only valid relative assets/*.svg screenshots are retained with trimmed captions",
+  );
+  assert(directory.parsePublicApp({ ...app, publisherVerified: false })?.publisherVerified === false, "false publisherVerified preserves false");
+  assert(directory.parsePublicApp({ ...app, listing: { icon: "../bad.svg" } })?.listing.icon === undefined, "invalid icon path is dropped");
+  assert(
+    directory.publicAppAssetUrl({ id: "bookings", version: "0.1.3", digest }, "assets/bookings.svg")
+      === `/api/public-apps/bookings/asset?version=0.1.3&digest=${encodeURIComponent(digest)}&file=${encodeURIComponent("assets/bookings.svg")}`,
+    "publicAppAssetUrl builds exact pinned asset route",
+  );
+  assert(directory.publicAppAssetUrl({ id: "bookings", version: "0.1.3", digest: null }, "assets/bookings.svg") === undefined, "null digest cannot build asset url");
+  assert(directory.publicAppAssetUrl({ id: "bookings", version: "0.1.3", digest }, "../bad.svg") === undefined, "invalid file cannot build asset url");
 
   console.log("public directory boundary checks passed");
 }
