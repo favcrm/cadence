@@ -209,7 +209,7 @@ export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: {
 
 interface Props {
   issues: ResourceState<IssueCard[]>;
-  /** Needed on demand to distinguish global agents from off-project agents. */
+  /** On-demand context for workspace-wide roll-ups, not the collection of displayed cards. */
   workspaceIssueCatalog?: Resource<IssueCard[]>;
   onRetry: () => void;
   projects: Project[];
@@ -265,11 +265,6 @@ export default function Board({
   const [newOpen, setNewOpen] = useState(false);
   const [altView, setAltView] = useState<"schedule" | "gallery" | null>(null);
   const [teamOpen, setTeamOpen] = useState(false);
-  const teamCatalog = teamOpen ? (workspaceIssueCatalog ?? null) : null;
-  const teamIssues = useMaybeResource(teamCatalog);
-  useEffect(() => {
-    if (teamCatalog) void teamCatalog.revalidate();
-  }, [teamCatalog]);
   const activeProject = projects.find((p) => p.key === project);
   const pres = presetPresentation(activeProject?.preset);
   const [draftSession, setDraftSession] = useState<string | null>(null);
@@ -285,6 +280,21 @@ export default function Board({
   // from counts.ts, the same source as the sidebar and overview numbers.
   const scope = boardScope(issues, project, query);
   const visible = boardVisible(scope, filters, query);
+  const groupNeedsCatalog = altView === null && view === "kanban" && filters.groupByEpic &&
+    visible.some((issue) => issue.parent);
+  const catalog = teamOpen || groupNeedsCatalog ? (workspaceIssueCatalog ?? null) : null;
+  const catalogState = useMaybeResource(catalog);
+  useEffect(() => {
+    if (catalog) void catalog.revalidate();
+  }, [catalog]);
+  const catalogGate = catalog && catalogState && (
+    <ResourceGate
+      state={catalogState}
+      loading="loading issues…"
+      failed="could not load issues"
+      onRetry={() => void catalog.refresh()}
+    />
+  );
   const counts = issueCounts(issues, project);
   const title =
     project === "all"
@@ -304,7 +314,7 @@ export default function Board({
   let globalAgentCount = 0;
   if (teamOpen && project !== "all") {
     // A selected project's rows cannot prove that an agent has no issue elsewhere.
-    const globalIndex = teamIssues?.data ? issueIndex(teamIssues.data) : workspaceIssueCatalog ? null : issueProjects;
+    const globalIndex = catalogState?.data ? issueIndex(catalogState.data) : workspaceIssueCatalog ? null : issueProjects;
     if (globalIndex) {
       for (const agent of agents?.agents ?? []) {
         if (agentIsUnassigned(agent, globalIndex)) globalAgentCount++;
@@ -319,7 +329,7 @@ export default function Board({
       busy.set(id, [...(busy.get(id) ?? []), a.alias]);
     }
   }
-  const titleOf = new Map(issues.map((i) => [i.id, i.title]));
+  const titleOf = new Map((catalogState?.data ?? issues).map((i) => [i.id, i.title]));
 
   const totals = scopedAgents.reduce(
     (sum, agent) => ({
@@ -662,14 +672,7 @@ export default function Board({
                 <span className="num text-ink-200">{formatNumber(stoppedCount)}</span>{t("stopped")}
               </span>
             )}
-            {teamIssues && teamCatalog && (
-              <ResourceGate
-                state={teamIssues}
-                loading="loading issues…"
-                failed="could not load issues"
-                onRetry={() => void teamCatalog.refresh()}
-              />
-            )}
+            {teamOpen && !groupNeedsCatalog && catalogGate}
             {globalAgentCount > 0 && (
               <span
                 className="chip bg-ink-800 !py-[.15rem] text-ink-500"
@@ -760,9 +763,11 @@ export default function Board({
         columns(visible, "")
       ) : (
         <div className="space-y-5">
+          {groupNeedsCatalog && catalogGate}
           {epicIds.map((epic) => {
-            const p = epicProgress(issues, epic);
-            const pct = Math.round(p.ratio * 100);
+            const rollup = catalog ? catalogState?.data : issues;
+            const p = rollup ? epicProgress(rollup, epic) : null;
+            const pct = p ? Math.round(p.ratio * 100) : 0;
             return (
               <section key={epic} aria-label={`${t("Epic")} ${epic}`}>
                 <header className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
@@ -772,10 +777,12 @@ export default function Board({
                   >
                     {epic}
                   </button>
-                  <h2 className="text-secondary font-semibold text-ink-100 min-w-0 truncate">
-                    {titleOf.get(epic) ?? t("unknown epic")}
-                  </h2>
-                  <div
+                  {(rollup || titleOf.has(epic)) && (
+                    <h2 className="text-secondary font-semibold text-ink-100 min-w-0 truncate">
+                      {titleOf.get(epic) ?? t("unknown epic")}
+                    </h2>
+                  )}
+                  {p && <div
                     className="ml-auto flex items-center gap-2"
                     title={`${formatNumber(p.done)} ${t("of")} ${formatNumber(p.total)} ${t("children done (dropped excluded)")}`}
                   >
@@ -794,7 +801,7 @@ export default function Board({
                     <span className="kicker num">
                       {p.done}/{p.total} · {pct}%
                     </span>
-                  </div>
+                  </div>}
                 </header>
                 {columns(
                   visible.filter((t) => t.parent === epic),

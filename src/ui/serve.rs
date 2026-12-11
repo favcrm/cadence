@@ -2882,16 +2882,25 @@ fn handle(
                         return;
                     }
                 };
+                // Active project boards slice the same authorized view as the
+                // workspace board. Deriving from one project first loses
+                // cross-project blockers, parents, and children.
+                let derivation_project = if want_archived {
+                    filter.as_deref()
+                } else {
+                    None
+                };
                 let model = read_model::get(state_dir, pm_dir);
                 let read = if actor == "operator" {
-                    model.board(&pm, filter.as_deref())
+                    model.board(&pm, derivation_project)
                 } else {
                     let Some(admission) = read_admission.as_ref() else {
                         send(request, err_response(503, "read admission is missing"));
                         return;
                     };
                     let proof = admission.relay_proof();
-                    match readable_member_board(state_dir, &pm, &actor, &proof, filter.as_deref()) {
+                    match readable_member_board(state_dir, &pm, &actor, &proof, derivation_project)
+                    {
                         Ok(read) => read,
                         Err(_) => {
                             send(
@@ -2910,6 +2919,7 @@ fn handle(
                         .iter()
                         .filter(|v| {
                             slice.matches(v)
+                                && filter.as_deref().is_none_or(|p| v.issue.project == p)
                                 && readable.contains(&v.issue.project)
                                 && if want_archived && filter.is_some() {
                                     archived_keys.contains(&v.issue.project)

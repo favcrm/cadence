@@ -517,21 +517,32 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
   cache.forEachResource<IssueCard[]>("issues", (resource, project) => {
     const { data, inFlight } = resource.get();
     if (data === null) {
-      if (authoritative && (inFlight || resource.observed())) void resource.invalidate();
+      if (authoritative && (inFlight || resource.observed())) void resource.refreshAfterChange();
       return;
     }
     const index = data.findIndex((card) => card.id === id);
     if (change.type === "status") {
       if (index !== -1 && data[index]!.status !== change.status) {
-        resource.mutate((rows) => rows.with(index, { ...rows[index]!, status: change.status }));
+        const next = data.slice();
+        next[index] = { ...data[index]!, status: change.status };
+        resource.mutate(() => next);
       }
     } else if (change.type === "delete" || (project !== null && change.card.project !== project)) {
       // An upsert outside this scope can be a move out of it.
-      if (index !== -1) resource.mutate((rows) => rows.toSpliced(index, 1));
-      // A running read can still contain a row the previous snapshot didn't have.
-      else if (authoritative && inFlight) void resource.invalidate();
+      if (index !== -1) {
+        const next = data.slice();
+        next.splice(index, 1);
+        resource.mutate(() => next);
+      } else if (authoritative && inFlight) {
+        // An older read can still contain a row the prior snapshot didn't have.
+        void resource.refreshAfterChange();
+      }
     } else if (index !== -1) {
-      if (data[index] !== change.card) resource.mutate((rows) => rows.with(index, change.card));
+      if (data[index] !== change.card) {
+        const next = data.slice();
+        next[index] = change.card;
+        resource.mutate(() => next);
+      }
     } else if (change.type === "upsert") {
       resource.mutate((rows) => [...rows, change.card]);
     }

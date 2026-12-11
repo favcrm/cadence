@@ -132,6 +132,23 @@ async function main() {
     equal(s.calls(), 2, "nothing further queued");
   }
 
+  // A deletion can refer to a row absent from the known data but present in
+  // an older in-flight snapshot. Never publish that row, even if retry fails.
+  {
+    const s = scripted<number[]>();
+    const r = new Resource(s.fetcher);
+    r.write(() => [1]);
+    const older = r.refresh();
+    void r.refreshAfterChange();
+    s.resolve([1, 2]);
+    await older;
+    equal(r.get().data, [1], "pre-deletion answer does not reintroduce the removed row");
+    s.reject(new Error("retry unavailable"));
+    await r.refresh();
+    equal(r.get().data, [1], "failed retry keeps the safe snapshot");
+    equal(r.get().status, "stale", "retry still reports the transport failure");
+  }
+
   // mutate applies an authoritative write to loaded data only.
   {
     const s = scripted<number[]>();

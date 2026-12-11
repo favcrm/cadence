@@ -216,6 +216,12 @@ export class Resource<T> {
     return this.refresh();
   };
 
+  /** An authoritative change supersedes any older answer, even without a local patch. */
+  refreshAfterChange = (): Promise<void> => {
+    if (this.inflight) this.generation += 1;
+    return this.invalidate();
+  };
+
   /**
    * Stale-while-revalidate: fetch unless the last success is younger than
    * `freshMs`. Joins a request in flight; never blanks loaded data.

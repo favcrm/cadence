@@ -410,8 +410,12 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
   const issueListRef = useRef(issueList);
   useEffect(() => {
-    if (issueListRef.current === issueList) return;
+    const previous = issueListRef.current;
+    if (previous === issueList) return;
     issueListRef.current = issueList;
+    // An off-screen project can lose its grant without changing the session.
+    // Returning to it must wait for a fresh authorized read.
+    if (previous !== resources.issues) previous.reset();
     void issueList.revalidate();
   }, [issueList]);
   const issuesState = useResource(issueList);
@@ -863,7 +867,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         if (healthProbe === healthRequest.current) setHealth("unavailable");
       });
     void resources.projects.refresh();
-    void issueListRef.current.refresh();
+    const activeIssues = issueListRef.current;
+    void activeIssues.refresh();
+    if (activeIssues !== resources.issues && resources.issues.observed()) void resources.issues.refresh();
     void resources.agents.refresh();
     // A remounted boot effect can follow the route's settled Overview read.
     if (overviewWantedRef.current) void (force ? resources.overview.refresh() : resources.overview.revalidate());
@@ -968,6 +974,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     // A GET begun before subscription can still be in flight. Invalidate
     // before refresh so it schedules one trailing post-subscription read;
     // refresh alone would merely join the potentially stale request.
+    const catalog = resources.issues.get();
+    if (!resources.issues.observed() && (catalog.data !== null || catalog.inFlight)) resources.issues.reset();
     for (const key of RESOURCE_NAMES) {
       if (key === "overview" && !overviewWantedRef.current) resources.overview.markInvalid();
       else cache.invalidate(key);

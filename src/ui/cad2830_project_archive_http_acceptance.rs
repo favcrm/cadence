@@ -301,3 +301,67 @@ fn project_archive_hides_reads_refuses_mutations_and_restores_cleanly() {
     );
     assert_eq!(status, 200, "comment after restore failed: {comment_after}");
 }
+
+#[test]
+fn active_project_cards_keep_authorized_cross_project_context() {
+    let rig = start(&[]);
+    let _keys = initialize_queue_keyring(&rig);
+    seed(&rig);
+    let shared = rig.pm.join("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("project.yaml"), "key: shared\nprefix: SHR\n").unwrap();
+    for (project, id, status, links) in [
+        ("shared", "SHR-1", "done", ""),
+        ("shared", "SHR-2", "backlog", ""),
+        ("shared", "SHR-3", "backlog", "parent: VIS-6\n"),
+        ("visible", "VIS-3", "backlog", "blocked_by: [SHR-1]\n"),
+        ("visible", "VIS-4", "backlog", "blocked_by: [SHR-2]\n"),
+        ("visible", "VIS-5", "backlog", "blocked_by: [SEC-1]\n"),
+        ("visible", "VIS-6", "backlog", ""),
+    ] {
+        let dir = rig.pm.join(project).join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("issue.md"),
+            format!(
+                "---\nid: {id}\ntitle: {id}\nstatus: {status}\npriority: P2\ncreated: '2026-01-01T00:00:00Z'\n{links}---\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    for (sub, role) in [(OWNER, "owner"), (MEMBER, "member")] {
+        let session = login(&rig, sub, role);
+        let all = get(&rig, &session, "/api/issues");
+        let scoped = get(&rig, &session, "/api/issues?project=visible");
+        let scoped = scoped["issues"].as_array().unwrap();
+        let all_visible: Vec<&Value> = all["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|card| card["project"] == "visible")
+            .collect();
+        assert_eq!(
+            scoped.iter().collect::<Vec<_>>(),
+            all_visible,
+            "scoped rows must be a slice of the {role}'s authorized workspace cards"
+        );
+        let card = |id: &str| scoped.iter().find(|card| card["id"] == id).unwrap();
+        assert_eq!(card("VIS-3")["blocked"], false, "completed blocker is done");
+        assert_eq!(card("VIS-4")["blocked"], true, "open blocker still counts");
+        assert_eq!(
+            card("VIS-6")["container"],
+            true,
+            "cross-project child counts"
+        );
+        if role == "member" {
+            assert_eq!(
+                card("VIS-5")["blocked_by"],
+                json!([]),
+                "private link is redacted"
+            );
+        } else {
+            assert_eq!(card("VIS-5")["blocked_by"], json!(["SEC-1"]));
+        }
+    }
+}
