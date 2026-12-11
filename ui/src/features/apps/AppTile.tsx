@@ -4,9 +4,10 @@ import { AppGlyph } from "../explorer/shared";
 import "./apps.css";
 
 /** One gallery tile. The caller owns its destination, status and sibling actions. */
-export function AppTile({ name, icon, title, summary, version, status, statusAction, statusId: suppliedStatusId, tone = "", href, category, meta, note, pinned, compact, actions, onOpen, onPrefetch }: {
+export function AppTile({ name, icon, iconSrc, title, summary, version, status, statusAction, statusId: suppliedStatusId, tone = "", href, category, meta, note, pinned, compact, actions, onOpen, onPrefetch }: {
   name: string;
   icon?: string;
+  iconSrc?: string;
   title: string;
   summary?: string;
   version: string;
@@ -29,7 +30,7 @@ export function AppTile({ name, icon, title, summary, version, status, statusAct
   const statusId = suppliedStatusId ?? `${id}-status`;
   const body = <>
     <div className="app-tile-icon">
-      <AppGlyph name={name} icon={icon} title={title} size={compact ? "sm" : "xl"} />
+      <AppGlyph name={name} icon={icon} iconSrc={iconSrc} title={title} size={compact ? "sm" : "xl"} />
     </div>
     <div className="app-card-copy">
       <div className="app-card-title-group">

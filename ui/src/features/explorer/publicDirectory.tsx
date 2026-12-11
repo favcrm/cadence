@@ -29,8 +29,15 @@ export type PublicSetupItem = {
   help: string;
 };
 
+export type PublicScreenshot = {
+  file: string;
+  caption?: string;
+};
+
 export type PublicListing = {
   tagline?: string;
+  icon?: string;
+  screenshots?: PublicScreenshot[];
   category?: string;
   tags?: string[];
   publisher?: string;
@@ -50,6 +57,7 @@ export type PublicApp = {
   summary: string;
   version: string;
   listing: PublicListing;
+  publisherVerified?: boolean;
   i18n?: AppDisplayI18n | null;
   digest: string | null;
   installable: boolean;
@@ -86,6 +94,8 @@ export type InstallRef = Pick<
 };
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const PUBLIC_ASSET_FILE = /^assets\/[A-Za-z0-9_-]+\.svg$/;
+const MAX_PUBLIC_SCREENSHOTS = 10;
 /** The proxy's admitted id and version token charsets — a stricter client
  * pattern would reject releases the closed catalogue serves. */
 const CATALOG_ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -124,6 +134,17 @@ function listingOf(value: unknown): PublicListing | null {
       ? row.description
       : undefined;
   const tagline = typeof row.tagline === "string" && row.tagline ? row.tagline : undefined;
+  const icon = typeof row.icon === "string" && PUBLIC_ASSET_FILE.test(row.icon) ? row.icon : undefined;
+  const parsedScreenshots = Array.isArray(row.screenshots)
+    ? row.screenshots
+        .filter((s): s is Record<string, unknown> => isPlainJsonObject(s) && typeof s.file === "string" && PUBLIC_ASSET_FILE.test(s.file))
+        .slice(0, MAX_PUBLIC_SCREENSHOTS)
+        .map((s) => ({
+          file: s.file as string,
+          ...(typeof s.caption === "string" && s.caption.trim() ? { caption: s.caption.trim() } : {}),
+        }))
+    : [];
+  const screenshots = parsedScreenshots.length > 0 ? parsedScreenshots : undefined;
   const setup = Array.isArray(row.setup)
     ? row.setup
         .filter((s): s is Record<string, unknown> => isPlainJsonObject(s))
@@ -147,6 +168,8 @@ function listingOf(value: unknown): PublicListing | null {
   }
   return {
     tagline,
+    ...(icon ? { icon } : {}),
+    ...(screenshots ? { screenshots } : {}),
     category: typeof row.category === "string" ? row.category : undefined,
     tags,
     publisher,
@@ -168,6 +191,7 @@ export function parsePublicApp(value: unknown): PublicApp | null {
   if (typeof row.summary !== "string" || typeof row.version !== "string") return null;
   if (row.digest !== null && (typeof row.digest !== "string" || !DIGEST.test(row.digest))) return null;
   if (row.installable && row.digest === null) return null;
+  if (row.publisherVerified !== undefined && typeof row.publisherVerified !== "boolean") return null;
   if (hasUnsafePublicStructure(row)) return null;
   let parsedI18n: AppDisplayI18n | undefined;
   if (row.i18n !== undefined && row.i18n !== null) {
@@ -184,10 +208,28 @@ export function parsePublicApp(value: unknown): PublicApp | null {
     summary: row.summary,
     version: row.version,
     listing,
+    ...(typeof row.publisherVerified === "boolean" ? { publisherVerified: row.publisherVerified } : {}),
     ...(parsedI18n ? { i18n: parsedI18n } : {}),
     digest: row.digest as string | null,
     installable: row.installable,
   };
+}
+
+/**
+ * Pinned URL for a declared bundle SVG asset (`assets/<name>.svg`). Requires a
+ * verified release digest; returns `undefined` for browse-only or invalid files.
+ */
+export function publicAppAssetUrl(
+  app: Pick<PublicApp, "id" | "version" | "digest">,
+  file: string | undefined,
+): string | undefined {
+  if (!file || !PUBLIC_ASSET_FILE.test(file) || !app.digest) return undefined;
+  const query = new URLSearchParams({
+    version: app.version,
+    digest: app.digest,
+    file,
+  });
+  return `/api/public-apps/${encodeURIComponent(app.id)}/asset?${query.toString()}`;
 }
 
 export function parsePublicList(body: unknown): PublicApp[] {
@@ -546,6 +588,7 @@ export function PublicDirectory({ viewer, afterListings, requestCounts }: {
           const requestCount = canInstall ? requestCounts?.[app.id] ?? 0 : 0;
           return <AppTile key={app.id}
             name={app.app}
+            iconSrc={publicAppAssetUrl(app, app.listing.icon)}
             title={localized?.title ?? app.title}
             summary={localized?.tagline ?? app.listing.tagline ?? app.summary}
             version={`v${app.version}`}
@@ -725,6 +768,159 @@ export function CatalogDetailSkeleton({ label }: { label: string }) {
   </article>;
 }
 
+function ListingScreenshotsCard({
+  assetPin,
+  screenshots,
+  appTitle,
+}: {
+  assetPin: Pick<PublicApp, "id" | "version" | "digest">;
+  screenshots: PublicScreenshot[];
+  appTitle: string;
+}) {
+  const { t } = useLocale();
+  const [failedFiles, setFailedFiles] = useState<string[]>([]);
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    setFailedFiles([]);
+    setActiveIndex(null);
+  }, [assetPin.id, assetPin.version, assetPin.digest]);
+
+  const items = useMemo(() => {
+    const failed = new Set(failedFiles);
+    return screenshots
+      .map((shot) => ({
+        file: shot.file,
+        caption: shot.caption,
+        url: publicAppAssetUrl(assetPin, shot.file),
+      }))
+      .filter((item): item is { file: string; caption: string | undefined; url: string } =>
+        Boolean(item.url) && !failed.has(item.file),
+      );
+  }, [assetPin, screenshots, failedFiles]);
+
+  const clampedIndex = activeIndex !== null && activeIndex >= 0 && activeIndex < items.length
+    ? activeIndex
+    : null;
+  const activeItem = clampedIndex !== null ? items[clampedIndex] : null;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (activeItem !== null && !dialog.open) dialog.showModal();
+    else if (activeItem === null && dialog.open) dialog.close();
+  }, [activeItem]);
+
+  useEffect(() => {
+    if (clampedIndex === null || items.length < 2) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev === null ? null : (prev - 1 + items.length) % items.length));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setActiveIndex((prev) => (prev === null ? null : (prev + 1) % items.length));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [clampedIndex, items.length]);
+
+  if (items.length === 0) return null;
+
+  const markFailed = (file: string) => {
+    setFailedFiles((prev) => (prev.includes(file) ? prev : [...prev, file]));
+  };
+
+  return (
+    <section className="card pub-card">
+      <h2>{t("Screenshots")}</h2>
+      <div className="pub-shots-grid">
+        {items.map((item, idx) => (
+          <figure key={item.file} className="pub-shot">
+            <button
+              type="button"
+              className="pub-shot-trigger"
+              aria-label={item.caption
+                ? `${t("Enlarge screenshot")}: ${item.caption}`
+                : t("Enlarge screenshot")}
+              onClick={() => setActiveIndex(idx)}
+            >
+              <img
+                src={item.url}
+                alt={item.caption ?? `${appTitle} (${idx + 1})`}
+                loading="lazy"
+                decoding="async"
+                onError={() => markFailed(item.file)}
+              />
+            </button>
+            {item.caption && <figcaption>{item.caption}</figcaption>}
+          </figure>
+        ))}
+      </div>
+      <dialog
+        ref={dialogRef}
+        className="pub-lightbox"
+        aria-label={activeItem?.caption ?? t("Screenshots")}
+        onCancel={(e) => {
+          e.preventDefault();
+          setActiveIndex(null);
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) setActiveIndex(null);
+        }}
+      >
+        {activeItem && clampedIndex !== null && (
+          <div className="pub-lightbox-frame">
+            <div className="pub-lightbox-head">
+              <div className="pub-lightbox-meta">
+                {items.length > 1 && (
+                  <span className="pub-lightbox-counter">
+                    {t("Preview {index} of {total}")
+                      .replace("{index}", String(clampedIndex + 1))
+                      .replace("{total}", String(items.length))}
+                  </span>
+                )}
+                {activeItem.caption && <p className="pub-lightbox-caption">{activeItem.caption}</p>}
+              </div>
+              <div className="pub-lightbox-controls">
+                {items.length > 1 && (
+                  <>
+                    <Button
+                      size="sm"
+                      onClick={() => setActiveIndex((clampedIndex - 1 + items.length) % items.length)}
+                      aria-label={t("Previous screenshot")}
+                    >
+                      {t("Previous screenshot")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => setActiveIndex((clampedIndex + 1) % items.length)}
+                      aria-label={t("Next screenshot")}
+                    >
+                      {t("Next screenshot")}
+                    </Button>
+                  </>
+                )}
+                <Button size="sm" onClick={() => setActiveIndex(null)}>
+                  {t("Close preview")}
+                </Button>
+              </div>
+            </div>
+            <div className="pub-lightbox-stage">
+              <img
+                src={activeItem.url}
+                alt={activeItem.caption ?? `${appTitle} (${clampedIndex + 1})`}
+              />
+            </div>
+          </div>
+        )}
+      </dialog>
+    </section>
+  );
+}
+
 export function PublicAppDetail({ id, viewer, onResolved }: { id: string; viewer: Viewer; onResolved?: (found: boolean) => void }) {
   const { locale, t } = useLocale();
   const [app, setApp] = useState<PublicApp | null | undefined>(undefined);
@@ -873,11 +1069,17 @@ export function PublicAppDetail({ id, viewer, onResolved }: { id: string; viewer
   const displayDescription = locListing?.about ?? app.listing.description ?? displaySummary;
   const highlights = locListing?.can ?? app.listing.highlights ?? [];
   const accessNotes = extractAccessNoteEntries(locListing?.access_notes, app.listing.accessNotes);
+  const assetPin = {
+    id: app.id,
+    version: release?.version ?? app.version,
+    digest: release?.digest ?? app.digest,
+  };
+  const iconSrc = publicAppAssetUrl(assetPin, app.listing.icon);
   return (
     <article className="pub-detail" aria-label={displayTitle}>
       <p className="pub-back"><Link href="/apps/explore">{t("All published apps")}</Link></p>
       <header className="pub-hero">
-        <AppGlyph name={app.app} title={displayTitle} size="xl" />
+        <AppGlyph name={app.app} iconSrc={iconSrc} title={displayTitle} size="xl" />
         <div className="pub-hero-copy">
           <div className="pub-hero-eyebrow">
             {app.listing.category && (
@@ -888,7 +1090,17 @@ export function PublicAppDetail({ id, viewer, onResolved }: { id: string; viewer
                 ? t("By {publisher}").replace("{publisher}", () => app.listing.publisher!)
                 : app.app}
             </span>
-            <span className="pub-unverified">{t("Publisher not verified")}</span>
+            {app.publisherVerified === true ? (
+              <span className="pub-verified">
+                <svg aria-hidden="true" viewBox="0 0 16 16">
+                  <path d="M8 1.5 13 3.6v4.1c0 3.2-2.1 5.6-5 6.8-2.9-1.2-5-3.6-5-6.8V3.6L8 1.5Z" />
+                  <path d="m5.6 8.2 1.7 1.7 3.2-3.4" />
+                </svg>
+                {t("Verified publisher")}
+              </span>
+            ) : (
+              <span className="pub-unverified">{t("Publisher not verified")}</span>
+            )}
             {release && <span className="pub-ver-chip">v{release.version}</span>}
           </div>
           <h1 id="pub-title" tabIndex={-1}>{displayTitle}</h1>
@@ -901,6 +1113,13 @@ export function PublicAppDetail({ id, viewer, onResolved }: { id: string; viewer
             <h2>{t("About this app")}</h2>
             <p className="pub-card-copy">{displayDescription}</p>
           </section>
+          {app.listing.screenshots && app.listing.screenshots.length > 0 && (
+            <ListingScreenshotsCard
+              assetPin={assetPin}
+              screenshots={app.listing.screenshots}
+              appTitle={displayTitle}
+            />
+          )}
           {highlights.length > 0 && (
             <section className="card pub-card">
               <h2>{t("What you can do")}</h2>

@@ -10,6 +10,8 @@ type IconKind =
   | "designer-studio"
   | "checklist"
   | "catalog"
+  | "bookings"
+  | "events"
   | "calendar"
   | "fallback";
 
@@ -31,7 +33,9 @@ function resolveIconKind(name: string, icon?: string): IconKind {
   if (/\b(social-content|social|instagram|marketing|content)\b/.test(key)) return "social-content";
   if (/\b(meeting-minutes|minutes|meeting|transcript)\b/.test(key)) return "meeting-minutes";
   if (/\b(designer-studio|designer|studio|creative|image)\b/.test(key)) return "designer-studio";
-  if (/\b(calendar|schedule|booking)\b/.test(key)) return "calendar";
+  if (/\b(bookings?|appointments?)\b/.test(key)) return "bookings";
+  if (/\b(events?|tickets?|checkin)\b/.test(key)) return "events";
+  if (/\b(calendar|schedule)\b/.test(key)) return "calendar";
   if (/checklist|todo|task/.test(key)) return "checklist";
   if (/catalog|canary|package/.test(key)) return "catalog";
   return "fallback";
@@ -195,6 +199,29 @@ export function AppIconSvg({
           <path d="M24 10.5l10 15.5-5.5 10.5h-9L14 26l10-15.5Z" fill="#ffffff" fillOpacity="0.95" />
           <path d="M24 11.5v11.5" stroke="#0f766e" strokeWidth="2" strokeLinecap="round" />
           <circle cx="24" cy="24.8" r="2.6" fill="#0f766e" />
+        </>
+      );
+      break;
+    case "bookings":
+      inner = (
+        <>
+          {frame("#14b8a6", "#0f766e")}
+          <rect x="11" y="13" width="26" height="24" rx="5" fill="#ffffff" fillOpacity="0.95" />
+          <path d="M11 19.5h26" stroke="#0f766e" strokeOpacity="0.22" strokeWidth="1.5" />
+          <path d="M17.5 10.5v4.5M30.5 10.5v4.5" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="24" cy="28" r="5.5" stroke="#0f766e" strokeWidth="2.1" />
+          <path d="M24 25.2V28l2 1.2" stroke="#0f766e" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      );
+      break;
+    case "events":
+      inner = (
+        <>
+          {frame("#6366f1", "#4338ca")}
+          <rect x="11" y="13.5" width="26" height="23" rx="5" fill="#ffffff" fillOpacity="0.95" />
+          <path d="M11 20h26" stroke="#4338ca" strokeOpacity="0.22" strokeWidth="1.5" />
+          <path d="M17.5 10.5v4.5M30.5 10.5v4.5" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" />
+          <path d="m18.5 28.2 3.8 3.6 7.4-7.4" stroke="#4338ca" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
         </>
       );
       break;

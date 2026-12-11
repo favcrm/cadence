@@ -472,6 +472,32 @@
   filter: drop-shadow(0 6px 14px rgb(0 0 0 / 0.22));
   transition: transform 0.16s ease;
 }
+.app-glyph-icon-custom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-ink-100);
+  color: var(--color-ink-875);
+  border: 1px solid color-mix(in srgb, var(--color-ink-700) 40%, transparent);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .app-glyph-icon-custom {
+    background: var(--color-ink-950);
+    color: var(--color-ink-100);
+    border-color: color-mix(in srgb, var(--color-ink-700) 75%, transparent);
+  }
+}
+:root[data-theme="light"] .app-glyph-icon-custom {
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+  border-color: color-mix(in srgb, var(--color-ink-700) 75%, transparent);
+}
+.app-glyph-img {
+  width: 74%;
+  height: 74%;
+  object-fit: contain;
+  display: block;
+}
 :is(.apps-home, .apps-explore) .app-card:hover .app-tile-icon {
   transform: scale(1.04);
 }
