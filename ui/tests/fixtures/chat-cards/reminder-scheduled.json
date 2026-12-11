@@ -1,0 +1,26 @@
+{
+  "one_time": {
+    "status": "scheduled",
+    "reminder": {
+      "id": "rtn_29cf0a3cab784dec9a7ac3e18004c48f",
+      "text": "Send the print proofs to the studio",
+      "next_due_at": 1896138000,
+      "timezone": "Asia/Hong_Kong"
+    }
+  },
+  "ticket": {
+    "status": "scheduled",
+    "reminder": {
+      "id": "rtn_ae4d44a261f0487090d78211061e48ed",
+      "text": "Read the handoff notes",
+      "next_due_at": null,
+      "timezone": null,
+      "when": {
+        "kind": "ticket_status",
+        "issueId": "EX-24",
+        "toStatus": "done"
+      },
+      "already_at_target": true
+    }
+  }
+}

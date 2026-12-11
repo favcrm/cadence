@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   type MemberAssistantMorningBrief,
@@ -19,6 +19,7 @@ import Button from "../../ui/Button";
 import Switch from "../../ui/Switch";
 import DrawerShell, { type DrawerMenuItem } from "../app-shell/shared/DrawerShell";
 import { ticketReminderCondition } from "../decisions/reminderPreview";
+import { ReminderControls, reminderStatus } from "../home/ReminderCard";
 import type { TabContext } from "./AgentTabs";
 import { IncomingEndpointsSection, formatEndpointEmail } from "./IncomingEndpointsSection";
 import {
@@ -48,6 +49,7 @@ const PRESET_CRON: Record<Exclude<FrequencyPreset, "hourly" | "heartbeat" | "cus
 const isEventReminder = (r: Routine) => r.target_kind === "reminder" && r.trigger_kind === "event";
 
 function statusMeta(r: Routine): { label: string; tone: "ok" | "warn" | "ink" } {
+  if (r.reminder_state) return reminderStatus(r.reminder_state);
   if (isEventReminder(r)) {
     switch (r.event_state) {
       case "waiting": return { label: "Waiting for event", tone: "ok" };
@@ -169,6 +171,10 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [detail, setDetail] = useState<Routine | null>(null);
+  const [detailRefresh, setDetailRefresh] = useState(0);
+  const [detailRefreshing, setDetailRefreshing] = useState(false);
+  const [detailRefreshFailed, setDetailRefreshFailed] = useState(false);
+  const detailGeneration = useRef(0);
   const [busy, setBusy] = useState(false);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [repointThread, setRepointThread] = useState("");
@@ -311,36 +317,56 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   useEffect(() => {
     if (!openId || !canAccess) {
       setDetail(null);
+      setDetailRefreshing(false);
+      setDetailRefreshFailed(false);
       return;
     }
     let live = true;
-    routinesApi
-      .show(openId)
-      .then((res) => {
-        if (!live) return;
+    let timer: number | undefined;
+    let remaining = 3;
+    const generation = detailGeneration.current;
+    const refresh = () => {
+      setDetailRefreshing(true);
+      routinesApi.show(openId).then((res) => {
+        if (!live || generation !== detailGeneration.current) return;
         setDetail(res.routine);
-        syncRoutineEdits(res.routine);
-      })
-      .catch(() => {
-        if (!live) return;
+        setDetailRefreshing(false);
+        setDetailRefreshFailed(false);
+        if (res.routine.target_kind !== "reminder") syncRoutineEdits(res.routine);
+        if (res.routine.reminder_state === "posting" && remaining-- > 0) {
+          timer = window.setTimeout(refresh, 500);
+        }
+      }).catch(() => {
+        if (!live || generation !== detailGeneration.current) return;
         const fallback = routines?.find((item) => item.id === openId) ?? null;
-        setDetail(fallback);
-        if (fallback) syncRoutineEdits(fallback);
+        if (fallback && fallback.target_kind !== "reminder") syncRoutineEdits(fallback);
+        setDetail((current) => current?.id === openId && current.target_kind === "reminder" ? current : fallback);
+        setDetailRefreshing(false);
+        setDetailRefreshFailed(true);
       });
+    };
+    refresh();
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
-  }, [openId, canAccess, routines, syncRoutineEdits]);
+  }, [openId, canAccess, routines, detailRefresh, syncRoutineEdits]);
 
   const scheduled = useMemo(
-    () => (routines ?? []).filter((r) => r.trigger_kind === "schedule"),
-    [routines],
+    () => (routines ?? []).filter((r) => r.trigger_kind === "schedule" && !(c.personalAssistant && r.target_kind === "reminder")),
+    [routines, c.personalAssistant],
   );
   const events = useMemo(
-    () => (routines ?? []).filter((r) => r.trigger_kind === "event"),
-    [routines],
+    () => (routines ?? []).filter((r) => r.trigger_kind === "event" && !(c.personalAssistant && r.target_kind === "reminder")),
+    [routines, c.personalAssistant],
   );
   const endpointRoutines = useMemo(() => events.filter((r) => !isEventReminder(r)), [events]);
+  const personalReminders = useMemo(() => (routines ?? []).filter((r) => r.target_kind === "reminder"), [routines]);
+  useEffect(() => {
+    if (c.personalAssistant && routines !== null && window.location.hash === "#reminders") {
+      document.getElementById("reminders")?.scrollIntoView();
+    }
+  }, [c.personalAssistant, routines === null]);
   const agentProposals = useMemo(
     () => proposals.filter((p) => {
       if (p.state !== "pending") return false;
@@ -551,7 +577,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
     }
   };
 
-  const activeRoutine = detail ?? routines?.find((item) => item.id === openId) ?? null;
+  const activeRoutine = (detail?.id === openId ? detail : null) ?? routines?.find((item) => item.id === openId) ?? null;
 
   const approveRoutine = async (r: Routine) => {
     if (busy) return;
@@ -852,7 +878,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
   };
 
   const drawerMenu: DrawerMenuItem[] =
-    activeRoutine && canMutate && !(activeRoutine.target_kind === "reminder" && ((isEventReminder(activeRoutine) && activeRoutine.event_state !== "waiting") || (activeRoutine.once_at && activeRoutine.next_due_at == null)))
+    activeRoutine && canMutate && !activeRoutine.reminder_state && !(activeRoutine.target_kind === "reminder" && ((isEventReminder(activeRoutine) && activeRoutine.event_state !== "waiting") || (activeRoutine.once_at && activeRoutine.next_due_at == null)))
       ? [
           {
             key: "delete",
@@ -1026,6 +1052,10 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
         <p className="text-label text-ink-500">{t("Loading routines…")}</p>
       ) : (
         <>
+          {c.personalAssistant && <section id="reminders" data-work-panel="personal-reminders">
+            <div className="ap-panel-h"><h3>{t("Reminders")}</h3><span className="text-micro text-ink-500 num">{personalReminders.length}</span></div>
+            {personalReminders.length ? <div className="ap-rows">{personalReminders.map(renderRow)}</div> : <p className="text-label text-ink-500">{t("No reminders yet.")}</p>}
+          </section>}
           {waitingRuns.length > 0 && (
             <section data-work-panel="waiting-routine-steps">
               <div className="ap-panel-h">
@@ -1637,7 +1667,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           }}
           menu={drawerMenu}
           secondary={
-            canMutate && activeRoutine.status === "on" && (activeRoutine.target_kind !== "reminder" || (!activeRoutine.once_at && !isEventReminder(activeRoutine))) ? (
+            canMutate && !activeRoutine.reminder_state && activeRoutine.status === "on" && (activeRoutine.target_kind !== "reminder" || (!activeRoutine.once_at && !isEventReminder(activeRoutine))) ? (
               <Button
                 size="sm"
                 variant="secondary"
@@ -1650,7 +1680,8 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           }
           primary={
             canMutate ? (
-              activeRoutine.target_kind === "reminder" && (activeRoutine.once_at || isEventReminder(activeRoutine)) ? undefined : activeRoutine.status === "waiting_approval" ? (
+              (activeRoutine.reminder_state && activeRoutine.reminder_state !== "paused") ||
+                (activeRoutine.target_kind === "reminder" && (activeRoutine.once_at || isEventReminder(activeRoutine))) ? undefined : activeRoutine.status === "waiting_approval" ? (
                 <Button
                   size="sm"
                   variant="primary"
@@ -1689,6 +1720,22 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                   <div className="rtn-card-box">
                     <span className="slabel">{t(activeRoutine.target_kind === "reminder" ? "Reminder" : "What runs")}</span>
                     {activeRoutine.target_kind === "reminder" && <p className="text-label whitespace-pre-wrap break-words">{activeRoutine.reminder_text}</p>}
+                    {canMutate && activeRoutine.reminder_state && <ReminderControls routine={activeRoutine} refreshing={detailRefreshing || detailRefreshFailed} onChange={(routine, action) => {
+                      detailGeneration.current++;
+                      if (routine && action === "repeat") {
+                        if (routine.id !== activeRoutine.id) setRoutines((items) => items ? [...items.filter((item) => item.id !== routine.id), routine] : [routine]);
+                      } else if (routine) {
+                        setDetail(routine);
+                        setRoutines((items) => items?.map((item) => item.id === routine.id ? routine : item) ?? null);
+                      }
+                      setDetailRefreshing(true);
+                      setDetailRefresh((n) => n + 1);
+                    }} />}
+                    {activeRoutine.reminder_state && (activeRoutine.reminder_state === "posting" || detailRefreshFailed) && <button type="button" className="lnk" disabled={detailRefreshing} onClick={() => {
+                      detailGeneration.current++;
+                      setDetailRefreshing(true);
+                      setDetailRefresh((n) => n + 1);
+                    }}>{t("Check status")}</button>}
                     {activeRoutine.markdown_path && (
                       <dl className="space-y-1">
                         <div className="rtn-kv">

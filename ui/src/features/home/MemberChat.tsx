@@ -24,6 +24,7 @@ import { conversationDecisions, homeDecisions } from "../decisions/useDecisions"
 import ConversationDecisions from "../app-shell/chat/ConversationDecisions";
 import { StagedSourceContext } from "../../ui/StagedChip";
 import { AttachmentNamesContext } from "./TurnRichCards";
+import { PrivateRemindersContext, reminderDeliveryVersions } from "./ReminderCard";
 import { PdfPageTarget } from "./PdfPageAction";
 import { attachmentNames } from "./turnCards";
 import { useChatAutoScroll } from "./useChatAutoScroll";
@@ -705,9 +706,15 @@ export default function MemberChat({
     onToast?.(t("Staged approvals are not available in this view."));
     onClearDeepLinkAction?.();
   }, [decisions, deepLinkActionId, hasRail, rosterSettled, onClearDeepLinkAction, onToast, t]);
+  const canManageReminders = !readOnly && available && !!conversationId && thread.data?.conversation === conversationId;
+  const reminderDeliveries = useMemo(
+    () => canManageReminders ? reminderDeliveryVersions(thread.data?.entries ?? []) : null,
+    [canManageReminders, thread.data?.entries],
+  );
 
   return (
     <AssistantActorProvider actor={actor}>
+    <PrivateRemindersContext.Provider value={reminderDeliveries}>
     <PdfPageTarget.Provider value={attachDestination ? { key: composerKey, destination: attachDestination } : null}>
     <StagedSourceContext.Provider value={decisions ? homeDecisions : reminders}>
     <AttachmentNamesContext.Provider value={memberAttachmentNames}>
@@ -739,6 +746,7 @@ export default function MemberChat({
                 )}
               </div>
             </div>
+            {personalAssistantProfileHref(actor.scope, actor.read, roster) && <a className="lnk text-label" href="/agents/assistant?tab=routines#reminders">{t("Reminders")}</a>}
             <div className="assistant-heading-actions">
               {available && loaded && conversationId && thread.data?.conversation === conversationId && supportWorkspaceId && (
                 <ConversationIdCopy key={conversationId} id={conversationId} workspaceId={supportWorkspaceId} supportOnly />
@@ -1013,6 +1021,7 @@ export default function MemberChat({
     </AttachmentNamesContext.Provider>
     </StagedSourceContext.Provider>
     </PdfPageTarget.Provider>
+    </PrivateRemindersContext.Provider>
     </AssistantActorProvider>
   );
 }

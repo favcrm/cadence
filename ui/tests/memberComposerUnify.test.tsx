@@ -53,6 +53,14 @@ async function main(): Promise<void> {
       writable: true,
     });
   }
+  // Sequential lost-reply/reload fixture only; contention is covered in real Chrome.
+  Object.defineProperty(win.navigator, "locks", {
+    value: {
+      request: async <T,>(_name: string, optionsOrRun: LockOptions | ((lock: object) => T), run?: (lock: object) => T) =>
+        (typeof optionsOrRun === "function" ? optionsOrRun : run!)({}),
+    },
+    configurable: true,
+  });
   Object.defineProperty(globalThis, "PointerEvent", { value: pointerCtor, configurable: true, writable: true });
   for (const name of ["addEventListener", "removeEventListener"]) {
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
@@ -97,6 +105,16 @@ async function main(): Promise<void> {
   let historyEntries: Array<Record<string, unknown>> = [];
   let decisionRows: unknown[] = [];
   let loseReminderResponse = false;
+  let loseRepeatReply = false;
+  let loseCancelReply = false;
+  let failRoutineLookup = false;
+  const scheduledRepeatIds = new Set<string>();
+  let repeatSettled: "cancelled" | "posted" | undefined;
+  let onPostingRecheck: (() => void) | undefined;
+  let directReminder: {
+    id: string; status: string; reminder_state: string; reminder_text: string;
+    reminder_schedule: { text: string; timezone: string; at: string }; next_due_at: number;
+  } | null = null;
   let holdMasterState: (() => void) | null = null;
   let masterStateGate: Promise<void> | null = null;
   const streamControllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
@@ -130,6 +148,44 @@ async function main(): Promise<void> {
       const method = init?.method ?? "GET";
       const parsedBody = init?.body ? (JSON.parse(init.body) as unknown) : undefined;
       requests.push({ method, url: `${url.pathname}${url.search}`, body: parsedBody });
+      if (directReminder && url.pathname === `/api/routines/${directReminder.id}`) {
+        if (failRoutineLookup) return Response.json({ error: { code: "unavailable" } }, { status: 503 });
+        if (onPostingRecheck) {
+          if (directReminder.reminder_state === "posting") {
+            const posting = directReminder;
+            directReminder = { ...directReminder, reminder_state: "posted" };
+            return Response.json({ routine: posting });
+          }
+          onPostingRecheck();
+          onPostingRecheck = undefined;
+        }
+        return Response.json({ routine: directReminder });
+      }
+      if (directReminder && url.pathname === `/api/routines/${directReminder.id}/update`) {
+        const { reminder } = parsedBody as { reminder: {
+          action: string; request_id?: string; schedule?: NonNullable<typeof directReminder>["reminder_schedule"];
+        } };
+        if (reminder.action === "repeat") {
+          if (!reminder.schedule || !reminder.request_id || directReminder.reminder_state !== "posted") {
+            return Response.json({ error: { code: "reminder_not_actionable" } }, { status: 409 });
+          }
+          const state = scheduledRepeatIds.has(reminder.request_id) ? repeatSettled ?? "scheduled" : "scheduled";
+          scheduledRepeatIds.add(reminder.request_id);
+          if (loseRepeatReply) throw new TypeError("connection lost after scheduling");
+          if (state === "cancelled") return Response.json({ error: { code: "reminder_cancelled", message: "This reminder was cancelled." } }, { status: 409 });
+          return Response.json({ ok: true, routine: {
+            ...directReminder, id: `rtn_${reminder.request_id}`, status: state === "scheduled" ? "on" : "paused", reminder_state: state,
+            reminder_schedule: reminder.schedule,
+          } });
+        }
+        directReminder = {
+          ...directReminder, status: reminder.action === "cancel" ? "paused" : "on",
+          reminder_state: reminder.action === "cancel" ? "cancelled" : "scheduled",
+          ...(reminder.schedule && { reminder_text: reminder.schedule.text, reminder_schedule: reminder.schedule }),
+        };
+        if (loseCancelReply && reminder.action === "cancel") throw new TypeError("connection lost after cancelling");
+        return Response.json({ ok: true, routine: directReminder });
+      }
       if (url.pathname === "/api/assist/actions") {
         return Response.json({ actions: decisionRows });
       }
@@ -1319,6 +1375,119 @@ async function main(): Promise<void> {
   const eventRequest = requests.find((r) => r.method === "POST" && r.url.includes(`/api/assist/actions/${eventFixture.proposal.id}/approve`));
   assert(JSON.stringify(eventRequest?.body) === JSON.stringify({ reminder: { text: "Revised event reminder" } }), "event approval submits only edited text");
   await React.act(async () => { eventRoot.unmount(); });
+
+  const scheduledFixture = JSON.parse(readFileSync("tests/fixtures/chat-cards/reminder-scheduled.json", "utf8"));
+  conversationId = "tc_member_direct_reminder";
+  directReminder = {
+    ...scheduledFixture.one_time.reminder,
+    status: "on", reminder_state: "scheduled", reminder_text: scheduledFixture.one_time.reminder.text,
+    reminder_schedule: { text: scheduledFixture.one_time.reminder.text, at: "2030-02-01T09:00+08:00", timezone: "Asia/Hong_Kong" },
+  };
+  decisionRows = [];
+  historyEntries = [
+    { id: "csrid_direct_1", role: "operator", kind: "message", text: "Remind me to send the print proofs." },
+    { id: "csrid_direct_2", role: "agent", kind: "tool_call", text: 'use_tool {"id":"cadence:reminder_propose"}', payload: { tool_use_id: "reminder-use" } },
+    { id: "csrid_direct_3", role: "agent", kind: "tool_result", text: JSON.stringify(scheduledFixture.one_time), payload: { tool_use_id: "reminder-use" } },
+    { id: "csrid_direct_4", role: "agent", kind: "turn_result", text: "I’ll remind you." },
+    { id: "csrid_direct_5", role: "operator", kind: "message", text: JSON.stringify(scheduledFixture.ticket) },
+  ];
+  failRoutineLookup = true;
+  const directRoot = await mountReminderChat("sess_direct_reminder:user_member");
+  const receipt = host.querySelector("[data-reminder-receipt]");
+  if (!receipt) throw new Error("expected a receipt from the saved personal reminder");
+  assert(receipt.textContent?.includes(scheduledFixture.one_time.reminder.text), "the saved private receipt identifies the scheduled task");
+  assert(receipt.textContent?.includes("Asia/Hong_Kong"), "the receipt exposes the reminder's time zone");
+  assert(host.querySelectorAll("[data-reminder-receipt]").length === 1 && !host.querySelector("[data-staged-review]"), "only the tool's receipt is actionable; no confirmation remains");
+  assert(receipt.textContent?.includes("Reminder status unavailable"), "a historical receipt cannot make a stale claim about current status");
+  const retry = Array.from(receipt.querySelectorAll("button")).find((button) => button.textContent === "Retry");
+  if (!retry) throw new Error("expected a retry for the authoritative reminder lookup");
+  failRoutineLookup = false;
+  await React.act(async () => { retry.click(); });
+  await flush();
+  async function reminderButton(name: string, scope: ParentNode = document) {
+    const button = Array.from(scope.querySelectorAll("button")).find((element) => element.textContent?.trim() === name);
+    if (!button) throw new Error(`expected '${name}' in the reminder flow`);
+    await React.act(async () => { button.click(); });
+    await flush();
+  }
+  await reminderButton("Edit");
+  const editText = document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Reminder'], [data-reminder-controls] textarea, [data-drawer] textarea");
+  if (!editText) throw new Error("an existing reminder opens editable details without a scheduling approval");
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(editText, "Send the new print proofs");
+    editText.dispatchEvent(new win.Event("input", { bubbles: true }));
+    editText.dispatchEvent(new win.Event("change", { bubbles: true }));
+  });
+  await reminderButton("Save");
+  assert(receipt.textContent?.includes("Send the new print proofs"), "saving updates the existing receipt");
+  await reminderButton("Cancel reminder");
+  assert(receipt.textContent?.includes("Reminder cancelled."), "the receipt announces its confirmed cancellation");
+  await reminderButton("Undo cancellation");
+  assert(receipt.textContent?.includes("Reminder restored."), "the receipt announces its confirmed restoration");
+  const calls = requests.filter((request) => request.method === "POST" && request.url === `/api/routines/${scheduledFixture.one_time.reminder.id}/update`);
+  assert(calls.length === 3, "Edit, Cancel and Undo address the same server record");
+  assert(JSON.stringify(calls[1]?.body) === JSON.stringify({ reminder: { action: "cancel" } }), "cancelling records a reversible cancellation");
+  assert(JSON.stringify(calls[2]?.body) === JSON.stringify({ reminder: { action: "restore" } }), "undo restores the existing reminder");
+  loseCancelReply = true;
+  await reminderButton("Cancel reminder");
+  assert(receipt.textContent?.includes("connection lost after cancelling"), "a lost cancel response is not reported as confirmed");
+  assert(receipt.textContent?.includes("Undo cancellation"), "a fresh read exposes Undo after a lost cancellation response");
+  loseCancelReply = false;
+  await reminderButton("Undo cancellation");
+  if (!directReminder) throw new Error("expected a reminder to post");
+  directReminder = { ...directReminder, reminder_state: "posting" };
+  const postingRechecked = new Promise<void>((resolve, reject) => {
+    const deadline = setTimeout(() => reject(new Error("The open receipt did not recheck posting")), 2_000);
+    onPostingRecheck = () => { clearTimeout(deadline); resolve(); };
+  });
+  historyEntries = [...historyEntries,
+    { id: "csrid_posted_1", role: "system", kind: "reminder", text: directReminder.reminder_text, message: `${directReminder.id}:1896138000` },
+    { id: "csrid_posted_2", role: "system", kind: "reminder", text: "Your Morning Brief", message: "morning_brief:2030-02-01" },
+  ];
+  await React.act(async () => { await memberThreadStore("sess_direct_reminder:user_member").refresh(); });
+  await flush();
+  assert(receipt.textContent?.includes("Posting"), "a receipt does not claim a posting reminder has settled");
+  await React.act(async () => { await postingRechecked; });
+  assert(receipt.textContent?.includes("Posted in Home"), "the open scheduling receipt refreshes when the delivered occurrence arrives");
+  const posted = host.querySelector('[data-card-kind="reminder-delivery"]');
+  if (!posted) throw new Error("a private posted occurrence gets the delivery card");
+  assert(posted.textContent?.includes(directReminder.reminder_text), "the posted occurrence contains the reminder text");
+  assert(host.querySelectorAll('[data-card-kind="reminder-delivery"]').length === 1, "Morning Brief stays on its existing rendering path");
+  loseRepeatReply = true;
+  await reminderButton("Set another reminder", posted);
+  await reminderButton("Repeat reminder", posted);
+  assert(posted?.textContent?.includes("connection lost after scheduling"), "a lost response does not claim a new reminder was confirmed");
+  await React.act(async () => { directRoot.unmount(); });
+  loseRepeatReply = false;
+  repeatSettled = "cancelled";
+  const beforeDue = now;
+  now = scheduledFixture.one_time.reminder.next_due_at * 1000 + 60_000;
+  const reloadedRoot = await mountReminderChat("sess_posted_reloaded:user_member");
+  const reloaded = host.querySelector('[data-card-kind="reminder-delivery"]');
+  if (!reloaded) throw new Error("expected the posted reminder after reloading");
+  await reminderButton("Set another reminder", reloaded);
+  await reminderButton("Repeat reminder", reloaded);
+  assert(reloaded.textContent?.includes("The previous reminder request is no longer scheduled.") && reloaded.textContent.includes("Posted in Home"),
+    "reconciliation reports the saved outcome and does not claim a cancelled repeat was newly scheduled");
+  assert(scheduledRepeatIds.size === 1, "retrying the same repeat after leaving Home does not create a duplicate");
+  now = beforeDue;
+  await reminderButton("Set another reminder", reloaded);
+  await reminderButton("Repeat reminder", reloaded);
+  assert(Number(scheduledRepeatIds.size) === 2 && reloaded.textContent?.includes("A new reminder was scheduled."),
+    "a new explicit repeat can schedule the same text and trigger once the previous request is reconciled");
+  await React.act(async () => { reloadedRoot.unmount(); });
+
+  directReminder = { ...directReminder, reminder_state: "scheduled", next_due_at: Math.floor(now / 1000) - 1 };
+  conversationId = "tc_member_missed_reminder";
+  historyEntries = historyEntries.filter((entry) => entry.kind !== "reminder");
+  const missedRoot = await mountReminderChat("sess_missed_reminder:user_member");
+  const overdue = host.querySelector("[data-reminder-receipt]");
+  if (!overdue) throw new Error("expected the overdue receipt");
+  directReminder = { ...directReminder, reminder_state: "missed" };
+  await reminderButton("Check status", overdue);
+  assert(overdue.textContent?.includes("Missed") && !overdue.textContent.includes("Cancel reminder"),
+    "an overdue reminder can report a missed occurrence without a delivery entry");
+  await React.act(async () => { missedRoot.unmount(); });
   Date.now = originalNow;
   resetPrivateSession();
   console.log("memberComposerUnify checks passed");
