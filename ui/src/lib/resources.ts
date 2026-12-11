@@ -271,6 +271,12 @@ export const resources = {
   issues: cache.resource<IssueCard[]>("issues", () => api.issues().then((r) => r.issues), {
     isEmpty: (rows) => rows.length === 0,
   }),
+  /** Share the `issues` invalidation with the workspace catalog. */
+  projectIssues: cache.family<string, IssueCard[]>(
+    "issues",
+    (project) => api.issues(project).then((r) => r.issues),
+    { isEmpty: (rows) => rows.length === 0, discardOnError: unavailablePrivateRecord },
+  ),
   /** Caller-scoped personal projection, one view at a time; private-cache reset retires it with the session. */
   myWork: cache.resource<MyWorkList>("myWork", readMyWork, {
     isEmpty: (body) => body.issues.length === 0,
@@ -498,6 +504,38 @@ export const resources = {
     partial: connectionsListPartial,
   })),
 };
+
+type IssueCollectionChange =
+  | { type: "upsert" | "replace"; card: IssueCard }
+  | { type: "delete"; id: string }
+  | { type: "status"; id: string; status: IssueCard["status"] };
+
+/** Update loaded issue lists without waking an unused catalog. */
+export function applyIssueCollectionChange(change: IssueCollectionChange): void {
+  const id = "card" in change ? change.card.id : change.id;
+  cache.forEachResource<IssueCard[]>("issues", (resource, project) => {
+    const { data } = resource.get();
+    if (data === null) {
+      if (resource.observed() && (change.type === "upsert" || change.type === "delete")) {
+        void resource.invalidate();
+      }
+      return;
+    }
+    const index = data.findIndex((card) => card.id === id);
+    if (change.type === "status") {
+      if (index !== -1 && data[index]!.status !== change.status) {
+        resource.mutate((rows) => rows.with(index, { ...rows[index]!, status: change.status }));
+      }
+    } else if (change.type === "delete" || (project !== null && change.card.project !== project)) {
+      // An upsert outside this scope can be a move out of it.
+      if (index !== -1) resource.mutate((rows) => rows.toSpliced(index, 1));
+    } else if (index !== -1) {
+      if (data[index] !== change.card) resource.mutate((rows) => rows.with(index, change.card));
+    } else if (change.type === "upsert") {
+      resource.mutate((rows) => [...rows, change.card]);
+    }
+  });
+}
 
 /** Warm an issue detail store on hover/focus without disrupting loaded state. */
 export function prefetchIssue(id: string): void {

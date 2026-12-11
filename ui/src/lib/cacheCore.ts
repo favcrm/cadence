@@ -343,6 +343,15 @@ export class QueryCache {
     return (this.entries.get(key) as Resource<T> | undefined) ?? null;
   }
 
+  /** Visit the existing store and family members without creating any stores. */
+  forEachResource<T>(key: string, visit: (resource: Resource<T>, arg: string | null) => void): void {
+    const prefix = `${key}:`;
+    for (const [k, entry] of this.entries) {
+      if (k === key) visit(entry as Resource<T>, null);
+      else if (k.startsWith(prefix)) visit(entry as Resource<T>, k.slice(prefix.length));
+    }
+  }
+
   /**
    * The data behind `key` (or every `key:…` family member) changed. Stores
    * a component is subscribed to refetch now; the others are only marked,
@@ -350,11 +359,10 @@ export class QueryCache {
    * costs one request per store on screen, not one per id ever loaded.
    */
   invalidate(key: string): void {
-    for (const [k, entry] of this.entries) {
-      if (k !== key && !k.startsWith(`${key}:`)) continue;
+    this.forEachResource(key, (entry) => {
       if (entry.observed()) void entry.invalidate();
       else entry.markInvalid();
-    }
+    });
   }
 
   /** Drop the least recently used idle family stores beyond `maxIdle`. */

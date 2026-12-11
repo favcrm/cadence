@@ -10,7 +10,8 @@ import { contextHref } from "../features/projects/contextRoute";
 import { navigate } from "../lib/useLocation";
 import type { Route } from "../lib/router";
 import type { IssueCard } from "../lib/types";
-import type { ResourceState } from "../lib/cache";
+import type { Resource } from "../lib/cacheCore";
+import { useMaybeResource } from "../lib/useResource";
 import Link from "./Link";
 import { IconClose, IconSearch } from "./icons";
 import { useTranslate } from "../lib/locale";
@@ -81,13 +82,13 @@ export function searchShortcutHint(): string {
  * Each group keeps its own loading, error and empty state.
  */
 export default function HeaderSearch({
-  issues,
+  issueCatalog,
   navHref,
   noWiki = false,
   wikiDiscovery = false,
   ref,
 }: {
-  issues: ResourceState<IssueCard[]>;
+  issueCatalog: Resource<IssueCard[]>;
   navHref: (route: Route) => string;
   /** The board does not serve /api/wiki (see wikiAvailable); the Knowledge group is absent there. */
   noWiki?: boolean;
@@ -111,6 +112,11 @@ export default function HeaderSearch({
   const requestRef = useRef(0);
   const trimmed = query.trim();
   const discovery = useWikiDiscovery(trimmed, open && inWikiMode, DEBOUNCE_MS);
+  const searchIssues = open && !inWikiMode;
+  const issues = useMaybeResource(searchIssues ? issueCatalog : null) ?? issueCatalog.get();
+  useEffect(() => {
+    if (searchIssues) void issueCatalog.revalidate();
+  }, [issueCatalog, searchIssues]);
 
   const openSearch = useCallback((trigger?: HTMLElement) => {
     invokedByRef.current = trigger ?? triggerRef.current;
