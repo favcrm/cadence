@@ -367,8 +367,10 @@ fn pid_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
-    let rc = unsafe { libc::kill(pid as i32, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    match crate::fd_fs::signal_pid(pid as i32, 0) {
+        Ok(()) => true,
+        Err(err) => err.raw_os_error() == Some(libc::EPERM),
+    }
 }
 
 /// `/proc/<pid>/stat` field 22 — process start time (jiffies since
@@ -537,7 +539,7 @@ impl Slots {
     pub fn new(config: SlotConfig) -> Self {
         Self {
             config,
-            daemon_uid: unsafe { libc::geteuid() },
+            daemon_uid: crate::fd_fs::geteuid(),
             ..Default::default()
         }
     }

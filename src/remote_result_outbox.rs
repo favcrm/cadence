@@ -10,7 +10,6 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Mutex;
@@ -592,7 +591,7 @@ fn validate_journal_file(path: &Path) -> Result<()> {
 fn journal_needs_recheck(path: &Path, file: &File) -> Result<bool> {
     let metadata = file.metadata()?;
     if metadata.nlink() == 0 {
-        if metadata.uid() != unsafe { libc::geteuid() } || !private_file_fields(&metadata) {
+        if metadata.uid() != crate::fd_fs::geteuid() || !private_file_fields(&metadata) {
             return Err(unsafe_private_path());
         }
         if metadata.len() > MAX_RECOVERY_FILE_BYTES {
@@ -670,15 +669,17 @@ fn copy_private_file(source: &Path, destination: &Path) -> Result<()> {
 fn acquire_init_lock(file: &File) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(());
-        }
-        let error = std::io::Error::last_os_error();
-        if !matches!(
-            error.kind(),
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-        ) {
-            return Err(error.into());
+        match crate::fd_fs::flock_exclusive_nonblocking(file) {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                return Err(error.into());
+            }
+            Err(_) => {}
         }
         if Instant::now() >= deadline {
             return Err(Error::rejected(
@@ -900,7 +901,7 @@ where
     })
 }
 fn private_metadata(meta: &fs::Metadata, directory: bool) -> Result<()> {
-    let safe = meta.uid() == unsafe { libc::geteuid() }
+    let safe = meta.uid() == crate::fd_fs::geteuid()
         && if directory {
             meta.is_dir() && meta.mode() & 0o777 == 0o700
         } else {

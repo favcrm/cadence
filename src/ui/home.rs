@@ -234,8 +234,7 @@ pub(super) fn board_is_operator(
         Ok(roots) => roots,
         Err(_) => return None,
     };
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let uid = unsafe { libc::geteuid() };
+    let uid = crate::fd_fs::geteuid();
     // Fenced deny lists (CAD-385): a reused pid denies nothing, a row
     // with no recorded start keeps denying.
     Some(
@@ -344,8 +343,7 @@ pub(super) fn prove_operator_peer(
     if crate::peer::loopback_ownerless(server, *peer) {
         return Ok(());
     }
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let uid = unsafe { libc::geteuid() };
+    let uid = crate::fd_fs::geteuid();
     crate::peer::tcp_peer_operator_proof(server, *peer, uid, daemon_pid, &roots, state_dir)
         .map_err(refuse)
 }

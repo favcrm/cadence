@@ -24,7 +24,7 @@ pub use cadence_agent::contract_fixture;
 pub use cadence_agent::send_row_gate_take;
 use cadence_agent::{
     adapter, agent_uid, backup, board_identity, business_templates, client, confine, daemon,
-    delivery, doctor, error, gh_guard, home, ident, inbox, issue, issuer_transport, master,
+    delivery, doctor, error, fd_fs, gh_guard, home, ident, inbox, issue, issuer_transport, master,
     master_perm, memory, needs_dismiss, operator_auth, origin, output, platform, printed_command,
     proc, proto, reaper, remote_auth, remote_cli, remote_enrollment, rollout, sandbox, secret,
     skill, slots, store, test_seam, thread_search, ui, worktree, WORKSPACE_MANIFEST_DIR,

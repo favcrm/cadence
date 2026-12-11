@@ -35,7 +35,7 @@ pub(super) fn require_operator_proof(state_dir: &Path, verb: &str) -> Result<()>
         .and_then(|()| {
             crate::peer::operator_proof(
                 std::process::id(),
-                unsafe { libc::getuid() },
+                crate::fd_fs::getuid(),
                 daemon_pid,
                 &panes,
                 |pid| roots.contains(&pid),
@@ -209,7 +209,6 @@ pub(super) fn flock_holder_from(
     mut read_locks: impl FnMut() -> std::io::Result<String>,
 ) -> Result<Option<u32>> {
     use std::os::unix::fs::MetadataExt;
-    use std::os::unix::io::AsRawFd;
     let file = match std::fs::OpenOptions::new().write(true).open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -229,16 +228,15 @@ pub(super) fn flock_holder_from(
     let (major, minor) = dev_major_minor(meta.dev());
     let inode = meta.ino();
     for _ in 0..PROC_LOCKS_READS {
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if rc == 0 {
-            return Ok(None);
-        }
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::EWOULDBLOCK) {
-            return Err(Error::rejected(format!(
-                "rollout release --force cannot probe {} ({error})",
-                path.display()
-            )));
+        match crate::fd_fs::flock_exclusive_nonblocking(&file) {
+            Ok(()) => return Ok(None),
+            Err(error) if error.raw_os_error() != Some(libc::EWOULDBLOCK) => {
+                return Err(Error::rejected(format!(
+                    "rollout release --force cannot probe {} ({error})",
+                    path.display()
+                )));
+            }
+            Err(_) => {}
         }
         let text = read_locks().map_err(|error| {
             Error::rejected(format!(
