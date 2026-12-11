@@ -90,7 +90,7 @@ import { useHomeUnread } from "./features/app-shell/chat/homeUnread";
 import { AssistantUnreadProbes } from "./features/app-shell/chat/unreadShell";
 import { WhatsAppUnreadProbes } from "./features/app-shell/WhatsAppUnreadProbes";
 import { ScreenLaunchRoute } from "./features/workspace-apps/screen/ScreenLaunchRoute";
-import { applyIssueCollectionChange, cache, onIssueUnavailable, resources, type MyWorkList } from "./lib/resources";
+import { applyIssueCollectionChange, cache, onIssueUnavailable, optimisticIssueStatus, resources, type MyWorkList } from "./lib/resources";
 import { useMaybeResource, useResource } from "./lib/useResource";
 import { useDeferredOverview } from "./lib/useDeferredOverview";
 
@@ -1121,7 +1121,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
       // A conflict carries the fresh card — resync so the board shows
       // the state that won.
       if (err.card && !resources.issue(err.card.id).get().discarded) {
-        applyIssueCollectionChange({ type: "replace", card: err.card });
+        applyIssueCollectionChange({ type: "upsert", card: err.card });
         resources.myWork.mutate((body) => mergePersonalCard(body, err.card!));
       }
       say("err", `${verb} failed: ${err.message ?? e}`);
@@ -1130,7 +1130,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   );
 
   /// Drag or drawer status change. `rev` is the card's if_rev token;
-  /// `rollback` restores the previous card on failure.
+  /// Rollback only restores a row that is still speculative.
   const moveIssue = useCallback(
     (issue: IssueCard, status: string) => {
       if (block) {
@@ -1138,14 +1138,12 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         return;
       }
       if (issue.status === status) return;
-      const prev = issue;
-      // Optimistic: the card moves now, the write decides for real.
-      applyIssueCollectionChange({ type: "status", id: issue.id, status });
+      const rollback = optimisticIssueStatus(issue, status);
       api
         .patch(issue.id, { status }, issue.rev)
         .then((resp) => applyWrite(resp, `${issue.id} → ${status}`))
         .catch((e) => {
-          applyIssueCollectionChange({ type: "replace", card: prev });
+          rollback();
           writeError(e, `${issue.id} move`);
         });
     },

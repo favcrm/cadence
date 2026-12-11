@@ -524,9 +524,8 @@ export const resources = {
 };
 
 type IssueCollectionChange =
-  | { type: "upsert" | "replace"; card: IssueCard }
-  | { type: "delete"; id: string }
-  | { type: "status"; id: string; status: IssueCard["status"] };
+  | { type: "upsert"; card: IssueCard }
+  | { type: "delete"; id: string };
 
 /** Update loaded issue lists without waking an unused catalog. */
 export function applyIssueCollectionChange(change: IssueCollectionChange): void {
@@ -534,7 +533,7 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
   cache.forEachResource<IssueCard[]>("issues", (resource, project) => {
     const removes = change.type === "delete" ||
       ("card" in change && project !== null && change.card.project !== project);
-    if (removes && (change.type === "delete" || change.type === "upsert")) {
+    if (removes) {
       const pending = pendingIssueReads.get(project);
       // Subtract only the tombstone/moved row from a pre-event answer.
       // Unrelated frames cannot delay the first successful list.
@@ -542,17 +541,11 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
     }
     const { data } = resource.get();
     if (data === null) {
-      if (change.type === "upsert" && !removes && resource.observed()) void resource.invalidate();
+      if (!removes && resource.observed()) void resource.invalidate();
       return;
     }
     const index = data.findIndex((card) => card.id === id);
-    if (change.type === "status") {
-      if (index !== -1 && data[index]!.status !== change.status) {
-        const next = data.slice();
-        next[index] = { ...data[index]!, status: change.status };
-        resource.mutate(() => next);
-      }
-    } else if (removes) {
+    if (removes) {
       if (index !== -1) {
         const next = data.slice();
         next.splice(index, 1);
@@ -564,10 +557,38 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
         next[index] = change.card;
         resource.mutate(() => next);
       }
-    } else if (change.type === "upsert") {
+    } else {
       resource.mutate((rows) => [...rows, change.card]);
     }
   });
+}
+
+/** Roll back only the speculative row, never a newer authoritative observation. */
+export function optimisticIssueStatus(card: IssueCard, status: IssueCard["status"]): () => void {
+  const edits: { resource: Resource<IssueCard[]>; before: IssueCard; optimistic: IssueCard }[] = [];
+  cache.forEachResource<IssueCard[]>("issues", (resource) => {
+    const rows = resource.get().data;
+    if (!rows) return;
+    const index = rows.findIndex((row) => row.id === card.id);
+    const before = rows[index];
+    if (!before || before.project !== card.project || before.rev !== card.rev || before.status !== card.status) return;
+    const optimistic = { ...before, status };
+    const next = rows.slice();
+    next[index] = optimistic;
+    resource.mutate(() => next);
+    edits.push({ resource, before, optimistic });
+  });
+  return () => {
+    for (const { resource, before, optimistic } of edits) {
+      const rows = resource.get().data;
+      if (!rows) continue;
+      const index = rows.indexOf(optimistic);
+      if (index === -1) continue;
+      const next = rows.slice();
+      next[index] = before;
+      resource.mutate(() => next);
+    }
+  };
 }
 
 /** Warm an issue detail store on hover/focus without disrupting loaded state. */

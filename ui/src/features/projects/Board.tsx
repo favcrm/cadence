@@ -287,14 +287,20 @@ export default function Board({
   useEffect(() => {
     if (catalog) void catalog.revalidate();
   }, [catalog]);
-  const catalogGate = catalog && catalogState && (
+  const catalogGate = catalog && catalogState && (catalogState.status === "stale" ? (
+    <div className="flex flex-wrap items-center gap-2 text-label" role="status">
+      <span className="text-ink-400">{t("Workspace issue list")}</span>
+      <StaleChip state={catalogState} />
+      <button type="button" className="chip bg-ink-800 hover:text-accent" onClick={() => void catalog.refresh()}>{t("retry")}</button>
+    </div>
+  ) : (
     <ResourceGate
       state={catalogState}
       loading="loading issues…"
       failed="could not load issues"
       onRetry={() => void catalog.refresh()}
     />
-  );
+  ));
   const counts = issueCounts(issues, project);
   const title =
     project === "all"

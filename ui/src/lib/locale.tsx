@@ -248,6 +248,7 @@ const zhTW: Record<string, string> = {
   "Your instructions": "你的說明",
   "this project has no issues yet": "此專案目前沒有議題",
   "this project has no issues yet — use New issue to create one": "此專案目前沒有議題 — 使用「新增議題」建立一項",
+  "Workspace issue list": "工作區議題清單",
 };
 
 Object.assign(zhTW, {
