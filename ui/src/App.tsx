@@ -2067,6 +2067,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         {route.screen === "projects" && route.section === "issues" && (
           <Board
             issues={viewedProjectArchived ? archivedIssuesState : issuesState}
+            workspaceIssueCatalog={boardProject !== null && !viewedProjectArchived ? resources.issues : undefined}
             onRetry={() => {
               if (!viewedProjectArchived) void issueList.refresh();
               else setLifecycleVersion((v) => v + 1);

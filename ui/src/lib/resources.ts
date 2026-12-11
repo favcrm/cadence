@@ -513,12 +513,11 @@ type IssueCollectionChange =
 /** Update loaded issue lists without waking an unused catalog. */
 export function applyIssueCollectionChange(change: IssueCollectionChange): void {
   const id = "card" in change ? change.card.id : change.id;
+  const authoritative = change.type === "upsert" || change.type === "delete";
   cache.forEachResource<IssueCard[]>("issues", (resource, project) => {
-    const { data } = resource.get();
+    const { data, inFlight } = resource.get();
     if (data === null) {
-      if (resource.observed() && (change.type === "upsert" || change.type === "delete")) {
-        void resource.invalidate();
-      }
+      if (authoritative && (inFlight || resource.observed())) void resource.invalidate();
       return;
     }
     const index = data.findIndex((card) => card.id === id);
@@ -529,6 +528,8 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
     } else if (change.type === "delete" || (project !== null && change.card.project !== project)) {
       // An upsert outside this scope can be a move out of it.
       if (index !== -1) resource.mutate((rows) => rows.toSpliced(index, 1));
+      // A running read can still contain a row the previous snapshot didn't have.
+      else if (authoritative && inFlight) void resource.invalidate();
     } else if (index !== -1) {
       if (data[index] !== change.card) resource.mutate((rows) => rows.with(index, change.card));
     } else if (change.type === "upsert") {

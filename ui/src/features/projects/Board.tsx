@@ -5,6 +5,8 @@ import { boardHeadline, boardScope, boardVisible, issueCounts } from "../../lib/
 import { activeCount, epicProgress, matches, type BoardFilters } from "../../lib/filters";
 import { agentOn } from "../../lib/agentOn";
 import type { ResourceState } from "../../lib/cache";
+import type { Resource } from "../../lib/cacheCore";
+import { useMaybeResource } from "../../lib/useResource";
 import type { AgentProfile } from "../../lib/generated/board-api";
 import { issuePath } from "../issues/model";
 import { formatTicketOwner } from "../issues/ownerFormat";
@@ -207,6 +209,8 @@ export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: {
 
 interface Props {
   issues: ResourceState<IssueCard[]>;
+  /** Needed on demand to distinguish global agents from off-project agents. */
+  workspaceIssueCatalog?: Resource<IssueCard[]>;
   onRetry: () => void;
   projects: Project[];
   agents: AgentsPayload | null;
@@ -233,6 +237,7 @@ interface Props {
 
 export default function Board({
   issues: issuesState,
+  workspaceIssueCatalog,
   onRetry,
   projects,
   agents,
@@ -259,6 +264,12 @@ export default function Board({
   const [over, setOver] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [altView, setAltView] = useState<"schedule" | "gallery" | null>(null);
+  const [teamOpen, setTeamOpen] = useState(false);
+  const teamCatalog = teamOpen ? (workspaceIssueCatalog ?? null) : null;
+  const teamIssues = useMaybeResource(teamCatalog);
+  useEffect(() => {
+    if (teamCatalog) void teamCatalog.revalidate();
+  }, [teamCatalog]);
   const activeProject = projects.find((p) => p.key === project);
   const pres = presetPresentation(activeProject?.preset);
   const [draftSession, setDraftSession] = useState<string | null>(null);
@@ -290,9 +301,16 @@ export default function Board({
   const scopedAgents = (agents?.agents ?? []).filter((agent) =>
     agentMatchesProject(agent, project, issueProjects),
   );
-  const globalAgents = (agents?.agents ?? []).filter((agent) =>
-    agentIsUnassigned(agent, issueProjects),
-  );
+  let globalAgentCount = 0;
+  if (teamOpen && project !== "all") {
+    // A selected project's rows cannot prove that an agent has no issue elsewhere.
+    const globalIndex = teamIssues?.data ? issueIndex(teamIssues.data) : workspaceIssueCatalog ? null : issueProjects;
+    if (globalIndex) {
+      for (const agent of agents?.agents ?? []) {
+        if (agentIsUnassigned(agent, globalIndex)) globalAgentCount++;
+      }
+    }
+  }
 
   // issue id → agent aliases currently running a turn that names it
   const busy = new Map<string, string[]>();
@@ -532,7 +550,7 @@ export default function Board({
         <NewIssueForm key={draftSession ?? "no-session"} projects={projects} project={draftProject} readOnly={readOnly} writeReason={block} onCreated={onCreated} onError={onError} onCancel={() => setNewOpen(false)} />
       )}
 
-      <details className="mb-4"><summary className="text-label text-ink-400 cursor-pointer">{t("Team status")} · {totals?.running == null ? "—" : formatNumber(totals.running)} {t("running")} · {totals?.queued == null ? "—" : formatNumber(totals.queued)} {t("queued")}{fencedAgents.length > 0 ? ` · ${formatNumber(fencedAgents.length)} ${t("need attention")}` : ""}</summary><div className="mt-3">      <section
+      <details className="mb-4" onToggle={(event) => setTeamOpen(event.currentTarget.open)}><summary className="text-label text-ink-400 cursor-pointer">{t("Team status")} · {totals?.running == null ? "—" : formatNumber(totals.running)} {t("running")} · {totals?.queued == null ? "—" : formatNumber(totals.queued)} {t("queued")}{fencedAgents.length > 0 ? ` · ${formatNumber(fencedAgents.length)} ${t("need attention")}` : ""}</summary><div className="mt-3">      <section
         className="card mb-4 px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 reveal"
         style={{ animationDelay: "80ms" }}
         aria-label={t("Runtime")}
@@ -644,12 +662,20 @@ export default function Board({
                 <span className="num text-ink-200">{formatNumber(stoppedCount)}</span>{t("stopped")}
               </span>
             )}
-            {project !== "all" && globalAgents.length > 0 && (
+            {teamIssues && teamCatalog && (
+              <ResourceGate
+                state={teamIssues}
+                loading="loading issues…"
+                failed="could not load issues"
+                onRetry={() => void teamCatalog.refresh()}
+              />
+            )}
+            {globalAgentCount > 0 && (
               <span
                 className="chip bg-ink-800 !py-[.15rem] text-ink-500"
                 title={t("agents without an exact issue binding remain global")}
               >
-                {formatNumber(globalAgents.length)} {t("global/unassigned")}
+                {formatNumber(globalAgentCount)} {t("global/unassigned")}
               </span>
             )}
           </div>

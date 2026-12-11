@@ -36,16 +36,17 @@ export function useBoardLiveUpdates(
       },
       patch: (event, data) => {
         if (event.type === "issue") {
-          if (typeof data.id !== "string" || !["upsert", "delete"].includes(String(data.op)) ||
-              (data.op === "upsert" && (!data.issue || typeof data.issue !== "object"))) {
+          const card = data.issue as IssueCard | undefined;
+          if (typeof data.id !== "string" || (data.op !== "upsert" && data.op !== "delete") ||
+              (data.op === "upsert" && (card?.id !== data.id || typeof card.project !== "string"))) {
             reconcile(); return;
           }
           applyIssueCollectionChange(data.op === "delete"
             ? { type: "delete", id: data.id }
-            : { type: "upsert", card: data.issue as IssueCard });
+            : { type: "upsert", card: card! });
           resources.myWork.mutate((body) => data.op === "delete"
             ? { ...body, issues: body.issues.filter((row) => row.id !== data.id) }
-            : mergePersonalCard(body, data.issue as IssueCard));
+            : mergePersonalCard(body, card!));
           invalidatePersonal();
         } else if (event.type === "agent") {
           if (typeof data.id !== "string" || !["upsert", "delete"].includes(String(data.op)) ||
