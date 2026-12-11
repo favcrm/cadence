@@ -6,6 +6,14 @@ export type TurnBarState =
   | { kind: "idle" }
   | { kind: "sending" }
   | { kind: "queued"; ahead: string; aheadConversation: string | null; cancelMessage: string | null }
+  | {
+      kind: "retrying";
+      attempt: number | null;
+      maxAttempts: number | null;
+      nextAtMs: number | null;
+      reason: string | null;
+      cancelMessage: string | null;
+    }
   | { kind: "working"; step: string | null; since: number | null; stopMessage: string | null }
   | { kind: "writing"; since: number | null; stopMessage: string | null }
   | { kind: "approval" }
@@ -36,6 +44,15 @@ export function turnFailureReason(entry: ThreadEntry): string | null {
   return error || "Assistant could not finish this turn.";
 }
 
+function positiveInt(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+function epochMs(value: number | null | undefined): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  return value < 1e12 ? value * 1000 : value;
+}
+
 /**
  * The bar's state for one conversation (Home uses its server-issued thread id).
  * An unresolved id never proves ownership; this surface's own message ids can.
@@ -54,10 +71,35 @@ export function turnBarState(input: TurnBarInput, conversationId: string | null)
   // somebody else's to stop or cancel.
   const own = new Set<string>(pendingMessages);
   for (const e of entries) if (e.message && e.role === "operator") own.add(e.message);
+  const belongsHere =
+    turn !== null &&
+    ((conversationId !== null && turn.conversation === conversationId) || own.has(turn.message));
+
+  const retrying = turn !== null && (turn.state === "retrying" || (turn.state === "working" && turn.retry != null));
+  if (belongsHere && retrying && turn) {
+    if (awaitingApproval) return { kind: "approval" };
+    const retry = turn.retry ?? null;
+    const explicitNextAt = epochMs(retry?.next_at);
+    const sinceMs = epochMs(turn.since);
+    const delaySecs =
+      typeof retry?.retry_after_secs === "number" && Number.isFinite(retry.retry_after_secs)
+        ? Math.max(0, retry.retry_after_secs)
+        : null;
+    const nextAtMs =
+      explicitNextAt ?? (sinceMs !== null && delaySecs !== null ? sinceMs + delaySecs * 1000 : null);
+    const reason = typeof retry?.reason === "string" && retry.reason.trim() ? retry.reason.trim() : null;
+    return {
+      kind: "retrying",
+      attempt: positiveInt(retry?.attempt),
+      maxAttempts: positiveInt(retry?.max_attempts),
+      nextAtMs,
+      reason,
+      cancelMessage: !reconnecting && own.has(turn.message) ? turn.message : null,
+    };
+  }
+
   const running = turn && turn.state === "working" ? turn : null;
-  const runningHere =
-    running !== null &&
-    ((conversationId !== null && running.conversation === conversationId) || own.has(running.message));
+  const runningHere = running !== null && belongsHere;
 
   if (runningHere && running) {
     if (awaitingApproval) return { kind: "approval" };

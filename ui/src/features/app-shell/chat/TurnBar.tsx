@@ -5,6 +5,7 @@ import { useWriteBlock, WriteGate } from "../../auth/WriteGate";
 import { publishPermission } from "../../home/PermissionCard";
 import { cleanPermissionInline } from "../../home/permissionFormat";
 import type { TurnBarState } from "./turnBarState";
+import { classifyTurnFailure, extractProviderErrorText, type TurnFailureKind } from "./turnFailure";
 
 /** Focuses the first actionable control inside a mounted needs-approval TurnBar. */
 export function focusApprovalBar(container: ParentNode | null | undefined): boolean {
@@ -23,11 +24,23 @@ export function focusComposerById(container: ParentNode | null | undefined, id: 
   box?.focus();
 }
 
+/** Opens the docked composer model picker when a model trigger is mounted and enabled. */
+export function openComposerModelPicker(container: ParentNode | null | undefined): boolean {
+  const trigger = container?.querySelector<HTMLButtonElement>("[data-composer-model]:not(:disabled)");
+  if (!trigger) return false;
+  trigger.click();
+  return true;
+}
+
 export interface TurnBarActions {
   /** Mutating actions are absent when the viewer cannot write. */
   onCancel?: (message: string) => void;
   /** Absent when there is no captured envelope to resend: Retry is hidden. */
   onRetry?: () => void;
+  onSwitchModel?: () => void;
+  onCompact?: () => void;
+  onNewChat?: () => void;
+  onReconnect?: () => void;
   onReview: () => void;
   /** Opens the exact queued predecessor: Home or an installed app's conversation. */
   onView?: () => void;
@@ -74,6 +87,7 @@ export function TurnBar({
   const [error, setError] = useState<string | null>(null);
   const [alwaysOpen, setAlwaysOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const mountedRef = useRef(true);
   const requestSeq = useRef(0);
   const alwaysBtnRef = useRef<HTMLButtonElement>(null);
@@ -94,6 +108,14 @@ export function TurnBar({
       requestSeq.current += 1;
     };
   }, []);
+
+  const retryNextAtMs = state.kind === "retrying" ? state.nextAtMs : null;
+  useEffect(() => {
+    if (retryNextAtMs === null || reconnecting) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [retryNextAtMs, reconnecting]);
 
   if (state.kind === "idle" || state.kind === "working" || state.kind === "writing") return null;
   // Hide the row, not the component: an in-flight permission decision can
@@ -141,13 +163,19 @@ export function TurnBar({
       });
   };
 
-  const button = (label: string, onClick: () => void, keyHint?: string) => (
+  const button = (
+    label: string,
+    onClick: () => void,
+    keyHint?: string,
+    opts?: { primary?: boolean; attr?: string },
+  ) => (
     <button
       type="button"
-      className="tb-btn"
+      className={opts?.primary ? "tb-btn tb-btn-primary" : "tb-btn"}
       onClick={onClick}
       aria-label={keyHint ? t(label) : undefined}
       aria-keyshortcuts={keyHint}
+      {...(opts?.attr ? { [opts.attr]: "" } : {})}
     >
       {t(label)}
       {keyHint ? (
@@ -163,6 +191,7 @@ export function TurnBar({
   let detail = "";
   let detailNode: ReactNode = null;
   let tone: string = state.kind;
+  let failureKind: TurnFailureKind | undefined;
   let controls: ReactNode = null;
   switch (state.kind) {
     case "sending":
@@ -178,6 +207,28 @@ export function TurnBar({
         </>
       );
       break;
+    case "retrying": {
+      if (state.attempt !== null && state.maxAttempts !== null) {
+        title = `${t("Retrying")} (${state.attempt}/${state.maxAttempts})`;
+      } else if (state.attempt !== null) {
+        title = `${t("Retrying")} (${state.attempt})`;
+      } else {
+        title = t("Retrying");
+      }
+      const parts: string[] = [];
+      if (state.nextAtMs !== null) {
+        const secs = Math.max(0, Math.ceil((state.nextAtMs - nowMs) / 1000));
+        parts.push(secs > 0 ? t("in {n}s").replace("{n}", String(secs)) : t("now"));
+      }
+      if (state.reason) {
+        const cleaned = extractProviderErrorText(state.reason).text;
+        if (cleaned) parts.push(t(cleaned));
+      }
+      detail = parts.join(" · ");
+      controls =
+        state.cancelMessage !== null && onCancel ? button("Cancel", () => onCancel(state.cancelMessage!)) : null;
+      break;
+    }
     case "approval": {
       title = t("Needs your approval");
       tone = "needs_approval";
@@ -247,11 +298,78 @@ export function TurnBar({
       }
       break;
     }
-    case "failed":
-      title = t("Failed");
-      detail = t(state.reason);
-      controls = actions.onRetry ? button("Retry", actions.onRetry) : null;
+    case "failed": {
+      const failure = classifyTurnFailure(state.reason);
+      failureKind = failure.kind;
+      title = t(failure.title);
+      detail = t(failure.detail);
+      const retryBtn = actions.onRetry
+        ? (primary: boolean) => button("Retry", actions.onRetry!, undefined, { primary, attr: "data-turn-retry" })
+        : null;
+      const switchModelBtn = actions.onSwitchModel
+        ? (primary: boolean) =>
+            button("Switch model", actions.onSwitchModel!, undefined, { primary, attr: "data-turn-switch-model" })
+        : null;
+      const compactBtn = actions.onCompact
+        ? (primary: boolean) =>
+            button("Compact & continue", actions.onCompact!, undefined, { primary, attr: "data-turn-compact" })
+        : null;
+      const newChatBtn = actions.onNewChat
+        ? (primary: boolean) =>
+            button("New chat", actions.onNewChat!, undefined, { primary, attr: "data-turn-new-chat" })
+        : null;
+      const reconnectBtn = actions.onReconnect
+        ? (primary: boolean) =>
+            button("Reconnect", actions.onReconnect!, undefined, { primary, attr: "data-turn-reconnect" })
+        : null;
+      switch (failure.kind) {
+        case "credits":
+          controls = switchModelBtn?.(true) ?? null;
+          break;
+        case "context_overflow":
+          controls =
+            compactBtn || newChatBtn ? (
+              <>
+                {compactBtn?.(true)}
+                {newChatBtn?.(!compactBtn)}
+              </>
+            ) : (
+              retryBtn?.(true) ?? null
+            );
+          break;
+        case "compaction_failed":
+          controls =
+            newChatBtn || switchModelBtn ? (
+              <>
+                {newChatBtn?.(true)}
+                {switchModelBtn?.(!newChatBtn)}
+              </>
+            ) : null;
+          break;
+        case "tpm_rate_limit":
+          controls =
+            retryBtn || switchModelBtn ? (
+              <>
+                {retryBtn?.(true)}
+                {switchModelBtn?.(!retryBtn)}
+              </>
+            ) : null;
+          break;
+        case "auth_expired":
+          controls =
+            reconnectBtn || retryBtn ? (
+              <>
+                {reconnectBtn?.(true)}
+                {retryBtn?.(!reconnectBtn)}
+              </>
+            ) : null;
+          break;
+        case "generic":
+          controls = retryBtn?.(false) ?? null;
+          break;
+      }
       break;
+    }
     case "stopped":
       title = t("Stopped");
       detail = t("partial answer kept");
@@ -309,6 +427,7 @@ export function TurnBar({
     <div
       className="turnbar"
       data-state={tone}
+      data-failure-kind={failureKind}
       data-stale={reconnecting || undefined}
       data-turn-bar
       role="status"

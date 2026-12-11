@@ -1239,9 +1239,9 @@ export interface MasterState {
   } | null;
   /** Provider session verbs the daemon will relay. */
   commands?: string[];
-  /** The turn in flight, or the queue head waiting on one. */
+  /** The turn in flight, retrying with backoff, or the queue head waiting on one. */
   turn?: {
-    state: "working" | "queued";
+    state: "working" | "queued" | "retrying";
     message: string;
     /** The persisted message's conversation, when its enqueue entry exists. */
     conversation?: string | null;
@@ -1252,6 +1252,14 @@ export interface MasterState {
     since?: number | null;
     /** 1-based queue position of a queued message; null while working. */
     position?: number | null;
+    /** Optional structured backoff metadata when the turn is retrying transiently. */
+    retry?: {
+      attempt?: number | null;
+      max_attempts?: number | null;
+      retry_after_secs?: number | null;
+      next_at?: number | null;
+      reason?: string | null;
+    } | null;
   } | null;
   /** Queued master messages in delivery order (max 20). */
   queue?: { message: string; conversation?: string | null }[];

@@ -6,6 +6,8 @@ import { activityAfterStagedTool, attachmentNames, stagedActionId } from "./turn
 import { api, ApiError } from "../../lib/api";
 import type { HomeOverview } from "../../lib/useDeferredOverview";
 import { resources, threadReader } from "../../lib/resources";
+import { routePath } from "../../lib/router";
+import { navigate } from "../../lib/useLocation";
 import { useQuery } from "../../lib/useResource";
 import { useTranslate } from "../../lib/locale";
 import type { MasterAppOrigin, MasterCommandResult, ThreadRef } from "../../lib/types";
@@ -64,7 +66,12 @@ import { PdfPageTarget } from "./PdfPageAction";
 import Conversation from "../app-shell/chat/Conversation";
 import { useChatAutoScroll } from "./useChatAutoScroll";
 import { useDockHeight } from "./useDockHeight";
-import { focusApprovalBar as focusApprovalBarIn, focusComposerById, TurnBar } from "../app-shell/chat/TurnBar";
+import {
+  focusApprovalBar as focusApprovalBarIn,
+  focusComposerById,
+  openComposerModelPicker,
+  TurnBar,
+} from "../app-shell/chat/TurnBar";
 import { composerDraftState, requestComposerFocus, setComposerDraft } from "../app-shell/chat/composerStore";
 import { usePendingPermissionRequest } from "../app-shell/chat/usePendingApproval";
 import PrivateAppReviewCards from "./PrivateAppReviewCards";
@@ -1760,6 +1767,30 @@ function MasterHome({
               reconnecting={streamReconnecting && activeTurn}
               actions={{
                 onCancel: writeBlock === null ? (message) => runTurnCommand("cancel", message) : undefined,
+                onSwitchModel:
+                  writeBlock === null && modelState.canPickModel
+                    ? () => {
+                        openComposerModelPicker(dockRef.current);
+                      }
+                    : undefined,
+                onCompact:
+                  writeBlock === null && offered.some((c) => c.name === "compact")
+                    ? () => {
+                        engage();
+                        runCommand("compact", "");
+                      }
+                    : undefined,
+                onNewChat:
+                  writeBlock === null && offered.some((c) => c.name === "new")
+                    ? () => {
+                        engage();
+                        runCommand("new", "");
+                      }
+                    : undefined,
+                onReconnect:
+                  writeBlock === null
+                    ? () => navigate(routePath({ screen: "settings", section: "connections" }))
+                    : undefined,
                 onRetry:
                   writeBlock === null && failedEntry !== null
                     ? () => {

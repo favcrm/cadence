@@ -22,6 +22,8 @@ import { activityAfterStagedTool, attachmentNames, stagedInTurn } from "../../ho
 import { api, ApiError } from "../../../lib/api";
 import { privateSessionGeneration, usingPrivateOperation, withPrivateOperation, type PrivateOperation } from "../../../lib/privateSession";
 import { resources, threadReader } from "../../../lib/resources";
+import { routePath } from "../../../lib/router";
+import { navigate } from "../../../lib/useLocation";
 import { useQuery, useResource } from "../../../lib/useResource";
 import { IconClose } from "../../../ui/icons";
 import type { ThreadRef } from "../../../lib/types";
@@ -122,7 +124,7 @@ import type { AttachDestination } from "./attach";
 import type { ChatBinding, MediaComposerTarget } from "./types";
 import { usePendingPermissionRequest } from "./usePendingApproval";
 import { turnBarState } from "./turnBarState";
-import { focusApprovalBar as focusApprovalBarIn, TurnBar } from "./TurnBar";
+import { focusApprovalBar as focusApprovalBarIn, openComposerModelPicker, TurnBar } from "./TurnBar";
 import { writeSeen } from "./unreadSeen";
 import { setVisibleConversation, useDocumentVisible } from "./chatVisibility";
 import { useConversationDestination } from "./conversationNavigation";
@@ -1227,9 +1229,20 @@ function AppPane({ mode, density, viewer, binding, onFileUploadUnavailable, coll
       })
       .finally(() => void masterSource.refresh());
   };
+  const turnWritable = canSend && binding.error === null;
   const turnActions = {
     onCancel: canControlTurns ? (message: string) => turnCommand("cancel", message) : undefined,
     onRetry: canSend ? retryAction : undefined,
+    onSwitchModel:
+      turnWritable && modelState.canPickModel
+        ? () => {
+            openComposerModelPicker(paneRef.current);
+          }
+        : undefined,
+    onNewChat: turnWritable && canCreate ? () => { startNew(); } : undefined,
+    onReconnect: turnWritable
+      ? () => navigate(routePath({ screen: "settings", section: "connections" }))
+      : undefined,
     onView:
       turnState.kind !== "queued"
         ? undefined
