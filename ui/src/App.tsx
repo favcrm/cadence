@@ -30,7 +30,7 @@ import { wikiHidesChatCanvas } from "./features/wiki/paths";
 import { documentsNavHidden, documentsProbe } from "./features/documents/documentsProbe";
 import { documentsViewer } from "./features/documents/documentsAccess";
 import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
-import { settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
+import { isPersonalOwnerSession, settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
 import { useHostedTemplatePendingCount } from "./features/templates/HostedTemplateReview";
 import type { DocumentFollowUpState } from "./features/home/NeedsRail";
 import { countNonLegacyRequests } from "./features/decisions/stagedWrite";
@@ -2388,11 +2388,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             )}
             {route.section === "preferences" && <Preferences organizationDefault={!meta?.settings_sections} />}
             {(() => {
-              const isPersonalOwner =
-                viewer.operator === true &&
-                !readOnly &&
-                viewerSub !== null &&
-                !viewerSub.startsWith("operator-token:");
+              const isPersonalOwner = isPersonalOwnerSession(viewer, readOnly, viewerSub);
               return (
                 <>
                   {route.section === "security" && meta?.settings_sections?.includes("security") && (

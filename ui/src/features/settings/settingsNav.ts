@@ -111,3 +111,21 @@ export function settingsLabel(section: SettingsSection): string | null {
   const entry = Object.values(ENTRIES).find((item) => item.section === section);
   return entry?.label ?? null;
 }
+
+/**
+ * Returns whether the current signed-in viewer is a personal workspace owner
+ * (never a read-only viewer, operator-token session, or empty/missing subject).
+ */
+export function isPersonalOwnerSession(
+  viewer: { operator?: boolean | null | undefined },
+  readOnly: boolean,
+  viewerSub: string | null | undefined,
+): boolean {
+  return (
+    viewer.operator === true &&
+    !readOnly &&
+    typeof viewerSub === "string" &&
+    viewerSub.length > 0 &&
+    !viewerSub.startsWith("operator-token:")
+  );
+}
