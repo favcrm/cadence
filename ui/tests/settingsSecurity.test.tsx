@@ -48,6 +48,17 @@ async function main() {
   const { translateUiText } = require("../src/lib/locale") as typeof import("../src/lib/locale");
   const { allowPrivateReads, resetPrivateSession } = require("../src/lib/privateSession") as typeof import("../src/lib/privateSession");
   const Security = (require("../src/features/settings/Security") as typeof import("../src/features/settings/Security")).default;
+  const { isPersonalOwnerSession } = require("../src/features/settings/settingsNav") as typeof import("../src/features/settings/settingsNav");
+
+  // Guard acceptance: fails closed on empty, null, undefined, read-only, non-operator, and operator-token subjects.
+  equal(isPersonalOwnerSession({ operator: true }, false, "usr_owner"), true, "personal workspace owner allowed");
+  equal(isPersonalOwnerSession({ operator: true }, false, ""), false, "empty subject fails closed");
+  equal(isPersonalOwnerSession({ operator: true }, false, null), false, "null subject fails closed");
+  equal(isPersonalOwnerSession({ operator: true }, false, undefined), false, "undefined subject fails closed");
+  equal(isPersonalOwnerSession({ operator: true }, false, "operator-token:ops_1"), false, "operator-token subject fails closed");
+  equal(isPersonalOwnerSession({ operator: true }, true, "usr_owner"), false, "readOnly viewer fails closed");
+  equal(isPersonalOwnerSession({ operator: false }, false, "usr_owner"), false, "non-operator member fails closed");
+  equal(isPersonalOwnerSession({ operator: null }, false, "usr_owner"), false, "null operator fails closed");
 
   allowPrivateReads();
 

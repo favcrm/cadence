@@ -280,6 +280,10 @@
   line-height: 1.45;
 }
 
+.security-panel-wide {
+  max-inline-size: none;
+}
+
 @media (max-width: 480px) {
   .security-backup-grid {
     grid-template-columns: minmax(0, 1fr);

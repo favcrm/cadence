@@ -30,7 +30,7 @@ import { wikiHidesChatCanvas } from "./features/wiki/paths";
 import { documentsNavHidden, documentsProbe } from "./features/documents/documentsProbe";
 import { documentsViewer } from "./features/documents/documentsAccess";
 import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
-import { settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
+import { isPersonalOwnerSession, settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
 import { useHostedTemplatePendingCount } from "./features/templates/HostedTemplateReview";
 import type { DocumentFollowUpState } from "./features/home/NeedsRail";
 import { countNonLegacyRequests } from "./features/decisions/stagedWrite";
@@ -2388,25 +2388,28 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               <Templates viewer={{ operator: viewer.operator, hosted: false }} />
             )}
             {route.section === "preferences" && <Preferences organizationDefault={!meta?.settings_sections} />}
-            {route.section === "security" && meta?.settings_sections?.includes("security") && (
-              <Security
-                onSessionInvalidated={refresh}
-                isOwner={
-                  viewer.operator === true &&
-                  !readOnly &&
-                  viewerSub !== null &&
-                  !viewerSub.startsWith("operator-token:")
-                }
-              />
-            )}
-            {route.section === "support" && hostedBoard && meta.signed_in === true && meta.settings_sections?.includes("support") && (
-              <TechnicalSupport search={search} />
-            )}
-            {route.section === "general" && <General documentPolicy={
-              managedFiles && viewer.operator === true && !readOnly && viewerSub && !viewerSub.startsWith("operator-token:")
-                ? { hosted: documentsHosted, viewer, viewerSub }
-                : undefined
-            } />}
+            {(() => {
+              const isPersonalOwner = isPersonalOwnerSession(viewer, readOnly, viewerSub);
+              return (
+                <>
+                  {route.section === "security" && meta?.settings_sections?.includes("security") && (
+                    <Security onSessionInvalidated={refresh} isOwner={isPersonalOwner} />
+                  )}
+                  {route.section === "support" && hostedBoard && meta.signed_in === true && meta.settings_sections?.includes("support") && (
+                    <TechnicalSupport search={search} />
+                  )}
+                  {route.section === "general" && (
+                    <General
+                      documentPolicy={
+                        managedFiles && isPersonalOwner
+                          ? { hosted: documentsHosted, viewer, viewerSub }
+                          : undefined
+                      }
+                    />
+                  )}
+                </>
+              );
+            })()}
             {route.section === "account" && <PlatformAccount key={personalIdentity} hosted={hostedBoard} />}
             {route.section === "daemons" && meta?.settings_sections?.includes("daemons") && (
               <Daemons onOpenIssue={openIssue} />
