@@ -260,6 +260,26 @@ const localAssignmentTodos = cache.resource<HostedLocalAssignmentTodo[]>(
   },
 );
 
+const issueCollectionOptions = {
+  isEmpty: (rows: IssueCard[]) => rows.length === 0,
+  discardOnError: unavailablePrivateRecord,
+  discardWhenUnused: true,
+};
+
+const pendingIssueReads = new Map<string | null, { omitted?: Set<string> }>();
+
+async function readIssueCollection(project: string | null): Promise<IssueCard[]> {
+  const pending: { omitted?: Set<string> } = {};
+  pendingIssueReads.set(project, pending);
+  try {
+    const { issues } = await api.issues(project ?? undefined);
+    const omitted = pending.omitted;
+    return omitted ? issues.filter((row) => !omitted.has(row.id)) : issues;
+  } finally {
+    if (pendingIssueReads.get(project) === pending) pendingIssueReads.delete(project);
+  }
+}
+
 /**
  * The board's resources — one store each, shared by every screen. List
  * names match the `resources` the server lists on `/api/stream` frames
@@ -268,14 +288,12 @@ const localAssignmentTodos = cache.resource<HostedLocalAssignmentTodo[]>(
  */
 export const resources = {
   /** `GET /api/issues` — cards, derived status, job-bound agents. */
-  issues: cache.resource<IssueCard[]>("issues", () => api.issues().then((r) => r.issues), {
-    isEmpty: (rows) => rows.length === 0,
-  }),
+  issues: cache.resource("issues", () => readIssueCollection(null), issueCollectionOptions),
   /** Share the `issues` invalidation with the workspace catalog. */
   projectIssues: cache.family<string, IssueCard[]>(
     "issues",
-    (project) => api.issues(project).then((r) => r.issues),
-    { isEmpty: (rows) => rows.length === 0, discardOnError: unavailablePrivateRecord },
+    readIssueCollection,
+    issueCollectionOptions,
   ),
   /** Caller-scoped personal projection, one view at a time; private-cache reset retires it with the session. */
   myWork: cache.resource<MyWorkList>("myWork", readMyWork, {
@@ -513,11 +531,18 @@ type IssueCollectionChange =
 /** Update loaded issue lists without waking an unused catalog. */
 export function applyIssueCollectionChange(change: IssueCollectionChange): void {
   const id = "card" in change ? change.card.id : change.id;
-  const authoritative = change.type === "upsert" || change.type === "delete";
   cache.forEachResource<IssueCard[]>("issues", (resource, project) => {
-    const { data, inFlight } = resource.get();
+    const removes = change.type === "delete" ||
+      ("card" in change && project !== null && change.card.project !== project);
+    if (removes && (change.type === "delete" || change.type === "upsert")) {
+      const pending = pendingIssueReads.get(project);
+      // Subtract only the tombstone/moved row from a pre-event answer.
+      // Unrelated frames cannot delay the first successful list.
+      if (pending) (pending.omitted ??= new Set()).add(id);
+    }
+    const { data } = resource.get();
     if (data === null) {
-      if (authoritative && (inFlight || resource.observed())) void resource.refreshAfterChange();
+      if (change.type === "upsert" && !removes && resource.observed()) void resource.invalidate();
       return;
     }
     const index = data.findIndex((card) => card.id === id);
@@ -527,15 +552,11 @@ export function applyIssueCollectionChange(change: IssueCollectionChange): void 
         next[index] = { ...data[index]!, status: change.status };
         resource.mutate(() => next);
       }
-    } else if (change.type === "delete" || (project !== null && change.card.project !== project)) {
-      // An upsert outside this scope can be a move out of it.
+    } else if (removes) {
       if (index !== -1) {
         const next = data.slice();
         next.splice(index, 1);
         resource.mutate(() => next);
-      } else if (authoritative && inFlight) {
-        // An older read can still contain a row the prior snapshot didn't have.
-        void resource.refreshAfterChange();
       }
     } else if (index !== -1) {
       if (data[index] !== change.card) {

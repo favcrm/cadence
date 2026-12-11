@@ -410,12 +410,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
   const issueListRef = useRef(issueList);
   useEffect(() => {
-    const previous = issueListRef.current;
-    if (previous === issueList) return;
+    if (issueListRef.current === issueList) return;
     issueListRef.current = issueList;
-    // An off-screen project can lose its grant without changing the session.
-    // Returning to it must wait for a fresh authorized read.
-    if (previous !== resources.issues) previous.reset();
     void issueList.revalidate();
   }, [issueList]);
   const issuesState = useResource(issueList);
@@ -974,8 +970,6 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     // A GET begun before subscription can still be in flight. Invalidate
     // before refresh so it schedules one trailing post-subscription read;
     // refresh alone would merely join the potentially stale request.
-    const catalog = resources.issues.get();
-    if (!resources.issues.observed() && (catalog.data !== null || catalog.inFlight)) resources.issues.reset();
     for (const key of RESOURCE_NAMES) {
       if (key === "overview" && !overviewWantedRef.current) resources.overview.markInvalid();
       else cache.invalidate(key);

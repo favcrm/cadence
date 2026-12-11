@@ -132,21 +132,25 @@ async function main() {
     equal(s.calls(), 2, "nothing further queued");
   }
 
-  // A deletion can refer to a row absent from the known data but present in
-  // an older in-flight snapshot. Never publish that row, even if retry fails.
+  // Losing the last reader retires a protected catalog and its pending read.
   {
-    const s = scripted<number[]>();
-    const r = new Resource(s.fetcher);
-    r.write(() => [1]);
+    const s = scripted<string[]>();
+    const r = new Resource(s.fetcher, { discardWhenUnused: true });
+    const offBoard = r.subscribe(() => {});
+    const offSearch = r.subscribe(() => {});
+    r.write(() => ["visible while authorized"]);
     const older = r.refresh();
-    void r.refreshAfterChange();
-    s.resolve([1, 2]);
+    offBoard();
+    equal(r.get().data, ["visible while authorized"], "the catalog stays visible to the remaining reader");
+    offSearch();
+    s.resolve(["answer started while the catalog was open"]);
     await older;
-    equal(r.get().data, [1], "pre-deletion answer does not reintroduce the removed row");
-    s.reject(new Error("retry unavailable"));
-    await r.refresh();
-    equal(r.get().data, [1], "failed retry keeps the safe snapshot");
-    equal(r.get().status, "stale", "retry still reports the transport failure");
+    equal(r.get().data, null, "closed catalog cannot show a pre-close snapshot");
+    const waiting = r.refresh();
+    r.markInvalid();
+    s.resolve(["answer started before idle invalidation"]);
+    await waiting;
+    equal(r.get().data, null, "idle access invalidation also fences pending reads");
   }
 
   // mutate applies an authoritative write to loaded data only.

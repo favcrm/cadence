@@ -61,7 +61,7 @@ const byPriority = (a: IssueCard, b: IssueCard) =>
   a.priority.localeCompare(b.priority) ||
   a.id.localeCompare(b.id, undefined, { numeric: true });
 
-export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: { issues: IssueCard[]; project: string; onOpen: (id: string) => void; trackerEmpty: boolean; profiles?: readonly AgentProfile[] | null }) {
+export function IssueList({ issues, project, onOpen, sourceEmpty, profiles }: { issues: IssueCard[]; project: string; onOpen: (id: string) => void; sourceEmpty: boolean; profiles?: readonly AgentProfile[] | null }) {
   const { t, formatNumber } = useLocale();
   const [sort, setSort] = useState<{ key: "id" | "title" | "status" | "priority" | "owner"; direction: "asc" | "desc" }>({ key: "status", direction: "asc" });
   const sortRows = (key: typeof sort.key) => setSort((current) => ({
@@ -128,7 +128,7 @@ export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: {
             </div>
           </div>
         ))}
-        {rows.length === 0 && !trackerEmpty && <div className="px-4 py-10 text-center text-ink-500">{t("No issues match this view.")}</div>}
+        {rows.length === 0 && !sourceEmpty && <div className="px-4 py-10 text-center text-ink-500">{t("No issues match this view.")}</div>}
       </div>
       <div className="hidden sm:block overflow-x-auto">
         <table className="w-full min-w-[46rem] text-label">
@@ -199,7 +199,7 @@ export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: {
                 </td>
               </tr>
             ))}
-            {rows.length === 0 && !trackerEmpty && <tr><td colSpan={project === "all" ? 7 : 6} className="px-4 py-10 text-center text-ink-500">{t("No issues match this view.")}</td></tr>}
+            {rows.length === 0 && !sourceEmpty && <tr><td colSpan={project === "all" ? 7 : 6} className="px-4 py-10 text-center text-ink-500">{t("No issues match this view.")}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -694,7 +694,9 @@ export default function Board({
       />
       {issuesState.status === "empty" && (
         <p className="kicker mb-4" role="status">
-          {t(`the tracker has no issues yet${readOnly ? "" : " — use New issue to create one"}`)}
+          {project === "all"
+            ? t(readOnly ? "the tracker has no issues yet" : "the tracker has no issues yet — use New issue to create one")
+            : t(readOnly ? "this project has no issues yet" : "this project has no issues yet — use New issue to create one")}
         </p>
       )}
 
@@ -758,7 +760,7 @@ export default function Board({
           )}
         </section>
       ) : view === "list" ? (
-        <IssueList issues={visible} project={project} onOpen={onOpen} trackerEmpty={issues.length === 0} profiles={agents?.profiles} />
+        <IssueList issues={visible} project={project} onOpen={onOpen} sourceEmpty={issues.length === 0} profiles={agents?.profiles} />
       ) : !filters.groupByEpic ? (
         columns(visible, "")
       ) : (

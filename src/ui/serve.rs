@@ -2911,24 +2911,36 @@ fn handle(
                         }
                     }
                 };
-                let by_id = read.by_id();
+                let show_archived = want_archived && filter.is_some();
+                let selected = read.views.iter().filter(|v| {
+                    filter.as_deref().is_none_or(|p| v.issue.project == p)
+                        && readable.contains(&v.issue.project)
+                        && archived_keys.contains(&v.issue.project) == show_archived
+                        && slice.matches(v)
+                });
+                let by_id = if filter.is_some() && !want_archived {
+                    // Card work fields look up their parent and direct children
+                    // only. Avoid cloning every workspace ID on a scoped read.
+                    let mut related = HashSet::new();
+                    for view in selected.clone() {
+                        related.extend(view.issue.front.parent.as_deref());
+                        related.extend(view.children.iter().map(String::as_str));
+                    }
+                    if related.is_empty() {
+                        HashMap::new()
+                    } else {
+                        read.views
+                            .iter()
+                            .filter(|v| related.contains(v.issue.front.id.as_str()))
+                            .map(|v| (v.issue.front.id.clone(), v))
+                            .collect()
+                    }
+                } else {
+                    read.by_id()
+                };
                 let ctx = read.ctx(&by_id);
                 let body = cadence_core::board_api::IssuesResponse {
-                    issues: read
-                        .views
-                        .iter()
-                        .filter(|v| {
-                            slice.matches(v)
-                                && filter.as_deref().is_none_or(|p| v.issue.project == p)
-                                && readable.contains(&v.issue.project)
-                                && if want_archived && filter.is_some() {
-                                    archived_keys.contains(&v.issue.project)
-                                } else {
-                                    !archived_keys.contains(&v.issue.project)
-                                }
-                        })
-                        .map(|v| read.card_item(&ctx, v))
-                        .collect(),
+                    issues: selected.map(|v| read.card_item(&ctx, v)).collect(),
                     freshness: read.freshness.clone(),
                 };
                 send(

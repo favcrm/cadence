@@ -246,6 +246,8 @@ const zhTW: Record<string, string> = {
   "Made up of": "組成內容",
   "Owner-managed instructions": "擁有者管理的說明",
   "Your instructions": "你的說明",
+  "this project has no issues yet": "此專案目前沒有議題",
+  "this project has no issues yet — use New issue to create one": "此專案目前沒有議題 — 使用「新增議題」建立一項",
 };
 
 Object.assign(zhTW, {

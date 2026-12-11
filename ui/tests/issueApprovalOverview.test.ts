@@ -237,7 +237,7 @@ async function main() {
             ],
             project: "cadence",
             onOpen: noop,
-            trackerEmpty: false,
+            sourceEmpty: false,
           }),
         ),
       );
@@ -267,7 +267,7 @@ async function main() {
             ],
             project: "cadence",
             onOpen: noop,
-            trackerEmpty: false,
+            sourceEmpty: false,
           }),
         ),
       );

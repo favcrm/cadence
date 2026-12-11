@@ -52,14 +52,14 @@ const host = document.createElement("div");
 document.body.appendChild(host);
 const root = createRoot(host);
 
-const render = async (trackerEmpty: boolean) => {
+const render = async (sourceEmpty: boolean) => {
   await React.act(async () => {
     root.render(React.createElement(LocaleProvider, null,
       React.createElement(IssueList, {
         issues: [],
         project: "all",
         onOpen: () => {},
-        trackerEmpty,
+        sourceEmpty,
       })));
   });
   return host.textContent ?? "";
