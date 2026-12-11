@@ -573,6 +573,39 @@
   margin-top: 3px;
 }
 
+.pub-paired-specialist {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 0.45rem;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-900);
+  cursor: pointer;
+}
+.pub-paired-specialist input[type="checkbox"] {
+  margin-top: 3px;
+  flex: none;
+  accent-color: var(--color-accent);
+}
+.pub-paired-specialist-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.pub-paired-specialist-title {
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--color-ink-100);
+  line-height: 1.4;
+}
+.pub-paired-specialist-hint {
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+  line-height: 1.4;
+}
+
 .sr {
   position: absolute;
   width: 1px;

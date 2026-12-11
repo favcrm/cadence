@@ -526,6 +526,83 @@ summary.ag-side-group .num { margin-left: auto; }
 .rc-app-access { color: var(--color-ink-400); }
 .rc-app-status { color: var(--color-ink-300); font-weight: 500; }
 .rc-app-row.is-missing .rc-app-status { color: var(--color-accent); }
+.rc-app-row.is-paired .rc-app-dot { background: var(--color-accent); }
+.rc-app-row.is-paired .rc-app-status { color: var(--color-accent); }
+
+.rc-paired-list {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.55rem;
+}
+.rc-paired-install {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--board-surface-hairline, var(--color-ink-700));
+  background: var(--board-surface-2, var(--color-ink-875));
+  cursor: pointer;
+}
+.rc-paired-install input[type="checkbox"] {
+  margin-top: 0.15rem;
+  flex: none;
+  accent-color: var(--color-accent);
+}
+.rc-paired-install-copy {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.rc-paired-install-title {
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--color-ink-100);
+  line-height: 1.4;
+}
+.rc-paired-install-meta {
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+  line-height: 1.35;
+}
+.rc-paired-fallback {
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+  line-height: 1.45;
+}
+.rc-paired-fallback a {
+  color: var(--color-accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+.rc-paired-fallback a:hover {
+  text-decoration: underline;
+}
+.rc-paired-notice {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--color-warn) 38%, var(--color-ink-700));
+  background: color-mix(in srgb, var(--color-warn) 8%, var(--board-surface-2, var(--color-ink-875)));
+}
+.rc-paired-notice-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--color-ink-100);
+}
+.rc-paired-notice-body {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--color-ink-300);
+  line-height: 1.5;
+}
+.rc-paired-notice-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
 
 .rc-guardrails {
   display: flex;

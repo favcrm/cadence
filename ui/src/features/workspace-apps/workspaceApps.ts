@@ -517,6 +517,42 @@ function parseStandingGrant(value: unknown): AppStandingGrant | null {
   };
 }
 
+export interface AgentProfileSummary {
+  id: string;
+  name: string;
+  status: "active" | "archived";
+  catalogue: string | null;
+}
+
+function parseAgentProfileSummaries(value: unknown): AgentProfileSummary[] {
+  const invalid = new ApiError("The server returned an invalid agent roster", 502);
+  if (typeof value !== "object" || value === null || !("profiles" in value) || !Array.isArray(value.profiles)) {
+    throw invalid;
+  }
+  const seen = new Set<string>();
+  const rows: AgentProfileSummary[] = [];
+  for (const profile of value.profiles as unknown[]) {
+    if (
+      typeof profile !== "object" || profile === null ||
+      !("status" in profile) || (profile.status !== "active" && profile.status !== "archived") ||
+      !("id" in profile) || typeof profile.id !== "string" || !profile.id ||
+      !("name" in profile) || typeof profile.name !== "string" || !profile.name.trim()
+    ) {
+      throw invalid;
+    }
+    if (seen.has(profile.id)) throw invalid;
+    seen.add(profile.id);
+    const rawCatalogue = "catalogue" in profile ? profile.catalogue : null;
+    rows.push({
+      id: profile.id,
+      name: profile.name,
+      status: profile.status,
+      catalogue: typeof rawCatalogue === "string" && rawCatalogue.trim() ? rawCatalogue : null,
+    });
+  }
+  return rows;
+}
+
 /** One of the company's connected Instagram accounts or Facebook Pages (CAD-1290, CAD-1939). */
 export interface PublishDestination { destination_id: string; label: string; toolkit: string }
 export const workspaceApps = {
@@ -582,19 +618,13 @@ export const workspaceApps = {
       throw new ApiError("The app agent change could not be verified", 502);
     return selected;
   },
+  activeAgentProfileSummaries: async (signal?: AbortSignal): Promise<AgentProfileSummary[]> =>
+    parseAgentProfileSummaries(await request<unknown>("/api/agent-profiles", signal)),
   activeAgentProfiles: async (signal?: AbortSignal) => {
-    const value = await request<unknown>("/api/agent-profiles", signal);
-    const invalid = new ApiError("The server returned an invalid agent roster", 502);
-    if (typeof value !== "object" || value === null || !("profiles" in value) || !Array.isArray(value.profiles))
-      throw invalid;
+    const summaries = parseAgentProfileSummaries(await request<unknown>("/api/agent-profiles", signal));
     const profiles = new Map<string, string>();
-    for (const profile of value.profiles as unknown[]) {
-      if (typeof profile !== "object" || profile === null || !("status" in profile) ||
-        (profile.status !== "active" && profile.status !== "archived") ||
-        !("id" in profile) || typeof profile.id !== "string" || !profile.id ||
-        !("name" in profile) || typeof profile.name !== "string" || !profile.name.trim()) throw invalid;
+    for (const profile of summaries) {
       if (profile.status !== "active") continue;
-      if (profiles.has(profile.id)) throw invalid;
       profiles.set(profile.id, profile.name);
     }
     return profiles;
