@@ -2622,6 +2622,11 @@ export interface RoutineRun {
   agent_alias?: string;
 }
 
+export type ReminderSchedule =
+  | { text: string; timezone: string; at: string }
+  | { text: string; timezone: string; weekday: number; hour: number; minute: number }
+  | { text: string; when: { kind: "ticket_status"; issueId: string; toStatus: string } };
+
 export interface Routine {
   id: string;
   name: string;
@@ -2640,6 +2645,8 @@ export interface Routine {
   once_at?: number | null;
   reminder_text?: string;
   when?: { kind: "ticket_status"; issueId: string; toStatus: string };
+  reminder_state?: "scheduled" | "waiting" | "posting" | "posted" | "posted_late" | "missed" | "failed" | "cancelled" | "paused";
+  reminder_schedule?: ReminderSchedule;
   event_state?: "waiting" | "delivering" | "completed" | "stopped";
   markdown_path: string | null;
   approved_rev: string | null;

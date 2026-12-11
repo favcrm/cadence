@@ -24,6 +24,7 @@ import { conversationDecisions, homeDecisions } from "../decisions/useDecisions"
 import ConversationDecisions from "../app-shell/chat/ConversationDecisions";
 import { StagedSourceContext } from "../../ui/StagedChip";
 import { AttachmentNamesContext } from "./TurnRichCards";
+import { PrivateRemindersContext } from "./ReminderCard";
 import { PdfPageTarget } from "./PdfPageAction";
 import { attachmentNames } from "./turnCards";
 import { useChatAutoScroll } from "./useChatAutoScroll";
@@ -708,6 +709,7 @@ export default function MemberChat({
 
   return (
     <AssistantActorProvider actor={actor}>
+    <PrivateRemindersContext.Provider value={!readOnly && available && !!conversationId && thread.data?.conversation === conversationId}>
     <PdfPageTarget.Provider value={attachDestination ? { key: composerKey, destination: attachDestination } : null}>
     <StagedSourceContext.Provider value={decisions ? homeDecisions : reminders}>
     <AttachmentNamesContext.Provider value={memberAttachmentNames}>
@@ -739,6 +741,7 @@ export default function MemberChat({
                 )}
               </div>
             </div>
+            {personalAssistantProfileHref(actor.scope, actor.read, roster) && <a className="lnk text-label" href="/agents/assistant?tab=routines#reminders">{t("Reminders")}</a>}
             <div className="assistant-heading-actions">
               {available && loaded && conversationId && thread.data?.conversation === conversationId && supportWorkspaceId && (
                 <ConversationIdCopy key={conversationId} id={conversationId} workspaceId={supportWorkspaceId} supportOnly />
@@ -1013,6 +1016,7 @@ export default function MemberChat({
     </AttachmentNamesContext.Provider>
     </StagedSourceContext.Provider>
     </PdfPageTarget.Provider>
+    </PrivateRemindersContext.Provider>
     </AssistantActorProvider>
   );
 }

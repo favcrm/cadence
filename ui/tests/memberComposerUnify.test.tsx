@@ -97,6 +97,10 @@ async function main(): Promise<void> {
   let historyEntries: Array<Record<string, unknown>> = [];
   let decisionRows: unknown[] = [];
   let loseReminderResponse = false;
+  let directReminder: {
+    id: string; status: string; reminder_state: string; reminder_text: string;
+    reminder_schedule: { text: string; timezone: string; at: string }; next_due_at: number;
+  } | null = null;
   let holdMasterState: (() => void) | null = null;
   let masterStateGate: Promise<void> | null = null;
   const streamControllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
@@ -130,6 +134,20 @@ async function main(): Promise<void> {
       const method = init?.method ?? "GET";
       const parsedBody = init?.body ? (JSON.parse(init.body) as unknown) : undefined;
       requests.push({ method, url: `${url.pathname}${url.search}`, body: parsedBody });
+      if (directReminder && url.pathname === `/api/routines/${directReminder.id}`) {
+        return Response.json({ routine: directReminder });
+      }
+      if (directReminder && url.pathname === `/api/routines/${directReminder.id}/update`) {
+        const { reminder } = parsedBody as { reminder: {
+          action: string; schedule?: NonNullable<typeof directReminder>["reminder_schedule"];
+        } };
+        directReminder = {
+          ...directReminder, status: reminder.action === "cancel" ? "paused" : "on",
+          reminder_state: reminder.action === "cancel" ? "cancelled" : "scheduled",
+          ...(reminder.schedule && { reminder_text: reminder.schedule.text, reminder_schedule: reminder.schedule }),
+        };
+        return Response.json({ ok: true, routine: directReminder });
+      }
       if (url.pathname === "/api/assist/actions") {
         return Response.json({ actions: decisionRows });
       }
@@ -1319,6 +1337,51 @@ async function main(): Promise<void> {
   const eventRequest = requests.find((r) => r.method === "POST" && r.url.includes(`/api/assist/actions/${eventFixture.proposal.id}/approve`));
   assert(JSON.stringify(eventRequest?.body) === JSON.stringify({ reminder: { text: "Revised event reminder" } }), "event approval submits only edited text");
   await React.act(async () => { eventRoot.unmount(); });
+
+  const scheduledFixture = JSON.parse(readFileSync("tests/fixtures/chat-cards/reminder-scheduled.json", "utf8"));
+  conversationId = "tc_member_direct_reminder";
+  directReminder = {
+    ...scheduledFixture.one_time.reminder,
+    status: "on", reminder_state: "scheduled", reminder_text: scheduledFixture.one_time.reminder.text,
+    reminder_schedule: { text: scheduledFixture.one_time.reminder.text, at: "2030-02-01T09:00+08:00", timezone: "Asia/Hong_Kong" },
+  };
+  decisionRows = [];
+  historyEntries = [
+    { id: "csrid_direct_1", role: "operator", kind: "message", text: "Remind me to send the print proofs." },
+    { id: "csrid_direct_2", role: "agent", kind: "tool_call", text: 'use_tool {"id":"cadence:reminder_propose"}', payload: { tool_use_id: "reminder-use" } },
+    { id: "csrid_direct_3", role: "agent", kind: "tool_result", text: JSON.stringify(scheduledFixture.one_time), payload: { tool_use_id: "reminder-use" } },
+    { id: "csrid_direct_4", role: "agent", kind: "turn_result", text: "I’ll remind you." },
+    { id: "csrid_direct_5", role: "operator", kind: "message", text: JSON.stringify(scheduledFixture.ticket) },
+  ];
+  const directRoot = await mountReminderChat("sess_direct_reminder:user_member");
+  const receipt = host.querySelector("[data-reminder-receipt]");
+  if (!receipt) throw new Error("expected a receipt from the saved personal reminder");
+  assert(receipt.textContent?.includes(scheduledFixture.one_time.reminder.text), "the saved private receipt identifies the scheduled task");
+  assert(receipt.textContent?.includes("Asia/Hong_Kong"), "the receipt exposes the reminder's time zone");
+  assert(host.querySelectorAll("[data-reminder-receipt]").length === 1 && !host.querySelector("[data-staged-review]"), "only the tool's receipt is actionable; no confirmation remains");
+  async function reminderButton(name: string) {
+    const button = Array.from(document.querySelectorAll("button")).find((element) => element.textContent?.trim() === name);
+    if (!button) throw new Error(`expected '${name}' in the reminder flow`);
+    await React.act(async () => { button.click(); });
+    await flush();
+  }
+  await reminderButton("Edit");
+  const editText = document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Reminder'], [data-reminder-controls] textarea, [data-drawer] textarea");
+  if (!editText) throw new Error("an existing reminder opens editable details without a scheduling approval");
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(editText, "Send the new print proofs");
+    editText.dispatchEvent(new win.Event("input", { bubbles: true }));
+    editText.dispatchEvent(new win.Event("change", { bubbles: true }));
+  });
+  await reminderButton("Save");
+  assert(receipt.textContent?.includes("Send the new print proofs"), "saving updates the existing receipt");
+  await reminderButton("Cancel reminder");
+  await reminderButton("Undo cancellation");
+  const calls = requests.filter((request) => request.method === "POST" && request.url === `/api/routines/${scheduledFixture.one_time.reminder.id}/update`);
+  assert(calls.length === 3, "Edit, Cancel and Undo address the same server record");
+  assert(JSON.stringify(calls[1]?.body) === JSON.stringify({ reminder: { action: "cancel" } }), "cancelling records a reversible cancellation");
+  assert(JSON.stringify(calls[2]?.body) === JSON.stringify({ reminder: { action: "restore" } }), "undo restores the existing reminder");
+  await React.act(async () => { directRoot.unmount(); });
   Date.now = originalNow;
   resetPrivateSession();
   console.log("memberComposerUnify checks passed");

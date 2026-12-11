@@ -66,6 +66,8 @@ import { useConversationPreview, useHasConversationPreview } from "../app-shell/
 import { useSmoothedPreview } from "../app-shell/chat/useSmoothedPreview";
 import { fileKind } from "./fileKind";
 import { AttachmentNamesContext, HomeTurnStagedCards, SkillDraftReviewContext, TurnSkillDraftCards, TurnSources, TurnStagedCards } from "./TurnRichCards";
+import { PrivateRemindersContext, ReminderReceipts } from "./ReminderCard";
+import { TurnCard } from "../../ui/TurnCard";
 import { buildSkillDraftFromSteps } from "../agents/skillSafety";
 import { turnSources } from "./turnCards";
 import type { StagedSource } from "../../ui/StagedChip";
@@ -850,12 +852,17 @@ export function ThreadItemView({
     }
     case "system": {
       const e = item.entry;
-      if (e.kind === "reminder") {
+      if (e.kind === "reminder" && !e.message?.startsWith("morning_brief:")) {
         return (
-          <Bubble who={t("Reminder")} at={time(e.created)}>
-            <div className={`chat-bubble ${bodyText} text-ink-200 whitespace-pre-wrap break-words`} data-kind="reminder">{e.text}</div>
-          </Bubble>
+          <TurnCard kind="reminder-delivery" label={t("Reminder")} kindLabel={t("Reminder")} status={{ text: t("Posted in Home"), tone: "ok" }} density={density} className="card chatcard" bodyClassName="chatcard-body">
+            {e.text.length > 400 || e.text.split("\n").length > 6
+              ? <details><summary>{t("Show full message")}</summary><p className="whitespace-pre-wrap break-words">{e.text}</p></details>
+              : <p className="whitespace-pre-wrap break-words">{e.text}</p>}
+          </TurnCard>
         );
+      }
+      if (e.kind === "reminder") {
+        return <Bubble who={t("Reminder")} at={time(e.created)}><div className={`chat-bubble ${bodyText} text-ink-200 whitespace-pre-wrap break-words`} data-kind="reminder">{e.text}</div></Bubble>;
       }
       if (e.payload?.source === "permission") {
         return <ThreadPermission text={e.text} readOnly={readOnly} />;
@@ -1967,6 +1974,7 @@ export function ThreadTurn({
 }) {
   const t = useTranslate();
   const actor = useAssistantActor();
+  const privateReminders = useContext(PrivateRemindersContext);
   const { segments, toolEntries, shown, legacy, artifacts } = useMemo(
     () => buildTurnTimeline(items, allowLegacy, running),
     [items, allowLegacy, running],
@@ -2133,6 +2141,7 @@ export function ThreadTurn({
         ? <HomeTurnStagedCards toolEntries={toolEntries} density={density} source={homeTools.source} tools={homeTools.visible} streaming={streaming} />
         : !streaming && <TurnStagedCards toolEntries={toolEntries} density={density} />}
       {!streaming && <TurnSkillDraftCards toolEntries={toolEntries} density={density} />}
+      {!streaming && privateReminders && <ReminderReceipts entries={toolEntries} density={density} />}
       {shownCards.length > 0 && (
         <div className="turn-artifacts">
           {shownCards.map((item) => {

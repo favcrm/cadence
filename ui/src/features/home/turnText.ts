@@ -121,7 +121,7 @@ const DETAIL_MAX = 4000;
 const INNER_TOOL_LABELS: Record<string, string> = {
   agent_knowledge_propose_write: "Update agent knowledge",
   agent_profile_propose_create: "Propose new agent",
-  reminder_propose: "Propose a reminder",
+  reminder_propose: "Set a reminder",
   reminder_list: "List reminders",
   project_ls: "List projects",
   issue_ls: "List tickets",
