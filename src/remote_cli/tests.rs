@@ -1845,6 +1845,43 @@ fn send_with_a_missing_or_malformed_binding_is_unknown_and_not_retried() {
 }
 
 #[test]
+fn send_receipt_requires_echoed_mode_when_mode_was_requested() {
+    let args = json!({
+        "alias": "growth-marketer",
+        "text": "Draft post",
+        "message": "mode-check-1",
+        "mode": "draft_stage",
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+
+    let mut missing = send_receipt("mode-check-1");
+    missing["alias"] = json!("growth-marketer");
+    let (out, requests) = run(vec![(200, "", missing)], "message_send", args.clone(), 10);
+    assert_eq!(out.unwrap_err().kind(), "unknown");
+    assert_eq!(hits(&requests, "/__platform/cli/call"), 1);
+
+    let mut mismatched = send_receipt("mode-check-1");
+    mismatched["alias"] = json!("growth-marketer");
+    mismatched["mode"] = json!("read_only");
+    let (out, requests) = run(
+        vec![(200, "", mismatched)],
+        "message_send",
+        args.clone(),
+        10,
+    );
+    assert_eq!(out.unwrap_err().kind(), "unknown");
+    assert_eq!(hits(&requests, "/__platform/cli/call"), 1);
+
+    let mut matching = send_receipt("mode-check-1");
+    matching["alias"] = json!("growth-marketer");
+    matching["mode"] = json!("draft_stage");
+    let (out, _) = run(vec![(200, "", matching)], "message_send", args, 10);
+    assert!(out.is_ok(), "matching mode receipt should correlate");
+}
+
+#[test]
 fn send_without_expected_message_identity_is_unknown_and_not_retried() {
     let mut receipt = send_receipt("lost-receipt");
     receipt.as_object_mut().unwrap().remove("message");

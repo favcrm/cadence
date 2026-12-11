@@ -249,11 +249,14 @@ and internal app-run dispatch keep their existing delivery protocols.
 - **Report-back expectations by route:**
   - *Harness subagent:* reactively reports back to the parent; parent joins
     before closing its turn.
-  - *Hosted specialist (`agent_message`):* `send` waits up to 25s inline; if it
+  - *Hosted specialist (`agent_message` / CLI `cadence send`):* `send` waits up to 25s inline; if it
     returns `state: "delivered"`, the specialist is still running (never claim
-    completion). Late settled results report back to Home automatically and can
-    be inspected in full via `agent_message(action="read")`. Use
-    `propose_ticket` or a channel `@mention` for long deliverables.
+    completion). Pass `--mode draft_stage` (plus `--context-app <app>` when
+    narrowing multi-app access) to stage drafts/proposals into `staged_actions`
+    for Owner approval, or `--mode read_only` for audits/queries. Late settled
+    results report back to Home automatically and can be inspected in full via
+    `agent_message(action="read")` or `cadence --org <org> message read <id>`.
+    Use `propose_ticket` or a channel `@mention` for long deliverables.
   - *Hosted ticket / review (`propose_ticket`, `issue start`, `issue review request`):*
     runs asynchronously; inspect progress with `issue show`, `delivery check`,
     or `audit verdicts`.
@@ -669,7 +672,7 @@ Check which Wiki route your current session exposes before running commands:
 | Native shell | `cadence wiki ls [path]`, `cadence wiki search "<terms>" --json [--path ...]`, `cadence wiki cat <path> --meta` (or `--offset <byte> --bytes <n> --rev <rev>`) | `cadence wiki put <path> (-m <text> \| --file <file>) --if-rev none\|<rev>` (local-only `--blob --file`), `cadence wiki cp <src> <dst> [--recursive] [--update]`, hosted `cadence wiki upload <file> <path> [--overwrite]` | Always pass `--org <slug>` on hosted workspaces; hosted `put --blob` is refused. |
 | Native managed MCP (`cadence-agent`) | `wiki_search(q, path?)`, `wiki_read(path, offset?, bytes?, rev?)` | None in MCP; use native shell when authorized | No `wiki_list`; search or open a known path directly. |
 | Hosted Home (`agenticos-wiki`) | `wiki_search(q, path?)`, `wiki_list(path?, media?, limit?)`, `wiki_read(path, offset?, bytes?, rev?)` | Escalate/stage only per workspace role | `wiki_read` windows at 40,000-byte UTF-8 safe slices; `wiki_list` `limit` applies only with `media`; check `partial: true` on `wiki_search`. |
-| Hosted specialist inbox | Unbound specialist: `wiki_read(path, offset?, bytes?, rev?)` only; app-bound specialist: none | None | No `wiki_search` or `wiki_list`; pass exact canonical `wiki_path` in handoff. Private `users/<u>/` folders stay closed. |
+| Hosted specialist inbox | Unbound profile specialist (including profiles with `allowed_apps`): `wiki_read(path, offset?, bytes?, rev?)` only; app-installation-bound specialist: none | None | No `wiki_search` or `wiki_list`; pass exact canonical `wiki_path` in handoff. Private `users/<u>/` folders stay closed. |
 | External Workspace MCP | `wiki_search(q, path?)`, `wiki_read(path, offset?, bytes?, rev?)` (`wiki.read`); `cadence_wiki(action: "enumerate" \| "read" \| "profile_context" \| "job_status", arguments)` (`cadence.use`) | `cadence_wiki(action: "write", arguments: {path, text, if_rev?})` (`cadence.use` + `wiki.write`, personal assistant only; private/agent folders disallowed) | `wiki_read` caps at 40,000 bytes; never assume write access or missing scopes. |
 
 - **Board URLs vs. tool paths:** Board links start with `/wiki/...` (or `/projects/<slug>/context?file=...`), while CLI commands and MCP tools always take **tool-relative canonical paths** (`global/...`, `projects/<key>/...`, `agents/<alias>/knowledge/...`, `users/<subject>/...`) with **no leading `/wiki/`**.

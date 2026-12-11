@@ -27,7 +27,14 @@ pub(super) fn dispatch(state_dir: PathBuf, command: Commands) -> Result<i32> {
             nudge,
             steer,
             wait,
+            mode,
+            context_app,
         } => {
+            if mode.is_some() || context_app.is_some() {
+                return Err(Error::usage(
+                    "--mode and --context-app apply only to hosted specialist sends (`--org <slug>`); nothing was sent",
+                ));
+            }
             // The ArgGroup guarantees exactly one of the two.
             let recipient = alias.or(to).expect("clap target group");
             match wait {

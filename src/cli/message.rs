@@ -61,6 +61,12 @@ pub(crate) enum MessageAction {
         nudge: bool,
         #[command(flatten)]
         steer: SteerArgs,
+        /// Hosted specialist delegation mode (`--org` only; refused for `master`).
+        #[arg(long, value_enum)]
+        mode: Option<RemoteSendMode>,
+        /// Narrow a multi-app hosted specialist to one allowed app slug (`--org` only; refused for `master`).
+        #[arg(long, value_name = "APP")]
+        context_app: Option<String>,
     },
     /// Send and wait for the turn's terminal state. `cadence send --wait`
     /// is the canonical spelling; this stays as a hidden alias.
@@ -313,9 +319,18 @@ pub(super) fn run(state_dir: PathBuf, action: MessageAction) -> Result<i32> {
             force,
             nudge,
             steer,
-        } => send_message(
-            &state_dir, &alias, text, file, message, reply_to, ready, force, task, nudge, steer,
-        )?,
+            mode,
+            context_app,
+        } => {
+            if mode.is_some() || context_app.is_some() {
+                return Err(Error::usage(
+                    "--mode and --context-app apply only to hosted specialist sends (`--org <slug>`); nothing was sent",
+                ));
+            }
+            send_message(
+                &state_dir, &alias, text, file, message, reply_to, ready, force, task, nudge, steer,
+            )?
+        }
         MessageAction::List {
             alias,
             to,

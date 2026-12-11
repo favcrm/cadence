@@ -21,6 +21,24 @@ impl PlacementArg {
     }
 }
 
+/// Delegation mode for hosted specialist `cadence send` / `message send` calls (`--org` only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum RemoteSendMode {
+    #[value(name = "read_only")]
+    ReadOnly,
+    #[value(name = "draft_stage")]
+    DraftStage,
+}
+
+impl RemoteSendMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::DraftStage => "draft_stage",
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Commands {
     /// Create and inspect hosted support cases (not ordinary issues).
@@ -841,9 +859,11 @@ pub(crate) enum Commands {
     /// enqueue only: `--message <id>` is required (the stable id a lost
     /// reply reconciles by), and `--ready`/`--force`, `--nudge`,
     /// `--priority`/`--supersedes`, `--reply-to` and `--task` refuse —
-    /// they are local-endpoint surfaces. The recipient is the hosted master
-    /// for a verified human workspace owner; read the outcome with
-    /// `cadence message read <id> --org <slug>`.
+    /// they are local-endpoint surfaces. For hired specialists (never
+    /// `master`), pass `--mode draft_stage` to stage drafts/proposals for
+    /// owner approval or `--mode read_only` for audits, and optionally
+    /// `--context-app <slug>` to narrow multi-app access; read the
+    /// outcome with `cadence message read <id> --org <slug>`.
     ///
     /// Multi-topic reports: open the body with a `SUBJECT: <topic>`
     /// line (a single-line pty body leads with `SUBJECT: <topic> —`)
@@ -894,6 +914,12 @@ pub(crate) enum Commands {
               value_parser = clap::value_parser!(u64),
               conflicts_with_all = ["nudge", "priority", "supersedes"])]
         wait: Option<u64>,
+        /// Hosted specialist delegation mode (`--org` only; refused for `master`).
+        #[arg(long, value_enum)]
+        mode: Option<RemoteSendMode>,
+        /// Narrow a multi-app hosted specialist to one allowed app slug (`--org` only; refused for `master`).
+        #[arg(long, value_name = "APP")]
+        context_app: Option<String>,
     },
     /// Administer people on the selected hosted workspace.
     /// Owner and member can list the directory. Invitations, role

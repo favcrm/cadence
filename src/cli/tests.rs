@@ -1502,6 +1502,62 @@ fn send_verb_and_ask_flags_parse() {
 }
 
 #[test]
+fn send_mode_and_context_app_parse_and_refuse_local_dispatch() {
+    let cli = Cli::try_parse_from([
+        "cadence",
+        "send",
+        "growth-marketer",
+        "--text",
+        "Draft post",
+        "--mode",
+        "draft_stage",
+        "--context-app",
+        "social-content",
+    ])
+    .unwrap();
+    match cli.command {
+        Commands::Send {
+            alias,
+            mode,
+            context_app,
+            ..
+        } => {
+            assert_eq!(alias.as_deref(), Some("growth-marketer"));
+            assert_eq!(mode, Some(RemoteSendMode::DraftStage));
+            assert_eq!(context_app.as_deref(), Some("social-content"));
+        }
+        _ => panic!("expected send"),
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    for argv in [
+        vec![
+            "cadence",
+            "send",
+            "growth-marketer",
+            "--text",
+            "hi",
+            "--mode",
+            "read_only",
+        ],
+        vec![
+            "cadence",
+            "message",
+            "send",
+            "growth-marketer",
+            "--text",
+            "hi",
+            "--context-app",
+            "social-content",
+        ],
+    ] {
+        let parsed = Cli::try_parse_from(argv).unwrap();
+        let err = action_dispatch::dispatch(root.path().to_path_buf(), parsed.command).unwrap_err();
+        assert!(err.to_string().contains("--org"), "{err}");
+    }
+}
+
+#[test]
 fn worktree_flags_parse() {
     let cli = Cli::try_parse_from(["cadence", "devin", "--worktree", "feat-a"]).unwrap();
     assert!(matches!(

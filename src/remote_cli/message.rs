@@ -73,8 +73,13 @@ pub(super) fn send_receipt_correlates(
                     .and_then(Value::as_str)
                     .is_some_and(|got| !got.is_empty() && expected.eq_ignore_ascii_case(got))
         });
+    let mode_matches = arguments
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_none_or(|expected| receipt.get("mode").and_then(Value::as_str) == Some(expected));
     exact("message")
         && alias_matches
+        && mode_matches
         && matches!(
             receipt.get("state").and_then(Value::as_str),
             Some(
