@@ -17,6 +17,14 @@ import {
 } from "../templates/canvasTemplateDraft";
 import { templatesApi } from "../templates/templatesApi";
 import ArtifactView, { downloadName, htmlFrameDocument, saveBytes, useArtifactBytes, type HtmlView } from "./ArtifactView";
+import ArtifactCompareView, { CompareSummaryBadge } from "./ArtifactCompareView";
+import {
+  defaultBaseVersion,
+  isComparableArtifactKind,
+  isTextCompareKind,
+  type ComparableArtifactKind,
+  type CompareMode,
+} from "./artifactCompare";
 import { KIND_LABEL, sizeLabel } from "./ArtifactCard";
 import { makeAskRef } from "./askRefs";
 import AppViewBody from "./AppViewBody";
@@ -165,6 +173,11 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
   const info = tab.versions[tab.selected];
   // A version whose size is unknown shows none, never another version's.
   const size = info?.bytes;
+  const [comparing, setComparing] = useState(false);
+  const [baseVersion, setBaseVersion] = useState<number | null>(null);
+  const [compareMode, setCompareMode] = useState<CompareMode>(() =>
+    isTextCompareKind(tab.kind) ? "changes" : "split",
+  );
   const [saveOpen, setSaveOpen] = useState(false);
   const [tplForm, setTplForm] = useState({ name: "", kind: "quotation" as "quotation" | "invoice", currency: "HKD", taxBps: "0", discountBps: "0", customerLiteral: "", confirmed: false });
   const [tplBusy, setTplBusy] = useState(false);
@@ -337,17 +350,44 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
 
   // Ask to change: a reference chip in the composer, never a send. On a phone
   // the sheet closes so the composer shows.
-  const askToChange = () => {
-    if (!composerKey) return;
-    const passage = selectedPassage(contentRef.current);
-    setComposerRefs(composerKey, [makeAskRef({ artifact: tab.id, version: tab.selected, title: tab.title, passage })]);
-    requestComposerFocus(composerKey);
-    if (sheet) onClose();
-  };
-
   const first = Math.max(1, tab.latest - KEPT_VERSIONS + 1);
   const versions: number[] = [];
   for (let v = first; v <= tab.latest; v++) versions.push(v);
+
+  const comparable = versions.length > 1 && isComparableArtifactKind(tab.kind);
+  const effectiveBase = comparable
+    ? baseVersion !== null && versions.includes(baseVersion) && baseVersion !== tab.selected
+      ? baseVersion
+      : defaultBaseVersion(versions, tab.selected)
+    : null;
+  const baseState = useArtifactBytes(
+    conversation,
+    tab.id,
+    effectiveBase ?? tab.selected,
+    comparing && comparable && effectiveBase !== null,
+  );
+
+  useEffect(() => {
+    setComparing(false);
+    setBaseVersion(null);
+    setCompareMode(isTextCompareKind(tab.kind) ? "changes" : "split");
+  }, [tab.id, tab.kind]);
+
+  useEffect(() => {
+    if (!comparable && comparing) setComparing(false);
+  }, [comparable, comparing]);
+
+  const askToChange = () => {
+    if (!composerKey) return;
+    const passage = selectedPassage(contentRef.current);
+    const compareFallback =
+      !passage && comparing && effectiveBase !== null
+        ? `Comparing v${effectiveBase} → v${tab.selected}`
+        : passage;
+    setComposerRefs(composerKey, [makeAskRef({ artifact: tab.id, version: tab.selected, title: tab.title, passage: compareFallback })]);
+    requestComposerFocus(composerKey);
+    if (sheet) onClose();
+  };
   // An image is asked about in the chat and downloaded from its own overlay,
   // so its header keeps no Ask to change or Download, its footer no hash, and
   // its version picker only a choice between versions.
@@ -431,6 +471,17 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
                 </button>
               ))}
             </span>
+            {comparable ? (
+              <button
+                type="button"
+                className="btn btn-ghost cv-compare-toggle"
+                data-canvas-compare-toggle
+                aria-pressed={comparing}
+                onClick={() => setComparing((prev) => !prev)}
+              >
+                {t("Compare")}
+              </button>
+            ) : null}
             {tab.kind === "html" ? (
               <span className="vers cv-view" role="group" aria-label={t("View")}>
                 {HTML_VIEWS.map(([view, label]) => (
@@ -479,6 +530,63 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
           </div>
         ) : null}
       </header>
+      {comparing && comparable && effectiveBase !== null ? (
+        <div className="cv-compare-strip" data-canvas-compare-strip>
+          <div className="cv-compare-versions">
+            <label className="cv-compare-field">
+              <span className="cv-compare-lbl">{t("Baseline")}</span>
+              <select
+                className="cv-compare-select"
+                aria-label={t("Baseline version")}
+                value={String(effectiveBase)}
+                onChange={(e) => setBaseVersion(Number(e.target.value))}
+              >
+                {versions
+                  .filter((v) => v !== tab.selected)
+                  .map((v) => (
+                    <option key={v} value={String(v)}>
+                      v{v}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <span className="cv-compare-arrow" aria-hidden>→</span>
+            <span className="cv-compare-headver">v{tab.selected}</span>
+            <CompareSummaryBadge
+              kind={tab.kind as ComparableArtifactKind}
+              baseState={baseState}
+              headState={state}
+            />
+          </div>
+          <div className="cv-compare-actions">
+            {isTextCompareKind(tab.kind) ? (
+              <span className="vers cv-view" role="group" aria-label={t("Compare view")}>
+                <button
+                  type="button"
+                  aria-pressed={compareMode === "changes"}
+                  onClick={() => setCompareMode("changes")}
+                >
+                  {t("Changes")}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={compareMode === "split"}
+                  onClick={() => setCompareMode("split")}
+                >
+                  {t("Split")}
+                </button>
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-ghost cv-compare-exit"
+              onClick={() => setComparing(false)}
+            >
+              {t("Done")}
+            </button>
+          </div>
+        </div>
+      ) : null}
       {saveOpen && tab.kind === "html" && state.status === "ready" ? (
         <form noValidate className="p-3 border-b border-ink-800 bg-ink-950/60 grid gap-2 text-label min-w-0 overflow-x-hidden" onSubmit={submitSaveTemplate} data-save-as-template>
           <div className="flex items-center justify-between gap-2 min-w-0">
@@ -528,9 +636,22 @@ function Body({ conversation, tab, composerKey, working, sheet, expanded, canExp
         </form>
       ) : null}
       <div className="cv-body" data-canvas-body>
-        {state.status === "loading" ? <p className="text-label text-ink-500 p-3">{t("Loading…")}</p> : null}
-        {state.status === "failed" ? <p className="text-label text-fail p-3" role="alert">{state.error}</p> : null}
-        {state.status === "ready" ? (
+        {comparing && comparable && effectiveBase !== null ? (
+          <ArtifactCompareView
+            kind={tab.kind as ComparableArtifactKind}
+            title={tab.title}
+            baseVersion={effectiveBase}
+            headVersion={tab.selected}
+            baseState={baseState}
+            headState={state}
+            mode={isTextCompareKind(tab.kind) ? compareMode : "split"}
+            htmlView={htmlView}
+          />
+        ) : state.status === "loading" ? (
+          <p className="text-label text-ink-500 p-3">{t("Loading…")}</p>
+        ) : state.status === "failed" ? (
+          <p className="text-label text-fail p-3" role="alert">{state.error}</p>
+        ) : state.status === "ready" ? (
           <ArtifactView
             kind={tab.kind}
             title={tab.title}

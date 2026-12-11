@@ -7,7 +7,8 @@ import { McpActivityAudit, McpActivityFields } from "./McpActivityDetail";
 import { mcpActivityTitle } from "./mcpActivity";
 import { ageText, approvable, askedBy, auditTime, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isLegacyExternalRequest, isUncertain, isolate, knowledgeConflictChange, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
 import KnowledgeConflictCard from "./KnowledgeConflictCard";
-import type { DecisionNotice, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
+import type { DecisionNotice, DecideResult, DecisionsState, DecisionsStore, Verb } from "./useDecisions";
+import { partitionGroupQueue, summarizeWriteDelta } from "./stagedBatchSelect";
 import AccessRequestDrawer from "./AccessRequestDrawer";
 import AgentProfileCreatePreview from "./AgentProfileCreatePreview";
 import { isBatchActive } from "./actionBatch";
@@ -710,6 +711,7 @@ export default function StagedWriteDetail({
   readOnly,
   home = false,
   batchInPane = false,
+  initialView = "single",
   onAt,
   onClose,
 }: {
@@ -721,6 +723,7 @@ export default function StagedWriteDetail({
   readOnly: boolean;
   home?: boolean;
   batchInPane?: boolean;
+  initialView?: "single" | "overview";
   onAt: (index: number) => void;
   onClose: () => void;
 }) {
@@ -782,6 +785,128 @@ export default function StagedWriteDetail({
       alive.current = false;
     };
   }, []);
+
+  const canShowGroupOverview = queue.length > 1 && !batchInPane;
+  const groupSessionKey = `${initialView}:${batchInPane ? "pane" : "modal"}:${queue.join("\u0000")}`;
+  const groupPartition = useMemo(
+    () => (canShowGroupOverview ? partitionGroupQueue(queue, decisions) : { ready: [], guarded: [] }),
+    [canShowGroupOverview, queue, decisions],
+  );
+  const canStartOverview = canShowGroupOverview && initialView === "overview" && groupPartition.ready.length > 0;
+  const [batchView, setBatchView] = useState<"overview" | "single">(() =>
+    canStartOverview ? "overview" : "single",
+  );
+  const [deselectedIds, setDeselectedIds] = useState<Set<string>>(() => new Set());
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchOutcomes, setBatchOutcomes] = useState<Record<string, { verb: Verb; status: "running" | DecideResult }>>({});
+  const [batchProgress, setBatchProgress] = useState<{
+    verb: Verb;
+    done: number;
+    total: number;
+    stoppedReason: string | null;
+  } | null>(null);
+
+  const canStartOverviewRef = useRef(canStartOverview);
+  canStartOverviewRef.current = canStartOverview;
+  const prevGroupSessionKey = useRef(groupSessionKey);
+  useEffect(() => {
+    if (prevGroupSessionKey.current === groupSessionKey) return;
+    prevGroupSessionKey.current = groupSessionKey;
+    setBatchView(canStartOverviewRef.current ? "overview" : "single");
+    setDeselectedIds(new Set());
+    setBatchRunning(false);
+    setBatchOutcomes({});
+    setBatchProgress(null);
+  }, [groupSessionKey]);
+  const readyRows = useMemo(() => {
+    if (!canShowGroupOverview) return [];
+    const out: typeof groupPartition.ready = [];
+    const seen = new Set<string>();
+    for (const item of groupPartition.ready) {
+      seen.add(item.id);
+      out.push(item);
+    }
+    for (const item of groupPartition.guarded) {
+      if (batchOutcomes[item.id] !== undefined && !seen.has(item.id)) {
+        out.push({ id: item.id, index: item.index, write: item.write });
+      }
+    }
+    return out.sort((a, b) => a.index - b.index);
+  }, [canShowGroupOverview, groupPartition, batchOutcomes]);
+  const guardRows = useMemo(
+    () => (canShowGroupOverview ? groupPartition.guarded.filter((item) => batchOutcomes[item.id] === undefined) : []),
+    [canShowGroupOverview, groupPartition, batchOutcomes],
+  );
+  const pendingReadyRows = useMemo(
+    () => readyRows.filter((item) => item.write?.status === "pending" && batchOutcomes[item.id] === undefined),
+    [readyRows, batchOutcomes],
+  );
+  const selectedPending = useMemo(
+    () => pendingReadyRows.filter((item) => !deselectedIds.has(item.id)),
+    [pendingReadyRows, deselectedIds],
+  );
+
+  const toggleGroupItem = (itemId: string) => {
+    if (block !== null || readOnly || batchRunning) return;
+    setDeselectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
+    });
+  };
+
+  const selectAllReady = () => {
+    if (block !== null || readOnly || batchRunning) return;
+    setDeselectedIds(new Set());
+  };
+
+  const clearAllReady = () => {
+    if (block !== null || readOnly || batchRunning) return;
+    setDeselectedIds(new Set(pendingReadyRows.map((item) => item.id)));
+  };
+
+  const jumpToItem = (index: number) => {
+    if (batchRunning) return;
+    onAt(index);
+    setBatchView("single");
+  };
+
+  const runGroupBatch = async (verb: Verb, clicks = 1) => {
+    if (clicks > 1 || block !== null || readOnly || batchRunning || busy !== undefined) return;
+    const targets = selectedPending.map((item) => ({
+      id: item.id,
+      label: item.write ? titleOf(item.write, t) : item.id,
+    }));
+    if (targets.length === 0) return;
+    setBatchRunning(true);
+    setBatchProgress({ verb, done: 0, total: targets.length, stoppedReason: null });
+    let stopped: string | null = null;
+    for (let i = 0; i < targets.length; i += 1) {
+      if (!alive.current) return;
+      const target = targets[i]!;
+      setBatchOutcomes((prev) => ({ ...prev, [target.id]: { verb, status: "running" } }));
+      const outcome = await store.decide(target.id, verb);
+      if (!alive.current) return;
+      setBatchOutcomes((prev) => ({ ...prev, [target.id]: { verb, status: outcome } }));
+      if (outcome !== "decided") {
+        stopped =
+          outcome === "unconfirmed"
+            ? t("Stopped on \"{title}\": outcome unconfirmed. Inspect it individually before continuing.").replace("{title}", target.label)
+            : outcome === "elsewhere"
+              ? t("Stopped on \"{title}\": already decided elsewhere.").replace("{title}", target.label)
+              : outcome === "access"
+                ? t("Only the workspace owner can decide this batch.")
+                : outcome === "refused"
+                  ? t("Stopped on \"{title}\": request was refused by the board.").replace("{title}", target.label)
+                  : t("Decisions are currently unavailable.");
+        setBatchProgress({ verb, done: i + 1, total: targets.length, stoppedReason: stopped });
+        break;
+      }
+      setBatchProgress({ verb, done: i + 1, total: targets.length, stoppedReason: null });
+    }
+    if (alive.current) setBatchRunning(false);
+  };
   useEffect(() => {
     if (!reminderDraft && write?.reminder) setReminder(write.reminder);
   }, [write?.reminder, reminderDraft]);
@@ -945,6 +1070,266 @@ export default function StagedWriteDetail({
               : t("The latest list does not include this request. Its outcome is still unknown.")}
         </p>
       </BatchDetailPane>
+    );
+  }
+  if (canShowGroupOverview && batchView === "overview") {
+    const rowTitle = (itemWrite: StagedWrite | null, fallbackId: string) => {
+      if (!itemWrite) return fallbackId;
+      const itemMcp = home ? itemWrite.customMcp : null;
+      const itemActivity = itemMcp?.activity;
+      const itemTool = home && (itemWrite.kind === "connected_effect" || itemWrite.kind === "custom_mcp_effect");
+      const itemPreviewTitle = itemWrite.customMcp?.preview?.title ?? itemWrite.connected?.preview?.title;
+      if (itemActivity) return mcpActivityTitle(itemActivity, t);
+      if (itemTool) return visible(itemPreviewTitle ?? itemWrite.customMcp?.tool ?? itemWrite.connected?.slug ?? itemWrite.title);
+      return titleOf(itemWrite, t);
+    };
+    const firstWrite = readyRows[0]?.write ?? guardRows[0]?.write ?? write;
+    const groupDomain = firstWrite ? stagedDomain(firstWrite) : "workspace";
+    const groupTitle = firstWrite?.app
+      ? `${isolate(firstWrite.app)} (${queue.length})`
+      : t("{n} requests to review").replace("{n}", String(queue.length));
+    const readyCount = pendingReadyRows.length;
+    const guardCount = guardRows.length;
+    const batchDisabled = block !== null || readOnly || batchRunning || busy !== undefined;
+    const outcomeLabel = (status: "running" | DecideResult, verb: Verb) => {
+      if (status === "running") return verb === "approve" ? t("Applying…") : t("Declining…");
+      if (status === "decided") return verb === "approve" ? t("Applied") : t("Declined");
+      if (status === "unconfirmed") return t("Unconfirmed");
+      if (status === "elsewhere") return t("Decided elsewhere");
+      if (status === "refused") return t("Refused");
+      if (status === "access") return t("Owner required");
+      return t("Unavailable");
+    };
+    const allSelected = pendingReadyRows.length > 0 && selectedPending.length === pendingReadyRows.length;
+
+    return (
+      <DrawerShell
+        kind="staged"
+        modal
+        trapFocus
+        scrim="board"
+        size="md"
+        preventClose={batchRunning || busy !== undefined}
+        label={label}
+        title={groupTitle}
+        subtitle={
+          <span className="dx-asked">
+            {readyCount > 0
+              ? t("{ready} ready to apply · {guard} need individual review")
+                  .replace("{ready}", String(readyCount))
+                  .replace("{guard}", String(guardCount))
+              : t("{guard} requests require individual review").replace("{guard}", String(guardCount))}
+          </span>
+        }
+        pills={
+          <>
+            <span className="dx-domain-chip" data-domain={groupDomain}>{t(stagedDomainLabel(groupDomain))}</span>
+            <span className="dx-domain-chip num">{queue.length} {t("items")}</span>
+          </>
+        }
+        onClose={onClose}
+        foot={
+          <>
+            <div className="crm-drawer-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                data-batch-apply
+                disabled={batchDisabled || selectedPending.length === 0 || undefined}
+                aria-busy={(batchRunning && batchProgress?.verb === "approve") || undefined}
+                title={block !== null ? t(READ_ONLY_COPY) : undefined}
+                onClick={(e) => void runGroupBatch("approve", e.detail)}
+              >
+                {batchRunning && batchProgress?.verb === "approve"
+                  ? t("Applying {done} of {total}…")
+                      .replace("{done}", String(batchProgress.done))
+                      .replace("{total}", String(batchProgress.total))
+                  : t("Apply {n} selected").replace("{n}", String(selectedPending.length))}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-batch-decline
+                disabled={batchDisabled || selectedPending.length === 0 || undefined}
+                aria-busy={(batchRunning && batchProgress?.verb === "deny") || undefined}
+                title={block !== null ? t(READ_ONLY_COPY) : undefined}
+                onClick={(e) => void runGroupBatch("deny", e.detail)}
+              >
+                {batchRunning && batchProgress?.verb === "deny"
+                  ? t("Declining {done} of {total}…")
+                      .replace("{done}", String(batchProgress.done))
+                      .replace("{total}", String(batchProgress.total))
+                  : t("Decline {n} selected").replace("{n}", String(selectedPending.length))}
+              </button>
+              <button type="button" className="btn btn-sm btn-ghost" disabled={batchRunning || undefined} onClick={onClose}>
+                {t("Close")}
+              </button>
+            </div>
+            <span className="crm-drawer-note num" aria-live="polite">
+              {selectedPending.length} / {pendingReadyRows.length} {t("selected")}
+            </span>
+          </>
+        }
+      >
+        <div className="dx-group-surface" data-batch-overview>
+          <div className="dx-view-seg" role="group" aria-label={t("Review mode")}>
+            <button
+              type="button"
+              className="dx-view-btn"
+              data-batch-view="overview"
+              aria-pressed="true"
+              onClick={() => setBatchView("overview")}
+            >
+              {t("Group summary")}
+            </button>
+            <button
+              type="button"
+              className="dx-view-btn"
+              data-batch-view="single"
+              aria-pressed="false"
+              disabled={batchRunning || undefined}
+              onClick={() => setBatchView("single")}
+            >
+              {t("Step 1-by-1")}
+            </button>
+          </div>
+
+          {block !== null && (
+            <p className="issue-peek-note warn m-0" role="status">
+              {t(READ_ONLY_COPY)}
+            </p>
+          )}
+
+          {batchProgress && (
+            <div
+              className={`dx-batch-run-prog${batchProgress.stoppedReason ? " is-stopped" : ""}`}
+              role={batchProgress.stoppedReason ? "alert" : "status"}
+              data-batch-progress
+            >
+              <div className="dx-batch-run-meta">
+                <span>
+                  {batchProgress.stoppedReason
+                    ? batchProgress.stoppedReason
+                    : batchRunning
+                      ? t("{verb} {done} of {total}…")
+                          .replace("{verb}", batchProgress.verb === "approve" ? t("Applying") : t("Declining"))
+                          .replace("{done}", String(batchProgress.done))
+                          .replace("{total}", String(batchProgress.total))
+                      : t("Completed {done} of {total}.")
+                          .replace("{done}", String(batchProgress.done))
+                          .replace("{total}", String(batchProgress.total))}
+                </span>
+                <span className="num">{batchProgress.done}/{batchProgress.total}</span>
+              </div>
+              <div className="dx-batch-run-track" aria-hidden="true">
+                <div
+                  className="dx-batch-run-fill"
+                  style={{ width: `${Math.round((batchProgress.done / Math.max(1, batchProgress.total)) * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          <section className="dx-group-sec" data-batch-ready aria-label={t("Ready to apply")}>
+            <header className="dx-group-head">
+              <h4>{t("Ready to apply")} ({readyRows.length})</h4>
+              {pendingReadyRows.length > 0 && !batchDisabled && (
+                <button
+                  type="button"
+                  className="dx-group-selall"
+                  data-batch-toggle-all
+                  onClick={allSelected ? clearAllReady : selectAllReady}
+                >
+                  {allSelected ? t("Clear") : t("Select all")}
+                </button>
+              )}
+            </header>
+            {readyRows.length === 0 ? (
+              <p className="dx-group-empty">
+                {t("No requests in this group qualify for bulk apply. Review each item below individually.")}
+              </p>
+            ) : (
+              <ul className="dx-group-list">
+                {readyRows.map((item) => {
+                  const outcome = batchOutcomes[item.id];
+                  const isPending = item.write?.status === "pending" && outcome === undefined;
+                  const checked = isPending && !deselectedIds.has(item.id);
+                  const title = rowTitle(item.write, item.id);
+                  const summary = item.write ? summarizeWriteDelta(item.write, t) : "";
+                  return (
+                    <li
+                      key={item.id}
+                      className={`dx-group-row${outcome?.status === "decided" ? " is-done" : outcome && outcome.status !== "running" ? " is-warn" : ""}`}
+                      data-batch-row={item.id}
+                    >
+                      <label className="dx-group-checkwrap">
+                        <input
+                          type="checkbox"
+                          className="dx-group-check"
+                          checked={checked}
+                          disabled={batchDisabled || !isPending}
+                          onChange={() => toggleGroupItem(item.id)}
+                          aria-label={title}
+                        />
+                        <span className="dx-group-copy">
+                          <span className="dx-group-title">{title}</span>
+                          {summary && <span className="dx-group-delta">{summary}</span>}
+                        </span>
+                      </label>
+                      <div className="dx-group-row-end">
+                        {outcome && (
+                          <span className="dx-group-outcome" data-outcome={outcome.status}>
+                            {outcomeLabel(outcome.status, outcome.verb)}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="dx-group-inspect"
+                          data-batch-inspect={item.id}
+                          disabled={batchRunning || undefined}
+                          onClick={() => jumpToItem(item.index)}
+                        >
+                          {t("Inspect")} ›
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {guardRows.length > 0 && (
+            <section className="dx-group-sec" data-batch-locked aria-label={t("Requires individual review")}>
+              <header className="dx-group-head">
+                <h4>{t("Requires individual review")} ({guardRows.length})</h4>
+              </header>
+              <ul className="dx-group-list">
+                {guardRows.map((item) => {
+                  const title = rowTitle(item.write, item.id);
+                  return (
+                    <li key={item.id} className="dx-group-row dx-guard-card" data-batch-guard={item.id}>
+                      <div className="dx-group-copy">
+                        <span className="dx-group-title">{title}</span>
+                        <span className="dx-guard-reason">{t(item.reason)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm dx-guard-btn"
+                        data-batch-review-item={item.id}
+                        disabled={batchRunning || undefined}
+                        onClick={() => jumpToItem(item.index)}
+                      >
+                        {t("Review")} ›
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+        </div>
+      </DrawerShell>
     );
   }
   if (write === null) {
@@ -1194,6 +1579,29 @@ export default function StagedWriteDetail({
           label: t("Approvals"),
           panel: (
             <>
+              {canShowGroupOverview && initialView === "overview" && (
+                <div className="dx-view-seg dx-view-seg-inline" role="group" aria-label={t("Review mode")}>
+                  <button
+                    type="button"
+                    className="dx-view-btn"
+                    data-batch-view="overview"
+                    aria-pressed="false"
+                    disabled={busy !== undefined || undefined}
+                    onClick={() => setBatchView("overview")}
+                  >
+                    {t("Group summary")}
+                  </button>
+                  <button
+                    type="button"
+                    className="dx-view-btn"
+                    data-batch-view="single"
+                    aria-pressed="true"
+                    onClick={() => setBatchView("single")}
+                  >
+                    {t("Step 1-by-1")}
+                  </button>
+                </div>
+              )}
               {write.kind === "reminder_propose" && reminder && (
                 <section className="dx-sec rtn-drawer-form" aria-label={t("Review reminder")}>
                   <h4 className="rv-h">{t("Review reminder")}</h4>
@@ -1365,7 +1773,34 @@ export default function StagedWriteDetail({
       }
       onClose={onClose}
     >
-      {homeMcp ? approvalPanel : null}
+      {homeMcp ? (
+        <>
+          {canShowGroupOverview && initialView === "overview" && (
+            <div className="dx-view-seg dx-view-seg-inline" role="group" aria-label={t("Review mode")}>
+              <button
+                type="button"
+                className="dx-view-btn"
+                data-batch-view="overview"
+                aria-pressed="false"
+                disabled={busy !== undefined || undefined}
+                onClick={() => setBatchView("overview")}
+              >
+                {t("Group summary")}
+              </button>
+              <button
+                type="button"
+                className="dx-view-btn"
+                data-batch-view="single"
+                aria-pressed="true"
+                onClick={() => setBatchView("single")}
+              >
+                {t("Step 1-by-1")}
+              </button>
+            </div>
+          )}
+          {approvalPanel}
+        </>
+      ) : null}
     </DrawerShell>
   );
 }

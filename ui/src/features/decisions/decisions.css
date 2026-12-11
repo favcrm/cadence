@@ -253,3 +253,234 @@
   .dx-kconflict-grid,
   .dx-kconflict-compact-cols { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- Staged Group Selective Batch Overview (Pillar 4 / CAD-3178) ---- */
+.dx-group-surface {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.dx-view-seg {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  width: fit-content;
+  padding: 2px;
+  border-radius: 0.5rem;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-900);
+}
+.dx-view-seg-inline {
+  margin-bottom: 0.65rem;
+}
+.dx-view-btn {
+  border: 0;
+  background: transparent;
+  color: var(--color-ink-400);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  padding: 0.28rem 0.65rem;
+  border-radius: 0.375rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dx-view-btn[aria-pressed="true"] {
+  background: var(--color-ink-800);
+  color: var(--color-ink-100);
+}
+
+.dx-batch-run-prog {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 36%, var(--color-ink-700));
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-ink-850));
+  font-size: var(--text-micro);
+  color: var(--color-ink-200);
+}
+.dx-batch-run-prog.is-stopped {
+  border-color: color-mix(in srgb, var(--color-warn) 46%, var(--color-ink-700));
+  background: color-mix(in srgb, var(--color-warn) 10%, var(--color-ink-850));
+  color: var(--color-ink-100);
+}
+.dx-batch-run-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.dx-batch-run-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-ink-800);
+  overflow: hidden;
+}
+.dx-batch-run-fill {
+  height: 100%;
+  background: var(--color-accent);
+  transition: width 160ms ease;
+}
+.dx-batch-run-prog.is-stopped .dx-batch-run-fill {
+  background: var(--color-warn);
+}
+
+.dx-group-sec {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.dx-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.dx-group-head h4 {
+  margin: 0;
+  font-size: var(--text-micro);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-ink-400);
+}
+.dx-group-selall {
+  border: 0;
+  background: transparent;
+  padding: 0.15rem 0.35rem;
+  font-size: var(--text-micro);
+  color: var(--color-accent);
+  cursor: pointer;
+}
+.dx-group-empty {
+  margin: 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px dashed var(--color-ink-700);
+  color: var(--color-ink-400);
+  font-size: var(--text-label);
+}
+
+.dx-group-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+.dx-group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-850);
+  min-width: 0;
+}
+.dx-group-row.is-done {
+  border-color: color-mix(in srgb, var(--color-ok) 36%, var(--color-ink-700));
+  background: color-mix(in srgb, var(--color-ok) 6%, var(--color-ink-850));
+}
+.dx-group-row.is-warn {
+  border-color: color-mix(in srgb, var(--color-warn) 40%, var(--color-ink-700));
+}
+
+.dx-group-checkwrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  min-width: 0;
+  flex: 1 1 auto;
+  cursor: pointer;
+}
+.dx-group-check {
+  margin-top: 0.15rem;
+  flex: none;
+  accent-color: var(--color-accent);
+}
+.dx-group-copy {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.dx-group-title {
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--color-ink-100);
+  overflow-wrap: anywhere;
+}
+.dx-group-delta {
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+  overflow-wrap: anywhere;
+}
+
+.dx-group-row-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: none;
+}
+.dx-group-outcome {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-ink-700);
+  background: var(--color-ink-900);
+  color: var(--color-ink-300);
+  white-space: nowrap;
+}
+.dx-group-outcome[data-outcome="decided"] {
+  color: var(--color-ok);
+  border-color: color-mix(in srgb, var(--color-ok) 36%, var(--color-ink-700));
+}
+.dx-group-outcome[data-outcome="unconfirmed"],
+.dx-group-outcome[data-outcome="elsewhere"],
+.dx-group-outcome[data-outcome="refused"],
+.dx-group-outcome[data-outcome="access"],
+.dx-group-outcome[data-outcome="unavailable"] {
+  color: var(--color-warn);
+  border-color: color-mix(in srgb, var(--color-warn) 40%, var(--color-ink-700));
+}
+
+.dx-group-inspect {
+  border: 0;
+  background: transparent;
+  color: var(--color-ink-300);
+  font-size: var(--text-micro);
+  padding: 0.2rem 0.35rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dx-group-inspect:hover:not(:disabled) {
+  color: var(--color-ink-100);
+}
+
+.dx-guard-card {
+  border-color: color-mix(in srgb, var(--color-warn) 38%, var(--color-ink-700));
+  background: color-mix(in srgb, var(--color-warn) 6%, var(--color-ink-850));
+}
+.dx-guard-reason {
+  font-size: var(--text-micro);
+  color: var(--color-warn);
+  overflow-wrap: anywhere;
+}
+.dx-guard-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .dx-group-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .dx-group-row-end,
+  .dx-guard-btn {
+    margin-left: auto;
+  }
+}

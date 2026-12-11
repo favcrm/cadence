@@ -72,11 +72,15 @@ export function saveBytes(bytes: ArrayBuffer, mime: string, filename: string): v
 
 /** Fetch one version's bytes through the board (operator session), aborting
  *  when the version in view changes. */
-export function useArtifactBytes(conversation: string, id: string, version: number) {
+export function useArtifactBytes(conversation: string, id: string, version: number, enabled = true) {
   const [state, setState] = useState<
     { status: "loading" } | { status: "ready"; data: Loaded } | { status: "failed"; error: string }
   >({ status: "loading" });
   useEffect(() => {
+    if (!enabled) {
+      setState({ status: "loading" });
+      return;
+    }
     const abort = new AbortController();
     setState({ status: "loading" });
     artifactBytes(id, version, conversation, abort.signal)
@@ -87,7 +91,7 @@ export function useArtifactBytes(conversation: string, id: string, version: numb
         if (!abort.signal.aborted) setState({ status: "failed", error: e instanceof Error ? e.message : "Could not load" });
       });
     return () => abort.abort();
-  }, [conversation, id, version]);
+  }, [conversation, id, version, enabled]);
   return state;
 }
 
