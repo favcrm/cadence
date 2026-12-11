@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { useTranslate } from "../../lib/locale";
 import { clockInZone, fmtInZone } from "../../lib/timeZone";
 import type { ReminderSchedule, Routine } from "../../lib/types";
@@ -10,7 +10,23 @@ import { toolSteps, type ThreadEntry } from "./thread";
 
 type Receipt = { id: string; text: string; next_due_at: number | null; timezone: string | null; when?: { kind: "ticket_status"; issueId: string; toStatus: string }; already_at_target?: boolean };
 
-export const PrivateRemindersContext = createContext(false);
+export const PrivateRemindersContext = createContext<ReadonlyMap<string, string> | null>(null);
+const NO_DELIVERIES: ReadonlyMap<string, string> = new Map();
+
+function deliveredReminderId(entry: ThreadEntry) {
+  return entry.role === "system" && entry.kind === "reminder"
+    ? entry.message?.match(/^(rtn_[a-f0-9]{32}):\S+$/)?.[1]
+    : undefined;
+}
+
+export function reminderDeliveryVersions(entries: readonly ThreadEntry[]): ReadonlyMap<string, string> {
+  let delivered: Map<string, string> | undefined;
+  for (const entry of entries) {
+    const id = deliveredReminderId(entry);
+    if (id && entry.message) (delivered ??= new Map()).set(id, entry.message);
+  }
+  return delivered ?? NO_DELIVERIES;
+}
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -87,32 +103,47 @@ function Text({ text }: { text: string }) {
     : <p className="whitespace-pre-wrap break-words">{text}</p>;
 }
 
-export function ReminderControls({ routine, onChange }: { routine: Routine; onChange: (routine: Routine, action: "edit" | "cancel" | "restore" | "repeat") => void }) {
+function draftSchedule(schedule: ReminderSchedule | undefined): ReminderSchedule | null {
+  return schedule && "at" in schedule ? { ...schedule, at: schedule.at.slice(0, 16) } : schedule ?? null;
+}
+
+function canRepeat(state: Routine["reminder_state"]): boolean {
+  return state === "posted" || state === "posted_late" || state === "missed" || state === "failed";
+}
+
+export function ReminderControls({ routine, onChange, startEditing = false }: {
+  routine: Routine;
+  onChange?: (routine: Routine, action: "edit" | "cancel" | "restore" | "repeat") => void;
+  startEditing?: boolean;
+}) {
   const t = useTranslate();
-  const [draft, setDraft] = useState<ReminderSchedule | null>(null);
+  const [draft, setDraft] = useState(() => startEditing ? draftSchedule(routine.reminder_schedule) : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [repeatRequest, setRepeatRequest] = useState<{ id: string; schedule: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   if (!routine.reminder_state || !routine.reminder_schedule) return null;
   const state = routine.reminder_state;
-  const active = state === "scheduled" || state === "waiting" || state === "paused";
-  const completed = state === "posted" || state === "posted_late" || state === "missed" || state === "failed";
+  const active = state === "scheduled" || state === "waiting";
+  const completed = canRepeat(state);
   const openDraft = () => {
-    const schedule = routine.reminder_schedule!;
-    setDraft("at" in schedule ? { ...schedule, at: schedule.at.slice(0, 16) } : schedule);
+    setDraft(draftSchedule(routine.reminder_schedule));
     setError(null);
   };
   const act = async (action: "edit" | "cancel" | "restore" | "repeat", schedule?: ReminderSchedule) => {
     if (busy) return;
     setBusy(true); setError(null); setNotice(null);
-    const scheduleKey = action === "repeat" ? JSON.stringify(schedule) : "";
-    const requestId = action === "repeat" ? (repeatRequest?.schedule === scheduleKey ? repeatRequest.id : crypto.randomUUID().replace(/-/g, "")) : undefined;
-    if (requestId) setRepeatRequest({ id: requestId, schedule: scheduleKey });
     try {
+      // A posted reminder and its replacement schedule identify one repeat,
+      // including after a lost response, reload, or opening the other card.
+      const requestId = action === "repeat"
+        ? Array.from(new Uint8Array(await crypto.subtle.digest(
+            "SHA-256", new TextEncoder().encode(JSON.stringify([routine.id, schedule])),
+          )).subarray(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("")
+        : undefined;
       const response = await routinesApi.update(routine.id, { reminder: { action, ...(schedule ? { schedule } : {}), ...(requestId ? { request_id: requestId } : {}) } });
       if (response.ok !== true || !response.routine) throw new Error(t("The result could not be confirmed. Check again before making another change."));
-      onChange(response.routine, action); setDraft(null); setRepeatRequest(null);
+      onChange?.(response.routine, action);
+      setDraft(null);
       setNotice(t(action === "repeat" ? "A new reminder was scheduled." : action === "cancel" ? "Reminder cancelled." : action === "restore" ? "Reminder restored." : "Reminder updated."));
     } catch (e) { setError(e instanceof Error ? e.message : t("Could not update reminder.")); }
     finally { setBusy(false); }
@@ -121,16 +152,23 @@ export function ReminderControls({ routine, onChange }: { routine: Routine; onCh
     <div className="flex flex-wrap gap-2">
       {active && <><button type="button" className="lnk" disabled={busy} onClick={openDraft}>{t("Edit")}</button><button type="button" className="lnk" disabled={busy} onClick={() => void act("cancel")}>{t("Cancel reminder")}</button></>}
       {state === "cancelled" && <button type="button" className="lnk" disabled={busy} onClick={() => void act("restore")}>{t("Undo cancellation")}</button>}
-      {completed && <button type="button" className="lnk" disabled={busy} onClick={openDraft}>{t("Repeat reminder")}</button>}
+      {completed && !draft && <button type="button" className="lnk" disabled={busy} onClick={openDraft}>{t("Set another reminder")}</button>}
     </div>
-    {draft && <form className="rtn-drawer-form" onSubmit={(e) => {
+    {draft && <form noValidate className="rtn-drawer-form" onSubmit={(e) => {
       e.preventDefault();
+      if (!draft.text.trim() || ("when" in draft
+        ? !draft.when.issueId.trim() || !draft.when.toStatus.trim()
+        : !draft.timezone.trim())) {
+        setError(t("Fill in the reminder and its trigger."));
+        return;
+      }
       if ("at" in draft) {
         const original = routine.reminder_schedule;
         const at = !completed && original && "at" in original && original.timezone === draft.timezone && original.at.slice(0, 16) === draft.at
           ? original.at
           : zonedDateTime(draft.at, draft.timezone);
         if (!at) { setError(t("Choose a valid, unambiguous date and time in this time zone.")); return; }
+        if (Date.parse(at) <= Date.now()) { setError(t("Choose a future date and time.")); return; }
         void act(completed ? "repeat" : "edit", { ...draft, at });
       } else void act(completed ? "repeat" : "edit", draft);
     }}>
@@ -143,19 +181,63 @@ export function ReminderControls({ routine, onChange }: { routine: Routine; onCh
   </div>;
 }
 
+export function ReminderDelivery({ entry, density }: { entry: ThreadEntry; density: CardDensity }) {
+  const t = useTranslate();
+  const privateHome = useContext(PrivateRemindersContext);
+  const id = privateHome ? deliveredReminderId(entry) : undefined;
+  const [routine, setRoutine] = useState<Routine | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function load() {
+    if (!id || loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await routinesApi.show(id);
+      if (!canRepeat(result.routine.reminder_state) || !result.routine.reminder_schedule) {
+        setError(t("Manage this reminder from Reminders."));
+        return;
+      }
+      setRoutine(result.routine);
+    } catch {
+      setError(t("Could not load reminder."));
+    } finally {
+      setLoading(false);
+    }
+  }
+  return <TurnCard kind="reminder-delivery" label={t("Reminder")} kindLabel={t("Reminder")}
+    status={{ text: t("Posted in Home"), tone: "ok" }} density={density}
+    className="card chatcard" bodyClassName="chatcard-body">
+    <Text text={entry.text} />
+    {id && (routine
+      ? <ReminderControls routine={routine} startEditing />
+      : <button type="button" className="lnk" onClick={() => void load()} disabled={loading}>{t("Set another reminder")}</button>)}
+    {error && <p role="alert" className="text-fail">{error}</p>}
+  </TurnCard>;
+}
+
 function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDensity }) {
   const t = useTranslate();
-  const [routine, setRoutine] = useState<Routine | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const load = async () => { setLoading(true); setError(null); try { const res = await routinesApi.show(receipt.id); setRoutine(res.routine); } catch (e) { setError(e instanceof Error ? e.message : t("Could not load reminder.")); } finally { setLoading(false); } };
+  const delivered = useContext(PrivateRemindersContext)?.get(receipt.id);
+  const [requested, setRequested] = useState(0);
+  const [snapshot, setSnapshot] = useState<{ revision: string; routine: Routine | null } | null>(null);
+  const revision = `${delivered ?? ""}/${requested}`;
+  const lookup = snapshot?.revision === revision ? snapshot : null;
+  const routine = lookup?.routine;
   useEffect(() => {
     let live = true;
-    routinesApi.show(receipt.id).then((res) => { if (live) setRoutine(res.routine); }).catch(() => {});
+    routinesApi.show(receipt.id).then((res) => {
+      if (live) setSnapshot({ revision, routine: res.routine });
+    }).catch(() => {
+      if (live) setSnapshot({ revision, routine: null });
+    });
     return () => { live = false; };
-  }, [receipt.id]);
-  const state = routine?.reminder_state ?? (receipt.when ? "waiting" : "scheduled");
-  const { label, tone } = reminderStatus(state);
+  }, [receipt.id, revision]);
+  const state = routine?.reminder_state;
+  const { label, tone } = state ? reminderStatus(state) : {
+    label: lookup ? "Reminder status unavailable" : "Checking reminder status…",
+    tone: "ink" as const,
+  };
   const schedule = routine?.reminder_schedule;
   const when = schedule ? ("when" in schedule ? schedule.when : undefined) : receipt.when;
   const zone = schedule && "timezone" in schedule ? schedule.timezone : receipt.timezone;
@@ -171,13 +253,20 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
   >
     <Text text={schedule?.text ?? receipt.text} />
     <dl className="turncard-fields">
-      <div className="turncard-field"><dt>{t("Trigger")}</dt><dd>{trigger}</dd></div>
+      <div className="turncard-field"><dt>{t(state ? "Trigger" : "Original trigger")}</dt><dd>{trigger}</dd></div>
       <div className="turncard-field"><dt>{t("Destination")}</dt><dd>{t("Private Home")}</dd></div>
     </dl>
     {state === "waiting" && receipt.already_at_target && when?.issueId === receipt.when?.issueId &&
       when?.toStatus === receipt.when?.toStatus && <p>{t("Already at this status. The reminder waits for the next change into it.")}</p>}
-    {routine ? (routine.reminder_state && routine.reminder_schedule ? <ReminderControls routine={routine} onChange={(next, action) => { if (action !== "repeat") setRoutine(next); }} /> : <p>{t("Reminder management is unavailable.")}</p>) : <button type="button" className="lnk" disabled={loading} onClick={() => void load()}>{t("Manage reminder")}</button>}
-    {error && <p role="alert" className="text-fail">{error}</p>}
+    {routine?.reminder_state && routine.reminder_schedule && <ReminderControls
+      routine={routine}
+      onChange={(next, action) => { if (action !== "repeat") setSnapshot({ revision, routine: next }); }}
+    />}
+    {routine && !routine.reminder_schedule && <p>{t("Reminder management is unavailable.")}</p>}
+    {lookup && !routine && <>
+      <p role="status">{t("Could not load reminder.")}</p>
+      <button type="button" className="lnk" onClick={() => setRequested((n) => n + 1)}>{t("Retry")}</button>
+    </>}
   </TurnCard>;
 }
 

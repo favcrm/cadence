@@ -66,8 +66,7 @@ import { useConversationPreview, useHasConversationPreview } from "../app-shell/
 import { useSmoothedPreview } from "../app-shell/chat/useSmoothedPreview";
 import { fileKind } from "./fileKind";
 import { AttachmentNamesContext, HomeTurnStagedCards, SkillDraftReviewContext, TurnSkillDraftCards, TurnSources, TurnStagedCards } from "./TurnRichCards";
-import { PrivateRemindersContext, ReminderReceipts } from "./ReminderCard";
-import { TurnCard } from "../../ui/TurnCard";
+import { PrivateRemindersContext, ReminderDelivery, ReminderReceipts } from "./ReminderCard";
 import { buildSkillDraftFromSteps } from "../agents/skillSafety";
 import { turnSources } from "./turnCards";
 import type { StagedSource } from "../../ui/StagedChip";
@@ -853,13 +852,7 @@ export function ThreadItemView({
     case "system": {
       const e = item.entry;
       if (e.kind === "reminder" && !e.message?.startsWith("morning_brief:")) {
-        return (
-          <TurnCard kind="reminder-delivery" label={t("Reminder")} kindLabel={t("Reminder")} status={{ text: t("Posted in Home"), tone: "ok" }} density={density} className="card chatcard" bodyClassName="chatcard-body">
-            {e.text.length > 400 || e.text.split("\n").length > 6
-              ? <details><summary>{t("Show full message")}</summary><p className="whitespace-pre-wrap break-words">{e.text}</p></details>
-              : <p className="whitespace-pre-wrap break-words">{e.text}</p>}
-          </TurnCard>
-        );
+        return <ReminderDelivery entry={e} density={density} />;
       }
       if (e.kind === "reminder") {
         return <Bubble who={t("Reminder")} at={time(e.created)}><div className={`chat-bubble ${bodyText} text-ink-200 whitespace-pre-wrap break-words`} data-kind="reminder">{e.text}</div></Bubble>;

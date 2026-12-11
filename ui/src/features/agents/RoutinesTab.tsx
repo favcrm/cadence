@@ -1662,7 +1662,8 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
           }
           primary={
             canMutate ? (
-              activeRoutine.reminder_state || (activeRoutine.target_kind === "reminder" && (activeRoutine.once_at || isEventReminder(activeRoutine))) ? undefined : activeRoutine.status === "waiting_approval" ? (
+              (activeRoutine.reminder_state && activeRoutine.reminder_state !== "paused") ||
+                (activeRoutine.target_kind === "reminder" && (activeRoutine.once_at || isEventReminder(activeRoutine))) ? undefined : activeRoutine.status === "waiting_approval" ? (
                 <Button
                   size="sm"
                   variant="primary"
