@@ -674,10 +674,15 @@ pre {
   background: transparent;
 }
 .turnbar[data-state="queued"],
+.turnbar[data-state="retrying"],
 .turnbar[data-state="needs_approval"] { --tb: var(--color-warn); }
-.turnbar[data-state="needs_approval"] {
+.turnbar[data-state="needs_approval"],
+.turnbar[data-state="failed"] {
   flex-wrap: wrap;
   row-gap: .375rem;
+}
+.turnbar[data-state="retrying"] .tb-dot {
+  animation: soft-blink 1.6s ease-in-out infinite;
 }
 .turnbar[data-state="failed"] { --tb: var(--color-fail); }
 /* A failure's detail is the operator's next step, not a label: wrap it on a
@@ -808,10 +813,12 @@ pre {
   .tb-btn { min-height: 2.25rem; height: auto; }
 }
 @media (max-width: 639.98px) {
-  .turnbar[data-state="needs_approval"] .tb-text {
+  .turnbar[data-state="needs_approval"] .tb-text,
+  .turnbar[data-state="failed"] .tb-text {
     flex: 1 1 calc(100% - 1rem);
   }
-  .turnbar[data-state="needs_approval"] .tb-actions {
+  .turnbar[data-state="needs_approval"] .tb-actions,
+  .turnbar[data-state="failed"] .tb-actions {
     width: 100%;
     padding-inline-start: 1rem;
   }
@@ -1942,7 +1949,8 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
   .steps-body,
   .stopbtn,
   .sendbtn,
-  .newpill {
+  .newpill,
+  .turnbar[data-state="retrying"] .tb-dot {
     animation: none;
     transition: none;
   }
