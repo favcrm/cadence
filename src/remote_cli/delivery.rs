@@ -175,6 +175,43 @@ fn gate_blocker(reason: &str) -> Option<&'static str> {
     }
 }
 
+/// Render only the gateway's canonical enqueue failure, never a board refusal.
+pub(super) fn enqueue_failed_message(status: u16, body: Option<&Value>) -> Option<String> {
+    let body = body?;
+    if status != 409
+        || board_gate_refused(Some(body))
+        || body.get("ok").and_then(Value::as_bool) != Some(false)
+        || body.pointer("/error/code").and_then(Value::as_str) != Some("enqueue_failed")
+    {
+        return None;
+    }
+
+    // Match the bridge's fixed diagnostics exactly. Never echo a free-form
+    // provider message, even if it starts with one of these known reasons.
+    const SAFE_DETAILS: &[&str] = &[
+        "Repository does not allow squash, merge commit, or rebase merges.",
+        "GitHub refused enqueueing the pull request.",
+        "Auto-merge refused.",
+        "GitHub GraphQL enqueue returned no data.",
+        "GitHub enqueuePullRequest returned no merge queue entry.",
+        "GitHub mergePullRequest did not confirm the merge.",
+        "GitHub did not confirm auto-merge or merge queue enrollment.",
+        "Could not post signed delivery-gate comment on GitHub.",
+    ];
+    let upstream = body.pointer("/error/message").and_then(Value::as_str);
+    let detail = SAFE_DETAILS
+        .iter()
+        .copied()
+        .find(|&safe| upstream == Some(safe));
+
+    let prefix = "the remote refused enqueue (HTTP 409, enqueue_failed)";
+    let message = match detail {
+        Some(detail) => format!("{prefix}: {detail} — Nothing was retried"),
+        None => format!("{prefix}. Nothing was retried"),
+    };
+    Some(message)
+}
+
 /// Only the enqueue verb interprets the approval receipt on an error reply.
 /// It neither replays the write nor reads another project to fill in blanks.
 pub(super) fn delivery_enqueue_failure(
@@ -224,6 +261,11 @@ pub(super) fn delivery_enqueue_failure(
         }
     }
     let code = refusal_fields(body).0;
+    let (refusal, reason) = if unknown {
+        (Refusal::MutationUncertain, None)
+    } else {
+        decode_refusal(status, body)
+    };
     let message = if unknown {
         if response.is_some() {
             format!("the hosted enqueue outcome is unknown (outcome_unknown, HTTP {status}). Nothing was retried")
@@ -239,8 +281,9 @@ pub(super) fn delivery_enqueue_failure(
             .find_map(gate_blocker)
             .unwrap_or("The PR did not pass the delivery gate; inspect the current rules");
         format!("the remote refused enqueue (HTTP 409, reason gate_refused) — {blocker}. Nothing was retried")
+    } else if let Some(message) = enqueue_failed_message(status, envelope) {
+        message
     } else {
-        let (refusal, reason) = decode_refusal(status, body);
         let safe_reason = reason.as_deref().filter(|code| {
             refusal != Refusal::Unknown
                 || matches!(
@@ -259,10 +302,10 @@ pub(super) fn delivery_enqueue_failure(
         "{message}. {approval}. {}. Check the actual GitHub queue entry before repeating the write",
         enqueue_read_back(org, args)
     );
-    Some(if unknown {
-        Error::unknown(text)
+    Some(if status == 409 && code == Some("enqueue_failed") {
+        Error::invalid("enqueue_failed", text)
     } else {
-        Error::rejected(text)
+        refusal.with_message(text)
     })
 }
 

@@ -96,6 +96,7 @@ pub use protocol::{
     settings_op_scope, REMOTE_MASTER_STATUS_VERB, REMOTE_SETTINGS_VERB, REMOTE_VERBS,
     WAKE_TIMEOUT_DEFAULT,
 };
+pub use reply::REMOTE_CREDENTIAL_UNCERTAIN;
 pub(crate) use session::private_lock;
 pub use session::{
     assignment_coordination_lock, cli_material, cli_material_until, local_status, logout,

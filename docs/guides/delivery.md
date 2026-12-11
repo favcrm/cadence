@@ -447,6 +447,11 @@ the outcome, use its read-only `audit approval` and `delivery check` guidance
 for the original target. Verify the actual GitHub queue entry before repeating
 the write.
 
+For `HTTP 409 enqueue_failed`, both `delivery enqueue` and `approve <APR-…>`
+show a known GitHub handoff diagnostic when available. Free-form upstream
+messages are withheld. Neither command retries the write. Check the original
+head's approval and GitHub queue entry before deciding whether to enqueue again.
+
 | You see | Meaning and what to do |
 | --- | --- |
 | PR is not open; the title's first issue token does not match the issue; the requested head is not the current head | The requirements are for one open PR at one head. Fix the PR or pass the current full head. |

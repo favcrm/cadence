@@ -15,10 +15,11 @@ use super::artifact::{
     template_store_refusal, template_tenant_too_old,
 };
 use super::delivery::{
-    delivery_enqueue_failure, policy_receipt_correlates, review_claim_receipt_correlates,
-    review_diff_page_usable, review_job_board_too_old, review_job_not_enrolled,
-    review_submit_receipt_correlates, tenant_cannot_serve, HOSTED_MERGE_GATE_VERBS,
-    PROJECT_SCOPED_GATE_VERBS, VERDICT_AGENT_REVIEWS_UNSUPPORTED, VERDICT_BODY_UNSUPPORTED,
+    delivery_enqueue_failure, enqueue_failed_message, policy_receipt_correlates,
+    review_claim_receipt_correlates, review_diff_page_usable, review_job_board_too_old,
+    review_job_not_enrolled, review_submit_receipt_correlates, tenant_cannot_serve,
+    HOSTED_MERGE_GATE_VERBS, PROJECT_SCOPED_GATE_VERBS, VERDICT_AGENT_REVIEWS_UNSUPPORTED,
+    VERDICT_BODY_UNSUPPORTED,
 };
 use super::http::{post, request_timeout};
 use super::issue::{
@@ -1289,6 +1290,11 @@ pub(super) fn call_verb_until_retry(
             }
         }
         let verdict = classify_with_refusal(status, retry_after, body, |body| {
+            if verb == "approval_request_decide" {
+                if let Some(message) = enqueue_failed_message(status, body) {
+                    return Error::invalid("enqueue_failed", message);
+                }
+            }
             // Older tenants reject the new issue_set field as invalid_request.
             // Keep the safe code so the command can explain the version boundary.
             if verb == "issue_set"
