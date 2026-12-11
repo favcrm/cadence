@@ -90,7 +90,7 @@ import { useHomeUnread } from "./features/app-shell/chat/homeUnread";
 import { AssistantUnreadProbes } from "./features/app-shell/chat/unreadShell";
 import { WhatsAppUnreadProbes } from "./features/app-shell/WhatsAppUnreadProbes";
 import { ScreenLaunchRoute } from "./features/workspace-apps/screen/ScreenLaunchRoute";
-import { cache, onIssueUnavailable, resources, type MyWorkList } from "./lib/resources";
+import { applyIssueCollectionChange, cache, onIssueUnavailable, optimisticIssueStatus, resources, type MyWorkList } from "./lib/resources";
 import { useMaybeResource, useResource } from "./lib/useResource";
 import { useDeferredOverview } from "./lib/useDeferredOverview";
 
@@ -406,7 +406,15 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const [query, setQuery] = useState("");
   // Per-resource state (lib/cache.ts): loading, failed and empty stay
   // distinct, and a failed refresh keeps the last good payload as stale.
-  const issuesState = useResource(resources.issues);
+  const boardProject = route.screen === "projects" && route.section === "issues" ? route.slug : null;
+  const issueList = useMemo(() => boardProject === null ? resources.issues : resources.projectIssues(boardProject), [boardProject]);
+  const issueListRef = useRef(issueList);
+  useEffect(() => {
+    if (issueListRef.current === issueList) return;
+    issueListRef.current = issueList;
+    void issueList.revalidate();
+  }, [issueList]);
+  const issuesState = useResource(issueList);
   const projectsState = useResource(resources.projects);
   const agentsState = useResource(resources.agents);
   const rawOverviewState = useResource(resources.overview);
@@ -632,7 +640,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const handleLifecycleChange = useCallback(() => {
     setLifecycleVersion((v) => v + 1);
     void resources.projects.refresh();
-    void resources.issues.refresh();
+    void issueListRef.current.refresh();
     if (overviewWantedRef.current) void resources.overview.refresh();
     if (personalWanted.current) void resources.myWork.refresh();
   }, []);
@@ -855,7 +863,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         if (healthProbe === healthRequest.current) setHealth("unavailable");
       });
     void resources.projects.refresh();
-    void resources.issues.refresh();
+    const activeIssues = issueListRef.current;
+    void activeIssues.refresh();
+    if (activeIssues !== resources.issues && resources.issues.observed()) void resources.issues.refresh();
     void resources.agents.refresh();
     // A remounted boot effect can follow the route's settled Overview read.
     if (overviewWantedRef.current) void (force ? resources.overview.refresh() : resources.overview.revalidate());
@@ -1090,13 +1100,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         invalidatePersonal();
         return;
       }
-      resources.issues.mutate((prev) => {
-        const i = prev.findIndex((c) => c.id === resp.card.id);
-        if (i === -1) return [...prev, resp.card];
-        const next = prev.slice();
-        next[i] = resp.card;
-        return next;
-      });
+      applyIssueCollectionChange({ type: "upsert", card: resp.card });
       resources.issue(resp.issue.id).write(() => resp.issue);
       resources.myWork.mutate((body) => mergePersonalCard(body, resp.card));
       // A status or owner change can move the row to another tab or person.
@@ -1114,25 +1118,20 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const writeError = useCallback(
     (e: unknown, verb: string) => {
       const err = e as ApiError;
-      // A conflict carries the fresh card — resync so the board shows
-      // the state that won.
-      if (err.card && !resources.issue(err.card.id).get().discarded) {
-        resources.issues.mutate((prev) => {
-          const i = prev.findIndex((c) => c.id === err.card!.id);
-          if (i === -1) return prev;
-          const next = prev.slice();
-          next[i] = err.card!;
-          return next;
-        });
-        resources.myWork.mutate((body) => mergePersonalCard(body, err.card!));
+      // A delayed conflict snapshot can predate a newer move or removal.
+      // Re-read the authorized collections instead of replaying its card.
+      if (err.card) {
+        cache.invalidate("issues");
+        cache.invalidate("issue");
+        invalidatePersonal();
       }
       say("err", `${verb} failed: ${err.message ?? e}`);
     },
-    [say],
+    [say, invalidatePersonal],
   );
 
   /// Drag or drawer status change. `rev` is the card's if_rev token;
-  /// `rollback` restores the previous card on failure.
+  /// Rollback only restores a row that is still speculative.
   const moveIssue = useCallback(
     (issue: IssueCard, status: string) => {
       if (block) {
@@ -1140,16 +1139,12 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         return;
       }
       if (issue.status === status) return;
-      const prev = issue;
-      // Optimistic: the card moves now, the write decides for real.
-      resources.issues.mutate((all) =>
-        all.map((c) => (c.id === issue.id ? { ...c, status } : c)),
-      );
+      const rollback = optimisticIssueStatus(issue, status);
       api
         .patch(issue.id, { status }, issue.rev)
         .then((resp) => applyWrite(resp, `${issue.id} → ${status}`))
         .catch((e) => {
-          resources.issues.mutate((all) => all.map((c) => (c.id === issue.id ? prev : c)));
+          rollback();
           writeError(e, `${issue.id} move`);
         });
     },
@@ -1639,7 +1634,13 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             )}
           </nav>
 
-          <HeaderSearch ref={headerSearch} noWiki={!wikiAvailable(meta)} wikiDiscovery={wikiDiscovery && route.screen === "wiki"} issues={issuesState} navHref={hrefFor} />
+          <HeaderSearch
+            ref={headerSearch}
+            noWiki={!wikiAvailable(meta)}
+            wikiDiscovery={wikiDiscovery && route.screen === "wiki"}
+            issueCatalog={resources.issues}
+            navHref={hrefFor}
+          />
 
           {humanThreadsAvailable(meta) && (
             <NotificationInbox
@@ -2067,8 +2068,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         {route.screen === "projects" && route.section === "issues" && (
           <Board
             issues={viewedProjectArchived ? archivedIssuesState : issuesState}
+            workspaceIssueCatalog={boardProject !== null && !viewedProjectArchived ? resources.issues : undefined}
             onRetry={() => {
-              if (!viewedProjectArchived) void resources.issues.refresh();
+              if (!viewedProjectArchived) void issueList.refresh();
               else setLifecycleVersion((v) => v + 1);
             }}
             projects={projects}

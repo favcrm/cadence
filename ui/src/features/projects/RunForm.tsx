@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type ApiError } from "../../lib/api";
-import { resources } from "../../lib/resources";
+import { cache, resources } from "../../lib/resources";
 import { useTranslate } from "../../lib/locale";
 import type { WorkflowRow } from "../../lib/types";
 import { appFieldLabel, addMissing, slugFromTopic, slugProblem, teamRole } from "../apps/appViewModel";
@@ -160,7 +160,7 @@ export default function RunForm({
         // row, and Needs you reads the overview (an unobserved store
         // just marks invalid — no fetch while Home is off screen). An
         // app's runs list re-reads too.
-        void resources.issues.invalidate();
+        cache.invalidate("issues");
         void resources.overview.invalidate();
         if (row.app) void resources.appRuns(`${row.project}/${row.app}`).invalidate();
       })

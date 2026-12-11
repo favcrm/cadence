@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
-import { resources } from "../../lib/resources";
+import { cache, resources } from "../../lib/resources";
 import Button from "../../ui/Button";
 import { TurnCard, type CardDensity, type CardStatus, type CardTone } from "../../ui/TurnCard";
 import type { ThreadEntry } from "../home/thread";
@@ -73,7 +73,7 @@ export default function TicketProposalCard({
     createAndAssign(api, proposal, resume)
       .then((outcome) => {
         setCreated(outcome);
-        void resources.issues.invalidate();
+        cache.invalidate("issues");
         void resources.issue(outcome.ticket).invalidate();
       })
       .catch((e: unknown) => setError({

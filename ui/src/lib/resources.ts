@@ -260,6 +260,26 @@ const localAssignmentTodos = cache.resource<HostedLocalAssignmentTodo[]>(
   },
 );
 
+const issueCollectionOptions = {
+  isEmpty: (rows: IssueCard[]) => rows.length === 0,
+  discardOnError: unavailablePrivateRecord,
+  discardWhenUnused: true,
+};
+
+const pendingIssueReads = new Map<string | null, { omitted?: Set<string> }>();
+
+async function readIssueCollection(project: string | null): Promise<IssueCard[]> {
+  const pending: { omitted?: Set<string> } = {};
+  pendingIssueReads.set(project, pending);
+  try {
+    const { issues } = await api.issues(project ?? undefined);
+    const omitted = pending.omitted;
+    return omitted ? issues.filter((row) => !omitted.has(row.id)) : issues;
+  } finally {
+    if (pendingIssueReads.get(project) === pending) pendingIssueReads.delete(project);
+  }
+}
+
 /**
  * The board's resources — one store each, shared by every screen. List
  * names match the `resources` the server lists on `/api/stream` frames
@@ -268,9 +288,13 @@ const localAssignmentTodos = cache.resource<HostedLocalAssignmentTodo[]>(
  */
 export const resources = {
   /** `GET /api/issues` — cards, derived status, job-bound agents. */
-  issues: cache.resource<IssueCard[]>("issues", () => api.issues().then((r) => r.issues), {
-    isEmpty: (rows) => rows.length === 0,
-  }),
+  issues: cache.resource("issues", () => readIssueCollection(null), issueCollectionOptions),
+  /** Share the `issues` invalidation with the workspace catalog. */
+  projectIssues: cache.family<string, IssueCard[]>(
+    "issues",
+    readIssueCollection,
+    issueCollectionOptions,
+  ),
   /** Caller-scoped personal projection, one view at a time; private-cache reset retires it with the session. */
   myWork: cache.resource<MyWorkList>("myWork", readMyWork, {
     isEmpty: (body) => body.issues.length === 0,
@@ -498,6 +522,74 @@ export const resources = {
     partial: connectionsListPartial,
   })),
 };
+
+type IssueCollectionChange =
+  | { type: "upsert"; card: IssueCard }
+  | { type: "delete"; id: string };
+
+/** Update loaded issue lists without waking an unused catalog. */
+export function applyIssueCollectionChange(change: IssueCollectionChange): void {
+  const id = "card" in change ? change.card.id : change.id;
+  cache.forEachResource<IssueCard[]>("issues", (resource, project) => {
+    const removes = change.type === "delete" ||
+      ("card" in change && project !== null && change.card.project !== project);
+    if (removes) {
+      const pending = pendingIssueReads.get(project);
+      // Subtract only the tombstone/moved row from a pre-event answer.
+      // Unrelated frames cannot delay the first successful list.
+      if (pending) (pending.omitted ??= new Set()).add(id);
+    }
+    const { data } = resource.get();
+    if (data === null) {
+      if (!removes && resource.observed()) void resource.invalidate();
+      return;
+    }
+    const index = data.findIndex((card) => card.id === id);
+    if (removes) {
+      if (index !== -1) {
+        const next = data.slice();
+        next.splice(index, 1);
+        resource.mutate(() => next);
+      }
+    } else if (index !== -1) {
+      if (data[index] !== change.card) {
+        const next = data.slice();
+        next[index] = change.card;
+        resource.mutate(() => next);
+      }
+    } else {
+      resource.mutate((rows) => [...rows, change.card]);
+    }
+  });
+}
+
+/** Roll back only the speculative row, never a newer authoritative observation. */
+export function optimisticIssueStatus(card: IssueCard, status: IssueCard["status"]): () => void {
+  const edits: { resource: Resource<IssueCard[]>; before: IssueCard; optimistic: IssueCard }[] = [];
+  cache.forEachResource<IssueCard[]>("issues", (resource) => {
+    const rows = resource.get().data;
+    if (!rows) return;
+    const index = rows.findIndex((row) => row.id === card.id);
+    const before = rows[index];
+    if (!before || before.project !== card.project || before.rev !== card.rev || before.status !== card.status) return;
+    const optimistic = { ...before, status };
+    const next = rows.slice();
+    next[index] = optimistic;
+    resource.mutate(() => next);
+    edits.push({ resource, before, optimistic });
+  });
+  return () => {
+    for (const { resource, before, optimistic } of edits) {
+      const rows = resource.get().data;
+      if (!rows) continue;
+      const index = rows.indexOf(optimistic);
+      if (index === -1) continue;
+      const next = rows.slice();
+      next[index] = before;
+      resource.mutate(() => next);
+    }
+  };
+}
 
 /** Warm an issue detail store on hover/focus without disrupting loaded state. */
 export function prefetchIssue(id: string): void {

@@ -28,8 +28,11 @@ const { setSessionKey } = require("../src/lib/sessionKey") as typeof import("../
 const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json" } });
 let releaseMeta!: (response: Response) => void;
 let failMeta!: (error: Error) => void;
+const issueReads: string[] = [];
 globalThis.fetch = async (input) => {
-  const path = new URL(String(input), "http://localhost").pathname;
+  const url = new URL(String(input), "http://localhost");
+  const path = url.pathname;
+  if (path === "/api/issues") issueReads.push(url.search);
   if (path.endsWith("/stream")) return streamFixture(path);
   if (path === "/api/meta") return new Promise<Response>((resolve, reject) => { releaseMeta = resolve; failMeta = reject; });
   if (path === "/api/health") return json({ daemon: "reachable" });
@@ -66,11 +69,13 @@ async function run() {
   assert(releaseMeta, "metadata read started");
   assert(!canCreate(), "creation stays hidden while write access is unknown");
   assert(!host.querySelector("article, aside, form.board-new-issue"), "initial verification mounts no private board or creation form");
+  assert(issueReads.length === 0, "no issue list is fetched before session verification");
   assert(host.querySelector("[data-auth-state='checking'] h1"), "initial checking is a public auth state, not a private write-access placeholder");
   await React.act(async () => releaseMeta(json(writableMeta("sample"))));
   await flush();
   assert(canCreate(), "creation appears after this tab is proven writable");
   assert(!host.querySelector("article")?.getAttribute("title"), "authorized board cards no longer show an access warning");
+  assert(issueReads.join(",") === "?project=cadence", "direct project entry fetches only its scoped issue list");
   const openCreate = () => Array.from(host.querySelectorAll("button")).find((item) => item.textContent?.trim() === "New issue")?.click();
   await React.act(openCreate);
   const title = host.querySelector('form.board-new-issue input[name="title"]') as HTMLInputElement | null;

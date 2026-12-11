@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type ApiError } from "../../lib/api";
 import type { ResourceState } from "../../lib/cache";
 import { fmtTime } from "../../lib/fmt";
-import { cache, resources } from "../../lib/resources";
+import { cache } from "../../lib/resources";
 import type { IssueCard, IssueHistoryEntry, WorkBlock } from "../../lib/types";
 import { useQuery } from "../../lib/useResource";
 import { useTranslate } from "../../lib/locale";
@@ -224,7 +224,7 @@ function EpicDetail({
       .then((out) => {
         setNote("");
         setResult({ ok: true, text: t("Moved {from} → {to}").replace("{from}", () => out.from).replace("{to}", () => out.to) });
-        void resources.issues.invalidate();
+        cache.invalidate("issues");
         void epicHistory(epic.id).invalidate();
         cache.invalidate("milestones");
       })

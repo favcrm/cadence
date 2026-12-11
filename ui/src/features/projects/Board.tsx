@@ -5,6 +5,8 @@ import { boardHeadline, boardScope, boardVisible, issueCounts } from "../../lib/
 import { activeCount, epicProgress, matches, type BoardFilters } from "../../lib/filters";
 import { agentOn } from "../../lib/agentOn";
 import type { ResourceState } from "../../lib/cache";
+import type { Resource } from "../../lib/cacheCore";
+import { useMaybeResource } from "../../lib/useResource";
 import type { AgentProfile } from "../../lib/generated/board-api";
 import { issuePath } from "../issues/model";
 import { formatTicketOwner } from "../issues/ownerFormat";
@@ -59,7 +61,7 @@ const byPriority = (a: IssueCard, b: IssueCard) =>
   a.priority.localeCompare(b.priority) ||
   a.id.localeCompare(b.id, undefined, { numeric: true });
 
-export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: { issues: IssueCard[]; project: string; onOpen: (id: string) => void; trackerEmpty: boolean; profiles?: readonly AgentProfile[] | null }) {
+export function IssueList({ issues, project, onOpen, sourceEmpty, profiles }: { issues: IssueCard[]; project: string; onOpen: (id: string) => void; sourceEmpty: boolean; profiles?: readonly AgentProfile[] | null }) {
   const { t, formatNumber } = useLocale();
   const [sort, setSort] = useState<{ key: "id" | "title" | "status" | "priority" | "owner"; direction: "asc" | "desc" }>({ key: "status", direction: "asc" });
   const sortRows = (key: typeof sort.key) => setSort((current) => ({
@@ -126,7 +128,7 @@ export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: {
             </div>
           </div>
         ))}
-        {rows.length === 0 && !trackerEmpty && <div className="px-4 py-10 text-center text-ink-500">{t("No issues match this view.")}</div>}
+        {rows.length === 0 && !sourceEmpty && <div className="px-4 py-10 text-center text-ink-500">{t("No issues match this view.")}</div>}
       </div>
       <div className="hidden sm:block overflow-x-auto">
         <table className="w-full min-w-[46rem] text-label">
@@ -197,7 +199,7 @@ export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: {
                 </td>
               </tr>
             ))}
-            {rows.length === 0 && !trackerEmpty && <tr><td colSpan={project === "all" ? 7 : 6} className="px-4 py-10 text-center text-ink-500">{t("No issues match this view.")}</td></tr>}
+            {rows.length === 0 && !sourceEmpty && <tr><td colSpan={project === "all" ? 7 : 6} className="px-4 py-10 text-center text-ink-500">{t("No issues match this view.")}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -207,6 +209,8 @@ export function IssueList({ issues, project, onOpen, trackerEmpty, profiles }: {
 
 interface Props {
   issues: ResourceState<IssueCard[]>;
+  /** On-demand context for workspace-wide roll-ups, not the collection of displayed cards. */
+  workspaceIssueCatalog?: Resource<IssueCard[]>;
   onRetry: () => void;
   projects: Project[];
   agents: AgentsPayload | null;
@@ -233,6 +237,7 @@ interface Props {
 
 export default function Board({
   issues: issuesState,
+  workspaceIssueCatalog,
   onRetry,
   projects,
   agents,
@@ -259,6 +264,7 @@ export default function Board({
   const [over, setOver] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [altView, setAltView] = useState<"schedule" | "gallery" | null>(null);
+  const [teamOpen, setTeamOpen] = useState(false);
   const activeProject = projects.find((p) => p.key === project);
   const pres = presetPresentation(activeProject?.preset);
   const [draftSession, setDraftSession] = useState<string | null>(null);
@@ -274,6 +280,27 @@ export default function Board({
   // from counts.ts, the same source as the sidebar and overview numbers.
   const scope = boardScope(issues, project, query);
   const visible = boardVisible(scope, filters, query);
+  const groupNeedsCatalog = altView === null && view === "kanban" && filters.groupByEpic &&
+    visible.some((issue) => issue.parent);
+  const catalog = teamOpen || groupNeedsCatalog ? (workspaceIssueCatalog ?? null) : null;
+  const catalogState = useMaybeResource(catalog);
+  useEffect(() => {
+    if (catalog) void catalog.revalidate();
+  }, [catalog]);
+  const catalogGate = catalog && catalogState && (catalogState.status === "stale" ? (
+    <div className="flex flex-wrap items-center gap-2 text-label" role="status">
+      <span className="text-ink-400">{t("Workspace issue list")}</span>
+      <StaleChip state={catalogState} />
+      <button type="button" className="chip bg-ink-800 hover:text-accent" onClick={() => void catalog.refresh()}>{t("retry")}</button>
+    </div>
+  ) : (
+    <ResourceGate
+      state={catalogState}
+      loading="loading issues…"
+      failed="could not load issues"
+      onRetry={() => void catalog.refresh()}
+    />
+  ));
   const counts = issueCounts(issues, project);
   const title =
     project === "all"
@@ -290,9 +317,16 @@ export default function Board({
   const scopedAgents = (agents?.agents ?? []).filter((agent) =>
     agentMatchesProject(agent, project, issueProjects),
   );
-  const globalAgents = (agents?.agents ?? []).filter((agent) =>
-    agentIsUnassigned(agent, issueProjects),
-  );
+  let globalAgentCount = 0;
+  if (teamOpen && project !== "all") {
+    // A selected project's rows cannot prove that an agent has no issue elsewhere.
+    const globalIndex = catalogState?.data ? issueIndex(catalogState.data) : workspaceIssueCatalog ? null : issueProjects;
+    if (globalIndex) {
+      for (const agent of agents?.agents ?? []) {
+        if (agentIsUnassigned(agent, globalIndex)) globalAgentCount++;
+      }
+    }
+  }
 
   // issue id → agent aliases currently running a turn that names it
   const busy = new Map<string, string[]>();
@@ -301,7 +335,7 @@ export default function Board({
       busy.set(id, [...(busy.get(id) ?? []), a.alias]);
     }
   }
-  const titleOf = new Map(issues.map((i) => [i.id, i.title]));
+  const titleOf = new Map((catalogState?.data ?? issues).map((i) => [i.id, i.title]));
 
   const totals = scopedAgents.reduce(
     (sum, agent) => ({
@@ -532,7 +566,7 @@ export default function Board({
         <NewIssueForm key={draftSession ?? "no-session"} projects={projects} project={draftProject} readOnly={readOnly} writeReason={block} onCreated={onCreated} onError={onError} onCancel={() => setNewOpen(false)} />
       )}
 
-      <details className="mb-4"><summary className="text-label text-ink-400 cursor-pointer">{t("Team status")} · {totals?.running == null ? "—" : formatNumber(totals.running)} {t("running")} · {totals?.queued == null ? "—" : formatNumber(totals.queued)} {t("queued")}{fencedAgents.length > 0 ? ` · ${formatNumber(fencedAgents.length)} ${t("need attention")}` : ""}</summary><div className="mt-3">      <section
+      <details className="mb-4" onToggle={(event) => setTeamOpen(event.currentTarget.open)}><summary className="text-label text-ink-400 cursor-pointer">{t("Team status")} · {totals?.running == null ? "—" : formatNumber(totals.running)} {t("running")} · {totals?.queued == null ? "—" : formatNumber(totals.queued)} {t("queued")}{fencedAgents.length > 0 ? ` · ${formatNumber(fencedAgents.length)} ${t("need attention")}` : ""}</summary><div className="mt-3">      <section
         className="card mb-4 px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 reveal"
         style={{ animationDelay: "80ms" }}
         aria-label={t("Runtime")}
@@ -644,12 +678,13 @@ export default function Board({
                 <span className="num text-ink-200">{formatNumber(stoppedCount)}</span>{t("stopped")}
               </span>
             )}
-            {project !== "all" && globalAgents.length > 0 && (
+            {teamOpen && !groupNeedsCatalog && catalogGate}
+            {globalAgentCount > 0 && (
               <span
                 className="chip bg-ink-800 !py-[.15rem] text-ink-500"
                 title={t("agents without an exact issue binding remain global")}
               >
-                {formatNumber(globalAgents.length)} {t("global/unassigned")}
+                {formatNumber(globalAgentCount)} {t("global/unassigned")}
               </span>
             )}
           </div>
@@ -665,7 +700,9 @@ export default function Board({
       />
       {issuesState.status === "empty" && (
         <p className="kicker mb-4" role="status">
-          {t(`the tracker has no issues yet${readOnly ? "" : " — use New issue to create one"}`)}
+          {project === "all"
+            ? t(readOnly ? "the tracker has no issues yet" : "the tracker has no issues yet — use New issue to create one")
+            : t(readOnly ? "this project has no issues yet" : "this project has no issues yet — use New issue to create one")}
         </p>
       )}
 
@@ -729,14 +766,16 @@ export default function Board({
           )}
         </section>
       ) : view === "list" ? (
-        <IssueList issues={visible} project={project} onOpen={onOpen} trackerEmpty={issues.length === 0} profiles={agents?.profiles} />
+        <IssueList issues={visible} project={project} onOpen={onOpen} sourceEmpty={issues.length === 0} profiles={agents?.profiles} />
       ) : !filters.groupByEpic ? (
         columns(visible, "")
       ) : (
         <div className="space-y-5">
+          {groupNeedsCatalog && catalogGate}
           {epicIds.map((epic) => {
-            const p = epicProgress(issues, epic);
-            const pct = Math.round(p.ratio * 100);
+            const rollup = catalog ? catalogState?.data : issues;
+            const p = rollup ? epicProgress(rollup, epic) : null;
+            const pct = p ? Math.round(p.ratio * 100) : 0;
             return (
               <section key={epic} aria-label={`${t("Epic")} ${epic}`}>
                 <header className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
@@ -746,10 +785,12 @@ export default function Board({
                   >
                     {epic}
                   </button>
-                  <h2 className="text-secondary font-semibold text-ink-100 min-w-0 truncate">
-                    {titleOf.get(epic) ?? t("unknown epic")}
-                  </h2>
-                  <div
+                  {(rollup || titleOf.has(epic)) && (
+                    <h2 className="text-secondary font-semibold text-ink-100 min-w-0 truncate">
+                      {titleOf.get(epic) ?? t("unknown epic")}
+                    </h2>
+                  )}
+                  {p && <div
                     className="ml-auto flex items-center gap-2"
                     title={`${formatNumber(p.done)} ${t("of")} ${formatNumber(p.total)} ${t("children done (dropped excluded)")}`}
                   >
@@ -768,7 +809,7 @@ export default function Board({
                     <span className="kicker num">
                       {p.done}/{p.total} · {pct}%
                     </span>
-                  </div>
+                  </div>}
                 </header>
                 {columns(
                   visible.filter((t) => t.parent === epic),

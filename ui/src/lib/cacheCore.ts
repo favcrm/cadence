@@ -57,6 +57,8 @@ export interface ResourceOptions<T> {
   freshMs?: number;
   /** Protected resources can discard observations on an access refusal. */
   discardOnError?: (error: unknown) => boolean;
+  /** Protected lists may not retain cards when nobody observes them. */
+  discardWhenUnused?: boolean;
   /** Retire related observations only after a current read triggers discardOnError. */
   onDiscard?: () => void;
   now?: () => number;
@@ -101,6 +103,7 @@ export class Resource<T> {
   private readonly isEmpty: (data: T) => boolean;
   private readonly freshMs: number;
   private readonly discardOnError: (error: unknown) => boolean;
+  private readonly discardWhenUnused: boolean;
   private readonly onDiscard: (() => void) | undefined;
   private readonly now: () => number;
 
@@ -109,6 +112,7 @@ export class Resource<T> {
     this.isEmpty = opts.isEmpty ?? (() => false);
     this.freshMs = opts.freshMs ?? 0;
     this.discardOnError = opts.discardOnError ?? (() => false);
+    this.discardWhenUnused = opts.discardWhenUnused ?? false;
     this.onDiscard = opts.onDiscard;
     this.now = opts.now ?? Date.now;
   }
@@ -119,7 +123,7 @@ export class Resource<T> {
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener) && this.discardWhenUnused && !this.observed()) this.reset();
     };
   };
 
@@ -199,6 +203,10 @@ export class Resource<T> {
    * next `revalidate` (when a screen shows it) instead of now.
    */
   markInvalid = (): void => {
+    if (this.discardWhenUnused && !this.observed() && (this.inflight || this.state.data !== null)) {
+      this.reset();
+      return;
+    }
     this.invalid = true;
   };
 
@@ -343,6 +351,15 @@ export class QueryCache {
     return (this.entries.get(key) as Resource<T> | undefined) ?? null;
   }
 
+  /** Visit the existing store and family members without creating any stores. */
+  forEachResource<T>(key: string, visit: (resource: Resource<T>, arg: string | null) => void): void {
+    const prefix = `${key}:`;
+    for (const [k, entry] of this.entries) {
+      if (k === key) visit(entry as Resource<T>, null);
+      else if (k.startsWith(prefix)) visit(entry as Resource<T>, k.slice(prefix.length));
+    }
+  }
+
   /**
    * The data behind `key` (or every `key:…` family member) changed. Stores
    * a component is subscribed to refetch now; the others are only marked,
@@ -350,11 +367,10 @@ export class QueryCache {
    * costs one request per store on screen, not one per id ever loaded.
    */
   invalidate(key: string): void {
-    for (const [k, entry] of this.entries) {
-      if (k !== key && !k.startsWith(`${key}:`)) continue;
+    this.forEachResource(key, (entry) => {
       if (entry.observed()) void entry.invalidate();
       else entry.markInvalid();
-    }
+    });
   }
 
   /** Drop the least recently used idle family stores beyond `maxIdle`. */

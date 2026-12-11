@@ -132,6 +132,27 @@ async function main() {
     equal(s.calls(), 2, "nothing further queued");
   }
 
+  // Losing the last reader retires a protected catalog and its pending read.
+  {
+    const s = scripted<string[]>();
+    const r = new Resource(s.fetcher, { discardWhenUnused: true });
+    const offBoard = r.subscribe(() => {});
+    const offSearch = r.subscribe(() => {});
+    r.write(() => ["visible while authorized"]);
+    const older = r.refresh();
+    offBoard();
+    equal(r.get().data, ["visible while authorized"], "the catalog stays visible to the remaining reader");
+    offSearch();
+    s.resolve(["answer started while the catalog was open"]);
+    await older;
+    equal(r.get().data, null, "closed catalog cannot show a pre-close snapshot");
+    const waiting = r.refresh();
+    r.markInvalid();
+    s.resolve(["answer started before idle invalidation"]);
+    await waiting;
+    equal(r.get().data, null, "idle access invalidation also fences pending reads");
+  }
+
   // mutate applies an authoritative write to loaded data only.
   {
     const s = scripted<number[]>();
