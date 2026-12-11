@@ -1,8 +1,5 @@
 //! Hosted delivery policy and review evidence replies and compatibility checks.
 
-use std::sync::LazyLock;
-
-use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::protocol::mutating_cli_verb;
@@ -189,23 +186,23 @@ pub(super) fn enqueue_failed_message(status: u16, body: Option<&Value>) -> Optio
         return None;
     }
 
-    // Reject control, formatting and separator characters rather than letting
-    // remote text change the display or impersonate local guidance.
-    static UNSAFE_TEXT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"[\p{C}\p{Zl}\p{Zp}]").expect("valid Unicode categories"));
-    let detail = body
-        .pointer("/error/message")
-        .and_then(Value::as_str)
-        .filter(|text| {
-            !text.trim().is_empty()
-                && text.chars().take(301).count() <= 300
-                && !text
-                    .as_bytes()
-                    .windows(4)
-                    .any(|part| part.eq_ignore_ascii_case(b"hct_"))
-                && !UNSAFE_TEXT.is_match(text)
-        })
-        .and_then(|text| crate::secret::redact_text(text).ok());
+    // Match the bridge's fixed diagnostics exactly. Never echo a free-form
+    // provider message, even if it starts with one of these known reasons.
+    const SAFE_DETAILS: &[&str] = &[
+        "Repository does not allow squash, merge commit, or rebase merges.",
+        "GitHub refused enqueueing the pull request.",
+        "Auto-merge refused.",
+        "GitHub GraphQL enqueue returned no data.",
+        "GitHub enqueuePullRequest returned no merge queue entry.",
+        "GitHub mergePullRequest did not confirm the merge.",
+        "GitHub did not confirm auto-merge or merge queue enrollment.",
+        "Could not post signed delivery-gate comment on GitHub.",
+    ];
+    let upstream = body.pointer("/error/message").and_then(Value::as_str);
+    let detail = SAFE_DETAILS
+        .iter()
+        .copied()
+        .find(|&safe| upstream == Some(safe));
 
     let prefix = "the remote refused enqueue (HTTP 409, enqueue_failed)";
     let message = match detail {
@@ -264,6 +261,11 @@ pub(super) fn delivery_enqueue_failure(
         }
     }
     let code = refusal_fields(body).0;
+    let (refusal, reason) = if unknown {
+        (Refusal::MutationUncertain, None)
+    } else {
+        decode_refusal(status, body)
+    };
     let message = if unknown {
         if response.is_some() {
             format!("the hosted enqueue outcome is unknown (outcome_unknown, HTTP {status}). Nothing was retried")
@@ -282,7 +284,6 @@ pub(super) fn delivery_enqueue_failure(
     } else if let Some(message) = enqueue_failed_message(status, envelope) {
         message
     } else {
-        let (refusal, reason) = decode_refusal(status, body);
         let safe_reason = reason.as_deref().filter(|code| {
             refusal != Refusal::Unknown
                 || matches!(
@@ -301,10 +302,10 @@ pub(super) fn delivery_enqueue_failure(
         "{message}. {approval}. {}. Check the actual GitHub queue entry before repeating the write",
         enqueue_read_back(org, args)
     );
-    Some(if unknown {
-        Error::unknown(text)
+    Some(if status == 409 && code == Some("enqueue_failed") {
+        Error::invalid("enqueue_failed", text)
     } else {
-        Error::rejected(text)
+        refusal.with_message(text)
     })
 }
 

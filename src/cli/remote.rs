@@ -30,7 +30,7 @@ mod utility;
 use super::*;
 #[cfg(test)]
 use blob_cat::collect_remote_blob;
-use cadence_agent::remote_cli::RemoteTarget;
+use cadence_agent::remote_cli::{RemoteTarget, REMOTE_CREDENTIAL_UNCERTAIN};
 use cadence_agent::wiki::cli::WikiAction;
 use cadence_ops::remote_migration::MigrationCommand;
 use document_template::{remote_document, remote_template};
@@ -331,10 +331,7 @@ fn ticket_seq(value: u64, flag: &str) -> Result<u64> {
 /// enriched — an authorization, availability or mutation-uncertain refusal
 /// already says something true and is left alone.
 fn scope_hint(error: Error, capabilities: &[String], scope: &str, hint: &str) -> Error {
-    if capabilities.iter().any(|c| c == scope)
-        || !error
-            .to_string()
-            .contains("did not confirm why it refused the credential")
+    if capabilities.iter().any(|c| c == scope) || error.code() != Some(REMOTE_CREDENTIAL_UNCERTAIN)
     {
         return error;
     }
@@ -5047,7 +5044,8 @@ mod read_contract_tests {
     #[test]
     fn a_scope_gap_refusal_names_the_login_flag_and_the_credential() {
         let caps = vec!["cli.read".to_string(), "cli.write".to_string()];
-        let uncertain = Error::rejected(
+        let uncertain = Error::invalid(
+            REMOTE_CREDENTIAL_UNCERTAIN,
             "the remote did not confirm why it refused the credential (uncertain, HTTP 401); \
              nothing was retried",
         );
@@ -5073,6 +5071,15 @@ mod read_contract_tests {
             scope_hint(Error::rejected("boom"), &owned, "audit.approve", "unused").to_string();
         assert!(plain.contains("boom"), "{plain}");
         assert!(!plain.contains("does not carry"), "{plain}");
+
+        // Matching display text alone cannot turn another refusal into login advice.
+        let lookalike = Error::rejected("did not confirm why it refused the credential");
+        let kept = scope_hint(lookalike, &caps, "audit.approve", "unused").to_string();
+        assert!(
+            kept.contains("did not confirm why it refused the credential"),
+            "{kept}"
+        );
+        assert!(!kept.contains("does not carry"), "{kept}");
 
         // A different refusal is never rewritten.
         let ended = Error::rejected("the remote session ended (authentication, HTTP 401)");

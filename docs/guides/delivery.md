@@ -448,8 +448,8 @@ for the original target. Verify the actual GitHub queue entry before repeating
 the write.
 
 For `HTTP 409 enqueue_failed`, both `delivery enqueue` and `approve <APR-…>`
-include the upstream GitHub diagnostic when the hosted service supplies one
-that is safe to display. Neither command retries the write. Check the original
+show a known GitHub handoff diagnostic when available. Free-form upstream
+messages are withheld. Neither command retries the write. Check the original
 head's approval and GitHub queue entry before deciding whether to enqueue again.
 
 | You see | Meaning and what to do |

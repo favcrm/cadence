@@ -1292,7 +1292,7 @@ pub(super) fn call_verb_until_retry(
         let verdict = classify_with_refusal(status, retry_after, body, |body| {
             if verb == "approval_request_decide" {
                 if let Some(message) = enqueue_failed_message(status, body) {
-                    return Error::rejected(message);
+                    return Error::invalid("enqueue_failed", message);
                 }
             }
             // Older tenants reject the new issue_set field as invalid_request.

@@ -1867,7 +1867,11 @@ fn cad3162_enqueue_failure_diagnostics_are_scoped_and_never_replayed() {
         &["cli.read", "cli.write", "audit.approve"],
     );
     let target = target_with(&endpoint, None);
-    let github_reason = "GitHub GraphQL: Pull request is not mergeable (HTTP 422, UNPROCESSABLE)";
+    let github_reason = "Could not post signed delivery-gate comment on GitHub.";
+    let private_path = format!("{github_reason} /home/alice/private/key");
+    let password = format!("{github_reason} password=1234");
+    let scope_marker = "did not confirm why it refused the credential";
+    let unknown_diagnostic = format!("upstream diagnostic: {scope_marker}");
     let secret = format!("ghp_{}", "A".repeat(36));
     let oversized = format!("oversized-marker-{}", "x".repeat(10000));
 
@@ -1883,6 +1887,9 @@ fn cad3162_enqueue_failure_diagnostics_are_scoped_and_never_replayed() {
                 verb != "delivery_check",
             ),
             ("enqueue_failed", Some("unsafe\u{1b}[31mcontrol"), false),
+            ("enqueue_failed", Some(private_path.as_str()), false),
+            ("enqueue_failed", Some(password.as_str()), false),
+            ("enqueue_failed", Some(unknown_diagnostic.as_str()), false),
             ("enqueue_failed", Some(secret.as_str()), false),
             ("enqueue_failed", None, false),
             ("enqueue_failed", Some(oversized.as_str()), false),
@@ -1933,6 +1940,24 @@ fn cad3162_enqueue_failure_diagnostics_are_scoped_and_never_replayed() {
                 assert!(text.contains(github_reason), "{text}");
             } else if let Some(detail) = detail {
                 assert!(!text.contains(detail), "{verb}: unexpected detail: {text}");
+            }
+            if detail == Some(private_path.as_str()) || detail == Some(password.as_str()) {
+                assert!(
+                    !text.contains(github_reason),
+                    "{verb}: partial detail: {text}"
+                );
+                assert!(!text.contains("/home/alice/private/key"), "{text}");
+                assert!(!text.contains("password=1234"), "{text}");
+            }
+            if detail == Some(unknown_diagnostic.as_str()) {
+                assert!(!text.contains(scope_marker), "{text}");
+                let guided =
+                    scope_hint(error, &[], "audit.approve", "cadence login --audit-approve")
+                        .to_string();
+                assert!(!guided.contains(scope_marker), "{guided}");
+                assert!(!guided.contains("cadence login"), "{guided}");
+                assert!(!guided.contains("repeat the command"), "{guided}");
+                assert!(guided.contains("HTTP 409"), "{guided}");
             }
             if detail == Some(oversized.as_str()) {
                 assert!(!text.contains("oversized-marker-"), "{text}");

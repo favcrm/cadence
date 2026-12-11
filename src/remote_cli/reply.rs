@@ -8,6 +8,9 @@ use super::protocol::WAKE_WAIT_MAX;
 use super::reject;
 use crate::error::{Error, Result};
 
+/// The remote did not establish why the credential was refused.
+pub const REMOTE_CREDENTIAL_UNCERTAIN: &str = "remote_credential_uncertain";
+
 /// The board refused the call at its own gate, before the verb reached the
 /// platform. Its refusal carries the `board` hop marker; the platform's own
 /// answers do not. A gate refusal is therefore a definite pre-effect
@@ -119,6 +122,14 @@ pub(super) enum Refusal {
 }
 
 impl Refusal {
+    pub(super) fn with_message(self, text: String) -> Error {
+        match self {
+            Self::MutationUncertain => Error::unknown(text),
+            Self::Uncertain => Error::invalid(REMOTE_CREDENTIAL_UNCERTAIN, text),
+            _ => reject(text),
+        }
+    }
+
     pub(super) fn category(self) -> &'static str {
         match self {
             Self::Authorization => "authorization",
@@ -541,11 +552,7 @@ pub(super) fn refusal_error(status: u16, body: Option<&Value>) -> Error {
     if let Some(hint) = refusal_remediation_suffix(status, body) {
         text.push_str(&hint);
     }
-    if refusal == Refusal::MutationUncertain {
-        Error::unknown(text)
-    } else {
-        reject(text)
-    }
+    refusal.with_message(text)
 }
 
 /// The answer to a mutating verb whose reply was ambiguous: the write may
