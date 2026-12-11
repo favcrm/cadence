@@ -111,6 +111,31 @@ function canRepeat(state: Routine["reminder_state"]): boolean {
   return state === "posted" || state === "posted_late" || state === "missed" || state === "failed";
 }
 
+async function repeatRequest(routineId: string, schedule: ReminderSchedule): Promise<{ key: string; id: string }> {
+  // Serialize explicit fields in a stable order; only the digest reaches storage.
+  const normalized = "when" in schedule
+    ? [schedule.text, "ticket_status", schedule.when.issueId, schedule.when.toStatus]
+    : "at" in schedule
+      ? [schedule.text, schedule.timezone, schedule.at]
+      : [schedule.text, schedule.timezone, schedule.weekday, schedule.hour, schedule.minute];
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([routineId, normalized])));
+  const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const storage = window.sessionStorage;
+  let id = storage.getItem(key);
+  if (id && !/^[a-f0-9]{32}$/.test(id)) throw new Error("Invalid reminder request");
+  if (!id) {
+    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    storage.setItem(key, id);
+    if (storage.getItem(key) !== id) throw new Error("Reminder request storage unavailable");
+  }
+  return { key, id };
+}
+
+function clearRepeatRequest(request: { key: string; id: string }) {
+  const storage = window.sessionStorage;
+  if (storage.getItem(request.key) === request.id) storage.removeItem(request.key);
+}
+
 export function ReminderControls({ routine, onChange, startEditing = false }: {
   routine: Routine;
   onChange?: (routine: Routine, action: "edit" | "cancel" | "restore" | "repeat") => void;
@@ -133,18 +158,30 @@ export function ReminderControls({ routine, onChange, startEditing = false }: {
     if (busy) return;
     setBusy(true); setError(null); setNotice(null);
     try {
-      // A posted reminder and its replacement schedule identify one repeat,
-      // including after a lost response, reload, or opening the other card.
-      const requestId = action === "repeat"
-        ? Array.from(new Uint8Array(await crypto.subtle.digest(
-            "SHA-256", new TextEncoder().encode(JSON.stringify([routine.id, schedule])),
-          )).subarray(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("")
-        : undefined;
-      const response = await routinesApi.update(routine.id, { reminder: { action, ...(schedule ? { schedule } : {}), ...(requestId ? { request_id: requestId } : {}) } });
+      let request: { key: string; id: string } | undefined;
+      if (action === "repeat" && schedule) {
+        try {
+          request = await repeatRequest(routine.id, schedule);
+        } catch {
+          throw new Error(t("Cannot safely save this request. Check browser storage and try again."));
+        }
+      }
+      const response = await routinesApi.update(routine.id, { reminder: { action, ...(schedule ? { schedule } : {}), ...(request ? { request_id: request.id } : {}) } });
       if (response.ok !== true || !response.routine) throw new Error(t("The result could not be confirmed. Check again before making another change."));
+      if (request) {
+        try {
+          clearRepeatRequest(request);
+        } catch {
+          throw new Error(t("Cannot safely save this request. Check browser storage and try again."));
+        }
+      }
       onChange?.(response.routine, action);
       setDraft(null);
-      setNotice(t(action === "repeat" ? "A new reminder was scheduled." : action === "cancel" ? "Reminder cancelled." : action === "restore" ? "Reminder restored." : "Reminder updated."));
+      setNotice(t(action === "repeat"
+        ? response.routine.reminder_state === "scheduled" || response.routine.reminder_state === "waiting"
+          ? "A new reminder was scheduled."
+          : "The previous reminder request is no longer scheduled. You can set another reminder."
+        : action === "cancel" ? "Reminder cancelled." : action === "restore" ? "Reminder restored." : "Reminder updated."));
     } catch (e) { setError(e instanceof Error ? e.message : t("Could not update reminder.")); }
     finally { setBusy(false); }
   };
@@ -226,14 +263,38 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
   const routine = lookup?.routine;
   useEffect(() => {
     let live = true;
-    routinesApi.show(receipt.id).then((res) => {
-      if (live) setSnapshot({ revision, routine: res.routine });
-    }).catch(() => {
-      if (live) setSnapshot({ revision, routine: null });
-    });
-    return () => { live = false; };
-  }, [receipt.id, revision]);
+    let timer: number | undefined;
+    let remaining = delivered ? 3 : 0;
+    const refresh = () => {
+      routinesApi.show(receipt.id).then((res) => {
+        if (!live) return;
+        setSnapshot({ revision, routine: res.routine });
+        if (res.routine.reminder_state === "posting" && remaining-- > 0) {
+          timer = window.setTimeout(refresh, 500);
+        }
+      }).catch(() => {
+        if (live) setSnapshot({ revision, routine: null });
+      });
+    };
+    refresh();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [receipt.id, revision, delivered]);
   const state = routine?.reminder_state;
+  const nextDue = routine?.next_due_at;
+  useEffect(() => {
+    if (state !== "scheduled" || !nextDue || !Number.isFinite(nextDue) || nextDue * 1000 <= Date.now()) return;
+    let timer: number | undefined;
+    const scheduleRefresh = () => {
+      const delay = nextDue * 1000 - Date.now();
+      if (delay <= 0) {
+        setRequested((n) => n + 1);
+      } else {
+        timer = window.setTimeout(scheduleRefresh, Math.min(delay + 1, 2_147_483_647));
+      }
+    };
+    scheduleRefresh();
+    return () => window.clearTimeout(timer);
+  }, [state, nextDue]);
   const { label, tone } = state ? reminderStatus(state) : {
     label: lookup ? "Reminder status unavailable" : "Checking reminder status…",
     tone: "ink" as const,
@@ -263,6 +324,8 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
       onChange={(next, action) => { if (action !== "repeat") setSnapshot({ revision, routine: next }); }}
     />}
     {routine && !routine.reminder_schedule && <p>{t("Reminder management is unavailable.")}</p>}
+    {(state === "posting" || (state === "scheduled" && nextDue != null && nextDue > 0 && nextDue * 1000 <= Date.now())) &&
+      <button type="button" className="lnk" onClick={() => setRequested((n) => n + 1)}>{t("Check status")}</button>}
     {lookup && !routine && <>
       <p role="status">{t("Could not load reminder.")}</p>
       <button type="button" className="lnk" onClick={() => setRequested((n) => n + 1)}>{t("Retry")}</button>

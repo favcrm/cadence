@@ -31,6 +31,8 @@ const zhTW: Record<string, string> = {
   "Manage reminder": "管理提醒",
   "Reminder management is unavailable.": "無法管理此提醒。",
   "A new reminder was scheduled.": "已安排新提醒。",
+  "The previous reminder request is no longer scheduled. You can set another reminder.": "先前的提醒請求已不在排程中。你可以再設定一個提醒。",
+  "Cannot safely save this request. Check browser storage and try again.": "無法安全儲存此請求。請檢查瀏覽器儲存空間後重試。",
   "Reminder restored.": "已還原提醒。",
   "Reminder updated.": "已更新提醒。",
   "Set a reminder": "設定提醒",

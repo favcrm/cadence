@@ -100,6 +100,8 @@ async function main(): Promise<void> {
   let loseRepeatReply = false;
   let failRoutineLookup = false;
   const scheduledRepeatIds = new Set<string>();
+  let repeatSettled: "cancelled" | "posted" | undefined;
+  let onPostingRecheck: (() => void) | undefined;
   let directReminder: {
     id: string; status: string; reminder_state: string; reminder_text: string;
     reminder_schedule: { text: string; timezone: string; at: string }; next_due_at: number;
@@ -139,6 +141,15 @@ async function main(): Promise<void> {
       requests.push({ method, url: `${url.pathname}${url.search}`, body: parsedBody });
       if (directReminder && url.pathname === `/api/routines/${directReminder.id}`) {
         if (failRoutineLookup) return Response.json({ error: { code: "unavailable" } }, { status: 503 });
+        if (onPostingRecheck) {
+          if (directReminder.reminder_state === "posting") {
+            const posting = directReminder;
+            directReminder = { ...directReminder, reminder_state: "posted" };
+            return Response.json({ routine: posting });
+          }
+          onPostingRecheck();
+          onPostingRecheck = undefined;
+        }
         return Response.json({ routine: directReminder });
       }
       if (directReminder && url.pathname === `/api/routines/${directReminder.id}/update`) {
@@ -149,10 +160,11 @@ async function main(): Promise<void> {
           if (!reminder.schedule || !reminder.request_id || directReminder.reminder_state !== "posted") {
             return Response.json({ error: { code: "reminder_not_actionable" } }, { status: 409 });
           }
+          const state = scheduledRepeatIds.has(reminder.request_id) ? repeatSettled ?? "scheduled" : "scheduled";
           scheduledRepeatIds.add(reminder.request_id);
           if (loseRepeatReply) throw new TypeError("connection lost after scheduling");
           return Response.json({ ok: true, routine: {
-            ...directReminder, id: `rtn_${reminder.request_id}`, status: "on", reminder_state: "scheduled",
+            ...directReminder, id: `rtn_${reminder.request_id}`, status: state === "scheduled" ? "on" : "paused", reminder_state: state,
             reminder_schedule: reminder.schedule,
           } });
         }
@@ -1404,13 +1416,19 @@ async function main(): Promise<void> {
   assert(JSON.stringify(calls[1]?.body) === JSON.stringify({ reminder: { action: "cancel" } }), "cancelling records a reversible cancellation");
   assert(JSON.stringify(calls[2]?.body) === JSON.stringify({ reminder: { action: "restore" } }), "undo restores the existing reminder");
   if (!directReminder) throw new Error("expected a reminder to post");
-  directReminder = { ...directReminder, reminder_state: "posted" };
+  directReminder = { ...directReminder, reminder_state: "posting" };
+  const postingRechecked = new Promise<void>((resolve, reject) => {
+    const deadline = setTimeout(() => reject(new Error("The open receipt did not recheck posting")), 2_000);
+    onPostingRecheck = () => { clearTimeout(deadline); resolve(); };
+  });
   historyEntries = [...historyEntries,
     { id: "csrid_posted_1", role: "system", kind: "reminder", text: directReminder.reminder_text, message: `${directReminder.id}:1896138000` },
     { id: "csrid_posted_2", role: "system", kind: "reminder", text: "Your Morning Brief", message: "morning_brief:2030-02-01" },
   ];
   await React.act(async () => { await memberThreadStore("sess_direct_reminder:user_member").refresh(); });
   await flush();
+  assert(receipt.textContent?.includes("Posting"), "a receipt does not claim a posting reminder has settled");
+  await React.act(async () => { await postingRechecked; });
   assert(receipt.textContent?.includes("Posted in Home"), "the open scheduling receipt refreshes when the delivered occurrence arrives");
   const posted = host.querySelector('[data-card-kind="reminder-delivery"]');
   if (!posted) throw new Error("a private posted occurrence gets the delivery card");
@@ -1422,15 +1440,32 @@ async function main(): Promise<void> {
   assert(posted?.textContent?.includes("connection lost after scheduling"), "a lost response does not claim a new reminder was confirmed");
   await React.act(async () => { directRoot.unmount(); });
   loseRepeatReply = false;
+  repeatSettled = "cancelled";
   const reloadedRoot = await mountReminderChat("sess_posted_reloaded:user_member");
   const reloaded = host.querySelector('[data-card-kind="reminder-delivery"]');
   if (!reloaded) throw new Error("expected the posted reminder after reloading");
   await reminderButton("Set another reminder", reloaded);
   await reminderButton("Repeat reminder", reloaded);
-  assert(reloaded?.textContent?.includes("A new reminder was scheduled.") && reloaded.textContent.includes("Posted in Home"),
-    "the second attempt confirms the new reminder without rewriting the posted card");
+  assert(reloaded.textContent?.includes("The previous reminder request is no longer scheduled.") && reloaded.textContent.includes("Posted in Home"),
+    "reconciliation reports the saved outcome and does not claim a cancelled repeat was newly scheduled");
   assert(scheduledRepeatIds.size === 1, "retrying the same repeat after leaving Home does not create a duplicate");
+  await reminderButton("Set another reminder", reloaded);
+  await reminderButton("Repeat reminder", reloaded);
+  assert(Number(scheduledRepeatIds.size) === 2 && reloaded.textContent?.includes("A new reminder was scheduled."),
+    "a new explicit repeat can schedule the same text and trigger once the previous request is reconciled");
   await React.act(async () => { reloadedRoot.unmount(); });
+
+  directReminder = { ...directReminder, reminder_state: "scheduled", next_due_at: Math.floor(now / 1000) - 1 };
+  conversationId = "tc_member_missed_reminder";
+  historyEntries = historyEntries.filter((entry) => entry.kind !== "reminder");
+  const missedRoot = await mountReminderChat("sess_missed_reminder:user_member");
+  const overdue = host.querySelector("[data-reminder-receipt]");
+  if (!overdue) throw new Error("expected the overdue receipt");
+  directReminder = { ...directReminder, reminder_state: "missed" };
+  await reminderButton("Check status", overdue);
+  assert(overdue.textContent?.includes("Missed") && !overdue.textContent.includes("Cancel reminder"),
+    "an overdue reminder can report a missed occurrence without a delivery entry");
+  await React.act(async () => { missedRoot.unmount(); });
   Date.now = originalNow;
   resetPrivateSession();
   console.log("memberComposerUnify checks passed");
