@@ -417,6 +417,101 @@ async function run(): Promise<void> {
   await unmount();
   win.localStorage.removeItem("cadence-locale");
 
+  // 2b. Non-expiring Free plan (deadlineAt: null) and custom-amount Extra Usage (+50% rate)
+  nextBillingPayload = {
+    ...syntheticSnapshot,
+    account: {
+      ...syntheticSnapshot.account,
+      plan: {
+        name: "Basic Monthly",
+        status: "active" as const,
+        provider: "stripe" as const,
+        planId: "synth_basic_mo",
+      },
+      trial: {
+        status: "active" as const,
+        startedAt: "2026-10-01T00:00:00.000Z",
+        deadlineAt: null,
+        credit: "10.000000",
+        tokenCap: 1_000_000,
+        tokensUsed: 120_000,
+      },
+      customTopup: {
+        enabled: true,
+        minMinor: 1000,
+        maxMinor: 50000,
+        creditNumerator: 1,
+        creditDenominator: 2,
+        available: true,
+      },
+    },
+  };
+  equal(
+    display.formatCustomExtraCapacity(3000, { creditNumerator: 1, creditDenominator: 2 }, [
+      { ...syntheticSnapshot.offer.plans[0], includedCredit: "15.000000" },
+    ]),
+    "+1×",
+    "custom $30 topup at 1/2 ratio equals +1× real $15 Basic monthly allowance",
+  );
+  equal(
+    display.formatCustomExtraCapacity(3000, { creditNumerator: 1, creditDenominator: 2 }, syntheticSnapshot.offer.plans),
+    "+88%",
+    "custom $30 topup scales dynamically against synthetic $17 plan baseline",
+  );
+  unmount = await mountView(() =>
+    waitForDom(
+      React.act,
+      host,
+      () => Boolean(host.querySelector("#billing-open-extra")),
+      "custom extra usage button",
+    ),
+  );
+  await React.act(async () => (host.querySelector("#billing-open-extra") as HTMLButtonElement).click());
+  const customModal = host.querySelector('[data-testid="billing-extra-modal"] #billing-custom-extra');
+  assert(Boolean(customModal), "custom extra usage input opens when customTopup.enabled");
+  assert(customModal?.textContent?.includes("50% above the Basic plan rate"), "shows transparent +50% overage note");
+  nextPostPayload = { url: "https://checkout.stripe.com/c/pay/cs_custom_extra" };
+  const submitCustomBtn = Array.from(customModal?.querySelectorAll("button") ?? []).find((btn) =>
+    btn.textContent?.includes("Add $30"),
+  ) as HTMLButtonElement;
+  assert(Boolean(submitCustomBtn), "custom $30 submit button rendered");
+  await React.act(async () => submitCustomBtn.click());
+  const thirdRedirect = await redirectSignal.wait(React.act, "custom topup redirect");
+  equal(thirdRedirect, "https://checkout.stripe.com/c/pay/cs_custom_extra", "redirects to custom Stripe Checkout");
+  const customReq = [...requests].reverse().find((r) => r.path === "/api/account/billing/topup");
+  equal(customReq?.body, JSON.stringify({ amount: "30.000000" }), "submits custom amount in scale-6 USD");
+  await unmount();
+
+  // 2c. Permanent Free plan badge (deadlineAt: null, no active paid plan)
+  nextBillingPayload = {
+    ...syntheticSnapshot,
+    account: {
+      ...syntheticSnapshot.account,
+      plan: { name: "Free", status: "inactive" as const },
+      trial: {
+        status: "active" as const,
+        startedAt: "2026-10-01T00:00:00.000Z",
+        deadlineAt: null,
+        credit: "10.000000",
+        tokenCap: 1_000_000,
+        tokensUsed: 120_000,
+      },
+    },
+  };
+  unmount = await mountView(() =>
+    waitForDom(
+      React.act,
+      host,
+      () => Boolean(host.textContent?.includes("Free plan")),
+      "free plan badge",
+    ),
+  );
+  assert(
+    Boolean(host.textContent?.includes("Free forever")),
+    "permanent Free plan copy shown instead of trial countdown",
+  );
+  await unmount();
+
   // 3. Return banner + URL scrub
   win.history.replaceState({}, "", "https://acme.cadencecloud.app/settings/account?subscription=success");
   nextBillingPayload = syntheticSnapshot;
