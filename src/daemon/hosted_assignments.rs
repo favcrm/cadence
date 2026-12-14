@@ -522,11 +522,27 @@ impl Shared {
                             .map(|policy| policy.max_concurrent)
                             .unwrap_or(0);
                         let spawn_worker = Arc::new(
-                            move |spec: &SpawnSpec, worktree: &Path, assignment_id: &str| {
+                            move |spec: &SpawnSpec,
+                                  worktree: &Path,
+                                  claim: &events::SpawnClaim<'_>| {
+                                let assignment_id = claim.assignment_id;
                                 {
                                     let mut lanes =
                                         active_for_spawn.lock().unwrap_or_else(|e| e.into_inner());
-                                    reserve_spawn_slot(&mut lanes, assignment_id, max_spawn_lanes)?;
+                                    if let Some(review) = &claim.review {
+                                        reserve_review_slot(
+                                            &mut lanes,
+                                            assignment_id,
+                                            max_spawn_lanes,
+                                            review.clone(),
+                                        )?;
+                                    } else {
+                                        reserve_spawn_slot(
+                                            &mut lanes,
+                                            assignment_id,
+                                            max_spawn_lanes,
+                                        )?;
+                                    }
                                 }
                                 let spawned =
                                     shared_spawn.spawn_hosted_worker(&spawn_org, spec, worktree);
@@ -539,13 +555,12 @@ impl Shared {
                                                 shared: Arc::clone(&shared_spawn),
                                                 alias: alias.clone(),
                                             });
-                                        if let Some(entry) = lanes.get_mut(assignment_id) {
+                                        if let Some(entry) = lanes
+                                            .get_mut(assignment_id)
+                                            .filter(|lane| lane.claim == claim.review)
+                                        {
                                             entry.alias = alias.clone();
-                                            entry.claim = None;
-                                            let previous =
-                                                std::mem::replace(&mut entry.review, review);
-                                            drop(lanes);
-                                            drop(previous);
+                                            entry.review = review;
                                         } else if review.is_some() {
                                             drop(lanes);
                                             return Err(Error::rejected(
@@ -555,7 +570,11 @@ impl Shared {
                                         Ok((alias, adapter))
                                     }
                                     Err(err) => {
-                                        lanes.remove(assignment_id);
+                                        release_hosted_lane(
+                                            &mut lanes,
+                                            assignment_id,
+                                            claim.review.as_ref(),
+                                        );
                                         Err(err)
                                     }
                                 }
@@ -599,17 +618,12 @@ impl Shared {
                         let on_kickoff: events::KickoffFn = Arc::new(move |kickoff| {
                             let mut lanes =
                                 active_for_kickoff.lock().unwrap_or_else(|e| e.into_inner());
-                            if let Some(lane) = lanes.get_mut(kickoff.assignment_id) {
-                                if let Some(owner) = &lane.review {
-                                    if owner.alias != kickoff.alias {
-                                        return;
-                                    }
-                                    lane.claim = Some(events::ReviewClaim {
-                                        alias: owner.alias.clone(),
-                                        generation: kickoff.generation,
-                                        claim_id: kickoff.claim_id.to_string(),
-                                    });
-                                }
+                            if kickoff.review.is_some()
+                                && !lanes
+                                    .get(kickoff.assignment_id)
+                                    .is_some_and(|lane| lane.alias == kickoff.alias)
+                            {
+                                return; // Cancelled or replaced while the receipt was in flight.
                             }
                             record_hosted_kickoff(
                                 &mut lanes,
@@ -623,15 +637,7 @@ impl Shared {
                         let on_terminal: events::TerminalFn = Arc::new(move |id, expected| {
                             let mut lanes =
                                 active_for_term.lock().unwrap_or_else(|e| e.into_inner());
-                            if lanes
-                                .get(id)
-                                .and_then(|lane| lane.review.as_ref())
-                                .map(|owner| owner.alias.as_str())
-                                != expected
-                            {
-                                return;
-                            }
-                            let finished = lanes.remove(id);
+                            let finished = release_hosted_lane(&mut lanes, id, expected);
                             drop(lanes);
                             drop(finished); // Stop a review outside the lanes lock.
                         });
@@ -730,6 +736,30 @@ fn spawn_agent_instructions(profile_id: Option<&str>) -> Option<String> {
     profile_id.map(|id| format!("Hosted agent profile: {id}"))
 }
 
+// Publish claim custody before opening OMP. Snapshot and inbox processing
+// can overlap; a cancellation during startup must invalidate this exact slot.
+fn reserve_review_slot(
+    lanes: &mut std::collections::BTreeMap<String, ActiveHostedLane>,
+    assignment_id: &str,
+    max_concurrent: u32,
+    claim: events::ReviewClaim,
+) -> Result<()> {
+    reserve_spawn_slot(lanes, assignment_id, max_concurrent)?;
+    lanes.get_mut(assignment_id).expect("reserved slot").claim = Some(claim);
+    Ok(())
+}
+
+fn release_hosted_lane(
+    lanes: &mut std::collections::BTreeMap<String, ActiveHostedLane>,
+    id: &str,
+    expected: Option<&events::ReviewClaim>,
+) -> Option<ActiveHostedLane> {
+    if lanes.get(id)?.claim.as_ref() != expected {
+        return None;
+    }
+    lanes.remove(id)
+}
+
 fn reserve_spawn_slot(
     lanes: &mut std::collections::BTreeMap<String, ActiveHostedLane>,
     assignment_id: &str,
@@ -740,6 +770,12 @@ fn reserve_spawn_slot(
         .enumerate()
         .filter(|(_, lane)| lane.spawned)
         .count() as u32;
+    if lanes
+        .get(assignment_id)
+        .is_some_and(|lane| lane.claim.is_some())
+    {
+        return Err(Error::busy_coded("fenced", "review claim already reserved"));
+    }
     let already_reserved = lanes.get(assignment_id).is_some_and(|lane| lane.spawned);
     if !already_reserved && active >= max_concurrent {
         return Err(Error::busy_coded(
@@ -834,6 +870,37 @@ mod tests {
         ServeOptions, Shared,
     };
     use std::collections::BTreeMap;
+
+    #[test]
+    fn review_reservation_cancel_requires_exact_claim_before_kickoff() {
+        let mut lanes = BTreeMap::new();
+        let claim = super::events::ReviewClaim {
+            generation: 2,
+            claim_id: "claim-current".into(),
+        };
+        let stale = super::events::ReviewClaim {
+            generation: 1,
+            claim_id: "claim-old".into(),
+        };
+        super::reserve_review_slot(&mut lanes, "assignment", 1, claim.clone()).unwrap();
+        let lane = lanes.get("assignment").unwrap();
+        assert!(lane.spawned);
+        assert!(lane.alias.is_empty());
+        assert!(lane.issue_id.is_empty());
+        assert!(lane.claim.as_ref() == Some(&claim));
+
+        assert!(super::release_hosted_lane(&mut lanes, "assignment", None).is_none());
+        assert!(super::release_hosted_lane(&mut lanes, "assignment", Some(&stale)).is_none());
+        assert!(reserve_spawn_slot(&mut lanes, "assignment", 1).is_err());
+        assert!(lanes.get("assignment").unwrap().claim.as_ref() == Some(&claim));
+        assert!(lanes.get("assignment").unwrap().alias.is_empty());
+
+        let released = super::release_hosted_lane(&mut lanes, "assignment", Some(&claim))
+            .expect("the matching cancellation releases its reservation");
+        assert!(released.claim.as_ref() == Some(&claim));
+        assert!(!lanes.contains_key("assignment"));
+        assert!(reserve_spawn_slot(&mut lanes, "new-assignment", 1).is_ok());
+    }
 
     #[test]
     fn cad2259_a_fenced_default_refuses_the_kickoff_with_its_reason() {

@@ -797,7 +797,10 @@ fn cad2777_retry_reuses_worktree_and_resume_routes_existing_lane() {
 
     let deliveries = Rc::new(RefCell::new(Vec::<RecordedDeliver>::new()));
     let resumed_calls = Rc::new(RefCell::new(Vec::<(String, String)>::new()));
-    let mut spawn_fn = |spec: &SpawnSpec, _wt: &Path, _id: &str| -> Result<(String, String)> {
+    let mut spawn_fn = |spec: &SpawnSpec,
+                        _wt: &Path,
+                        _claim: &events::SpawnClaim<'_>|
+     -> Result<(String, String)> {
         Ok(("omp-lane1".to_string(), format!("{}/rpc", spec.provider)))
     };
     let resumed_ref = Rc::clone(&resumed_calls);

@@ -173,9 +173,13 @@ pub struct AgentActivitySnapshot {
     pub updated_at: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+pub struct SpawnClaim<'a> {
+    pub assignment_id: &'a str,
+    pub review: Option<ReviewClaim>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReviewClaim {
-    pub alias: String,
     pub generation: u64,
     pub claim_id: String,
 }
@@ -189,11 +193,11 @@ pub struct RunnerRuntimeSnapshot {
 }
 
 pub type SpawnWorkerFn =
-    Arc<dyn Fn(&SpawnSpec, &Path, &str) -> Result<(String, String)> + Send + Sync>;
+    Arc<dyn Fn(&SpawnSpec, &Path, &SpawnClaim<'_>) -> Result<(String, String)> + Send + Sync>;
 pub type ResumeWorkerFn =
     Arc<dyn Fn(&ResumeSpec, &str, &Path, &str, bool) -> Result<String> + Send + Sync>;
 pub type KickoffFn = Arc<dyn Fn(&Kickoff<'_>) + Send + Sync>;
-pub type TerminalFn = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
+pub type TerminalFn = Arc<dyn Fn(&str, Option<&ReviewClaim>) + Send + Sync>;
 
 pub struct EventRuntime {
     pub send: Arc<dyn Fn(Value) -> Result<Value> + Send + Sync>,
@@ -1301,10 +1305,10 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
         }))
     };
     let mut started_reviews = BTreeMap::new();
-    let mut spawn_actor = |spec: &SpawnSpec, worktree: &Path, assignment_id: &str| {
-        let actor = (runtime.spawn_worker)(spec, worktree, assignment_id)?;
-        if spec.review_role.is_some() {
-            started_reviews.insert(assignment_id.to_string(), actor.0.clone());
+    let mut spawn_actor = |spec: &SpawnSpec, worktree: &Path, claim: &SpawnClaim<'_>| {
+        let actor = (runtime.spawn_worker)(spec, worktree, claim)?;
+        if let Some(review) = &claim.review {
+            started_reviews.insert(claim.assignment_id.to_string(), review.clone());
         }
         Ok(actor)
     };
@@ -1328,7 +1332,7 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
             if let Some(id) = item["assignment_id"].as_str() {
                 // Do not tear down somebody else's fenced claim. A reviewer
                 // we just started but failed to deliver to is ours to stop.
-                let started = started_reviews.get(id).map(String::as_str);
+                let started = started_reviews.get(id);
                 if item["code"] != "fenced" || started.is_some() {
                     (runtime.on_terminal)(id, started);
                 }
@@ -1338,13 +1342,13 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
     pickup_reconciled(coord, &picked)
 }
 
-/// Observe owners *before* the authoritative read. Only the observed alias
+/// Observe owners *before* the authoritative read. Only the observed claim
 /// can be released: a concurrent handoff may already have replaced it.
 /// A running replay needs neither a second slot nor another kickoff.
 fn reconcile_reviews(
     rows: &mut Vec<Assignment>,
     mut observed: BTreeMap<String, ReviewClaim>,
-    on_terminal: &dyn Fn(&str, Option<&str>),
+    on_terminal: &dyn Fn(&str, Option<&ReviewClaim>),
 ) {
     if observed.is_empty() {
         return;
@@ -1360,13 +1364,13 @@ fn reconcile_reviews(
         {
             return false;
         }
-        on_terminal(&row.assignment_id, Some(&owner.alias));
+        on_terminal(&row.assignment_id, Some(&owner));
         true
     });
     // An exhausted snapshot that no longer contains our assignment also
     // ends custody. A one-row event read passes only that row's owner.
     for (id, owner) in observed {
-        on_terminal(&id, Some(&owner.alias));
+        on_terminal(&id, Some(&owner));
     }
 }
 
@@ -1656,7 +1660,7 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
                 event["state"].as_str(),
                 Some("result" | "failed" | "cancelled" | "blocked" | "queued" | "waiting")
             ) {
-                // A review is released by exact alias after HTTPS readback.
+                // A review is released by exact claim after HTTPS readback.
                 (runtime.on_terminal)(id, None);
             }
             coord.with_ledger(|ledger| {
@@ -1793,18 +1797,17 @@ mod record_event_tests {
             value["state"] = json!(state);
             parse_assignment(&value).unwrap()
         };
-        let owner = |alias: &str, generation, claim| ReviewClaim {
-            alias: alias.into(),
+        let owner = |generation, claim| ReviewClaim {
             generation,
             claim_id: claim_id(claim),
         };
         let observed = BTreeMap::from([
-            (assignment_id(1), owner("active", 2, 1)),
-            (assignment_id(2), owner("newer", 2, 2)),
-            (assignment_id(3), owner("terminal", 2, 3)),
-            (assignment_id(4), owner("old-generation", 2, 4)),
-            (assignment_id(5), owner("old-claim", 2, 5)),
-            (assignment_id(6), owner("absent", 2, 6)),
+            (assignment_id(1), owner(2, 1)),
+            (assignment_id(2), owner(2, 2)),
+            (assignment_id(3), owner(2, 3)),
+            (assignment_id(4), owner(2, 4)),
+            (assignment_id(5), owner(2, 5)),
+            (assignment_id(6), owner(2, 6)),
         ]);
         let mut rows = vec![
             row(1, 2, 1, "running"),
@@ -1815,10 +1818,11 @@ mod record_event_tests {
             row(7, 1, 9, "running"),
         ];
         let revoked = RefCell::new(Vec::new());
-        reconcile_reviews(&mut rows, observed, &|id, alias| {
-            revoked
-                .borrow_mut()
-                .push((id.to_string(), alias.map(str::to_string)));
+        reconcile_reviews(&mut rows, observed, &|id, claim| {
+            revoked.borrow_mut().push((
+                id.to_string(),
+                claim.map(|claim| (claim.generation, claim.claim_id.clone())),
+            ));
         });
 
         // The only occupied slot is already running: it must not be offered
@@ -1831,10 +1835,10 @@ mod record_event_tests {
         assert_eq!(
             revoked,
             vec![
-                (assignment_id(3), Some("terminal".to_string())),
-                (assignment_id(4), Some("old-generation".to_string())),
-                (assignment_id(5), Some("old-claim".to_string())),
-                (assignment_id(6), Some("absent".to_string())),
+                (assignment_id(3), Some((2, claim_id(3)))),
+                (assignment_id(4), Some((2, claim_id(4)))),
+                (assignment_id(5), Some((2, claim_id(5)))),
+                (assignment_id(6), Some((2, claim_id(6)))),
             ]
         );
     }

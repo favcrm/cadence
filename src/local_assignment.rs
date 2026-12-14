@@ -156,7 +156,7 @@ pub(super) enum PickupTarget {
 }
 
 pub(super) type SpawnActorMut<'a> =
-    &'a mut dyn FnMut(&SpawnSpec, &Path, &str) -> Result<(String, String)>;
+    &'a mut dyn FnMut(&SpawnSpec, &Path, &events::SpawnClaim<'_>) -> Result<(String, String)>;
 pub(super) type ResumeActorMut<'a> =
     &'a mut dyn FnMut(&ResumeSpec, &str, &Path, &str, bool) -> Result<String>;
 
@@ -2315,9 +2315,10 @@ impl<H: CoordHttp> Coordinator<H> {
     where
         F: FnMut(&Kickoff) -> Result<Value>,
     {
-        let mut no_spawn = |_: &SpawnSpec, _: &Path, _: &str| -> Result<(String, String)> {
-            Err(Error::rejected("spawn target is not enabled in this mode"))
-        };
+        let mut no_spawn =
+            |_: &SpawnSpec, _: &Path, _: &events::SpawnClaim<'_>| -> Result<(String, String)> {
+                Err(Error::rejected("spawn target is not enabled in this mode"))
+            };
         let mut no_resume =
             |_: &ResumeSpec, _: &str, _: &Path, _: &str, _: bool| -> Result<String> {
                 Err(Error::rejected("resume target is not enabled in this mode"))
@@ -2509,7 +2510,14 @@ impl<H: CoordHttp> Coordinator<H> {
                         Err(error) => return Err(self.activation_failure(&current, error)),
                     }
                 } else if let PickupTarget::Spawn { spec, .. } = &target {
-                    match spawn_actor(spec, &dir, &current.assignment_id) {
+                    let claim = events::SpawnClaim {
+                        assignment_id: &current.assignment_id,
+                        review: spec.review_role.as_ref().map(|_| events::ReviewClaim {
+                            claim_id: origin_claim.clone(),
+                            generation: origin_generation,
+                        }),
+                    };
+                    match spawn_actor(spec, &dir, &claim) {
                         Ok((alias, adapter)) => {
                             (alias, Some(adapter), None, Some(spec.runner_id.clone()))
                         }
@@ -3367,9 +3375,10 @@ impl<H: CoordHttp> Coordinator<H> {
             }));
         };
         let root = worktree::main_root(Path::new(&stored))?;
-        let mut no_spawn = |_: &SpawnSpec, _: &Path, _: &str| -> Result<(String, String)> {
-            Err(Error::rejected("spawn target is not enabled in this mode"))
-        };
+        let mut no_spawn =
+            |_: &SpawnSpec, _: &Path, _: &events::SpawnClaim<'_>| -> Result<(String, String)> {
+                Err(Error::rejected("spawn target is not enabled in this mode"))
+            };
         let mut no_resume =
             |_: &ResumeSpec, _: &str, _: &Path, _: &str, _: bool| -> Result<String> {
                 Err(Error::rejected("resume target is not enabled in this mode"))
