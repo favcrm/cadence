@@ -119,7 +119,7 @@ interface LoadedArtifact {
   blob: Blob;
 }
 
-function useLoadedArtifact(id: string, name: string, image: boolean) {
+function useLoadedArtifact(id: string, name: string, image: boolean, enabled = true) {
   const key = sessionKey();
   const generation = privateSessionGeneration();
   const [attempt, setAttempt] = useState(0);
@@ -127,6 +127,7 @@ function useLoadedArtifact(id: string, name: string, image: boolean) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    if (!enabled) return;
     const abort = new AbortController();
     let operation: PrivateOperation | null = null;
     try {
@@ -225,7 +226,7 @@ function useLoadedArtifact(id: string, name: string, image: boolean) {
       session.dispose();
       dispose();
     };
-  }, [id, name, image, key, generation, attempt]);
+  }, [id, name, image, key, generation, attempt, enabled]);
 
   const ready =
     loaded &&
@@ -348,13 +349,16 @@ function ImageArtifact({ id, name, size, open, onOpen, onClose }: {
   );
 }
 
-function FileArtifactRow({ id, name, size, open, onOpen, onClose }: {
-  id: string; name: string; size: number; open: boolean;
+function FileArtifactRow({ id, name, size, open, onOpen, onClose, inline }: {
+  id: string; name: string; size: number; open: boolean; inline?: boolean;
   onOpen: (button: HTMLElement) => void; onClose: () => void;
 }) {
   const t = useTranslate();
-  const { ready, failed, retry } = useLoadedArtifact(id, name, false);
   const previewKind = deliverablePreviewKind(name);
+  // A long conversation can contain many past deliveries. Only load a
+  // previewable file when its viewer is open, not when replaying the thread.
+  const onDemand = inline && previewKind !== null;
+  const { ready, failed, retry } = useLoadedArtifact(id, name, false, !onDemand || open);
   const displayName = deliverableDisplayName(name);
   const [htmlView, setHtmlView] = useState<HtmlView>("rendered");
   const [previewBytes, setPreviewBytes] = useState<ArrayBuffer | null>(null);
@@ -403,16 +407,20 @@ function FileArtifactRow({ id, name, size, open, onOpen, onClose }: {
   return (
     <li className="issue-evidence-row min-w-0">
       <div className="flex min-w-0 items-center gap-3 px-3 py-2">
-        {ready && !failed ? (
+        {(ready || onDemand) && !failed ? (
           <>
-            <a
-              className="lnk num text-label truncate min-w-0"
-              href={ready.url}
-              download={displayName}
-              title={name}
-            >
-              {displayName}
-            </a>
+            {ready ? (
+              <a
+                className="lnk num text-label truncate min-w-0"
+                href={ready.url}
+                download={displayName}
+                title={name}
+              >
+                {displayName}
+              </a>
+            ) : (
+              <span className="text-label truncate min-w-0" title={name}>{displayName}</span>
+            )}
             {previewKind && (
               <button
                 type="button"
@@ -422,7 +430,7 @@ function FileArtifactRow({ id, name, size, open, onOpen, onClose }: {
                 aria-label={`${t("Preview")} ${displayName}`}
                 onClick={(event) => onOpen(event.currentTarget)}
               >
-                {t("Preview")}
+                {open && !ready ? t("Loading") : t("Preview")}
               </button>
             )}
           </>
@@ -531,8 +539,10 @@ export function Evidence({
   onWrite,
   onError,
   managedFiles,
+  inline = false,
 }: {
   id: string;
+  inline?: boolean;
   images: { name: string; size: number }[];
   files: { name: string; size: number }[];
   refs?: Ref[];
@@ -586,7 +596,7 @@ export function Evidence({
   ) : null;
   return (
     <section className="grid min-w-0 gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-ink-850">
+      {!inline && <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-ink-850">
         <div>
           <h2 className="text-cardtitle font-semibold text-ink-100 m-0">
             {t("Files & Links")}
@@ -600,7 +610,7 @@ export function Evidence({
             <Attach id={id} label="+ Attach" size="sm" variant="secondary" onWrite={onWrite} onError={onError} />
           </div>
         )}
-      </div>
+      </div>}
       {managedFiles ? <ManagedList
         key={id}
         issue={id}
@@ -636,11 +646,12 @@ export function Evidence({
       )}
       {files.length > 0 && (
         <div className="min-w-0">
-          <div className="slabel px-3 pt-2.5">{t("Uploaded files")}</div>
-          <ul className="list-none m-0 p-0 min-w-0">
+          {!inline && <div className="slabel px-3 pt-2.5">{t("Uploaded files")}</div>}
+          <ul className="list-none m-0 p-0 min-w-0" aria-label={inline ? t("Files") : undefined}>
             {files.map((f) => (
               <FileArtifactRow
                 key={`${id}:${f.name}`}
+                inline={inline}
                 id={id}
                 name={f.name}
                 size={f.size}

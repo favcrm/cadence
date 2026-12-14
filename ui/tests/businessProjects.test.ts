@@ -59,6 +59,11 @@ function assertEq(actual: unknown, expected: unknown, label: string): void {
   assertEq(parsed.summary, "Uploaded 3 hero banners", "legacy summary");
   assertEq(parsed.artifact, "banners.zip", "legacy artifact");
   assertEq(parsed.verdict, "ready", "legacy verdict");
+  assertEq(
+    parseLegacyAgentResult('Agent result (not approval or delivery):\n{"outcome":"output","body":"Check the missing rate."}')?.summary,
+    "Check the missing rate.",
+    "hosted specialist result shows the actual review request",
+  );
   assertEq(parseLegacyAgentResult("Ordinary comment text"), null, "plain comment returns null");
 }
 

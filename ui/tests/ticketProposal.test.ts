@@ -75,7 +75,7 @@ const paddedProject = parseTicketProposal({ ...proposal, project: " demo ", tick
 check(paddedProject?.project === "demo" && paddedProject.ticket === "DEMO-1", "a previously accepted padded project keeps its created outcome");
 check(parseTicketProposal({ ...proposal, tools: ["web_read", 7] }) === null, "an incomplete tool list makes no proposal");
 check(parseTicketProposal({ ...proposal, tools: [] })?.tools.length === 0, "an empty tool list is a real answer");
-check(parseTicketProposal({ ...proposal, visibility: "private" }) === null, "an audience the card cannot state makes no proposal");
+check(parseTicketProposal({ ...proposal, visibility: "public" }) === null, "an audience the card cannot state makes no proposal");
 check(parseTicketProposal(null) === null, "no payload, no proposal");
 
 // The board's read-time join: a ticket and its ended run, both or neither.
@@ -90,6 +90,7 @@ check(parseTicketProposal({ ...proposal, ticket: "CAD-2188", run: { state: 7 } }
 
 const wire = JSON.parse(require("node:fs").readFileSync("tests/fixtures/aos859-proposal-start.json", "utf8")) as {
   proposal: Record<string, unknown>;
+  privateProposal: Record<string, unknown>;
   request: Record<string, unknown>;
   start: { receipt: Record<string, unknown>; issue: { id: string }; replayed: boolean };
 };
@@ -235,6 +236,19 @@ async function main(): Promise<void> {
     const outcome = await createAndAssign({ ...confirmed, startProposal }, card).catch((error: unknown) => error);
     check(outcome instanceof Error && match.test(outcome.message), "the refusal remains visible without legacy writes");
   }
+  const privateFiles = parseTicketProposal(wire.privateProposal);
+  check(privateFiles?.visibility === "private", "the file proposal keeps its restricted audience");
+  const privateResult = await createAndAssign({
+    ...confirmed,
+    startProposal: async (id, request) => {
+      check(id === wire.privateProposal.id && JSON.stringify(request) === JSON.stringify(wire.request),
+        "the private start confirms the server plan without sending file identifiers");
+      return { ...wire.start, receipt: { ...wire.start.receipt, proposal: id } };
+    },
+  }, privateFiles!);
+  check(privateResult.state === "assigned", "a private chat handoff confirms its server-pinned inputs");
+  await expectRefusal(legacyStart, /private file assignment/, privateFiles!);
+  await expectRefusal(unsupportedStart, /private file assignment/, privateFiles!);
   await expectRefusal(legacyStart, /cannot start proposals with input artifacts/);
   await expectRefusal(unsupportedStart, /cannot start proposals with input artifacts/);
   await expectRefusal(async () => { throw new ApiError("unknown project", 404, { code: "not_found" }); }, /unknown project/, parsed!);

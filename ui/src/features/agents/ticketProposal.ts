@@ -16,9 +16,9 @@ export type TicketProposal = {
   agent: { id: string; name: string };
   artifacts: { artifact_id: string; version: number }[];
   tools: string[];
-  /** Who can read the ticket once it exists. Only the company-wide card is known. */
-  visibility: "company";
-  /** Set by the board once the card's ticket exists; `run` once its run ended. */
+  /** A private file handoff must never fall back to a plain ticket write. */
+  visibility: "company" | "private";
+  /** The board joins private file assignments while running, other tickets at completion. */
   ticket?: string;
   run?: { state: string; reason: string | null; agent: string | null };
 };
@@ -46,9 +46,8 @@ export function parseTicketProposal(
   const agentName = text(record.name);
   if (!agentId || !agentName) return null;
   // An audience this card did not design for is not drawn as company-visible.
-  if (payload.visibility !== "company") return null;
-  // The board's read-time join: a ticket id and an ended run state, both or
-  // neither. A running job sends no state and the card stays actionable.
+  if (payload.visibility !== "company" && payload.visibility !== "private") return null;
+  // The board's read-time join: a ticket id and run state, both or neither.
   const ticket = text(payload.ticket);
   const run = payload.run;
   let outcome: { state: string; reason: string | null; agent: string | null } | undefined;
@@ -98,7 +97,7 @@ export function parseTicketProposal(
     agent: { id: agentId, name: agentName },
     artifacts,
     tools,
-    visibility: "company",
+    visibility: payload.visibility,
     ...(ticket !== null && outcome !== undefined ? { ticket, run: outcome } : {}),
   };
 }
@@ -293,7 +292,7 @@ export async function createAndAssign(
       title: proposal.title,
       body: proposal.brief,
       agent: proposal.agent.id,
-      ...(proposal.artifacts.length ? { confirm_artifacts: true as const } : {}),
+      ...(proposal.artifacts.length || proposal.visibility === "private" ? { confirm_artifacts: true as const } : {}),
     });
     return fromStartReceipt(response, proposal);
   } catch (error) {
@@ -306,6 +305,7 @@ export async function createAndAssign(
         error.status !== 408 && (error.status !== 404 || error.code !== undefined)) throw error;
       throw new ProposalOutcomeUnconfirmed(error instanceof Error ? error.message : String(error));
     }
+    if (proposal.visibility === "private") throw new Error("This board cannot start a private file assignment.");
     if (proposal.artifacts.length) throw new Error("This board cannot start proposals with input artifacts.");
     if (missingNativeRoute) {
       // An unstructured 404 is only conclusive on a known native board.

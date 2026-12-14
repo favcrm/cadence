@@ -30,6 +30,7 @@ export function parseLegacyAgentResult(body: string | null | undefined): ParsedL
     const parsed = JSON.parse(rest) as Record<string, unknown>;
     const summary =
       (typeof parsed.summary === "string" && parsed.summary.trim()) ||
+      (typeof parsed.body === "string" && parsed.body.trim()) ||
       (typeof parsed.result === "string" && parsed.result.trim()) ||
       (typeof parsed.text === "string" && parsed.text.trim()) ||
       (typeof parsed.message === "string" && parsed.message.trim()) ||

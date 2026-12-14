@@ -5,6 +5,7 @@ import { cache, resources } from "../../lib/resources";
 import Button from "../../ui/Button";
 import { TurnCard, type CardDensity, type CardStatus, type CardTone } from "../../ui/TurnCard";
 import type { ThreadEntry } from "../home/thread";
+import ProposalResults from "./ProposalResults";
 import {
   createAndAssign,
   parseTicketProposal,
@@ -92,6 +93,8 @@ export default function TicketProposalCard({
   };
 
   const ticketKey = proposal.ticket ?? created?.ticket;
+  const privateFiles = proposal.visibility === "private";
+  const requestLabel = privateFiles ? t("Agent request") : t("Ticket proposal");
   const status: CardStatus = proposal.ticket
     ? {
         text: runLabel ? t(runLabel) : t("Assigned"),
@@ -176,7 +179,7 @@ export default function TicketProposalCard({
       <span className="turncard-ticket-note">
         {readOnly
           ? t("Read-only board: cannot start runs")
-          : t("Starts one run when approved")}
+          : privateFiles ? t("Share these files and start one run") : t("Starts one run when approved")}
       </span>
       <Button
         variant="primary"
@@ -190,7 +193,7 @@ export default function TicketProposalCard({
             : t("Creates the ticket and starts the agent once")
         }
       >
-        {t(resume ? "Retry assignment" : "Create and assign")}
+        {t(resume ? "Retry assignment" : privateFiles ? "Confirm and start" : "Create and assign")}
       </Button>
     </>
   );
@@ -202,7 +205,7 @@ export default function TicketProposalCard({
       className="card turncard-ticket"
       data-kind="ticket-proposal"
       data-proposal={proposal.id}
-      label={`${t("Ticket proposal")}: ${proposal.title}`}
+      label={`${requestLabel}: ${proposal.title}`}
       icon={
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M2.5 4.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v2a1.25 1.25 0 0 0 0 2.5v2a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-2a1.25 1.25 0 0 0 0-2.5v-2z" />
@@ -210,7 +213,7 @@ export default function TicketProposalCard({
       }
       kindLabel={
         <>
-          <span>{t("Ticket proposal")}</span>
+          <span>{requestLabel}</span>
           {ticketKey ? (
             <span className="num text-ink-400">{ticketKey}</span>
           ) : (
@@ -221,7 +224,7 @@ export default function TicketProposalCard({
               aria-label={copied ? t("Copied") : `${t("Copy ID")}: ${proposal.id}`}
               onClick={copyId}
             >
-              {copied ? t("Copied") : `#${proposal.id.slice(0, 8)}`}
+              {copied ? t("Copied") : `#${privateFiles ? proposal.id.slice(-8) : proposal.id.slice(0, 8)}`}
             </button>
           )}
         </>
@@ -230,13 +233,24 @@ export default function TicketProposalCard({
       footer={footer}
     >
       <p className="turncard-title">{proposal.title}</p>
-      <p className="text-secondary text-ink-300 break-words whitespace-pre-wrap">{proposal.brief}</p>
+      {privateFiles && ticketKey ? (
+        <details className="text-secondary text-ink-300">
+          <summary className="cursor-pointer">{t("Request and shared files")}</summary>
+          <p className="break-words whitespace-pre-wrap">{proposal.brief}</p>
+        </details>
+      ) : (
+        <p className="text-secondary text-ink-300 break-words whitespace-pre-wrap">{proposal.brief}</p>
+      )}
       <dl className="turncard-fields" aria-label={t("What this assigns")}>
         <div className="turncard-field">
-          <dt>{t("Project")}</dt>
+          <dt>{privateFiles ? t("Access") : t("Project")}</dt>
           <dd>
-            <bdi>{proposal.project}</bdi>{" "}
-            <span className="text-ink-400">· {t("Everyone in the company")}</span>
+            {privateFiles ? t("Private · Workspace owners and this agent") : (
+              <>
+                <bdi>{proposal.project}</bdi>{" "}
+                <span className="text-ink-400">· {t("Everyone in the company")}</span>
+              </>
+            )}
           </dd>
         </div>
         <div className="turncard-field">
@@ -310,6 +324,9 @@ export default function TicketProposalCard({
           </div>
         )}
       </dl>
+      {privateFiles && ticketKey && (proposal.ticket || created?.state === "assigned") && (
+        <ProposalResults ticket={ticketKey} />
+      )}
       {error && (
         <p className={`text-micro ${error.unconfirmed ? "text-warn" : "text-fail"}`} role="alert">
           {error.unconfirmed && error.message !== t("The board did not confirm the proposal outcome.") &&
