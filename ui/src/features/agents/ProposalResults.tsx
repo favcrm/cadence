@@ -2,31 +2,31 @@ import { useEffect } from "react";
 import { useTranslate } from "../../lib/locale";
 import { privateReadsAllowed } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
-import { useQuery } from "../../lib/useResource";
-import { parseLegacyAgentResult } from "../issues/DeliverableCard";
+import { useMaybeResource } from "../../lib/useResource";
+import { reportedAgentResult } from "../issues/DeliverableCard";
 import { Evidence } from "../issues/Evidence";
+import { proposalRunStatus } from "./ticketProposal";
 import "./ProposalResults.css";
 
-const TERMINAL: Record<string, true> = {
-  finished: true, no_report: true, failed: true, refused: true, stopped: true, parked: true,
-};
 const REFRESH_INTERVAL = 10_000;
 const MAX_REFRESHES = 24;
 
-/** Read files and the specialist's report from the participant-scoped ticket. */
-export default function ProposalResults({ ticket }: { ticket: string }) {
-  const t = useTranslate();
-  const resource = resources.issue(ticket);
-  const state = useQuery(resource);
-  const detail = state.data?.id === ticket ? state.data : null;
+/** Share the current ticket read between the card's status and its reported files. */
+export function useProposalResults(ticket: string | undefined) {
+  const resource = ticket ? resources.issue(ticket) : null;
+  const state = useMaybeResource(resource);
+  const failed = state?.status === "failed" || state?.status === "stale";
+  const detail = !failed && state?.data?.id === ticket ? state?.data : null;
   const run = detail?.agent_run;
-  const review = detail?.status === "review";
-  const ended = TERMINAL[run?.state ?? ""] === true;
-  const failed = state.status === "failed" || state.status === "stale";
-  const waiting = !failed && !ended && !review;
+  const ended = proposalRunStatus(run?.state);
+  const waiting = !failed && !ended;
 
   useEffect(() => {
-    if (!waiting) return;
+    if (resource) void resource.revalidate();
+  }, [resource]);
+
+  useEffect(() => {
+    if (!resource || !waiting) return;
     let cancelled = false;
     let timer: number;
     let remaining = MAX_REFRESHES;
@@ -45,30 +45,30 @@ export default function ProposalResults({ ticket }: { ticket: string }) {
     };
   }, [resource, waiting]);
 
-  let summary: string | undefined;
-  if (detail && run?.agent) {
-    for (let i = detail.comments.length - 1; i >= 0; i -= 1) {
-      const comment = detail.comments[i];
-      if (comment?.author !== run.agent) continue;
-      summary = parseLegacyAgentResult(comment.body)?.summary;
-      if (summary) break;
-    }
-  }
-  const files = detail?.artifacts ?? [];
+  if (!ticket || !resource || !state) return null;
+  return { ticket, resource, state, detail, ended, failed };
+}
+
+export default function ProposalResults({ result }: { result: NonNullable<ReturnType<typeof useProposalResults>> }) {
+  const t = useTranslate();
+  const { ticket, resource, state, detail, ended, failed } = result;
+  const report = detail && reportedAgentResult(detail);
+  const review = detail?.status === "review" && report;
+  const label = failed ? "Could not load"
+    : ended && ended.tone !== "ok" ? ended.label
+      : review ? "Ready for review" : ended ? "Results" : "Working…";
   return (
     <div className="proposal-results min-w-0">
       <div className="flex items-center justify-between gap-2 text-label">
-        <strong role="status">
-          {failed ? t("Could not load") : review ? t("Ready for review") : waiting ? t("Working…") : t("Results")}
-        </strong>
+        <strong role="status">{t(label)}</strong>
         <button type="button" className="lnk text-micro" disabled={state.inFlight} onClick={() => void resource.refresh()}>
           {t("Refresh")}
         </button>
       </div>
-      {summary && <p className="text-secondary break-words">{summary}</p>}
-      {files.length > 0 ? (
-        <Evidence id={ticket} images={[]} files={files} readOnly inline />
-      ) : !waiting && !failed && !summary ? (
+      {report && <p className="text-secondary break-words">{report.summary}</p>}
+      {report && report.files.length > 0 ? (
+        <Evidence key={detail?.agent_run?.result_comment_id} id={ticket} images={[]} files={report.files} readOnly inline />
+      ) : ended?.tone === "ok" && !report ? (
         <p className="text-micro text-ink-400">{t("No files or links yet")}</p>
       ) : null}
     </div>

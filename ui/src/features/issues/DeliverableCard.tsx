@@ -10,6 +10,7 @@ export interface ParsedLegacyAgentResult {
   verdict?: string;
   artifact?: string;
   details?: string;
+  attachments?: IssueDetail["artifacts"];
 }
 
 const LEGACY_PREFIX = /^Agent result(?:\s*\([^)]*\))?:\s*/i;
@@ -43,10 +44,28 @@ export function parseLegacyAgentResult(body: string | null | undefined): ParsedL
           ? parsed.deliverable
           : undefined;
     const details = typeof parsed.details === "string" ? parsed.details : undefined;
-    return { summary, verdict, artifact, details };
+    const attachments = Array.isArray(parsed.attachments)
+      ? parsed.attachments
+      : typeof parsed.attachment === "string" && typeof parsed.size === "number"
+        ? [{ name: parsed.attachment, size: parsed.size }]
+        : undefined;
+    return { summary, verdict, artifact, details, attachments };
   } catch {
     return { summary: rest.slice(0, 400) };
   }
+}
+
+/** A review request, old assignment or same-author note is not a result receipt. */
+export function reportedAgentResult(issue: Pick<IssueDetail, "agent_run" | "comments" | "artifacts">) {
+  const run = issue.agent_run;
+  if (!run?.result_comment_id || !run.agent) return null;
+  const receipt = issue.comments.find((c) => c.id === run.result_comment_id && c.author === run.agent);
+  const result = parseLegacyAgentResult(receipt?.body);
+  if (!result) return null;
+  const files = issue.artifacts.filter((file) =>
+    result.attachments?.some((pin) => pin?.name === file.name && pin.size === file.size),
+  );
+  return { summary: result.summary, files, artifact: files[0]?.name };
 }
 
 export default function DeliverableCard({
@@ -70,13 +89,13 @@ export default function DeliverableCard({
   const [shareUrl, setShareUrl] = useState<{ id: string; url: string } | null>(null);
 
   const deliverable = issue.deliverable;
-  const legacyComment = !deliverable
-    ? (issue.comments ?? [])
+  const legacyComment = deliverable ? null : issue.agent_run
+    ? reportedAgentResult(issue)
+    : (issue.comments ?? [])
         .slice()
         .reverse()
         .map((c) => parseLegacyAgentResult(c.body))
-        .find((r): r is ParsedLegacyAgentResult => r !== null) ?? null
-    : null;
+        .find((r): r is ParsedLegacyAgentResult => r !== null) ?? null;
 
   if (!deliverable && !legacyComment) return null;
 

@@ -3,36 +3,17 @@ import { api } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import { cache, resources } from "../../lib/resources";
 import Button from "../../ui/Button";
-import { TurnCard, type CardDensity, type CardStatus, type CardTone } from "../../ui/TurnCard";
+import { TurnCard, type CardDensity, type CardStatus } from "../../ui/TurnCard";
 import type { ThreadEntry } from "../home/thread";
-import ProposalResults from "./ProposalResults";
+import ProposalResults, { useProposalResults } from "./ProposalResults";
 import {
   createAndAssign,
   parseTicketProposal,
   proposalCapabilities,
+  proposalRunStatus,
   ProposalOutcomeUnconfirmed,
   type CreateAndAssignOutcome,
 } from "./ticketProposal";
-
-/** The ended run states the board joins onto the card (CAD-2190), in words.
- *  A state this map does not know shows the agent without a claim. */
-const RUN_LABEL: Record<string, string> = {
-  finished: "finished",
-  no_report: "finished without a report",
-  failed: "failed",
-  refused: "refused",
-  stopped: "stopped",
-  parked: "paused",
-};
-
-const RUN_TONE: Record<string, CardTone> = {
-  finished: "ok",
-  no_report: "warn",
-  failed: "fail",
-  refused: "fail",
-  stopped: "muted",
-  parked: "warn",
-};
 
 /** Master's start card (AOS-517 / CAD-2838): the whole ticket and destination,
  *  the agent that would run it, the tools that agent gets, and who can read
@@ -55,6 +36,11 @@ export default function TicketProposalCard({
   const [error, setError] = useState<{ message: string; unconfirmed: boolean } | null>(null);
   const [created, setCreated] = useState<CreateAndAssignOutcome | null>(null);
   const [copied, setCopied] = useState(false);
+  const ticketKey = proposal?.ticket ?? created?.ticket;
+  const privateFiles = proposal?.visibility === "private";
+  const result = useProposalResults(
+    privateFiles && (proposal?.ticket || created?.state === "assigned") ? ticketKey : undefined,
+  );
 
   if (!proposal) {
     return (
@@ -64,7 +50,8 @@ export default function TicketProposalCard({
     );
   }
 
-  const runLabel = proposal.run ? RUN_LABEL[proposal.run.state] : undefined;
+  const outcome = result?.detail ? result.ended : proposalRunStatus(proposal.run?.state);
+  const agentName = result?.detail ? result.detail.agent_run?.agent_name : proposal.run?.agent;
   const canResume = created !== null && "retry" in created && created.retry === true;
   const resume = canResume || error?.unconfirmed === true;
   const receiptState = busy || error?.unconfirmed ? null : created?.state;
@@ -92,14 +79,11 @@ export default function TicketProposalCard({
     setTimeout(() => setCopied(false), 1400);
   };
 
-  const ticketKey = proposal.ticket ?? created?.ticket;
-  const privateFiles = proposal.visibility === "private";
   const requestLabel = privateFiles ? t("Agent request") : t("Ticket proposal");
-  const status: CardStatus = proposal.ticket
-    ? {
-        text: runLabel ? t(runLabel) : t("Assigned"),
-        tone: proposal.run ? (RUN_TONE[proposal.run.state] ?? "muted") : "info",
-      }
+  const status: CardStatus = outcome
+    ? { text: t(outcome.label), tone: outcome.tone }
+    : proposal.ticket
+      ? { text: t("Assigned"), tone: "info" }
     : busy
       ? { text: t("Starting…"), tone: "info" }
       : error?.unconfirmed
@@ -120,19 +104,14 @@ export default function TicketProposalCard({
 
   const capabilities = proposalCapabilities(proposal.tools);
 
-  const footer = proposal.ticket ? (
+  const footer = ticketKey && (proposal.ticket || outcome) ? (
     <>
       <span className="turncard-ticket-note" role="status">
-        {t("Created {id}.").replace("{id}", () => proposal.ticket!)}{" "}
-        {proposal.run && runLabel && (
-          <span>
-            {/* The run's own agent: a reassignment can differ from the proposal. */}
-            {proposal.run.agent ? `${proposal.run.agent} ${t(runLabel)}` : t(runLabel)}
-          </span>
-        )}
+        {t("Created {id}.").replace("{id}", () => ticketKey)}{" "}
+        {outcome && <span>{agentName ? `${agentName} ${t(outcome.label)}` : t(outcome.label)}</span>}
       </span>
       {onOpenIssue && (
-        <Button variant="ghost" size="sm" onClick={() => onOpenIssue(proposal.ticket!)}>
+        <Button variant="ghost" size="sm" onClick={() => onOpenIssue(ticketKey)}>
           {t("Open ticket")}
         </Button>
       )}
@@ -324,9 +303,7 @@ export default function TicketProposalCard({
           </div>
         )}
       </dl>
-      {privateFiles && ticketKey && (proposal.ticket || created?.state === "assigned") && (
-        <ProposalResults ticket={ticketKey} />
-      )}
+      {result && <ProposalResults result={result} />}
       {error && (
         <p className={`text-micro ${error.unconfirmed ? "text-warn" : "text-fail"}`} role="alert">
           {error.unconfirmed && error.message !== t("The board did not confirm the proposal outcome.") &&

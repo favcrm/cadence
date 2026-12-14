@@ -1,5 +1,5 @@
 import { isCardItem, threadItems, threadRuns, type ThreadEntry, type ThreadState } from "../src/features/home/thread";
-import { createAndAssign, parseTicketProposal, proposalCapabilities, ProposalOutcomeUnconfirmed } from "../src/features/agents/ticketProposal";
+import { createAndAssign, parseTicketProposal, proposalCapabilities, proposalRunStatus, ProposalOutcomeUnconfirmed } from "../src/features/agents/ticketProposal";
 import { ApiError } from "../src/lib/apiError";
 
 function check(condition: boolean, message: string): void {
@@ -84,6 +84,11 @@ check(joined?.ticket === "CAD-2188" && joined.run?.state === "finished", "an end
 check(joined?.run?.agent === "Research agent", "the run's own agent is carried, not the proposal's");
 const unnamed = parseTicketProposal({ ...proposal, ticket: "CAD-2188", run: { state: "failed", reason: "turn_failed", agent: null } });
 check(unnamed?.run?.agent === null, "an unresolved run agent stays null rather than borrowing the proposal's");
+for (const state of ["refused", "failed"]) {
+  const displayed = proposalRunStatus(state);
+  check(displayed?.label === state && displayed.tone === "fail", "a failed run cannot still look assigned");
+}
+check(!proposalRunStatus("working") && !proposalRunStatus("starting"), "a pending assignment is not terminal");
 check(parseTicketProposal({ ...proposal, run: { state: "finished", reason: null } })?.ticket === undefined, "a run without a ticket is not shown");
 check(parseTicketProposal({ ...proposal, ticket: "CAD-2188" })?.run === undefined, "a ticket without a run is not shown");
 check(parseTicketProposal({ ...proposal, ticket: "CAD-2188", run: { state: 7 } })?.run === undefined, "a malformed run is dropped");

@@ -1,6 +1,6 @@
 import { presetPresentation, formatPriorityLabel } from "../src/features/projects/presetModel";
 import { formatTicketOwner } from "../src/features/issues/ownerFormat";
-import { parseLegacyAgentResult } from "../src/features/issues/DeliverableCard";
+import { parseLegacyAgentResult, reportedAgentResult } from "../src/features/issues/DeliverableCard";
 import { parseBusinessCard } from "../src/features/home/BusinessCards";
 import { matchRoute } from "../src/lib/router";
 
@@ -65,6 +65,16 @@ function assertEq(actual: unknown, expected: unknown, label: string): void {
     "hosted specialist result shows the actual review request",
   );
   assertEq(parseLegacyAgentResult("Ordinary comment text"), null, "plain comment returns null");
+  const { privateResult: issue } = JSON.parse(require("node:fs").readFileSync("tests/fixtures/aos859-proposal-start.json", "utf8"));
+  const result = reportedAgentResult(issue);
+  assertEq(result?.summary, "Check Annex C.", "a later same-agent note cannot replace the saved report");
+  assertEq(result?.files, [{ name: "hosted:report.md", size: 24 }], "unreported files stay off the chat card");
+  assertEq(reportedAgentResult({ ...issue, agent_run: { agent: issue.agent_run.agent, state: "working" } }),
+    null, "a new assignment to the same agent does not inherit the old result");
+  assertEq(reportedAgentResult({ ...issue, agent_run: { ...issue.agent_run, agent: "agents/ap_other" } }),
+    null, "a different agent cannot claim the result");
+  assertEq(reportedAgentResult({ ...issue, artifacts: [{ name: "hosted:report.md", size: 36 }] })?.files,
+    [], "an attachment that no longer matches the receipt is not a reported file");
 }
 
 // 4. Financials route matches cleanly.

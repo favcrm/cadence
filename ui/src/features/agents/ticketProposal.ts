@@ -6,6 +6,21 @@
 
 import { ApiError } from "../../lib/apiError";
 import { PROJECT_KEY } from "../../lib/projectKey";
+import type { CardTone } from "../../ui/TurnCard";
+
+/** A start receipt is not an outcome. Only these states end live status checks. */
+const outcomes = new Map<string, { label: string; tone: CardTone }>([
+  ["finished", { label: "finished", tone: "ok" }],
+  ["no_report", { label: "finished without a report", tone: "warn" }],
+  ["failed", { label: "failed", tone: "fail" }],
+  ["refused", { label: "refused", tone: "fail" }],
+  ["stopped", { label: "stopped", tone: "muted" }],
+  ["parked", { label: "paused", tone: "warn" }],
+]);
+
+export function proposalRunStatus(state?: string | null) {
+  return state ? outcomes.get(state) : undefined;
+}
 
 export type TicketProposal = {
   /** The card's own id; also the create's idempotency key. */
