@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, ApiError, type TenderReview, type TenderReviewCommand } from "../../lib/api";
 import { useLocale } from "../../lib/locale";
-import { onPrivateReadsPaused, privateReadsAllowed, privateSessionGeneration } from "../../lib/privateSession";
+import { onPrivateReadsPaused, privateReadsAllowed, privateSessionGeneration, usingPrivateOperation } from "../../lib/privateSession";
 import Button from "../../ui/Button";
 import Link from "../../ui/Link";
+import { saveBytes } from "../canvas/ArtifactView";
 import { deliverableDisplayName } from "./Evidence";
 import { safeWikiPath, wikiRevisionHref } from "../wiki/citations";
 import type { IssuePageProps } from "./issuePageProps";
@@ -27,10 +28,12 @@ export function TenderReviewCard({ id, files, readOnly, evidenceHref, onWrite, o
   const [error, setError] = useState("");
   const [mustRecheck, setMustRecheck] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const sequence = useRef(0);
   const privacyEpoch = useRef(0);
   const loadingRef = useRef(false);
   const savingRef = useRef(false);
+  const downloadingRef = useRef(false);
   const tRef = useRef(t);
   tRef.current = t;
   const clearPrivateDetails = useCallback(() => {
@@ -38,6 +41,8 @@ export function TenderReviewCard({ id, files, readOnly, evidenceHref, onWrite, o
     sequence.current++;
     loadingRef.current = false;
     savingRef.current = false;
+    downloadingRef.current = false;
+    setDownloading(false);
     setReview(null);
     setHidden(false);
     setError("");
@@ -48,6 +53,8 @@ export function TenderReviewCard({ id, files, readOnly, evidenceHref, onWrite, o
   const refresh = useCallback(async () => {
     if (savingRef.current) return;
     const request = ++sequence.current;
+    downloadingRef.current = false;
+    setDownloading(false);
     loadingRef.current = true;
     setLoading(true);
     setError("");
@@ -88,6 +95,8 @@ export function TenderReviewCard({ id, files, readOnly, evidenceHref, onWrite, o
     if (savingRef.current || loadingRef.current || mustRecheck || readOnly || !review?.can_update) return;
     savingRef.current = true;
     const request = ++sequence.current;
+    downloadingRef.current = false;
+    setDownloading(false);
     setSaving(true);
     setError("");
     try {
@@ -107,6 +116,42 @@ export function TenderReviewCard({ id, files, readOnly, evidenceHref, onWrite, o
       if (request === sequence.current) {
         savingRef.current = false;
         setSaving(false);
+      }
+    }
+  };
+
+  const download = async () => {
+    if (!review?.summary || review.status === "stale" || mustRecheck || loadingRef.current || savingRef.current || downloadingRef.current || !privateReadsAllowed()) return;
+    const request = sequence.current;
+    const revision = review.revision;
+    const generation = privateSessionGeneration();
+    downloadingRef.current = true;
+    setDownloading(true);
+    setError("");
+    try {
+      await usingPrivateOperation(undefined, async (op) => {
+        const bytes = await api.tenderClientDrafts(id, revision, op);
+        op.assertCurrent();
+        if (request !== sequence.current || generation !== privateSessionGeneration()) return;
+        saveBytes(bytes, "application/zip", `client-drafts-v${revision}.zip`);
+      });
+    } catch (err) {
+      if (request !== sequence.current || generation !== privateSessionGeneration()) return;
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearPrivateDetails();
+      } else if (err instanceof ApiError && err.status === 404 && err.code === "not_found") {
+        clearPrivateDetails();
+        setHidden(true);
+      } else if (err instanceof ApiError && err.status === 409) {
+        setMustRecheck(true);
+        setError(tRef.current("Drafts changed or sources are stale. Recheck sources before downloading."));
+      } else {
+        setError(err instanceof Error ? err.message : tRef.current("Could not download client drafts."));
+      }
+    } finally {
+      if (request === sequence.current) {
+        downloadingRef.current = false;
+        setDownloading(false);
       }
     }
   };
@@ -137,6 +182,29 @@ export function TenderReviewCard({ id, files, readOnly, evidenceHref, onWrite, o
         <p className="text-micro text-ink-400 m-0 break-words">{review.reference} · {t("Revision")} {formatNumber(review.revision)}</p>
         {(readOnly || !review.can_update) && <p className="text-secondary text-ink-400 m-0">{t("Read only")}</p>}
         {governingSourceChanged && <p className="text-secondary text-warn m-0">{t("The governing source changed. A revised specialist draft is required.")}</p>}
+        {review.summary && <details className="border-t border-ink-850 pt-2 min-w-0">
+          <summary className="lnk cursor-pointer text-label font-medium py-1.5">{t("Review & Download")}</summary>
+          <div className="grid min-w-0 gap-2 pt-2">
+            <p className="text-secondary text-ink-300 m-0 break-words">
+              <strong>{t("Deadline")}:</strong> {review.summary.deadline.date}{review.summary.deadline.time && ` · ${review.summary.deadline.time}`} · {review.summary.deadline.source}
+            </p>
+            <p className="text-secondary text-ink-300 m-0 break-words"><strong>{t("Base price")}:</strong> {review.summary.base.currency} {review.summary.base.amount ?? t("Unresolved")}</p>
+            <p className="text-secondary text-ink-300 m-0 break-words"><strong>{t("Payment terms")}:</strong> {review.summary.payment.status === "sourced" ? review.summary.payment.text : t("Unresolved")}</p>
+            <p className="text-secondary text-ink-300 m-0 break-words">
+              <strong>{t("Change since last revision")}:</strong> {review.summary.change.kind === "initial"
+                ? t("Initial draft")
+                : review.summary.change.kind === "regenerated"
+                ? t("Regenerated draft")
+                : `${review.summary.change.kind === "rate" ? t("Rate confirmed") : t("Declaration confirmed")}: ${review.summary.change.label}`}
+            </p>
+            {review.summary.optional_unpriced > 0 && <p className="text-secondary text-ink-300 m-0">
+              {formatNumber(review.summary.optional_unpriced)} {review.summary.optional_unpriced === 1 ? t("unpriced option · not blocking") : t("unpriced options · not blocking")}
+            </p>}
+            <p className="text-secondary text-ink-400 m-0">{t("Drafts only: presentation and quotation. The private checklist and PDF attachments are not included. Nothing is approved or sent.")}</p>
+            {(review.status === "stale" || mustRecheck || loading || saving) && <p className="text-secondary text-warn m-0" role="status">{t("Download unavailable while sources are stale or being rechecked. Recheck sources before downloading.")}</p>}
+            <div><Button size="sm" loading={downloading} disabled={review.status === "stale" || mustRecheck || loading || saving || downloading} onClick={() => void download()}>{t("Download client drafts")}</Button></div>
+          </div>
+        </details>}
         <ul className="list-none m-0 p-0 grid min-w-0 gap-3">
           {review.actions.map((action) => <li key={action.id} className="border-t border-ink-850 pt-3 min-w-0 grid gap-1.5">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
