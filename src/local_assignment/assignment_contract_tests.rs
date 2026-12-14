@@ -421,6 +421,50 @@ fn omp_review_role_change_during_spawn_claim_is_blocked() {
 }
 
 #[test]
+fn review_handoff_rechecks_fence_after_reservation() {
+    let mut value: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/agenticos/omp-review-role.json"
+    ))
+    .unwrap();
+    value["organization_id"] = json!("ws_1");
+    value["state"] = json!("running");
+    value["claim_id"] = json!("hlc_00000000-0000-4000-8000-000000000001");
+    value["client_agent_id"] = json!("worker");
+    let current = parse_assignment(&value).unwrap();
+    assert!(current.is_pinned_review());
+
+    let state = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+        state.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let coord = Coordinator::new(NoCalls::default(), "ws_1".into(), state.path().into()).unwrap();
+    coord.remember_discovered(&current).unwrap();
+    let message = coord.reserve_kickoff(&current).unwrap();
+    let mut ledger = Ledger::load(state.path(), "ws_1").unwrap();
+    let attempt = ledger
+        .attempts
+        .values_mut()
+        .find(|attempt| attempt.assignment_id.as_deref() == Some(current.assignment_id.as_str()))
+        .unwrap();
+    attempt.lane = Some("review-lane".into());
+    attempt.lane_claim = current.claim_id.clone();
+    attempt.lane_generation = Some(current.generation);
+    assert!(guard_review_handoff(&ledger, &current, &message).is_ok());
+
+    // Cancellation arrives after reservation but before the actor starts.
+    let attempt = ledger
+        .attempts
+        .values_mut()
+        .find(|attempt| attempt.assignment_id.as_deref() == Some(current.assignment_id.as_str()))
+        .unwrap();
+    attempt.fenced = true;
+    let error = guard_review_handoff(&ledger, &current, &message).unwrap_err();
+    assert_eq!(error.code(), Some("fenced"), "{error}");
+}
+
+#[test]
 fn a_non_dev_claim_response_is_refused() {
     let (mut coord, calls, _state) = coord_with(running(json!("review")));
     let input = parse_assignment(&queued(json!("dev"))).ok().unwrap();

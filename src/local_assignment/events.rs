@@ -1103,7 +1103,12 @@ pub fn run(
         })
     };
     let (pending, receive) = std::sync::mpsc::sync_channel::<()>(1);
+    // One writer per binding. A recovery watermark must not overtake an
+    // in-flight inbox claim, or a cancellation can be consumed unseen.
+    // Never hold this while waiting for socket traffic or an inbox wake.
+    let assignment_pass = Arc::new(std::sync::Mutex::new(()));
     let processor = {
+        let assignment_pass = Arc::clone(&assignment_pass);
         let state = state.clone();
         let binding = binding.clone();
         let stop = stop.clone();
@@ -1152,6 +1157,7 @@ pub fn run(
                         on_kickoff(kickoff);
                         Ok(sent)
                     };
+                    let _pass = assignment_pass.lock().unwrap_or_else(|e| e.into_inner());
                     process(
                         &state,
                         &binding,
@@ -1174,6 +1180,7 @@ pub fn run(
             SessionRegistration {
                 binding: &binding,
                 sessions: &sessions,
+                assignment_pass: &assignment_pass,
             },
             &stop,
             runtime.as_ref(),
@@ -1201,6 +1208,7 @@ pub fn run(
 struct SessionRegistration<'a> {
     binding: &'a WorkspaceBinding,
     sessions: &'a [String],
+    assignment_pass: &'a std::sync::Mutex<()>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1382,7 +1390,11 @@ fn session(
     pending: &std::sync::mpsc::SyncSender<()>,
     lifetime: &Arc<dyn Fn() -> bool + Send + Sync>,
 ) -> Result<()> {
-    let SessionRegistration { binding, sessions } = registration;
+    let SessionRegistration {
+        binding,
+        sessions,
+        assignment_pass,
+    } = registration;
     let target = binding.target();
     let mut http = guarded_http(&target, lifetime)?;
     let mut inbox = {
@@ -1439,6 +1451,7 @@ fn session(
         Ok(sent)
     };
     if !inbox.initialized {
+        let _pass = assignment_pass.lock().unwrap_or_else(|e| e.into_inner());
         if inbox.recovery_watermark.is_none() {
             let owners = (runtime.snapshot)(binding).reviews;
             let (watermark, mut rows) = coord.snapshot()?;
@@ -1471,6 +1484,7 @@ fn session(
         let resume = binding.resume_operation.is_some()
             && inbox.resumed_operation != binding.resume_operation;
         if resume || inbox.reread_assignments {
+            let _pass = assignment_pass.lock().unwrap_or_else(|e| e.into_inner());
             let owners = (runtime.snapshot)(binding).reviews;
             let (_, mut rows) = coord.snapshot()?;
             if !stop.load(Ordering::SeqCst) {

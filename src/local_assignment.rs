@@ -746,6 +746,26 @@ fn claim_still_active(attempt: &Attempt, claimed: &Assignment) -> bool {
         && !attempt_ended(&attempt.state)
 }
 
+// A cancellation can fence the ledger before the daemon publishes its
+// spawn slot. A retained origin proves attribution, not continued custody.
+fn guard_review_handoff(ledger: &Ledger, current: &Assignment, message_id: &str) -> Result<()> {
+    if current
+        .spawn
+        .as_ref()
+        .is_some_and(|s| s.review_role.is_some())
+        && !ledger.attempts.values().any(|attempt| {
+            claim_still_active(attempt, current)
+                && attempt.kickoff_reserved.as_deref() == Some(message_id)
+        })
+    {
+        return Err(Error::invalid(
+            "fenced",
+            "the review claim ended before delivery; the reviewer was not messaged",
+        ));
+    }
+    Ok(())
+}
+
 /// Observe the board without letting delayed rows retire newer custody.
 /// An older generation, a same-generation null or different claim, or a
 /// non-terminal row for a claim that already ended is ignored. Only a higher
@@ -2532,6 +2552,7 @@ impl<H: CoordHttp> Coordinator<H> {
                     ));
                 };
             self.with_ledger(|ledger| {
+                guard_review_handoff(ledger, &current, &message_id)?;
                 for attempt in ledger.attempts.values_mut() {
                     if attempt.assignment_id.as_deref() == Some(current.assignment_id.as_str())
                         && attempt.lane_claim.as_deref() == current.claim_id.as_deref()
