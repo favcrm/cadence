@@ -53,11 +53,15 @@ export interface DecisionNotice {
   reason?: string;
   /** A connected draft or send: its outcome reads Sent or Drafted. */
   effect?: "draft" | "send";
+  /** A confirmed provider outcome with a more precise label than Applied. */
+  completedLabel?: string;
   /** AOS-711: a share request, whose outcome reads Shared or Declined. */
   share?: true;
   /** AOS-816: an access request, whose outcome reads Approved or Declined. */
   access?: true;
 }
+
+export type ApprovalRefreshState = "idle" | "refreshing" | "failed";
 
 export interface DecisionsState {
   phase: DecisionsPhase;
@@ -69,6 +73,8 @@ export interface DecisionsState {
   attempts: ReadonlyMap<string, Attempt>;
   /** The currently published list explicitly supports durable external receipts. */
   externalApprovalReceipts: boolean;
+  /** A cached external request is visible but not actionable during an unfinished refresh. */
+  approvalRefresh: ApprovalRefreshState;
   notice: DecisionNotice | null;
   /** A write that was approved and did not apply, not yet seen in Updates. */
   failedUnseen: boolean;
@@ -81,6 +87,7 @@ const EMPTY: DecisionsState = {
   decided: [],
   attempts: new Map(),
   externalApprovalReceipts: false,
+  approvalRefresh: "idle",
   notice: null,
   failedUnseen: false,
 };
@@ -168,8 +175,14 @@ export function createDecisionsStore(
     for (const fn of listeners) fn();
   }
 
-  const patch = (change: Partial<Pick<DecisionsState, "phase" | "rows" | "attempts" | "notice" | "externalApprovalReceipts">>) =>
-    publish({ phase: state.phase, rows: state.rows, attempts: state.attempts, notice: state.notice, externalApprovalReceipts: state.externalApprovalReceipts, ...change });
+  const patch = (change: Partial<Pick<DecisionsState, "phase" | "rows" | "attempts" | "notice" | "externalApprovalReceipts" | "approvalRefresh">>) =>
+    publish({ ...state, ...change });
+
+  function setApprovalRefresh(approvalRefresh: ApprovalRefreshState) {
+    if (state.approvalRefresh === approvalRefresh) return;
+    state = { ...state, approvalRefresh };
+    for (const fn of listeners) fn();
+  }
 
   function setAttempt(id: string, attempt: Attempt | null) {
     const attempts = new Map(state.attempts);
@@ -188,6 +201,7 @@ export function createDecisionsStore(
   let generation = 0;
   // Capability belongs to the exact published list, never an earlier session or read.
   let listSource: { rows: readonly StagedWrite[]; generation: number; receipts: boolean } | null = null;
+  let backgroundQueued = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let holders = 0;
   let stopMaster: (() => void) | null = null;
@@ -203,6 +217,10 @@ export function createDecisionsStore(
   /** A read nobody asked for (timer, focus, stream, retry): never while a decision is in flight. */
   function backgroundReload() {
     if (deciding() || state.phase === "unavailable") return;
+    if (state.approvalRefresh === "refreshing") {
+      backgroundQueued = true;
+      return;
+    }
     void reloadDecisions();
   }
 
@@ -212,10 +230,12 @@ export function createDecisionsStore(
   async function reloadDecisions(): Promise<readonly StagedWrite[] | null> {
     const mine = ++generation;
     listSource = null;
+    backgroundQueued = false;
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
+    setApprovalRefresh("refreshing");
     try {
       const { status, ok, body } = await withPrivateOperation(async (operation) => {
         const response = await operation.fetch(`/api/assist/actions${selector}`, {
@@ -227,7 +247,7 @@ export function createDecisionsStore(
       });
       if (mine !== generation) return null;
       if (UNAVAILABLE_STATUSES.has(status)) {
-        patch({ phase: "unavailable", rows: [] });
+        patch({ phase: "unavailable", rows: [], approvalRefresh: "idle" });
         return null;
       }
       const parsed = ok ? parseStagedList(body) : null;
@@ -240,7 +260,13 @@ export function createDecisionsStore(
         receipts: typeof body === "object" && body !== null && !Array.isArray(body) &&
           (body as Record<string, unknown>).external_approval_receipts === true,
       };
-      patch({ phase: "ready", rows, externalApprovalReceipts: listSource.receipts });
+      const refreshAgain = backgroundQueued;
+      backgroundQueued = false;
+      patch({ phase: "ready", rows, externalApprovalReceipts: listSource.receipts, approvalRefresh: "idle" });
+      // Let receipt-check callers consume this result before a queued read invalidates it.
+      if (refreshAgain) setTimeout(() => {
+        if (mine === generation && holders > 0 && document.visibilityState !== "hidden") backgroundReload();
+      }, 0);
       return rows;
     } catch {
       if (mine !== generation) return null;
@@ -249,7 +275,8 @@ export function createDecisionsStore(
       // surface until the page is reloaded.
       // Back off, and do not poll a hidden tab: becoming visible reads at once.
       failures += 1;
-      if (state.phase !== "ready") patch({ phase: "error" });
+      if (state.phase === "ready") setApprovalRefresh("failed");
+      else patch({ phase: "error", approvalRefresh: "failed" });
       if (holders > 0 && retryTimer === null)
         retryTimer = setTimeout(() => {
           retryTimer = null;
@@ -296,6 +323,7 @@ export function createDecisionsStore(
     holders = 0;
     generation += 1;
     listSource = null;
+    backgroundQueued = false;
     const attempts = new Map<string, Attempt>();
     for (const [id, attempt] of state.attempts)
       if (attempt.phase === "busy" || attempt.phase === "unconfirmed") attempts.set(id, attempt);
@@ -331,6 +359,8 @@ export function createDecisionsStore(
         : row.connected === null
           ? {}
           : { effect: row.connected.effect };
+    const completedLabel = row.customMcp?.activity?.completedLabel;
+    if (outcome === "applied" && completedLabel) return { outcome, title: row.title, completedLabel };
     return outcome === "failed" ? { outcome, title: row.title, reason: failureReason(row), ...effect } : { outcome, title: row.title, ...effect };
   }
 
@@ -645,6 +675,7 @@ export function createDecisionsStore(
     lifetime += 1;
     generation += 1;
     listSource = null;
+    backgroundQueued = false;
     seenFailed.clear();
     if (persistSeenFailed) clearPersistedSeenFailed();
     clearTimeout(batchPollTimer ?? undefined);

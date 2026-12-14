@@ -278,6 +278,7 @@ async function main() {
       decided: [],
       attempts: new Map(),
       externalApprovalReceipts: false,
+      approvalRefresh: "idle" as const,
       notice: null,
       failedUnseen: false,
     };
@@ -447,6 +448,7 @@ async function main() {
       decided: [],
       attempts: new Map(),
       externalApprovalReceipts: false,
+      approvalRefresh: "idle" as const,
       notice: null,
       failedUnseen: false,
     };

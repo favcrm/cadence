@@ -6256,7 +6256,11 @@ for (const [key, value] of Object.entries(CAD2964_ZHTW)) {
 }
 
 Object.assign(zhTW, {
-  "Decision not sent. Try again after the request refreshes.": "決定未送出。請待請求重新整理後再試一次。",
+  "Refreshing request…": "正在重新整理請求…",
+  "Refresh request": "重新整理請求",
+  "Could not refresh this request. No decision was sent.": "無法重新整理此請求。尚未送出決定。",
+  "Stage draft": "暫存草稿",
+  "Draft created": "已建立草稿",
   "Review tool request": "審核工具請求",
   "Search products": "搜尋商品",
   "Create a draft product": "建立商品草稿",
@@ -6285,7 +6289,6 @@ Object.assign(zhTW, {
   "Changes product": "變更商品",
   "Does not apply changes": "不套用變更",
   "Stages review": "暫存待審核",
-  "Staged for review": "已暫存，待審核",
   "Ready to upload": "可開始上傳",
   "Awaiting approval": "等待核准",
   "Not run": "未執行",

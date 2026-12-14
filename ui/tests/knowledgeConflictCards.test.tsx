@@ -141,6 +141,7 @@ async function main() {
     decided: [appliedWithTrash!],
     attempts: new Map(),
     externalApprovalReceipts: false,
+    approvalRefresh: "idle" as const,
     notice: null,
     failedUnseen: false,
   };

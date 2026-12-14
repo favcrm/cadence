@@ -283,6 +283,7 @@ async function main() {
     notice: null,
     failedUnseen: false,
     externalApprovalReceipts: true,
+    approvalRefresh: "idle" as const,
   };
   await React.act(async () => {
     turnRoot.render(

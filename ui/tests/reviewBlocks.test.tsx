@@ -240,6 +240,7 @@ async function main() {
                 decided: [],
                 attempts: new Map(),
                 externalApprovalReceipts: true,
+                approvalRefresh: "idle",
                 notice: null,
                 failedUnseen: false,
               },

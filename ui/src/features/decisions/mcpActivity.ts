@@ -9,6 +9,7 @@ export interface McpActivity {
   effect?: string;
   success?: string;
   completedLabel?: string;
+  approveLabel?: string;
   showArguments?: true;
   fields: Field[];
 }
@@ -71,7 +72,10 @@ export function describeMcpActivity(host: string, tool: string, args: Args, visi
       }
       if (input.mode === "rows" && Array.isArray(input.rows)) {
         quantity("Rows", input.rows.length);
-        return describe("Stage catalogue spreadsheet", "Stages review", "Stages the supplied rows for review. No live prices or stock are updated.", "The rows were staged for review. Review them in EMW before applying any changes.", "Staged for review");
+        return {
+          ...describe("Stage catalogue spreadsheet", "Stages review", "Stages the supplied rows for review. No live prices or stock are updated.", "The rows were staged for review. Review them in EMW before applying any changes.", "Draft created"),
+          approveLabel: "Stage draft",
+        };
       }
       return describe("Stage catalogue spreadsheet", "Does not apply changes", "The tool prepares an upload or stages rows for review. It does not apply prices or stock.");
     case "search_tools":
