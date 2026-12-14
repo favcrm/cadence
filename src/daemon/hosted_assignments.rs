@@ -1507,11 +1507,13 @@ mod tests {
     #[cfg(feature = "test-seam")]
     #[test]
     fn cad3199_review_refresh_rejects_tampered_binding_and_revoked_turn() {
+        use crate::daemon::ReviewAuthority;
         use crate::local_assignment::{
             reporting::{self, ReviewKickoffMeta},
             Kickoff,
         };
         use crate::test_seam::{scoped, Asserted};
+        use serde_json::{json, Value};
 
         let dir = tempfile::tempdir().unwrap();
         let pm = dir.path().join("pm");
