@@ -17,6 +17,8 @@ impl ProviderAdapter for NoProviderCalls {
 
     fn interrupt(&self) {}
 
+    fn close(&self) {}
+
     fn disconnected(&self) -> bool {
         true
     }
