@@ -86,6 +86,7 @@ export default function InlineToolDecision({
     .replace("{connection}", () => `⁨${isolate(connection)}⁩`);
   const operation = operationLine(write);
   const destination = externalToolDestination(write);
+  const connectionLabel = activityTitle && connection !== destination ? connection : "";
   return (
     <article className="app-assistant-card" data-chat-staged data-inline-decided={decided || undefined} data-inline-decision={!decided || undefined}>
       {decided ? (
@@ -104,7 +105,13 @@ export default function InlineToolDecision({
           <span className="text-micro text-ink-400">{t("Waiting")}</span>
         </div>
       )}
-      {!missing && destination && <p className="m-0 text-label text-ink-300"><bdi>{isolate(visible(destination))}</bdi></p>}
+      {!missing && (connectionLabel || destination) && (
+        <p className="m-0 text-label text-ink-300">
+          {connectionLabel && <bdi>{isolate(visible(connectionLabel))}</bdi>}
+          {connectionLabel && destination && " · "}
+          {destination && <bdi>{isolate(visible(destination))}</bdi>}
+        </p>
+      )}
       {!decided && !legacy && activity?.effect && <p className="m-0 text-label text-ink-300">{t(activity.effect)}</p>}
       {!missing && operation && <p className="m-0 text-label text-ink-300"><bdi>{isolate(operation)}</bdi></p>}
       {!missing && (

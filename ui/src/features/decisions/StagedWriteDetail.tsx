@@ -128,6 +128,7 @@ function ApprovalsTab({
   pending,
   notStarted,
   off,
+  decisionOff,
   denyOpen,
   onToggleDenyOpen,
   denyReason,
@@ -147,6 +148,7 @@ function ApprovalsTab({
   pending: boolean;
   notStarted: boolean;
   off: boolean;
+  decisionOff: boolean;
   denyOpen: boolean;
   onToggleDenyOpen: () => void;
   denyReason: string;
@@ -388,7 +390,7 @@ function ApprovalsTab({
             </select>
           </label>
           <div className="crm-drawer-actions">
-            <button type="button" className="btn btn-sm btn-primary" data-standing-confirm-btn onClick={onConfirmAlways}>
+            <button type="button" className="btn btn-sm btn-primary" data-standing-confirm-btn aria-disabled={decisionOff || undefined} onClick={onConfirmAlways}>
               {t("Confirm standing approval")}
             </button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={onCancelAlways}>
@@ -1497,7 +1499,9 @@ export default function StagedWriteDetail({
   const activity = homeMcp?.activity;
   const where = [homeMcp?.connectionName ?? write.app, write.target?.label].filter((p): p is string => !!p).join(" · ");
   const domain = stagedDomain(write);
-  const off = block !== null || busy !== undefined || lost || uncertain || legacyExternal || !pending || approvalRefresh !== "idle";
+  const off = block !== null || busy !== undefined || lost || uncertain || legacyExternal || !pending;
+  // A read pauses submissions, not editing the note or standing approval scope.
+  const decisionOff = off || approvalRefresh !== "idle";
   const homeTool = home && (write.kind === "connected_effect" || write.kind === "custom_mcp_effect");
   const previewTitle = write.customMcp?.preview?.title ?? write.connected?.preview?.title;
   const spin = (verb: Verb) => busy?.phase === "busy" && busy.verb === verb && attempt?.phase === "busy";
@@ -1510,6 +1514,7 @@ export default function StagedWriteDetail({
       pending={pending}
       notStarted={busy === undefined && !lost && !uncertain && !legacyExternal}
       off={off}
+      decisionOff={decisionOff}
       denyOpen={denyOpen}
       onToggleDenyOpen={toggleDenyOpen}
       denyReason={denyReason}
@@ -1698,7 +1703,7 @@ export default function StagedWriteDetail({
                   ref={approveButton}
                   type="button"
                   className="btn btn-sm btn-primary"
-                  aria-disabled={off || arming || !approvable(write) || (write.kind === "reminder_propose" && (!reminder || (!("when" in reminder) && reminderDue === null))) || undefined}
+                  aria-disabled={decisionOff || arming || !approvable(write) || (write.kind === "reminder_propose" && (!reminder || (!("when" in reminder) && reminderDue === null))) || undefined}
                   data-arming={arming || undefined}
                   aria-busy={spin("approve") || undefined}
                   title={block !== null ? t(READ_ONLY_COPY) : !approvable(write) ? t("This request cannot be reviewed, so it cannot be approved.") : undefined}
@@ -1730,8 +1735,10 @@ export default function StagedWriteDetail({
                     className="btn btn-sm"
                     data-always-grant
                     aria-expanded={alwaysOpen}
-                    aria-disabled={off || arming || !approvable(write) || undefined}
-                    onClick={() => setAlwaysOpen((prev) => !prev)}
+                    aria-disabled={decisionOff || arming || !approvable(write) || undefined}
+                    onClick={() => {
+                      if (!decisionOff && !arming && approvable(write)) setAlwaysOpen((prev) => !prev);
+                    }}
                   >
                     {t("Always…")}
                   </button>
@@ -1739,7 +1746,7 @@ export default function StagedWriteDetail({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  aria-disabled={off || arming || undefined}
+                  aria-disabled={decisionOff || arming || undefined}
                   data-arming={arming || undefined}
                   aria-busy={spin("deny") || undefined}
                   title={block !== null ? t(READ_ONLY_COPY) : undefined}

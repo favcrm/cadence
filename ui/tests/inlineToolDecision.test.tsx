@@ -233,6 +233,7 @@ rows = [{ ...stageRow, input: {
 const refreshStore = createDecisionsStore("refresh-blocked");
 ({ host, root } = await mount(true, "en", "refresh-blocked", refreshStore));
 await settle(() => assert(button(host, "Stage draft") && text(host).includes("No live prices or stock are updated."), "the inline request describes staging before approval"));
+assert(text(host).includes("EMW Wines · emw-mcp.simplebuild.site"), "staging shows the selected connection as well as its host");
 holdRead = true;
 let refreshing!: ReturnType<typeof refreshStore.reloadDecisions>;
 await React.act(async () => { refreshing = refreshStore.reloadDecisions(); });
