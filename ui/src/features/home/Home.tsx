@@ -469,22 +469,7 @@ export function Examples({
               className="flex items-center justify-between gap-3 text-left px-3 py-2 rounded border border-ink-700 text-secondary text-ink-200 hover:border-accent/60 hover:text-accent disabled:opacity-50 disabled:hover:border-ink-700 disabled:hover:text-ink-200"
             >
               <span>{localized}</span>
-              <svg
-                aria-hidden="true"
-                width="14"
-                height="14"
-                viewBox="0 0 16 16"
-                fill="none"
-                className="shrink-0 opacity-60"
-              >
-                <path
-                  d="M3.5 8h9m0 0L9 4.5M12.5 8 9 11.5"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              <IconCaret size={12} className="shrink-0 opacity-60" />
             </button>
           );
         })}
@@ -963,6 +948,13 @@ function MasterHome({
   });
   const [sendingStarter, setSendingStarter] = useState<string | null>(null);
   const sendingStarterRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // Latest moves in the tab order as well as visually; desktop leaves
   // it after the transcript. Match the narrow Home layout in styles.css.
   const [compactHome, setCompactHome] = useState(false);
@@ -1573,32 +1565,35 @@ function MasterHome({
   const sendStarterPrompt = useCallback(
     async (text: string) => {
       if (sendingStarterRef.current) return;
-      if (!readOnly && !block && !canStop) {
+      if (!preparing && !readOnly && !block && !canStop) {
         sendingStarterRef.current = true;
         setSendingStarter(text);
+        const messageId = newMessageId();
         try {
           engage();
           const receipt = await sendToMaster(
             text,
-            newMessageId(),
+            messageId,
             undefined,
             undefined,
             attachDestination?.conversation,
           );
           if (!receipt.ok) {
+            discard(messageId);
             setSeed((s) => ({ text, n: s.n + 1 }));
           }
         } catch {
+          discard(messageId);
           setSeed((s) => ({ text, n: s.n + 1 }));
         } finally {
           sendingStarterRef.current = false;
-          setSendingStarter(null);
+          if (mountedRef.current) setSendingStarter(null);
         }
         return;
       }
       setSeed((s) => ({ text, n: s.n + 1 }));
     },
-    [readOnly, block, canStop, engage, attachDestination?.conversation],
+    [preparing, readOnly, block, canStop, engage, attachDestination?.conversation],
   );
 
   const latestLabel = !chatScroll.pill.show
@@ -1780,7 +1775,7 @@ function MasterHome({
                       compact={bootstrapCardIdentity !== null}
                       sending={sendingStarter}
                       onPick={(prompt) => void sendStarterPrompt(prompt)}
-                      disabled={!!block}
+                      disabled={!!block || preparing}
                       workspaceEmpty={workspaceEmpty}
                     />
                   </div>

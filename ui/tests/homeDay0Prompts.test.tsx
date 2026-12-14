@@ -183,8 +183,10 @@ async function main(): Promise<void> {
   await waitForDom(
     React.act,
     host,
-    () => (host.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "").includes("Introduce yourself"),
-    "failed 1-click send falls back to seeding composer draft",
+    () =>
+      host.querySelector('[data-empty="thread"]') !== null &&
+      (host.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "").includes("Introduce yourself"),
+    "failed 1-click send discards pending bubble and falls back to seeding composer draft",
   );
 
   // 4. First-run empty Home with AssistantBootstrapCard still shows compact starter prompts
