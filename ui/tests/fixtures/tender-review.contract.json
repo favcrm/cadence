@@ -30,5 +30,24 @@
     "presentation": "hosted:northbank-service-desk.html",
     "quotation": "hosted:northbank-service-desk-quotation.html",
     "checklist": "hosted:northbank-service-desk-internal-review.html"
+  },
+  "summary": {
+    "deadline": {
+      "date": "23 February 2027",
+      "time": "15:30 HKT",
+      "source": "Addendum B · §2, p. 1"
+    },
+    "base": {
+      "currency": "HKD",
+      "amount": null
+    },
+    "payment": {
+      "status": "sourced",
+      "text": "Invoices are due 30 days after each accepted milestone invoice."
+    },
+    "optional_unpriced": 1,
+    "change": {
+      "kind": "initial"
+    }
   }
 }

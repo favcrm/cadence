@@ -582,6 +582,13 @@ export interface TenderReview {
     line?: number;
   }[];
   files: { presentation: string; quotation: string; checklist: string };
+  summary?: {
+    deadline: { date: string; time: string; source: string };
+    base: { currency: string; amount: string | null };
+    payment: { status: "sourced" | "unresolved"; text: string };
+    optional_unpriced: number;
+    change: { kind: "initial" } | { kind: "regenerated" } | { kind: "rate" | "declaration"; label: string };
+  };
 }
 
 export type TenderReviewCommand =
@@ -1176,6 +1183,24 @@ export const api = {
   }),
   updateTenderReview: (id: string, command: TenderReviewCommand) =>
     post<TenderReview>(`/api/issues/${encodeURIComponent(id)}/tender-review`, command),
+  tenderClientDrafts: (id: string, revision: number, operation?: PrivateOperation) =>
+    usingPrivateOperation(operation, async (op) => {
+      const response = await privateFetch(`/api/issues/${encodeURIComponent(id)}/tender-review/client-drafts?revision=${revision}`, {
+        headers: sessionHeaders(),
+        cache: "no-store",
+      }, op);
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        op.assertCurrent();
+        notifyPrivateSessionRequired(response.status, body, op);
+        throw new ApiError(errorMessage(body, `${response.status} ${response.statusText}`), response.status, {
+          code: refusedUpload(body, response.status, response.statusText).code,
+        });
+      }
+      const bytes = await response.arrayBuffer();
+      op.assertCurrent();
+      return bytes;
+    }),
   history: (id: string, limit = 10) =>
     get<{ id: string; history: IssueHistoryEntry[] }>(
       `/api/issues/${id}/history?limit=${limit}`,
