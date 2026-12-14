@@ -1192,7 +1192,9 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
 
   const preferences = storedPreferences?.identity === identity ? storedPreferences.value : null;
   const locale: Locale = identity
-    ? preferences?.user_locale ?? preferences?.organization_locale ?? browserLocale()
+    ? preferences
+      ? preferences.user_locale ?? preferences.organization_locale ?? browserLocale()
+      : localLocale ?? browserLocale()
     : localLocale ?? browserLocale();
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -5610,8 +5612,12 @@ const CAD2726_ZHTW: Record<string, string> = {
   "Monthly or trial allowance is always used first; extra usage activates automatically at 100%.": "優先使用月費或試用內含額度；達到 100% 時才自動從額外用量儲備扣減。",
   "Credits": "額度變動",
   "Workspaces": "工作區",
+  "Learn our company background and propose a draft for global/COMPANY.md.": "了解我們公司的背景，並為公司簡介草擬一份初稿。",
   "Help me set up my first project and break down the initial milestones.": "協助我建立第一個專案，並拆解初期的重要里程碑。",
   "Draft a weekly operating plan for my team and turn the key tasks into tickets.": "為我的團隊草擬每週營運計畫，並將關鍵工作建立為追蹤單。",
+  "Plan a small feature for one of my projects and show me the tickets before anyone starts.": "為我的其中一個專案規劃一項小功能，並在開始前先展示追蹤單給我審閱。",
+  "What is every agent working on right now, and is anything stuck?": "各位代理程式目前正在處理什麼工作？有沒有任何項目受阻？",
+  "Summarise what changed on the tracker since yesterday.": "整理一下自昨天以來追蹤系統上的所有更新。",
   "What can you help me organize, automate, and track in this workspace?": "在這個工作區中，你可以協助我整理、自動化與追蹤哪些工作？",
 };
 for (const [key, value] of Object.entries(CAD2726_ZHTW)) {
