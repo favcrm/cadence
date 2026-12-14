@@ -1094,7 +1094,7 @@ pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
                             .first()
                             .is_some_and(|b| matches!(b, b'1'..=b'9'))
                             && number.bytes().all(|b| b.is_ascii_digit())
-                            && number.parse::<u64>().is_ok_and(|n| n <= (1 << 53) - 1)
+                            && number.parse::<u64>().is_ok_and(|n| n < 1 << 53)
                             && sha.len() == 40
                             && head_sha(sha)
                     })

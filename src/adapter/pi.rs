@@ -2956,7 +2956,7 @@ mod cad1814_tests {
                 on_event: Box::new(|_, _| {}),
                 on_request: Box::new(|_| {}),
             },
-            &state.join("provider.log"),
+            &state.join("logs/provider.log"),
             &env,
             None,
         );
@@ -3003,13 +3003,14 @@ mod cad1814_tests {
         std::fs::write(operator.join("agent.db"), b"operator-only").unwrap();
         env.set("PI_CODING_AGENT_DIR", operator.to_str().unwrap());
         env.set("OMP_PROFILE", "operator-only");
+        let model = format!("fixture/{}", base_agent(None).alias);
         let (launch_env, _) = adapter_inst
             .build_launch_env(
                 &base_agent(Some(
                     json!({ "cadence_auth_dir": isolated.to_str().unwrap() }),
                 )),
                 false,
-                "anthropic/claude-sonnet-4-5",
+                &model,
                 false,
             )
             .unwrap();
@@ -3029,7 +3030,7 @@ mod cad1814_tests {
             .build_launch_env(
                 &base_agent(Some(json!({ "cadence_auth_dir": "relative/auth" }))),
                 false,
-                "anthropic/claude-sonnet-4-5",
+                &model,
                 false,
             )
             .unwrap_err();
@@ -3037,12 +3038,7 @@ mod cad1814_tests {
 
         // Unset cadence_auth_dir falls back to private empty-auth dir (never operator remote-auth).
         let (fallback_env, _) = adapter_inst
-            .build_launch_env(
-                &base_agent(None),
-                false,
-                "anthropic/claude-sonnet-4-5",
-                false,
-            )
+            .build_launch_env(&base_agent(None), false, &model, false)
             .unwrap();
         let injected = fallback_env
             .iter()
