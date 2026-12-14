@@ -11952,6 +11952,7 @@ fn cad2713_project_scoped_403_refusals_decode_as_authorization_with_next_action(
     };
 
     let cases = [
+        ("membership_changed", "check your current workspace role"),
         ("reviewer_not_bound", "preserving the existing reviewers"),
         ("identity_unattested", "preserving the existing identities"),
         (
@@ -12048,6 +12049,14 @@ fn cad2713_project_scoped_403_refusals_decode_as_authorization_with_next_action(
             "{code} direct 401 should use generic guidance: {direct_401}"
         );
     }
+
+    let policy = json!({"ok": false, "error": {
+        "code": "membership_changed", "reason": "scope_not_granted"
+    }});
+    assert_eq!(
+        decode_refusal(403, Some(&policy)),
+        (Refusal::Authorization, Some("scope_not_granted".into()))
+    );
 
     // Unlisted 403 codes and free-form server text still stay hidden.
     let body = json!({

@@ -421,7 +421,7 @@ The gateway's real refusal shapes (AOS-243):
 
 | Category | When | Next action |
 | --- | --- | --- |
-| `authorization` | `401` with an allowlisted policy reason (`scope_not_granted`, `grant_narrowed`, `binding_mismatch`); `403` with `insufficient_scope` (container path or scope denial); or any `403` with `forbidden` or no safe code | Not a login problem. Read-only diagnosis (below): check the workspace role and target path. Not retried |
+| `authorization` | `401` with an allowlisted policy reason (`scope_not_granted`, `grant_narrowed`, `binding_mismatch`); `403` with `insufficient_scope` (container path or scope denial), `membership_changed`, `forbidden` or no safe code | Not a login problem. Check the workspace role and target path. For `membership_changed`, check which identity acted in the selected org: a Personal Assistant does not act as its owner. Not retried |
 | `authentication` | A terminal session code: `invalid_token`, `invalid_grant`, `session_expired`, `session_revoked`, `lineage_terminal` | `cadence login` again, once. The only case that names login as the known remedy |
 | `uncertain` | `401` with no reason, `envelope_invalid`, or a non-JSON `401` | Not confirmed expiry or revocation. Run the read-only diagnosis before any login. Not retried |
 | `outcome_unknown` | The platform's `mutation_outcome_uncertain` or `invite_email_uncertain`; or a lost, unusable or unproven `5xx` answer to a dispatched mutation | The action may have committed. Reconcile with a read for the same explicit `--org`, such as `issue show`, `wiki cat`, `team list`, or `audit verdicts`, then decide. Never replay blindly. Not retried |
