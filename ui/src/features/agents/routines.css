@@ -173,6 +173,27 @@
   outline-offset: 1px;
 }
 
+.rtn-reminder-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.rtn-reminder-zone {
+  grid-column: 1 / -1;
+}
+
+.rtn-reminder-form .rtn-input {
+  min-height: 2.5rem;
+  font-size: var(--text-body);
+}
+
+.rtn-reminder-form textarea.rtn-input {
+  min-height: 4.5rem;
+  resize: vertical;
+}
+
 .rtn-seg {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -3,11 +3,13 @@ import { ApiError } from "../../lib/apiError";
 import { useTranslate } from "../../lib/locale";
 import { clockInZone, fmtInZone } from "../../lib/timeZone";
 import type { ReminderSchedule, Routine } from "../../lib/types";
+import Button from "../../ui/Button";
 import { TurnCard, type CardDensity } from "../../ui/TurnCard";
 import { routinesApi } from "../agents/routinesApi";
 import { ticketReminderCondition } from "../decisions/reminderPreview";
 import { parseToolCall } from "./turnCards";
 import { toolSteps, type ThreadEntry } from "./thread";
+import "../agents/routines.css";
 
 type Receipt = { id: string; text: string; next_due_at: number | null; timezone: string | null; when?: { kind: "ticket_status"; issueId: string; toStatus: string }; already_at_target?: boolean };
 
@@ -227,7 +229,7 @@ export function ReminderControls({ routine, onChange, startEditing = false, refr
       {state === "cancelled" && <button type="button" className="lnk" disabled={locked} onClick={() => void act("restore")}>{t("Undo cancellation")}</button>}
       {completed && !showDraft && <button type="button" className="lnk" disabled={locked} onClick={openDraft}>{t("Set another reminder")}</button>}
     </div>
-    {draft && showDraft && <form noValidate className="rtn-drawer-form" onSubmit={(e) => {
+    {draft && showDraft && <form noValidate className="rtn-drawer-form rtn-reminder-form" onSubmit={(e) => {
       e.preventDefault();
       if (!draft.text.trim() || ("when" in draft
         ? !draft.when.issueId.trim() || !draft.when.toStatus.trim()
@@ -245,9 +247,52 @@ export function ReminderControls({ routine, onChange, startEditing = false, refr
         void act(completed ? "repeat" : "edit", { ...draft, at });
       } else void act(completed ? "repeat" : "edit", draft);
     }}>
-      <label>{t("Reminder")}<textarea className="rtn-input" required value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} /></label>
-      {"when" in draft ? <><label>{t("Ticket")}<input className="rtn-input" required value={draft.when.issueId} onChange={(e) => setDraft({ ...draft, when: { ...draft.when, issueId: e.target.value } })} /></label><label>{t("Status")}<input className="rtn-input" required value={draft.when.toStatus} onChange={(e) => setDraft({ ...draft, when: { ...draft.when, toStatus: e.target.value } })} /></label></> : <><label>{t("Time zone")}<input className="rtn-input" required value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} /></label>{"at" in draft ? <label>{t("Date and time")}<input className="rtn-input" type="datetime-local" required value={draft.at} onChange={(e) => setDraft({ ...draft, at: e.target.value })} /></label> : <><label>{t("Weekday")}<select className="rtn-input" value={draft.weekday} onChange={(e) => setDraft({ ...draft, weekday: Number(e.target.value) })}>{WEEKDAYS.map((day, index) => <option key={day} value={index}>{t(day)}</option>)}</select></label><label>{t("Time")}<input className="rtn-input" type="time" required value={`${String(draft.hour).padStart(2, "0")}:${String(draft.minute).padStart(2, "0")}`} onChange={(e) => { const [hour, minute] = e.target.value.split(":").map(Number); setDraft({ ...draft, hour: hour!, minute: minute! }); }} /></label></>}</>}
-      <div className="flex gap-2"><button type="submit" className="lnk" disabled={locked || (!active && !completed)}>{t(completed ? "Repeat reminder" : "Save")}</button><button type="button" className="lnk" onClick={() => setDraft(null)}>{t("Back")}</button></div>
+      <label className="rtn-field">
+        <span className="rtn-field-label">{t("Reminder")}</span>
+        <textarea className="rtn-input" rows={3} required value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
+      </label>
+      <div className="rtn-reminder-fields">
+        {"when" in draft ? <>
+          <label className="rtn-field">
+            <span className="rtn-field-label">{t("Ticket")}</span>
+            <input className="rtn-input" required value={draft.when.issueId} onChange={(e) => setDraft({ ...draft, when: { ...draft.when, issueId: e.target.value } })} />
+          </label>
+          <label className="rtn-field">
+            <span className="rtn-field-label">{t("Status")}</span>
+            <input className="rtn-input" required value={draft.when.toStatus} onChange={(e) => setDraft({ ...draft, when: { ...draft.when, toStatus: e.target.value } })} />
+          </label>
+        </> : <>
+          {"at" in draft ? <label className="rtn-field">
+            <span className="rtn-field-label">{t("Date and time")}</span>
+            <input className="rtn-input" type="datetime-local" required value={draft.at} onChange={(e) => setDraft({ ...draft, at: e.target.value })} />
+          </label> : <>
+            <label className="rtn-field">
+              <span className="rtn-field-label">{t("Weekday")}</span>
+              <select className="rtn-input" value={draft.weekday} onChange={(e) => setDraft({ ...draft, weekday: Number(e.target.value) })}>
+                {WEEKDAYS.map((day, index) => <option key={day} value={index}>{t(day)}</option>)}
+              </select>
+            </label>
+            <label className="rtn-field">
+              <span className="rtn-field-label">{t("Time")}</span>
+              <input className="rtn-input" type="time" required
+                value={`${String(draft.hour).padStart(2, "0")}:${String(draft.minute).padStart(2, "0")}`}
+                onChange={(e) => {
+                  const [hour, minute] = e.target.value.split(":").map(Number);
+                  setDraft({ ...draft, hour: hour!, minute: minute! });
+                }}
+              />
+            </label>
+          </>}
+          <label className={"weekday" in draft ? "rtn-field rtn-reminder-zone" : "rtn-field"}>
+            <span className="rtn-field-label">{t("Time zone")}</span>
+            <input className="rtn-input" required value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
+          </label>
+        </>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="primary" disabled={locked || (!active && !completed)}>{t(completed ? "Repeat reminder" : "Save")}</Button>
+        <Button variant="ghost" onClick={() => setDraft(null)}>{t("Back")}</Button>
+      </div>
     </form>}
     {error && <p role="alert" className="text-fail">{error}</p>}
     {notice && <p role="status">{notice}</p>}
