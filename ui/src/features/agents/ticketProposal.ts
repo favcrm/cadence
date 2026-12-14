@@ -6,6 +6,56 @@
 
 import { ApiError } from "../../lib/apiError";
 import { PROJECT_KEY } from "../../lib/projectKey";
+import type { CardTone } from "../../ui/TurnCard";
+import type { ThreadEntry, ThreadState } from "../home/thread";
+
+/** A start receipt is not an outcome. Only these states end live status checks. */
+const outcomes = new Map<string, { label: string; tone: CardTone }>([
+  ["finished", { label: "finished", tone: "ok" }],
+  ["no_report", { label: "finished without a report", tone: "warn" }],
+  ["failed", { label: "failed", tone: "fail" }],
+  ["refused", { label: "refused", tone: "fail" }],
+  ["stopped", { label: "stopped", tone: "muted" }],
+  ["parked", { label: "paused", tone: "warn" }],
+]);
+
+export function proposalRunStatus(state?: string | null) {
+  return state ? outcomes.get(state) : undefined;
+}
+
+/** A successful ticket read can still lack a run. Never infer activity from that. */
+export function privateRunDisplay(input: {
+  joined?: string;
+  live?: string | null;
+  report?: "output" | "blocked";
+  review: boolean;
+  loading: boolean;
+  failed: boolean;
+}) {
+  const terminal = proposalRunStatus(input.live || input.joined);
+  const poll = !input.failed && !terminal;
+  if (terminal && terminal.tone !== "ok") return { outcome: terminal, label: terminal.label, poll };
+  if (input.report === "blocked") {
+    return { outcome: { label: "Blocked", tone: "warn" as const }, label: "Blocked", poll };
+  }
+  if (input.failed) return { label: "Could not load", poll };
+  if (input.report === "output") {
+    const label = input.review ? "Ready for review" : "Results";
+    return { outcome: { label, tone: "ok" as const }, label, poll };
+  }
+  if (input.loading) return { label: "Loading…", poll };
+  if (terminal) return { label: "No results yet.", poll };
+  return { label: input.live === "working" || input.live === "starting" ? "Working…" : "Unavailable", poll };
+}
+
+/** A streamed card predates the click. Home resumes after its cached cursor on remount. */
+export function rememberAssignment(thread: ThreadState, entry: ThreadEntry, ticket: string): ThreadState {
+  const index = thread.entries.indexOf(entry);
+  if (index === -1 || !entry.payload || entry.payload.ticket) return thread;
+  const entries = thread.entries.slice();
+  entries[index] = { ...entry, payload: { ...entry.payload, ticket, run: { state: "assigned" } } };
+  return { ...thread, entries };
+}
 
 export type TicketProposal = {
   /** The card's own id; also the create's idempotency key. */
@@ -16,9 +66,9 @@ export type TicketProposal = {
   agent: { id: string; name: string };
   artifacts: { artifact_id: string; version: number }[];
   tools: string[];
-  /** Who can read the ticket once it exists. Only the company-wide card is known. */
-  visibility: "company";
-  /** Set by the board once the card's ticket exists; `run` once its run ended. */
+  /** A private file handoff must never fall back to a plain ticket write. */
+  visibility: "company" | "private";
+  /** The board joins private file assignments while running, other tickets at completion. */
   ticket?: string;
   run?: { state: string; reason: string | null; agent: string | null };
 };
@@ -46,9 +96,8 @@ export function parseTicketProposal(
   const agentName = text(record.name);
   if (!agentId || !agentName) return null;
   // An audience this card did not design for is not drawn as company-visible.
-  if (payload.visibility !== "company") return null;
-  // The board's read-time join: a ticket id and an ended run state, both or
-  // neither. A running job sends no state and the card stays actionable.
+  if (payload.visibility !== "company" && payload.visibility !== "private") return null;
+  // The board's read-time join: a ticket id and run state, both or neither.
   const ticket = text(payload.ticket);
   const run = payload.run;
   let outcome: { state: string; reason: string | null; agent: string | null } | undefined;
@@ -98,7 +147,7 @@ export function parseTicketProposal(
     agent: { id: agentId, name: agentName },
     artifacts,
     tools,
-    visibility: "company",
+    visibility: payload.visibility,
     ...(ticket !== null && outcome !== undefined ? { ticket, run: outcome } : {}),
   };
 }
@@ -293,7 +342,7 @@ export async function createAndAssign(
       title: proposal.title,
       body: proposal.brief,
       agent: proposal.agent.id,
-      ...(proposal.artifacts.length ? { confirm_artifacts: true as const } : {}),
+      ...(proposal.artifacts.length || proposal.visibility === "private" ? { confirm_artifacts: true as const } : {}),
     });
     return fromStartReceipt(response, proposal);
   } catch (error) {
@@ -302,10 +351,15 @@ export async function createAndAssign(
     // The hosted board emits this only when the hub lacks the start method, before any write.
     const unsupported = error instanceof ApiError && error.status === 501 && error.code === "unsupported";
     if (resume || (!missingNativeRoute && !unsupported)) {
+      if (!resume && proposal.visibility === "private" && error instanceof ApiError &&
+          error.status === 404 && error.code === "not_found") {
+        throw new Error("This request is unavailable. Ask the assistant to prepare it again.");
+      }
       if (!resume && error instanceof ApiError && error.status >= 400 && error.status < 500 &&
         error.status !== 408 && (error.status !== 404 || error.code !== undefined)) throw error;
       throw new ProposalOutcomeUnconfirmed(error instanceof Error ? error.message : String(error));
     }
+    if (proposal.visibility === "private") throw new Error("This board cannot start a private file assignment.");
     if (proposal.artifacts.length) throw new Error("This board cannot start proposals with input artifacts.");
     if (missingNativeRoute) {
       // An unstructured 404 is only conclusive on a known native board.

@@ -9,6 +9,42 @@
     "visibility": "company",
     "artifact_ids": [{ "artifact_id": "art-brief", "version": 3 }]
   },
+  "privateProposal": {
+    "id": "files.321bdbb7-2cb1-40f3-b27e-22fb1433407d",
+    "title": "Review the brief",
+    "brief": "Review the attached brief.",
+    "project": "synthetic",
+    "agent": { "id": "ap_11111111-1111-4111-8111-111111111111", "name": "reviewer" },
+    "tools": ["wiki_read"],
+    "visibility": "private"
+  },
+  "privateResult": {
+    "agent_run": {
+      "agent": "agents/ap_11111111-1111-4111-8111-111111111111",
+      "state": "finished",
+      "result_comment_id": "c-receipt"
+    },
+    "comments": [
+      {
+        "id": "c-receipt",
+        "name": "reviewer",
+        "author": "agents/ap_11111111-1111-4111-8111-111111111111",
+        "at": "2025-01-01T00:00:00Z",
+        "body": "Agent result (not approval or delivery):\n{\"outcome\":\"output\",\"body\":\"Check Annex C.\",\"attachments\":[{\"name\":\"hosted:report.md\",\"size\":24}]}"
+      },
+      {
+        "id": "c-note",
+        "name": "reviewer",
+        "author": "agents/ap_11111111-1111-4111-8111-111111111111",
+        "at": "2025-01-01T00:01:00Z",
+        "body": "Agent result: unrelated note."
+      }
+    ],
+    "artifacts": [
+      { "name": "hosted:notes.md", "size": 31 },
+      { "name": "hosted:report.md", "size": 24 }
+    ]
+  },
   "request": {
     "project": "synthetic",
     "title": "Review the brief",

@@ -5,6 +5,7 @@ import { displayName } from "../assistant/identity";
 import type { ThreadRef } from "../../lib/types";
 import Md, { healStreamingMarkdown } from "../../ui/Md";
 import { attachMeta } from "../app-shell/chat/attach";
+import "../app-shell/app-shell.css";
 import { askLabel } from "../canvas/askRefs";
 import HireProposalCard from "../agents/HireProposalCard";
 import TicketProposalCard from "../agents/TicketProposalCard";

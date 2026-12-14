@@ -161,6 +161,13 @@ An incomplete or malformed project key cannot produce an actionable card. The
 board still validates and authorizes the create; showing a destination neither
 registers a project nor grants access.
 
+When you ask a specialist to use files you attached in Home, check the
+file names, specialist and audience on the **Agent request** instead. Only
+**Confirm and start** shares those inputs in a new private project with
+workspace owners and that specialist. The result and its reported files
+appear in the same conversation. **Open ticket** shows the full record.
+Starting work does not approve a draft or send it to anyone.
+
 **Tool images.** A tool may return base64 PNG, JPEG or WebP parts alongside
 text. The runtime accepts at most four image parts and 192 KiB of encoded image
 data per result. Invalid base64, unsupported media types or oversized parts

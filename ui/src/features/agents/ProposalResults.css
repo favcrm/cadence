@@ -1,0 +1,37 @@
+.proposal-results {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-ink-800);
+}
+
+.proposal-results p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.proposal-results .issue-evidence-row .truncate {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.proposal-results .issue-evidence-row > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.75rem;
+  row-gap: 0.125rem;
+  padding-inline: 0;
+}
+
+.proposal-results .issue-evidence-row > div > button {
+  grid-area: 1 / 2 / 3;
+  min-height: 2rem;
+}
+
+.proposal-results .issue-evidence-row > div > span:last-child {
+  grid-area: 2 / 1;
+  margin-left: 0;
+}

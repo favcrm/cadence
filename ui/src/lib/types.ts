@@ -166,6 +166,7 @@ export interface IssueAgentRun {
   agent?: string | null;
   agent_name?: string | null;
   state?: string | null;
+  result_comment_id?: string;
 }
 
 export interface ActivityItem {
@@ -243,7 +244,7 @@ export interface IssueDetail extends Omit<IssueCard, "counts"> {
     duplicate_of?: LinkRef;
     duplicates: LinkRef[];
   };
-  comments: { name: string; author: string; at: string; kind?: string; body: string }[];
+  comments: { id?: string; name: string; author: string; at: string; kind?: string; body: string }[];
   notes_chain: { name: string; kind: string; at: string; title: string }[];
   artifacts: { name: string; size: number }[];
   activity: ActivityItem[];

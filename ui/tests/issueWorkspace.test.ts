@@ -522,7 +522,11 @@ async function run() {
     );
   }
   if (scenario === "all" || scenario === "evidence") {
-    const { Evidence } = require("../src/features/issues/Evidence") as typeof EvidenceModule;
+    const { Evidence, splitEvidence } = require("../src/features/issues/Evidence") as typeof EvidenceModule;
+    const receipt = splitEvidence([{ name: "hosted:draft.PNG" }, { name: "unsafe.svg" }, { name: "table.csv" }]);
+    assert(receipt.images.length === 1 && receipt.images[0].name === "hosted:draft.PNG" &&
+      receipt.files.map((file) => file.name).join(",") === "unsafe.svg,table.csv",
+    "Reported raster images use the authenticated image viewer; active formats stay out");
     const { setSessionKey } = require("../src/lib/sessionKey") as typeof SessionKeyModule;
     const { allowPrivateReads } = require("../src/lib/privateSession") as typeof PrivateSessionModule;
     const originalFetch = globalThis.fetch;

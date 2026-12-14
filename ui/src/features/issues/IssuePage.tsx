@@ -25,7 +25,7 @@ import { LaneCard, type LanePayload } from "./LaneCard";
 import { LaneConversation } from "./LaneConversation";
 import { Activity } from "./Activity";
 import { PrPanel } from "./PrPanel";
-import { Evidence } from "./Evidence";
+import { Evidence, splitEvidence } from "./Evidence";
 import { TenderReviewCard } from "./TenderReviewCard";
 import { Fields } from "./Fields";
 import { PRIORITY_CHIP, STATUS_CHIP } from "./chips";
@@ -58,8 +58,6 @@ import {
   verdictNoteRefs,
   type IssueTab,
 } from "./model";
-
-const IMG = /\.(png|jpe?g|gif|webp)$/i;
 
 const TABS: { id: IssueTab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -359,8 +357,7 @@ function PageBody({
   );
   const done = items.filter((i) => i.checked).length;
   const fenced = laneFenceBanner(lane?.lane?.state);
-  const images = useMemo(() => detail.artifacts.filter((f) => IMG.test(f.name)), [detail.artifacts]);
-  const files = useMemo(() => detail.artifacts.filter((f) => !IMG.test(f.name)), [detail.artifacts]);
+  const { images, files } = useMemo(() => splitEvidence(detail.artifacts), [detail.artifacts]);
   const hasTenderReview = hosted === true && files.some((file) => /-internal-review\.html$/i.test(file.name));
   const activityCount = detail.activity.length > 0 ? detail.activity.length : detail.comments.length;
   const filesLinksCount = images.length + files.length + dedupedLinks.length;

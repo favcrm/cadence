@@ -10,6 +10,8 @@ export interface ParsedLegacyAgentResult {
   verdict?: string;
   artifact?: string;
   details?: string;
+  attachments?: IssueDetail["artifacts"];
+  outcome?: "output" | "blocked";
 }
 
 const LEGACY_PREFIX = /^Agent result(?:\s*\([^)]*\))?:\s*/i;
@@ -30,6 +32,7 @@ export function parseLegacyAgentResult(body: string | null | undefined): ParsedL
     const parsed = JSON.parse(rest) as Record<string, unknown>;
     const summary =
       (typeof parsed.summary === "string" && parsed.summary.trim()) ||
+      (typeof parsed.body === "string" && parsed.body.trim()) ||
       (typeof parsed.result === "string" && parsed.result.trim()) ||
       (typeof parsed.text === "string" && parsed.text.trim()) ||
       (typeof parsed.message === "string" && parsed.message.trim()) ||
@@ -42,10 +45,29 @@ export function parseLegacyAgentResult(body: string | null | undefined): ParsedL
           ? parsed.deliverable
           : undefined;
     const details = typeof parsed.details === "string" ? parsed.details : undefined;
-    return { summary, verdict, artifact, details };
+    const attachments = Array.isArray(parsed.attachments)
+      ? parsed.attachments
+      : typeof parsed.attachment === "string" && typeof parsed.size === "number"
+        ? [{ name: parsed.attachment, size: parsed.size }]
+        : undefined;
+    const outcome = parsed.outcome === "output" || parsed.outcome === "blocked" ? parsed.outcome : undefined;
+    return { summary, verdict, artifact, details, attachments, outcome };
   } catch {
     return { summary: rest.slice(0, 400) };
   }
+}
+
+/** A review request, old assignment or same-author note is not a result receipt. */
+export function reportedAgentResult(issue: Pick<IssueDetail, "agent_run" | "comments" | "artifacts">) {
+  const run = issue.agent_run;
+  if (!run?.result_comment_id || !run.agent) return null;
+  const receipt = issue.comments.find((c) => c.id === run.result_comment_id && c.author === run.agent);
+  const result = parseLegacyAgentResult(receipt?.body);
+  if (!result?.outcome) return null;
+  const files = result.outcome === "blocked" ? [] : issue.artifacts.filter((file) =>
+    result.attachments?.some((pin) => pin?.name === file.name && pin.size === file.size),
+  );
+  return { outcome: result.outcome, summary: result.summary, files, artifact: files[0]?.name };
 }
 
 export default function DeliverableCard({
@@ -69,13 +91,13 @@ export default function DeliverableCard({
   const [shareUrl, setShareUrl] = useState<{ id: string; url: string } | null>(null);
 
   const deliverable = issue.deliverable;
-  const legacyComment = !deliverable
-    ? (issue.comments ?? [])
+  const legacyComment = deliverable ? null : issue.agent_run
+    ? reportedAgentResult(issue)
+    : (issue.comments ?? [])
         .slice()
         .reverse()
         .map((c) => parseLegacyAgentResult(c.body))
-        .find((r): r is ParsedLegacyAgentResult => r !== null) ?? null
-    : null;
+        .find((r): r is ParsedLegacyAgentResult => r !== null) ?? null;
 
   if (!deliverable && !legacyComment) return null;
 

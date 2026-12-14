@@ -1,5 +1,5 @@
 import { isCardItem, threadItems, threadRuns, type ThreadEntry, type ThreadState } from "../src/features/home/thread";
-import { createAndAssign, parseTicketProposal, proposalCapabilities, ProposalOutcomeUnconfirmed } from "../src/features/agents/ticketProposal";
+import { createAndAssign, parseTicketProposal, privateRunDisplay, proposalCapabilities, proposalRunStatus, ProposalOutcomeUnconfirmed, rememberAssignment } from "../src/features/agents/ticketProposal";
 import { ApiError } from "../src/lib/apiError";
 
 function check(condition: boolean, message: string): void {
@@ -75,7 +75,7 @@ const paddedProject = parseTicketProposal({ ...proposal, project: " demo ", tick
 check(paddedProject?.project === "demo" && paddedProject.ticket === "DEMO-1", "a previously accepted padded project keeps its created outcome");
 check(parseTicketProposal({ ...proposal, tools: ["web_read", 7] }) === null, "an incomplete tool list makes no proposal");
 check(parseTicketProposal({ ...proposal, tools: [] })?.tools.length === 0, "an empty tool list is a real answer");
-check(parseTicketProposal({ ...proposal, visibility: "private" }) === null, "an audience the card cannot state makes no proposal");
+check(parseTicketProposal({ ...proposal, visibility: "public" }) === null, "an audience the card cannot state makes no proposal");
 check(parseTicketProposal(null) === null, "no payload, no proposal");
 
 // The board's read-time join: a ticket and its ended run, both or neither.
@@ -84,12 +84,38 @@ check(joined?.ticket === "CAD-2188" && joined.run?.state === "finished", "an end
 check(joined?.run?.agent === "Research agent", "the run's own agent is carried, not the proposal's");
 const unnamed = parseTicketProposal({ ...proposal, ticket: "CAD-2188", run: { state: "failed", reason: "turn_failed", agent: null } });
 check(unnamed?.run?.agent === null, "an unresolved run agent stays null rather than borrowing the proposal's");
+for (const state of ["refused", "failed"]) {
+  const displayed = proposalRunStatus(state);
+  check(displayed?.label === state && displayed.tone === "fail", "a failed run cannot still look assigned");
+}
+check(!proposalRunStatus("working") && !proposalRunStatus("starting"), "a pending assignment is not terminal");
+const partial = { loading: false, failed: false, review: false };
+for (const joined of ["failed", "refused"]) {
+  for (const loading of [true, false]) {
+    const status = privateRunDisplay({ ...partial, joined, loading });
+    check(status.label === joined && status.outcome?.tone === "fail", "a partial detail read preserves the known failure");
+  }
+  check(privateRunDisplay({ ...partial, joined, live: "working" }).label === "Working…", "a new live assignment supersedes the old outcome");
+}
+check(privateRunDisplay(partial).label === "Unavailable", "unknown is not working");
+const blocker = privateRunDisplay({ ...partial, live: "finished", report: "blocked", review: true });
+check(blocker.label === "Blocked" && blocker.outcome?.tone === "warn", "review cannot turn a blocked result into a success");
+const resumed = rememberAssignment(state, state.entries[1], "DEMO-2");
+check(parseTicketProposal(resumed.entries[1].payload)?.ticket === "DEMO-2", "the cached entry restores the assignment after leaving Home");
+check(rememberAssignment(resumed, state.entries[1], "DEMO-3") === resumed, "an older click cannot overwrite an updated entry");
+const privateEntry = { ...state.entries[1], memberId: "csrid_7" };
+const personal = { ...state, entries: [privateEntry], memberPosition: { forward: "csc1_7", before: "csc1_7" } };
+check(rememberAssignment(personal, state.entries[1], "DEMO-2") === personal, "matching row numbers from another store do not cross scopes");
+const restored = rememberAssignment(personal, privateEntry, "DEMO-4");
+check(parseTicketProposal(restored.entries[0].payload)?.ticket === "DEMO-4" && "memberId" in restored.entries[0],
+  "a personal Home card keeps its row identity and confirmed ticket on remount");
 check(parseTicketProposal({ ...proposal, run: { state: "finished", reason: null } })?.ticket === undefined, "a run without a ticket is not shown");
 check(parseTicketProposal({ ...proposal, ticket: "CAD-2188" })?.run === undefined, "a ticket without a run is not shown");
 check(parseTicketProposal({ ...proposal, ticket: "CAD-2188", run: { state: 7 } })?.run === undefined, "a malformed run is dropped");
 
 const wire = JSON.parse(require("node:fs").readFileSync("tests/fixtures/aos859-proposal-start.json", "utf8")) as {
   proposal: Record<string, unknown>;
+  privateProposal: Record<string, unknown>;
   request: Record<string, unknown>;
   start: { receipt: Record<string, unknown>; issue: { id: string }; replayed: boolean };
 };
@@ -235,6 +261,21 @@ async function main(): Promise<void> {
     const outcome = await createAndAssign({ ...confirmed, startProposal }, card).catch((error: unknown) => error);
     check(outcome instanceof Error && match.test(outcome.message), "the refusal remains visible without legacy writes");
   }
+  const privateFiles = parseTicketProposal(wire.privateProposal);
+  check(privateFiles?.visibility === "private", "the file proposal keeps its restricted audience");
+  const privateResult = await createAndAssign({
+    ...confirmed,
+    startProposal: async (id, request) => {
+      check(id === wire.privateProposal.id && JSON.stringify(request) === JSON.stringify(wire.request),
+        "the private start confirms the server plan without sending file identifiers");
+      return { ...wire.start, receipt: { ...wire.start.receipt, proposal: id } };
+    },
+  }, privateFiles!);
+  check(privateResult.state === "assigned", "a private chat handoff confirms its server-pinned inputs");
+  await expectRefusal(legacyStart, /private file assignment/, privateFiles!);
+  await expectRefusal(unsupportedStart, /private file assignment/, privateFiles!);
+  await expectRefusal(async () => { throw new ApiError("Unknown issue", 404, { code: "not_found" }); },
+    /request is unavailable/, privateFiles!);
   await expectRefusal(legacyStart, /cannot start proposals with input artifacts/);
   await expectRefusal(unsupportedStart, /cannot start proposals with input artifacts/);
   await expectRefusal(async () => { throw new ApiError("unknown project", 404, { code: "not_found" }); }, /unknown project/, parsed!);
