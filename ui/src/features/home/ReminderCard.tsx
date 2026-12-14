@@ -167,6 +167,11 @@ async function repeatRequest<T>(routineId: string, schedule: ReminderSchedule, s
   return { result: result.value };
 }
 
+// Replacing or disabling a focused button can leave focus on the document.
+function canFocusReminder(container: HTMLElement | null): container is HTMLElement {
+  return !!container && (document.activeElement === document.body || container.contains(document.activeElement));
+}
+
 export function ReminderControls({ routine, children, onChange, startEditing = false, refreshing = false }: {
   routine: Routine | null | undefined;
   children: ReactNode;
@@ -190,14 +195,17 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
   useEffect(() => {
     if (!showDraft) return;
     const editor = controls.current;
-    editor?.querySelector("textarea")?.focus();
+    if (!canFocusReminder(editor)) return;
+    editor.querySelector("textarea")?.focus();
     // Expanding a short receipt can leave Save behind the chat composer.
-    editor?.scrollIntoView({ block: "nearest" });
+    editor.scrollIntoView({ block: "nearest" });
   }, [showDraft]);
   useEffect(() => {
     if (!returnFocus.current || locked) return;
     returnFocus.current = false;
-    controls.current?.querySelector<HTMLButtonElement>("[data-reminder-actions] button")?.focus();
+    if (canFocusReminder(controls.current)) {
+      controls.current.querySelector<HTMLButtonElement>("[data-reminder-actions] button")?.focus();
+    }
   }, [showDraft, locked]);
   if (!routine?.reminder_schedule || !state) return children;
   const closeDraft = () => {
@@ -279,7 +287,7 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
       <h3 className="text-section font-semibold">{title}</h3>
       {state === "posting" && <p role="status" className="text-warn">{t("Posting")}</p>}
       <label className="rtn-field">
-        <span className="rtn-field-label">{t("Message")}</span>
+        <span className="rtn-field-label">{t("Reminder text")}</span>
         <textarea className="rtn-input" rows={3} required value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
       </label>
       <div className="rtn-reminder-fields">
@@ -334,16 +342,27 @@ export function ReminderDelivery({ entry, density }: { entry: ThreadEntry; densi
   const t = useTranslate();
   const privateHome = useContext(PrivateRemindersContext);
   const id = privateHome ? deliveredReminderId(entry) : undefined;
+  const message = <Text text={entry.text} />;
+  return <TurnCard kind="reminder-delivery" label={t("Reminder")} kindLabel={t("Reminder")}
+    status={{ text: t("Posted in Home"), tone: "ok" }} density={density}
+    className="card chatcard" bodyClassName="chatcard-body">
+    {id ? <DeliveryActions key={id} id={id}>{message}</DeliveryActions> : message}
+  </TurnCard>;
+}
+
+// Losing the private Home binding discards the editor and any pending lookup.
+function DeliveryActions({ id, children }: { id: string; children: ReactNode }) {
+  const t = useTranslate();
   const [routine, setRoutine] = useState<Routine | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function load() {
-    if (!id || loading) return;
+    if (loading) return;
     setLoading(true);
     setError(null);
     try {
       const result = await routinesApi.show(id);
-      if (!canRepeat(result.routine.reminder_state) || !result.routine.reminder_schedule) {
+      if (result.routine.id !== id || !canRepeat(result.routine.reminder_state) || !result.routine.reminder_schedule) {
         setError(t("Manage this reminder from Reminders."));
         return;
       }
@@ -354,15 +373,12 @@ export function ReminderDelivery({ entry, density }: { entry: ThreadEntry; densi
       setLoading(false);
     }
   }
-  return <TurnCard kind="reminder-delivery" label={t("Reminder")} kindLabel={t("Reminder")}
-    status={{ text: t("Posted in Home"), tone: "ok" }} density={density}
-    className="card chatcard" bodyClassName="chatcard-body">
-    {id && routine?.id === id ? <ReminderControls routine={routine} startEditing><Text text={entry.text} /></ReminderControls> : <>
-      <Text text={entry.text} />
-      {id && <Button onClick={() => void load()} disabled={loading}>{t("Set another reminder")}</Button>}
-    </>}
+  if (routine) return <ReminderControls routine={routine} startEditing>{children}</ReminderControls>;
+  return <>
+    {children}
+    <Button onClick={() => void load()} disabled={loading}>{t("Set another reminder")}</Button>
     {error && <p role="alert" className="text-fail">{error}</p>}
-  </TurnCard>;
+  </>;
 }
 
 function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDensity }) {

@@ -1425,7 +1425,7 @@ async function main(): Promise<void> {
   const editText = document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Reminder'], [data-reminder-controls] textarea, [data-drawer] textarea");
   if (!editText) throw new Error("an existing reminder opens editable details without a scheduling approval");
   assert(receipt.contains(editText) && editText.value === scheduledFixture.one_time.reminder.text &&
-    !receipt.textContent?.includes("Cancel reminder") && !receipt.textContent?.includes("Scheduled"),
+    !receipt.querySelector("[data-reminder-actions]") && !receipt.textContent?.includes("Scheduled"),
     "editing replaces the summary and cancellation action inside the same receipt");
   await React.act(async () => {
     Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(editText, "Send the new print proofs");
@@ -1434,7 +1434,15 @@ async function main(): Promise<void> {
   });
   await reminderButton("Save");
   assert(receipt.textContent?.includes("Send the new print proofs"), "saving updates the existing receipt");
-  await reminderButton("Cancel reminder");
+  const composer = host.querySelector("textarea");
+  const cancel = Array.from(receipt.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Cancel reminder");
+  if (!composer || !cancel) throw new Error("expected the Home composer and cancellation action");
+  await React.act(async () => {
+    cancel.click();
+    composer.focus();
+  });
+  await flush();
+  assert(document.activeElement === composer, "a cancellation response cannot move focus from the composer to Undo");
   assert(receipt.textContent?.includes("Reminder cancelled."), "the receipt announces its confirmed cancellation");
   await reminderButton("Undo cancellation");
   assert(receipt.textContent?.includes("Reminder restored."), "the receipt announces its confirmed restoration");
@@ -1495,6 +1503,10 @@ async function main(): Promise<void> {
   const readOnlyDelivery = host.querySelector('[data-card-kind="reminder-delivery"]');
   assert(readOnlyDelivery?.textContent?.includes(directReminder.reminder_text) && !readOnlyDelivery.querySelector("form, button"),
     "switching to read-only keeps the delivery but withdraws loaded repeat controls");
+  await React.act(async () => { reloadedRoot.render(reminderChat("sess_posted_reloaded:user_member")); });
+  const restoredDelivery = host.querySelector('[data-card-kind="reminder-delivery"]');
+  assert(restoredDelivery?.textContent?.includes("Set another reminder") && !restoredDelivery.querySelector("textarea"),
+    "restoring private Home access does not reopen an old repeat draft");
   await React.act(async () => { reloadedRoot.unmount(); });
 
   directReminder = { ...directReminder, reminder_state: "scheduled", next_due_at: Math.floor(now / 1000) - 1 };
