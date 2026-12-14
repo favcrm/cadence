@@ -357,7 +357,7 @@ export function ReminderDelivery({ entry, density }: { entry: ThreadEntry; densi
   return <TurnCard kind="reminder-delivery" label={t("Reminder")} kindLabel={t("Reminder")}
     status={{ text: t("Posted in Home"), tone: "ok" }} density={density}
     className="card chatcard" bodyClassName="chatcard-body">
-    {routine ? <ReminderControls routine={routine} startEditing><Text text={entry.text} /></ReminderControls> : <>
+    {id && routine?.id === id ? <ReminderControls routine={routine} startEditing><Text text={entry.text} /></ReminderControls> : <>
       <Text text={entry.text} />
       {id && <Button onClick={() => void load()} disabled={loading}>{t("Set another reminder")}</Button>}
     </>}

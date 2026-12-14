@@ -1285,16 +1285,15 @@ async function main(): Promise<void> {
     { id: "csrid_reminder_4", role: "agent", kind: "tool_result", text: JSON.stringify({ staged: true, action_id: otherId }) },
     { id: "csrid_reminder_5", role: "agent", kind: "turn_result", text: "Review the reminder below." },
   ];
+  function reminderChat(scope: string, readOnly = false) {
+    return React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
+      scope, viewerSub: "user_member", readOnly,
+      onOpenIssue: () => undefined, decisions: false,
+    }));
+  }
   async function mountReminderChat(scope = "sess_reminders:user_member") {
     const reminderRoot = createRoot(host);
-    await React.act(async () => {
-      reminderRoot.render(
-        React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
-          scope, viewerSub: "user_member", readOnly: false,
-          onOpenIssue: () => undefined, decisions: false,
-        })),
-      );
-    });
+    await React.act(async () => { reminderRoot.render(reminderChat(scope)); });
     await flush();
     await flush();
     return reminderRoot;
@@ -1490,6 +1489,12 @@ async function main(): Promise<void> {
   await reminderButton("Repeat reminder", reloaded);
   assert(Number(scheduledRepeatIds.size) === 2 && reloaded.textContent?.includes("A new reminder was scheduled."),
     "a new explicit repeat can schedule the same text and trigger once the previous request is reconciled");
+  await reminderButton("Set another reminder", reloaded);
+  assert(reloaded.querySelector("textarea") !== null, "a delivered reminder can be repeated while Home is writable");
+  await React.act(async () => { reloadedRoot.render(reminderChat("sess_posted_reloaded:user_member", true)); });
+  const readOnlyDelivery = host.querySelector('[data-card-kind="reminder-delivery"]');
+  assert(readOnlyDelivery?.textContent?.includes(directReminder.reminder_text) && !readOnlyDelivery.querySelector("form, button"),
+    "switching to read-only keeps the delivery but withdraws loaded repeat controls");
   await React.act(async () => { reloadedRoot.unmount(); });
 
   directReminder = { ...directReminder, reminder_state: "scheduled", next_due_at: Math.floor(now / 1000) - 1 };
