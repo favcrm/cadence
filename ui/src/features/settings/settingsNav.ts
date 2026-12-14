@@ -42,7 +42,7 @@ export type SettingsMeta = {
   session?: Meta["session"];
 } | null | undefined;
 
-function offersBilling(meta: SettingsMeta): boolean {
+export function offersBilling(meta: SettingsMeta): boolean {
   if (meta?.platform_account_configured !== true) return false;
   if (meta.hosted !== true && meta.session?.origin !== "public") return true;
   // Hosted meta maps the current tenant's owner to the public session's

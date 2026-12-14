@@ -1,0 +1,124 @@
+import type { HostedBillingSnapshot } from "../src/features/settings/accountDisplay";
+import type * as TrialHookModule from "../src/features/settings/useHostedTrialStatus";
+import type * as TrialCardModule from "../src/ui/TrialStatusCard";
+
+declare function require(name: string): any;
+
+const { createElement } = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { LocaleTextProvider } = require("../src/lib/localeText");
+const { translateUiText } = require("../src/lib/locale");
+const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof import("../screen-ui/src/navigation");
+const { deriveHostedTrialStatus } = require("../src/features/settings/useHostedTrialStatus") as typeof TrialHookModule;
+const { TrialStatusCard, MobileTrialPill } = require("../src/ui/TrialStatusCard") as typeof TrialCardModule;
+const navAdapter = { navigate: () => undefined, href: (h: string) => h, modifiedClicks: "browser" as const };
+
+function assert(cond: boolean, message: string): void {
+  if (!cond) throw new Error(`trialUpgradeUi: ${message}`);
+}
+
+const baseSnapshot: HostedBillingSnapshot = {
+  canManage: true,
+  role: "owner",
+  manageUrl: null,
+  workspace: { id: "ws_1", name: "N1 Warehouse", nameZh: null, slug: "n1-ws" },
+  receivable: "0.000000",
+  account: {
+    company: { name: "N1 Warehouse" },
+    balance: { amount: "5.000000", currency: "USD", low: false, zero: false, includedAmount: "5.000000", refillAmount: "0.000000" },
+    plan: null,
+    links: { account: "https://app-v2.agenticos.hk/billing" },
+    packs: [],
+    trial: {
+      status: "active",
+      startedAt: "2026-12-01T00:00:00Z",
+      deadlineAt: "2026-12-15T00:00:00Z",
+      credit: "5.000000",
+      tokenCap: 1_000_000,
+      tokensUsed: 380_000,
+    },
+    usageSummary: {
+      mode: "trial",
+      cycle: { usedPercent: 38, remainingPercent: 62, resetsAt: "2026-12-15T00:00:00Z" },
+      extra: { hasReserve: false, poolRemainingPercent: 0, poolUsedPercent: 0, status: "none" },
+      denominatorBasis: "trial",
+    },
+  },
+  offer: null,
+  usage: { rows: [], cursor: null },
+};
+
+const now = Date.parse("2026-12-04T00:00:00Z");
+
+// 1. Active non-urgent trial (38% used, 11d left)
+const active = deriveHostedTrialStatus(baseSnapshot, now);
+assert(active !== null && active.usedPercent === 38 && active.daysLeft === 11 && !active.urgent && !active.exhausted, "active trial state");
+
+// 2. Urgent when >= 75% used
+const urgentUsage = deriveHostedTrialStatus({
+  ...baseSnapshot,
+  account: {
+    ...baseSnapshot.account!,
+    trial: { ...baseSnapshot.account!.trial!, tokensUsed: 780_000 },
+  },
+}, now);
+assert(urgentUsage !== null && urgentUsage.usedPercent === 78 && urgentUsage.urgent && !urgentUsage.exhausted, "78% triggers urgent");
+
+// 3. Urgent when <= 3 days left even if usage is low
+const urgentDays = deriveHostedTrialStatus(baseSnapshot, Date.parse("2026-12-12T12:00:00Z"));
+assert(urgentDays !== null && urgentDays.daysLeft === 3 && urgentDays.urgent && !urgentDays.exhausted, "3d left triggers urgent");
+
+// 4. Exhausted when status expired
+const expired = deriveHostedTrialStatus({
+  ...baseSnapshot,
+  account: {
+    ...baseSnapshot.account!,
+    trial: { ...baseSnapshot.account!.trial!, status: "expired" },
+  },
+}, now);
+assert(expired !== null && expired.exhausted && expired.urgent, "expired trial marks exhausted");
+
+// 5. Paid active subscription returns null
+const paid = deriveHostedTrialStatus({
+  ...baseSnapshot,
+  account: {
+    ...baseSnapshot.account!,
+    plan: { name: "Basic", status: "active" },
+  },
+}, now);
+assert(paid === null, "active paid subscription hides trial surface");
+
+// 6. Card & Mobile pill render cleanly in zh-TW with deep-link to ?open=plans
+const cardHtml = renderToStaticMarkup(
+  createElement(
+    NavigationProvider,
+    {
+      adapter: navAdapter,
+      children: createElement(
+        LocaleTextProvider,
+        { value: (s: string) => translateUiText(s, "zh-TW") },
+        createElement(TrialStatusCard, { status: urgentUsage! }),
+      ),
+    },
+  ),
+);
+assert(cardHtml.includes('href="/settings/account?open=plans"'), "card deep-links to ?open=plans");
+assert(cardHtml.includes("已用 78%") && cardHtml.includes("尚餘 11 天") && cardHtml.includes("升級方案 →"), "card renders localized zh-TW trial copy");
+
+const pillHtml = renderToStaticMarkup(
+  createElement(
+    NavigationProvider,
+    {
+      adapter: navAdapter,
+      children: createElement(
+        LocaleTextProvider,
+        { value: (s: string) => translateUiText(s, "zh-TW") },
+        createElement(MobileTrialPill, { status: expired! }),
+      ),
+    },
+  ),
+);
+assert(pillHtml.includes('href="/settings/account?open=plans"'), "mobile pill deep-links to ?open=plans");
+assert(pillHtml.includes("額度已用完 · 升級"), "mobile pill shows localized exhausted copy");
+
+console.log("trialUpgradeUi checks passed");

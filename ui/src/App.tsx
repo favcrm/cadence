@@ -30,7 +30,9 @@ import { wikiHidesChatCanvas } from "./features/wiki/paths";
 import { documentsNavHidden, documentsProbe } from "./features/documents/documentsProbe";
 import { documentsViewer } from "./features/documents/documentsAccess";
 import { parseHostedWorkspaces } from "./features/settings/accountDisplay";
-import { isPersonalOwnerSession, settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
+import { isPersonalOwnerSession, offersBilling, settingsLabel, settingsNavGroups, settingsRedirect } from "./features/settings/settingsNav";
+import { useHostedTrialStatus } from "./features/settings/useHostedTrialStatus";
+import { MobileTrialPill, TrialStatusCard } from "./ui/TrialStatusCard";
 import { useHostedTemplatePendingCount } from "./features/templates/HostedTemplateReview";
 import type { DocumentFollowUpState } from "./features/home/NeedsRail";
 import { countNonLegacyRequests } from "./features/decisions/stagedWrite";
@@ -526,6 +528,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     requestAnimationFrame(() => sidebarCollapseRef.current?.focus());
   };
   const [accountOpen, setAccountOpen] = useState(false);
+  const trialStatus = useHostedTrialStatus(meta, route.screen === "settings" ? 1 : 0);
+  const canUpgradeBilling = offersBilling(meta);
   // Hosted Worker builds do not identify the UI. Only the UI manifest can
   // confirm a hosted update; native boards can also use the stream stamp.
   const [nativeStaleBuild, setNativeStaleBuild] = useState<string | null>(null);
@@ -1569,6 +1573,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         projectsError={projectsState.status === "failed" ? projectsState.error : null}
         signedIn={meta?.signed_in ?? null}
         accountOpen={accountOpen}
+        trialBanner={trialStatus ? <TrialStatusCard status={trialStatus} /> : undefined}
         recovery={
           <div className="flex flex-wrap items-center gap-1">
             <button type="button" onClick={refresh} className="header-icon text-ink-400" aria-label={t("Refresh board")} title={t("Refresh board")}>
@@ -1650,6 +1655,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               onOpenIssue={openHomeWork}
             />
           )}
+          {trialStatus !== null && <MobileTrialPill status={trialStatus} />}
           <div className="app-header-utilities ml-auto flex items-center gap-1 shrink-0">
             <StatusChips
               variant="header"
@@ -1717,7 +1723,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
                 )}
               </StatusChips>
             </div>
-            {meta?.signed_in === true && <div className="mt-3 border-t border-ink-700 pt-2" onClick={(event) => { if ((event.target as Element).closest("a")) closeMenu(); }}><AccountMenu
+            {meta?.signed_in === true && <div className="mt-3 border-t border-ink-700 pt-2" onClick={(event) => { if ((event.target as Element).closest("a")) closeMenu(); }}>
+              {trialStatus !== null && <TrialStatusCard status={trialStatus} onNavigate={closeMenu} />}
+              <AccountMenu
               meta={meta}
               onChange={refresh}
               footer={accountFooter}
@@ -1796,6 +1804,8 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             resolveAppPath={resolveAppPath}
             streamHealthy={streamHealthy}
             workspaceEmpty={workspaceEmpty}
+            canUpgrade={canUpgradeBilling}
+            trialStatus={trialStatus}
             setupNotice={
               <SetupNudge
                 readOnly={meta ? boardReadOnly : null}

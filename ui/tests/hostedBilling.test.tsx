@@ -671,7 +671,44 @@ async function run(): Promise<void> {
   );
   await unmount();
 
-  // 8. 404 graceful degradation
+  // 8. ?open=plans auto-opens the subscription plans modal for trial users and promotes primary button
+  nextBillingStatus = 200;
+  nextBillingPayload = {
+    ...syntheticSnapshot,
+    account: {
+      ...syntheticSnapshot.account,
+      plan: null,
+      trial: {
+        status: "active",
+        startedAt: "2026-12-01T00:00:00Z",
+        deadlineAt: "2026-12-15T00:00:00Z",
+        credit: "5.000000",
+        tokenCap: 1000000,
+        tokensUsed: 380000,
+      },
+      usageSummary: {
+        mode: "trial" as const,
+        cycle: { usedPercent: 38, remainingPercent: 62, resetsAt: "2026-12-15T00:00:00Z" },
+        extra: { hasReserve: false, poolRemainingPercent: 0, poolUsedPercent: 0, status: "none" as const },
+        denominatorBasis: "trial" as const,
+      },
+    },
+  };
+  win.history.replaceState({}, "", "/settings/account?open=plans");
+  unmount = await mountView(() =>
+    waitForDom(
+      React.act,
+      host,
+      () => Boolean(host.querySelector('[data-testid="billing-plans-modal"]')),
+      "?open=plans auto-opens plans modal",
+    ),
+  );
+  const trialChooseBtn = host.querySelector("#billing-open-plans");
+  assert(Boolean(trialChooseBtn), "Choose plan button exists for trial");
+  assert(!win.location.search.includes("open=plans"), "?open=plans query param is cleaned after opening");
+  await unmount();
+
+  // 9. 404 graceful degradation
   nextBillingStatus = 404;
   nextBillingPayload = { error: { code: "not_found", message: "Not found" } };
   unmount = await mountView(() =>

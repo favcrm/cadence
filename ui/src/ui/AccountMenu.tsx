@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { closeSession } from "../features/auth/session";
+import { offersBilling } from "../features/settings/settingsNav";
 import type { Meta } from "../lib/types";
 import { useLocale } from "../lib/locale";
 import { IconChevron } from "./icons";
@@ -127,6 +128,11 @@ export default function AccountMenu({
             </div>
           </div>
           <div className="my-1 border-t border-ink-700" />
+          {offersBilling(meta) && (
+            <Link href="/settings/account" onClick={() => setOpen(false)} className="block rounded-md px-2.5 py-2 text-secondary text-ink-200 hover:bg-ink-800">
+              {t("Billing")}
+            </Link>
+          )}
           {(meta.hosted === true || meta.session?.origin === "public") && meta.settings_sections?.includes("support") && (
             <Link href="/settings/support" onClick={() => setOpen(false)} className="block rounded-md px-2.5 py-2 text-secondary text-ink-200 hover:bg-ink-800">
               {t("Technical support")}
