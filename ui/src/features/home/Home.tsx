@@ -112,13 +112,13 @@ import {
   type ThreadItem,
 } from "./thread";
 
-const EXAMPLES = [
+export const EXAMPLES = [
   "Plan a small feature for one of my projects and show me the tickets before anyone starts.",
   "What is every agent working on right now, and is anything stuck?",
   "Summarise what changed on the tracker since yesterday.",
 ];
 
-const DAY0_EXAMPLES = [
+export const DAY0_EXAMPLES = [
   "Learn our company background and propose a draft for global/COMPANY.md.",
   "Help me set up my first project and break down the initial milestones.",
   "Draft a weekly operating plan for my team and turn the key tasks into tickets.",
@@ -430,7 +430,7 @@ function NotStarted({ status, hosted }: { status: MasterStatus; hosted: boolean 
   );
 }
 
-function Examples({
+export function Examples({
   onPick,
   disabled,
   workspaceEmpty = false,
@@ -451,7 +451,7 @@ function Examples({
           <button
             key={ex}
             disabled={disabled}
-            onClick={() => onPick(ex)}
+            onClick={() => onPick(t(ex))}
             className="text-left px-3 py-2 rounded border border-ink-700 text-secondary text-ink-200 hover:border-accent/60 hover:text-accent disabled:opacity-50 disabled:hover:border-ink-700 disabled:hover:text-ink-200"
           >
             {t(ex)}
