@@ -196,11 +196,12 @@ pub type SpawnWorkerFn =
     Arc<dyn Fn(&SpawnSpec, &Path, &SpawnClaim<'_>) -> Result<(String, String)> + Send + Sync>;
 pub type ResumeWorkerFn =
     Arc<dyn Fn(&ResumeSpec, &str, &Path, &str, bool) -> Result<String> + Send + Sync>;
+pub type SendKickoffFn = Arc<dyn Fn(&Kickoff<'_>, Value) -> Result<Value> + Send + Sync>;
 pub type KickoffFn = Arc<dyn Fn(&Kickoff<'_>) + Send + Sync>;
 pub type TerminalFn = Arc<dyn Fn(&str, Option<&ReviewClaim>) + Send + Sync>;
 
 pub struct EventRuntime {
-    pub send: Arc<dyn Fn(Value) -> Result<Value> + Send + Sync>,
+    pub send: SendKickoffFn,
     pub snapshot: Arc<dyn Fn(&WorkspaceBinding) -> RunnerRuntimeSnapshot + Send + Sync>,
     pub spawn_worker: SpawnWorkerFn,
     pub resume_worker: ResumeWorkerFn,
@@ -1133,29 +1134,8 @@ pub fn run(
                     let mut http = guarded_http(&target, &lifetime)?;
                     let mut coord = guarded_http(&target, &lifetime)?.into_coordinator()?;
                     coord.delivery_guard = Some(lifetime.clone());
-                    let send = Arc::clone(&runtime.send);
-                    let on_kickoff = Arc::clone(&runtime.on_kickoff);
                     let mut deliver = |kickoff: &Kickoff| {
-                        let adapter_for_alias =
-                            binding.adapter_for(kickoff.alias).map(str::to_string);
-                        let sent = super::delivery::deliver_kickoff_with_adapter(
-                            &target,
-                            &state,
-                            kickoff,
-                            30,
-                            &|| adapter_for_alias.clone(),
-                            &|params| {
-                                if !lifetime() {
-                                    return Err(Error::busy_coded(
-                                        "binding_cancelled",
-                                        "workspace binding stopped or changed",
-                                    ));
-                                }
-                                send(params)
-                            },
-                        )?;
-                        on_kickoff(kickoff);
-                        Ok(sent)
+                        deliver_event_kickoff(&state, &binding, &runtime, &lifetime, kickoff)
                     };
                     let _pass = assignment_pass.lock().unwrap_or_else(|e| e.into_inner());
                     process(
@@ -1270,7 +1250,9 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
                         "local staged review spawn requires a profile_id",
                     )
                 })?;
-                optional_reviewer_auth_dir(state, &binding.org, profile_id)?;
+                if spec.review_role.is_none() {
+                    optional_reviewer_auth_dir(state, &binding.org, profile_id)?;
+                }
             }
             let active_lanes = (runtime.snapshot)(binding).active_spawn_lanes;
             let repo_root = authorize_spawn_locally(binding.spawn_policy(), spec, active_lanes)?;
@@ -1382,6 +1364,98 @@ fn reconcile_reviews(
     }
 }
 
+fn invalidates_claim(event: &Value, id: &str, generation: u64) -> bool {
+    event["type"] == "assignment_changed"
+        && event["assignment_id"] == id
+        && event["generation"].as_u64().is_some_and(|new| {
+            new > generation
+                || (new == generation
+                    && matches!(
+                        event["state"].as_str(),
+                        Some("result" | "failed" | "cancelled")
+                    ))
+        })
+}
+
+// The event is already sufficient to *remove* authority. A failed or stale GET
+// must neither extend this claim nor revoke a replacement that superseded it.
+fn revoke_invalidated_review(
+    event: &Value,
+    owners: &mut BTreeMap<String, ReviewClaim>,
+    on_terminal: &dyn Fn(&str, Option<&ReviewClaim>),
+) {
+    if let Some(id) = event["assignment_id"].as_str() {
+        if let Some(owner) = owners.get(id) {
+            if invalidates_claim(event, id, owner.generation) {
+                on_terminal(id, Some(owner));
+                owners.remove(id);
+            }
+        }
+    }
+}
+
+// Serialize only the final local enqueue with inbox persistence, not the
+// network call or worker startup. The socket ACK follows that persistence.
+fn send_if_current(
+    state: &Path,
+    binding: &WorkspaceBinding,
+    kickoff: &Kickoff,
+    send: impl FnOnce() -> Result<Value>,
+) -> Result<Value> {
+    let _lock = inbox_lock(state)?;
+    let inbox = load_inbox(state, binding)?;
+    if inbox
+        .entries
+        .iter()
+        .any(|event| invalidates_claim(event, kickoff.assignment_id, kickoff.generation))
+    {
+        return Err(Error::invalid(
+            "fenced",
+            "review invalidated before delivery",
+        ));
+    }
+    send()
+}
+
+fn deliver_event_kickoff(
+    state: &Path,
+    binding: &WorkspaceBinding,
+    runtime: &EventRuntime,
+    lifetime: &Arc<dyn Fn() -> bool + Send + Sync>,
+    kickoff: &Kickoff,
+) -> Result<Value> {
+    let check_binding = || {
+        if !lifetime() {
+            return Err(Error::busy_coded(
+                "binding_cancelled",
+                "workspace binding stopped or changed",
+            ));
+        }
+        Ok(())
+    };
+    check_binding()?;
+    let sent = super::delivery::deliver_kickoff_with_adapter(
+        &binding.target(),
+        state,
+        kickoff,
+        30,
+        &|| binding.adapter_for(kickoff.alias).map(str::to_string),
+        &|params| {
+            let send = || {
+                check_binding()?;
+                (runtime.send)(kickoff, params)
+            };
+            if kickoff.review.is_some() {
+                send_if_current(state, binding, kickoff, send)
+            } else {
+                send()
+            }
+        },
+    )?;
+    (runtime.on_kickoff)(kickoff);
+    Ok(sent)
+}
+
 fn session(
     state: &Path,
     registration: SessionRegistration<'_>,
@@ -1421,35 +1495,8 @@ fn session(
         inbox.selected_operation = binding.resume_operation.clone();
         atomic(&binding.inbox_path(state), &inbox)?;
     }
-    let send = Arc::clone(&runtime.send);
-    let on_kickoff = Arc::clone(&runtime.on_kickoff);
-    let mut deliver = |kickoff: &Kickoff| {
-        if !lifetime() {
-            return Err(Error::busy_coded(
-                "binding_cancelled",
-                "workspace binding stopped or changed",
-            ));
-        }
-        let adapter_for_alias = binding.adapter_for(kickoff.alias).map(str::to_string);
-        let sent = super::delivery::deliver_kickoff_with_adapter(
-            &target,
-            state,
-            kickoff,
-            30,
-            &|| adapter_for_alias.clone(),
-            &|params| {
-                if !lifetime() {
-                    return Err(Error::busy_coded(
-                        "binding_cancelled",
-                        "workspace binding stopped or changed",
-                    ));
-                }
-                send(params)
-            },
-        )?;
-        on_kickoff(kickoff);
-        Ok(sent)
-    };
+    let mut deliver =
+        |kickoff: &Kickoff| deliver_event_kickoff(state, binding, runtime, lifetime, kickoff);
     if !inbox.initialized {
         let _pass = assignment_pass.lock().unwrap_or_else(|e| e.into_inner());
         if inbox.recovery_watermark.is_none() {
@@ -1674,9 +1721,11 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
                 event["state"].as_str(),
                 Some("result" | "failed" | "cancelled" | "blocked" | "queued" | "waiting")
             ) {
-                // A review is released by exact claim after HTTPS readback.
                 (runtime.on_terminal)(id, None);
             }
+            let mut owners = (runtime.snapshot)(binding).reviews;
+            owners.retain(|key, _| key == id);
+            revoke_invalidated_review(&event, &mut owners, runtime.on_terminal.as_ref());
             coord.with_ledger(|ledger| {
                 for attempt in ledger
                     .attempts
@@ -1704,8 +1753,6 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
                 }
                 Ok(())
             })?;
-            let mut owners = (runtime.snapshot)(binding).reviews;
-            owners.retain(|key, _| key == id);
             let path = format!("{}/{id}", coord.base());
             let reply = coord.http.send("GET", &path, None)?;
             let mut rows = match reply.status {
@@ -1967,6 +2014,109 @@ mod record_event_tests {
         full.entries = vec![json!({}); INBOX_LIMIT];
         assert!(record_event(&mut full, json!({"type": "x"}), 5, true).is_err());
         assert_eq!(full.cursor, 4);
+    }
+
+    // Independent acceptance for the persisted event fence and claim custody.
+    #[test]
+    fn cad3199_persisted_cancellation_fences_kickoff_but_stale_event_does_not() {
+        use std::cell::Cell;
+        let dir = tempfile::tempdir().unwrap();
+        let binding: WorkspaceBinding = serde_json::from_value(json!({
+            "version": 1, "org": "example", "organization_id": "ws_1",
+            "endpoint": "https://example.test", "subject_id": "usr_1",
+            "issuer": "https://issuer.test",
+            "runner_id": "lri_00000000-0000-4000-8000-000000000001",
+            "agents": [], "connected": true, "lane_name": null,
+            "default_alias": null, "resume_operation": null
+        }))
+        .unwrap();
+        let kickoff = Kickoff {
+            alias: "worker",
+            issue_id: "CAD-1",
+            assignment_id: "hla_test",
+            worktree: "/absent",
+            message_id: "message",
+            claim_id: "claim",
+            generation: 3,
+            organization_id: "ws_1",
+            audience: "https://example.test",
+            subject_id: Some("usr_1"),
+            issuer: Some("https://issuer.test"),
+            profile_id: None,
+            action: "dispatch",
+            note: None,
+            review: None,
+            task_bundle: None,
+        };
+        for (generation, state, allowed) in [
+            (2, "cancelled", true),
+            (3, "cancelled", false),
+            (4, "running", false),
+        ] {
+            let mut saved = inbox(0);
+            let event = json!({
+                "seq": 1, "type": "assignment_changed", "assignment_id": "hla_test",
+                "generation": generation, "state": state
+            });
+            assert!(record_event(&mut saved, event, 1, true).unwrap());
+            atomic(&binding.inbox_path(dir.path()), &saved).unwrap();
+            let called = Cell::new(false);
+            let result = send_if_current(dir.path(), &binding, &kickoff, || {
+                called.set(true);
+                Ok(json!({"delivered": true}))
+            });
+            assert_eq!(
+                called.get(),
+                allowed,
+                "generation={generation} state={state}"
+            );
+            assert_eq!(
+                result.is_ok(),
+                allowed,
+                "generation={generation} state={state}"
+            );
+        }
+    }
+
+    #[test]
+    fn cad3199_terminal_events_revoke_exact_claim_without_readback() {
+        use std::cell::RefCell;
+        let id = "hla_test";
+        let successor = ReviewClaim {
+            generation: 3,
+            claim_id: "claim-3".into(),
+        };
+        for (generation, state, should_revoke) in [
+            (2, "cancelled", false),
+            (3, "cancelled", true),
+            (3, "result", true),
+            (4, "running", true),
+        ] {
+            let mut owners = BTreeMap::from([(id.to_string(), successor.clone())]);
+            let released = RefCell::new(Vec::new());
+            revoke_invalidated_review(
+                &json!({
+                    "type": "assignment_changed", "assignment_id": id,
+                    "generation": generation, "state": state
+                }),
+                &mut owners,
+                &|released_id, claim| {
+                    released
+                        .borrow_mut()
+                        .push((released_id.to_string(), claim.cloned()));
+                },
+            );
+            if should_revoke {
+                assert_eq!(
+                    *released.borrow(),
+                    vec![(id.to_string(), Some(successor.clone()))]
+                );
+                assert!(!owners.contains_key(id));
+            } else {
+                assert!(released.borrow().is_empty());
+                assert_eq!(owners.get(id), Some(&successor));
+            }
+        }
     }
 
     #[test]

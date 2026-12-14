@@ -86,6 +86,56 @@ fn archive_expected_revs(params: &Value) -> Result<Vec<(String, i64)>> {
 impl Shared {
     // ---- dispatch ----
 
+    // Refresh only a daemon-issued slot. The caller chooses neither the
+    // message nor the claim and never receives the member's login.
+    fn rpc_hosted_review_refresh(&self, params: &Value, peer_pid: u32) -> Result<Value> {
+        let refused = || Error::rejected("a live assigned OMP reviewer is required");
+        if !params
+            .as_object()
+            .is_some_and(|fields| fields.len() == 1 && fields.contains_key("org"))
+        {
+            return Err(Error::rejected("hosted review refresh accepts only org"));
+        }
+        let org = required_str(params, "org")?;
+        let Caller::Agent(verified) = self.caller_identity(peer_pid)? else {
+            return Err(refused());
+        };
+        let agent = &verified.agent;
+        let role = agent
+            .params
+            .as_ref()
+            .and_then(|p| p["omp_review_role"].as_str())
+            .ok_or_else(refused)?;
+        if agent.role != "reviewer" || agent.provider != "omp" || agent.endpoint_kind != "managed" {
+            return Err(refused());
+        }
+        let held = self.store.held_turns(&agent.alias)?;
+        let [message] = held.as_slice() else {
+            return Err(refused());
+        };
+        if !self.store.agent_reads_message(message, &agent.alias)?
+            || !self.is_active_review_turn(&agent.alias, &message.id)
+        {
+            return Err(refused());
+        }
+        let bound = crate::local_assignment::reporting::hosted_binding_target(
+            &self.state_dir,
+            &message.id,
+        )?
+        .ok_or_else(refused)?;
+        if bound.org != org
+            || bound.work_kind.as_deref() != Some("review")
+            || bound.omp_review_role.as_deref() != Some(role)
+        {
+            return Err(refused());
+        }
+        crate::local_assignment::reporting::refresh_review_credential(
+            &self.state_dir,
+            &message.id,
+        )?;
+        Ok(json!({"ok": true}))
+    }
+
     /// The socket peer's `SO_PEERCRED` pid binds slot and approval-answer
     /// caller identity; clients cannot supply this identity. Every
     /// answer leaves through [`Self::withhold_turn_tokens`] (CAD-375).
@@ -332,6 +382,7 @@ impl Shared {
                     )),
                 }
             }
+            "hosted_review_refresh" => self.rpc_hosted_review_refresh(params, peer_pid),
             "hosted_local_agent_connect"
             | "hosted_local_agent_disconnect"
             | "hosted_local_agent_observe" => self.rpc_hosted_local_agent(method, params, peer_pid),

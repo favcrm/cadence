@@ -9110,6 +9110,92 @@ mod agent_credential_acceptance {
     }
 
     #[test]
+    fn isolated_review_refreshes_in_daemon_and_uses_only_its_claim_for_diff_and_submit() {
+        use std::os::unix::net::UnixListener;
+        let mut board = board();
+        board.agent_call = (
+            200,
+            json!({"review": {
+                "reviewId": "review-1", "decision": "approve", "report": "ok",
+                "head_sha": "head", "base_sha": "base"
+            }}),
+        );
+        let mut s = session(board, 5);
+        let state = s._root.path().join("worker-state");
+        let empty = s._root.path().join("worker-auth");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::create_dir(&empty).unwrap();
+        let listener = UnixListener::bind(state.join("cadence.sock")).unwrap();
+        let target = s.target.clone();
+        let path = s.slot.path.clone();
+        let trusted_dir = s.dir.clone();
+        let daemon = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(socket.try_clone().unwrap())
+                .read_line(&mut request)
+                .unwrap();
+            let request: Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(request["method"], "hosted_review_refresh");
+            assert_eq!(request["params"], json!({"org": ORG}));
+            let slot = AgentSlot::new(path, &target, ASSIGNMENT.into(), CLAIM.into(), 1);
+            refresh_review_cache(
+                &slot,
+                &target,
+                &trusted_dir,
+                Instant::now() + Duration::from_secs(10),
+            )
+            .unwrap();
+            writeln!(socket, "{}", crate::proto::ok(json!({"ok": true}))).unwrap();
+        });
+        s.slot = AgentSlot::new(
+            s.slot.path.clone(),
+            &s.target,
+            ASSIGNMENT.into(),
+            CLAIM.into(),
+            1,
+        )
+        .with_review_refresh(state);
+        s.dir = empty.clone();
+        s.send(true, "review_diff", json!({"review_id": "review-1"}))
+            .unwrap();
+        s.send(
+            true,
+            "review_submit",
+            json!({"review_id": "review-1", "decision": "approve", "report": "ok"}),
+        )
+        .unwrap();
+        daemon.join().unwrap();
+        assert_eq!(
+            s.trail(),
+            vec![
+                step("agent-credential", "login"),
+                step("authorize", "agent"),
+                step("call", "agent"),
+                step("authorize", "agent"),
+                step("call", "agent"),
+            ]
+        );
+        assert!(std::fs::read_dir(empty).unwrap().next().is_none());
+        let wrong = AgentSlot::new(
+            s.slot.path.clone(),
+            &s.target,
+            ASSIGNMENT.into(),
+            "hlc_wrong".into(),
+            1,
+        );
+        assert!(super::super::agent_credential::bearer(
+            &wrong,
+            &s.target,
+            &s.dir,
+            Instant::now() + Duration::from_secs(5),
+            &|_| {},
+            false
+        )
+        .is_err());
+    }
+
+    #[test]
     fn a_board_without_the_mint_keeps_the_login_with_one_line() {
         for (status, body) in [
             (404, json!({"ok": false, "code": "not_found"})),

@@ -2551,6 +2551,33 @@ impl<H: CoordHttp> Coordinator<H> {
                         Error::rejected("local target alias is missing"),
                     ));
                 };
+            // Opening OMP can take longer than a board-side cancellation.
+            // A local reservation is not authority to start a stale review.
+            if current
+                .spawn
+                .as_ref()
+                .is_some_and(|s| s.review_role.is_some())
+            {
+                let path = format!("{}/{}", self.base(), current.assignment_id);
+                let reply = self.exchange("GET", &path, None)?;
+                let live = self.parse_owned(&reply)?;
+                if !live.is_pinned_review()
+                    || live.assignment_id != current.assignment_id
+                    || live.issue_id != current.issue_id
+                    || live.spawn != current.spawn
+                    || live.state != "running"
+                    || live.target != current.target
+                    || live.generation != current.generation
+                    || live.claim_id != current.claim_id
+                    || live.client_agent_id != current.client_agent_id
+                    || live.profile_id != current.profile_id
+                {
+                    return Err(Error::invalid(
+                        "fenced",
+                        "OMP review changed during startup",
+                    ));
+                }
+            }
             self.with_ledger(|ledger| {
                 guard_review_handoff(ledger, &current, &message_id)?;
                 for attempt in ledger.attempts.values_mut() {
@@ -2572,6 +2599,7 @@ impl<H: CoordHttp> Coordinator<H> {
                         .as_deref()
                         .map(|review_id| reporting::ReviewKickoffMeta {
                             review_id: review_id.to_string(),
+                            omp_review_role: spec.review_role.clone(),
                             harness: spec.provider.clone(),
                             slot: spec.slot.clone(),
                             target: spec.target.clone(),

@@ -752,10 +752,33 @@ fn hosted_assignment_target(
     if bound.org != selector {
         return Err(managed_org_refused());
     }
+    if bound.work_kind.as_deref() == Some("review") && bound.omp_review_role.is_some() {
+        let credential_path = cadence_ops::local_assignment::reporting::agent_credential_path(
+            state_dir,
+            &message_id,
+        )?;
+        let target = cadence_agent::remote_cli::RemoteTarget {
+            identity: Some(cadence_agent::remote_cli::CliIdentityPin {
+                subject_id: bound.subject_id,
+                issuer: bound.issuer,
+            }),
+            org: bound.org,
+            endpoint: bound.endpoint,
+            org_id: bound.organization_id,
+        };
+        cadence_agent::remote_cli::bind_managed_session(
+            cadence_agent::remote_cli::AgentSlot::new(
+                credential_path,
+                &target,
+                bound.assignment_id,
+                bound.claim_id,
+                bound.generation,
+            )
+            .with_review_refresh(state_dir.to_path_buf()),
+        );
+        return Ok(target);
+    }
     if bound.work_kind.as_deref() == Some("review") {
-        // Legacy enrolled reviewer auth (`CAD-3010`): if CADENCE_AUTH_DIR is
-        // explicitly set to a directory holding an enrolled `cli-<org>.json`
-        // (and not the daemon's `empty-auth` isolation dir), keep using it.
         if let Some(env_dir) = std::env::var_os("CADENCE_AUTH_DIR").filter(|v| !v.is_empty()) {
             let env_path = PathBuf::from(env_dir);
             let enrolled_file = env_path.join(format!("cli-{}.json", bound.org));
@@ -775,15 +798,10 @@ fn hosted_assignment_target(
                 return Ok(target);
             }
         }
-        // Zero-enrollment `review-scoped-credential` (`CAD-3030`): bind a
-        // fail-closed AgentSlot pinned to this review assignment using the
-        // member's login solely to mint the scoped `hct_*` credential.
         let credential_path = cadence_ops::local_assignment::reporting::agent_credential_path(
             state_dir,
             &message_id,
         )?;
-        let (assignment_id, claim_id, generation) =
-            (bound.assignment_id, bound.claim_id, bound.generation);
         let target = cadence_agent::remote_cli::RemoteTarget {
             identity: Some(cadence_agent::remote_cli::CliIdentityPin {
                 subject_id: bound.subject_id,
@@ -805,9 +823,9 @@ fn hosted_assignment_target(
             cadence_agent::remote_cli::AgentSlot::new(
                 credential_path,
                 &target,
-                assignment_id,
-                claim_id,
-                generation,
+                bound.assignment_id,
+                bound.claim_id,
+                bound.generation,
             )
             .with_require_agent(Some(mint_dir)),
         );
@@ -2744,6 +2762,7 @@ pub(super) mod tests {
                     ),
                     brief: None,
                     profile_id: Some("ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba".into()),
+                    omp_review_role: None,
                 },
             ),
             task_bundle: None,
@@ -2775,6 +2794,38 @@ pub(super) mod tests {
         assert_eq!(
             slot.mint_auth_dir.as_deref(),
             Some(env.home.path().join("config/cadence/remote-auth").as_path())
+        );
+        // A role-bound review must ignore even an existing enrollment and
+        // settle without the member login in the isolated worker HOME.
+        let binding = dir.join("hosted-assignments/msg-rev.bind");
+        let mut value: Value = serde_json::from_slice(&std::fs::read(&binding).unwrap()).unwrap();
+        value["omp_review_role"] = json!("reviewer");
+        std::fs::write(&binding, serde_json::to_vec(&value).unwrap()).unwrap();
+        std::fs::write(
+            empty_auth.join("cli-acme.json"),
+            b"not an enrolled credential",
+        )
+        .unwrap();
+        std::fs::remove_file(
+            env.home
+                .path()
+                .join("config/cadence/remote-auth/cli-acme.json"),
+        )
+        .unwrap();
+        let server = serve_show(&dir, json!([hosted_message("msg-rev", "running")]), 3_000);
+        let Resolved::Remote(target) = resolve(Some("acme"), None, None).unwrap() else {
+            panic!("expected remote target");
+        };
+        server.join().unwrap();
+        let slot = cadence_agent::remote_cli::bound_session().unwrap();
+        assert!(slot.require_agent);
+        assert_eq!(slot.review_refresh_state.as_deref(), Some(dir.as_path()));
+        assert!(slot.mint_auth_dir.is_none());
+        assert_eq!(target.org_id, "ws_binding");
+        assert_refused(
+            &dir,
+            json!([hosted_message("msg-rev", "running")]),
+            "wrong-org",
         );
         std::env::remove_var("CADENCE_AUTH_DIR");
         cadence_agent::remote_cli::unbind_managed_session();

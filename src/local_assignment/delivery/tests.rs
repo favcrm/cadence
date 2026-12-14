@@ -576,6 +576,7 @@ fn cad3030_review_and_worker_task_bundle_render_sections_and_harness() {
         target: Some("pr:favcrm/cadence#1@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
         brief: Some("Check spec".into()),
         profile_id: Some("ap_rev".into()),
+        omp_review_role: None,
     });
     ko.task_bundle = Some(bundle);
 
@@ -594,6 +595,8 @@ fn cad3030_review_and_worker_task_bundle_render_sections_and_harness() {
     )
     .unwrap();
     let prompt = delivered.lock().unwrap().clone();
+    ko.review.as_mut().unwrap().omp_review_role = Some("reviewer".into());
+    assert!(crate::local_assignment::reporting::stored_kickoff_text(&state_dir, &ko).is_err());
     assert!(prompt.contains("--harness agy"), "{prompt}");
     assert!(
         prompt.contains("issue review submit revjob_00000000-0000-4000-8000-000000000099"),

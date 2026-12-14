@@ -4,9 +4,9 @@
 //! Shared control state and RPC/auth dispatch remain in the daemon root.
 
 use super::{
-    epoch_secs, fmt_duration, format_unknown_fence, gate_backoff, AgentCtl, ContextDelivery,
-    Lifecycle, Notify, Shared, StallWatch, AUTO_RESUME_EVENT, AUTO_STOP_MARKER_KINDS,
-    UNKNOWN_GENERIC_REASON,
+    epoch_secs, fmt_duration, format_unknown_fence, gate_backoff, required_str, AgentCtl,
+    ContextDelivery, Lifecycle, Notify, ReviewTurnGrant, Shared, StallWatch, AUTO_RESUME_EVENT,
+    AUTO_STOP_MARKER_KINDS, UNKNOWN_GENERIC_REASON,
 };
 use crate::adapter::{self, registry, AdapterHooks, ProviderAdapter, SettledPoll, TurnResult};
 use crate::error::{Error, Result};
@@ -22,6 +22,92 @@ pub(super) mod snapshots;
 use snapshots::TurnSnapshots;
 
 impl Shared {
+    pub(super) fn is_gateway_review(&self, agent: &Agent) -> bool {
+        agent
+            .params
+            .as_ref()
+            .is_some_and(|p| p.get("omp_review_role").is_some())
+    }
+
+    pub(super) fn reserve_review_turn(&self, alias: &str, message: &str, text: &str) -> Result<()> {
+        let mut lifecycle = self.lifecycle.lock().unwrap();
+        match lifecycle.review_turns.get(alias) {
+            Some(grant) if !grant.consumed && grant.message == message && grant.text == text => {
+                Ok(())
+            }
+            Some(_) => Err(Error::rejected(
+                "OMP reviewer already has an assigned kickoff",
+            )),
+            None => {
+                if self.store.message_exists(message)? {
+                    return Err(Error::rejected(
+                        "OMP reviewer kickoff message already exists",
+                    ));
+                }
+                lifecycle.review_turns.insert(
+                    alias.to_string(),
+                    ReviewTurnGrant {
+                        message: message.to_string(),
+                        text: text.to_string(),
+                        consumed: false,
+                    },
+                );
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn revoke_review_turn(&self, alias: &str) {
+        self.lifecycle.lock().unwrap().review_turns.remove(alias);
+    }
+
+    pub(super) fn is_active_review_turn(&self, alias: &str, message: &str) -> bool {
+        self.lifecycle
+            .lock()
+            .unwrap()
+            .review_turns
+            .get(alias)
+            .is_some_and(|grant| grant.consumed && grant.message == message)
+    }
+
+    pub(super) fn check_review_turn(
+        &self,
+        alias: &str,
+        message: &str,
+        text: &str,
+        consume: bool,
+    ) -> Result<()> {
+        let mut lifecycle = self.lifecycle.lock().unwrap();
+        let grant = lifecycle
+            .review_turns
+            .get_mut(alias)
+            .filter(|grant| !grant.consumed && grant.message == message && grant.text == text)
+            .ok_or_else(|| Error::rejected("OMP reviewer kickoff is not authorized"))?;
+        if consume {
+            grant.consumed = true;
+        }
+        Ok(())
+    }
+
+    pub(super) fn send_hosted_review_kickoff(self: &Arc<Self>, params: &Value) -> Result<Value> {
+        let alias = required_str(params, "alias")?;
+        super::hosted_assignments::refuse_fenced_default(
+            alias,
+            &self.store.agent(alias)?.state,
+            self.store.has_unknown(alias)?,
+        )?;
+        let sender = &|_: &str| Ok(store::Sender::Unattributed);
+        let refuse_steering = &|_: &str| Err(Error::rejected("hosted kickoff cannot steer"));
+        self.send_with_human_expected(
+            params,
+            sender,
+            refuse_steering,
+            None,
+            None,
+            Some(super::messages_rpc::SendBinding::HostedReview),
+        )
+    }
+
     /// Initial submissions and fresh-session retries use the same committed
     /// profile. A provider reset must not discard the actor's current identity.
     fn prompt_with_profile_for_turn(
@@ -986,6 +1072,17 @@ impl Shared {
                         .wait_if_unchanged(ticket, Instant::now() + self.idle_poll);
                 }
                 (Take::Message(message), claim) => {
+                    if self.is_gateway_review(&lane.agent)
+                        && self
+                            .check_review_turn(alias, &message.id, &message.body, false)
+                            .is_err()
+                    {
+                        self.fail_pre_write_message(
+                            &message,
+                            "OMP reviewer kickoff is not authorized",
+                        )?;
+                        continue;
+                    }
                     // A gate refusal requeues the same message, so its
                     // proven render-miss budget must survive the wait. If a
                     // queued row was cancelled while waiting, start the next
@@ -1104,6 +1201,14 @@ impl Shared {
                                     }
                                     shared.wake();
                                 };
+                                if self.is_gateway_review(&lane.agent) {
+                                    self.check_review_turn(alias, &message.id, &message.body, true)
+                                        .map_err(|_| {
+                                            Error::PreWrite(
+                                                "OMP reviewer kickoff is not authorized".into(),
+                                            )
+                                        })?;
+                                }
                                 let first = lane.adapter.run_turn_slotted(
                                     &prompt,
                                     slot.as_deref(),
@@ -1156,6 +1261,13 @@ impl Shared {
                                 )?;
                                 pending_context = context;
                                 pending_member = member_ctx;
+                                if self.is_gateway_review(&lane.agent)
+                                    && !self.is_active_review_turn(alias, &message.id)
+                                {
+                                    return Err(Error::PreWrite(
+                                        "OMP reviewer kickoff is not authorized".into(),
+                                    ));
+                                }
                                 lane.adapter.run_turn_slotted(
                                     &prompt,
                                     slot.as_deref(),

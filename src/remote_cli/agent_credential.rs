@@ -71,6 +71,8 @@ pub struct AgentSlot {
     /// Optional member login directory to mint from when `CADENCE_AUTH_DIR`
     /// is pinned to an empty isolation directory (e.g. `empty-auth`).
     pub mint_auth_dir: Option<PathBuf>,
+    /// Review workers ask the daemon to refresh; they never open member auth.
+    pub review_refresh_state: Option<PathBuf>,
 }
 
 impl AgentSlot {
@@ -92,6 +94,7 @@ impl AgentSlot {
             declined: AtomicBool::new(false),
             require_agent: false,
             mint_auth_dir: None,
+            review_refresh_state: None,
         }
     }
 
@@ -100,6 +103,12 @@ impl AgentSlot {
     pub fn with_require_agent(mut self, mint_auth_dir: Option<PathBuf>) -> Self {
         self.require_agent = true;
         self.mint_auth_dir = mint_auth_dir;
+        self
+    }
+
+    pub fn with_review_refresh(mut self, state: PathBuf) -> Self {
+        self.require_agent = true;
+        self.review_refresh_state = Some(state);
         self
     }
 
@@ -210,6 +219,17 @@ pub(super) fn bearer(
     if let Some(cached) = read_cached(slot, target, at) {
         return Ok(Some((cached, Source::Cached)));
     }
+    if let Some(state) = &slot.review_refresh_state {
+        crate::client::rpc_timeout(
+            state,
+            "hosted_review_refresh",
+            json!({ "org": slot.org }),
+            request_timeout(deadline, std::time::Duration::from_secs(30))?,
+        )?;
+        return read_cached(slot, target, now()?)
+            .map(|credential| Some((credential, Source::Cached)))
+            .ok_or_else(platform_agent_required);
+    }
     let mint_dir = slot.mint_auth_dir.as_deref().unwrap_or(dir);
     match mint(slot, target, mint_dir, deadline)? {
         Minted::Credential(cred) => {
@@ -223,6 +243,22 @@ pub(super) fn bearer(
             }
             Ok(None)
         }
+    }
+}
+
+/// Called only in trusted daemon custody. Never returns a bearer over RPC.
+pub fn refresh_review_cache(
+    slot: &AgentSlot,
+    target: &RemoteTarget,
+    dir: &Path,
+    deadline: Instant,
+) -> Result<()> {
+    if read_cached(slot, target, now()?).is_some() {
+        return Ok(());
+    }
+    match mint(slot, target, dir, deadline)? {
+        Minted::Credential(cred) => write_cache(slot, &cred),
+        Minted::Keep(_) => Err(platform_agent_required()),
     }
 }
 

@@ -30,7 +30,7 @@ impl Shared {
                 ),
             ));
         }
-        let reviewer_auth_dir = if is_review {
+        let reviewer_auth_dir = if is_review && spec.review_role.is_none() {
             let profile_id = spec.profile_id.as_deref().ok_or_else(|| {
                 Error::invalid(
                     "reviewer_profile_missing",
@@ -441,7 +441,7 @@ impl Shared {
                         let send_binding = binding.clone();
                         let default_alias = binding.default_alias().map(str::to_string);
                         let active_for_send = Arc::clone(&active_lanes);
-                        let send = Arc::new(move |params: Value| {
+                        let send: events::SendKickoffFn = Arc::new(move |kickoff, params| {
                             let target_alias = params["alias"].as_str();
                             let allowed_alias = target_alias.is_some_and(|alias| {
                                 default_alias.as_deref() == Some(alias)
@@ -471,6 +471,57 @@ impl Shared {
                                     "binding_cancelled",
                                     "hosted workspace was disconnected or rebound",
                                 ));
+                            }
+                            if let Some(role) = kickoff
+                                .review
+                                .as_ref()
+                                .and_then(|review| review.omp_review_role.as_deref())
+                            {
+                                let bound =
+                                    crate::local_assignment::reporting::hosted_binding_target(
+                                        &shared_send.state_dir,
+                                        kickoff.message_id,
+                                    )?
+                                    .ok_or_else(|| {
+                                        Error::rejected("missing hosted review binding")
+                                    })?;
+                                let text = required_str(&params, "text")?;
+                                if target_alias != Some(kickoff.alias)
+                                    || params["message"] != kickoff.message_id
+                                    || bound.assignment_id != kickoff.assignment_id
+                                    || bound.claim_id != kickoff.claim_id
+                                    || bound.generation != kickoff.generation
+                                    || bound.org != send_binding.org()
+                                    || bound.organization_id != send_binding.organization_id()
+                                    || bound.work_kind.as_deref() != Some("review")
+                                    || bound.omp_review_role.as_deref() != Some(role)
+                                    || crate::local_assignment::reporting::stored_kickoff_text(
+                                        &shared_send.state_dir,
+                                        kickoff,
+                                    )?
+                                    .as_deref()
+                                        != Some(text)
+                                {
+                                    return Err(Error::rejected("hosted review binding changed"));
+                                }
+                                // Reserve and enqueue under the same custody as cancellation.
+                                let lanes =
+                                    active_for_send.lock().unwrap_or_else(|e| e.into_inner());
+                                if !lanes.get(kickoff.assignment_id).is_some_and(|lane| {
+                                    lane.alias == kickoff.alias
+                                        && lane.claim.as_ref().is_some_and(|claim| {
+                                            claim.claim_id == kickoff.claim_id
+                                                && claim.generation == kickoff.generation
+                                        })
+                                }) {
+                                    return Err(Error::rejected("hosted review claim ended"));
+                                }
+                                shared_send.reserve_review_turn(
+                                    kickoff.alias,
+                                    kickoff.message_id,
+                                    text,
+                                )?;
+                                return shared_send.send_hosted_review_kickoff(&params);
                             }
                             shared_send.send_hosted_kickoff(&params)
                         });
@@ -695,7 +746,7 @@ impl Shared {
 /// states count: right after a daemon start every enabled managed agent
 /// still reads as dead until relaunch, and an idle-stopped agent is
 /// auto-resumed for queued work (CAD-413), so neither is refused here.
-fn refuse_fenced_default(alias: &str, state: &str, has_unknown: bool) -> Result<()> {
+pub(super) fn refuse_fenced_default(alias: &str, state: &str, has_unknown: bool) -> Result<()> {
     if state != "attention" && !has_unknown {
         return Ok(());
     }
@@ -718,6 +769,7 @@ struct ReviewOwner {
 
 impl Drop for ReviewOwner {
     fn drop(&mut self) {
+        self.shared.revoke_review_turn(&self.alias);
         if self.shared.rpc_stop(&json!({"alias": self.alias})).is_err() {
             tracing::warn!(alias = %self.alias, "failed to stop hosted OMP reviewer");
         }
@@ -1274,6 +1326,149 @@ mod tests {
         check_omp_review_startup("gateway-verified");
     }
 
+    // Independent acceptance: forbidden routing must stop the real launch before
+    // either the gateway or the reviewer process can start.
+    #[test]
+    fn cad3199_omp_gateway_refuses_account_pools_and_fallbacks_before_start() {
+        for scenario in [
+            "gateway-pool",
+            "gateway-chain-exact",
+            "gateway-chain-wildcard",
+            "gateway-chain-default",
+        ] {
+            check_omp_review_startup(scenario);
+        }
+    }
+
+    #[cfg(feature = "test-seam")]
+    #[test]
+    fn cad3199_agent_set_cannot_change_daemon_review_bindings() {
+        use crate::test_seam::{scoped, Asserted};
+
+        let dir = tempfile::tempdir().unwrap();
+        let pm = dir.path().join("pm");
+        crate::issue::Pm::init(&pm).unwrap();
+        let opts = ServeOptions {
+            test_seam: true,
+            ..ServeOptions::default()
+        };
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm.to_str().unwrap());
+        let shared = Shared::new(dir.path(), &opts).unwrap();
+        let original = serde_json::json!({
+            "cadence_auth_dir": "/synthetic/private/auth",
+            "omp_review_role": "security-reviewer"
+        });
+        shared
+            .store
+            .register_agent(&crate::store::NewAgent {
+                alias: "reviewer",
+                provider: "omp",
+                endpoint_kind: "managed",
+                role: "reviewer",
+                cwd: dir.path().to_str().unwrap(),
+                sandbox: "read-only",
+                instructions: None,
+                params: Some(&original.to_string()),
+                team_role: None,
+                model_policy: None,
+            })
+            .unwrap();
+
+        let pid = std::process::id();
+        // The same operator and endpoint can make an otherwise permitted change.
+        scoped(Asserted::Operator, || {
+            shared.dispatch(
+                "agent_set",
+                &serde_json::json!({"alias": "reviewer", "patch": {"gc_keep": true}}),
+                pid,
+            )
+        })
+        .expect("operator must be authorized to set an ordinary field");
+        let before = shared.store.agent("reviewer").unwrap().params;
+        assert_eq!(before, Some(original));
+        for key in ["cadence_auth_dir", "omp_review_role"] {
+            for value in [serde_json::Value::Null, serde_json::json!("replacement")] {
+                for next_launch in [false, true] {
+                    let request = serde_json::json!({
+                        "alias": "reviewer",
+                        "patch": {(key): value.clone()},
+                        "next_launch": next_launch,
+                    });
+                    let error = scoped(Asserted::Operator, || {
+                        shared.dispatch("agent_set", &request, pid)
+                    })
+                    .expect_err("daemon-owned binding must not be mutable");
+                    assert!(error.to_string().contains(key), "{error}");
+                    assert_eq!(shared.store.agent("reviewer").unwrap().params, before);
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "test-seam")]
+    #[test]
+    fn cad3199_review_refresh_rejects_forgery_and_non_review_callers() {
+        use crate::test_seam::{scoped, Asserted};
+        let dir = tempfile::tempdir().unwrap();
+        let pm = dir.path().join("pm");
+        crate::issue::Pm::init(&pm).unwrap();
+        let opts = ServeOptions {
+            test_seam: true,
+            provider_env: crate::adapter::ProviderEnv::refusing_providers(),
+            ..ServeOptions::default()
+        };
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm.to_str().unwrap());
+        let shared = Shared::new(dir.path(), &opts).unwrap();
+        for (alias, role) in [("worker", "worker"), ("reviewer", "reviewer")] {
+            shared
+                .store
+                .register_agent(&crate::store::NewAgent {
+                    alias,
+                    provider: "omp",
+                    endpoint_kind: "managed",
+                    role,
+                    cwd: dir.path().to_str().unwrap(),
+                    sandbox: "read-only",
+                    instructions: None,
+                    params: None,
+                    team_role: None,
+                    model_policy: None,
+                })
+                .unwrap();
+        }
+        let pid = std::process::id();
+        for (caller, request, expected) in [
+            (
+                Asserted::Operator,
+                serde_json::json!({"org": "example"}),
+                "a live assigned OMP reviewer is required",
+            ),
+            (
+                Asserted::Agent("worker".into()),
+                serde_json::json!({"org": "example"}),
+                "a live assigned OMP reviewer is required",
+            ),
+            (
+                Asserted::Agent("reviewer".into()),
+                serde_json::json!({"org": "example", "alias": "worker"}),
+                "hosted review refresh accepts only org",
+            ),
+            (
+                Asserted::Agent("reviewer".into()),
+                serde_json::json!({"org": "example", "assignment_id": "forged"}),
+                "hosted review refresh accepts only org",
+            ),
+        ] {
+            let error = scoped(caller, || {
+                shared.dispatch("hosted_review_refresh", &request, pid)
+            })
+            .expect_err("untrusted refresh must be refused before self-login");
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
     fn check_omp_review_startup(scenario: &str) {
         let dir = tempfile::tempdir().unwrap();
         let pm = dir.path().join("pm");
@@ -1330,6 +1525,19 @@ while True:
             "type": "object",
             "description": "synthetic"
         });
+        let pools = if scenario == "gateway-pool" {
+            serde_json::json!({"security-reviewer": ["synthetic-account"]})
+        } else {
+            serde_json::json!({})
+        };
+        let chains = match scenario {
+            "gateway-chain-exact" => serde_json::json!({(requested.clone()): ["synthetic/other"]}),
+            "gateway-chain-wildcard" => {
+                serde_json::json!({(format!("{provider}/*")): ["synthetic/other"]})
+            }
+            "gateway-chain-default" => serde_json::json!({"default": ["synthetic/other"]}),
+            _ => serde_json::json!({}),
+        };
         let script_body = r#"
 import json, os, socket, sys, urllib.parse
 calls = CALLS
@@ -1340,11 +1548,14 @@ if len(sys.argv) == 5 and sys.argv[1:3] == ["config", "get"] and sys.argv[4] == 
         if os.path.exists(calls + ".revoked"):
             config["value"].clear()
     elif key in ("task.agentAccountPools", "retry.fallbackChains"):
-        config = {"key": key, "value": {}, "type": "object", "description": "synthetic"}
+        value = json.loads(POOLS if key == "task.agentAccountPools" else CHAINS)
+        config = {"key": key, "value": value, "type": "object", "description": "synthetic"}
     else:
         sys.exit(7)
     print(json.dumps(config))
     sys.exit(0)
+with open(calls + ".worker", "w", encoding="utf-8") as f:
+    f.write("started")
 assert os.environ["PI_CODING_AGENT_DIR"].endswith("/pi")
 model = sys.argv[sys.argv.index("--model") + 1]
 assert model == EXPECTED
@@ -1391,6 +1602,8 @@ for line in sys.stdin:
 "#
         .replace("CALLS", &serde_json::to_string(&calls.to_string_lossy()).unwrap())
         .replace("CONFIG", &serde_json::to_string(&config.to_string()).unwrap())
+        .replace("POOLS", &serde_json::to_string(&pools.to_string()).unwrap())
+        .replace("CHAINS", &serde_json::to_string(&chains.to_string()).unwrap())
         .replace("EXPECTED", &serde_json::to_string(&requested).unwrap())
         .replace("SCENARIO", &serde_json::to_string(&scenario).unwrap())
         .replace("GATEWAY_HOME", &serde_json::to_string(&gateway_home.to_string_lossy()).unwrap())
@@ -1433,6 +1646,30 @@ for line in sys.stdin:
         let result = shared.spawn_hosted_worker("test-org", &spec, &wt);
         let agents = shared.store.agents().unwrap();
         let reviewer = agents.iter().find(|agent| agent.provider == "omp").unwrap();
+        if matches!(
+            scenario,
+            "gateway-pool"
+                | "gateway-chain-exact"
+                | "gateway-chain-wildcard"
+                | "gateway-chain-default"
+        ) {
+            let error = result.expect_err("unsafe route must refuse startup");
+            assert!(
+                error.to_string().contains("startup was not verified"),
+                "{error}"
+            );
+            assert!(!reviewer.enabled);
+            assert!(
+                !gateway_pid.exists(),
+                "gateway must not start for {scenario}"
+            );
+            assert!(
+                !calls.with_extension("worker").exists(),
+                "worker must not start for {scenario}"
+            );
+            assert!(shared.store.messages(&reviewer.alias).unwrap().is_empty());
+            return;
+        }
         if scenario == "verified" || scenario == "gateway-verified" {
             let (alias, _) = result.unwrap();
             if gateway_scenario {
