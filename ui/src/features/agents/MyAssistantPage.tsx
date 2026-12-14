@@ -459,7 +459,7 @@ export default function MyAssistantPage({
   if (row === null) {
     return (
       <main className="agents-page px-4 lg:px-8 pt-6 pb-9 w-full">
-        <Button href="/">{t("Back to Home")}</Button>
+        <Button href="/?chat=assistant">{t("Back to Home")}</Button>
         <h1 className="text-section font-semibold">{t("Routines")}</h1>
         {routinesPanel}
       </main>
