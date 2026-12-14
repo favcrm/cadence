@@ -497,6 +497,17 @@ async function main(): Promise<void> {
     }
     return root;
   };
+
+  // This fixture's agents roster has no personal profile row. The bound
+  // private assistant still gives the member a way to open their reminders.
+  const reminderShortcutRoot = await mountMemberSurface("sess_reminder_shortcut:user_member");
+  try {
+    const shortcut = host.querySelector<HTMLAnchorElement>('a[href="/agents/assistant?tab=routines#reminders"]');
+    assert(shortcut?.textContent?.trim() === "Reminders", "private Home links to Reminders without a personal roster row");
+  } finally {
+    await React.act(async () => { reminderShortcutRoot.unmount(); });
+  }
+
   const messagePosts = (from: number) => requests.slice(from).filter(({ method, url }) =>
     method === "POST" && (url === "/api/threads/master/messages" || url === "/api/member-assistant/send"));
   for (const { key, payload, label, ref, edited, context } of [
@@ -719,6 +730,7 @@ async function main(): Promise<void> {
   await flush();
   const readOnlyAnswer = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Send answer");
   assert(readOnlyAnswer?.disabled, "read-only member cannot submit the form");
+  assert(!host.querySelector('a[href="/agents/assistant?tab=routines#reminders"]'), "read-only Home does not offer the Reminders shortcut");
   await React.act(async () => { readOnlyRoot.unmount(); });
 
   // A member's projected history supplies identity, never the model's reusable surfaceId.
