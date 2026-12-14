@@ -41,6 +41,7 @@ const zhTW: Record<string, string> = {
   "Review & Download": "審閱及下載",
   "Private · Workspace owners and this agent": "私人 · 僅工作區擁有人及此代理可見",
   "This board cannot start a private file assignment.": "此工作板不支援使用私人檔案指派工作。",
+  "This request is unavailable. Ask the assistant to prepare it again.": "此請求無法使用，請助理重新準備。",
   "Share these files and start one run": "分享這些檔案並執行一次",
   "Confirm and start": "確認並開始",
   "Agent request": "代理任務",

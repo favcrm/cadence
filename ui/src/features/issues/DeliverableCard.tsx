@@ -11,6 +11,7 @@ export interface ParsedLegacyAgentResult {
   artifact?: string;
   details?: string;
   attachments?: IssueDetail["artifacts"];
+  outcome?: "output" | "blocked";
 }
 
 const LEGACY_PREFIX = /^Agent result(?:\s*\([^)]*\))?:\s*/i;
@@ -49,7 +50,8 @@ export function parseLegacyAgentResult(body: string | null | undefined): ParsedL
       : typeof parsed.attachment === "string" && typeof parsed.size === "number"
         ? [{ name: parsed.attachment, size: parsed.size }]
         : undefined;
-    return { summary, verdict, artifact, details, attachments };
+    const outcome = parsed.outcome === "output" || parsed.outcome === "blocked" ? parsed.outcome : undefined;
+    return { summary, verdict, artifact, details, attachments, outcome };
   } catch {
     return { summary: rest.slice(0, 400) };
   }
@@ -61,11 +63,11 @@ export function reportedAgentResult(issue: Pick<IssueDetail, "agent_run" | "comm
   if (!run?.result_comment_id || !run.agent) return null;
   const receipt = issue.comments.find((c) => c.id === run.result_comment_id && c.author === run.agent);
   const result = parseLegacyAgentResult(receipt?.body);
-  if (!result) return null;
-  const files = issue.artifacts.filter((file) =>
+  if (!result?.outcome) return null;
+  const files = result.outcome === "blocked" ? [] : issue.artifacts.filter((file) =>
     result.attachments?.some((pin) => pin?.name === file.name && pin.size === file.size),
   );
-  return { summary: result.summary, files, artifact: files[0]?.name };
+  return { outcome: result.outcome, summary: result.summary, files, artifact: files[0]?.name };
 }
 
 export default function DeliverableCard({

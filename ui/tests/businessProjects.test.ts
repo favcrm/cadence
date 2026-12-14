@@ -68,6 +68,11 @@ function assertEq(actual: unknown, expected: unknown, label: string): void {
   const { privateResult: issue } = JSON.parse(require("node:fs").readFileSync("tests/fixtures/aos859-proposal-start.json", "utf8"));
   const result = reportedAgentResult(issue);
   assertEq(result?.summary, "Check Annex C.", "a later same-agent note cannot replace the saved report");
+  const blocked = reportedAgentResult({ ...issue, comments: [{
+    ...issue.comments[0], body: 'Agent result (not approval or delivery):\n{"outcome":"blocked","body":"Choose a rate."}',
+  }] });
+  assertEq(blocked?.outcome, "blocked", "a finished turn can be waiting for input");
+  assertEq(blocked?.files, [], "a blocker cannot inherit files on the ticket");
   assertEq(result?.files, [{ name: "hosted:report.md", size: 24 }], "unreported files stay off the chat card");
   assertEq(reportedAgentResult({ ...issue, agent_run: { agent: issue.agent_run.agent, state: "working" } }),
     null, "a new assignment to the same agent does not inherit the old result");

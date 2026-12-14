@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
+import { privateSessionGeneration } from "../../lib/privateSession";
 import { cache, resources } from "../../lib/resources";
 import Button from "../../ui/Button";
 import { TurnCard, type CardDensity, type CardStatus } from "../../ui/TurnCard";
@@ -11,6 +12,7 @@ import {
   parseTicketProposal,
   proposalCapabilities,
   proposalRunStatus,
+  rememberAssignment,
   ProposalOutcomeUnconfirmed,
   type CreateAndAssignOutcome,
 } from "./ticketProposal";
@@ -40,6 +42,7 @@ export default function TicketProposalCard({
   const privateFiles = proposal?.visibility === "private";
   const result = useProposalResults(
     privateFiles && (proposal?.ticket || created?.state === "assigned") ? ticketKey : undefined,
+    proposal?.run?.state,
   );
 
   if (!proposal) {
@@ -50,19 +53,24 @@ export default function TicketProposalCard({
     );
   }
 
-  const outcome = result?.detail ? result.ended : proposalRunStatus(proposal.run?.state);
-  const agentName = result?.detail ? result.detail.agent_run?.agent_name : proposal.run?.agent;
+  const outcome = result ? result.display.outcome : proposalRunStatus(proposal.run?.state);
+  const agentName = result?.detail?.agent_run?.state ? result.detail.agent_run.agent_name : proposal.run?.agent;
   const canResume = created !== null && "retry" in created && created.retry === true;
   const resume = canResume || error?.unconfirmed === true;
   const receiptState = busy || error?.unconfirmed ? null : created?.state;
   const run = () => {
     setBusy(true);
     setError(null);
+    const generation = privateSessionGeneration();
     createAndAssign(api, proposal, resume)
-      .then((outcome) => {
-        setCreated(outcome);
+      .then((receipt) => {
+        if (generation !== privateSessionGeneration()) return;
+        setCreated(receipt);
+        if (receipt.state === "assigned") {
+          resources.masterThread.mutate((thread) => rememberAssignment(thread, entry, receipt.ticket));
+        }
         cache.invalidate("issues");
-        void resources.issue(outcome.ticket).invalidate();
+        void resources.issue(receipt.ticket).invalidate();
       })
       .catch((e: unknown) => setError({
         message: e instanceof Error ? t(e.message) : String(e),
@@ -82,8 +90,8 @@ export default function TicketProposalCard({
   const requestLabel = privateFiles ? t("Agent request") : t("Ticket proposal");
   const status: CardStatus = outcome
     ? { text: t(outcome.label), tone: outcome.tone }
-    : proposal.ticket
-      ? { text: t("Assigned"), tone: "info" }
+    : result || proposal.ticket
+      ? { text: t(result?.display.label ?? "Assigned"), tone: "info" }
     : busy
       ? { text: t("Starting…"), tone: "info" }
       : error?.unconfirmed
@@ -108,7 +116,7 @@ export default function TicketProposalCard({
     <>
       <span className="turncard-ticket-note" role="status">
         {t("Created {id}.").replace("{id}", () => ticketKey)}{" "}
-        {outcome && <span>{agentName ? `${agentName} ${t(outcome.label)}` : t(outcome.label)}</span>}
+        {!result && outcome && <span>{agentName ? `${agentName} ${t(outcome.label)}` : t(outcome.label)}</span>}
       </span>
       {onOpenIssue && (
         <Button variant="ghost" size="sm" onClick={() => onOpenIssue(ticketKey)}>
