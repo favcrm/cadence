@@ -107,6 +107,12 @@ impl Shared {
             model_policy: None,
         })?;
         self.launch_actor(&alias)?;
+        // Starting the actor is asynchronous. A queued kickoff would otherwise
+        // count as delivered even when OMP rejects the requested model or effort.
+        if resolved.is_some() && !self.wait_open_outcome(&alias).0 {
+            self.rpc_stop(&json!({ "alias": alias }))?;
+            return Err(Error::rejected("OMP reviewer startup was not verified"));
+        }
         Ok((alias, format!("{provider}/{kind}")))
     }
 
@@ -1048,6 +1054,130 @@ mod tests {
         assert_eq!(std::fs::read_to_string(calls).unwrap(), "config\n");
         assert_eq!(shared.store.agents().unwrap().len(), before);
         assert!(shared.lifecycle.lock().unwrap().agents.is_empty());
+    }
+
+    #[test]
+    fn omp_review_role_rejects_unverified_startup_before_prompt() {
+        check_omp_review_startup("wrong-model");
+        check_omp_review_startup("wrong-effort");
+        check_omp_review_startup("verified");
+    }
+
+    fn check_omp_review_startup(scenario: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let pm = dir.path().join("pm");
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        crate::issue::Pm::init(&pm).unwrap();
+
+        let provider = format!("synthetic-{}", "provider");
+        let requested = format!("{provider}/model-{}", 1);
+        let fallback = format!("model-{}", 2);
+        let yaml = pm.join("pm.yaml");
+        let mut contents = std::fs::read_to_string(&yaml).unwrap();
+        contents.push_str(&format!(
+            "\npi:\n  models:\n    allow: ['{requested}']\n    worker_allow: ['{requested}']\n"
+        ));
+        std::fs::write(&yaml, contents).unwrap();
+
+        let script = dir.path().join("omp-rpc.py");
+        let calls = dir.path().join("calls");
+        let config = serde_json::json!({
+            "key": "task.agentModelOverrides",
+            "value": {"security-reviewer": format!("{requested}:high")},
+            "type": "object",
+            "description": "synthetic"
+        });
+        let script_body = r#"
+import json, os, sys
+calls = CALLS
+if sys.argv[1:] == ["config", "get", "task.agentModelOverrides", "--json"]:
+    print(CONFIG)
+    sys.exit(0)
+assert os.environ["PI_CODING_AGENT_DIR"].endswith("/pi")
+model = sys.argv[sys.argv.index("--model") + 1]
+assert model == EXPECTED
+scenario = SCENARIO
+for line in sys.stdin:
+    request = json.loads(line)
+    kind = request.get("type")
+    with open(calls, "a", encoding="utf-8") as log:
+        log.write(kind + "\n")
+    data = {}
+    if kind == "get_commands":
+        data = {"commands": []}
+    elif kind == "get_state":
+        data = {"sessionId": "synthetic-session",
+                "thinkingLevel": "low" if scenario == "wrong-effort" else "high",
+                "model": {"provider": PROVIDER, "id": FALLBACK if scenario == "wrong-model" else model.split("/", 1)[1]}}
+    elif kind != "set_thinking_level":
+        sys.exit(9)
+    print(json.dumps({"id": request.get("id"), "type": "response",
+                      "command": kind, "success": True, "data": data}), flush=True)
+"#
+        .replace("CALLS", &serde_json::to_string(&calls.to_string_lossy()).unwrap())
+        .replace("CONFIG", &serde_json::to_string(&config.to_string()).unwrap())
+        .replace("EXPECTED", &serde_json::to_string(&requested).unwrap())
+        .replace("SCENARIO", &serde_json::to_string(&scenario).unwrap())
+        .replace("PROVIDER", &serde_json::to_string(&provider).unwrap())
+        .replace("FALLBACK", &serde_json::to_string(&fallback).unwrap());
+        std::fs::write(&script, script_body).unwrap();
+
+        let opts = ServeOptions {
+            provider_env: crate::adapter::ProviderEnv::refusing_providers(),
+            ..ServeOptions::default()
+        };
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm.to_str().unwrap());
+        opts.provider_env.set(
+            "CADENCE_PI_COMMAND",
+            format!("/usr/bin/python3 {}", script.display()),
+        );
+        let shared = std::sync::Arc::new(Shared::new(dir.path(), &opts).unwrap());
+        shared.store.import_legacy_settings(&pm).unwrap();
+        let policy = shared.stored_pi_policy().unwrap().unwrap();
+        assert!(crate::pi_policy::require_allowed(Some(&policy), "worker", &requested).is_ok());
+
+        let spec = crate::local_assignment::SpawnSpec {
+            runner_id: "lri_00000000-0000-4000-8000-000000000001".into(),
+            provider: "omp".into(),
+            model: None,
+            effort: None,
+            review_role: Some("security-reviewer".into()),
+            repo: "example/repository".into(),
+            profile_id: Some("ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba".into()),
+            review_id: Some("revjob_00000000-0000-4000-8000-000000000001".into()),
+            slot: Some("spec".into()),
+            target: Some("pr:example/repository#1@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+            brief: Some("Review the change".into()),
+        };
+        let result = shared.spawn_hosted_worker("test-org", &spec, &wt);
+        let agents = shared.store.agents().unwrap();
+        let reviewer = agents.iter().find(|agent| agent.provider == "omp").unwrap();
+        if scenario == "verified" {
+            let (alias, _) = result.unwrap();
+            shared
+                .rpc_stop(&serde_json::json!({"alias": alias}))
+                .unwrap();
+            assert_eq!(reviewer.model.as_deref(), Some(requested.as_str()));
+            assert_eq!(reviewer.effort.as_deref(), Some("high"));
+        } else {
+            let text = result.unwrap_err().to_string();
+            assert!(
+                text.contains("OMP reviewer startup was not verified"),
+                "{text}"
+            );
+            assert!(!reviewer.enabled);
+        }
+        let calls = std::fs::read_to_string(calls)
+            .unwrap_or_else(|_| panic!("worker did not open: {:?}", reviewer.error));
+        assert!(
+            calls.lines().any(|call| call == "set_thinking_level"),
+            "{calls}"
+        );
+        assert!(calls.lines().any(|call| call == "get_state"), "{calls}");
+        assert!(!calls.lines().any(|call| call == "prompt"), "{calls}");
+        assert!(shared.store.messages(&reviewer.alias).unwrap().is_empty());
     }
 
     #[test]

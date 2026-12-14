@@ -1680,7 +1680,7 @@ impl Shared {
     /// endpoint is published or a live state lands, over when the
     /// actor gives up (`attention`/`stopped`/`offline`). Same 30s
     /// bound the CLI's resume polling uses. Returns `(live, state)`.
-    fn wait_open_outcome(&self, alias: &str) -> (bool, String) {
+    pub(super) fn wait_open_outcome(&self, alias: &str) -> (bool, String) {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let agent = match self.store.agent(alias) {
