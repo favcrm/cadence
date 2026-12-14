@@ -26,6 +26,8 @@ interface Props {
   account?: ReactNode;
   /** Non-privileged board actions while no signed-in account row is available. */
   recovery?: ReactNode;
+  /** Compact trial progress card placed above the account footer when expanded. */
+  trialBanner?: ReactNode;
   /** The account dialog is open: raise the aside over the page's own layers, only then. */
   accountOpen?: boolean;
   /** Nested submenu for the verified active installation, or null
@@ -43,7 +45,7 @@ interface Props {
   hiddenScreens?: readonly Screen[];
 }
 
-export default function Sidebar({ screen, navHref, project, projectHref, projects, projectsError, signedIn = null, account, recovery, accountOpen = false, appMenu = null, warmAppOnIntent, homeCount = 0, homeCountPartial, noWiki = false, hiddenScreens, collapsed, onExpand }: Props) {
+export default function Sidebar({ screen, navHref, project, projectHref, projects, projectsError, signedIn = null, account, recovery, trialBanner, accountOpen = false, appMenu = null, warmAppOnIntent, homeCount = 0, homeCountPartial, noWiki = false, hiddenScreens, collapsed, onExpand }: Props) {
   const { t } = useLocale();
   const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
   const showTip = (target: EventTarget | null) => {
@@ -85,7 +87,12 @@ export default function Sidebar({ screen, navHref, project, projectHref, project
         </div>
       </div>
       <div data-sidebar-footer className="pt-1 border-t border-ink-700 text-label text-ink-500">
-        {signedIn === true ? account : (
+        {signedIn === true ? (
+          <>
+            {!collapsed && trialBanner}
+            {account}
+          </>
+        ) : (
           <>
             {!collapsed && <div className="px-2 leading-9 truncate">{signedIn === false ? t("not signed in · read only") : "…"}</div>}
             {recovery}

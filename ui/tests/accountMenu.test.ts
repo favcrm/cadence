@@ -239,5 +239,31 @@ for (const value of [null, undefined, "true", 1]) {
   assert(host.innerHTML === "" && !/sign out/i.test(host.textContent ?? ""), "SignIn renders nothing when signed in");
   done();
 }
+{
+  const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof import("../screen-ui/src/navigation");
+  const navAdapter = { navigate: () => undefined, href: (h: string) => h, modifiedClicks: "browser" as const };
+  const validSession = { id: "sess-1", origin: "public", created: 1, idle_expires_at: 9e15, expires_at: 9e15, user };
+  const withBilling = { ...signedIn, hosted: true, platform_account_configured: true, session: validSession } as unknown as Meta;
+  const { host, done } = mount(createElement(NavigationProvider, { adapter: navAdapter, children: menu(withBilling) }));
+  act(() => trigger(host).click());
+  const billingLink = panel(host).querySelector('a[href="/settings/account"]');
+  assert(Boolean(billingLink), "Billing link shown for owner when platform account is configured");
+  done();
+}
+{
+  const { NavigationProvider } = require("../screen-ui/src/navigation") as typeof import("../screen-ui/src/navigation");
+  const navAdapter = { navigate: () => undefined, href: (h: string) => h, modifiedClicks: "browser" as const };
+  const memberSession = { id: "sess-2", origin: "public", created: 1, idle_expires_at: 9e15, expires_at: 9e15, user: { ...user, role: "member" } };
+  const memberHosted = {
+    ...signedIn,
+    hosted: true,
+    platform_account_configured: true,
+    session: memberSession,
+  } as unknown as Meta;
+  const { host, done } = mount(createElement(NavigationProvider, { adapter: navAdapter, children: menu(memberHosted) }));
+  act(() => trigger(host).click());
+  assert(!panel(host).querySelector('a[href="/settings/account"]'), "Billing link omitted for non-owner member");
+  done();
+}
 }
 signOutCase().then(guardCases).then(() => { rest(); console.log("account menu checks passed"); }, (e) => { console.error(e); require("process").exit(1); });

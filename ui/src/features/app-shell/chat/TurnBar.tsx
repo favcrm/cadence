@@ -41,6 +41,7 @@ export interface TurnBarActions {
   onCompact?: () => void;
   onNewChat?: () => void;
   onReconnect?: () => void;
+  onUpgrade?: () => void;
   onReview: () => void;
   /** Opens the exact queued predecessor: Home or an installed app's conversation. */
   onView?: () => void;
@@ -322,9 +323,25 @@ export function TurnBar({
         ? (primary: boolean) =>
             button("Reconnect", actions.onReconnect!, undefined, { primary, attr: "data-turn-reconnect" })
         : null;
+      const upgradeBtn = actions.onUpgrade
+        ? (primary: boolean) =>
+            button("Upgrade plan", actions.onUpgrade!, undefined, { primary, attr: "data-turn-upgrade" })
+        : null;
       switch (failure.kind) {
         case "credits":
-          controls = switchModelBtn?.(true) ?? null;
+          if (upgradeBtn) {
+            if (failure.title === "Model credits exhausted") {
+              detail = t("Upgrade your plan or add extra usage to continue.");
+            }
+            controls = (
+              <>
+                {upgradeBtn(true)}
+                {switchModelBtn?.(false)}
+              </>
+            );
+          } else {
+            controls = switchModelBtn?.(true) ?? null;
+          }
           break;
         case "context_overflow":
           controls =

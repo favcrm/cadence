@@ -497,6 +497,16 @@ function HostedBilling({
     setActiveModal(null);
   }, []);
 
+  const wantOpenPlansRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("open") !== "plans") return;
+    wantOpenPlansRef.current = true;
+    url.searchParams.delete("open");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, []);
+
   const account = data?.account ?? null;
   const offer = data?.offer ?? null;
   const workspaceLabel =
@@ -518,6 +528,13 @@ function HostedBilling({
   const planProvider = account?.plan?.provider ?? offer?.subscription.provider;
   const isIapManaged = planProvider === "apple" || planProvider === "google";
   const subActive = account?.plan?.status === "active" || account?.plan?.status === "past_due";
+
+  useEffect(() => {
+    if (!wantOpenPlansRef.current || !data?.canManage || allPlans.length === 0 || isIapManaged) return;
+    wantOpenPlansRef.current = false;
+    setActionError(null);
+    setActiveModal("plans");
+  }, [allPlans.length, data?.canManage, isIapManaged]);
   const openCheckoutUrl =
     offer?.checkout.state === "open" ? safeStripeCheckoutUrl(offer.checkout.url) : null;
   const summary = account ? resolveUsageSummary(account, offer) : null;
@@ -767,7 +784,7 @@ function HostedBilling({
                           <Button
                             id="billing-open-plans"
                             size="sm"
-                            variant={subActive ? "primary" : "secondary"}
+                            variant={subActive || summary.mode === "trial" ? "primary" : "secondary"}
                             onClick={() => openModal("plans")}
                           >
                             {subActive ? t("Upgrade") : t("Choose plan")}

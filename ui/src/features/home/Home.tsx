@@ -54,6 +54,7 @@ import MasterChips from "./MasterChips";
 import ConversationIdCopy from "./ConversationIdCopy";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
 import type { ManagedDeliveryActivity } from "./useManagedDeliveryActivity";
+import type { TrialBannerState } from "../settings/useHostedTrialStatus";
 import { homeDecisions, useDecisions } from "../decisions/useDecisions";
 import { StagedSourceContext } from "../../ui/StagedChip";
 import { askDraft, type HomeNeed } from "./needs";
@@ -697,6 +698,8 @@ export default function Home({
   workspaceEmpty = false,
   deepLinkActionId = null,
   onClearDeepLinkAction,
+  canUpgrade = false,
+  trialStatus = null,
 }: {
   readOnly: boolean;
   canLocalDispatch?: boolean;
@@ -746,6 +749,10 @@ export default function Home({
   setupNotice?: ReactNode;
   /** True when the workspace has zero projects, agents, and profiles yet. */
   workspaceEmpty?: boolean;
+  /** Workspace owner can open hosted billing & upgrade plans. */
+  canUpgrade?: boolean;
+  /** Compact trial allowance state for urgent Home nudge display. */
+  trialStatus?: TrialBannerState | null;
 }) {
   // `?chat=assistant` is a UI-mode selector only — it names the signed-in
   // user's OWN private assistant, never another actor. It changes no actor
@@ -834,6 +841,8 @@ export default function Home({
         wikiEnabled={wikiEnabled}
         deepLinkActionId={deepLinkActionId}
         onClearDeepLinkAction={onClearDeepLinkAction}
+        canUpgrade={canUpgrade}
+        trialStatus={trialStatus}
       />
       {review.drawer}
       {skillReview.drawer}
@@ -869,6 +878,8 @@ function MasterHome({
   wikiEnabled = false,
   deepLinkActionId = null,
   onClearDeepLinkAction,
+  canUpgrade = false,
+  trialStatus = null,
 }: {
   readOnly: boolean;
   canLocalDispatch?: boolean;
@@ -896,6 +907,8 @@ function MasterHome({
   resolveAppPath: (installId: string) => string | null;
   setupNotice?: ReactNode;
   workspaceEmpty?: boolean;
+  canUpgrade?: boolean;
+  trialStatus?: TrialBannerState | null;
 }) {
   const t = useTranslate();
   const thread = useQuery(resources.masterThread);
@@ -911,6 +924,13 @@ function MasterHome({
   const [cmds, setCmds] = useState<CmdResult[]>([]);
   const [sessionReset, setSessionReset] = useState(false);
   const [railFocusSeq, setRailFocusSeq] = useState(0);
+  const [nudgeDismissed, setNudgeDismissed] = useState(() => {
+    try {
+      return typeof sessionStorage !== "undefined" && sessionStorage.getItem("cadence-trial-nudge-dismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
   // Latest moves in the tab order as well as visually; desktop leaves
   // it after the transcript. Match the narrow Home layout in styles.css.
   const [compactHome, setCompactHome] = useState(false);
@@ -1786,6 +1806,35 @@ function MasterHome({
           </div>
 
           <div className="chatdock" ref={dockRef} data-chat-dock>
+            {trialStatus && trialStatus.urgent && !trialStatus.exhausted && !nudgeDismissed && (
+              <div className="home-trial-nudge" role="status" data-trial-nudge>
+                <span>
+                  {trialStatus.daysLeft !== null && trialStatus.daysLeft <= 3
+                    ? t("{pct}% of trial used · {days}d left").replace("{pct}", String(trialStatus.usedPercent)).replace("{days}", String(trialStatus.daysLeft))
+                    : t("{pct}% of trial allowance used").replace("{pct}", String(trialStatus.usedPercent))}
+                </span>
+                <span className="home-trial-nudge-actions">
+                  <Link href="/settings/account?open=plans" className="btn btn-primary btn-sm">
+                    {t("Upgrade plan")}
+                  </Link>
+                  <button
+                    type="button"
+                    className="home-trial-nudge-dismiss"
+                    aria-label={t("Dismiss")}
+                    onClick={() => {
+                      setNudgeDismissed(true);
+                      try {
+                        sessionStorage.setItem("cadence-trial-nudge-dismissed", "1");
+                      } catch {
+                        // Ignore private-mode storage refusals.
+                      }
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+            )}
             {/* The transcript already shows Home's pending send and assistant
                 activity. Keep the dock bar for other turn statuses and actions. */}
             <TurnBar
@@ -1794,6 +1843,7 @@ function MasterHome({
               reconnecting={streamReconnecting && activeTurn}
               actions={{
                 onCancel: writeBlock === null ? (message) => runTurnCommand("cancel", message) : undefined,
+                onUpgrade: canUpgrade ? () => navigate("/settings/account?open=plans") : undefined,
                 onSwitchModel:
                   writeBlock === null && modelState.canPickModel
                     ? () => {

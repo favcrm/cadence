@@ -106,6 +106,31 @@ const renderFailed = (reason: string, actions: BarModule.TurnBarActions = fullAc
   check(creditsHtml.includes('data-failure-kind="credits"'), "credits bar exposes failure kind");
   check(creditsHtml.includes("data-turn-switch-model"), "credits bar shows Switch model");
   check(!creditsHtml.includes("data-turn-retry"), "credits bar suppresses futile Retry");
+  check(!creditsHtml.includes("data-turn-upgrade"), "credits bar omits Upgrade plan when onUpgrade is absent");
+
+  const creditsUpgradeHtml = renderFailed('400 {"error":{"message":"Your credit balance is too low"}}', {
+    ...fullActions,
+    onUpgrade: () => undefined,
+  });
+  check(creditsUpgradeHtml.includes("data-turn-upgrade"), "credits bar renders primary Upgrade plan when onUpgrade is set");
+  check(creditsUpgradeHtml.includes('class="tb-btn tb-btn-primary"'), "Upgrade plan uses primary button emphasis");
+  check(creditsUpgradeHtml.includes("Upgrade your plan or add extra usage to continue."), "credits bar shows actionable upgrade detail");
+  check(creditsUpgradeHtml.includes("data-turn-switch-model"), "credits bar keeps secondary Switch model fallback");
+
+  const creditsZhHtml = renderToStaticMarkup(
+    createElement(
+      LocaleTextProvider,
+      { value: (s: string) => translateUiText(s, "zh-TW") },
+      createElement(TurnBar, {
+        state: { kind: "failed", reason: "insufficient_quota", message: "m1" },
+        reconnecting: false,
+        actions: { ...fullActions, onUpgrade: () => undefined },
+      }),
+    ),
+  );
+  check(creditsZhHtml.includes("模型額度已用盡"), "credits bar localizes title in zh-TW");
+  check(creditsZhHtml.includes("升級方案"), "credits bar localizes Upgrade plan button in zh-TW");
+  check(creditsZhHtml.includes("請升級方案或加購額外用量以繼續對話。"), "credits bar localizes upgrade detail in zh-TW");
 
   const overflowHtml = renderFailed("context_length_exceeded: prompt is too long");
   check(overflowHtml.includes('data-failure-kind="context_overflow"'), "overflow bar exposes failure kind");
