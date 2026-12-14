@@ -173,17 +173,27 @@ pub struct AgentActivitySnapshot {
     pub updated_at: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct ReviewClaim {
+    pub alias: String,
+    pub generation: u64,
+    pub claim_id: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RunnerRuntimeSnapshot {
     pub agents: BTreeMap<String, AgentActivitySnapshot>,
     pub active_spawn_lanes: u32,
+    /// Local custody only, never part of the runner manifest.
+    pub reviews: BTreeMap<String, ReviewClaim>,
 }
 
 pub type SpawnWorkerFn =
     Arc<dyn Fn(&SpawnSpec, &Path, &str) -> Result<(String, String)> + Send + Sync>;
 pub type ResumeWorkerFn =
     Arc<dyn Fn(&ResumeSpec, &str, &Path, &str, bool) -> Result<String> + Send + Sync>;
-pub type KickoffFn = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+pub type KickoffFn = Arc<dyn Fn(&Kickoff<'_>) + Send + Sync>;
+pub type TerminalFn = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
 
 pub struct EventRuntime {
     pub send: Arc<dyn Fn(Value) -> Result<Value> + Send + Sync>,
@@ -191,7 +201,7 @@ pub struct EventRuntime {
     pub spawn_worker: SpawnWorkerFn,
     pub resume_worker: ResumeWorkerFn,
     pub on_kickoff: KickoffFn,
-    pub on_terminal: Arc<dyn Fn(&str) + Send + Sync>,
+    pub on_terminal: TerminalFn,
     pub notify: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -1135,7 +1145,7 @@ pub fn run(
                                 send(params)
                             },
                         )?;
-                        on_kickoff(kickoff.alias, kickoff.assignment_id, kickoff.issue_id);
+                        on_kickoff(kickoff);
                         Ok(sent)
                     };
                     process(
@@ -1290,11 +1300,11 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
             repo_root,
         }))
     };
-    let mut started_reviews = std::collections::HashSet::new();
+    let mut started_reviews = BTreeMap::new();
     let mut spawn_actor = |spec: &SpawnSpec, worktree: &Path, assignment_id: &str| {
         let actor = (runtime.spawn_worker)(spec, worktree, assignment_id)?;
         if spec.review_role.is_some() {
-            started_reviews.insert(assignment_id.to_string());
+            started_reviews.insert(assignment_id.to_string(), actor.0.clone());
         }
         Ok(actor)
     };
@@ -1318,13 +1328,46 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
             if let Some(id) = item["assignment_id"].as_str() {
                 // Do not tear down somebody else's fenced claim. A reviewer
                 // we just started but failed to deliver to is ours to stop.
-                if item["code"] != "fenced" || started_reviews.contains(id) {
-                    (runtime.on_terminal)(id);
+                let started = started_reviews.get(id).map(String::as_str);
+                if item["code"] != "fenced" || started.is_some() {
+                    (runtime.on_terminal)(id, started);
                 }
             }
         }
     }
     pickup_reconciled(coord, &picked)
+}
+
+/// Observe owners *before* the authoritative read. Only the observed alias
+/// can be released: a concurrent handoff may already have replaced it.
+/// A running replay needs neither a second slot nor another kickoff.
+fn reconcile_reviews(
+    rows: &mut Vec<Assignment>,
+    mut observed: BTreeMap<String, ReviewClaim>,
+    on_terminal: &dyn Fn(&str, Option<&str>),
+) {
+    if observed.is_empty() {
+        return;
+    }
+    rows.retain(|row| {
+        let Some(owner) = observed.remove(&row.assignment_id) else {
+            return true;
+        };
+        if row.generation < owner.generation
+            || (row.generation == owner.generation
+                && row.state == "running"
+                && row.claim_id.as_deref() == Some(owner.claim_id.as_str()))
+        {
+            return false;
+        }
+        on_terminal(&row.assignment_id, Some(&owner.alias));
+        true
+    });
+    // An exhausted snapshot that no longer contains our assignment also
+    // ends custody. A one-row event read passes only that row's owner.
+    for (id, owner) in observed {
+        on_terminal(&id, Some(&owner.alias));
+    }
 }
 
 fn session(
@@ -1388,16 +1431,18 @@ fn session(
                 send(params)
             },
         )?;
-        on_kickoff(kickoff.alias, kickoff.assignment_id, kickoff.issue_id);
+        on_kickoff(kickoff);
         Ok(sent)
     };
     if !inbox.initialized {
         if inbox.recovery_watermark.is_none() {
-            let (watermark, rows) = coord.snapshot()?;
+            let owners = (runtime.snapshot)(binding).reviews;
+            let (watermark, mut rows) = coord.snapshot()?;
             if watermark < inbox.cursor {
                 return Err(Error::rejected("snapshot watermark regressed"));
             }
             if !stop.load(Ordering::SeqCst) {
+                reconcile_reviews(&mut rows, owners, runtime.on_terminal.as_ref());
                 let resume = binding.resume_operation.is_some()
                     && inbox.resumed_operation != binding.resume_operation;
                 deliver_assignments(
@@ -1422,8 +1467,10 @@ fn session(
         let resume = binding.resume_operation.is_some()
             && inbox.resumed_operation != binding.resume_operation;
         if resume || inbox.reread_assignments {
-            let (_, rows) = coord.snapshot()?;
+            let owners = (runtime.snapshot)(binding).reviews;
+            let (_, mut rows) = coord.snapshot()?;
             if !stop.load(Ordering::SeqCst) {
+                reconcile_reviews(&mut rows, owners, runtime.on_terminal.as_ref());
                 deliver_assignments(
                     state,
                     binding,
@@ -1609,7 +1656,8 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
                 event["state"].as_str(),
                 Some("result" | "failed" | "cancelled" | "blocked" | "queued" | "waiting")
             ) {
-                (runtime.on_terminal)(id);
+                // A review is released by exact alias after HTTPS readback.
+                (runtime.on_terminal)(id, None);
             }
             coord.with_ledger(|ledger| {
                 for attempt in ledger
@@ -1638,29 +1686,24 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
                 }
                 Ok(())
             })?;
+            let mut owners = (runtime.snapshot)(binding).reviews;
+            owners.retain(|key, _| key == id);
             let path = format!("{}/{id}", coord.base());
             let reply = coord.http.send("GET", &path, None)?;
-            match reply.status {
+            let mut rows = match reply.status {
                 200 => {
                     let row = coord.parse_owned(&reply.body)?;
                     if row.assignment_id != id {
                         return Err(Error::rejected("event read named another assignment"));
                     }
                     coord.remember_discovered(&row)?;
-                    deliver_assignments(
-                        state,
-                        binding,
-                        coord,
-                        http,
-                        runtime,
-                        vec![row],
-                        false,
-                        deliver,
-                    )?;
+                    vec![row]
                 }
-                403 | 404 => {}
+                403 | 404 => Vec::new(),
                 _ => return Err(Error::rejected("event assignment read was refused")),
-            }
+            };
+            reconcile_reviews(&mut rows, owners, runtime.on_terminal.as_ref());
+            deliver_assignments(state, binding, coord, http, runtime, rows, false, deliver)?;
             let _lock = inbox_lock(state)?;
             let mut inbox = load_inbox(state, binding)?;
             inbox.entries.retain(|entry| entry["seq"].as_u64() != seq);
@@ -1729,6 +1772,71 @@ mod record_event_tests {
             entries: Vec::new(),
             reread_assignments: false,
         }
+    }
+
+    #[test]
+    fn review_snapshot_deduplicates_active_claims_and_revokes_obsolete_owners() {
+        use std::cell::RefCell;
+
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/agenticos/omp-review-role.json"
+        ))
+        .unwrap();
+        let assignment_id = |n: u32| format!("hla_00000000-0000-4000-8000-{n:012}");
+        let claim_id = |n: u32| format!("hlc_00000000-0000-4000-8000-{n:012}");
+        let row = |id, generation, claim, state: &str| {
+            let mut value = fixture.clone();
+            value["assignment_id"] = json!(assignment_id(id));
+            value["generation"] = json!(generation);
+            value["claim_id"] = json!(claim_id(claim));
+            value["client_agent_id"] = json!("worker");
+            value["state"] = json!(state);
+            parse_assignment(&value).unwrap()
+        };
+        let owner = |alias: &str, generation, claim| ReviewClaim {
+            alias: alias.into(),
+            generation,
+            claim_id: claim_id(claim),
+        };
+        let observed = BTreeMap::from([
+            (assignment_id(1), owner("active", 2, 1)),
+            (assignment_id(2), owner("newer", 2, 2)),
+            (assignment_id(3), owner("terminal", 2, 3)),
+            (assignment_id(4), owner("old-generation", 2, 4)),
+            (assignment_id(5), owner("old-claim", 2, 5)),
+            (assignment_id(6), owner("absent", 2, 6)),
+        ]);
+        let mut rows = vec![
+            row(1, 2, 1, "running"),
+            row(2, 1, 2, "running"),
+            row(3, 2, 3, "result"),
+            row(4, 3, 7, "running"),
+            row(5, 2, 8, "running"),
+            row(7, 1, 9, "running"),
+        ];
+        let revoked = RefCell::new(Vec::new());
+        reconcile_reviews(&mut rows, observed, &|id, alias| {
+            revoked
+                .borrow_mut()
+                .push((id.to_string(), alias.map(str::to_string)));
+        });
+
+        // The only occupied slot is already running: it must not be offered
+        // to pickup again, and a stale observation cannot evict its successor.
+        assert!(!rows.iter().any(|row| row.assignment_id == assignment_id(1)));
+        assert!(!rows.iter().any(|row| row.assignment_id == assignment_id(2)));
+        assert!(rows.iter().any(|row| row.assignment_id == assignment_id(7)));
+        let mut revoked = revoked.into_inner();
+        revoked.sort();
+        assert_eq!(
+            revoked,
+            vec![
+                (assignment_id(3), Some("terminal".to_string())),
+                (assignment_id(4), Some("old-generation".to_string())),
+                (assignment_id(5), Some("old-claim".to_string())),
+                (assignment_id(6), Some("absent".to_string())),
+            ]
+        );
     }
 
     #[test]

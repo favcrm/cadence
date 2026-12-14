@@ -122,11 +122,14 @@ const repairToolPairs = list => {
       if (Array.isArray(message.content)) {
         for (const block of message.content) if (inlineCall(block)) pending.add(block.id);
       }
+      let assistant = message;
       if (Array.isArray(message.toolCalls)) {
-        for (const call of message.toolCalls) if (call?.id) pending.add(call.id);
+        const valid = message.toolCalls.filter(call => call?.id);
+        for (const call of valid) pending.add(call.id);
+        if (valid.length !== message.toolCalls.length) assistant = { ...message, toolCalls: valid };
       }
       if (pending.size) openAssistantIdx = out.length;
-      out.push(message);
+      out.push(assistant);
     } else if (message.role === "toolResult") {
       if (message.toolCallId && pending.has(message.toolCallId)) {
         pending.delete(message.toolCallId);

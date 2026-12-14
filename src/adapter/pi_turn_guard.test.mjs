@@ -266,6 +266,14 @@ test("oversized tool_result text spills to CADENCE_PI_OUTPUT_DIR and truncates m
   }
 });
 
+test("malformed legacy entries are removed even when the valid call completed", () => {
+  const [assistant, result] = round(1, 1);
+  const mixed = { ...assistant, toolCalls: [null, ...assistant.toolCalls, { name: "read" }] };
+  const projected = project([user("review"), mixed, result]);
+  assert.deepEqual(projected[1].toolCalls, assistant.toolCalls);
+  assert.equal(gateway(projected).status, 200);
+});
+
 test("native OMP read results reach the next turn without replaying interrupted calls", () => {
   const read = { type: "toolCall", name: "read", id: "read-1", arguments: { path: "diff" } };
   const interrupted = { ...read, id: "read-2" };

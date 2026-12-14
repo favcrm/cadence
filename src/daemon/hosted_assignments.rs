@@ -500,9 +500,16 @@ impl Shared {
                             }
                             let active_spawn_lanes =
                                 lanes.values().filter(|lane| lane.spawned).count() as u32;
+                            let reviews = lanes
+                                .iter()
+                                .filter_map(|(id, lane)| {
+                                    lane.claim.as_ref().map(|claim| (id.clone(), claim.clone()))
+                                })
+                                .collect();
                             events::RunnerRuntimeSnapshot {
                                 agents,
                                 active_spawn_lanes,
+                                reviews,
                             }
                         });
 
@@ -532,14 +539,19 @@ impl Shared {
                                                 shared: Arc::clone(&shared_spawn),
                                                 alias: alias.clone(),
                                             });
-                                        let Some(entry) = lanes.get_mut(assignment_id) else {
+                                        if let Some(entry) = lanes.get_mut(assignment_id) {
+                                            entry.alias = alias.clone();
+                                            entry.claim = None;
+                                            let previous =
+                                                std::mem::replace(&mut entry.review, review);
+                                            drop(lanes);
+                                            drop(previous);
+                                        } else if review.is_some() {
                                             drop(lanes);
                                             return Err(Error::rejected(
                                                 "hosted spawn reservation expired",
                                             ));
-                                        };
-                                        entry.alias = alias.clone();
-                                        entry.review = review;
+                                        }
                                         Ok((alias, adapter))
                                     }
                                     Err(err) => {
@@ -584,19 +596,43 @@ impl Shared {
                         );
 
                         let active_for_kickoff = Arc::clone(&active_lanes);
-                        let on_kickoff =
-                            Arc::new(move |alias: &str, assignment_id: &str, issue_id: &str| {
-                                let mut lanes =
-                                    active_for_kickoff.lock().unwrap_or_else(|e| e.into_inner());
-                                record_hosted_kickoff(&mut lanes, alias, assignment_id, issue_id);
-                            });
+                        let on_kickoff: events::KickoffFn = Arc::new(move |kickoff| {
+                            let mut lanes =
+                                active_for_kickoff.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(lane) = lanes.get_mut(kickoff.assignment_id) {
+                                if let Some(owner) = &lane.review {
+                                    if owner.alias != kickoff.alias {
+                                        return;
+                                    }
+                                    lane.claim = Some(events::ReviewClaim {
+                                        alias: owner.alias.clone(),
+                                        generation: kickoff.generation,
+                                        claim_id: kickoff.claim_id.to_string(),
+                                    });
+                                }
+                            }
+                            record_hosted_kickoff(
+                                &mut lanes,
+                                kickoff.alias,
+                                kickoff.assignment_id,
+                                kickoff.issue_id,
+                            );
+                        });
 
                         let active_for_term = Arc::clone(&active_lanes);
-                        let on_terminal = Arc::new(move |assignment_id: &str| {
-                            let finished = active_for_term
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .remove(assignment_id);
+                        let on_terminal: events::TerminalFn = Arc::new(move |id, expected| {
+                            let mut lanes =
+                                active_for_term.lock().unwrap_or_else(|e| e.into_inner());
+                            if lanes
+                                .get(id)
+                                .and_then(|lane| lane.review.as_ref())
+                                .map(|owner| owner.alias.as_str())
+                                != expected
+                            {
+                                return;
+                            }
+                            let finished = lanes.remove(id);
+                            drop(lanes);
                             drop(finished); // Stop a review outside the lanes lock.
                         });
 
@@ -687,6 +723,7 @@ struct ActiveHostedLane {
     issue_id: String,
     spawned: bool,
     review: Option<ReviewOwner>,
+    claim: Option<events::ReviewClaim>,
 }
 
 fn spawn_agent_instructions(profile_id: Option<&str>) -> Option<String> {
@@ -717,6 +754,7 @@ fn reserve_spawn_slot(
             issue_id: String::new(),
             spawned: true,
             review: None,
+            claim: None,
         })
         .spawned = true;
     Ok(())
@@ -741,6 +779,7 @@ fn record_hosted_kickoff(
                     issue_id: issue_id.to_string(),
                     spawned: false,
                     review: None,
+                    claim: None,
                 },
             );
         }
@@ -840,6 +879,7 @@ mod tests {
                 issue_id: String::new(),
                 spawned: true,
                 review: None,
+                claim: None,
             },
         );
         record_hosted_kickoff(&mut lanes, "omp-123", "hla_spawn", "CAD-2747");
