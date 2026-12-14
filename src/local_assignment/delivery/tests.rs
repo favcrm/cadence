@@ -601,6 +601,13 @@ fn cad3030_review_and_worker_task_bundle_render_sections_and_harness() {
     );
     let note_path = PathBuf::from(out["note"].as_str().unwrap());
     let note_md = fs::read_to_string(&note_path).unwrap();
+    // A fresh integration checkout and a resumed lane can both differ from the PR head.
+    for instructions in [&prompt, &note_md] {
+        assert!(
+            instructions.contains("issue review diff revjob_00000000-0000-4000-8000-000000000099")
+        );
+        assert!(!instructions.contains("or read-only checkout"));
+    }
     for section in [
         "## Profile",
         "## Tools",

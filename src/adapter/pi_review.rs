@@ -2,11 +2,8 @@
 use super::{pi_command, pi_master_env_scrub, resolve_pi_launch_command, ProviderEnv};
 use crate::error::{Error, Result};
 use serde_json::Value;
-use std::io::Read;
-use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 const KEY: &str = "task.agentModelOverrides";
 
@@ -18,60 +15,35 @@ pub fn resolve_omp_review_role(env: &ProviderEnv, role: &str) -> Result<(String,
         .map_err(|_| Error::rejected("OMP review configuration executable unavailable"))?;
     let mut command = Command::new(executable);
     pi_master_env_scrub().apply(&mut command);
+    // The daemon may have a per-provider home or a dedicated operator store.
+    // Never silently switch from that store to the ambient daemon account.
+    for key in ["HOME", "PI_CODING_AGENT_DIR"] {
+        if let Some(value) = env.var(key) {
+            let path = std::path::Path::new(&value);
+            if !path.is_absolute() || !path.is_dir() {
+                return Err(Error::rejected("invalid OMP operator configuration root"));
+            }
+            command.env(key, path);
+        }
+    }
+    if let Some(profile) = env.var("OMP_PROFILE") {
+        command.env("OMP_PROFILE", profile);
+    }
     command
         .args(pi_command(&env).into_iter().skip(1))
         .args(["config", "get", KEY, "--json"])
-        .current_dir("/")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    let data = read_config(command)?;
+        .current_dir("/");
+    let (output, bounds) =
+        crate::proc::run_bounded_limited(&mut command, Duration::from_secs(5), 64 * 1024)
+            .map_err(|_| Error::rejected("OMP review configuration unavailable"))?;
+    if !output.status.success() || bounds.stdout_exceeded || bounds.stderr_exceeded {
+        return Err(Error::rejected("OMP review configuration unavailable"));
+    }
     let invalid = || Error::rejected("invalid OMP review configuration");
-    let raw = std::str::from_utf8(&data).map_err(|_| invalid())?;
+    let raw = std::str::from_utf8(&output.stdout).map_err(|_| invalid())?;
     crate::model_defaults::reject_duplicate_json_keys(raw).map_err(|_| invalid())?;
     let settings: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
     omp_review_model(&settings, role)
-}
-
-// Bound both bytes and time, including when a wrapper exits but leaves stdout open.
-fn read_config(mut command: Command) -> Result<Vec<u8>> {
-    let unavailable = || Error::rejected("OMP review configuration unavailable");
-    let (mut output, writer) = UnixStream::pair().map_err(|_| unavailable())?;
-    output.set_nonblocking(true).map_err(|_| unavailable())?;
-    command.stdout(Stdio::from(OwnedFd::from(writer)));
-    let mut child = crate::reaper::spawn(&mut command).map_err(|_| unavailable())?;
-    drop(command);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut data = Vec::new();
-    let mut buffer = [0u8; 4096];
-    let mut eof = false;
-    let mut exited = false;
-    while Instant::now() < deadline {
-        if !exited {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => exited = true,
-                Ok(None) => {}
-                _ => break,
-            }
-        }
-        if !eof {
-            match output.read(&mut buffer) {
-                Ok(0) => eof = true,
-                Ok(n) if data.len() + n <= 64 * 1024 => {
-                    data.extend_from_slice(&buffer[..n]);
-                    continue;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                _ => break,
-            }
-        }
-        if eof && exited {
-            return Ok(data);
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    Err(unavailable())
 }
 
 fn omp_review_model(settings: &Value, role: &str) -> Result<(String, Option<String>)> {
@@ -87,7 +59,8 @@ fn omp_review_model(settings: &Value, role: &str) -> Result<(String, Option<Stri
         .ok_or_else(|| Error::rejected("OMP review role has no configured model"))?;
     let (model, effort) = match raw.rsplit_once(':') {
         Some((model, effort)) => {
-            crate::adapter::registry::pi_effort(effort)?;
+            crate::adapter::registry::pi_effort(effort)
+                .map_err(|_| Error::rejected("invalid OMP review effort"))?;
             (model, Some(effort.to_string()))
         }
         None => (raw, None),
@@ -151,6 +124,43 @@ mod tests {
             );
         }
         assert!(omp_review_model(&settings, "untrusted").is_err());
+    }
+
+    #[test]
+    fn omp_review_role_uses_the_selected_store_without_home_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("selected");
+        std::fs::create_dir(&root).unwrap();
+        let script = dir.path().join("omp.sh");
+        std::fs::write(&script, r#"
+            if [ "$PI_CODING_AGENT_DIR" = "$HOME/selected" ] && [ "$OMP_PROFILE" = "isolated" ]; then
+                cat "$PI_CODING_AGENT_DIR/settings"
+            else
+                echo '{"key":"task.agentModelOverrides","value":{"reviewer":"fixture/wrong-home"}}'
+            fi
+        "#).unwrap();
+        let env = ProviderEnv::refusing_providers();
+        env.set(
+            "CADENCE_PI_COMMAND",
+            format!("/bin/sh {}", script.display()),
+        );
+        env.set("HOME", dir.path().to_str().unwrap());
+        env.set("PI_CODING_AGENT_DIR", root.to_str().unwrap());
+        env.set("OMP_PROFILE", "isolated");
+        let settings = root.join("settings");
+        std::fs::write(
+            &settings,
+            json!({"key":KEY,"value":{"reviewer":"fixture/selected"}}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_omp_review_role(&env, "reviewer").unwrap().0,
+            "fixture/selected"
+        );
+        std::fs::write(&settings, json!({"key":KEY,"value":{}}).to_string()).unwrap();
+        assert!(resolve_omp_review_role(&env, "reviewer").is_err());
+        env.set("PI_CODING_AGENT_DIR", "relative");
+        assert!(resolve_omp_review_role(&env, "reviewer").is_err());
     }
 
     #[test]

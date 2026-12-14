@@ -43,7 +43,14 @@ impl Shared {
             Some((model, effort)) => (Some(model.as_str()), effort.as_deref()),
             None => (spec.model.as_deref(), spec.effort.as_deref()),
         };
-        self.kickoff_launch_policy(provider, kind, model, effort)?;
+        self.kickoff_launch_policy(provider, kind, model, effort)
+            .map_err(|error| {
+                if resolved.is_some() {
+                    Error::rejected("OMP review launch policy refused the configured role")
+                } else {
+                    error
+                }
+            })?;
 
         let mut alias = String::new();
         for _ in 0..8 {
@@ -961,6 +968,86 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.to_string().contains("cadence_auth_dir"), "{err}");
+    }
+
+    #[test]
+    fn omp_review_role_rejects_denied_model_before_registration() {
+        let dir = tempfile::tempdir().unwrap();
+        let pm = dir.path().join("pm");
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        crate::issue::Pm::init(&pm).unwrap();
+
+        let denied = format!("synthetic-{}/model-{}", "provider", 1);
+        let allowed = format!("synthetic-{}/model-{}", "provider", 2);
+        let yaml = pm.join("pm.yaml");
+        let mut contents = std::fs::read_to_string(&yaml).unwrap();
+        contents.push_str(&format!(
+            "\npi:\n  models:\n    allow: ['{allowed}']\n    worker_allow: ['{allowed}']\n"
+        ));
+        std::fs::write(&yaml, contents).unwrap();
+
+        let script = dir.path().join("omp-stub.sh");
+        let calls = dir.path().join("calls");
+        let response = serde_json::json!({
+            "key": "task.agentModelOverrides",
+            "value": {"security-reviewer": denied},
+            "type": "object",
+            "description": "synthetic"
+        });
+        std::fs::write(
+            &script,
+            format!(
+                "[ \"$PWD\" = / ] && [ \"$*\" = 'config get task.agentModelOverrides --json' ] || exit 7\nprintf 'config\\n' >> '{}'\nprintf '%s' '{}'\n",
+                calls.display(),
+                response
+            ),
+        )
+        .unwrap();
+        let opts = ServeOptions {
+            provider_env: crate::adapter::ProviderEnv::refusing_providers(),
+            ..ServeOptions::default()
+        };
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm.to_str().unwrap());
+        opts.provider_env.set(
+            "CADENCE_PI_COMMAND",
+            format!("/bin/sh {}", script.display()),
+        );
+        let shared = std::sync::Arc::new(Shared::new(dir.path(), &opts).unwrap());
+        shared.store.import_legacy_settings(&pm).unwrap();
+        let policy = shared.stored_pi_policy().unwrap().unwrap();
+        assert!(crate::pi_policy::require_allowed(Some(&policy), "worker", &allowed).is_ok());
+        assert!(crate::pi_policy::require_allowed(Some(&policy), "worker", &denied).is_err());
+        let before = shared.store.agents().unwrap().len();
+
+        let spec = crate::local_assignment::SpawnSpec {
+            runner_id: "lri_00000000-0000-4000-8000-000000000001".into(),
+            provider: "omp".into(),
+            model: None,
+            effort: None,
+            review_role: Some("security-reviewer".into()),
+            repo: "example/repository".into(),
+            profile_id: Some("ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba".into()),
+            review_id: Some("revjob_00000000-0000-4000-8000-000000000001".into()),
+            slot: Some("spec".into()),
+            target: Some("pr:example/repository#1@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+            brief: Some("Review the change".into()),
+        };
+        let error = shared
+            .spawn_hosted_worker("test-org", &spec, &wt)
+            .unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.contains("OMP review launch policy refused the configured role"),
+            "{text}"
+        );
+        assert!(!text.contains(&denied), "{text}");
+        assert!(!text.contains(&allowed), "{text}");
+        assert!(!text.contains("worker_allow"), "{text}");
+        assert_eq!(std::fs::read_to_string(calls).unwrap(), "config\n");
+        assert_eq!(shared.store.agents().unwrap().len(), before);
+        assert!(shared.lifecycle.lock().unwrap().agents.is_empty());
     }
 
     #[test]

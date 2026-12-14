@@ -1890,7 +1890,18 @@ impl<H: CoordHttp> Coordinator<H> {
         if error.code() == Some("binding_cancelled") {
             return error;
         }
-        let blocked = match self.block_claim(claimed, &error.to_string()) {
+        // Adapter errors can name local models and worker allowlists. Keep the
+        // detail local rather than copying operator configuration to the board.
+        let blocked = if claimed
+            .spawn
+            .as_ref()
+            .is_some_and(|spec| spec.review_role.is_some())
+        {
+            self.block_claim(claimed, "Local OMP reviewer could not start. Check the runner's role configuration and launch policy.")
+        } else {
+            self.block_claim(claimed, &error.to_string())
+        };
+        let blocked = match blocked {
             Ok(blocked) => blocked,
             Err(report) if report.kind() == "unknown" => {
                 return Error::unknown(format!("local activation failed: {error}; {report}"));

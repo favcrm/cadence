@@ -2996,7 +2996,13 @@ mod cad1814_tests {
             updated: 0.0,
         };
 
-        // Explicit absolute cadence_auth_dir is injected.
+        // A reviewer's native OMP login is not the operator's config lookup
+        // or the Cadence workspace credential, even for the same provider.
+        let operator = root.path().join("operator");
+        std::fs::create_dir(&operator).unwrap();
+        std::fs::write(operator.join("agent.db"), b"operator-only").unwrap();
+        env.set("PI_CODING_AGENT_DIR", operator.to_str().unwrap());
+        env.set("OMP_PROFILE", "operator-only");
         let (launch_env, _) = adapter_inst
             .build_launch_env(
                 &base_agent(Some(
@@ -3010,6 +3016,13 @@ mod cad1814_tests {
         assert!(launch_env
             .iter()
             .any(|(k, v)| k == "CADENCE_AUTH_DIR" && v == isolated.to_str().unwrap()));
+        let private = launch_env
+            .iter()
+            .find(|(k, _)| k == "PI_CODING_AGENT_DIR")
+            .unwrap();
+        assert_eq!(Path::new(&private.1), state.join("agents/rev-omp/pi"));
+        assert!(!Path::new(&private.1).join("agent.db").exists());
+        assert!(!launch_env.iter().any(|(k, _)| k == "OMP_PROFILE"));
 
         // Relative cadence_auth_dir fails closed.
         let err = adapter_inst

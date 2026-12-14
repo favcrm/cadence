@@ -1134,6 +1134,13 @@ invalid entries, a denied model or an unavailable command stop the review
 instead of using another role or the default model. This does not change
 reviewer identities, permissions or the requirement to submit a verdict.
 
+Role lookup is not a provider login. The worker has a fresh alias and private
+`PI_CODING_AGENT_DIR`; neither the operator's `agent.db` nor their named
+profile is passed to the worker. Before opting in, verify the runner's
+approved launcher can authenticate a fresh isolated worker with that model.
+A model listing and a Cadence workspace credential are not login proof.
+Leave the policy disabled if only the operator's personal login is available.
+
 Profile claims depend on the deployed board and client versions. An older
 board may still require the member's registered default alias; report that
 refusal rather than borrowing an alias or assuming another board has the

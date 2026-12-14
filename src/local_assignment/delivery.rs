@@ -1846,10 +1846,9 @@ fn render_task_bundle_markdown_inner(
                     "2. Inspect artifact: `cadence --org {org} issue artifact {issue_id} {art_name}`"
                 );
             } else {
-                let wt_hint = worktree.unwrap_or("(read-only worktree)");
                 let _ = writeln!(
                     out,
-                    "2. Inspect target: `cadence --org {org} issue review diff {}` or read-only checkout `{wt_hint}`",
+                    "2. Inspect the pinned PR: `cadence --org {org} issue review diff {}`. The checkout is not proof of the PR head.",
                     rev.review_id
                 );
             }
@@ -1918,8 +1917,8 @@ fn review_kickoff_line(
         })
         .unwrap_or_else(|| {
             format!(
-                "`cadence --org {} issue review diff {}` or read-only checkout `{}`",
-                target.org, review.review_id, kickoff.worktree
+                "`cadence --org {} issue review diff {}` (the checkout is not proof of the PR head)",
+                target.org, review.review_id
             )
         });
     let style = crate::briefing::resolve_prompt_style(
