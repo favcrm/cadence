@@ -1,15 +1,20 @@
+import {
+  trackUpgradeEvent,
+  upgradeHref,
+  type UpgradeSurface,
+} from "../features/settings/upgradeTelemetry";
 import type { TrialBannerState } from "../features/settings/useHostedTrialStatus";
 import { useTranslate } from "../lib/locale";
 import Link from "./Link";
 
-const UPGRADE_HREF = "/settings/account?open=plans";
-
 /** Compact trial allowance meter placed in the desktop sidebar and mobile navigation drawer. */
 export function TrialStatusCard({
   status,
+  surface = "sidebar",
   onNavigate,
 }: {
   status: TrialBannerState;
+  surface?: Extract<UpgradeSurface, "sidebar" | "mobile_drawer">;
   onNavigate?: () => void;
 }) {
   const t = useTranslate();
@@ -24,7 +29,14 @@ export function TrialStatusCard({
     <div className="trial-status-card" data-trial-status-card data-tone={tone}>
       <div className="trial-status-head">
         <span>{status.exhausted ? t("Trial exhausted") : t("Free trial")}</span>
-        <Link href={UPGRADE_HREF} className="trial-status-cta" onClick={onNavigate}>
+        <Link
+          href={upgradeHref(surface)}
+          className="trial-status-cta"
+          onClick={() => {
+            trackUpgradeEvent("upgrade_cta_clicked", surface);
+            onNavigate?.();
+          }}
+        >
           {t("Upgrade →")}
         </Link>
       </div>
@@ -49,10 +61,11 @@ export function MobileTrialPill({ status }: { status: TrialBannerState }) {
 
   return (
     <Link
-      href={UPGRADE_HREF}
+      href={upgradeHref("mobile_header")}
       className="mobile-trial-pill lg:hidden"
       data-mobile-trial-pill
       data-tone={tone}
+      onClick={() => trackUpgradeEvent("upgrade_cta_clicked", "mobile_header")}
     >
       {label}
     </Link>

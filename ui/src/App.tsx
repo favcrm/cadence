@@ -1573,7 +1573,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         projectsError={projectsState.status === "failed" ? projectsState.error : null}
         signedIn={meta?.signed_in ?? null}
         accountOpen={accountOpen}
-        trialBanner={trialStatus ? <TrialStatusCard status={trialStatus} /> : undefined}
+        trialBanner={trialStatus ? <TrialStatusCard status={trialStatus} surface="sidebar" /> : undefined}
         recovery={
           <div className="flex flex-wrap items-center gap-1">
             <button type="button" onClick={refresh} className="header-icon text-ink-400" aria-label={t("Refresh board")} title={t("Refresh board")}>
@@ -1724,7 +1724,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               </StatusChips>
             </div>
             {meta?.signed_in === true && <div className="mt-3 border-t border-ink-700 pt-2" onClick={(event) => { if ((event.target as Element).closest("a")) closeMenu(); }}>
-              {trialStatus !== null && <TrialStatusCard status={trialStatus} onNavigate={closeMenu} />}
+              {trialStatus !== null && <TrialStatusCard status={trialStatus} surface="mobile_drawer" onNavigate={closeMenu} />}
               <AccountMenu
               meta={meta}
               onChange={refresh}

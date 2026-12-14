@@ -34,6 +34,7 @@ import {
   type PlatformAccount as Account,
 } from "./accountDisplay";
 import "./account.css";
+import { parseUpgradeSurface, trackUpgradeEvent, type UpgradeSurface } from "./upgradeTelemetry";
 import { useLocale, useTranslate } from "../../lib/locale";
 
 export default function PlatformAccount({
@@ -489,6 +490,10 @@ function HostedBilling({
 
   const openModal = useCallback((kind: "plans" | "extra") => {
     setActionError(null);
+    if (kind === "plans") {
+      trackUpgradeEvent("upgrade_cta_clicked", "billing_page");
+      trackUpgradeEvent("plans_modal_opened", "billing_page");
+    }
     setActiveModal(kind);
   }, []);
 
@@ -498,12 +503,21 @@ function HostedBilling({
   }, []);
 
   const wantOpenPlansRef = useRef(false);
+  const pendingPlansSurfaceRef = useRef<UpgradeSurface>("billing_page");
   useEffect(() => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
-    if (url.searchParams.get("open") !== "plans") return;
+    const openParam = url.searchParams.get("open");
+    const srcParam = url.searchParams.get("src");
+    if (openParam !== "plans") return;
+    const attributedSurface = parseUpgradeSurface(srcParam) ?? "billing_page";
+    pendingPlansSurfaceRef.current = attributedSurface;
+    if (attributedSurface === "email") {
+      trackUpgradeEvent("upgrade_cta_clicked", "email");
+    }
     wantOpenPlansRef.current = true;
     url.searchParams.delete("open");
+    url.searchParams.delete("src");
     window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   }, []);
 
@@ -532,6 +546,7 @@ function HostedBilling({
   useEffect(() => {
     if (!wantOpenPlansRef.current || !data?.canManage || allPlans.length === 0 || isIapManaged) return;
     wantOpenPlansRef.current = false;
+    trackUpgradeEvent("plans_modal_opened", pendingPlansSurfaceRef.current);
     setActionError(null);
     setActiveModal("plans");
   }, [allPlans.length, data?.canManage, isIapManaged]);

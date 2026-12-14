@@ -246,8 +246,25 @@ for (const value of [null, undefined, "true", 1]) {
   const withBilling = { ...signedIn, hosted: true, platform_account_configured: true, session: validSession } as unknown as Meta;
   const { host, done } = mount(createElement(NavigationProvider, { adapter: navAdapter, children: menu(withBilling) }));
   act(() => trigger(host).click());
-  const billingLink = panel(host).querySelector('a[href="/settings/account"]');
+  const billingLink = panel(host).querySelector('a[href="/settings/account"]') as HTMLAnchorElement | null;
   assert(Boolean(billingLink), "Billing link shown for owner when platform account is configured");
+  const capturedBodies: string[] = [];
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/account/billing/events") {
+      capturedBodies.push(String(init?.body ?? ""));
+    }
+    return new Response(JSON.stringify({ recorded: true }), { status: 200 });
+  }) as typeof fetch;
+  act(() => billingLink!.click());
+  globalThis.fetch = prevFetch;
+  assert(
+    capturedBodies.some((b) => {
+      const parsed = JSON.parse(b) as { event?: string; surface?: string };
+      return parsed.event === "upgrade_cta_clicked" && parsed.surface === "account_menu";
+    }),
+    "clicking Billing link emits account_menu upgrade_cta_clicked event",
+  );
   done();
 }
 {

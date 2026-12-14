@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { closeSession } from "../features/auth/session";
 import { offersBilling } from "../features/settings/settingsNav";
+import { trackUpgradeEvent } from "../features/settings/upgradeTelemetry";
 import type { Meta } from "../lib/types";
 import { useLocale } from "../lib/locale";
 import { IconChevron } from "./icons";
@@ -129,7 +130,14 @@ export default function AccountMenu({
           </div>
           <div className="my-1 border-t border-ink-700" />
           {offersBilling(meta) && (
-            <Link href="/settings/account" onClick={() => setOpen(false)} className="block rounded-md px-2.5 py-2 text-secondary text-ink-200 hover:bg-ink-800">
+            <Link
+              href="/settings/account"
+              onClick={() => {
+                trackUpgradeEvent("upgrade_cta_clicked", "account_menu");
+                setOpen(false);
+              }}
+              className="block rounded-md px-2.5 py-2 text-secondary text-ink-200 hover:bg-ink-800"
+            >
               {t("Billing")}
             </Link>
           )}

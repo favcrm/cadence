@@ -694,18 +694,73 @@ async function run(): Promise<void> {
       },
     },
   };
-  win.history.replaceState({}, "", "/settings/account?open=plans");
+  // 8a. ?open=plans&src=email emits email click + plans_modal_opened with email attribution
+  requests.length = 0;
+  win.history.replaceState({}, "", "/settings/account?open=plans&src=email");
   unmount = await mountView(() =>
     waitForDom(
       React.act,
       host,
       () => Boolean(host.querySelector('[data-testid="billing-plans-modal"]')),
-      "?open=plans auto-opens plans modal",
+      "?open=plans&src=email auto-opens plans modal",
     ),
   );
   const trialChooseBtn = host.querySelector("#billing-open-plans");
   assert(Boolean(trialChooseBtn), "Choose plan button exists for trial");
-  assert(!win.location.search.includes("open=plans"), "?open=plans query param is cleaned after opening");
+  assert(!win.location.search.includes("open=plans") && !win.location.search.includes("src=email"), "?open=plans&src=email query params are cleaned after opening");
+  const emailEvents = requests
+    .filter((r) => r.path === "/api/account/billing/events")
+    .map((r) => JSON.parse(r.body) as { event: string; surface: string });
+  assert(
+    emailEvents.some((e) => e.event === "upgrade_cta_clicked" && e.surface === "email") &&
+      emailEvents.some((e) => e.event === "plans_modal_opened" && e.surface === "email"),
+    "email deep-link records both upgrade_cta_clicked and plans_modal_opened for email",
+  );
+  await unmount();
+
+  // 8b. ?open=plans&src=turnbar_402 emits plans_modal_opened with turnbar_402 attribution (without double-clicking)
+  requests.length = 0;
+  win.history.replaceState({}, "", "/settings/account?open=plans&src=turnbar_402");
+  unmount = await mountView(() =>
+    waitForDom(
+      React.act,
+      host,
+      () => Boolean(host.querySelector('[data-testid="billing-plans-modal"]')),
+      "?open=plans&src=turnbar_402 auto-opens plans modal",
+    ),
+  );
+  const turnbarEvents = requests
+    .filter((r) => r.path === "/api/account/billing/events")
+    .map((r) => JSON.parse(r.body) as { event: string; surface: string });
+  assert(
+    !turnbarEvents.some((e) => e.event === "upgrade_cta_clicked") &&
+      turnbarEvents.some((e) => e.event === "plans_modal_opened" && e.surface === "turnbar_402"),
+    "turnbar_402 deep-link attributes plans_modal_opened to turnbar_402",
+  );
+  await unmount();
+
+  // 8c. Manual Choose plan click on Billing page attributes both events to billing_page
+  requests.length = 0;
+  win.history.replaceState({}, "", "/settings/account");
+  unmount = await mountView(() =>
+    waitForDom(
+      React.act,
+      host,
+      () => Boolean(host.querySelector("#billing-open-plans")),
+      "billing page renders #billing-open-plans",
+    ),
+  );
+  await React.act(async () => {
+    (host.querySelector("#billing-open-plans") as HTMLButtonElement).click();
+  });
+  const manualEvents = requests
+    .filter((r) => r.path === "/api/account/billing/events")
+    .map((r) => JSON.parse(r.body) as { event: string; surface: string });
+  assert(
+    manualEvents.some((e) => e.event === "upgrade_cta_clicked" && e.surface === "billing_page") &&
+      manualEvents.some((e) => e.event === "plans_modal_opened" && e.surface === "billing_page"),
+    "manual Choose plan records both events for billing_page",
+  );
   await unmount();
 
   // 9. 404 graceful degradation
