@@ -78,7 +78,7 @@ export default function ConversationDecisions({
       const note = result === "access" ? t("Only the workspace owner can decide this request.")
         : result === "elsewhere" ? t("Already decided elsewhere. See Feed.")
         : undefined;
-      patchInline(write.id, { busy: false, note, decisionUnavailable: result === "unavailable" });
+      patchInline(write.id, { busy: false, note });
       return;
     }
     const current = store.currentDecisions().rows.find((row) => row.id === write.id);
@@ -93,7 +93,9 @@ export default function ConversationDecisions({
     }
   };
   const inlineCard = (write: StagedWrite, missing: boolean) => (
-    <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t} externalApprovalReceipts={decisions.externalApprovalReceipts} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} missing={missing} onCheck={async () => {
+    <InlineToolDecision key={write.id} entry={{ ...inline[write.id], write, busy: inline[write.id]?.busy ?? false }} canAlwaysAllow={canAlwaysAllow} t={t}
+      externalApprovalReceipts={decisions.externalApprovalReceipts} approvalRefresh={decisions.approvalRefresh}
+      onRefresh={() => store.reloadDecisions()} unconfirmed={decisions.attempts.get(write.id)?.phase === "unconfirmed"} missing={missing} onCheck={async () => {
       retain(write);
       if (write.status === "pending") {
         setInline((current) => ({ ...current, [write.id]: current[write.id] ?? { busy: false } }));

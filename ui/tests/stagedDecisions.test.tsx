@@ -1557,22 +1557,42 @@ listStatus = 200;
     await settle(() => assert(w.cards().length === 1, "refresh target is ready"));
     await click(w.cards()[0].querySelector(".todo-hit"));
     const drawer = drawerEl()!;
+    await click(labelled(drawer, "Add deny note (optional)"));
+    const note = drawer.querySelector<HTMLTextAreaElement>(".dx-deny-box textarea")!;
     const control = labelled(drawer, "Allow once")!;
     control.focus();
     const gate = Promise.withResolvers<void>();
     listHold = gate.promise;
-    let pending!: Promise<readonly StagedWriteModule.StagedWrite[] | null>;
-    await React.act(async () => { pending = homeDecisions.reloadDecisions(); await Promise.resolve(); });
-    assert(document.activeElement === control && labelled(drawer, "Allow once") === control && !text(drawer).includes("newer board API"), "pending GET keeps the focused control and capability presentation");
+    const before = listCalls;
+    await React.act(async () => {
+      homeDecisions.backgroundReload();
+      homeDecisions.backgroundReload();
+      homeDecisions.backgroundReload();
+    });
+    assert(listCalls === before + 1, "overlapping refresh triggers do not start more reads");
+    assert(text(drawer).includes("Refreshing request…"), "the drawer explains why the decision is temporarily disabled");
+    assert(document.activeElement === control && labelled(drawer, "Allow once") === control && control.getAttribute("aria-disabled") === "true", "refresh disables approval without removing its focus");
+    assert(note.isConnected && !note.disabled, "the held read leaves the deny note editable");
     await click(control);
-    assert(text(drawer.querySelector('[role="alert"]')).includes("Decision not sent.") && sent() === 0, "the blocked click announces that it made no submission");
+    assert(sent() === 0, "the pending read cannot send a decision");
     listHold = null;
-    await React.act(async () => { gate.resolve(); await pending; });
-    assert(document.activeElement === control && labelled(drawer, "Allow once") === control, "focus remains on the same control after the GET");
-    assert(sent() === 0, "the refreshed list does not replay the blocked decision");
+    await React.act(async () => { gate.resolve(); });
+    await settle(() => assert(listCalls === before + 2 && !control.hasAttribute("aria-disabled"), "the queued invalidations share one follow-up read and then restore approval"));
+    assert(document.activeElement === control && labelled(drawer, "Allow once") === control && sent() === 0, "refresh preserves focus without replaying the click");
+    note.focus();
+
+    listStatus = 500;
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(document.activeElement === note, "an unsuccessful refresh does not take focus from the deny note");
+    const refresh = labelled(drawer, "Refresh request");
+    assert(refresh && control.getAttribute("aria-disabled") === "true" && sent() === 0, "a failed read offers only a refresh, never a decision");
+    assert(text(drawer).includes("No decision was sent."), "a failed read does not imply a submitted approval");
+    listStatus = 200;
+    await click(refresh);
+    await settle(() => assert(!labelled(drawer, "Refresh request") && !control.hasAttribute("aria-disabled") && sent() === 0, "retry reads the request and requires a new explicit decision"));
     actions = [effect("focus-refresh", { status: "approved", decidedAt: Date.now(), result: { ok: true } })];
     await React.act(async () => { await homeDecisions.reloadDecisions(); });
-    assert(!text(drawer).includes("Decision not sent.") && !labelled(drawer, "Allow once") && sent() === 0, "a terminal refresh removes the decision and unsent retry advice");
+    assert(!labelled(drawer, "Refresh request") && !labelled(drawer, "Allow once") && sent() === 0, "a terminal refresh removes the decision controls without submitting");
     await w.done();
   }
   {
@@ -1771,6 +1791,8 @@ listStatus = 200;
     await click(w.cards().find((row) => text(row).includes("Stage catalogue spreadsheet"))?.querySelector(".todo-hit"));
     const staging = drawerEl()!.querySelector('[aria-label="Arguments"]');
     assert(text(staging).includes("DEMO-SKU-42") && text(staging).includes("demo-warehouse"), "the staging request shows affected SKUs and location before approval");
+    await settle(() => assert(labelled(drawerEl()!, "Stage draft"), "staging is labelled as creating a draft, not applying prices or stock"));
+    assert(text(drawerEl()).includes("No live prices or stock are updated."), "the stage-only boundary is visible before approval");
     assert(sent() === 0, "defer and review do not run either tool");
     await w.done();
   }
@@ -1803,7 +1825,7 @@ listStatus = 200;
   {
     const w = await render();
     const rows = [...w.host.querySelectorAll("[data-decided-write]")];
-    const staged = rows.find((row) => text(row).includes("Staged for review"));
+    const staged = rows.find((row) => text(row).includes("Draft created"));
     assert(staged && rows.some((row) => text(row).includes("Ready to upload")), "upload and row staging have different receipt outcomes");
     await click(staged.querySelector(".rc-title"));
     const receipt = document.querySelector('[data-drawer="feed-detail"]')!;

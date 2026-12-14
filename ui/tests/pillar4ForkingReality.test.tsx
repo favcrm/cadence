@@ -482,6 +482,7 @@ async function runBatchOverviewTests() {
     decided: rows.filter((r) => r.status !== "pending"),
     attempts: new Map(),
     externalApprovalReceipts: true,
+    approvalRefresh: "idle",
     notice: null,
     failedUnseen: false,
   });

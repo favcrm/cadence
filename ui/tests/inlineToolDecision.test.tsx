@@ -62,6 +62,7 @@ let denySettlement = false;
 let uncertainExecution = false;
 let omitPostReceipt = false;
 let receiptsCapability: unknown = true;
+let readStatus = 200;
 let reads = 0;
 let holdRead = false;
 let releaseRead: (() => void) | undefined;
@@ -81,7 +82,7 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
       await gate.promise;
       return json({ actions: snapshot, external_approval_receipts: capability });
     }
-    return json({ actions: rows, external_approval_receipts: receiptsCapability });
+    return json({ actions: rows, external_approval_receipts: receiptsCapability }, readStatus);
   }
   const m = /^\/api\/assist\/actions\/([^/]+)\/(approve|deny)$/.exec(url.pathname);
   if (m && init?.method === "POST") {
@@ -128,7 +129,8 @@ const text = (el: Element | null | undefined) => (el?.textContent ?? "").replace
 const button = (host: Element, label: string) => Array.from(host.querySelectorAll("button")).find((b) => text(b) === label) as HTMLElement | undefined;
 async function click(el: Element | undefined | null, quick = false) {
   assert(el, "click target exists");
-  if (!quick && (text(el) === "Approve" || text(el) === "Always allow")) await arm();
+  const label = text(el);
+  if (!quick && (label === "Approve" || label === "Always allow" || label === "Stage draft")) await arm();
   await React.act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 } as any)); });
   await flush();
 }
@@ -222,20 +224,34 @@ await settle(() => assert(button(host, "Review") && !button(host, "Approve") && 
 await React.act(async () => { root.unmount(); });
 
 // An ambient read can invalidate the admission snapshot before the list is redrawn.
-calls.length = 0; rows = [mcpRow("refresh-blocked")];
+const stageRow = mcpRow("refresh-blocked");
+calls.length = 0;
+rows = [{ ...stageRow, input: {
+  ...stageRow.input, connection_name: "EMW Wines", endpoint_host: "emw-mcp.simplebuild.site", tool: "execute_tool",
+  args: JSON.stringify({ tool_id: "catalog.spreadsheet.stage", input: { mode: "rows", rows: [{ sku: "WINE-1" }, { sku: "WINE-2" }] } }),
+} }];
 const refreshStore = createDecisionsStore("refresh-blocked");
 ({ host, root } = await mount(true, "en", "refresh-blocked", refreshStore));
-await settle(() => assert(button(host, "Approve"), "the external proposal is ready"));
+await settle(() => assert(button(host, "Stage draft") && text(host).includes("No live prices or stock are updated."), "the inline request describes staging before approval"));
+assert(text(host).includes("EMW Wines · emw-mcp.simplebuild.site"), "staging shows the selected connection as well as its host");
 holdRead = true;
-const refreshing = refreshStore.reloadDecisions();
+let refreshing!: ReturnType<typeof refreshStore.reloadDecisions>;
+await React.act(async () => { refreshing = refreshStore.reloadDecisions(); });
 await settle(() => assert(releaseRead, "the ambient read is pending"));
-await click(button(host, "Approve"));
-assert(text(host.querySelector('[role="alert"]')).includes("Decision not sent.") && calls.length === 0, "the blocked compact click visibly reports no submission");
+await click(button(host, "Stage draft"));
+assert(text(host).includes("Refreshing request…") && button(host, "Stage draft")?.getAttribute("aria-disabled") === "true" && calls.length === 0, "the pending read explains why approval is paused");
 await React.act(async () => { releaseRead?.(); await refreshing; });
 releaseRead = undefined;
 assert(calls.length === 0, "finishing the read never replays the click");
-await click(button(host, "Approve"));
-await settle(() => assert(text(host).includes("Applied") && !text(host).includes("Decision not sent."), "a new explicit decision replaces the refusal with the receipt"));
+readStatus = 500;
+await React.act(async () => { await refreshStore.reloadDecisions(); });
+assert(text(host).includes("No decision was sent.") && button(host, "Refresh request"), "a failed inline refresh offers a read-only retry");
+readStatus = 200;
+await click(button(host, "Refresh request"));
+await settle(() => assert(button(host, "Stage draft") && !button(host, "Refresh request") && !text(host).includes("No decision was sent.") && !button(host, "Stage draft")?.hasAttribute("aria-disabled"), "the retry clears the stale warning and restores approval"));
+assert(calls.length === 0, "retry sends no decision");
+await click(button(host, "Stage draft"));
+await settle(() => assert(text(host).includes("Draft created") && !text(host).includes("Applied"), "a new explicit decision shows the draft receipt, not a live update"));
 assert(calls.join("|") === "approve:refresh-blocked", "the explicit decision sends exactly once");
 await React.act(async () => { root.unmount(); });
 
@@ -245,13 +261,14 @@ const resolvedStore = createDecisionsStore("resolved-by-refresh");
 await settle(() => assert(button(host, "Approve"), "the next external proposal is ready"));
 rows = [{ ...rows[0], status: "approved", result: { ok: true } }];
 holdRead = true;
-const resolving = resolvedStore.reloadDecisions();
+let resolving!: ReturnType<typeof resolvedStore.reloadDecisions>;
+await React.act(async () => { resolving = resolvedStore.reloadDecisions(); });
 await settle(() => assert(releaseRead, "the receipt read is pending"));
 await click(button(host, "Approve"));
-assert(text(host).includes("Decision not sent."), "the rejected click says nothing was sent");
+assert(button(host, "Approve")?.getAttribute("aria-disabled") === "true" && calls.length === 0, "the pending refresh blocks the decision");
 await React.act(async () => { releaseRead?.(); await resolving; });
 releaseRead = undefined;
-assert(text(host).includes("Applied") && !text(host).includes("Decision not sent.") && calls.length === 0, "a receipt from the refresh replaces retry advice without submitting");
+assert(text(host).includes("Applied") && !button(host, "Approve") && calls.length === 0, "a receipt from the refresh removes the approval without submitting");
 await React.act(async () => { root.unmount(); });
 
 // A fresh tab cannot know whether a legacy server already admitted this request.

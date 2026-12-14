@@ -97,6 +97,7 @@ export function noticeText(n: DecisionNotice, t: Say, _where: "feed" | "delivery
     case "applied":
       if (n.share) return `${t("Shared")} · ${iso(n.title)}`;
       if (n.access) return `${t("Approved")} · ${iso(n.title)}`;
+      if (n.completedLabel) return t(n.completedLabel);
       return `${t(n.effect === "send" ? "Sent" : n.effect === "draft" ? "Drafted" : "Applied")} · ${iso(n.title)}`;
     case "denied":
       if (n.share || n.access) return `${t("Declined")} · ${iso(n.title)}`;
@@ -127,6 +128,7 @@ function ApprovalsTab({
   pending,
   notStarted,
   off,
+  decisionOff,
   denyOpen,
   onToggleDenyOpen,
   denyReason,
@@ -146,6 +148,7 @@ function ApprovalsTab({
   pending: boolean;
   notStarted: boolean;
   off: boolean;
+  decisionOff: boolean;
   denyOpen: boolean;
   onToggleDenyOpen: () => void;
   denyReason: string;
@@ -387,7 +390,7 @@ function ApprovalsTab({
             </select>
           </label>
           <div className="crm-drawer-actions">
-            <button type="button" className="btn btn-sm btn-primary" data-standing-confirm-btn onClick={onConfirmAlways}>
+            <button type="button" className="btn btn-sm btn-primary" data-standing-confirm-btn aria-disabled={decisionOff || undefined} onClick={onConfirmAlways}>
               {t("Confirm standing approval")}
             </button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={onCancelAlways}>
@@ -745,6 +748,9 @@ export default function StagedWriteDetail({
   const providerUncertain = receipt?.execution === "Tool execution unconfirmed";
   const uncertain = providerUncertain || attempt?.phase === "unconfirmed";
   const legacyExternal = write !== null && isLegacyExternalRequest(write, decisions.externalApprovalReceipts);
+  const approvalRefresh = write !== null && isExternalToolDecision(write) ? decisions.approvalRefresh : "idle";
+  const showApprovalRefresh = approvalRefresh !== "idle" && pending && !uncertain && !legacyExternal && !lost && block === null && busy === undefined;
+  const approveButton = useRef<HTMLButtonElement>(null);
   const legacyReview = home === true && legacyExternal && !uncertain && !lost;
   // Unsure of our own decision wins over "decided elsewhere": Check again reports the real outcome.
   const elsewhere = !lost && !uncertain && !pending && !activeBatch && mine.current !== id && resumed.current !== id;
@@ -763,7 +769,6 @@ export default function StagedWriteDetail({
   const [denyReason, setDenyReason] = useState("");
   const [alwaysOpen, setAlwaysOpen] = useState(false);
   const [alwaysTtl, setAlwaysTtl] = useState(86_400);
-  const [decisionUnavailable, setDecisionUnavailable] = useState(false);
   const retainedReminder = attempt?.phase === "busy" || attempt?.phase === "unconfirmed" ? attempt.reminder : undefined;
   const [reminderDraft, setReminder] = useState<ReminderInput | undefined>(retainedReminder ?? write?.reminder);
   const reminder = retainedReminder ?? reminderDraft;
@@ -919,7 +924,6 @@ export default function StagedWriteDetail({
     setDenyReason("");
     setAlwaysOpen(false);
     setAlwaysTtl(write?.grantSuggestion?.default_ttl_seconds ?? 86_400);
-    setDecisionUnavailable(false);
     setReminder(retainedReminder ?? write?.reminder);
     setReminderError(false);
     setPreviewAt(Date.now());
@@ -944,7 +948,7 @@ export default function StagedWriteDetail({
     onClose();
   };
 
-  const run = async (work: () => Promise<string>, mode?: "decision" | "check") => {
+  const run = async (work: () => Promise<string>, mode?: "check") => {
     const activeId = idRef.current;
     const activeScope = scope.current;
     mine.current = activeId;
@@ -962,7 +966,6 @@ export default function StagedWriteDetail({
       advance();
     } else {
       mine.current = null;
-      if (mode === "decision" && result === "unavailable") setDecisionUnavailable(true);
     }
   };
   // A queued advance is not armed at once so a rapid second click on the previous item
@@ -993,7 +996,7 @@ export default function StagedWriteDetail({
     if (clicks > 1 || arming || Date.now() < armedAt.current) return;
     // The click is for the row that was on screen when the handler was made.
     if (forId !== idRef.current) return;
-    if (block !== null || !pending || busy !== undefined || lost || uncertain || legacyExternal) return;
+    if (block !== null || !pending || busy !== undefined || lost || uncertain || legacyExternal || approvalRefresh !== "idle") return;
     if (verb === "approve" && write !== null && !approvable(write)) return;
     if (verb === "approve" && write?.kind === "reminder_propose") {
       const now = Date.now();
@@ -1008,16 +1011,14 @@ export default function StagedWriteDetail({
       setReminderError(false);
     }
     const reason = verb === "deny" && denyOpen ? denyReason : undefined;
-    setDecisionUnavailable(false);
     setAlwaysOpen(false);
-    void run(() => store.decide(forId, verb, reason, verb === "approve" ? reminder : undefined), "decision");
+    void run(() => store.decide(forId, verb, reason, verb === "approve" ? reminder : undefined));
   };
   const confirmAlways = () => {
     if (!write || !write.canAlwaysGrant || !write.grantSuggestion) return;
-    if (block !== null || !pending || busy !== undefined || lost || uncertain || legacyExternal) return;
+    if (block !== null || !pending || busy !== undefined || lost || uncertain || legacyExternal || approvalRefresh !== "idle") return;
     if (!approvable(write)) return;
     const suggestion = write.grantSuggestion;
-    setDecisionUnavailable(false);
     setAlwaysOpen(false);
     void run(
       () =>
@@ -1028,7 +1029,6 @@ export default function StagedWriteDetail({
           ...(suggestion.max_amount_minor !== undefined ? { max_amount_minor: suggestion.max_amount_minor } : {}),
           ttl_seconds: alwaysTtl,
         }),
-      "decision",
     );
   };
   const check = async () => {
@@ -1500,6 +1500,8 @@ export default function StagedWriteDetail({
   const where = [homeMcp?.connectionName ?? write.app, write.target?.label].filter((p): p is string => !!p).join(" · ");
   const domain = stagedDomain(write);
   const off = block !== null || busy !== undefined || lost || uncertain || legacyExternal || !pending;
+  // A read pauses submissions, not editing the note or standing approval scope.
+  const decisionOff = off || approvalRefresh !== "idle";
   const homeTool = home && (write.kind === "connected_effect" || write.kind === "custom_mcp_effect");
   const previewTitle = write.customMcp?.preview?.title ?? write.connected?.preview?.title;
   const spin = (verb: Verb) => busy?.phase === "busy" && busy.verb === verb && attempt?.phase === "busy";
@@ -1512,6 +1514,7 @@ export default function StagedWriteDetail({
       pending={pending}
       notStarted={busy === undefined && !lost && !uncertain && !legacyExternal}
       off={off}
+      decisionOff={decisionOff}
       denyOpen={denyOpen}
       onToggleDenyOpen={toggleDenyOpen}
       denyReason={denyReason}
@@ -1682,9 +1685,9 @@ export default function StagedWriteDetail({
       ]}
       foot={
         <>
-          {decisionUnavailable && pending && !uncertain && !legacyExternal && !lost && block === null && (
-            <p className="issue-peek-note warn m-0" role="alert">
-              {t("Decision not sent. Try again after the request refreshes.")}
+          {showApprovalRefresh && (
+            <p className={`issue-peek-note ${approvalRefresh === "failed" ? "warn" : ""} m-0`} role="status">
+              {t(approvalRefresh === "refreshing" ? "Refreshing request…" : "Could not refresh this request. No decision was sent.")}
             </p>
           )}
           <div className="crm-drawer-actions">
@@ -1697,9 +1700,10 @@ export default function StagedWriteDetail({
             ) : legacyExternal ? null : (
               <>
                 <button
+                  ref={approveButton}
                   type="button"
                   className="btn btn-sm btn-primary"
-                  aria-disabled={off || arming || !approvable(write) || (write.kind === "reminder_propose" && (!reminder || (!("when" in reminder) && reminderDue === null))) || undefined}
+                  aria-disabled={decisionOff || arming || !approvable(write) || (write.kind === "reminder_propose" && (!reminder || (!("when" in reminder) && reminderDue === null))) || undefined}
                   data-arming={arming || undefined}
                   aria-busy={spin("approve") || undefined}
                   title={block !== null ? t(READ_ONLY_COPY) : !approvable(write) ? t("This request cannot be reviewed, so it cannot be approved.") : undefined}
@@ -1717,19 +1721,24 @@ export default function StagedWriteDetail({
                       knowledgeConflictChange(write) !== null
                         ? "Keep New (Approve)"
                         : homeTool
-                          ? "Allow once"
+                          ? activity?.approveLabel ?? "Allow once"
                           : "Approve",
                     )
                   )}
                 </button>
+                {showApprovalRefresh && approvalRefresh === "failed" && (
+                  <CheckActionStatus purpose="request" onCheck={() => store.reloadDecisions()} returnFocusTo={approveButton} />
+                )}
                 {write.canAlwaysGrant && write.grantSuggestion && (
                   <button
                     type="button"
                     className="btn btn-sm"
                     data-always-grant
                     aria-expanded={alwaysOpen}
-                    aria-disabled={off || arming || !approvable(write) || undefined}
-                    onClick={() => setAlwaysOpen((prev) => !prev)}
+                    aria-disabled={decisionOff || arming || !approvable(write) || undefined}
+                    onClick={() => {
+                      if (!decisionOff && !arming && approvable(write)) setAlwaysOpen((prev) => !prev);
+                    }}
                   >
                     {t("Always…")}
                   </button>
@@ -1737,7 +1746,7 @@ export default function StagedWriteDetail({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  aria-disabled={off || arming || undefined}
+                  aria-disabled={decisionOff || arming || undefined}
                   data-arming={arming || undefined}
                   aria-busy={spin("deny") || undefined}
                   title={block !== null ? t(READ_ONLY_COPY) : undefined}

@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useTranslate } from "../../lib/locale";
 
-/** Refresh the existing receipt; this control never submits a decision. */
-export default function CheckActionStatus({ onCheck, returnFocusTo }: {
+/** Refresh the request or its receipt. This control never submits a decision. */
+export default function CheckActionStatus({ onCheck, returnFocusTo, purpose = "receipt" }: {
   onCheck: () => Promise<unknown>;
+  purpose?: "receipt" | "request";
   returnFocusTo?: RefObject<HTMLElement | null> | (() => HTMLElement | null);
 }) {
   const t = useTranslate();
@@ -36,7 +37,7 @@ export default function CheckActionStatus({ onCheck, returnFocusTo }: {
         setChecking(false);
       }
     }}>
-      <span className="btn-label">{t(checking ? "Checking…" : "Check again")}</span>
+      <span className="btn-label">{t(purpose === "request" ? (checking ? "Refreshing request…" : "Refresh request") : (checking ? "Checking…" : "Check again"))}</span>
     </button>
   );
 }
