@@ -5,8 +5,8 @@
 
 use super::{
     epoch_secs, fmt_duration, format_unknown_fence, gate_backoff, required_str, AgentCtl,
-    ContextDelivery, Lifecycle, Notify, ReviewTurnGrant, Shared, StallWatch, AUTO_RESUME_EVENT,
-    AUTO_STOP_MARKER_KINDS, UNKNOWN_GENERIC_REASON,
+    ContextDelivery, Lifecycle, Notify, ReviewAuthority, ReviewTurnGrant, Shared, StallWatch,
+    AUTO_RESUME_EVENT, AUTO_STOP_MARKER_KINDS, UNKNOWN_GENERIC_REASON,
 };
 use crate::adapter::{self, registry, AdapterHooks, ProviderAdapter, SettledPoll, TurnResult};
 use crate::error::{Error, Result};
@@ -29,10 +29,21 @@ impl Shared {
             .is_some_and(|p| p.get("omp_review_role").is_some())
     }
 
-    pub(super) fn reserve_review_turn(&self, alias: &str, message: &str, text: &str) -> Result<()> {
+    pub(super) fn reserve_review_turn(
+        &self,
+        alias: &str,
+        message: &str,
+        text: &str,
+        authority: Option<ReviewAuthority>,
+    ) -> Result<()> {
         let mut lifecycle = self.lifecycle.lock().unwrap();
         match lifecycle.review_turns.get(alias) {
-            Some(grant) if !grant.consumed && grant.message == message && grant.text == text => {
+            Some(grant)
+                if !grant.consumed
+                    && grant.message == message
+                    && grant.text == text
+                    && grant.authority == authority =>
+            {
                 Ok(())
             }
             Some(_) => Err(Error::rejected(
@@ -49,6 +60,7 @@ impl Shared {
                     ReviewTurnGrant {
                         message: message.to_string(),
                         text: text.to_string(),
+                        authority,
                         consumed: false,
                     },
                 );
@@ -68,6 +80,20 @@ impl Shared {
             .review_turns
             .get(alias)
             .is_some_and(|grant| grant.consumed && grant.message == message)
+    }
+
+    pub(super) fn active_review_authority(
+        &self,
+        alias: &str,
+        message: &str,
+    ) -> Option<ReviewAuthority> {
+        self.lifecycle
+            .lock()
+            .unwrap()
+            .review_turns
+            .get(alias)
+            .filter(|grant| grant.consumed && grant.message == message)
+            .and_then(|grant| grant.authority.clone())
     }
 
     pub(super) fn check_review_turn(
@@ -1275,6 +1301,9 @@ impl Shared {
                                     &on_started,
                                 )
                             });
+                    if self.is_gateway_review(&lane.agent) {
+                        self.revoke_review_turn(alias);
+                    }
                     lane.adapter.set_unclaimed_ok(false);
                     lane.adapter.set_steer_ok(false);
                     snapshots.after_adapter(

@@ -48,7 +48,7 @@ fn reviewer() -> (tempfile::TempDir, Arc<Shared>) {
 fn reviewer_rejects_ordinary_and_forged_kickoffs_even_when_reserved() {
     let (_dir, shared) = reviewer();
     shared
-        .reserve_review_turn("reviewer", "kickoff", "authorized body")
+        .reserve_review_turn("reviewer", "kickoff", "authorized body", None)
         .unwrap();
     let sender = &|_: &str| Ok(store::Sender::Unattributed);
     for params in [
@@ -92,7 +92,7 @@ fn prior_queued_message_is_failed_before_provider_admission() {
         .enqueue("reviewer", "old", None, "old-id", "user")
         .unwrap();
     shared
-        .reserve_review_turn("reviewer", "kickoff", "body")
+        .reserve_review_turn("reviewer", "kickoff", "body", None)
         .unwrap();
     let ctl = Arc::new(AgentCtl {
         adapter: Mutex::new(None),
@@ -117,10 +117,10 @@ fn prior_queue_and_revocation_cannot_authorize_a_review_turn() {
         .enqueue("reviewer", "old", None, "old-id", "user")
         .unwrap();
     assert!(shared
-        .reserve_review_turn("reviewer", "old-id", "old")
+        .reserve_review_turn("reviewer", "old-id", "old", None)
         .is_err());
     shared
-        .reserve_review_turn("reviewer", "kickoff", "body")
+        .reserve_review_turn("reviewer", "kickoff", "body", None)
         .unwrap();
     assert!(shared
         .check_review_turn("reviewer", "old-id", "old", false)
@@ -137,7 +137,7 @@ fn prior_queue_and_revocation_cannot_authorize_a_review_turn() {
         .check_review_turn("reviewer", "kickoff", "body", true)
         .is_err());
     assert!(shared
-        .reserve_review_turn("reviewer", "kickoff", "body")
+        .reserve_review_turn("reviewer", "kickoff", "body", None)
         .is_err());
     shared.revoke_review_turn("reviewer");
     assert!(!shared.is_active_review_turn("reviewer", "kickoff"));

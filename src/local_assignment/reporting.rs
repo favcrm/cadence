@@ -394,40 +394,40 @@ pub fn agent_credential_path(state_dir: &Path, message_id: &str) -> Result<PathB
     Ok(binding_path(state_dir, message_id)?.with_extension("agent"))
 }
 
-/// Mint or refresh only the live review claim's own scoped credential.
-/// The caller must authenticate the running actor before calling this helper.
-pub fn refresh_review_credential(state_dir: &Path, message_id: &str) -> Result<()> {
-    let bound = hosted_binding_target(state_dir, message_id)?
-        .filter(|binding| {
-            binding.work_kind.as_deref() == Some("review")
-                && matches!(
-                    binding.omp_review_role.as_deref(),
-                    Some("reviewer" | "security-reviewer")
-                )
-        })
-        .ok_or_else(|| Error::rejected("no live hosted review binding"))?;
+/// Mint using only the daemon's pinned authority, never a worker-readable cache.
+pub fn refresh_review_credential(
+    bound: &HostedBindingTarget,
+    issue_id: &str,
+    profile_id: &str,
+    review_id: &str,
+    review_target: &str,
+) -> Result<Value> {
     let target = crate::remote_cli::RemoteTarget {
         identity: Some(crate::remote_cli::CliIdentityPin {
-            subject_id: bound.subject_id,
-            issuer: bound.issuer,
+            subject_id: bound.subject_id.clone(),
+            issuer: bound.issuer.clone(),
         }),
-        org: bound.org,
-        endpoint: bound.endpoint,
-        org_id: bound.organization_id,
+        org: bound.org.clone(),
+        endpoint: bound.endpoint.clone(),
+        org_id: bound.organization_id.clone(),
     };
     let slot = crate::remote_cli::AgentSlot::new(
-        agent_credential_path(state_dir, message_id)?,
+        PathBuf::new(),
         &target,
-        bound.assignment_id,
-        bound.claim_id,
+        bound.assignment_id.clone(),
+        bound.claim_id.clone(),
         bound.generation,
     );
     let dir = crate::remote_auth::auth_dir(None)?;
-    crate::remote_cli::refresh_review_cache(
+    crate::remote_cli::mint_review_credential(
         &slot,
         &target,
         &dir,
         Instant::now() + std::time::Duration::from_secs(30),
+        issue_id,
+        profile_id,
+        review_id,
+        &Value::String(review_target.to_string()),
     )
 }
 

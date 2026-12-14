@@ -935,7 +935,7 @@ fn register(
     Ok(())
 }
 
-fn is_assignment_default(http: &mut BoardHttp, binding: &WorkspaceBinding) -> Result<bool> {
+fn is_assignment_default(http: &mut impl CoordHttp, binding: &WorkspaceBinding) -> Result<bool> {
     let Some(default) = binding
         .default_alias
         .as_ref()
@@ -1192,11 +1192,11 @@ struct SessionRegistration<'a> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
+fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>, H: CoordHttp>(
     state: &Path,
     binding: &WorkspaceBinding,
-    coord: &mut Coordinator<BoardHttp>,
-    http: &mut BoardHttp,
+    coord: &mut Coordinator<H>,
+    http: &mut impl CoordHttp,
     runtime: &EventRuntime,
     rows: Vec<Assignment>,
     resume_blocked: bool,
@@ -1692,11 +1692,11 @@ fn record_event(inbox: &mut Inbox, event: Value, seq: u64, retain: bool) -> Resu
     Ok(true)
 }
 
-fn process<F: FnMut(&Kickoff) -> Result<Value>>(
+fn process<F: FnMut(&Kickoff) -> Result<Value>, H: CoordHttp>(
     state: &Path,
     binding: &WorkspaceBinding,
-    coord: &mut Coordinator<BoardHttp>,
-    http: &mut BoardHttp,
+    coord: &mut Coordinator<H>,
+    http: &mut impl CoordHttp,
     runtime: &EventRuntime,
     deliver: &mut F,
     stop: &AtomicBool,
@@ -1705,11 +1705,10 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
         let _lock = inbox_lock(state)?;
         load_inbox(state, binding)?.entries
     };
-    for event in entries {
-        if stop.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let seq = event["seq"].as_u64();
+    // Apply every persisted removal of authority before any fallible read or
+    // pickup. A retained earlier event must not hold a later cancellation
+    // behind a capacity refusal or a failed board request.
+    for event in &entries {
         if event["type"] == "assignment_changed" {
             let id = event["assignment_id"]
                 .as_str()
@@ -1725,7 +1724,7 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
             }
             let mut owners = (runtime.snapshot)(binding).reviews;
             owners.retain(|key, _| key == id);
-            revoke_invalidated_review(&event, &mut owners, runtime.on_terminal.as_ref());
+            revoke_invalidated_review(event, &mut owners, runtime.on_terminal.as_ref());
             coord.with_ledger(|ledger| {
                 for attempt in ledger
                     .attempts
@@ -1753,21 +1752,66 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
                 }
                 Ok(())
             })?;
+        }
+    }
+    for event in entries {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let seq = event["seq"].as_u64();
+        if event["type"] == "assignment_changed" {
+            let id = event["assignment_id"]
+                .as_str()
+                .ok_or_else(|| Error::rejected("stored assignment event is invalid"))?;
+            let mut owners = (runtime.snapshot)(binding).reviews;
+            owners.retain(|key, _| key == id);
             let path = format!("{}/{id}", coord.base());
             let reply = coord.http.send("GET", &path, None)?;
+            let mut invalidated_read = false;
+            let mut awaiting_current_event = false;
             let mut rows = match reply.status {
                 200 => {
                     let row = coord.parse_owned(&reply.body)?;
                     if row.assignment_id != id {
                         return Err(Error::rejected("event read named another assignment"));
                     }
-                    coord.remember_discovered(&row)?;
-                    vec![row]
+                    // A delayed read cannot recreate authority revoked by a
+                    // later persisted event, even when no ledger row existed
+                    // when the invalidations were applied.
+                    let invalidated = if attempt_ended(&row.state) {
+                        false
+                    } else {
+                        let _lock = inbox_lock(state)?;
+                        load_inbox(state, binding)?.entries.iter().any(|pending| {
+                            invalidates_claim(pending, &row.assignment_id, row.generation)
+                        })
+                    };
+                    if invalidated {
+                        invalidated_read = true;
+                        awaiting_current_event =
+                            invalidates_claim(&event, &row.assignment_id, row.generation);
+                        Vec::new()
+                    } else {
+                        coord.remember_discovered(&row)?;
+                        vec![row]
+                    }
                 }
                 403 | 404 => Vec::new(),
                 _ => return Err(Error::rejected("event assignment read was refused")),
             };
-            reconcile_reviews(&mut rows, owners, runtime.on_terminal.as_ref());
+            // Keep the invalidation itself until readback catches up; otherwise
+            // a stale nonterminal response could erase the durable fence.
+            if awaiting_current_event {
+                return Err(Error::busy_coded(
+                    "pickup_pending",
+                    "the assignment read has not caught up with its event",
+                ));
+            }
+            // An invalidated stale read is not an authoritative absence.
+            // The pre-pass already released the exact invalidated owner.
+            if !invalidated_read {
+                reconcile_reviews(&mut rows, owners, runtime.on_terminal.as_ref());
+            }
             deliver_assignments(state, binding, coord, http, runtime, rows, false, deliver)?;
             let _lock = inbox_lock(state)?;
             let mut inbox = load_inbox(state, binding)?;
@@ -2081,6 +2125,248 @@ mod record_event_tests {
                 "generation={generation} state={state} result={result:?}"
             );
         }
+    }
+
+    #[test]
+    fn cad3199_queue_revokes_behind_capacity_refusal_and_failed_read() {
+        use std::sync::Mutex;
+
+        struct ScriptedHttp {
+            replies: std::collections::VecDeque<Option<Value>>,
+            lanes: Arc<Mutex<BTreeMap<String, ReviewClaim>>>,
+            expected_lanes: Vec<usize>,
+            calls: usize,
+        }
+        impl CoordHttp for ScriptedHttp {
+            fn send(&mut self, method: &str, _: &str, _: Option<&Value>) -> Result<Reply> {
+                assert_eq!(method, "GET");
+                assert_eq!(
+                    self.lanes.lock().unwrap().len(),
+                    self.expected_lanes[self.calls]
+                );
+                self.calls += 1;
+                match self.replies.pop_front().unwrap() {
+                    Some(body) => Ok(Reply { status: 200, body }),
+                    None => Err(Error::rejected("synthetic read failure")),
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            dir.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        let binding: WorkspaceBinding = serde_json::from_value(json!({
+            "version": 1, "org": "example", "organization_id": "ws_fixture",
+            "endpoint": "https://example.test", "subject_id": "usr_fixture",
+            "issuer": "https://issuer.test",
+            "runner_id": "lri_00000000-0000-4000-8000-000000003199",
+            "agents": [], "connected": true, "lane_name": null,
+            "default_alias": null, "resume_operation": null,
+            "spawn_policy": {
+                "spawn_allowed": true,
+                "repos": [{"name": "example/widget", "path": "/absent"}],
+                "harnesses": ["omp"], "max_concurrent": 1
+            }
+        }))
+        .unwrap();
+        let b: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/agenticos/omp-review-role.json"
+        ))
+        .unwrap();
+        let a_id = "hla_00000000-0000-4000-8000-000000003198";
+        let b_id = b["assignment_id"].as_str().unwrap().to_string();
+        let mut a = b.clone();
+        a["assignment_id"] = json!(a_id);
+        a["state"] = json!("running");
+        a["claim_id"] = json!("hlc_00000000-0000-4000-8000-000000003198");
+        a["client_agent_id"] = json!("worker");
+        let owner = ReviewClaim {
+            generation: 1,
+            claim_id: "hlc_00000000-0000-4000-8000-000000003198".into(),
+        };
+        let lanes = Arc::new(Mutex::new(BTreeMap::from([(
+            a_id.to_string(),
+            owner.clone(),
+        )])));
+        let snapshot_lanes = Arc::clone(&lanes);
+        let terminal_lanes = Arc::clone(&lanes);
+        let runtime = EventRuntime {
+            send: Arc::new(|_, _| panic!("unexpected delivery")),
+            snapshot: Arc::new(move |_| {
+                let reviews = snapshot_lanes.lock().unwrap().clone();
+                RunnerRuntimeSnapshot {
+                    active_spawn_lanes: reviews.len() as u32,
+                    reviews,
+                    ..Default::default()
+                }
+            }),
+            spawn_worker: Arc::new(|_, _, _| panic!("unexpected spawn")),
+            resume_worker: Arc::new(|_, _, _, _, _| panic!("unexpected resume")),
+            on_kickoff: Arc::new(|_| panic!("unexpected kickoff")),
+            on_terminal: Arc::new(move |id, expected| {
+                let mut lanes = terminal_lanes.lock().unwrap();
+                if lanes.get(id) == expected {
+                    lanes.remove(id);
+                }
+            }),
+            notify: Arc::new(|| {}),
+        };
+        let fake = ScriptedHttp {
+            replies: [Some(b.clone()), Some(b.clone()), None, None].into(),
+            lanes: Arc::clone(&lanes),
+            expected_lanes: vec![1, 1, 0, 1],
+            calls: 0,
+        };
+        let mut coord = Coordinator::open(
+            fake,
+            "ws_fixture".into(),
+            dir.path().into(),
+            Some("usr_fixture".into()),
+            Some("https://issuer.test".into()),
+            String::new(),
+        )
+        .unwrap();
+        coord
+            .remember_discovered(&parse_assignment(&a).unwrap())
+            .unwrap();
+        let mut queue = load_inbox(dir.path(), &binding).unwrap();
+        assert!(record_event(
+            &mut queue,
+            json!({
+                "seq": 1, "type": "assignment_changed", "assignment_id": b_id,
+                "generation": 1, "state": "queued"
+            }),
+            1,
+            true
+        )
+        .unwrap());
+        atomic(&binding.inbox_path(dir.path()), &queue).unwrap();
+        let mut deliver = |_: &Kickoff| -> Result<Value> { panic!("unexpected delivery") };
+        let stop = AtomicBool::new(false);
+        assert!(process(
+            dir.path(),
+            &binding,
+            &mut coord,
+            &mut NoCalls,
+            &runtime,
+            &mut deliver,
+            &stop
+        )
+        .is_err());
+        assert_eq!(load_inbox(dir.path(), &binding).unwrap().entries.len(), 1);
+        assert_eq!(lanes.lock().unwrap().get(a_id), Some(&owner));
+
+        let mut queue = load_inbox(dir.path(), &binding).unwrap();
+        assert!(record_event(
+            &mut queue,
+            json!({
+                "seq": 2, "type": "assignment_changed", "assignment_id": a_id,
+                "generation": 1, "state": "cancelled"
+            }),
+            2,
+            true
+        )
+        .unwrap());
+        atomic(&binding.inbox_path(dir.path()), &queue).unwrap();
+        assert!(process(
+            dir.path(),
+            &binding,
+            &mut coord,
+            &mut NoCalls,
+            &runtime,
+            &mut deliver,
+            &stop
+        )
+        .is_err());
+        assert!(lanes.lock().unwrap().is_empty());
+        assert_eq!(load_inbox(dir.path(), &binding).unwrap().entries.len(), 2);
+        coord
+            .with_ledger(|ledger| {
+                let attempt = ledger
+                    .attempts
+                    .values()
+                    .find(|attempt| attempt.assignment_id.as_deref() == Some(a_id))
+                    .unwrap();
+                assert_eq!(attempt.state, "cancelled");
+                assert!(attempt.fenced);
+                Ok(())
+            })
+            .unwrap();
+
+        // Replaying the retained cancellation must not evict a newer owner.
+        let replacement = ReviewClaim {
+            generation: 2,
+            claim_id: "replacement".into(),
+        };
+        lanes
+            .lock()
+            .unwrap()
+            .insert(a_id.into(), replacement.clone());
+        assert!(process(
+            dir.path(),
+            &binding,
+            &mut coord,
+            &mut NoCalls,
+            &runtime,
+            &mut deliver,
+            &stop
+        )
+        .is_err());
+        assert_eq!(lanes.lock().unwrap().get(a_id), Some(&replacement));
+
+        // No ledger row exists for C. A stale queued GET must not recreate
+        // it when a later cancellation is already durably in the inbox.
+        let c_id = "hla_00000000-0000-4000-8000-000000003197";
+        let mut c = b.clone();
+        c["assignment_id"] = json!(c_id);
+        coord.http.replies.extend([Some(c), None]);
+        coord.http.expected_lanes.extend([1, 1]);
+        let mut queue = load_inbox(dir.path(), &binding).unwrap();
+        queue.entries.clear();
+        assert!(record_event(
+            &mut queue,
+            json!({
+                "seq": 3, "type": "assignment_changed", "assignment_id": c_id,
+                "generation": 1, "state": "queued"
+            }),
+            3,
+            true
+        )
+        .unwrap());
+        assert!(record_event(
+            &mut queue,
+            json!({
+                "seq": 4, "type": "assignment_changed", "assignment_id": c_id,
+                "generation": 1, "state": "cancelled"
+            }),
+            4,
+            true
+        )
+        .unwrap());
+        atomic(&binding.inbox_path(dir.path()), &queue).unwrap();
+        assert!(process(
+            dir.path(),
+            &binding,
+            &mut coord,
+            &mut NoCalls,
+            &runtime,
+            &mut deliver,
+            &stop
+        )
+        .is_err());
+        assert_eq!(load_inbox(dir.path(), &binding).unwrap().entries.len(), 1);
+        coord
+            .with_ledger(|ledger| {
+                assert!(!ledger
+                    .attempts
+                    .values()
+                    .any(|attempt| attempt.assignment_id.as_deref() == Some(c_id)));
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

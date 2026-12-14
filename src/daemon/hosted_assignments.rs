@@ -486,6 +486,22 @@ impl Shared {
                                         Error::rejected("missing hosted review binding")
                                     })?;
                                 let text = required_str(&params, "text")?;
+                                let workspace = serde_json::to_value(&send_binding)
+                                    .map_err(|error| Error::internal(error.to_string()))?;
+                                let review = kickoff
+                                    .review
+                                    .as_ref()
+                                    .ok_or_else(|| Error::rejected("missing review metadata"))?;
+                                let profile_id = review
+                                    .profile_id
+                                    .as_deref()
+                                    .filter(|id| !id.is_empty())
+                                    .ok_or_else(|| Error::rejected("missing reviewer profile"))?;
+                                let review_target = review
+                                    .target
+                                    .as_deref()
+                                    .filter(|target| !target.is_empty())
+                                    .ok_or_else(|| Error::rejected("missing review target"))?;
                                 if target_alias != Some(kickoff.alias)
                                     || params["message"] != kickoff.message_id
                                     || bound.assignment_id != kickoff.assignment_id
@@ -493,6 +509,14 @@ impl Shared {
                                     || bound.generation != kickoff.generation
                                     || bound.org != send_binding.org()
                                     || bound.organization_id != send_binding.organization_id()
+                                    || workspace["endpoint"].as_str()
+                                        != Some(bound.endpoint.as_str())
+                                    || workspace["subject_id"].as_str()
+                                        != Some(bound.subject_id.as_str())
+                                    || workspace["issuer"].as_str() != Some(bound.issuer.as_str())
+                                    || kickoff.subject_id != Some(bound.subject_id.as_str())
+                                    || kickoff.issuer != Some(bound.issuer.as_str())
+                                    || kickoff.profile_id != Some(profile_id)
                                     || bound.work_kind.as_deref() != Some("review")
                                     || bound.omp_review_role.as_deref() != Some(role)
                                     || crate::local_assignment::reporting::stored_kickoff_text(
@@ -520,8 +544,19 @@ impl Shared {
                                     kickoff.alias,
                                     kickoff.message_id,
                                     text,
+                                    Some(ReviewAuthority {
+                                        binding: bound,
+                                        issue_id: kickoff.issue_id.to_string(),
+                                        profile_id: profile_id.to_string(),
+                                        review_id: review.review_id.clone(),
+                                        review_target: review_target.to_string(),
+                                    }),
                                 )?;
-                                return shared_send.send_hosted_review_kickoff(&params);
+                                let result = shared_send.send_hosted_review_kickoff(&params);
+                                if result.is_err() {
+                                    shared_send.revoke_review_turn(kickoff.alias);
+                                }
+                                return result;
                             }
                             shared_send.send_hosted_kickoff(&params)
                         });
@@ -1442,23 +1477,23 @@ mod tests {
         for (caller, request, expected) in [
             (
                 Asserted::Operator,
-                serde_json::json!({"org": "example"}),
+                serde_json::json!({"org": "example", "turn_id": "turn"}),
                 "a live assigned OMP reviewer is required",
             ),
             (
                 Asserted::Agent("worker".into()),
-                serde_json::json!({"org": "example"}),
+                serde_json::json!({"org": "example", "turn_id": "turn"}),
                 "a live assigned OMP reviewer is required",
             ),
             (
                 Asserted::Agent("reviewer".into()),
                 serde_json::json!({"org": "example", "alias": "worker"}),
-                "hosted review refresh accepts only org",
+                "hosted review refresh accepts only org and turn_id",
             ),
             (
                 Asserted::Agent("reviewer".into()),
                 serde_json::json!({"org": "example", "assignment_id": "forged"}),
-                "hosted review refresh accepts only org",
+                "hosted review refresh accepts only org and turn_id",
             ),
         ] {
             let error = scoped(caller, || {
@@ -1467,6 +1502,161 @@ mod tests {
             .expect_err("untrusted refresh must be refused before self-login");
             assert!(error.to_string().contains(expected), "{error}");
         }
+    }
+
+    #[cfg(feature = "test-seam")]
+    #[test]
+    fn cad3199_review_refresh_rejects_tampered_binding_and_revoked_turn() {
+        use crate::local_assignment::{
+            reporting::{self, ReviewKickoffMeta},
+            Kickoff,
+        };
+        use crate::test_seam::{scoped, Asserted};
+
+        let dir = tempfile::tempdir().unwrap();
+        let pm = dir.path().join("pm");
+        crate::issue::Pm::init(&pm).unwrap();
+        let opts = ServeOptions {
+            test_seam: true,
+            ..ServeOptions::default()
+        };
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm.to_str().unwrap());
+        let shared = Shared::new(dir.path(), &opts).unwrap();
+        shared
+            .store
+            .register_agent(&crate::store::NewAgent {
+                alias: "reviewer",
+                provider: "omp",
+                endpoint_kind: "managed",
+                role: "reviewer",
+                cwd: dir.path().to_str().unwrap(),
+                sandbox: "read-only",
+                instructions: None,
+                params: Some(r#"{"omp_review_role":"reviewer"}"#),
+                team_role: None,
+                model_policy: None,
+            })
+            .unwrap();
+        let kickoff = Kickoff {
+            alias: "reviewer",
+            issue_id: "CAD-1",
+            assignment_id: "hla_00000000-0000-4000-8000-000000000001",
+            claim_id: "hlc_00000000-0000-4000-8000-000000000001",
+            generation: 1,
+            worktree: "/tmp/review",
+            message_id: "review-msg",
+            organization_id: "ws_1",
+            audience: "https://example.test",
+            subject_id: Some("usr_1"),
+            issuer: Some("https://issuer.test"),
+            profile_id: Some("ap_1"),
+            action: "start",
+            note: None,
+            task_bundle: None,
+            review: Some(ReviewKickoffMeta {
+                review_id: "rev_1".into(),
+                harness: "omp".into(),
+                slot: None,
+                target: Some("pr:example/repo#1@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+                brief: None,
+                profile_id: Some("ap_1".into()),
+                omp_review_role: Some("reviewer".into()),
+            }),
+        };
+        reporting::store_kickoff_binding(
+            dir.path(),
+            "example",
+            "https://example.test",
+            &kickoff,
+            "body",
+        )
+        .unwrap();
+        let binding = reporting::hosted_binding_target(dir.path(), "review-msg")
+            .unwrap()
+            .unwrap();
+        let authority = ReviewAuthority {
+            binding: binding.clone(),
+            issue_id: kickoff.issue_id.into(),
+            profile_id: "ap_1".into(),
+            review_id: "rev_1".into(),
+            review_target: kickoff.review.as_ref().unwrap().target.clone().unwrap(),
+        };
+        shared
+            .reserve_review_turn("reviewer", "review-msg", "body", Some(authority.clone()))
+            .unwrap();
+        let mut changed = authority.clone();
+        changed.binding.claim_id = "hlc_other".into();
+        assert!(shared
+            .reserve_review_turn("reviewer", "review-msg", "body", Some(changed))
+            .is_err());
+        shared
+            .check_review_turn("reviewer", "review-msg", "body", true)
+            .unwrap();
+        assert!(
+            shared
+                .active_review_authority("reviewer", "review-msg")
+                .as_ref()
+                == Some(&authority)
+        );
+        shared
+            .store
+            .enqueue("reviewer", "body", None, "review-msg", "user")
+            .unwrap();
+        shared
+            .store
+            .mark_running("review-msg", "turn-secret")
+            .unwrap();
+        let pid = std::process::id();
+        let call = |turn: &str| {
+            scoped(Asserted::Agent("reviewer".into()), || {
+                shared.dispatch(
+                    "hosted_review_refresh",
+                    &json!({"org":"example", "turn_id":turn}),
+                    pid,
+                )
+            })
+        };
+        let identity = scoped(Asserted::Agent("reviewer".into()), || {
+            shared.dispatch("agent_identity", &json!({}), pid)
+        })
+        .unwrap();
+        assert_eq!(identity["hosted_review_role"], true);
+        assert_eq!(identity["running"][0]["turn_id"], "turn-secret");
+        assert!(call("other-turn").is_err());
+
+        let path = dir.path().join("hosted-assignments/review-msg.bind");
+        let original = std::fs::read(&path).unwrap();
+        for field in [
+            "org",
+            "endpoint",
+            "organization_id",
+            "subject_id",
+            "issuer",
+            "assignment_id",
+            "claim_id",
+            "generation",
+            "work_kind",
+            "omp_review_role",
+        ] {
+            let mut altered: Value = serde_json::from_slice(&original).unwrap();
+            altered[field] = if field == "generation" {
+                json!(2)
+            } else {
+                json!("forged")
+            };
+            std::fs::write(&path, serde_json::to_vec(&altered).unwrap()).unwrap();
+            assert!(
+                call("turn-secret").is_err(),
+                "changed {field} must be refused"
+            );
+        }
+        std::fs::write(&path, original).unwrap();
+        shared.revoke_review_turn("reviewer");
+        assert!(call("turn-secret").is_err());
+        assert!(shared
+            .active_review_authority("reviewer", "review-msg")
+            .is_none());
     }
 
     fn check_omp_review_startup(scenario: &str) {

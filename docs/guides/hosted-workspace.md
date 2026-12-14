@@ -1151,6 +1151,10 @@ The reviewer has its own session, not the operator's `agent.db`, profile,
 GitHub identity or Cadence login. A failed handoff or terminal assignment
 stops its worker. A saved session is not permission to restart the gateway:
 request a fresh review. The host's `confine_pi_workers` policy still applies.
+The managed CLI obtains only the active review's scoped credential from
+the daemon. It does not need access to the shared hosted assignment files.
+If the turn, claim or reviewer identity no longer matches, stop and request
+a new assignment rather than signing in as the operator.
 Session separation is not OS isolation: use a dedicated runner for
 untrusted code. The local gateway
 does not run under the protected console or split-UID launcher. Verify a real

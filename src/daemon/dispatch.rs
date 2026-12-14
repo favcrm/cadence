@@ -90,13 +90,15 @@ impl Shared {
     // message nor the claim and never receives the member's login.
     fn rpc_hosted_review_refresh(&self, params: &Value, peer_pid: u32) -> Result<Value> {
         let refused = || Error::rejected("a live assigned OMP reviewer is required");
-        if !params
-            .as_object()
-            .is_some_and(|fields| fields.len() == 1 && fields.contains_key("org"))
-        {
-            return Err(Error::rejected("hosted review refresh accepts only org"));
+        if !params.as_object().is_some_and(|fields| {
+            fields.len() == 2 && fields.contains_key("org") && fields.contains_key("turn_id")
+        }) {
+            return Err(Error::rejected(
+                "hosted review refresh accepts only org and turn_id",
+            ));
         }
         let org = required_str(params, "org")?;
+        let turn_id = required_str(params, "turn_id")?;
         let Caller::Agent(verified) = self.caller_identity(peer_pid)? else {
             return Err(refused());
         };
@@ -114,26 +116,52 @@ impl Shared {
             return Err(refused());
         };
         if !self.store.agent_reads_message(message, &agent.alias)?
-            || !self.is_active_review_turn(&agent.alias, &message.id)
+            || message.turn_id.as_deref() != Some(turn_id)
         {
             return Err(refused());
         }
-        let bound = crate::local_assignment::reporting::hosted_binding_target(
-            &self.state_dir,
-            &message.id,
-        )?
-        .ok_or_else(refused)?;
+        let authority = self
+            .active_review_authority(&agent.alias, &message.id)
+            .ok_or_else(refused)?;
+        let bound = &authority.binding;
         if bound.org != org
             || bound.work_kind.as_deref() != Some("review")
             || bound.omp_review_role.as_deref() != Some(role)
+            || crate::local_assignment::reporting::hosted_binding_target(
+                &self.state_dir,
+                &message.id,
+            )?
+            .as_ref()
+                != Some(bound)
         {
             return Err(refused());
         }
-        crate::local_assignment::reporting::refresh_review_credential(
-            &self.state_dir,
-            &message.id,
+        let credential = crate::local_assignment::reporting::refresh_review_credential(
+            bound,
+            &authority.issue_id,
+            &authority.profile_id,
+            &authority.review_id,
+            &authority.review_target,
         )?;
-        Ok(json!({"ok": true}))
+        if self
+            .active_review_authority(&agent.alias, &message.id)
+            .as_ref()
+            != Some(&authority)
+            || crate::local_assignment::reporting::hosted_binding_target(
+                &self.state_dir,
+                &message.id,
+            )?
+            .as_ref()
+                != Some(bound)
+        {
+            return Err(refused());
+        }
+        Ok(json!({
+            "org": bound.org, "endpoint": bound.endpoint, "organization_id": bound.organization_id,
+            "subject_id": bound.subject_id, "issuer": bound.issuer,
+            "assignment_id": bound.assignment_id, "claim_id": bound.claim_id, "generation": bound.generation,
+            "review_id": authority.review_id, "reviewer_role": role, "credential": credential
+        }))
     }
 
     /// The socket peer's `SO_PEERCRED` pid binds slot and approval-answer
@@ -372,6 +400,13 @@ impl Shared {
                             }
                         }
                         let mut out = json!({"alias": alias, "running": running});
+                        if verified.agent.role == "reviewer"
+                            && verified.agent.provider == "omp"
+                            && verified.agent.endpoint_kind == "managed"
+                            && self.is_gateway_review(&verified.agent)
+                        {
+                            out["hosted_review_role"] = json!(true);
+                        }
                         if !task_scope_available {
                             out["task_scope_unavailable"] = json!(true);
                         }

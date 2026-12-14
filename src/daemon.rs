@@ -606,9 +606,19 @@ struct Lifecycle {
     review_turns: HashMap<String, ReviewTurnGrant>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct ReviewAuthority {
+    binding: crate::local_assignment::reporting::HostedBindingTarget,
+    issue_id: String,
+    profile_id: String,
+    review_id: String,
+    review_target: String,
+}
+
 struct ReviewTurnGrant {
     message: String,
     text: String,
+    authority: Option<ReviewAuthority>,
     consumed: bool,
 }
 
