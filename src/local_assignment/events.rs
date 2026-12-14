@@ -1889,6 +1889,7 @@ mod record_event_tests {
             provider: "omp".into(),
             model: None,
             effort: None,
+            review_role: None,
             repo: "fav-limited/cadence".into(),
             profile_id: None,
             review_id: None,

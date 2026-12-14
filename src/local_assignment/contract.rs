@@ -409,6 +409,7 @@ fn parse_spawn_spec(value: Option<&Value>) -> Result<Option<super::SpawnSpec>> {
                 | "provider"
                 | "model"
                 | "effort"
+                | "review_role"
                 | "repo"
                 | "profile_id"
                 | "review_id"
@@ -454,6 +455,18 @@ fn parse_spawn_spec(value: Option<&Value>) -> Result<Option<super::SpawnSpec>> {
         None | Some(Value::Null) => None,
         Some(Value::String(e)) if VALID_EFFORTS.contains(&e.as_str()) => Some(e.clone()),
         _ => return Err(Error::rejected("assignment spawn effort is invalid")),
+    };
+    let review_role = match obj.get("review_role") {
+        None => None,
+        Some(Value::String(role)) if matches!(role.as_str(), "reviewer" | "security-reviewer") => {
+            if provider != "omp" || obj.contains_key("model") || obj.contains_key("effort") {
+                return Err(Error::rejected(
+                    "OMP review role conflicts with spawn provider or model",
+                ));
+            }
+            Some(role.clone())
+        }
+        _ => return Err(Error::rejected("assignment spawn review_role is invalid")),
     };
     let profile_id = match obj.get("profile_id") {
         None | Some(Value::Null) => None,
@@ -501,6 +514,7 @@ fn parse_spawn_spec(value: Option<&Value>) -> Result<Option<super::SpawnSpec>> {
         provider,
         model,
         effort,
+        review_role,
         repo,
         profile_id,
         review_id,
@@ -777,6 +791,9 @@ impl Assignment {
             if let Some(effort) = &spawn.effort {
                 obj["effort"] = json!(effort);
             }
+            if let Some(role) = &spawn.review_role {
+                obj["review_role"] = json!(role);
+            }
             if let Some(profile_id) = &spawn.profile_id {
                 obj["profile_id"] = json!(profile_id);
             }
@@ -902,7 +919,7 @@ fn parse_references(value: &Value, issue: &str) -> Result<()> {
 /// fields: an older board ignores a header and would reject anything else.
 pub(super) const CLIENT_FEATURES_HEADER: &str = "X-Cadence-Client-Features";
 pub(super) const CLIENT_FEATURES: &str =
-    "assignment-unknown-keys,event-unknown-types,target-agent,daemon-spawn,daemon-resume,work-kind.research,work-kind.design,work-kind.business,work-kind.manual,work-kind.review,result-deliverable,claim-session,task-bundle,review-scoped-credential";
+    "assignment-unknown-keys,event-unknown-types,target-agent,daemon-spawn,daemon-resume,work-kind.research,work-kind.design,work-kind.business,work-kind.manual,work-kind.review,result-deliverable,claim-session,task-bundle,review-scoped-credential,omp-review-role";
 
 pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
     let Some(object) = value.as_object() else {
@@ -1061,6 +1078,39 @@ pub(super) fn parse_assignment(value: &Value) -> Result<Assignment> {
     let spawn = parse_spawn_spec(value.get("spawn"))?;
     let resume = parse_resume_spec(value.get("resume"))?;
     let task_bundle = parse_task_bundle(value.get("task_bundle"))?;
+    if let Some(spec) = spawn.as_ref().filter(|spec| spec.review_role.is_some()) {
+        let pinned_pr = spec
+            .target
+            .as_deref()
+            .and_then(|target| target.strip_prefix("pr:"))
+            .and_then(|target| target.split_once('#'))
+            .is_some_and(|(repo, pin)| {
+                repo == spec.repo
+                    && crate::delivery::hosted_gate::valid_repo(repo)
+                    && !repo.split('/').any(|part| part == ".")
+                    && pin.split_once('@').is_some_and(|(number, sha)| {
+                        number
+                            .as_bytes()
+                            .first()
+                            .is_some_and(|b| matches!(b, b'1'..=b'9'))
+                            && number.bytes().all(|b| b.is_ascii_digit())
+                            && number.parse::<u64>().is_ok_and(|n| n <= (1 << 53) - 1)
+                            && sha.len() == 40
+                            && head_sha(sha)
+                    })
+            });
+        if action != "dispatch"
+            || unsupported_kind.as_deref() != Some("review")
+            || spec.profile_id.is_none()
+            || spec.review_id.is_none()
+            || spec.slot.is_none()
+            || !pinned_pr
+        {
+            return Err(Error::rejected(
+                "OMP review role requires pinned PR review metadata",
+            ));
+        }
+    }
     if spawn.as_ref().is_some_and(|spec| spec.review_id.is_some())
         && unsupported_kind.as_deref() != Some("review")
     {

@@ -1125,6 +1125,15 @@ profile-derived client ID is not proof of a distinct session identity.
 `--profile` does not read profile content; load it with `context`. Hiring creates only such a profile: no runtime, provider, sandbox or model is chosen, nothing launches, and `model` stays `inherit` until a runtime resolves it or one is set explicitly. A native board reads a profile the same way with `cadence agent context <alias>`. The
 authenticated caller, not the profile, carries authority.
 
+For hosted PR workflows that require local OMP reviews, configure `reviewer`
+and `security-reviewer` in the runner operator's `task.agentModelOverrides`
+(`omp config get task.agentModelOverrides --json`). Each entry names a
+provider-qualified model and may include an effort suffix. The runner looks
+up the requested role outside the checkout at each launch. Missing or
+invalid entries, a denied model or an unavailable command stop the review
+instead of using another role or the default model. This does not change
+reviewer identities, permissions or the requirement to submit a verdict.
+
 Profile claims depend on the deployed board and client versions. An older
 board may still require the member's registered default alias; report that
 refusal rather than borrowing an alias or assuming another board has the

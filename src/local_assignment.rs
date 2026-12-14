@@ -121,6 +121,7 @@ pub struct SpawnSpec {
     pub provider: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub review_role: Option<String>,
     pub repo: String,
     pub profile_id: Option<String>,
     pub review_id: Option<String>,
@@ -2405,6 +2406,20 @@ impl<H: CoordHttp> Coordinator<H> {
                 None,
                 None,
             )?;
+        }
+        if let PickupTarget::Spawn { spec, .. } = &target {
+            if (spec.review_role.is_some()
+                || current
+                    .spawn
+                    .as_ref()
+                    .is_some_and(|s| s.review_role.is_some()))
+                && current.spawn.as_ref() != Some(spec)
+            {
+                return Err(self.activation_failure(
+                    &current,
+                    Error::rejected("OMP review spawn changed during claim"),
+                ));
+            }
         }
         // A cancellation must not retire this claim between lane reservation
         // and the checkout/actor handoff being recorded.

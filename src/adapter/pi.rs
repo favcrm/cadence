@@ -135,6 +135,8 @@ mod pi_confine;
 mod pi_guard;
 #[path = "pi_launch.rs"]
 mod pi_launch;
+#[path = "pi_review.rs"]
+mod pi_review;
 
 use pi_confine::*;
 use pi_guard::*;
@@ -149,6 +151,7 @@ pub use pi_launch::{
     copy_pi_auth, pi_config_dir, resolve_pi_launch_command, run_toolless_completion,
 };
 pub(crate) use pi_launch::{pi_master_env_scrub, pi_worker_env_scrub};
+pub use pi_review::resolve_omp_review_role;
 
 /// Pi's display form of a provider HTTP error (`formatProviderError`):
 /// `400 {…}`, `400: {…}`, `422 {…}`, or `422: {…}`. Anything that is not

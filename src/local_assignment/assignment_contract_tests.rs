@@ -27,6 +27,58 @@ fn the_baseline_row_parses() {
 }
 
 #[test]
+fn omp_review_role_refuses_untrusted_assignments() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/agenticos/omp-review-role.json"
+    ))
+    .unwrap();
+    let parsed = contract::parse_assignment(&fixture).expect("shared review fixture parses");
+    assert!(parsed.is_pinned_review());
+    assert_eq!(
+        parsed.spawn.as_ref().unwrap().review_role.as_deref(),
+        Some("security-reviewer")
+    );
+
+    let mut reviewer = fixture.clone();
+    reviewer["spawn"]["review_role"] = json!("reviewer");
+    assert!(contract::parse_assignment(&reviewer).is_ok());
+
+    for (field, value) in [
+        ("review_role", json!("untrusted")),
+        ("provider", json!("agy")),
+        ("model", json!("inherit")),
+        ("repo", json!("example/other")),
+        ("target", json!("pr:example/widget#42")),
+        ("effort", json!("high")),
+    ] {
+        let mut invalid = fixture.clone();
+        invalid["spawn"][field] = value;
+        assert!(
+            contract::parse_assignment(&invalid).is_err(),
+            "invalid review assignment accepted: {field}"
+        );
+    }
+    let mut wrong_kind = fixture.clone();
+    wrong_kind["kind"] = json!("dev");
+    assert!(contract::parse_assignment(&wrong_kind).is_err());
+    for field in ["profile_id", "review_id", "slot", "target"] {
+        let mut unpinned = fixture.clone();
+        unpinned["spawn"].as_object_mut().unwrap().remove(field);
+        assert!(
+            contract::parse_assignment(&unpinned).is_err(),
+            "review role accepted without {field}"
+        );
+    }
+
+    let mut legacy = fixture;
+    legacy["spawn"]
+        .as_object_mut()
+        .unwrap()
+        .remove("review_role");
+    assert!(contract::parse_assignment(&legacy).is_ok());
+}
+
+#[test]
 fn an_unknown_key_is_ignored() {
     let mut value = row();
     value["added_by_a_newer_board"] = json!({"any": "shape"});

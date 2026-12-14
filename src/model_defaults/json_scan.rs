@@ -359,6 +359,17 @@ fn revision_from_lexeme(lexeme: &str) -> Result<i64> {
     })
 }
 
+pub(crate) fn reject_duplicate_json_keys(raw: &str) -> Result<()> {
+    let mut scan = JsonScan::new(raw);
+    scan.skip_ws();
+    scan.parse_object(None, 0)?;
+    scan.skip_ws();
+    if scan.i != scan.bytes.len() {
+        return Err(Error::rejected("trailing data after JSON"));
+    }
+    Ok(())
+}
+
 /// Parse a settings save body. Duplicate keys are rejected from the
 /// original text, and the config value itself must be at most 16 KiB.
 pub fn parse_settings_document(raw: &str) -> Result<SettingsWrite> {

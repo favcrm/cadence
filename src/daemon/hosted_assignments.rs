@@ -34,12 +34,16 @@ impl Shared {
         } else {
             None
         };
-        self.kickoff_launch_policy(
-            provider,
-            kind,
-            spec.model.as_deref(),
-            spec.effort.as_deref(),
-        )?;
+        let resolved = spec
+            .review_role
+            .as_deref()
+            .map(|role| crate::adapter::pi::resolve_omp_review_role(&self.provider_env, role))
+            .transpose()?;
+        let (model, effort) = match &resolved {
+            Some((model, effort)) => (Some(model.as_str()), effort.as_deref()),
+            None => (spec.model.as_deref(), spec.effort.as_deref()),
+        };
+        self.kickoff_launch_policy(provider, kind, model, effort)?;
 
         let mut alias = String::new();
         for _ in 0..8 {
@@ -60,10 +64,10 @@ impl Shared {
         }
 
         let mut launch = serde_json::Map::new();
-        if let Some(model) = spec.model.as_deref() {
+        if let Some(model) = model {
             launch.insert("model".to_string(), json!(model));
         }
-        if let Some(effort) = spec.effort.as_deref() {
+        if let Some(effort) = effort {
             launch.insert("effort".to_string(), json!(effort));
         }
         if is_review && crate::adapter::registry::pi_family_managed(provider, kind) {
@@ -980,6 +984,7 @@ mod tests {
             provider: "agy".into(),
             model: None,
             effort: None,
+            review_role: None,
             repo: "favcrm/cadence".into(),
             profile_id: Some("ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba".into()),
             review_id: Some("revjob_00000000-0000-4000-8000-000000000001".into()),
