@@ -10,6 +10,7 @@ import { routePath } from "../../lib/router";
 import { navigate } from "../../lib/useLocation";
 import { useQuery } from "../../lib/useResource";
 import { useTranslate } from "../../lib/locale";
+import { trackUpgradeEvent, upgradeHref } from "../settings/upgradeTelemetry";
 import type { MasterAppOrigin, MasterCommandResult, ThreadRef } from "../../lib/types";
 import Link from "../../ui/Link";
 import Md from "../../ui/Md";
@@ -1814,7 +1815,11 @@ function MasterHome({
                     : t("{pct}% of trial allowance used").replace("{pct}", String(trialStatus.usedPercent))}
                 </span>
                 <span className="home-trial-nudge-actions">
-                  <Link href="/settings/account?open=plans" className="btn btn-primary btn-sm">
+                  <Link
+                    href={upgradeHref("home_nudge")}
+                    className="btn btn-primary btn-sm"
+                    onClick={() => trackUpgradeEvent("upgrade_cta_clicked", "home_nudge")}
+                  >
                     {t("Upgrade plan")}
                   </Link>
                   <button
@@ -1843,7 +1848,12 @@ function MasterHome({
               reconnecting={streamReconnecting && activeTurn}
               actions={{
                 onCancel: writeBlock === null ? (message) => runTurnCommand("cancel", message) : undefined,
-                onUpgrade: canUpgrade ? () => navigate("/settings/account?open=plans") : undefined,
+                onUpgrade: canUpgrade
+                  ? () => {
+                      trackUpgradeEvent("upgrade_cta_clicked", "turnbar_402");
+                      navigate(upgradeHref("turnbar_402"));
+                    }
+                  : undefined,
                 onSwitchModel:
                   writeBlock === null && modelState.canPickModel
                     ? () => {
