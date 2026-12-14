@@ -2021,6 +2021,11 @@ mod record_event_tests {
     fn cad3199_persisted_cancellation_fences_kickoff_but_stale_event_does_not() {
         use std::cell::Cell;
         let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            dir.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
         let binding: WorkspaceBinding = serde_json::from_value(json!({
             "version": 1, "org": "example", "organization_id": "ws_1",
             "endpoint": "https://example.test", "subject_id": "usr_1",
@@ -2068,12 +2073,12 @@ mod record_event_tests {
             assert_eq!(
                 called.get(),
                 allowed,
-                "generation={generation} state={state}"
+                "generation={generation} state={state} result={result:?}"
             );
             assert_eq!(
                 result.is_ok(),
                 allowed,
-                "generation={generation} state={state}"
+                "generation={generation} state={state} result={result:?}"
             );
         }
     }
