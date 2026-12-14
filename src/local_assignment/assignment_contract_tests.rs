@@ -293,6 +293,43 @@ fn coord_with(
 }
 
 #[test]
+fn omp_review_role_cannot_replace_a_seat_during_claim_or_unblock() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/agenticos/omp-review-role.json"
+    ))
+    .unwrap();
+    for blocked in [false, true] {
+        let mut reply = running(json!("review"));
+        reply["action"] = json!("dispatch");
+        reply["spawn"] = fixture["spawn"].clone();
+        let (mut coord, calls, dir) = coord_with(reply);
+        let client = coord.client_agent_id().unwrap();
+        coord.http.body["client_agent_id"] = json!(client);
+        assert!(parse_assignment(&coord.http.body)
+            .unwrap()
+            .is_pinned_review());
+        let mut seat = queued(json!("dev"));
+        seat["action"] = json!("dispatch");
+        if blocked {
+            seat["state"] = json!("blocked");
+            seat["client_agent_id"] = json!(client);
+            seat["claim_id"] = coord.http.body["claim_id"].clone();
+        }
+        let error = coord
+            .activate(
+                &parse_assignment(&seat).unwrap(),
+                dir.path(),
+                None,
+                "ordinary-seat",
+                &mut |_| panic!("a seat must not receive a role review"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Some("unsupported_work_kind"), "{error}");
+        assert_eq!(calls.get(), 1);
+    }
+}
+
+#[test]
 fn a_non_dev_claim_response_is_refused() {
     let (mut coord, calls, _state) = coord_with(running(json!("review")));
     let input = parse_assignment(&queued(json!("dev"))).ok().unwrap();

@@ -80,9 +80,9 @@ impl Shared {
         if is_review && crate::adapter::registry::pi_family_managed(provider, kind) {
             launch.insert("disabled_tools".to_string(), json!(["edit", "write"]));
         }
-        let launch_val = Value::Object(launch.clone());
-        if !launch.is_empty() {
-            crate::adapter::registry::validate_launch_params(provider, kind, &launch_val)?;
+        // A relaunched actor must still match the operator's role binding.
+        if let Some(role) = &spec.review_role {
+            launch.insert("omp_review_role".to_string(), json!(role));
         }
         if let Some(auth_dir) = reviewer_auth_dir.as_ref() {
             launch.insert(
@@ -90,7 +90,13 @@ impl Shared {
                 json!(auth_dir.to_string_lossy().as_ref()),
             );
         }
-        let params_str = (!launch.is_empty()).then(|| Value::Object(launch).to_string());
+        let params_str = if launch.is_empty() {
+            None
+        } else {
+            let params = Value::Object(launch);
+            crate::adapter::registry::validate_launch_params(provider, kind, &params)?;
+            Some(params.to_string())
+        };
         let profile_instructions = spawn_agent_instructions(spec.profile_id.as_deref());
         let cwd = std::fs::canonicalize(worktree)
             .map_err(|_| Error::rejected("Working directory must exist"))?;
@@ -960,20 +966,25 @@ mod tests {
         opts.provider_env
             .set("CADENCE_PM_DIR", pm.to_str().unwrap());
         let shared = std::sync::Arc::new(Shared::new(dir.path(), &opts).unwrap());
-        let err = shared
-            .rpc_register(
-                &serde_json::json!({
-                    "alias": "rev-injected",
-                    "provider": "omp",
-                    "endpoint_kind": "managed",
-                    "role": "reviewer",
-                    "cwd": wt.to_str().unwrap(),
-                    "params": serde_json::json!({ "cadence_auth_dir": "/tmp/evil" }).to_string(),
-                }),
-                std::process::id(),
-            )
-            .unwrap_err();
-        assert!(err.to_string().contains("cadence_auth_dir"), "{err}");
+        for (key, value) in [
+            ("cadence_auth_dir", "/tmp/evil"),
+            ("omp_review_role", "reviewer"),
+        ] {
+            let err = shared
+                .rpc_register(
+                    &serde_json::json!({
+                        "alias": "rev-injected",
+                        "provider": "omp",
+                        "endpoint_kind": "managed",
+                        "role": "reviewer",
+                        "cwd": wt.to_str().unwrap(),
+                        "params": serde_json::json!({ (key): value }).to_string(),
+                    }),
+                    std::process::id(),
+                )
+                .unwrap_err();
+            assert!(err.to_string().contains(key), "{err}");
+        }
     }
 
     #[test]
@@ -1060,6 +1071,8 @@ mod tests {
     fn omp_review_role_rejects_unverified_startup_before_prompt() {
         check_omp_review_startup("wrong-model");
         check_omp_review_startup("wrong-effort");
+        check_omp_review_startup("effort-changed");
+        check_omp_review_startup("effort-missing");
         check_omp_review_startup("verified");
     }
 
@@ -1092,12 +1105,16 @@ mod tests {
 import json, os, sys
 calls = CALLS
 if sys.argv[1:] == ["config", "get", "task.agentModelOverrides", "--json"]:
-    print(CONFIG)
+    config = json.loads(CONFIG)
+    if os.path.exists(calls + ".revoked"):
+        config["value"].clear()
+    print(json.dumps(config))
     sys.exit(0)
 assert os.environ["PI_CODING_AGENT_DIR"].endswith("/pi")
 model = sys.argv[sys.argv.index("--model") + 1]
 assert model == EXPECTED
 scenario = SCENARIO
+observations = 0
 for line in sys.stdin:
     request = json.loads(line)
     kind = request.get("type")
@@ -1107,9 +1124,14 @@ for line in sys.stdin:
     if kind == "get_commands":
         data = {"commands": []}
     elif kind == "get_state":
+        observations += 1
         data = {"sessionId": "synthetic-session",
                 "thinkingLevel": "low" if scenario == "wrong-effort" else "high",
                 "model": {"provider": PROVIDER, "id": FALLBACK if scenario == "wrong-model" else model.split("/", 1)[1]}}
+        if observations > 1 and scenario == "effort-changed":
+            data["thinkingLevel"] = "low"
+        if observations > 1 and scenario == "effort-missing":
+            del data["thinkingLevel"]
     elif kind != "set_thinking_level":
         sys.exit(9)
     print(json.dumps({"id": request.get("id"), "type": "response",
@@ -1161,6 +1183,23 @@ for line in sys.stdin:
                 .unwrap();
             assert_eq!(reviewer.model.as_deref(), Some(requested.as_str()));
             assert_eq!(reviewer.effort.as_deref(), Some("high"));
+            std::fs::write(calls.with_extension("revoked"), "").unwrap();
+            assert!(shared.try_resume(&alias).unwrap());
+            let (live, state) = shared.wait_open_outcome(&alias);
+            let reopened = shared.store.agent(&alias).unwrap();
+            shared
+                .rpc_stop(&serde_json::json!({"alias": alias}))
+                .unwrap();
+            assert!(!live);
+            assert_eq!(state, "attention");
+            assert!(
+                reopened
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("no configured model")),
+                "{:?}",
+                reopened.error
+            );
         } else {
             let text = result.unwrap_err().to_string();
             assert!(

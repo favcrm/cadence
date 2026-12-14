@@ -1131,8 +1131,10 @@ and `security-reviewer` in the runner operator's `task.agentModelOverrides`
 provider-qualified model and may include an effort suffix. The runner looks
 up the requested role outside the checkout at each launch. Missing or
 invalid entries, a denied model or an unavailable command stop the review
-instead of using another role or the default model. This does not change
-reviewer identities, permissions or the requirement to submit a verdict.
+instead of using another role or the default model. The worker must confirm
+the model and any explicit effort before pickup. If the role changes or is
+removed, a restarted worker cannot reopen the old review; request a fresh
+review. Reviewer identities, permissions and verdict requirements still apply.
 
 Role lookup is not a provider login. The worker has a fresh alias and private
 `PI_CODING_AGENT_DIR`; neither the operator's `agent.db` nor their named

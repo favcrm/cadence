@@ -1726,6 +1726,20 @@ impl PiAdapter {
                 if master { "master" } else { "worker" }
             )));
         }
+        // This also runs on daemon restart and explicit resume, before the
+        // private worker opens. Never silently repin an existing review.
+        if let Some(binding) = params.get("omp_review_role") {
+            let role = binding
+                .as_str()
+                .filter(|_| agent.provider == "omp" && !master && agent.role == "reviewer")
+                .ok_or_else(|| Error::rejected("invalid OMP review binding"))?;
+            let (model, effort) = resolve_omp_review_role(&self.env, role)?;
+            if want != model || params.get("effort").and_then(Value::as_str) != effort.as_deref() {
+                return Err(Error::rejected(
+                    "OMP review role changed; a fresh review is required",
+                ));
+            }
+        }
         let pi_policy = settings_policy(&self.env)?;
         crate::pi_policy::require_allowed(
             pi_policy.as_ref(),
@@ -2091,6 +2105,22 @@ impl PiAdapter {
             .get("thinkingLevel")
             .and_then(Value::as_str)
             .map(str::to_string);
+        // The earlier set_thinking_level acknowledgement is not the identity
+        // that will be published as ready. Check that last observation too.
+        if let Some(expected) = ctx
+            .agent
+            .params
+            .as_ref()
+            .filter(|params| params.get("omp_review_role").is_some())
+            .and_then(|params| params.get("effort"))
+            .and_then(Value::as_str)
+        {
+            if effort.as_deref() != Some(expected) {
+                return Err(Error::rejected(
+                    "OMP review effort was not confirmed at open",
+                ));
+            }
+        }
         Ok(Identity {
             thread_id: session_id.clone(),
             session_id,
