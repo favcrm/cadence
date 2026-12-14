@@ -127,7 +127,8 @@ export default function MyAssistantPage({
   onToast,
   rosterStale = false,
 }: {
-  row: PersonalAssistantRow;
+  /** Null only for the explicit personal Reminders link without a roster row. */
+  row: PersonalAssistantRow | null;
   tab?: AgentTab;
   onTab?: (next: AgentTab) => void;
   operator?: boolean;
@@ -152,7 +153,7 @@ export default function MyAssistantPage({
 
   const doc = useInstructionsDoc({
     alias: PERSONAL_ALIAS,
-    kind: "personal",
+    kind: row === null ? null : "personal",
     profileId: null,
     nativeServed: null,
     writable,
@@ -411,8 +412,8 @@ export default function MyAssistantPage({
     );
   };
 
-  const name = ownIdentity?.name ?? row.name;
-  const look = ownIdentity?.look ?? row.look;
+  const name = ownIdentity?.name ?? row?.name ?? t("Assistant");
+  const look = ownIdentity?.look ?? row?.look;
   const assistantComposerKey =
     viewerSub !== null ? `member-assist:${memberScope(sessionId, viewerSub)}` : null;
   const assistantGuidedSetup =
@@ -440,6 +441,31 @@ export default function MyAssistantPage({
     doc,
     toast: onToast,
   });
+  const routinesPanel = (row === null || section === "routines") && (
+    assistantRead === "reading" ? (
+      <p className="rc-note">{t("Loading routines…")}</p>
+    ) : assistantRead === "failed" || !assistantId ? (
+      <p className="rc-note" role="alert">
+        {t("Your assistant ID could not be loaded.")}{" "}
+        <button type="button" className="ap-link" onClick={() => setAssistantAttempt((n) => n + 1)}>
+          {t("Retry")}
+        </button>
+      </p>
+    ) : (
+      <RoutinesTab key={`routine:${assistantId}`} c={routinesCtx} />
+    )
+  );
+
+  if (row === null) {
+    return (
+      <main className="agents-page px-4 lg:px-8 pt-6 pb-9 w-full">
+        <Button href="/?chat=assistant">{t("Back to Home")}</Button>
+        <h1 className="text-section font-semibold">{t("Routines")}</h1>
+        {routinesPanel}
+      </main>
+    );
+  }
+
   const toolsCtx = personalTabContext({
     alias: PERSONAL_ALIAS,
     displayName: name,
@@ -730,18 +756,7 @@ export default function MyAssistantPage({
             <AssistantMemoryTab writable={writable} onToast={onToast} />
           </div>
         ) : section === "routines" ? (
-          assistantRead === "reading" ? (
-            <p className="rc-note">{t("Loading routines…")}</p>
-          ) : assistantRead === "failed" || !assistantId ? (
-            <p className="rc-note" role="alert">
-              {t("Your assistant ID could not be loaded.")}{" "}
-              <button type="button" className="ap-link" onClick={() => setAssistantAttempt((n) => n + 1)}>
-                {t("Retry")}
-              </button>
-            </p>
-          ) : (
-            <RoutinesTab key={`routine:${assistantId}`} c={routinesCtx} />
-          )
+          routinesPanel
         ) : section === "skills" ? (
           doc.read === "unsupported" ? (
             <p className="rc-note">{t("Your assistant’s skills are not edited here yet.")}</p>

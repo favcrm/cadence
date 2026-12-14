@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ResourceState } from "../../lib/cache";
 import { issueIndex } from "../../lib/scope";
 import { useTranslate } from "../../lib/locale";
@@ -6,6 +6,7 @@ import { ResourceGate, StaleChip } from "../../ui/ResourceStatus";
 import { IconSearch } from "../../ui/icons";
 import { resources } from "../../lib/resources";
 import { readTeamMembers } from "../../lib/teamRoster";
+import { NAVIGATED } from "../../lib/useLocation";
 import { useQuery } from "../../lib/useResource";
 import Button from "../../ui/Button";
 import { HireBlock, WriteGate, useWriteBlock } from "../auth/WriteGate";
@@ -45,6 +46,16 @@ import {
 } from "./agentView";
 import "./agents.css";
 import type { Agent, HiredProfile, AgentRole, AgentsPayload, IssueCard } from "../../lib/types";
+
+const fragmentEvents = ["hashchange", "popstate", NAVIGATED] as const;
+const hasRemindersFragment = () => window.location.hash === "#reminders";
+
+function subscribeToFragment(notify: () => void): () => void {
+  for (const event of fragmentEvents) window.addEventListener(event, notify);
+  return () => {
+    for (const event of fragmentEvents) window.removeEventListener(event, notify);
+  };
+}
 
 /** "Accountant · this computer": the catalogue title, else "Master", else the
  *  team role's label (never the raw id or the provider), then where it runs. */
@@ -114,6 +125,7 @@ export default function Agents({
   onOpenIssue: (id: string) => void;
   onRetry: () => void;
 }) {
+  const remindersFragment = useSyncExternalStore(subscribeToFragment, hasRemindersFragment);
   const t = useTranslate();
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
@@ -303,8 +315,13 @@ export default function Agents({
     </div>
   );
 
+  // This exact shortcut is for the signed-in member's own reminders. The
+  // page reads the caller-bound assistant ID even if the roster is missing.
+  const ownReminders = hostedBoard && !!viewerSub && !openProfileId &&
+    open === PERSONAL_ALIAS && tab === "routines" && remindersFragment;
+
   // Only a roster response can establish that a hosted alias is legacy.
-  if (hostedBoard && payload == null && (open === PERSONAL_ALIAS || open === MASTER || openProfileId)) {
+  if (!ownReminders && hostedBoard && payload == null && (open === PERSONAL_ALIAS || open === MASTER || openProfileId)) {
     return shell(
       <main className="agents-page px-4 lg:px-8 pt-6 pb-9 w-full">
         <button type="button" className="rc-back" onClick={() => setOpen(null)}>
@@ -314,7 +331,7 @@ export default function Agents({
       </main>,
     );
   }
-  if (open === PERSONAL_ALIAS && personal) {
+  if (open === PERSONAL_ALIAS && (personal || ownReminders)) {
     return shell(
       <MyAssistantPage
         row={personal}
@@ -322,12 +339,12 @@ export default function Agents({
         onTab={onTab}
         operator={operator === true}
         hostedBoard={hostedBoard}
-        scopedRoster={scopedRoster}
+        scopedRoster={scopedRoster || ownReminders}
         viewerSub={viewerSub}
         sessionId={sessionId}
         onBack={() => setOpen(null)}
         onToast={onToast}
-        rosterStale={state.status === "stale" || (payload != null && state.status === "failed")}
+        rosterStale={personal !== null && (state.status === "stale" || (payload != null && state.status === "failed"))}
       />,
     );
   }

@@ -706,7 +706,9 @@ export default function MemberChat({
     onToast?.(t("Staged approvals are not available in this view."));
     onClearDeepLinkAction?.();
   }, [decisions, deepLinkActionId, hasRail, rosterSettled, onClearDeepLinkAction, onToast, t]);
-  const canManageReminders = !readOnly && available && !!conversationId && thread.data?.conversation === conversationId;
+  // The bound private conversation, not the assistant profile roster, owns this shortcut.
+  const canOpenReminders = !readOnly && available && !!conversationId;
+  const canManageReminders = canOpenReminders && thread.data?.conversation === conversationId;
   const reminderDeliveries = useMemo(
     () => canManageReminders ? reminderDeliveryVersions(thread.data?.entries ?? []) : null,
     [canManageReminders, thread.data?.entries],
@@ -746,7 +748,7 @@ export default function MemberChat({
                 )}
               </div>
             </div>
-            {personalAssistantProfileHref(actor.scope, actor.read, roster) && <a className="lnk text-label" href="/agents/assistant?tab=routines#reminders">{t("Reminders")}</a>}
+            {canOpenReminders && <a className="lnk text-label" href="/agents/assistant?tab=routines#reminders">{t("Reminders")}</a>}
             <div className="assistant-heading-actions">
               {available && loaded && conversationId && thread.data?.conversation === conversationId && supportWorkspaceId && (
                 <ConversationIdCopy key={conversationId} id={conversationId} workspaceId={supportWorkspaceId} supportOnly />
