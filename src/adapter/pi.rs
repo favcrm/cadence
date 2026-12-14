@@ -137,6 +137,8 @@ mod pi_guard;
 mod pi_launch;
 #[path = "pi_review.rs"]
 mod pi_review;
+#[path = "pi_review_gateway.rs"]
+mod pi_review_gateway;
 
 use pi_confine::*;
 use pi_guard::*;
@@ -333,6 +335,7 @@ struct OmpPrompt {
 
 struct Shared {
     hooks: AdapterHooks,
+    review_gateway: Mutex<Option<pi_review_gateway::ReviewGateway>>,
     pending: Pending,
     /// Finalized turns not yet consumed by a `run_turn` waiter.
     outcomes: Mutex<VecDeque<TurnAcc>>,
@@ -455,6 +458,7 @@ impl PiAdapter {
     ) -> Self {
         let shared = Arc::new(Shared {
             hooks,
+            review_gateway: Mutex::new(None),
             pending: Pending::new(),
             outcomes: Mutex::new(VecDeque::new()),
             outcome_cv: Condvar::new(),
@@ -1083,6 +1087,7 @@ impl Shared {
     fn on_disconnect(&self) {
         self.guard_ready.store(false, Ordering::SeqCst);
         self.dead.store(true, Ordering::SeqCst);
+        self.review_gateway.lock().unwrap().take();
         self.pending.fail_all("Pi process disconnected");
         let _guard = self.outcomes.lock().unwrap();
         self.outcome_cv.notify_all();
@@ -1224,7 +1229,8 @@ impl ProviderAdapter for PiAdapter {
         let generation = Uuid::new_v4().simple().to_string()[..12].to_string();
         *self.shared.generation.lock().unwrap() = generation.clone();
         self.shared.dead.store(false, Ordering::SeqCst);
-        let (env, role_env) = self.build_launch_env(agent, master, &want, confinement.is_some())?;
+        let (mut env, role_env) =
+            self.build_launch_env(agent, master, &want, confinement.is_some())?;
         let idle_secs = params
             .get("turn_idle_secs")
             .and_then(Value::as_u64)
@@ -1246,6 +1252,29 @@ impl ProviderAdapter for PiAdapter {
         *self.transport.write().unwrap() = Arc::clone(&transport);
         let workdir = launch_workdir(agent).to_string_lossy().into_owned();
         let initialized = (|| {
+            if let (Some(role), Some(node)) = (
+                params.get("omp_review_role").and_then(Value::as_str),
+                self.env.var("CADENCE_OMP_REVIEW_NODE"),
+            ) {
+                if self.agent_uid.is_some() || protected_profile {
+                    return Err(Error::rejected(
+                        "local OMP review gateway requires a local worker",
+                    ));
+                }
+                let gateway = pi_review_gateway::ReviewGateway::start(
+                    &self.env,
+                    Path::new(&node),
+                    role,
+                    &want,
+                    params
+                        .get("effort")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    &pi_worker_config_dir(&self.state_dir, &agent.alias)?,
+                    &mut env,
+                )?;
+                *self.shared.review_gateway.lock().unwrap() = Some(gateway);
+            }
             #[cfg(all(unix, target_os = "linux", target_arch = "x86_64"))]
             let pid = if let Some(console) = protected_console.take() {
                 *self.protected_caller.lock().unwrap() = Some(Arc::new(console.caller));
@@ -2099,6 +2128,9 @@ impl PiAdapter {
                  --model (CAD-559){config_note}",
                 reported_full, ctx.want
             )));
+        }
+        if let Some(gateway) = self.shared.review_gateway.lock().unwrap().as_ref() {
+            gateway.verify(&data["model"])?;
         }
         let model = Some(reported_full);
         let effort = data

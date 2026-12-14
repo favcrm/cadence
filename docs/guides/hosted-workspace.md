@@ -1136,12 +1136,22 @@ the model and any explicit effort before pickup. If the role changes or is
 removed, a restarted worker cannot reopen the old review; request a fresh
 review. Reviewer identities, permissions and verdict requirements still apply.
 
-Role lookup is not a provider login. The worker has a fresh alias and private
-`PI_CODING_AGENT_DIR`; neither the operator's `agent.db` nor their named
-profile is passed to the worker. Before opting in, verify the runner's
-approved launcher can authenticate a fresh isolated worker with that model.
-A model listing and a Cadence workspace credential are not login proof.
-Leave the policy disabled if only the operator's personal login is available.
+Role lookup is not a provider login. A local runner can reuse OMP's provider
+access by setting `CADENCE_OMP_REVIEW_NODE` to the absolute path of a trusted
+Node 22+ executable in the runner environment. This is opt-in, only for
+role-bound OMP reviews. The runner's OMP must support `auth-gateway stdio`
+and `pi-native`. Use an exact model without an applicable fallback chain or
+a role-specific account pool: the gateway refuses routing it cannot preserve.
+With the setting absent the existing private worker login path is unchanged.
+
+Each launch gets its own loopback endpoint, temporary client key and private
+OMP configuration. Only the runner-side OMP process uses the provider login.
+The reviewer retains its own session across reopen, not the operator's
+`agent.db`, profile, GitHub identity or Cadence login. This separates sessions,
+not OS users: use a dedicated runner for untrusted code. The local gateway
+does not run under the protected console or split-UID launcher. Verify a real
+prompt from a fresh worker before enabling hosted dispatch. A model listing
+and a Cadence workspace credential are not login proof or a review verdict.
 
 Profile claims depend on the deployed board and client versions. An older
 board may still require the member's registered default alias; report that

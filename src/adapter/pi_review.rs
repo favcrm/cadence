@@ -10,10 +10,33 @@ const KEY: &str = "task.agentModelOverrides";
 /// Resolve on every launch. No model or effort is taken from the reviewed tree,
 /// the hosted profile, a different role, or the daemon's default model.
 pub fn resolve_omp_review_role(env: &ProviderEnv, role: &str) -> Result<(String, Option<String>)> {
+    omp_review_model(&operator_setting(env, KEY)?, role)
+}
+
+/// Only trusted parent-side calls use this environment. In particular, the
+/// gateway and role lookup must select the very same executable and store.
+pub(super) fn operator_command(
+    env: &ProviderEnv,
+    gateway: Option<(&std::path::Path, &str, &str)>,
+) -> Result<Command> {
     let env = crate::adapter::provider_env_for("omp", env);
     let executable = resolve_pi_launch_command(&env, env.var("PATH").as_deref())
         .map_err(|_| Error::rejected("OMP review configuration executable unavailable"))?;
-    let mut command = Command::new(executable);
+    let mut command = if let Some((node, model, effort)) = gateway {
+        let mut cmd = Command::new(node);
+        cmd.args([
+            "--input-type=module",
+            "-e",
+            include_str!("pi_review_gateway.mjs"),
+            "--",
+            model,
+            effort,
+        ])
+        .arg(executable);
+        cmd
+    } else {
+        Command::new(executable)
+    };
     pi_master_env_scrub().apply(&mut command);
     // The daemon may have a per-provider home or a dedicated operator store.
     // Never silently switch from that store to the ambient daemon account.
@@ -30,9 +53,14 @@ pub fn resolve_omp_review_role(env: &ProviderEnv, role: &str) -> Result<(String,
         command.env("OMP_PROFILE", profile);
     }
     command
-        .args(pi_command(&env).into_iter().skip(1))
-        .args(["config", "get", KEY, "--json"])
-        .current_dir("/");
+        .current_dir("/")
+        .args(pi_command(&env).into_iter().skip(1));
+    Ok(command)
+}
+
+pub(super) fn operator_setting(env: &ProviderEnv, key: &str) -> Result<Value> {
+    let mut command = operator_command(env, None)?;
+    command.args(["config", "get", key, "--json"]);
     let (output, bounds) =
         crate::proc::run_bounded_limited(&mut command, Duration::from_secs(5), 64 * 1024)
             .map_err(|_| Error::rejected("OMP review configuration unavailable"))?;
@@ -43,7 +71,10 @@ pub fn resolve_omp_review_role(env: &ProviderEnv, role: &str) -> Result<(String,
     let raw = std::str::from_utf8(&output.stdout).map_err(|_| invalid())?;
     crate::model_defaults::reject_duplicate_json_keys(raw).map_err(|_| invalid())?;
     let settings: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
-    omp_review_model(&settings, role)
+    if settings["key"] != key || !settings["value"].is_object() {
+        return Err(invalid());
+    }
+    Ok(settings)
 }
 
 fn omp_review_model(settings: &Value, role: &str) -> Result<(String, Option<String>)> {
