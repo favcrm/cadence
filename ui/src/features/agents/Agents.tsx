@@ -303,8 +303,13 @@ export default function Agents({
     </div>
   );
 
+  // This exact shortcut is for the signed-in member's own reminders. The
+  // page reads the caller-bound assistant ID even if the roster is missing.
+  const ownReminders = hostedBoard && !!viewerSub && !openProfileId &&
+    open === PERSONAL_ALIAS && tab === "routines" && window.location.hash === "#reminders";
+
   // Only a roster response can establish that a hosted alias is legacy.
-  if (hostedBoard && payload == null && (open === PERSONAL_ALIAS || open === MASTER || openProfileId)) {
+  if (!ownReminders && hostedBoard && payload == null && (open === PERSONAL_ALIAS || open === MASTER || openProfileId)) {
     return shell(
       <main className="agents-page px-4 lg:px-8 pt-6 pb-9 w-full">
         <button type="button" className="rc-back" onClick={() => setOpen(null)}>
@@ -314,7 +319,7 @@ export default function Agents({
       </main>,
     );
   }
-  if (open === PERSONAL_ALIAS && personal) {
+  if (open === PERSONAL_ALIAS && (personal || ownReminders)) {
     return shell(
       <MyAssistantPage
         row={personal}
@@ -322,12 +327,12 @@ export default function Agents({
         onTab={onTab}
         operator={operator === true}
         hostedBoard={hostedBoard}
-        scopedRoster={scopedRoster}
+        scopedRoster={scopedRoster || ownReminders}
         viewerSub={viewerSub}
         sessionId={sessionId}
         onBack={() => setOpen(null)}
         onToast={onToast}
-        rosterStale={state.status === "stale" || (payload != null && state.status === "failed")}
+        rosterStale={personal !== null && (state.status === "stale" || (payload != null && state.status === "failed"))}
       />,
     );
   }
