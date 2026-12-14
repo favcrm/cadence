@@ -27,6 +27,16 @@ import type { Ref } from "../../lib/types";
 import { nonPrDedupRefs } from "./model";
 import "./evidence.css";
 
+export function splitEvidence<T extends { name: string }>(artifacts: readonly T[]) {
+  const images: T[] = [];
+  const files: T[] = [];
+  for (const artifact of artifacts) {
+    const target = /\.(png|jpe?g|gif|webp)$/i.test(artifact.name) ? images : files;
+    target.push(artifact);
+  }
+  return { images, files };
+}
+
 export type DeliverablePreviewKind = "md" | "html" | "csv" | "pdf";
 
 const PREVIEW_MIME: Record<DeliverablePreviewKind, string> = {

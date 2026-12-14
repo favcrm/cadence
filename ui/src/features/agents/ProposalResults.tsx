@@ -4,7 +4,7 @@ import { privateReadsAllowed } from "../../lib/privateSession";
 import { resources } from "../../lib/resources";
 import { useMaybeResource } from "../../lib/useResource";
 import { reportedAgentResult } from "../issues/DeliverableCard";
-import { Evidence } from "../issues/Evidence";
+import { Evidence, splitEvidence } from "../issues/Evidence";
 import { privateRunDisplay } from "./ticketProposal";
 import "./ProposalResults.css";
 
@@ -49,7 +49,8 @@ export function useProposalResults(ticket: string | undefined, joined: string | 
   }, [resource, waiting]);
 
   if (!ticket || !resource || !state) return null;
-  return { ticket, resource, state, detail, report, display };
+  const agent = detail?.agent_run?.agent_name || detail?.agent_run?.agent;
+  return { ticket, resource, state, detail, report, display, agent };
 }
 
 export default function ProposalResults({ result }: { result: NonNullable<ReturnType<typeof useProposalResults>> }) {
@@ -65,7 +66,7 @@ export default function ProposalResults({ result }: { result: NonNullable<Return
       </div>
       {report && <p className="text-secondary break-words">{report.summary}</p>}
       {report && report.files.length > 0 && (
-        <Evidence key={detail?.agent_run?.result_comment_id} id={ticket} images={[]} files={report.files} readOnly inline />
+        <Evidence key={detail?.agent_run?.result_comment_id} id={ticket} {...splitEvidence(report.files)} readOnly inline />
       )}
     </div>
   );

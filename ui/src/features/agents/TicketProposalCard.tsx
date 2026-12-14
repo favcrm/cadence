@@ -3,6 +3,8 @@ import { api } from "../../lib/api";
 import { useTranslate } from "../../lib/locale";
 import { privateSessionGeneration } from "../../lib/privateSession";
 import { cache, resources } from "../../lib/resources";
+import type { Resource } from "../../lib/cache";
+import type { ThreadState } from "../home/thread";
 import Button from "../../ui/Button";
 import { TurnCard, type CardDensity, type CardStatus } from "../../ui/TurnCard";
 import type { ThreadEntry } from "../home/thread";
@@ -54,7 +56,7 @@ export default function TicketProposalCard({
   }
 
   const outcome = result ? result.display.outcome : proposalRunStatus(proposal.run?.state);
-  const agentName = result?.detail?.agent_run?.state ? result.detail.agent_run.agent_name : proposal.run?.agent;
+  const agentName = proposal.run?.agent;
   const canResume = created !== null && "retry" in created && created.retry === true;
   const resume = canResume || error?.unconfirmed === true;
   const receiptState = busy || error?.unconfirmed ? null : created?.state;
@@ -67,7 +69,16 @@ export default function TicketProposalCard({
         if (generation !== privateSessionGeneration()) return;
         setCreated(receipt);
         if (receipt.state === "assigned") {
-          resources.masterThread.mutate((thread) => rememberAssignment(thread, entry, receipt.ticket));
+          // The two Home views have different cursors. Update only the store
+          // holding this exact entry, never another scope with the same seq.
+          const remember = (store: Resource<ThreadState>) => {
+            const current = store.get().data;
+            if (!current) return;
+            const next = rememberAssignment(current, entry, receipt.ticket);
+            if (next !== current) store.mutate(() => next);
+          };
+          if ("memberId" in entry) cache.forEachResource<ThreadState>("memberThread", remember);
+          else remember(resources.masterThread);
         }
         cache.invalidate("issues");
         void resources.issue(receipt.ticket).invalidate();
@@ -230,7 +241,7 @@ export default function TicketProposalCard({
       )}
       <dl className="turncard-fields" aria-label={t("What this assigns")}>
         <div className="turncard-field">
-          <dt>{privateFiles ? t("Access") : t("Project")}</dt>
+          <dt>{privateFiles ? t(ticketKey ? "Initial access" : "Access") : t("Project")}</dt>
           <dd>
             {privateFiles ? t("Private · Workspace owners and this agent") : (
               <>
@@ -241,14 +252,20 @@ export default function TicketProposalCard({
           </dd>
         </div>
         <div className="turncard-field">
-          <dt>{t("Assignee")}</dt>
+          <dt>{t(privateFiles && ticketKey ? "Requested agent" : "Assignee")}</dt>
           <dd className="turncard-assignee-row">
             <span className="font-medium text-ink-100">
               <bdi>{proposal.agent.name}</bdi>
             </span>
-            <span className="turncard-perm-note">{t("uses your permissions")}</span>
+            {!(privateFiles && ticketKey) && <span className="turncard-perm-note">{t("uses your permissions")}</span>}
           </dd>
         </div>
+        {result && result.agent && (
+          <div className="turncard-field">
+            <dt>{t("Run by")}</dt>
+            <dd className="break-words"><bdi>{result.agent}</bdi></dd>
+          </div>
+        )}
         {proposal.artifacts.length > 0 && (
           <div className="turncard-field">
             <dt>{t("Input artifacts")}</dt>

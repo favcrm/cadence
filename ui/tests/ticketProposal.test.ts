@@ -103,6 +103,12 @@ check(blocker.label === "Blocked" && blocker.outcome?.tone === "warn", "review c
 const resumed = rememberAssignment(state, state.entries[1], "DEMO-2");
 check(parseTicketProposal(resumed.entries[1].payload)?.ticket === "DEMO-2", "the cached entry restores the assignment after leaving Home");
 check(rememberAssignment(resumed, state.entries[1], "DEMO-3") === resumed, "an older click cannot overwrite an updated entry");
+const privateEntry = { ...state.entries[1], memberId: "csrid_7" };
+const personal = { ...state, entries: [privateEntry], memberPosition: { forward: "csc1_7", before: "csc1_7" } };
+check(rememberAssignment(personal, state.entries[1], "DEMO-2") === personal, "matching row numbers from another store do not cross scopes");
+const restored = rememberAssignment(personal, privateEntry, "DEMO-4");
+check(parseTicketProposal(restored.entries[0].payload)?.ticket === "DEMO-4" && "memberId" in restored.entries[0],
+  "a personal Home card keeps its row identity and confirmed ticket on remount");
 check(parseTicketProposal({ ...proposal, run: { state: "finished", reason: null } })?.ticket === undefined, "a run without a ticket is not shown");
 check(parseTicketProposal({ ...proposal, ticket: "CAD-2188" })?.run === undefined, "a ticket without a run is not shown");
 check(parseTicketProposal({ ...proposal, ticket: "CAD-2188", run: { state: 7 } })?.run === undefined, "a malformed run is dropped");
