@@ -18,6 +18,7 @@ const zhTW: Record<string, string> = {
   "Missed": "已錯過",
   "No reminders yet.": "目前沒有提醒。",
   "Undo cancellation": "復原取消",
+  "Edit reminder": "編輯提醒",
   "Repeat reminder": "再次提醒",
   "Set another reminder": "再設定一個提醒",
   "Fill in the reminder and its trigger.": "請填寫提醒內容和觸發條件。",

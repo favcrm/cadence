@@ -1425,6 +1425,9 @@ async function main(): Promise<void> {
   await reminderButton("Edit");
   const editText = document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Reminder'], [data-reminder-controls] textarea, [data-drawer] textarea");
   if (!editText) throw new Error("an existing reminder opens editable details without a scheduling approval");
+  assert(receipt.contains(editText) && editText.value === scheduledFixture.one_time.reminder.text &&
+    !receipt.textContent?.includes("Cancel reminder") && !receipt.textContent?.includes("Scheduled"),
+    "editing replaces the summary and cancellation action inside the same receipt");
   await React.act(async () => {
     Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(editText, "Send the new print proofs");
     editText.dispatchEvent(new win.Event("input", { bubbles: true }));
