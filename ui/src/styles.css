@@ -7128,6 +7128,11 @@ button.turnsource:hover {
   border-color: color-mix(in srgb, var(--color-fail) 60%, var(--color-ink-700));
   color: var(--color-fail);
 }
+@media (min-width: 1024px) {
+  .mobile-trial-pill {
+    display: none;
+  }
+}
 .home-trial-nudge {
   display: flex;
   align-items: center;
