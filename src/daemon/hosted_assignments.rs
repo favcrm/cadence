@@ -4,6 +4,13 @@ use crate::local_assignment::{events, reporting::ReportDriver, ResumeSpec, Spawn
 use crate::remote_cli::RemoteTarget;
 
 impl Shared {
+    fn hosted_review_confined(&self) -> Result<bool> {
+        Ok(crate::doctor::host::read_host_overrides(&self.pm_dir()?)
+            .map_err(Error::rejected)?
+            .and_then(|o| o.confine_pi_workers)
+            == Some(true))
+    }
+
     fn spawn_hosted_worker(
         self: &Arc<Self>,
         org: &str,
@@ -83,6 +90,10 @@ impl Shared {
         // A relaunched actor must still match the operator's role binding.
         if let Some(role) = &spec.review_role {
             launch.insert("omp_review_role".to_string(), json!(role));
+            // Direct registration must not bypass the managed Pi host policy.
+            if self.hosted_review_confined()? {
+                launch.insert("confine".to_string(), json!(true));
+            }
         }
         if let Some(auth_dir) = reviewer_auth_dir.as_ref() {
             launch.insert(
@@ -112,12 +123,30 @@ impl Shared {
             team_role: None,
             model_policy: None,
         })?;
-        self.launch_actor(&alias)?;
+        let gateway =
+            resolved.is_some() && self.provider_env.var("CADENCE_OMP_REVIEW_NODE").is_some();
+        if gateway {
+            // The new actor takes this grant under the same lock, once. A
+            // persistent alias is not authority to reopen the provider.
+            let mut lc = self.lifecycle.lock().unwrap();
+            if lc.owned(&alias) || !self.start_actor_locked(&mut lc, &alias, false)? {
+                return Err(Error::rejected("OMP reviewer could not start"));
+            }
+            lc.review_starts.insert(alias.clone());
+        } else {
+            self.launch_actor(&alias)?;
+        }
         // Starting the actor is asynchronous. A queued kickoff would otherwise
         // count as delivered even when OMP rejects the requested model or effort.
-        if resolved.is_some() && !self.wait_open_outcome(&alias).0 {
-            self.rpc_stop(&json!({ "alias": alias }))?;
-            return Err(Error::rejected("OMP reviewer startup was not verified"));
+        if resolved.is_some() {
+            let ready = self.wait_open_outcome(&alias).0;
+            if gateway {
+                self.lifecycle.lock().unwrap().review_starts.remove(&alias);
+            }
+            if !ready {
+                self.rpc_stop(&json!({ "alias": alias }))?;
+                return Err(Error::rejected("OMP reviewer startup was not verified"));
+            }
         }
         Ok((alias, format!("{provider}/{kind}")))
     }
@@ -139,6 +168,16 @@ impl Shared {
             return Err(Error::invalid(
                 "resume_agent_not_found",
                 format!("local agent '{alias}' is archived"),
+            ));
+        }
+        if agent
+            .params
+            .as_ref()
+            .is_some_and(|p| p.get("omp_review_role").is_some())
+        {
+            return Err(Error::invalid(
+                "review_resume_refused",
+                "a review worker cannot resume an ordinary assignment",
             ));
         }
         let agent_cwd = std::fs::canonicalize(Path::new(&agent.cwd)).map_err(|_| {
@@ -488,9 +527,19 @@ impl Shared {
                                     active_for_spawn.lock().unwrap_or_else(|e| e.into_inner());
                                 match spawned {
                                     Ok((alias, adapter)) => {
-                                        if let Some(entry) = lanes.get_mut(assignment_id) {
-                                            entry.alias = alias.clone();
-                                        }
+                                        let review =
+                                            spec.review_role.as_ref().map(|_| ReviewOwner {
+                                                shared: Arc::clone(&shared_spawn),
+                                                alias: alias.clone(),
+                                            });
+                                        let Some(entry) = lanes.get_mut(assignment_id) else {
+                                            drop(lanes);
+                                            return Err(Error::rejected(
+                                                "hosted spawn reservation expired",
+                                            ));
+                                        };
+                                        entry.alias = alias.clone();
+                                        entry.review = review;
                                         Ok((alias, adapter))
                                     }
                                     Err(err) => {
@@ -544,10 +593,11 @@ impl Shared {
 
                         let active_for_term = Arc::clone(&active_lanes);
                         let on_terminal = Arc::new(move |assignment_id: &str| {
-                            active_for_term
+                            let finished = active_for_term
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
                                 .remove(assignment_id);
+                            drop(finished); // Stop a review outside the lanes lock.
                         });
 
                         let notifier = self.clone();
@@ -617,11 +667,26 @@ fn refuse_fenced_default(alias: &str, state: &str, has_unknown: bool) -> Result<
     ))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+// A fresh alias belongs to this assignment only. Failed handoff, terminal
+// event and teardown of the workspace binding all release the same owner.
+struct ReviewOwner {
+    shared: Arc<Shared>,
+    alias: String,
+}
+
+impl Drop for ReviewOwner {
+    fn drop(&mut self) {
+        if self.shared.rpc_stop(&json!({"alias": self.alias})).is_err() {
+            tracing::warn!(alias = %self.alias, "failed to stop hosted OMP reviewer");
+        }
+    }
+}
+
 struct ActiveHostedLane {
     alias: String,
     issue_id: String,
     spawned: bool,
+    review: Option<ReviewOwner>,
 }
 
 fn spawn_agent_instructions(profile_id: Option<&str>) -> Option<String> {
@@ -651,6 +716,7 @@ fn reserve_spawn_slot(
             alias: String::new(),
             issue_id: String::new(),
             spawned: true,
+            review: None,
         })
         .spawned = true;
     Ok(())
@@ -674,6 +740,7 @@ fn record_hosted_kickoff(
                     alias: alias.to_string(),
                     issue_id: issue_id.to_string(),
                     spawned: false,
+                    review: None,
                 },
             );
         }
@@ -772,6 +839,7 @@ mod tests {
                 alias: "omp-123".to_string(),
                 issue_id: String::new(),
                 spawned: true,
+                review: None,
             },
         );
         record_hosted_kickoff(&mut lanes, "omp-123", "hla_spawn", "CAD-2747");
@@ -1068,12 +1136,35 @@ mod tests {
     }
 
     #[test]
+    fn omp_hosted_review_honors_host_confinement() {
+        let dir = tempfile::tempdir().unwrap();
+        let pm = dir.path().join("pm");
+        crate::issue::Pm::init(&pm).unwrap();
+        let opts = ServeOptions {
+            provider_env: crate::adapter::ProviderEnv::refusing_providers(),
+            ..ServeOptions::default()
+        };
+        opts.provider_env
+            .set("CADENCE_PM_DIR", pm.to_str().unwrap());
+        let shared = Shared::new(dir.path(), &opts).unwrap();
+        assert!(!shared.hosted_review_confined().unwrap());
+        let yaml = pm.join("pm.yaml");
+        std::fs::write(&yaml, "schema: 1\nhost:\n  confine_pi_workers: true\n").unwrap();
+        assert!(shared.hosted_review_confined().unwrap());
+        std::fs::write(&yaml, "schema: 1\nhost:\n  confine_pi_workers: invalid\n").unwrap();
+        assert!(shared.hosted_review_confined().is_err());
+    }
+
+    #[test]
     fn omp_review_role_rejects_unverified_startup_before_prompt() {
         check_omp_review_startup("wrong-model");
         check_omp_review_startup("wrong-effort");
         check_omp_review_startup("effort-changed");
         check_omp_review_startup("effort-missing");
         check_omp_review_startup("verified");
+        check_omp_review_startup("gateway-wrong-transport");
+        check_omp_review_startup("gateway-wrong-url");
+        check_omp_review_startup("gateway-verified");
     }
 
     fn check_omp_review_startup(scenario: &str) {
@@ -1095,6 +1186,37 @@ mod tests {
 
         let script = dir.path().join("omp-rpc.py");
         let calls = dir.path().join("calls");
+        let gateway_scenario = scenario.starts_with("gateway-");
+        let gateway_node = dir.path().join("fake-node");
+        let gateway_pid = dir.path().join("gateway-pid");
+        let gateway_home = dir.path().join("gateway-home");
+        if gateway_scenario {
+            use std::os::unix::fs::PermissionsExt;
+            let node_body = r#"#!/usr/bin/python3
+import json, os, socket, sys
+assert sys.argv[1:3] == ["--input-type=module", "-e"]
+assert sys.argv[4] == "--"
+with open(PIDFILE, "w", encoding="utf-8") as f:
+    f.write(str(os.getpid()))
+server = socket.socket()
+server.bind(("127.0.0.1", 0))
+server.listen()
+print(json.dumps({"port": server.getsockname()[1], "token": "a" * 64}), flush=True)
+while True:
+    conn, _ = server.accept()
+    with conn:
+        request = conn.recv(4096)
+        if b"Bearer " + b"a" * 64 in request:
+            conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+"#
+            .replace(
+                "PIDFILE",
+                &serde_json::to_string(&gateway_pid.to_string_lossy()).unwrap(),
+            );
+            std::fs::write(&gateway_node, node_body).unwrap();
+            std::fs::set_permissions(&gateway_node, std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+        }
         let config = serde_json::json!({
             "key": "task.agentModelOverrides",
             "value": {"security-reviewer": format!("{requested}:high")},
@@ -1102,18 +1224,38 @@ mod tests {
             "description": "synthetic"
         });
         let script_body = r#"
-import json, os, sys
+import json, os, socket, sys, urllib.parse
 calls = CALLS
-if sys.argv[1:] == ["config", "get", "task.agentModelOverrides", "--json"]:
-    config = json.loads(CONFIG)
-    if os.path.exists(calls + ".revoked"):
-        config["value"].clear()
+if len(sys.argv) == 5 and sys.argv[1:3] == ["config", "get"] and sys.argv[4] == "--json":
+    key = sys.argv[3]
+    if key == "task.agentModelOverrides":
+        config = json.loads(CONFIG)
+        if os.path.exists(calls + ".revoked"):
+            config["value"].clear()
+    elif key in ("task.agentAccountPools", "retry.fallbackChains"):
+        config = {"key": key, "value": {}, "type": "object", "description": "synthetic"}
+    else:
+        sys.exit(7)
     print(json.dumps(config))
     sys.exit(0)
 assert os.environ["PI_CODING_AGENT_DIR"].endswith("/pi")
 model = sys.argv[sys.argv.index("--model") + 1]
 assert model == EXPECTED
 scenario = SCENARIO
+gateway = scenario.startswith("gateway-")
+if gateway:
+    config_dir = os.environ["PI_CODING_AGENT_DIR"]
+    with open(os.path.join(config_dir, "models.yml"), encoding="utf-8") as f:
+        private = json.load(f)["providers"][PROVIDER]
+    assert private["transport"] == "pi-native"
+    assert private["apiKey"] == "a" * 64
+    endpoint = urllib.parse.urlparse(private["baseUrl"])
+    assert endpoint.scheme == "http" and endpoint.hostname == "127.0.0.1"
+    with socket.create_connection((endpoint.hostname, endpoint.port), timeout=2) as conn:
+        conn.sendall(("GET / HTTP/1.0\r\nAuthorization: Bearer " + private["apiKey"] + "\r\n\r\n").encode())
+        assert conn.recv(4096).endswith(b"\r\n\r\nOK")
+    with open(GATEWAY_HOME, "w", encoding="utf-8") as f:
+        f.write(os.path.dirname(config_dir))
 observations = 0
 for line in sys.stdin:
     request = json.loads(line)
@@ -1128,6 +1270,9 @@ for line in sys.stdin:
         data = {"sessionId": "synthetic-session",
                 "thinkingLevel": "low" if scenario == "wrong-effort" else "high",
                 "model": {"provider": PROVIDER, "id": FALLBACK if scenario == "wrong-model" else model.split("/", 1)[1]}}
+        if gateway:
+            data["model"]["transport"] = "wrong" if scenario == "gateway-wrong-transport" else private["transport"]
+            data["model"]["baseUrl"] = "http://127.0.0.1:1" if scenario == "gateway-wrong-url" else private["baseUrl"]
         if observations > 1 and scenario == "effort-changed":
             data["thinkingLevel"] = "low"
         if observations > 1 and scenario == "effort-missing":
@@ -1141,6 +1286,7 @@ for line in sys.stdin:
         .replace("CONFIG", &serde_json::to_string(&config.to_string()).unwrap())
         .replace("EXPECTED", &serde_json::to_string(&requested).unwrap())
         .replace("SCENARIO", &serde_json::to_string(&scenario).unwrap())
+        .replace("GATEWAY_HOME", &serde_json::to_string(&gateway_home.to_string_lossy()).unwrap())
         .replace("PROVIDER", &serde_json::to_string(&provider).unwrap())
         .replace("FALLBACK", &serde_json::to_string(&fallback).unwrap());
         std::fs::write(&script, script_body).unwrap();
@@ -1155,6 +1301,10 @@ for line in sys.stdin:
             "CADENCE_PI_COMMAND",
             format!("/usr/bin/python3 {}", script.display()),
         );
+        if gateway_scenario {
+            opts.provider_env
+                .set("CADENCE_OMP_REVIEW_NODE", gateway_node.to_str().unwrap());
+        }
         let shared = std::sync::Arc::new(Shared::new(dir.path(), &opts).unwrap());
         shared.store.import_legacy_settings(&pm).unwrap();
         let policy = shared.stored_pi_policy().unwrap().unwrap();
@@ -1176,30 +1326,73 @@ for line in sys.stdin:
         let result = shared.spawn_hosted_worker("test-org", &spec, &wt);
         let agents = shared.store.agents().unwrap();
         let reviewer = agents.iter().find(|agent| agent.provider == "omp").unwrap();
-        if scenario == "verified" {
+        if scenario == "verified" || scenario == "gateway-verified" {
             let (alias, _) = result.unwrap();
-            shared
-                .rpc_stop(&serde_json::json!({"alias": alias}))
-                .unwrap();
+            if gateway_scenario {
+                let home = std::fs::read_to_string(&gateway_home).unwrap();
+                assert!(std::path::Path::new(&home).is_dir());
+                let resume = crate::local_assignment::ResumeSpec {
+                    runner_id: spec.runner_id.clone(),
+                    prior_assignment_id: Some("hla_00000000-0000-4000-8000-000000000001".into()),
+                    lane_alias: Some(alias.clone()),
+                    target_agent_id: None,
+                    model: None,
+                    effort: None,
+                };
+                let error = shared
+                    .resume_hosted_worker(&resume, &alias, &wt, false)
+                    .unwrap_err();
+                assert_eq!(error.code(), Some("review_resume_refused"));
+            }
+            if gateway_scenario {
+                drop(super::ReviewOwner {
+                    shared: std::sync::Arc::clone(&shared),
+                    alias: alias.clone(),
+                });
+                assert!(!shared.store.agent(&alias).unwrap().enabled);
+            } else {
+                shared
+                    .rpc_stop(&serde_json::json!({"alias": alias}))
+                    .unwrap();
+            }
             assert_eq!(reviewer.model.as_deref(), Some(requested.as_str()));
             assert_eq!(reviewer.effort.as_deref(), Some("high"));
-            std::fs::write(calls.with_extension("revoked"), "").unwrap();
-            assert!(shared.try_resume(&alias).unwrap());
-            let (live, state) = shared.wait_open_outcome(&alias);
-            let reopened = shared.store.agent(&alias).unwrap();
-            shared
-                .rpc_stop(&serde_json::json!({"alias": alias}))
-                .unwrap();
-            assert!(!live);
-            assert_eq!(state, "attention");
-            assert!(
-                reopened
-                    .error
-                    .as_deref()
-                    .is_some_and(|e| e.contains("no configured model")),
-                "{:?}",
-                reopened.error
-            );
+            if !gateway_scenario {
+                std::fs::write(calls.with_extension("revoked"), "").unwrap();
+                assert!(shared.try_resume(&alias).unwrap());
+                let (live, state) = shared.wait_open_outcome(&alias);
+                let reopened = shared.store.agent(&alias).unwrap();
+                shared
+                    .rpc_stop(&serde_json::json!({"alias": alias}))
+                    .unwrap();
+                assert!(!live);
+                assert_eq!(state, "attention");
+                assert!(
+                    reopened
+                        .error
+                        .as_deref()
+                        .is_some_and(|e| e.contains("no configured model")),
+                    "{:?}",
+                    reopened.error
+                );
+            } else {
+                assert!(shared.try_resume(&alias).unwrap());
+                let (live, state) = shared.wait_open_outcome(&alias);
+                let reopened = shared.store.agent(&alias).unwrap();
+                shared
+                    .rpc_stop(&serde_json::json!({"alias": alias}))
+                    .unwrap();
+                assert!(!live);
+                assert_eq!(state, "attention");
+                assert!(
+                    reopened
+                        .error
+                        .as_deref()
+                        .is_some_and(|e| e.contains("assigned")),
+                    "{:?}",
+                    reopened.error
+                );
+            }
         } else {
             let text = result.unwrap_err().to_string();
             assert!(
@@ -1217,6 +1410,20 @@ for line in sys.stdin:
         assert!(calls.lines().any(|call| call == "get_state"), "{calls}");
         assert!(!calls.lines().any(|call| call == "prompt"), "{calls}");
         assert!(shared.store.messages(&reviewer.alias).unwrap().is_empty());
+        if gateway_scenario {
+            let home = std::fs::read_to_string(gateway_home).unwrap();
+            assert!(!std::path::Path::new(&home).exists());
+            let pid: libc::pid_t = std::fs::read_to_string(gateway_pid)
+                .unwrap()
+                .parse()
+                .unwrap();
+            // SAFETY: signal 0 only checks process existence and sends no signal.
+            assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ESRCH)
+            );
+        }
     }
 
     #[test]

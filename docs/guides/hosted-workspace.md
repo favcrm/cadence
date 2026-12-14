@@ -1142,13 +1142,17 @@ Node 22+ executable in the runner environment. This is opt-in, only for
 role-bound OMP reviews. The runner's OMP must support `auth-gateway stdio`
 and `pi-native`. Use an exact model without an applicable fallback chain or
 a role-specific account pool: the gateway refuses routing it cannot preserve.
-With the setting absent the existing private worker login path is unchanged.
+Use `PI_CODING_AGENT_DIR` or `OMP_PROFILE`, not a `PI_CONFIG_DIR` override.
+With the gateway setting absent the private worker login path is unchanged.
 
 Each launch gets its own loopback endpoint, temporary client key and private
 OMP configuration. Only the runner-side OMP process uses the provider login.
-The reviewer retains its own session across reopen, not the operator's
-`agent.db`, profile, GitHub identity or Cadence login. This separates sessions,
-not OS users: use a dedicated runner for untrusted code. The local gateway
+The reviewer has its own session, not the operator's `agent.db`, profile,
+GitHub identity or Cadence login. A failed handoff or terminal assignment
+stops its worker. A saved session is not permission to restart the gateway:
+request a fresh review. The host's `confine_pi_workers` policy still applies.
+Session separation is not OS isolation: use a dedicated runner for
+untrusted code. The local gateway
 does not run under the protected console or split-UID launcher. Verify a real
 prompt from a fresh worker before enabling hosted dispatch. A model listing
 and a Cadence workspace credential are not login proof or a review verdict.

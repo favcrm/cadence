@@ -330,6 +330,97 @@ fn omp_review_role_cannot_replace_a_seat_during_claim_or_unblock() {
 }
 
 #[test]
+fn omp_review_role_change_during_spawn_claim_is_blocked() {
+    struct ClaimAndBlock {
+        reply: Value,
+        calls: std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>>,
+    }
+
+    impl CoordHttp for ClaimAndBlock {
+        fn send(&mut self, method: &str, path: &str, body: Option<&Value>) -> Result<Reply> {
+            assert_eq!(method, "POST");
+            let body = body.unwrap().clone();
+            self.calls
+                .borrow_mut()
+                .push((path.to_string(), body.clone()));
+            let mut reply = self.reply.clone();
+            if path.ends_with("/report") {
+                reply["state"] = body["state"].clone();
+                reply["text"] = body["text"].clone();
+            } else {
+                assert!(path.ends_with("/claim"), "{path}");
+            }
+            Ok(Reply {
+                status: 200,
+                body: reply,
+            })
+        }
+    }
+
+    let mut queued: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/agenticos/omp-review-role.json"
+    ))
+    .unwrap();
+    queued["organization_id"] = json!("ws_1");
+    queued["target"] = json!("usr_1");
+    let assignment = parse_assignment(&queued).unwrap();
+    let spec = assignment.spawn.clone().unwrap();
+    let mut reply = queued.clone();
+    reply["state"] = json!("running");
+    reply["claim_id"] = json!("hlc_00000000-0000-4000-8000-000000000001");
+    reply["profile_id"] = queued["spawn"]["profile_id"].clone();
+    reply["spawn"]["review_role"] = json!("reviewer");
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+        dir.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut coord = Coordinator::new(
+        ClaimAndBlock {
+            reply,
+            calls: calls.clone(),
+        },
+        "ws_1".into(),
+        dir.path().into(),
+    )
+    .unwrap();
+    let client = coord.client_agent_id().unwrap();
+    coord.http.reply["client_agent_id"] = json!(client);
+
+    let error = coord
+        .activate_target(
+            &assignment,
+            None,
+            PickupTarget::Spawn {
+                spec,
+                repo_root: dir.path().to_path_buf(),
+            },
+            None,
+            &mut |_, _, _| panic!("changed review role must not spawn"),
+            &mut |_, _, _, _, _| panic!("changed review role must not resume"),
+            &mut |_| panic!("changed review role must not receive delivery"),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Some("assignment_blocked"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("OMP review spawn changed during claim"),
+        "{error}"
+    );
+    let calls = calls.borrow();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].0.ends_with("/claim"));
+    assert_eq!(calls[0].1["profile_id"], queued["spawn"]["profile_id"]);
+    assert!(calls[1].0.ends_with("/report"));
+    assert_eq!(calls[1].1["state"], "blocked");
+    assert_eq!(calls[1].1["work_kind"], "review");
+}
+
+#[test]
 fn a_non_dev_claim_response_is_refused() {
     let (mut coord, calls, _state) = coord_with(running(json!("review")));
     let input = parse_assignment(&queued(json!("dev"))).ok().unwrap();

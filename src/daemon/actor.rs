@@ -288,6 +288,17 @@ impl Shared {
         ctl: &Arc<AgentCtl>,
         agent: &Agent,
     ) -> Result<Arc<dyn ProviderAdapter>> {
+        if agent
+            .params
+            .as_ref()
+            .is_some_and(|p| p.get("omp_review_role").is_some())
+            && self.provider_env.var("CADENCE_OMP_REVIEW_NODE").is_some()
+            && !self.lifecycle.lock().unwrap().review_starts.remove(alias)
+        {
+            return Err(Error::rejected(
+                "OMP review gateway requires a fresh assigned launch",
+            ));
+        }
         let log_path = self.provider_log_dir.join(format!("{alias}.provider.log"));
         let shared = Arc::clone(self);
         let owned = alias.to_string();

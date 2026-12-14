@@ -77,6 +77,12 @@ const sanitizeContent = (content, role, stripForeignThinking = false) => {
   return modified ? cleaned : content;
 };
 
+// OMP carries calls as native content blocks. Pi gateways may instead
+// supply the separate toolCalls array. Neither shape may lose its results.
+const inlineCall = block => block?.type === "toolCall" && block.id;
+const hasCalls = message => (Array.isArray(message.toolCalls) && message.toolCalls.length > 0) ||
+  (Array.isArray(message.content) && message.content.some(inlineCall));
+
 const repairToolPairs = list => {
   const out = [];
   const pending = new Set();
@@ -92,6 +98,11 @@ const repairToolPairs = list => {
       ? prev.toolCalls.filter(call => call?.id && !pending.has(call.id))
       : [];
     const next = { ...prev };
+    if (Array.isArray(prev.content) && prev.content.some(inlineCall)) {
+      next.content = prev.content.filter(block => !inlineCall(block) || !pending.has(block.id));
+      // The cached wire representation still includes the removed call.
+      delete next.providerPayload;
+    }
     if (keptCalls.length > 0) {
       next.toolCalls = keptCalls;
     } else {
@@ -108,14 +119,14 @@ const repairToolPairs = list => {
     if (!message || typeof message !== "object") continue;
     if (message.role === "assistant") {
       closeDangling();
-      const calls = Array.isArray(message.toolCalls) ? message.toolCalls.filter(c => c?.id) : [];
-      if (calls.length > 0) {
-        for (const call of calls) pending.add(call.id);
-        openAssistantIdx = out.length;
-        out.push({ ...message, toolCalls: calls });
-      } else {
-        out.push(message);
+      if (Array.isArray(message.content)) {
+        for (const block of message.content) if (inlineCall(block)) pending.add(block.id);
       }
+      if (Array.isArray(message.toolCalls)) {
+        for (const call of message.toolCalls) if (call?.id) pending.add(call.id);
+      }
+      if (pending.size) openAssistantIdx = out.length;
+      out.push(message);
     } else if (message.role === "toolResult") {
       if (message.toolCallId && pending.has(message.toolCallId)) {
         pending.delete(message.toolCallId);
@@ -333,7 +344,7 @@ const createHarnessState = () => {
       const msg = fullSanitized[i];
       if (msg?.role !== "assistant") continue;
       if (hasVisibleAssistantText(msg)) break;
-      if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) silentTurns += 1;
+      if (hasCalls(msg)) silentTurns += 1;
     }
     if (silentTurns === 0) {
       silentSinceMs = Date.now();

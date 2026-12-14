@@ -1290,8 +1290,13 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
             repo_root,
         }))
     };
+    let mut started_reviews = std::collections::HashSet::new();
     let mut spawn_actor = |spec: &SpawnSpec, worktree: &Path, assignment_id: &str| {
-        (runtime.spawn_worker)(spec, worktree, assignment_id)
+        let actor = (runtime.spawn_worker)(spec, worktree, assignment_id)?;
+        if spec.review_role.is_some() {
+            started_reviews.insert(assignment_id.to_string());
+        }
+        Ok(actor)
     };
     let mut resume_actor =
         |spec: &ResumeSpec, alias: &str, worktree: &Path, assignment_id: &str, is_seat: bool| {
@@ -1310,8 +1315,10 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
     )?;
     if let Some(refused) = picked["refused"].as_array() {
         for item in refused {
-            if item["code"] != "fenced" {
-                if let Some(id) = item["assignment_id"].as_str() {
+            if let Some(id) = item["assignment_id"].as_str() {
+                // Do not tear down somebody else's fenced claim. A reviewer
+                // we just started but failed to deliver to is ours to stop.
+                if item["code"] != "fenced" || started_reviews.contains(id) {
                     (runtime.on_terminal)(id);
                 }
             }

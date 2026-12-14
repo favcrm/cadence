@@ -600,6 +600,9 @@ impl AgentCtl {
 struct Lifecycle {
     agents: HashMap<String, Arc<AgentCtl>>,
     stopping: HashSet<String>,
+    /// Single-use admission for a newly assigned OMP review. Never restored
+    /// from an agent row, an ordinary resume, or a daemon restart.
+    review_starts: HashSet<String>,
 }
 
 impl Lifecycle {

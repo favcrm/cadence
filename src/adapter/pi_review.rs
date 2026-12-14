@@ -20,6 +20,11 @@ pub(super) fn operator_command(
     gateway: Option<(&std::path::Path, &str, &str)>,
 ) -> Result<Command> {
     let env = crate::adapter::provider_env_for("omp", env);
+    if env.var("PI_CONFIG_DIR").is_some() {
+        return Err(Error::rejected(
+            "OMP reviewer requires a supported operator configuration root",
+        ));
+    }
     let executable = resolve_pi_launch_command(&env, env.var("PATH").as_deref())
         .map_err(|_| Error::rejected("OMP review configuration executable unavailable"))?;
     let mut command = if let Some((node, model, effort)) = gateway {
@@ -188,6 +193,10 @@ mod tests {
             resolve_omp_review_role(&env, "reviewer").unwrap().0,
             "fixture/selected"
         );
+        // A config-root override must never be stripped and silently fall
+        // back to an otherwise valid, but different, operator store.
+        let other = env.with_var("PI_CONFIG_DIR", ".other-omp");
+        assert!(resolve_omp_review_role(&other, "reviewer").is_err());
         std::fs::write(&settings, json!({"key":KEY,"value":{}}).to_string()).unwrap();
         assert!(resolve_omp_review_role(&env, "reviewer").is_err());
         env.set("PI_CODING_AGENT_DIR", "relative");

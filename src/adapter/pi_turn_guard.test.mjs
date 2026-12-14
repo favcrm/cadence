@@ -266,6 +266,19 @@ test("oversized tool_result text spills to CADENCE_PI_OUTPUT_DIR and truncates m
   }
 });
 
+test("native OMP read results reach the next turn without replaying interrupted calls", () => {
+  const read = { type: "toolCall", name: "read", id: "read-1", arguments: { path: "diff" } };
+  const interrupted = { ...read, id: "read-2" };
+  const assistant = { role: "assistant", content: [read, interrupted], providerPayload: { items: [read, interrupted] } };
+  const result = { role: "toolResult", toolCallId: read.id, content: [{ type: "text", text: "review evidence" }] };
+  const projected = project([user("review"), assistant, result, { ...result, toolCallId: "orphan" }]);
+  assert.deepEqual(projected[1].content, [read]);
+  assert.equal(projected[1].providerPayload, undefined);
+  assert.deepEqual(projected.filter(m => m.role === "toolResult").map(m => m.toolCallId), [read.id]);
+  assert.equal(projected[2].content[0].text, "review evidence");
+  assert.deepEqual(assistant.content, [read, interrupted]);
+});
+
 test("self-healing sanitizer repairs unpaired tool calls/results and malformed images", () => {
   const broken = [
     system(),

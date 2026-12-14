@@ -36,16 +36,12 @@ impl ReviewGateway {
         if !node.is_absolute() {
             return Err(Error::rejected("CADENCE_OMP_REVIEW_NODE must be absolute"));
         }
-        if [
-            "OMP_AUTH_BROKER_URL",
-            "OMP_AUTH_BROKER_ACCOUNT_POOL_FILE",
-            "PI_CONFIG_DIR",
-        ]
-        .iter()
-        .any(|key| env.var(key).is_some())
+        if ["OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_ACCOUNT_POOL_FILE"]
+            .iter()
+            .any(|key| env.var(key).is_some())
         {
             return Err(Error::rejected(
-                "OMP review gateway requires a local store without broker or config-root overrides",
+                "OMP review gateway requires a local store without broker overrides",
             ));
         }
         let (provider, _) = model.split_once('/').ok_or_else(unavailable)?;
