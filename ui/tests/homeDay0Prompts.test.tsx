@@ -1,7 +1,8 @@
 export {};
 /**
- * CAD-2726: Day-0 starter prompts appear on empty workspaces and revert to
- * operational prompts once projects or agents exist.
+ * CAD-2726 / CAD-3208: Day-0 starter prompts appear on empty workspaces (even alongside
+ * AssistantBootstrapCard), send immediately on 1 click, fall back to composer prefill on
+ * failure, and revert to operational prompts once projects or agents exist.
  */
 import { streamFixture } from "./streamFixture";
 import { assertCondition as assert, installHostedDom, waitForDom } from "./hostedDom.fixture";
@@ -22,6 +23,7 @@ const { LocaleProvider } = require<typeof Locale>("../src/lib/locale");
 const { resources } = require<typeof Stores>("../src/lib/resources");
 
 const identity = { name: null, tone: null, look: "robot", revision: "fixture" };
+const personalIdentity = { name: null, tone: null, look: "robot", revision: 0 };
 const masterPayload = {
   alias: "master",
   identity,
@@ -31,20 +33,61 @@ const masterPayload = {
   turn: null,
   queue: [],
 };
-const json = (value: unknown) =>
-  new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+const personalMasterPayload = {
+  alias: "master",
+  identity,
+  actor_identity: {
+    scope: "personal",
+    conversation_id: "conv-day0",
+    identity: personalIdentity,
+  },
+  provider: "cadence",
+  endpoint_kind: "durable_object",
+  live: true,
+  turn: null,
+  queue: [],
+};
+let activeMasterPayload: typeof masterPayload | typeof personalMasterPayload = masterPayload;
+const sentMessages: Array<{ text: string; message: string; conversation?: string }> = [];
+let nextSendShouldFail = false;
+
+const json = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
 
 globalThis.fetch = async (input, init) => {
   const url = new URL(String(input), "https://acme.cadencecloud.app");
-  if (url.pathname.endsWith("/stream")) return streamFixture(url.href, masterPayload as never, init?.signal);
+  if (url.pathname.endsWith("/stream")) return streamFixture(url.href, activeMasterPayload as never, init?.signal);
   if (url.pathname === "/api/threads/master") {
     return json({ thread: { id: "home-thread", alias: "master" }, entries: [], more_before: false });
   }
-  if (url.pathname === "/api/master/state") return json(masterPayload);
+  if (url.pathname === "/api/threads/master/messages" && init?.method === "POST") {
+    if (nextSendShouldFail) {
+      nextSendShouldFail = false;
+      return json({ error: "temporary_error" }, 500);
+    }
+    const body = JSON.parse(String(init.body ?? "{}")) as {
+      text: string;
+      message: string;
+      conversation?: string;
+    };
+    sentMessages.push(body);
+    return json({ ok: true, seq: sentMessages.length, message: body.message });
+  }
+  if (url.pathname === "/api/master/state") return json(activeMasterPayload);
+  if (url.pathname === "/api/member-assistant/state") {
+    return json({
+      assistant: {
+        identity: personalIdentity,
+        bootstrap_state: "pending",
+        conversation: "conv-day0",
+        alias: "assistant",
+      },
+    });
+  }
   if (url.pathname === "/api/agents") {
     return json({ daemon: "reachable", agents: [{ alias: "master", state: "running" }], profiles: [], totals: null });
   }
-  if (url.pathname === "/api/meta") return json({ operator: true, read_only: false });
+  if (url.pathname === "/api/meta") return json({ operator: true, read_only: false, hosted: true });
   return json({});
 };
 
@@ -97,8 +140,84 @@ async function main(): Promise<void> {
     "omits active-team prompt when workspace is empty",
   );
 
-  // 2. workspaceEmpty = false -> standard operational prompts
+  // 2. Clicking a Day-0 starter button immediately sends via POST /api/threads/master/messages
+  const firstBtn = host.querySelector<HTMLButtonElement>('[data-empty="thread"] button');
+  assert(firstBtn !== null, "first Day-0 starter button exists");
   await React.act(async () => {
+    firstBtn.click();
+  });
+  await waitForDom(
+    React.act,
+    host,
+    () => sentMessages.length === 1,
+    "1-click starter prompt sends immediately",
+  );
+  assert(
+    sentMessages[0]!.text === "Introduce yourself and help me set up my company profile.",
+    `expected first Day-0 prompt to send directly, got ${sentMessages[0]?.text}`,
+  );
+
+  // 3. When send fails, starter prompt falls back to composer draft without crashing
+  // Clear optimistic thread entry first so empty state stays visible
+  await React.act(async () => {
+    resources.masterThread.write(() => ({
+      conversation: "home-thread",
+      entries: [],
+      pending: [],
+      moreBefore: false,
+      missing: false,
+    }) as never);
+  });
+  nextSendShouldFail = true;
+  await waitForDom(
+    React.act,
+    host,
+    () => host.querySelector<HTMLButtonElement>('[data-empty="thread"] button') !== null,
+    "Day-0 buttons visible again for failure fallback test",
+  );
+  const fallbackBtn = host.querySelector<HTMLButtonElement>('[data-empty="thread"] button');
+  assert(fallbackBtn !== null, "Day-0 button exists for failure fallback test");
+  await React.act(async () => {
+    fallbackBtn.click();
+  });
+  await waitForDom(
+    React.act,
+    host,
+    () => (host.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "").includes("Introduce yourself"),
+    "failed 1-click send falls back to seeding composer draft",
+  );
+
+  // 4. First-run empty Home with AssistantBootstrapCard still shows compact starter prompts
+  activeMasterPayload = personalMasterPayload;
+  await React.act(async () => {
+    resources.masterThread.write(() => ({
+      conversation: "conv-day0",
+      entries: [],
+      pending: [],
+      moreBefore: false,
+      missing: false,
+    }) as never);
+    await resources.masterState.refresh();
+  });
+  await waitForDom(
+    React.act,
+    host,
+    () =>
+      host.querySelector('[data-assistant-bootstrap="pending"]') !== null &&
+      host.querySelector('[data-empty="thread"]') !== null,
+    "compact starter prompts render below AssistantBootstrapCard on first-run empty Home",
+  );
+  assert(
+    (host.querySelector('[data-empty="thread"]')?.textContent ?? "").includes(
+      "Or jump straight in — tap any prompt to start:",
+    ),
+    "uses compact copy alongside AssistantBootstrapCard",
+  );
+
+  // 5. workspaceEmpty = false -> standard operational prompts
+  activeMasterPayload = masterPayload;
+  await React.act(async () => {
+    await resources.masterState.refresh();
     root.render(
       React.createElement(
         LocaleProvider,

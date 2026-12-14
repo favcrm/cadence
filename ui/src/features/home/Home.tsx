@@ -121,9 +121,10 @@ export const EXAMPLES = [
 ];
 
 export const DAY0_EXAMPLES = [
-  "Learn our company background and propose a draft for global/COMPANY.md.",
+  "Introduce yourself and help me set up my company profile.",
   "Help me set up my first project and break down the initial milestones.",
   "Draft a weekly operating plan for my team and turn the key tasks into tickets.",
+  "Draft a client follow-up email or quotation outline for my business.",
 ];
 
 
@@ -436,29 +437,57 @@ export function Examples({
   onPick,
   disabled,
   workspaceEmpty = false,
+  compact = false,
+  sending = null,
 }: {
   onPick: (text: string) => void;
   disabled: boolean;
   workspaceEmpty?: boolean;
+  compact?: boolean;
+  sending?: string | null;
 }) {
   const t = useTranslate();
   const actor = useAssistantActor();
   const list = workspaceEmpty ? DAY0_EXAMPLES : EXAMPLES;
   return (
     <div className="card px-4 py-4" data-empty="thread">
-      <h2 className="text-cardtitle font-semibold text-ink-100">{`${t("Ask")} ${displayName(actor.read, actor.scope, t)}`}</h2>
-      <p className="text-secondary text-ink-400 mt-1">{t("No conversation yet. Try one of these:")}</p>
+      {!compact && (
+        <h2 className="text-cardtitle font-semibold text-ink-100">{`${t("Ask")} ${displayName(actor.read, actor.scope, t)}`}</h2>
+      )}
+      <p className={compact ? "text-secondary text-ink-400" : "text-secondary text-ink-400 mt-1"}>
+        {t(compact ? "Or jump straight in — tap any prompt to start:" : "Tap a prompt to start immediately:")}
+      </p>
       <div className="mt-3 grid gap-2">
-        {list.map((ex) => (
-          <button
-            key={ex}
-            disabled={disabled}
-            onClick={() => onPick(t(ex))}
-            className="text-left px-3 py-2 rounded border border-ink-700 text-secondary text-ink-200 hover:border-accent/60 hover:text-accent disabled:opacity-50 disabled:hover:border-ink-700 disabled:hover:text-ink-200"
-          >
-            {t(ex)}
-          </button>
-        ))}
+        {list.map((ex) => {
+          const localized = t(ex);
+          return (
+            <button
+              key={ex}
+              type="button"
+              disabled={disabled || sending !== null}
+              onClick={() => onPick(localized)}
+              className="flex items-center justify-between gap-3 text-left px-3 py-2 rounded border border-ink-700 text-secondary text-ink-200 hover:border-accent/60 hover:text-accent disabled:opacity-50 disabled:hover:border-ink-700 disabled:hover:text-ink-200"
+            >
+              <span>{localized}</span>
+              <svg
+                aria-hidden="true"
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                className="shrink-0 opacity-60"
+              >
+                <path
+                  d="M3.5 8h9m0 0L9 4.5M12.5 8 9 11.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -932,6 +961,8 @@ function MasterHome({
       return false;
     }
   });
+  const [sendingStarter, setSendingStarter] = useState<string | null>(null);
+  const sendingStarterRef = useRef(false);
   // Latest moves in the tab order as well as visually; desktop leaves
   // it after the transcript. Match the narrow Home layout in styles.css.
   const [compactHome, setCompactHome] = useState(false);
@@ -1539,6 +1570,37 @@ function MasterHome({
     [effectiveReadOnly, focusHomeComposer],
   );
 
+  const sendStarterPrompt = useCallback(
+    async (text: string) => {
+      if (sendingStarterRef.current) return;
+      if (!readOnly && !block && !canStop) {
+        sendingStarterRef.current = true;
+        setSendingStarter(text);
+        try {
+          engage();
+          const receipt = await sendToMaster(
+            text,
+            newMessageId(),
+            undefined,
+            undefined,
+            attachDestination?.conversation,
+          );
+          if (!receipt.ok) {
+            setSeed((s) => ({ text, n: s.n + 1 }));
+          }
+        } catch {
+          setSeed((s) => ({ text, n: s.n + 1 }));
+        } finally {
+          sendingStarterRef.current = false;
+          setSendingStarter(null);
+        }
+        return;
+      }
+      setSeed((s) => ({ text, n: s.n + 1 }));
+    },
+    [readOnly, block, canStop, engage, attachDestination?.conversation],
+  );
+
   const latestLabel = !chatScroll.pill.show
     ? ""
     : chatScroll.pill.kind === "action_required"
@@ -1712,10 +1774,12 @@ function MasterHome({
                     <NotStarted status={status} hosted={hosted} />
                   </div>
                 )}
-                {thread.data?.cloudWithheld == null && empty && !showNotStarted && bootstrapCardIdentity === null && (
+                {thread.data?.cloudWithheld == null && empty && !showNotStarted && (
                   <div className="chat-empty">
                     <Examples
-                      onPick={(t) => setSeed((s) => ({ text: t, n: s.n + 1 }))}
+                      compact={bootstrapCardIdentity !== null}
+                      sending={sendingStarter}
+                      onPick={(prompt) => void sendStarterPrompt(prompt)}
                       disabled={!!block}
                       workspaceEmpty={workspaceEmpty}
                     />
