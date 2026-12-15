@@ -683,6 +683,187 @@ fn cad3030_review_and_worker_task_bundle_render_sections_and_harness() {
 }
 
 #[test]
+fn cad3199_role_review_prompt_and_sidecars_stay_in_worker_private_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    fs::create_dir_all(&state).unwrap();
+    let _env = HomeEnvGuard::enter(root.path());
+    let endpoint = "https://board.example";
+    write_login(root.path(), endpoint, &["cli.read", "cli.write"]);
+    let target = test_helpers::remote_target(endpoint);
+    let mut kickoff = test_helpers::kickoff(
+        "omp-review1",
+        "CAD-3199",
+        "/tmp/wt",
+        "msg-review1",
+        endpoint,
+        Some("ap_rev"),
+    );
+    kickoff.review = Some(crate::local_assignment::reporting::ReviewKickoffMeta {
+        review_id: "revjob_00000000-0000-4000-8000-000000000099".into(),
+        harness: "omp".into(),
+        slot: Some("spec".into()),
+        target: Some("pr:owner/repo#1@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+        brief: None,
+        profile_id: Some("ap_rev".into()),
+        omp_review_role: Some("reviewer".into()),
+    });
+    kickoff.task_bundle = Some(json!({
+        "profile": { "id": "ap_rev", "name": "Reviewer", "role": "reviewer" },
+        "context": { "company": { "available": true, "summary": "private company" } },
+        "skills": { "skills": [{ "name": "review", "body": "private skill" }] }
+    }));
+
+    let prompts = Mutex::new(Vec::new());
+    let send = |params: Value| {
+        prompts
+            .lock()
+            .unwrap()
+            .push(params["text"].as_str().unwrap().to_string());
+        Ok(json!({"state": "queued"}))
+    };
+    let out = deliver_kickoff_with_adapter(&target, &state, &kickoff, 10, &|| None, &send).unwrap();
+    let note = PathBuf::from(out["note"].as_str().unwrap());
+    let worker = state.join("agents/omp-review1");
+    assert_eq!(note, worker.join("hosted-task-bundles/msg-review1.md"));
+    let note_text = fs::read_to_string(&note).unwrap();
+    let skill = worker.join("hosted-task-bundles/msg-review1-skills/review.md");
+    let company = worker.join("hosted-task-bundles/msg-review1-context/company.md");
+    assert!(prompts.lock().unwrap()[0].contains(&note.display().to_string()));
+    for (path, marker) in [(&skill, "private skill"), (&company, "private company")] {
+        assert!(note_text.contains(&path.display().to_string()));
+        assert!(fs::read_to_string(path).unwrap().contains(marker));
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert_eq!(
+        fs::metadata(&note).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!state.join("hosted-assignments/msg-review1.md").exists());
+    assert!(!note.starts_with(state.join("agents/omp-review2")));
+    assert!(!note.starts_with(state.join("hosted-assignments")));
+
+    let cwd = root.path().join("worktree");
+    fs::create_dir_all(&cwd).unwrap();
+    let agent = crate::store::Agent {
+        alias: kickoff.alias.into(),
+        uid: "agt-review".into(),
+        provider: "omp".into(),
+        endpoint_kind: "managed".into(),
+        role: "reviewer".into(),
+        team_role: None,
+        cwd: cwd.to_string_lossy().into_owned(),
+        sandbox: "read-only".into(),
+        instructions: None,
+        thread_id: None,
+        session_id: None,
+        model: None,
+        effort: None,
+        pid: None,
+        pid_start: None,
+        endpoint: None,
+        params: Some(json!({"confine": true, "omp_review_role": "reviewer"})),
+        model_selection: None,
+        quota: None,
+        generation: None,
+        state: "starting".into(),
+        enabled: true,
+        gc_keep: false,
+        archived_at: None,
+        archived_by: None,
+        archive_reason: None,
+        lifecycle_rev: 0,
+        error: None,
+        created: 0.0,
+        updated: 0.0,
+    };
+    let env = crate::adapter::ProviderEnv::refusing_providers();
+    for (key, path) in [
+        ("HOME", root.path().join("home")),
+        ("CADENCE_PM_DIR", root.path().join("tracker")),
+        ("CARGO_HOME", root.path().join("cargo")),
+        ("RUSTUP_HOME", root.path().join("rustup")),
+        ("SCCACHE_DIR", root.path().join("cache")),
+    ] {
+        env.set(key, path.to_str().unwrap());
+    }
+    env.set("PATH", "/usr/bin:/bin");
+    env.set("CADENCE_CONFINE_COMMAND", "/bin/false");
+    let (_, policy) = crate::adapter::pi::pi_worker_confinement(&env, &state, &agent);
+    let granted = |path: &Path| {
+        policy
+            .read
+            .iter()
+            .chain(&policy.write)
+            .any(|grant| path.starts_with(grant))
+    };
+    for path in [&note, &skill, &company] {
+        assert!(granted(path), "worker policy must grant {}", path.display());
+    }
+    for path in [
+        state.join("hosted-assignments/msg-review1.md"),
+        state.join("agents/omp-review2/hosted-task-bundles/msg-review2.md"),
+        state.join("hosted-assignments/msg-review1.bind"),
+    ] {
+        assert!(
+            !granted(&path),
+            "worker policy must not grant {}",
+            path.display()
+        );
+    }
+
+    let replay =
+        deliver_kickoff_with_adapter(&target, &state, &kickoff, 10, &|| None, &send).unwrap();
+    assert_eq!(replay["note"], out["note"]);
+    {
+        let prompts = prompts.lock().unwrap();
+        assert_eq!(prompts[0], prompts[1]);
+    }
+
+    kickoff.review.as_mut().unwrap().omp_review_role = None;
+    assert_eq!(
+        kickoff_task_bundle_note_path(&state, &kickoff).unwrap(),
+        state.join("hosted-assignments/msg-review1.md")
+    );
+    kickoff.review.as_mut().unwrap().omp_review_role = Some("reviewer".into());
+    kickoff.alias = "../omp-review2";
+    assert!(kickoff_task_bundle_note_path(&state, &kickoff).is_err());
+}
+
+#[test]
+fn cad3199_role_review_refuses_symlinked_worker_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let agents = state.join("agents");
+    fs::create_dir_all(&agents).unwrap();
+    let outside = root.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, agents.join("omp-review1")).unwrap();
+    let mut kickoff = test_helpers::kickoff(
+        "omp-review1",
+        "CAD-3199",
+        "/tmp/wt",
+        "msg-review1",
+        "https://board.example",
+        None,
+    );
+    kickoff.review = Some(crate::local_assignment::reporting::ReviewKickoffMeta {
+        review_id: "revjob_1".into(),
+        harness: "omp".into(),
+        slot: None,
+        target: None,
+        brief: None,
+        profile_id: None,
+        omp_review_role: Some("reviewer".into()),
+    });
+    assert!(kickoff_task_bundle_note_path(&state, &kickoff).is_err());
+    assert!(!outside.join("hosted-task-bundles").exists());
+}
+
+#[test]
 fn task_bundle_skills_use_compact_manifest_and_confined_sidecar() {
     let dir = tempfile::tempdir().unwrap();
     let huge_body = format!("HUGE_SKILL_BODY_MARKER\n{}", "x".repeat(14 * 1024));

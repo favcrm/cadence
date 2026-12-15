@@ -9115,6 +9115,7 @@ mod agent_credential_acceptance {
         let profile = "ap_00000000-0000-4000-8000-000000000001";
         let review_target = json!("pr:example/repo#1@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
         let mut board = board();
+        board.mint.1["capabilities"] = json!(["cli.read", "cli.write"]);
         board.mint.1["principal"] = json!({"kind":"agent", "agent_id":profile,
             "actor":format!("agents/{profile}")});
         board.mint.1["scope_pin"] = json!({"assignment_kind":"reviewer", "issue_id":"SYN-1",
@@ -9189,6 +9190,52 @@ mod agent_credential_acceptance {
     }
 
     #[test]
+    fn cad3199_review_capabilities_reject_mutations_at_release_and_consumption() {
+        let profile = "ap_00000000-0000-4000-8000-000000000001";
+        let review_id = "revjob_00000000-0000-4000-8000-000000000001";
+        let review_target = json!("pr:example/repo#1@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        for capabilities in [
+            json!(["cli.read", "wiki.read"]),
+            json!(["cli.read", "cli.read"]),
+            json!(["cli.write", "cli.write"]),
+            json!(["cli.read", 1]),
+            json!([]),
+        ] {
+            let mut board = board();
+            board.mint.1["capabilities"] = capabilities.clone();
+            board.mint.1["principal"] = json!({"kind":"agent", "agent_id":profile,
+                "actor":format!("agents/{profile}")});
+            board.mint.1["scope_pin"] = json!({"assignment_kind":"reviewer", "issue_id":"SYN-1",
+                "profile_id":profile, "review_id":review_id, "target":review_target});
+            let s = session(board, 1);
+            assert!(
+                mint_review_credential(
+                    &s.slot,
+                    &s.target,
+                    &s.dir,
+                    Instant::now() + Duration::from_secs(10),
+                    "SYN-1",
+                    profile,
+                    review_id,
+                    &review_target,
+                )
+                .is_err(),
+                "mint accepted {capabilities}"
+            );
+            let response = json!({"org":ORG, "endpoint":s.target.endpoint,
+                "organization_id":ORG_ID, "subject_id":SUBJECT, "issuer":ISSUER,
+                "assignment_id":ASSIGNMENT, "claim_id":CLAIM, "generation":1,
+                "review_id":review_id, "reviewer_role":"reviewer",
+                "credential":{"access_token":AGENT, "expires_at":now().unwrap() + 300,
+                    "capabilities":capabilities}});
+            assert!(
+                review_response(s._root.path(), "turn-1", ORG, &response).is_err(),
+                "worker accepted {capabilities}"
+            );
+        }
+    }
+
+    #[test]
     fn review_mint_rejects_foreign_scope_and_worker_principals() {
         let profile = "ap_00000000-0000-4000-8000-000000000001";
         let review_id = "revjob_00000000-0000-4000-8000-000000000001";
@@ -9207,6 +9254,7 @@ mod agent_credential_acceptance {
             "generation",
         ] {
             let mut board = board();
+            board.mint.1["capabilities"] = json!(["cli.read", "cli.write"]);
             board.mint.1["principal"] = json!({"kind":"agent", "agent_id":profile,
                 "actor":format!("agents/{profile}")});
             board.mint.1["scope_pin"] = json!({"assignment_kind":"reviewer", "issue_id":"SYN-1",

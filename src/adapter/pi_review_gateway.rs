@@ -138,6 +138,11 @@ impl ReviewGateway {
         Ok(gateway)
     }
 
+    #[cfg(test)]
+    pub(super) fn test_process(child: Child, home: tempfile::TempDir, url: String) -> Self {
+        Self { child, home, url }
+    }
+
     pub(super) fn verify(&self, model: &Value) -> Result<()> {
         if model["transport"] != "pi-native" || model["baseUrl"] != self.url {
             return Err(Error::rejected(

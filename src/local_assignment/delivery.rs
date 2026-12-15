@@ -175,7 +175,19 @@ pub fn deliver_kickoff_with_adapter(
                 ));
             }
         }
-        (text, context_note_path(state, kickoff))
+        let note = kickoff_task_bundle_note_path(state, kickoff)?;
+        if kickoff
+            .review
+            .as_ref()
+            .is_some_and(|review| review.omp_review_role.is_some())
+            && kickoff.task_bundle.is_some()
+            && !text.contains(&note.display().to_string())
+        {
+            return Err(Error::rejected(
+                "stored review kickoff references an inaccessible task bundle; refusing replay",
+            ));
+        }
+        (text, note)
     } else if let Some(review) = kickoff.review.as_ref() {
         let note_path = if let Some(bundle) = kickoff.task_bundle.as_ref() {
             Some(write_kickoff_task_bundle_note(
@@ -865,6 +877,30 @@ fn context_note_path(dir: &Path, kickoff: &Kickoff) -> PathBuf {
         .join(format!("{}.md", kickoff.message_id))
 }
 
+fn kickoff_task_bundle_note_path(state: &Path, kickoff: &Kickoff) -> Result<PathBuf> {
+    if !kickoff
+        .review
+        .as_ref()
+        .is_some_and(|review| review.omp_review_role.is_some())
+    {
+        return Ok(context_note_path(state, kickoff));
+    }
+    validate_note_message_id(kickoff.message_id)?;
+    let alias = crate::proto::identifier(kickoff.alias, "alias")?;
+    let agents = state.join("agents");
+    let worker = agents.join(alias);
+    for dir in [&agents, &worker] {
+        if fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(Error::rejected(
+                "review worker directory is a symlink; refusing write",
+            ));
+        }
+    }
+    Ok(worker
+        .join("hosted-task-bundles")
+        .join(format!("{}.md", kickoff.message_id)))
+}
+
 pub fn write_note(dir: &Path, kickoff: &Kickoff, context: &Value) -> Result<PathBuf> {
     let serialized = serde_json::to_string_pretty(context).map_err(|error| {
         Error::rejected(format!("hosted context could not be serialized: {error}"))
@@ -1310,7 +1346,21 @@ fn write_kickoff_task_bundle_note(
     staged: Option<&StagedPrivateAppPackage>,
 ) -> Result<PathBuf> {
     validate_note_message_id(kickoff.message_id)?;
-    let target_note = context_note_path(state, kickoff);
+    let target_note = kickoff_task_bundle_note_path(state, kickoff)?;
+    let folder = target_note
+        .parent()
+        .ok_or_else(|| Error::rejected("task bundle note path has no parent directory"))?;
+    if kickoff
+        .review
+        .as_ref()
+        .is_some_and(|review| review.omp_review_role.is_some())
+    {
+        let worker = folder
+            .parent()
+            .ok_or_else(|| Error::rejected("review task bundle has no worker directory"))?;
+        ensure_private_folder(worker)?;
+    }
+    ensure_private_folder(folder)?;
     let (_, sidecars) = write_task_bundle_skills_sidecar(&target_note, bundle)?;
     let (_, ctx_sidecars) = write_task_bundle_context_sidecar(&target_note, bundle)?;
     let rendered = render_task_bundle_markdown(
@@ -1323,7 +1373,8 @@ fn write_kickoff_task_bundle_note(
         Some(&sidecars),
         Some(&ctx_sidecars),
     );
-    write_note_text(state, kickoff, rendered)
+    write_private_file_atomic(&target_note, &rendered)?;
+    Ok(target_note)
 }
 
 pub(crate) fn write_session_task_bundle(

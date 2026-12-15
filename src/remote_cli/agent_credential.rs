@@ -279,6 +279,31 @@ pub(super) fn bearer(
     }
 }
 
+// The board intersects these review scopes with the member's grant. A subset
+// is valid, but unknown or repeated scopes must never cross the review boundary.
+fn review_capabilities(value: Option<&Value>) -> bool {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return false;
+    };
+    let mut read = false;
+    let mut write = false;
+    if items.is_empty() {
+        return false;
+    }
+    for item in items {
+        let seen = match item.as_str() {
+            Some("cli.read") => &mut read,
+            Some("cli.write") => &mut write,
+            _ => return false,
+        };
+        if *seen {
+            return false;
+        }
+        *seen = true;
+    }
+    true
+}
+
 /// Mint in daemon custody and return only the short-lived, scope-checked agent
 /// credential for delivery to the authenticated active review turn.
 #[allow(clippy::too_many_arguments)]
@@ -320,15 +345,7 @@ pub fn mint_review_credential(
             .pointer("/credential/credential_id")
             .and_then(Value::as_str)
             .is_some_and(|id| !id.is_empty())
-        || !answer
-            .get("capabilities")
-            .and_then(Value::as_array)
-            .is_some_and(|items| {
-                !items.is_empty()
-                    && items
-                        .iter()
-                        .all(|item| item.as_str().is_some_and(|s| !s.is_empty()))
-            })
+        || !review_capabilities(answer.get("capabilities"))
         || answer
             .pointer("/principal/agent_id")
             .and_then(Value::as_str)
@@ -416,6 +433,9 @@ pub fn review_response(
         .get("expires_at")
         .and_then(Value::as_u64)
         .ok_or_else(platform_agent_required)?;
+    if !review_capabilities(credential.get("capabilities")) {
+        return Err(platform_agent_required());
+    }
     let capabilities: Vec<String> = credential
         .get("capabilities")
         .and_then(Value::as_array)
@@ -705,6 +725,18 @@ fn write_cache(slot: &AgentSlot, cred: &Credential) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cad3199_review_capabilities_accept_each_granted_subset() {
+        for capabilities in [
+            json!(["cli.read"]),
+            json!(["cli.write"]),
+            json!(["cli.read", "cli.write"]),
+            json!(["cli.write", "cli.read"]),
+        ] {
+            assert!(review_capabilities(Some(&capabilities)));
+        }
+    }
 
     // CAD-2165: only the two documented compatibility answers keep the
     // member's login. A refusal is never turned into a fallback, because that

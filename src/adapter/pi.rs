@@ -333,6 +333,16 @@ struct OmpPrompt {
     yielded: bool,
 }
 
+// A review gateway is single-use even if the worker remains connected while
+// the daemon waits to settle or acknowledge its turn.
+struct ReviewGatewayTurnGuard<'a>(&'a Mutex<Option<pi_review_gateway::ReviewGateway>>);
+
+impl Drop for ReviewGatewayTurnGuard<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().take();
+    }
+}
+
 struct Shared {
     hooks: AdapterHooks,
     review_gateway: Mutex<Option<pi_review_gateway::ReviewGateway>>,
@@ -1371,6 +1381,7 @@ impl ProviderAdapter for PiAdapter {
         message: super::TurnMessage<'_>,
         on_started: &dyn Fn(&str),
     ) -> Result<TurnResult> {
+        let _review_gateway = ReviewGatewayTurnGuard(&self.shared.review_gateway);
         if !self.shared.turn_images.lock().unwrap().is_empty() {
             let state = match self.checked("get_state", json!({})) {
                 Ok(state) => state,
@@ -1707,6 +1718,7 @@ impl ProviderAdapter for PiAdapter {
     /// reader's trailing EOF is then a tagged stale disconnect that can
     /// never kill a later `open` (I4).
     fn close(&self) {
+        self.shared.review_gateway.lock().unwrap().take();
         let transport = self.transport.read().unwrap().clone();
         transport.close_stdin();
         // A console attachment has no local child; its reader thread observes
@@ -2641,6 +2653,9 @@ for raw in sys.stdin:
     record(req)
     kind = req.get("type")
     if kind == "prompt":
+        if mode == "refuse":
+            emit({{"id": req.get("id"), "type": "response", "command": kind, "success": False, "error": "refused"}})
+            continue
         respond(req)
         if mode == "cancel":
             continue
@@ -2657,7 +2672,7 @@ for raw in sys.stdin:
                 "isError": False,
                 "result": {{"content": [{{"type": "text", "text": "wrote"}}]}},
             }})
-        fail_turn("error")
+        fail_turn("stop" if mode == "success" else "error")
     elif kind == "abort":
         fail_turn("aborted")
     else:
@@ -2811,6 +2826,76 @@ for raw in sys.stdin:
             .unwrap()
             .iter()
             .any(|(method, _)| { method == "cadence/serialized_body_limited" }));
+    }
+
+    #[test]
+    fn cad3199_gateway_retires_before_remote_ack_on_all_turn_exits() {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpStream;
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        for mode in ["success", "after", "cancel", "preflight", "refuse"] {
+            let (stop, _, _) = launch(mode, GENERIC_BODY, false);
+            let adapter = stop.adapter.as_ref().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            let mut child = Command::new("/usr/bin/python3")
+                .args([
+                    "-u",
+                    "-c",
+                    r#"
+import http.server
+server = http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+print(server.server_port, flush=True)
+server.serve_forever()
+"#,
+                ])
+                .process_group(0)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(child.stdout.take().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let addr = format!("127.0.0.1:{}", line.trim());
+            assert!(TcpStream::connect(&addr).is_ok());
+            *adapter.shared.review_gateway.lock().unwrap() =
+                Some(pi_review_gateway::ReviewGateway::test_process(
+                    child,
+                    home,
+                    format!("http://{addr}"),
+                ));
+
+            if mode == "preflight" {
+                adapter
+                    .shared
+                    .turn_images
+                    .lock()
+                    .unwrap()
+                    .push(json!({"type": "image"}));
+            }
+            let (ack_tx, ack_rx) = std::sync::mpsc::channel::<()>();
+            let ack = std::thread::spawn(move || ack_rx.recv().unwrap());
+            let result = adapter.run_turn(USER, "m1", &|_| {
+                if mode == "cancel" {
+                    adapter.interrupt();
+                }
+            });
+            if mode == "preflight" || mode == "refuse" {
+                assert!(result.is_err());
+            } else {
+                assert!(result.is_ok());
+            }
+            assert!(
+                TcpStream::connect(&addr).is_err(),
+                "{mode}: gateway remained reachable before acknowledgement"
+            );
+            assert!(adapter.shared.review_gateway.lock().unwrap().is_none());
+            ack_tx.send(()).unwrap();
+            ack.join().unwrap();
+        }
     }
 
     #[test]

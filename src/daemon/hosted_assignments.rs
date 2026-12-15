@@ -1629,6 +1629,16 @@ mod tests {
 
         let path = dir.path().join("hosted-assignments/review-msg.bind");
         let original = std::fs::read(&path).unwrap();
+        // This is the same gate immediately preceding mint; test its success
+        // without consulting the daemon operator's actual login.
+        super::super::dispatch::verify_review_binding(
+            dir.path(),
+            "review-msg",
+            "example",
+            "reviewer",
+            &binding,
+        )
+        .unwrap();
         for field in [
             "org",
             "endpoint",
@@ -1648,9 +1658,26 @@ mod tests {
                 json!("forged")
             };
             std::fs::write(&path, serde_json::to_vec(&altered).unwrap()).unwrap();
+            let gate_error = super::super::dispatch::verify_review_binding(
+                dir.path(),
+                "review-msg",
+                "example",
+                "reviewer",
+                &binding,
+            )
+            .expect_err("changed binding must fail the mint gate");
             assert!(
-                call("turn-secret").is_err(),
-                "changed {field} must be refused"
+                gate_error
+                    .to_string()
+                    .contains("a live assigned OMP reviewer is required"),
+                "changed {field} gate returned {gate_error}"
+            );
+            let error = call("turn-secret").expect_err("changed binding must be refused");
+            assert!(
+                error
+                    .to_string()
+                    .contains("a live assigned OMP reviewer is required"),
+                "changed {field} returned {error}"
             );
         }
         std::fs::write(&path, original).unwrap();

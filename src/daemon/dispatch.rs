@@ -83,6 +83,25 @@ fn archive_expected_revs(params: &Value) -> Result<Vec<(String, i64)>> {
     Ok(out)
 }
 
+pub(super) fn verify_review_binding(
+    state_dir: &std::path::Path,
+    message_id: &str,
+    org: &str,
+    role: &str,
+    bound: &crate::local_assignment::reporting::HostedBindingTarget,
+) -> Result<()> {
+    if bound.org != org
+        || bound.work_kind.as_deref() != Some("review")
+        || bound.omp_review_role.as_deref() != Some(role)
+        || crate::local_assignment::reporting::hosted_binding_target(state_dir, message_id)?
+            .as_ref()
+            != Some(bound)
+    {
+        return Err(Error::rejected("a live assigned OMP reviewer is required"));
+    }
+    Ok(())
+}
+
 impl Shared {
     // ---- dispatch ----
 
@@ -124,18 +143,7 @@ impl Shared {
             .active_review_authority(&agent.alias, &message.id)
             .ok_or_else(refused)?;
         let bound = &authority.binding;
-        if bound.org != org
-            || bound.work_kind.as_deref() != Some("review")
-            || bound.omp_review_role.as_deref() != Some(role)
-            || crate::local_assignment::reporting::hosted_binding_target(
-                &self.state_dir,
-                &message.id,
-            )?
-            .as_ref()
-                != Some(bound)
-        {
-            return Err(refused());
-        }
+        verify_review_binding(&self.state_dir, &message.id, org, role, bound)?;
         let credential = crate::local_assignment::reporting::refresh_review_credential(
             bound,
             &authority.issue_id,
