@@ -1,0 +1,29 @@
+{
+  "version": "hosted-cadence-local-assignment.v1",
+  "assignment_id": "hla_00000000-0000-4000-8000-000000003199",
+  "organization_id": "ws_fixture",
+  "issue_id": "DEMO-42",
+  "action": "dispatch",
+  "execution": "local",
+  "state": "queued",
+  "generation": 1,
+  "claim_id": null,
+  "target": "usr_fixture",
+  "created_by_subject_id": "usr_fixture",
+  "client_agent_id": null,
+  "guidance": null,
+  "reported_head_sha": null,
+  "text": null,
+  "kind": "review",
+  "spawn": {
+    "runner_id": "lri_00000000-0000-4000-8000-000000003199",
+    "provider": "omp",
+    "repo": "example/widget",
+    "profile_id": "ap_security",
+    "review_id": "revjob_fixture",
+    "review_role": "security-reviewer",
+    "slot": "spec",
+    "target": "pr:example/widget#42@0123456789abcdef0123456789abcdef01234567",
+    "brief": "Check the PR against its requirements and security constraints."
+  }
+}

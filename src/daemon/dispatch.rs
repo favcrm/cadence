@@ -83,8 +83,94 @@ fn archive_expected_revs(params: &Value) -> Result<Vec<(String, i64)>> {
     Ok(out)
 }
 
+pub(super) fn verify_review_binding(
+    state_dir: &std::path::Path,
+    message_id: &str,
+    org: &str,
+    role: &str,
+    bound: &crate::local_assignment::reporting::HostedBindingTarget,
+) -> Result<()> {
+    if bound.org != org
+        || bound.work_kind.as_deref() != Some("review")
+        || bound.omp_review_role.as_deref() != Some(role)
+        || crate::local_assignment::reporting::hosted_binding_target(state_dir, message_id)?
+            .as_ref()
+            != Some(bound)
+    {
+        return Err(Error::rejected("a live assigned OMP reviewer is required"));
+    }
+    Ok(())
+}
+
 impl Shared {
     // ---- dispatch ----
+
+    // Refresh only a daemon-issued slot. The caller chooses neither the
+    // message nor the claim and never receives the member's login.
+    fn rpc_hosted_review_refresh(&self, params: &Value, peer_pid: u32) -> Result<Value> {
+        let refused = || Error::rejected("a live assigned OMP reviewer is required");
+        if !params.as_object().is_some_and(|fields| {
+            fields.len() == 2 && fields.contains_key("org") && fields.contains_key("turn_id")
+        }) {
+            return Err(Error::rejected(
+                "hosted review refresh accepts only org and turn_id",
+            ));
+        }
+        let org = required_str(params, "org")?;
+        let turn_id = required_str(params, "turn_id")?;
+        let Caller::Agent(verified) = self.caller_identity(peer_pid)? else {
+            return Err(refused());
+        };
+        let agent = &verified.agent;
+        let role = agent
+            .params
+            .as_ref()
+            .and_then(|p| p["omp_review_role"].as_str())
+            .ok_or_else(refused)?;
+        if agent.role != "reviewer" || agent.provider != "omp" || agent.endpoint_kind != "managed" {
+            return Err(refused());
+        }
+        let held = self.store.held_turns(&agent.alias)?;
+        let [message] = held.as_slice() else {
+            return Err(refused());
+        };
+        if !self.store.agent_reads_message(message, &agent.alias)?
+            || message.turn_id.as_deref() != Some(turn_id)
+        {
+            return Err(refused());
+        }
+        let authority = self
+            .active_review_authority(&agent.alias, &message.id)
+            .ok_or_else(refused)?;
+        let bound = &authority.binding;
+        verify_review_binding(&self.state_dir, &message.id, org, role, bound)?;
+        let credential = crate::local_assignment::reporting::refresh_review_credential(
+            bound,
+            &authority.issue_id,
+            &authority.profile_id,
+            &authority.review_id,
+            &authority.review_target,
+        )?;
+        if self
+            .active_review_authority(&agent.alias, &message.id)
+            .as_ref()
+            != Some(&authority)
+            || crate::local_assignment::reporting::hosted_binding_target(
+                &self.state_dir,
+                &message.id,
+            )?
+            .as_ref()
+                != Some(bound)
+        {
+            return Err(refused());
+        }
+        Ok(json!({
+            "org": bound.org, "endpoint": bound.endpoint, "organization_id": bound.organization_id,
+            "subject_id": bound.subject_id, "issuer": bound.issuer,
+            "assignment_id": bound.assignment_id, "claim_id": bound.claim_id, "generation": bound.generation,
+            "review_id": authority.review_id, "reviewer_role": role, "credential": credential
+        }))
+    }
 
     /// The socket peer's `SO_PEERCRED` pid binds slot and approval-answer
     /// caller identity; clients cannot supply this identity. Every
@@ -322,6 +408,13 @@ impl Shared {
                             }
                         }
                         let mut out = json!({"alias": alias, "running": running});
+                        if verified.agent.role == "reviewer"
+                            && verified.agent.provider == "omp"
+                            && verified.agent.endpoint_kind == "managed"
+                            && self.is_gateway_review(&verified.agent)
+                        {
+                            out["hosted_review_role"] = json!(true);
+                        }
                         if !task_scope_available {
                             out["task_scope_unavailable"] = json!(true);
                         }
@@ -332,6 +425,7 @@ impl Shared {
                     )),
                 }
             }
+            "hosted_review_refresh" => self.rpc_hosted_review_refresh(params, peer_pid),
             "hosted_local_agent_connect"
             | "hosted_local_agent_disconnect"
             | "hosted_local_agent_observe" => self.rpc_hosted_local_agent(method, params, peer_pid),

@@ -2,9 +2,9 @@
 //! CLI verbs on a credential of its own, bound to its kickoff, instead of its
 //! member's login.
 //!
-//! This is attribution and server-side refusal. It is NOT a security boundary:
-//! the session runs as the same OS user as its member and can still read the
-//! member's login file until CAD-2148 confines it.
+//! This is attribution and server-side refusal. A confined review role receives
+//! its scoped credential from the peer-authenticated daemon, not member auth
+//! or a worker-readable cache.
 //!
 //! What moves and what does not:
 //! - Every hosted CLI verb the managed session sends rides the credential,
@@ -53,7 +53,6 @@ const MAX_LIFETIME: u64 = 900 + SKEW;
 
 /// One managed kickoff's credential: where it is cached and which claim it
 /// serves. Built by the CLI from the live kickoff binding.
-#[derive(Debug)]
 pub struct AgentSlot {
     pub path: PathBuf,
     pub org: String,
@@ -71,6 +70,11 @@ pub struct AgentSlot {
     /// Optional member login directory to mint from when `CADENCE_AUTH_DIR`
     /// is pinned to an empty isolation directory (e.g. `empty-auth`).
     pub mint_auth_dir: Option<PathBuf>,
+    /// Review workers ask the daemon to refresh; they never open member auth.
+    review_refresh_state: Option<PathBuf>,
+    review_turn: Option<String>,
+    review_pin: Option<(String, String)>,
+    review_credential: Mutex<Option<Credential>>,
 }
 
 impl AgentSlot {
@@ -92,6 +96,10 @@ impl AgentSlot {
             declined: AtomicBool::new(false),
             require_agent: false,
             mint_auth_dir: None,
+            review_refresh_state: None,
+            review_turn: None,
+            review_pin: None,
+            review_credential: Mutex::new(None),
         }
     }
 
@@ -125,7 +133,14 @@ impl AgentSlot {
     /// re-mints instead of failing every verb until it ages out of its own
     /// lifetime.
     pub(super) fn invalidate(&self) {
-        let _ = fs::remove_file(&self.path);
+        if self.review_turn.is_some() {
+            *self
+                .review_credential
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+        } else {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -207,6 +222,44 @@ pub(super) fn bearer(
         return Ok(None);
     }
     let at = now()?;
+    if let Some(turn) = &slot.review_turn {
+        if let Some(credential) = slot
+            .review_credential
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            if credential.expires_at > at.saturating_add(RENEW_BEFORE) {
+                return Ok(Some((credential, Source::Cached)));
+            }
+        }
+        let state = slot
+            .review_refresh_state
+            .as_ref()
+            .ok_or_else(platform_agent_required)?;
+        let response = crate::client::rpc_timeout(
+            state,
+            "hosted_review_refresh",
+            json!({ "org": slot.org, "turn_id": turn }),
+            request_timeout(deadline, std::time::Duration::from_secs(30))?,
+        )?;
+        let (fresh_target, fresh_slot) = review_response(state, turn, &slot.org, &response)?;
+        if !slot.serves(&fresh_target)
+            || slot.assignment_id != fresh_slot.assignment_id
+            || slot.claim_id != fresh_slot.claim_id
+            || slot.generation != fresh_slot.generation
+            || slot.review_pin != fresh_slot.review_pin
+            || target.identity != fresh_target.identity
+        {
+            return Err(platform_agent_required());
+        }
+        let credential = fresh_slot
+            .review_credential
+            .into_inner()
+            .unwrap_or_else(|e| e.into_inner())
+            .ok_or_else(platform_agent_required)?;
+        return Ok(Some((credential, Source::Minted)));
+    }
     if let Some(cached) = read_cached(slot, target, at) {
         return Ok(Some((cached, Source::Cached)));
     }
@@ -224,6 +277,199 @@ pub(super) fn bearer(
             Ok(None)
         }
     }
+}
+
+// The board intersects these review scopes with the member's grant. A subset
+// is valid, but unknown or repeated scopes must never cross the review boundary.
+fn review_capabilities(value: Option<&Value>) -> bool {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return false;
+    };
+    let mut read = false;
+    let mut write = false;
+    if items.is_empty() {
+        return false;
+    }
+    for item in items {
+        let seen = match item.as_str() {
+            Some("cli.read") => &mut read,
+            Some("cli.write") => &mut write,
+            _ => return false,
+        };
+        if *seen {
+            return false;
+        }
+        *seen = true;
+    }
+    true
+}
+
+/// Mint in daemon custody and return only the short-lived, scope-checked agent
+/// credential for delivery to the authenticated active review turn.
+#[allow(clippy::too_many_arguments)]
+pub fn mint_review_credential(
+    slot: &AgentSlot,
+    target: &RemoteTarget,
+    dir: &Path,
+    deadline: Instant,
+    issue_id: &str,
+    profile_id: &str,
+    review_id: &str,
+    review_target: &Value,
+) -> Result<Value> {
+    let login = renewed_credential(dir, target, deadline)?;
+    let path = format!(
+        "/__platform/hosted-cadence/{}/local-assignments/{}/agent-credential",
+        slot.org_id, slot.assignment_id
+    );
+    let body = json!({
+        "version": VERSION,
+        "organization_id": slot.org_id,
+        "expected_generation": slot.generation,
+        "claim_id": slot.claim_id,
+    });
+    let (status, _, answer) = post(
+        &slot.endpoint,
+        &path,
+        &login.access_token,
+        &body,
+        request_timeout(deadline, AUTH_TIMEOUT)?,
+    )?;
+    let answer = answer.ok_or_else(platform_agent_required)?;
+    let actor = format!("agents/{profile_id}");
+    if status != 200
+        || issue_id.is_empty()
+        || profile_id.is_empty()
+        || review_id.is_empty()
+        || !answer
+            .pointer("/credential/credential_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty())
+        || !review_capabilities(answer.get("capabilities"))
+        || answer
+            .pointer("/principal/agent_id")
+            .and_then(Value::as_str)
+            != Some(profile_id)
+        || answer.pointer("/principal/actor").and_then(Value::as_str) != Some(actor.as_str())
+        || answer
+            .pointer("/scope_pin/assignment_kind")
+            .and_then(Value::as_str)
+            != Some("reviewer")
+        || answer
+            .pointer("/scope_pin/issue_id")
+            .and_then(Value::as_str)
+            != Some(issue_id)
+        || answer
+            .pointer("/scope_pin/profile_id")
+            .and_then(Value::as_str)
+            != Some(profile_id)
+        || answer
+            .pointer("/scope_pin/review_id")
+            .and_then(Value::as_str)
+            != Some(review_id)
+        || answer.pointer("/scope_pin/target") != Some(review_target)
+    {
+        return Err(platform_agent_required());
+    }
+    let credential = validated(slot, target, Some(&answer), now()?)?;
+    Ok(json!({
+        "access_token": credential.access_token,
+        "expires_at": credential.expires_at,
+        "capabilities": credential.capabilities,
+    }))
+}
+
+/// Bind a response produced by the peer-authenticated daemon, never a worker file.
+pub fn review_response(
+    state: &Path,
+    turn: &str,
+    expected_org: &str,
+    response: &Value,
+) -> Result<(RemoteTarget, AgentSlot)> {
+    let text = |key: &str| {
+        response
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(platform_agent_required)
+    };
+    if text("org")? != expected_org
+        || turn.is_empty()
+        || !matches!(text("reviewer_role")?, "reviewer" | "security-reviewer")
+    {
+        return Err(platform_agent_required());
+    }
+    let target = RemoteTarget {
+        org: expected_org.to_owned(),
+        endpoint: text("endpoint")?.to_owned(),
+        org_id: text("organization_id")?.to_owned(),
+        identity: Some(super::CliIdentityPin {
+            subject_id: text("subject_id")?.to_owned(),
+            issuer: text("issuer")?.to_owned(),
+        }),
+    };
+    let mut slot = AgentSlot::new(
+        PathBuf::new(),
+        &target,
+        text("assignment_id")?.to_owned(),
+        text("claim_id")?.to_owned(),
+        response
+            .get("generation")
+            .and_then(Value::as_u64)
+            .ok_or_else(platform_agent_required)?,
+    );
+    slot.review_pin = Some((
+        text("review_id")?.to_owned(),
+        text("reviewer_role")?.to_owned(),
+    ));
+    let credential = response
+        .get("credential")
+        .ok_or_else(platform_agent_required)?;
+    let token = credential
+        .get("access_token")
+        .and_then(Value::as_str)
+        .ok_or_else(platform_agent_required)?;
+    let expires = credential
+        .get("expires_at")
+        .and_then(Value::as_u64)
+        .ok_or_else(platform_agent_required)?;
+    if !review_capabilities(credential.get("capabilities")) {
+        return Err(platform_agent_required());
+    }
+    let capabilities: Vec<String> = credential
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .ok_or_else(platform_agent_required)?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(platform_agent_required)
+        })
+        .collect::<Result<_>>()?;
+    let at = now()?;
+    if !valid_token(token, "hct_")
+        || capabilities.is_empty()
+        || expires <= at.saturating_add(SKEW)
+        || expires > at.saturating_add(MAX_LIFETIME)
+    {
+        return Err(platform_agent_required());
+    }
+    slot.require_agent = true;
+    slot.review_refresh_state = Some(state.to_path_buf());
+    slot.review_turn = Some(turn.to_owned());
+    *slot
+        .review_credential
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(credential_from(
+        &target,
+        token.to_owned(),
+        capabilities,
+        expires,
+    ));
+    Ok((target, slot))
 }
 
 enum Minted {
@@ -479,6 +725,18 @@ fn write_cache(slot: &AgentSlot, cred: &Credential) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cad3199_review_capabilities_accept_each_granted_subset() {
+        for capabilities in [
+            json!(["cli.read"]),
+            json!(["cli.write"]),
+            json!(["cli.read", "cli.write"]),
+            json!(["cli.write", "cli.read"]),
+        ] {
+            assert!(review_capabilities(Some(&capabilities)));
+        }
+    }
 
     // CAD-2165: only the two documented compatibility answers keep the
     // member's login. A refusal is never turned into a fallback, because that

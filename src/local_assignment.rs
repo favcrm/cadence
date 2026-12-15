@@ -121,6 +121,7 @@ pub struct SpawnSpec {
     pub provider: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub review_role: Option<String>,
     pub repo: String,
     pub profile_id: Option<String>,
     pub review_id: Option<String>,
@@ -155,7 +156,7 @@ pub(super) enum PickupTarget {
 }
 
 pub(super) type SpawnActorMut<'a> =
-    &'a mut dyn FnMut(&SpawnSpec, &Path, &str) -> Result<(String, String)>;
+    &'a mut dyn FnMut(&SpawnSpec, &Path, &events::SpawnClaim<'_>) -> Result<(String, String)>;
 pub(super) type ResumeActorMut<'a> =
     &'a mut dyn FnMut(&ResumeSpec, &str, &Path, &str, bool) -> Result<String>;
 
@@ -743,6 +744,26 @@ fn claim_still_active(attempt: &Attempt, claimed: &Assignment) -> bool {
         && attempt.state == claimed.state
         && !attempt.fenced
         && !attempt_ended(&attempt.state)
+}
+
+// A cancellation can fence the ledger before the daemon publishes its
+// spawn slot. A retained origin proves attribution, not continued custody.
+fn guard_review_handoff(ledger: &Ledger, current: &Assignment, message_id: &str) -> Result<()> {
+    if current
+        .spawn
+        .as_ref()
+        .is_some_and(|s| s.review_role.is_some())
+        && !ledger.attempts.values().any(|attempt| {
+            claim_still_active(attempt, current)
+                && attempt.kickoff_reserved.as_deref() == Some(message_id)
+        })
+    {
+        return Err(Error::invalid(
+            "fenced",
+            "the review claim ended before delivery; the reviewer was not messaged",
+        ));
+    }
+    Ok(())
 }
 
 /// Observe the board without letting delayed rows retire newer custody.
@@ -1889,7 +1910,18 @@ impl<H: CoordHttp> Coordinator<H> {
         if error.code() == Some("binding_cancelled") {
             return error;
         }
-        let blocked = match self.block_claim(claimed, &error.to_string()) {
+        // Adapter errors can name local models and worker allowlists. Keep the
+        // detail local rather than copying operator configuration to the board.
+        let blocked = if claimed
+            .spawn
+            .as_ref()
+            .is_some_and(|spec| spec.review_role.is_some())
+        {
+            self.block_claim(claimed, "Local OMP reviewer could not start. Check the runner's role configuration and launch policy.")
+        } else {
+            self.block_claim(claimed, &error.to_string())
+        };
+        let blocked = match blocked {
             Ok(blocked) => blocked,
             Err(report) if report.kind() == "unknown" => {
                 return Error::unknown(format!("local activation failed: {error}; {report}"));
@@ -2303,9 +2335,10 @@ impl<H: CoordHttp> Coordinator<H> {
     where
         F: FnMut(&Kickoff) -> Result<Value>,
     {
-        let mut no_spawn = |_: &SpawnSpec, _: &Path, _: &str| -> Result<(String, String)> {
-            Err(Error::rejected("spawn target is not enabled in this mode"))
-        };
+        let mut no_spawn =
+            |_: &SpawnSpec, _: &Path, _: &events::SpawnClaim<'_>| -> Result<(String, String)> {
+                Err(Error::rejected("spawn target is not enabled in this mode"))
+            };
         let mut no_resume =
             |_: &ResumeSpec, _: &str, _: &Path, _: &str, _: bool| -> Result<String> {
                 Err(Error::rejected("resume target is not enabled in this mode"))
@@ -2406,6 +2439,20 @@ impl<H: CoordHttp> Coordinator<H> {
                 None,
             )?;
         }
+        if let PickupTarget::Spawn { spec, .. } = &target {
+            if (spec.review_role.is_some()
+                || current
+                    .spawn
+                    .as_ref()
+                    .is_some_and(|s| s.review_role.is_some()))
+                && current.spawn.as_ref() != Some(spec)
+            {
+                return Err(self.activation_failure(
+                    &current,
+                    Error::rejected("OMP review spawn changed during claim"),
+                ));
+            }
+        }
         // A cancellation must not retire this claim between lane reservation
         // and the checkout/actor handoff being recorded.
         let _assignment_lock = self.assignment_lock(&current.assignment_id)?;
@@ -2483,7 +2530,14 @@ impl<H: CoordHttp> Coordinator<H> {
                         Err(error) => return Err(self.activation_failure(&current, error)),
                     }
                 } else if let PickupTarget::Spawn { spec, .. } = &target {
-                    match spawn_actor(spec, &dir, &current.assignment_id) {
+                    let claim = events::SpawnClaim {
+                        assignment_id: &current.assignment_id,
+                        review: spec.review_role.as_ref().map(|_| events::ReviewClaim {
+                            claim_id: origin_claim.clone(),
+                            generation: origin_generation,
+                        }),
+                    };
+                    match spawn_actor(spec, &dir, &claim) {
                         Ok((alias, adapter)) => {
                             (alias, Some(adapter), None, Some(spec.runner_id.clone()))
                         }
@@ -2497,7 +2551,35 @@ impl<H: CoordHttp> Coordinator<H> {
                         Error::rejected("local target alias is missing"),
                     ));
                 };
+            // Opening OMP can take longer than a board-side cancellation.
+            // A local reservation is not authority to start a stale review.
+            if current
+                .spawn
+                .as_ref()
+                .is_some_and(|s| s.review_role.is_some())
+            {
+                let path = format!("{}/{}", self.base(), current.assignment_id);
+                let reply = self.exchange("GET", &path, None)?;
+                let live = self.parse_owned(&reply)?;
+                if !live.is_pinned_review()
+                    || live.assignment_id != current.assignment_id
+                    || live.issue_id != current.issue_id
+                    || live.spawn != current.spawn
+                    || live.state != "running"
+                    || live.target != current.target
+                    || live.generation != current.generation
+                    || live.claim_id != current.claim_id
+                    || live.client_agent_id != current.client_agent_id
+                    || live.profile_id != current.profile_id
+                {
+                    return Err(Error::invalid(
+                        "fenced",
+                        "OMP review changed during startup",
+                    ));
+                }
+            }
             self.with_ledger(|ledger| {
+                guard_review_handoff(ledger, &current, &message_id)?;
                 for attempt in ledger.attempts.values_mut() {
                     if attempt.assignment_id.as_deref() == Some(current.assignment_id.as_str())
                         && attempt.lane_claim.as_deref() == current.claim_id.as_deref()
@@ -2517,6 +2599,7 @@ impl<H: CoordHttp> Coordinator<H> {
                         .as_deref()
                         .map(|review_id| reporting::ReviewKickoffMeta {
                             review_id: review_id.to_string(),
+                            omp_review_role: spec.review_role.clone(),
                             harness: spec.provider.clone(),
                             slot: spec.slot.clone(),
                             target: spec.target.clone(),
@@ -3341,9 +3424,10 @@ impl<H: CoordHttp> Coordinator<H> {
             }));
         };
         let root = worktree::main_root(Path::new(&stored))?;
-        let mut no_spawn = |_: &SpawnSpec, _: &Path, _: &str| -> Result<(String, String)> {
-            Err(Error::rejected("spawn target is not enabled in this mode"))
-        };
+        let mut no_spawn =
+            |_: &SpawnSpec, _: &Path, _: &events::SpawnClaim<'_>| -> Result<(String, String)> {
+                Err(Error::rejected("spawn target is not enabled in this mode"))
+            };
         let mut no_resume =
             |_: &ResumeSpec, _: &str, _: &Path, _: &str, _: bool| -> Result<String> {
                 Err(Error::rejected("resume target is not enabled in this mode"))

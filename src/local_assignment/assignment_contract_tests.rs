@@ -27,6 +27,58 @@ fn the_baseline_row_parses() {
 }
 
 #[test]
+fn omp_review_role_refuses_untrusted_assignments() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/agenticos/omp-review-role.json"
+    ))
+    .unwrap();
+    let parsed = contract::parse_assignment(&fixture).expect("shared review fixture parses");
+    assert!(parsed.is_pinned_review());
+    assert_eq!(
+        parsed.spawn.as_ref().unwrap().review_role.as_deref(),
+        Some("security-reviewer")
+    );
+
+    let mut reviewer = fixture.clone();
+    reviewer["spawn"]["review_role"] = json!("reviewer");
+    assert!(contract::parse_assignment(&reviewer).is_ok());
+
+    for (field, value) in [
+        ("review_role", json!("untrusted")),
+        ("provider", json!("agy")),
+        ("model", json!("inherit")),
+        ("repo", json!("example/other")),
+        ("target", json!("pr:example/widget#42")),
+        ("effort", json!("high")),
+    ] {
+        let mut invalid = fixture.clone();
+        invalid["spawn"][field] = value;
+        assert!(
+            contract::parse_assignment(&invalid).is_err(),
+            "invalid review assignment accepted: {field}"
+        );
+    }
+    let mut wrong_kind = fixture.clone();
+    wrong_kind["kind"] = json!("dev");
+    assert!(contract::parse_assignment(&wrong_kind).is_err());
+    for field in ["profile_id", "review_id", "slot", "target"] {
+        let mut unpinned = fixture.clone();
+        unpinned["spawn"].as_object_mut().unwrap().remove(field);
+        assert!(
+            contract::parse_assignment(&unpinned).is_err(),
+            "review role accepted without {field}"
+        );
+    }
+
+    let mut legacy = fixture;
+    legacy["spawn"]
+        .as_object_mut()
+        .unwrap()
+        .remove("review_role");
+    assert!(contract::parse_assignment(&legacy).is_ok());
+}
+
+#[test]
 fn an_unknown_key_is_ignored() {
     let mut value = row();
     value["added_by_a_newer_board"] = json!({"any": "shape"});
@@ -238,6 +290,178 @@ fn coord_with(
         .ok()
         .unwrap();
     (coord, calls, dir)
+}
+
+#[test]
+fn omp_review_role_cannot_replace_a_seat_during_claim_or_unblock() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/agenticos/omp-review-role.json"
+    ))
+    .unwrap();
+    for blocked in [false, true] {
+        let mut reply = running(json!("review"));
+        reply["action"] = json!("dispatch");
+        reply["spawn"] = fixture["spawn"].clone();
+        let (mut coord, calls, dir) = coord_with(reply);
+        let client = coord.client_agent_id().unwrap();
+        coord.http.body["client_agent_id"] = json!(client);
+        assert!(parse_assignment(&coord.http.body)
+            .unwrap()
+            .is_pinned_review());
+        let mut seat = queued(json!("dev"));
+        seat["action"] = json!("dispatch");
+        if blocked {
+            seat["state"] = json!("blocked");
+            seat["client_agent_id"] = json!(client);
+            seat["claim_id"] = coord.http.body["claim_id"].clone();
+        }
+        let error = coord
+            .activate(
+                &parse_assignment(&seat).unwrap(),
+                dir.path(),
+                None,
+                "ordinary-seat",
+                &mut |_| panic!("a seat must not receive a role review"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Some("unsupported_work_kind"), "{error}");
+        assert_eq!(calls.get(), 1);
+    }
+}
+
+#[test]
+fn omp_review_role_change_during_spawn_claim_is_blocked() {
+    struct ClaimAndBlock {
+        reply: Value,
+        calls: std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>>,
+    }
+
+    impl CoordHttp for ClaimAndBlock {
+        fn send(&mut self, method: &str, path: &str, body: Option<&Value>) -> Result<Reply> {
+            assert_eq!(method, "POST");
+            let body = body.unwrap().clone();
+            self.calls
+                .borrow_mut()
+                .push((path.to_string(), body.clone()));
+            let mut reply = self.reply.clone();
+            if path.ends_with("/report") {
+                reply["state"] = body["state"].clone();
+                reply["text"] = body["text"].clone();
+            } else {
+                assert!(path.ends_with("/claim"), "{path}");
+            }
+            Ok(Reply {
+                status: 200,
+                body: reply,
+            })
+        }
+    }
+
+    let mut queued: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/agenticos/omp-review-role.json"
+    ))
+    .unwrap();
+    queued["organization_id"] = json!("ws_1");
+    queued["target"] = json!("usr_1");
+    let assignment = parse_assignment(&queued).unwrap();
+    let spec = assignment.spawn.clone().unwrap();
+    let mut reply = queued.clone();
+    reply["state"] = json!("running");
+    reply["claim_id"] = json!("hlc_00000000-0000-4000-8000-000000000001");
+    reply["profile_id"] = queued["spawn"]["profile_id"].clone();
+    reply["spawn"]["review_role"] = json!("reviewer");
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+        dir.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut coord = Coordinator::new(
+        ClaimAndBlock {
+            reply,
+            calls: calls.clone(),
+        },
+        "ws_1".into(),
+        dir.path().into(),
+    )
+    .unwrap();
+    let client = coord.client_agent_id().unwrap();
+    coord.http.reply["client_agent_id"] = json!(client);
+
+    let error = coord
+        .activate_target(
+            &assignment,
+            None,
+            PickupTarget::Spawn {
+                spec,
+                repo_root: dir.path().to_path_buf(),
+            },
+            None,
+            &mut |_, _, _| panic!("changed review role must not spawn"),
+            &mut |_, _, _, _, _| panic!("changed review role must not resume"),
+            &mut |_| panic!("changed review role must not receive delivery"),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Some("assignment_blocked"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("OMP review spawn changed during claim"),
+        "{error}"
+    );
+    let calls = calls.borrow();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].0.ends_with("/claim"));
+    assert_eq!(calls[0].1["profile_id"], queued["spawn"]["profile_id"]);
+    assert!(calls[1].0.ends_with("/report"));
+    assert_eq!(calls[1].1["state"], "blocked");
+    assert_eq!(calls[1].1["work_kind"], "review");
+}
+
+#[test]
+fn review_handoff_rechecks_fence_after_reservation() {
+    let mut value: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/agenticos/omp-review-role.json"
+    ))
+    .unwrap();
+    value["organization_id"] = json!("ws_1");
+    value["state"] = json!("running");
+    value["claim_id"] = json!("hlc_00000000-0000-4000-8000-000000000001");
+    value["client_agent_id"] = json!("worker");
+    let current = parse_assignment(&value).unwrap();
+    assert!(current.is_pinned_review());
+
+    let state = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+        state.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let coord = Coordinator::new(NoCalls::default(), "ws_1".into(), state.path().into()).unwrap();
+    coord.remember_discovered(&current).unwrap();
+    let message = coord.reserve_kickoff(&current).unwrap();
+    let mut ledger = Ledger::load(state.path(), "ws_1").unwrap();
+    let attempt = ledger
+        .attempts
+        .values_mut()
+        .find(|attempt| attempt.assignment_id.as_deref() == Some(current.assignment_id.as_str()))
+        .unwrap();
+    attempt.lane = Some("review-lane".into());
+    attempt.lane_claim = current.claim_id.clone();
+    attempt.lane_generation = Some(current.generation);
+    assert!(guard_review_handoff(&ledger, &current, &message).is_ok());
+
+    // Cancellation arrives after reservation but before the actor starts.
+    let attempt = ledger
+        .attempts
+        .values_mut()
+        .find(|attempt| attempt.assignment_id.as_deref() == Some(current.assignment_id.as_str()))
+        .unwrap();
+    attempt.fenced = true;
+    let error = guard_review_handoff(&ledger, &current, &message).unwrap_err();
+    assert_eq!(error.code(), Some("fenced"), "{error}");
 }
 
 #[test]
@@ -617,7 +841,10 @@ fn cad2777_retry_reuses_worktree_and_resume_routes_existing_lane() {
 
     let deliveries = Rc::new(RefCell::new(Vec::<RecordedDeliver>::new()));
     let resumed_calls = Rc::new(RefCell::new(Vec::<(String, String)>::new()));
-    let mut spawn_fn = |spec: &SpawnSpec, _wt: &Path, _id: &str| -> Result<(String, String)> {
+    let mut spawn_fn = |spec: &SpawnSpec,
+                        _wt: &Path,
+                        _claim: &events::SpawnClaim<'_>|
+     -> Result<(String, String)> {
         Ok(("omp-lane1".to_string(), format!("{}/rpc", spec.provider)))
     };
     let resumed_ref = Rc::clone(&resumed_calls);

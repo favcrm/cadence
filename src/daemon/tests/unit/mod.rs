@@ -1,6 +1,8 @@
 use super::*;
 use crate::store::NewAgent;
 
+mod review_turn_admission;
+
 fn cad627_shared(dir: &Path) -> Arc<Shared> {
     let opts = ServeOptions::default();
     opts.provider_env

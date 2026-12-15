@@ -1125,6 +1125,42 @@ profile-derived client ID is not proof of a distinct session identity.
 `--profile` does not read profile content; load it with `context`. Hiring creates only such a profile: no runtime, provider, sandbox or model is chosen, nothing launches, and `model` stays `inherit` until a runtime resolves it or one is set explicitly. A native board reads a profile the same way with `cadence agent context <alias>`. The
 authenticated caller, not the profile, carries authority.
 
+For hosted PR workflows that require local OMP reviews, configure `reviewer`
+and `security-reviewer` in the runner operator's `task.agentModelOverrides`
+(`omp config get task.agentModelOverrides --json`). Each entry names a
+provider-qualified model and may include an effort suffix. The runner looks
+up the requested role outside the checkout at each launch. Missing or
+invalid entries, a denied model or an unavailable command stop the review
+instead of using another role or the default model. The worker must confirm
+the model and any explicit effort before pickup. If the role changes or is
+removed, a restarted worker cannot reopen the old review; request a fresh
+review. Reviewer identities, permissions and verdict requirements still apply.
+
+Role lookup is not a provider login. A local runner can reuse OMP's provider
+access by setting `CADENCE_OMP_REVIEW_NODE` to the absolute path of a trusted
+Node 22+ executable in the runner environment. This is opt-in, only for
+role-bound OMP reviews. The runner's OMP must support `auth-gateway stdio`
+and `pi-native`. Use an exact model without an applicable fallback chain or
+a role-specific account pool: the gateway refuses routing it cannot preserve.
+Use `PI_CODING_AGENT_DIR` or `OMP_PROFILE`, not a `PI_CONFIG_DIR` override.
+With the gateway setting absent the private worker login path is unchanged.
+
+Each launch gets its own loopback endpoint, temporary client key and private
+OMP configuration. Only the runner-side OMP process uses the provider login.
+The reviewer has its own session, not the operator's `agent.db`, profile,
+GitHub identity or Cadence login. A failed handoff or terminal assignment
+stops its worker. A saved session is not permission to restart the gateway:
+request a fresh review. The host's `confine_pi_workers` policy still applies.
+The managed CLI obtains only the active review's scoped credential from
+the daemon. It does not need access to the shared hosted assignment files.
+If the turn, claim or reviewer identity no longer matches, stop and request
+a new assignment rather than signing in as the operator.
+Session separation is not OS isolation: use a dedicated runner for
+untrusted code. The local gateway
+does not run under the protected console or split-UID launcher. Verify a real
+prompt from a fresh worker before enabling hosted dispatch. A model listing
+and a Cadence workspace credential are not login proof or a review verdict.
+
 Profile claims depend on the deployed board and client versions. An older
 board may still require the member's registered default alias; report that
 refusal rather than borrowing an alias or assuming another board has the

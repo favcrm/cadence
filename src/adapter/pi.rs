@@ -135,6 +135,10 @@ mod pi_confine;
 mod pi_guard;
 #[path = "pi_launch.rs"]
 mod pi_launch;
+#[path = "pi_review.rs"]
+mod pi_review;
+#[path = "pi_review_gateway.rs"]
+mod pi_review_gateway;
 
 use pi_confine::*;
 use pi_guard::*;
@@ -149,6 +153,7 @@ pub use pi_launch::{
     copy_pi_auth, pi_config_dir, resolve_pi_launch_command, run_toolless_completion,
 };
 pub(crate) use pi_launch::{pi_master_env_scrub, pi_worker_env_scrub};
+pub use pi_review::resolve_omp_review_role;
 
 /// Pi's display form of a provider HTTP error (`formatProviderError`):
 /// `400 {…}`, `400: {…}`, `422 {…}`, or `422: {…}`. Anything that is not
@@ -328,8 +333,19 @@ struct OmpPrompt {
     yielded: bool,
 }
 
+// A review gateway is single-use even if the worker remains connected while
+// the daemon waits to settle or acknowledge its turn.
+struct ReviewGatewayTurnGuard<'a>(&'a Mutex<Option<pi_review_gateway::ReviewGateway>>);
+
+impl Drop for ReviewGatewayTurnGuard<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().take();
+    }
+}
+
 struct Shared {
     hooks: AdapterHooks,
+    review_gateway: Mutex<Option<pi_review_gateway::ReviewGateway>>,
     pending: Pending,
     /// Finalized turns not yet consumed by a `run_turn` waiter.
     outcomes: Mutex<VecDeque<TurnAcc>>,
@@ -452,6 +468,7 @@ impl PiAdapter {
     ) -> Self {
         let shared = Arc::new(Shared {
             hooks,
+            review_gateway: Mutex::new(None),
             pending: Pending::new(),
             outcomes: Mutex::new(VecDeque::new()),
             outcome_cv: Condvar::new(),
@@ -1080,6 +1097,7 @@ impl Shared {
     fn on_disconnect(&self) {
         self.guard_ready.store(false, Ordering::SeqCst);
         self.dead.store(true, Ordering::SeqCst);
+        self.review_gateway.lock().unwrap().take();
         self.pending.fail_all("Pi process disconnected");
         let _guard = self.outcomes.lock().unwrap();
         self.outcome_cv.notify_all();
@@ -1221,7 +1239,8 @@ impl ProviderAdapter for PiAdapter {
         let generation = Uuid::new_v4().simple().to_string()[..12].to_string();
         *self.shared.generation.lock().unwrap() = generation.clone();
         self.shared.dead.store(false, Ordering::SeqCst);
-        let (env, role_env) = self.build_launch_env(agent, master, &want, confinement.is_some())?;
+        let (mut env, role_env) =
+            self.build_launch_env(agent, master, &want, confinement.is_some())?;
         let idle_secs = params
             .get("turn_idle_secs")
             .and_then(Value::as_u64)
@@ -1243,6 +1262,29 @@ impl ProviderAdapter for PiAdapter {
         *self.transport.write().unwrap() = Arc::clone(&transport);
         let workdir = launch_workdir(agent).to_string_lossy().into_owned();
         let initialized = (|| {
+            if let (Some(role), Some(node)) = (
+                params.get("omp_review_role").and_then(Value::as_str),
+                self.env.var("CADENCE_OMP_REVIEW_NODE"),
+            ) {
+                if self.agent_uid.is_some() || protected_profile {
+                    return Err(Error::rejected(
+                        "local OMP review gateway requires a local worker",
+                    ));
+                }
+                let gateway = pi_review_gateway::ReviewGateway::start(
+                    &self.env,
+                    Path::new(&node),
+                    role,
+                    &want,
+                    params
+                        .get("effort")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    &pi_worker_config_dir(&self.state_dir, &agent.alias)?,
+                    &mut env,
+                )?;
+                *self.shared.review_gateway.lock().unwrap() = Some(gateway);
+            }
             #[cfg(all(unix, target_os = "linux", target_arch = "x86_64"))]
             let pid = if let Some(console) = protected_console.take() {
                 *self.protected_caller.lock().unwrap() = Some(Arc::new(console.caller));
@@ -1339,6 +1381,7 @@ impl ProviderAdapter for PiAdapter {
         message: super::TurnMessage<'_>,
         on_started: &dyn Fn(&str),
     ) -> Result<TurnResult> {
+        let _review_gateway = ReviewGatewayTurnGuard(&self.shared.review_gateway);
         if !self.shared.turn_images.lock().unwrap().is_empty() {
             let state = match self.checked("get_state", json!({})) {
                 Ok(state) => state,
@@ -1675,6 +1718,7 @@ impl ProviderAdapter for PiAdapter {
     /// reader's trailing EOF is then a tagged stale disconnect that can
     /// never kill a later `open` (I4).
     fn close(&self) {
+        self.shared.review_gateway.lock().unwrap().take();
         let transport = self.transport.read().unwrap().clone();
         transport.close_stdin();
         // A console attachment has no local child; its reader thread observes
@@ -1722,6 +1766,20 @@ impl PiAdapter {
                 agent.alias,
                 if master { "master" } else { "worker" }
             )));
+        }
+        // This also runs on daemon restart and explicit resume, before the
+        // private worker opens. Never silently repin an existing review.
+        if let Some(binding) = params.get("omp_review_role") {
+            let role = binding
+                .as_str()
+                .filter(|_| agent.provider == "omp" && !master && agent.role == "reviewer")
+                .ok_or_else(|| Error::rejected("invalid OMP review binding"))?;
+            let (model, effort) = resolve_omp_review_role(&self.env, role)?;
+            if want != model || params.get("effort").and_then(Value::as_str) != effort.as_deref() {
+                return Err(Error::rejected(
+                    "OMP review role changed; a fresh review is required",
+                ));
+            }
         }
         let pi_policy = settings_policy(&self.env)?;
         crate::pi_policy::require_allowed(
@@ -2083,11 +2141,30 @@ impl PiAdapter {
                 reported_full, ctx.want
             )));
         }
+        if let Some(gateway) = self.shared.review_gateway.lock().unwrap().as_ref() {
+            gateway.verify(&data["model"])?;
+        }
         let model = Some(reported_full);
         let effort = data
             .get("thinkingLevel")
             .and_then(Value::as_str)
             .map(str::to_string);
+        // The earlier set_thinking_level acknowledgement is not the identity
+        // that will be published as ready. Check that last observation too.
+        if let Some(expected) = ctx
+            .agent
+            .params
+            .as_ref()
+            .filter(|params| params.get("omp_review_role").is_some())
+            .and_then(|params| params.get("effort"))
+            .and_then(Value::as_str)
+        {
+            if effort.as_deref() != Some(expected) {
+                return Err(Error::rejected(
+                    "OMP review effort was not confirmed at open",
+                ));
+            }
+        }
         Ok(Identity {
             thread_id: session_id.clone(),
             session_id,
@@ -2576,6 +2653,9 @@ for raw in sys.stdin:
     record(req)
     kind = req.get("type")
     if kind == "prompt":
+        if mode == "refuse":
+            emit({{"id": req.get("id"), "type": "response", "command": kind, "success": False, "error": "refused"}})
+            continue
         respond(req)
         if mode == "cancel":
             continue
@@ -2592,7 +2672,7 @@ for raw in sys.stdin:
                 "isError": False,
                 "result": {{"content": [{{"type": "text", "text": "wrote"}}]}},
             }})
-        fail_turn("error")
+        fail_turn("stop" if mode == "success" else "error")
     elif kind == "abort":
         fail_turn("aborted")
     else:
@@ -2746,6 +2826,76 @@ for raw in sys.stdin:
             .unwrap()
             .iter()
             .any(|(method, _)| { method == "cadence/serialized_body_limited" }));
+    }
+
+    #[test]
+    fn cad3199_gateway_retires_before_remote_ack_on_all_turn_exits() {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpStream;
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        for mode in ["success", "after", "cancel", "preflight", "refuse"] {
+            let (stop, _, _) = launch(mode, GENERIC_BODY, false);
+            let adapter = stop.adapter.as_ref().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            let mut child = Command::new("/usr/bin/python3")
+                .args([
+                    "-u",
+                    "-c",
+                    r#"
+import http.server
+server = http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+print(server.server_port, flush=True)
+server.serve_forever()
+"#,
+                ])
+                .process_group(0)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(child.stdout.take().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let addr = format!("127.0.0.1:{}", line.trim());
+            assert!(TcpStream::connect(&addr).is_ok());
+            *adapter.shared.review_gateway.lock().unwrap() =
+                Some(pi_review_gateway::ReviewGateway::test_process(
+                    child,
+                    home,
+                    format!("http://{addr}"),
+                ));
+
+            if mode == "preflight" {
+                adapter
+                    .shared
+                    .turn_images
+                    .lock()
+                    .unwrap()
+                    .push(json!({"type": "image"}));
+            }
+            let (ack_tx, ack_rx) = std::sync::mpsc::channel::<()>();
+            let ack = std::thread::spawn(move || ack_rx.recv().unwrap());
+            let result = adapter.run_turn(USER, "m1", &|_| {
+                if mode == "cancel" {
+                    adapter.interrupt();
+                }
+            });
+            if mode == "preflight" || mode == "refuse" {
+                assert!(result.is_err());
+            } else {
+                assert!(result.is_ok());
+            }
+            assert!(
+                TcpStream::connect(&addr).is_err(),
+                "{mode}: gateway remained reachable before acknowledgement"
+            );
+            assert!(adapter.shared.review_gateway.lock().unwrap().is_none());
+            ack_tx.send(()).unwrap();
+            ack.join().unwrap();
+        }
     }
 
     #[test]
@@ -2953,7 +3103,7 @@ mod cad1814_tests {
                 on_event: Box::new(|_, _| {}),
                 on_request: Box::new(|_| {}),
             },
-            &state.join("provider.log"),
+            &state.join("logs/provider.log"),
             &env,
             None,
         );
@@ -2993,27 +3143,41 @@ mod cad1814_tests {
             updated: 0.0,
         };
 
-        // Explicit absolute cadence_auth_dir is injected.
+        // A reviewer's native OMP login is not the operator's config lookup
+        // or the Cadence workspace credential, even for the same provider.
+        let operator = root.path().join("operator");
+        std::fs::create_dir(&operator).unwrap();
+        std::fs::write(operator.join("agent.db"), b"operator-only").unwrap();
+        env.set("PI_CODING_AGENT_DIR", operator.to_str().unwrap());
+        env.set("OMP_PROFILE", "operator-only");
+        let model = format!("fixture/{}", base_agent(None).alias);
         let (launch_env, _) = adapter_inst
             .build_launch_env(
                 &base_agent(Some(
                     json!({ "cadence_auth_dir": isolated.to_str().unwrap() }),
                 )),
                 false,
-                "anthropic/claude-sonnet-4-5",
+                &model,
                 false,
             )
             .unwrap();
         assert!(launch_env
             .iter()
             .any(|(k, v)| k == "CADENCE_AUTH_DIR" && v == isolated.to_str().unwrap()));
+        let private = launch_env
+            .iter()
+            .find(|(k, _)| k == "PI_CODING_AGENT_DIR")
+            .unwrap();
+        assert_eq!(Path::new(&private.1), state.join("agents/rev-omp/pi"));
+        assert!(!Path::new(&private.1).join("agent.db").exists());
+        assert!(!launch_env.iter().any(|(k, _)| k == "OMP_PROFILE"));
 
         // Relative cadence_auth_dir fails closed.
         let err = adapter_inst
             .build_launch_env(
                 &base_agent(Some(json!({ "cadence_auth_dir": "relative/auth" }))),
                 false,
-                "anthropic/claude-sonnet-4-5",
+                &model,
                 false,
             )
             .unwrap_err();
@@ -3021,12 +3185,7 @@ mod cad1814_tests {
 
         // Unset cadence_auth_dir falls back to private empty-auth dir (never operator remote-auth).
         let (fallback_env, _) = adapter_inst
-            .build_launch_env(
-                &base_agent(None),
-                false,
-                "anthropic/claude-sonnet-4-5",
-                false,
-            )
+            .build_launch_env(&base_agent(None), false, &model, false)
             .unwrap();
         let injected = fallback_env
             .iter()

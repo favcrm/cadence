@@ -744,6 +744,22 @@ fn hosted_assignment_target(
     let Some(message_id) = single_running_identity_message(&identity) else {
         return Err(managed_org_refused());
     };
+    if identity.get("hosted_review_role").and_then(Value::as_bool) == Some(true) {
+        let turn = identity
+            .pointer("/running/0/turn_id")
+            .and_then(Value::as_str)
+            .filter(|turn| !turn.is_empty())
+            .ok_or_else(managed_org_refused)?;
+        let response = cadence_agent::client::rpc(
+            state_dir,
+            "hosted_review_refresh",
+            json!({ "org": selector, "turn_id": turn }),
+        )?;
+        let (target, slot) =
+            cadence_agent::remote_cli::review_response(state_dir, turn, selector, &response)?;
+        cadence_agent::remote_cli::bind_managed_session(slot);
+        return Ok(target);
+    }
     let bound =
         cadence_ops::local_assignment::reporting::hosted_binding_target(state_dir, &message_id)?;
     let Some(bound) = bound else {
@@ -752,10 +768,10 @@ fn hosted_assignment_target(
     if bound.org != selector {
         return Err(managed_org_refused());
     }
+    if bound.work_kind.as_deref() == Some("review") && bound.omp_review_role.is_some() {
+        return Err(managed_org_refused());
+    }
     if bound.work_kind.as_deref() == Some("review") {
-        // Legacy enrolled reviewer auth (`CAD-3010`): if CADENCE_AUTH_DIR is
-        // explicitly set to a directory holding an enrolled `cli-<org>.json`
-        // (and not the daemon's `empty-auth` isolation dir), keep using it.
         if let Some(env_dir) = std::env::var_os("CADENCE_AUTH_DIR").filter(|v| !v.is_empty()) {
             let env_path = PathBuf::from(env_dir);
             let enrolled_file = env_path.join(format!("cli-{}.json", bound.org));
@@ -775,15 +791,10 @@ fn hosted_assignment_target(
                 return Ok(target);
             }
         }
-        // Zero-enrollment `review-scoped-credential` (`CAD-3030`): bind a
-        // fail-closed AgentSlot pinned to this review assignment using the
-        // member's login solely to mint the scoped `hct_*` credential.
         let credential_path = cadence_ops::local_assignment::reporting::agent_credential_path(
             state_dir,
             &message_id,
         )?;
-        let (assignment_id, claim_id, generation) =
-            (bound.assignment_id, bound.claim_id, bound.generation);
         let target = cadence_agent::remote_cli::RemoteTarget {
             identity: Some(cadence_agent::remote_cli::CliIdentityPin {
                 subject_id: bound.subject_id,
@@ -805,9 +816,9 @@ fn hosted_assignment_target(
             cadence_agent::remote_cli::AgentSlot::new(
                 credential_path,
                 &target,
-                assignment_id,
-                claim_id,
-                generation,
+                bound.assignment_id,
+                bound.claim_id,
+                bound.generation,
             )
             .with_require_agent(Some(mint_dir)),
         );
@@ -923,10 +934,10 @@ pub(super) fn inherited_local_pin() -> bool {
 /// and [`route`], so the two can never disagree. `org` is `--org`. A
 /// managed caller keeps its inherited local daemon and never consults
 /// the registry. `--org` is accepted only when the live daemon reports
-/// exactly one running message whose kickoff binding names that org and
-/// whose original member and issuer still match the saved login;
-/// endpoint and organization id come from that binding. A binding with
-/// no member pin stays unavailable. An explicit
+/// exactly one running message whose trusted hosted binding names that org.
+/// OMP review roles obtain the binding and scoped credential from the
+/// peer-authenticated daemon; legacy turns retain their saved-login check.
+/// A binding with no member pin stays unavailable. An explicit
 /// `--state-dir`, or a tracker path other than the inherited
 /// `CADENCE_PM_DIR`, still conflicts. For every other caller,
 /// `state`/`tracker` are pins — either wins over the registry and
@@ -2744,6 +2755,7 @@ pub(super) mod tests {
                     ),
                     brief: None,
                     profile_id: Some("ap_1d02f4ed-601b-4439-8572-27e6d5b7e5ba".into()),
+                    omp_review_role: None,
                 },
             ),
             task_bundle: None,
@@ -2776,6 +2788,82 @@ pub(super) mod tests {
             slot.mint_auth_dir.as_deref(),
             Some(env.home.path().join("config/cadence/remote-auth").as_path())
         );
+        // Keep the daemon's binding outside the worker grant. A role worker
+        // must never need to open it or the member login.
+        cadence_agent::remote_cli::unbind_managed_session();
+        std::fs::remove_file(
+            env.home
+                .path()
+                .join("config/cadence/remote-auth/cli-acme.json"),
+        )
+        .unwrap();
+        use std::io::{BufRead, Write};
+        use std::os::unix::net::UnixListener;
+        let _ = std::fs::remove_file(dir.join("cadence.sock"));
+        let listener = UnixListener::bind(dir.join("cadence.sock")).unwrap();
+        let server = std::thread::spawn(move || {
+            for method in ["agent_identity", "hosted_review_refresh"] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                std::io::BufReader::new(socket.try_clone().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(request["method"], method);
+                let result = if method == "agent_identity" {
+                    json!({"alias":"worker-1", "hosted_review_role":true,
+                        "running":[{"id":"msg-rev", "turn_id":"turn-1"}]})
+                } else {
+                    assert_eq!(request["params"], json!({"org":"acme", "turn_id":"turn-1"}));
+                    json!({"org":"acme", "endpoint":EP_A, "organization_id":"ws_binding",
+                        "subject_id":"user_claimant", "issuer":"https://issuer.example/original",
+                        "assignment_id":"assignment", "claim_id":"claim", "generation":4,
+                        "review_id":"revjob_00000000-0000-4000-8000-000000000001",
+                        "reviewer_role":"reviewer",
+                        "credential":{"access_token":format!("hct_{}", "A".repeat(43)),
+                            "expires_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()+300,
+                            "capabilities":["cli.read","cli.write"]}})
+                };
+                writeln!(socket, "{}", cadence_agent::proto::ok(result)).unwrap();
+            }
+        });
+        // Landlock is per-thread and irreversible, so constrain only a fresh
+        // worker thread. On other kernels remove the sibling file entirely.
+        let binding = dir.join("hosted-assignments/msg-rev.bind");
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    if cadence_agent::confine::available().is_ok() {
+                        let policy = cadence_agent::confine::Policy {
+                            read: Vec::new(),
+                            write: vec![dir.join("agents/worker-1")],
+                        };
+                        cadence_agent::confine::PreparedRuleset::prepare(&policy)
+                            .unwrap()
+                            .restrict_after_fork()
+                            .unwrap();
+                        assert_eq!(
+                            std::fs::read(&binding).unwrap_err().kind(),
+                            std::io::ErrorKind::PermissionDenied
+                        );
+                    } else {
+                        std::fs::remove_file(&binding).unwrap();
+                    }
+                    let Resolved::Remote(target) = resolve(Some("acme"), None, None).unwrap()
+                    else {
+                        panic!("expected remote target");
+                    };
+                    let slot = cadence_agent::remote_cli::bound_session().unwrap();
+                    assert!(slot.require_agent);
+                    assert!(slot.mint_auth_dir.is_none());
+                    assert_eq!(target.org_id, "ws_binding");
+                    assert!(std::fs::read_dir(&empty_auth).unwrap().next().is_none());
+                    cadence_agent::remote_cli::unbind_managed_session();
+                })
+                .join()
+                .unwrap();
+        });
+        server.join().unwrap();
         std::env::remove_var("CADENCE_AUTH_DIR");
         cadence_agent::remote_cli::unbind_managed_session();
     }

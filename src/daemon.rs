@@ -600,6 +600,26 @@ impl AgentCtl {
 struct Lifecycle {
     agents: HashMap<String, Arc<AgentCtl>>,
     stopping: HashSet<String>,
+    /// Single-use admission for a newly assigned OMP review. Never restored
+    /// from an agent row, an ordinary resume, or a daemon restart.
+    review_starts: HashSet<String>,
+    review_turns: HashMap<String, ReviewTurnGrant>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ReviewAuthority {
+    binding: crate::local_assignment::reporting::HostedBindingTarget,
+    issue_id: String,
+    profile_id: String,
+    review_id: String,
+    review_target: String,
+}
+
+struct ReviewTurnGrant {
+    message: String,
+    text: String,
+    authority: Option<ReviewAuthority>,
+    consumed: bool,
 }
 
 impl Lifecycle {

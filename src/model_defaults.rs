@@ -19,6 +19,7 @@ mod json_scan;
 mod resolution;
 
 pub use json_scan::parse_settings_document;
+pub(crate) use json_scan::reject_duplicate_json_keys;
 use json_scan::unique_string_map;
 pub use resolution::{
     explicit_override_selection, legacy_selection, pi_policy_default_selection,

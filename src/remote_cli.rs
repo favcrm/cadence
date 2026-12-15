@@ -386,7 +386,9 @@ pub use actor_credential::{
     valid_profile_id, CliActor, CliActorMode,
 };
 mod agent_credential;
-pub use agent_credential::{bind_managed_session, bound_session, AgentSlot};
+pub use agent_credential::{
+    bind_managed_session, bound_session, mint_review_credential, review_response, AgentSlot,
+};
 // The test seam is absent from a release or CI-profile build; only a debug
 // build or the explicit `test-seam` feature may reset the session binding.
 #[cfg(any(debug_assertions, feature = "test-seam"))]

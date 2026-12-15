@@ -17,6 +17,7 @@ pub(super) enum SendBinding<'a> {
     },
     TopicPost(&'a str),
     ChannelMention(crate::store::human_threads::ChannelPostRequestBinding<'a>),
+    HostedReview,
 }
 
 struct SteerAuthCheck<'a> {
@@ -528,6 +529,7 @@ impl Shared {
         expected_uid: Option<&str>,
         binding: Option<SendBinding<'_>>,
     ) -> Result<Value> {
+        let hosted_review = matches!(&binding, Some(SendBinding::HostedReview));
         let (bound_lane, request_post, channel_binding) = match binding {
             Some(SendBinding::IssueLane {
                 issue,
@@ -536,13 +538,30 @@ impl Shared {
             }) => (Some((issue, worktree, authorized_until)), None, None),
             Some(SendBinding::TopicPost(post)) => (None, Some(post), None),
             Some(SendBinding::ChannelMention(cb)) => (None, None, Some(cb)),
-            None => (None, None, None),
+            Some(SendBinding::HostedReview) | None => (None, None, None),
         };
         let alias = self.resolve_alias(required_str(params, "alias")?)?;
         let text = required_str(params, "text")?;
         let target = self.store.agent_opt(&alias)?;
         if let Some(target) = &target {
             crate::adapter::pi::refuse_confined_devin_agent(target)?;
+            if self.is_gateway_review(target) {
+                if !hosted_review {
+                    return Err(Error::rejected(
+                        "OMP reviewer accepts only its assigned kickoff",
+                    ));
+                }
+                let message = required_str(params, "message")?;
+                self.check_review_turn(&alias, message, text, false)?;
+            } else if hosted_review {
+                return Err(Error::rejected(
+                    "hosted review kickoff has no reviewer target",
+                ));
+            }
+        } else if hosted_review {
+            return Err(Error::rejected(
+                "hosted review kickoff has no reviewer target",
+            ));
         }
         // CAD-158: `--priority urgent` / `--supersedes` steer the
         // recipient's queue — the operator or its own PM only

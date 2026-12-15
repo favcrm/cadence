@@ -183,6 +183,8 @@ struct KickoffFile {
     /// Hosted assignment `work_kind` when not `dev` (e.g. `"review"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     work_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    omp_review_role: Option<String>,
     /// Tool and app restrictions from `task_bundle.tools`, persisted at claim time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bundle_tools: Option<BundleToolsPolicy>,
@@ -197,6 +199,7 @@ pub struct ReviewKickoffMeta {
     pub target: Option<String>,
     pub brief: Option<String>,
     pub profile_id: Option<String>,
+    pub omp_review_role: Option<String>,
 }
 
 fn pinned_issuer(value: &str) -> bool {
@@ -337,6 +340,12 @@ fn kickoff_matches(file: &KickoffFile, kickoff: &Kickoff) -> bool {
         && file.claim_id == kickoff.claim_id
         && file.generation == kickoff.generation
         && file.organization_id == kickoff.organization_id
+        && file.work_kind.as_deref() == kickoff.review.as_ref().map(|_| "review")
+        && file.omp_review_role.as_deref()
+            == kickoff
+                .review
+                .as_ref()
+                .and_then(|review| review.omp_review_role.as_deref())
         && file.subject_id.as_deref() == Some(subject_id)
         && file.issuer.as_deref() == Some(issuer)
 }
@@ -374,6 +383,7 @@ pub struct HostedBindingTarget {
     pub private_app_package: Option<PrivateAppPackageCustody>,
     /// Hosted assignment `work_kind` when not `dev` (e.g. `"review"`).
     pub work_kind: Option<String>,
+    pub omp_review_role: Option<String>,
     /// Tool and app restrictions persisted from `task_bundle.tools`.
     pub bundle_tools: Option<BundleToolsPolicy>,
 }
@@ -382,6 +392,43 @@ pub struct HostedBindingTarget {
 /// `.bind` file (CAD-2149). Private, short-lived, and gone with the binding.
 pub fn agent_credential_path(state_dir: &Path, message_id: &str) -> Result<PathBuf> {
     Ok(binding_path(state_dir, message_id)?.with_extension("agent"))
+}
+
+/// Mint using only the daemon's pinned authority, never a worker-readable cache.
+pub fn refresh_review_credential(
+    bound: &HostedBindingTarget,
+    issue_id: &str,
+    profile_id: &str,
+    review_id: &str,
+    review_target: &str,
+) -> Result<Value> {
+    let target = crate::remote_cli::RemoteTarget {
+        identity: Some(crate::remote_cli::CliIdentityPin {
+            subject_id: bound.subject_id.clone(),
+            issuer: bound.issuer.clone(),
+        }),
+        org: bound.org.clone(),
+        endpoint: bound.endpoint.clone(),
+        org_id: bound.organization_id.clone(),
+    };
+    let slot = crate::remote_cli::AgentSlot::new(
+        PathBuf::new(),
+        &target,
+        bound.assignment_id.clone(),
+        bound.claim_id.clone(),
+        bound.generation,
+    );
+    let dir = crate::remote_auth::auth_dir(None)?;
+    crate::remote_cli::mint_review_credential(
+        &slot,
+        &target,
+        &dir,
+        Instant::now() + std::time::Duration::from_secs(30),
+        issue_id,
+        profile_id,
+        review_id,
+        &Value::String(review_target.to_string()),
+    )
 }
 
 /// Where a turn-assigned private app ZIP is stored beside its `.bind` file.
@@ -627,6 +674,7 @@ pub fn hosted_binding_target(
         generation: file.generation,
         private_app_package: file.private_app_package,
         work_kind: file.work_kind,
+        omp_review_role: file.omp_review_role,
         bundle_tools: file.bundle_tools,
     }))
 }
@@ -681,6 +729,10 @@ pub fn store_kickoff_binding(
             issuer: Some(issuer.to_string()),
             private_app_package: None,
             work_kind: kickoff.review.as_ref().map(|_| "review".to_string()),
+            omp_review_role: kickoff
+                .review
+                .as_ref()
+                .and_then(|review| review.omp_review_role.clone()),
             bundle_tools: BundleToolsPolicy::from_task_bundle(kickoff.task_bundle.as_ref()),
         },
     )?;

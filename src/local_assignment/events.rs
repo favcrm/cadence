@@ -173,25 +173,40 @@ pub struct AgentActivitySnapshot {
     pub updated_at: Option<String>,
 }
 
+pub struct SpawnClaim<'a> {
+    pub assignment_id: &'a str,
+    pub review: Option<ReviewClaim>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReviewClaim {
+    pub generation: u64,
+    pub claim_id: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RunnerRuntimeSnapshot {
     pub agents: BTreeMap<String, AgentActivitySnapshot>,
     pub active_spawn_lanes: u32,
+    /// Local custody only, never part of the runner manifest.
+    pub reviews: BTreeMap<String, ReviewClaim>,
 }
 
 pub type SpawnWorkerFn =
-    Arc<dyn Fn(&SpawnSpec, &Path, &str) -> Result<(String, String)> + Send + Sync>;
+    Arc<dyn Fn(&SpawnSpec, &Path, &SpawnClaim<'_>) -> Result<(String, String)> + Send + Sync>;
 pub type ResumeWorkerFn =
     Arc<dyn Fn(&ResumeSpec, &str, &Path, &str, bool) -> Result<String> + Send + Sync>;
-pub type KickoffFn = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+pub type SendKickoffFn = Arc<dyn Fn(&Kickoff<'_>, Value) -> Result<Value> + Send + Sync>;
+pub type KickoffFn = Arc<dyn Fn(&Kickoff<'_>) + Send + Sync>;
+pub type TerminalFn = Arc<dyn Fn(&str, Option<&ReviewClaim>) + Send + Sync>;
 
 pub struct EventRuntime {
-    pub send: Arc<dyn Fn(Value) -> Result<Value> + Send + Sync>,
+    pub send: SendKickoffFn,
     pub snapshot: Arc<dyn Fn(&WorkspaceBinding) -> RunnerRuntimeSnapshot + Send + Sync>,
     pub spawn_worker: SpawnWorkerFn,
     pub resume_worker: ResumeWorkerFn,
     pub on_kickoff: KickoffFn,
-    pub on_terminal: Arc<dyn Fn(&str) + Send + Sync>,
+    pub on_terminal: TerminalFn,
     pub notify: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -920,7 +935,7 @@ fn register(
     Ok(())
 }
 
-fn is_assignment_default(http: &mut BoardHttp, binding: &WorkspaceBinding) -> Result<bool> {
+fn is_assignment_default(http: &mut impl CoordHttp, binding: &WorkspaceBinding) -> Result<bool> {
     let Some(default) = binding
         .default_alias
         .as_ref()
@@ -1089,7 +1104,12 @@ pub fn run(
         })
     };
     let (pending, receive) = std::sync::mpsc::sync_channel::<()>(1);
+    // One writer per binding. A recovery watermark must not overtake an
+    // in-flight inbox claim, or a cancellation can be consumed unseen.
+    // Never hold this while waiting for socket traffic or an inbox wake.
+    let assignment_pass = Arc::new(std::sync::Mutex::new(()));
     let processor = {
+        let assignment_pass = Arc::clone(&assignment_pass);
         let state = state.clone();
         let binding = binding.clone();
         let stop = stop.clone();
@@ -1114,30 +1134,10 @@ pub fn run(
                     let mut http = guarded_http(&target, &lifetime)?;
                     let mut coord = guarded_http(&target, &lifetime)?.into_coordinator()?;
                     coord.delivery_guard = Some(lifetime.clone());
-                    let send = Arc::clone(&runtime.send);
-                    let on_kickoff = Arc::clone(&runtime.on_kickoff);
                     let mut deliver = |kickoff: &Kickoff| {
-                        let adapter_for_alias =
-                            binding.adapter_for(kickoff.alias).map(str::to_string);
-                        let sent = super::delivery::deliver_kickoff_with_adapter(
-                            &target,
-                            &state,
-                            kickoff,
-                            30,
-                            &|| adapter_for_alias.clone(),
-                            &|params| {
-                                if !lifetime() {
-                                    return Err(Error::busy_coded(
-                                        "binding_cancelled",
-                                        "workspace binding stopped or changed",
-                                    ));
-                                }
-                                send(params)
-                            },
-                        )?;
-                        on_kickoff(kickoff.alias, kickoff.assignment_id, kickoff.issue_id);
-                        Ok(sent)
+                        deliver_event_kickoff(&state, &binding, &runtime, &lifetime, kickoff)
                     };
+                    let _pass = assignment_pass.lock().unwrap_or_else(|e| e.into_inner());
                     process(
                         &state,
                         &binding,
@@ -1160,6 +1160,7 @@ pub fn run(
             SessionRegistration {
                 binding: &binding,
                 sessions: &sessions,
+                assignment_pass: &assignment_pass,
             },
             &stop,
             runtime.as_ref(),
@@ -1187,14 +1188,15 @@ pub fn run(
 struct SessionRegistration<'a> {
     binding: &'a WorkspaceBinding,
     sessions: &'a [String],
+    assignment_pass: &'a std::sync::Mutex<()>,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
+fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>, H: CoordHttp>(
     state: &Path,
     binding: &WorkspaceBinding,
-    coord: &mut Coordinator<BoardHttp>,
-    http: &mut BoardHttp,
+    coord: &mut Coordinator<H>,
+    http: &mut impl CoordHttp,
     runtime: &EventRuntime,
     rows: Vec<Assignment>,
     resume_blocked: bool,
@@ -1248,7 +1250,9 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
                         "local staged review spawn requires a profile_id",
                     )
                 })?;
-                optional_reviewer_auth_dir(state, &binding.org, profile_id)?;
+                if spec.review_role.is_none() {
+                    optional_reviewer_auth_dir(state, &binding.org, profile_id)?;
+                }
             }
             let active_lanes = (runtime.snapshot)(binding).active_spawn_lanes;
             let repo_root = authorize_spawn_locally(binding.spawn_policy(), spec, active_lanes)?;
@@ -1290,8 +1294,13 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
             repo_root,
         }))
     };
-    let mut spawn_actor = |spec: &SpawnSpec, worktree: &Path, assignment_id: &str| {
-        (runtime.spawn_worker)(spec, worktree, assignment_id)
+    let mut started_reviews = BTreeMap::new();
+    let mut spawn_actor = |spec: &SpawnSpec, worktree: &Path, claim: &SpawnClaim<'_>| {
+        let actor = (runtime.spawn_worker)(spec, worktree, claim)?;
+        if let Some(review) = &claim.review {
+            started_reviews.insert(claim.assignment_id.to_string(), review.clone());
+        }
+        Ok(actor)
     };
     let mut resume_actor =
         |spec: &ResumeSpec, alias: &str, worktree: &Path, assignment_id: &str, is_seat: bool| {
@@ -1310,14 +1319,141 @@ fn deliver_assignments<F: FnMut(&Kickoff) -> Result<Value>>(
     )?;
     if let Some(refused) = picked["refused"].as_array() {
         for item in refused {
-            if item["code"] != "fenced" {
-                if let Some(id) = item["assignment_id"].as_str() {
-                    (runtime.on_terminal)(id);
+            if let Some(id) = item["assignment_id"].as_str() {
+                // Do not tear down somebody else's fenced claim. A reviewer
+                // we just started but failed to deliver to is ours to stop.
+                let started = started_reviews.get(id);
+                if item["code"] != "fenced" || started.is_some() {
+                    (runtime.on_terminal)(id, started);
                 }
             }
         }
     }
     pickup_reconciled(coord, &picked)
+}
+
+/// Observe owners *before* the authoritative read. Only the observed claim
+/// can be released: a concurrent handoff may already have replaced it.
+/// A running replay needs neither a second slot nor another kickoff.
+fn reconcile_reviews(
+    rows: &mut Vec<Assignment>,
+    mut observed: BTreeMap<String, ReviewClaim>,
+    on_terminal: &dyn Fn(&str, Option<&ReviewClaim>),
+) {
+    if observed.is_empty() {
+        return;
+    }
+    rows.retain(|row| {
+        let Some(owner) = observed.remove(&row.assignment_id) else {
+            return true;
+        };
+        if row.generation < owner.generation
+            || (row.generation == owner.generation
+                && row.state == "running"
+                && row.claim_id.as_deref() == Some(owner.claim_id.as_str()))
+        {
+            return false;
+        }
+        on_terminal(&row.assignment_id, Some(&owner));
+        true
+    });
+    // An exhausted snapshot that no longer contains our assignment also
+    // ends custody. A one-row event read passes only that row's owner.
+    for (id, owner) in observed {
+        on_terminal(&id, Some(&owner));
+    }
+}
+
+fn invalidates_claim(event: &Value, id: &str, generation: u64) -> bool {
+    event["type"] == "assignment_changed"
+        && event["assignment_id"] == id
+        && event["generation"].as_u64().is_some_and(|new| {
+            new > generation
+                || (new == generation
+                    && matches!(
+                        event["state"].as_str(),
+                        Some("result" | "failed" | "cancelled")
+                    ))
+        })
+}
+
+// The event is already sufficient to *remove* authority. A failed or stale GET
+// must neither extend this claim nor revoke a replacement that superseded it.
+fn revoke_invalidated_review(
+    event: &Value,
+    owners: &mut BTreeMap<String, ReviewClaim>,
+    on_terminal: &dyn Fn(&str, Option<&ReviewClaim>),
+) {
+    if let Some(id) = event["assignment_id"].as_str() {
+        if let Some(owner) = owners.get(id) {
+            if invalidates_claim(event, id, owner.generation) {
+                on_terminal(id, Some(owner));
+                owners.remove(id);
+            }
+        }
+    }
+}
+
+// Serialize only the final local enqueue with inbox persistence, not the
+// network call or worker startup. The socket ACK follows that persistence.
+fn send_if_current(
+    state: &Path,
+    binding: &WorkspaceBinding,
+    kickoff: &Kickoff,
+    send: impl FnOnce() -> Result<Value>,
+) -> Result<Value> {
+    let _lock = inbox_lock(state)?;
+    let inbox = load_inbox(state, binding)?;
+    if inbox
+        .entries
+        .iter()
+        .any(|event| invalidates_claim(event, kickoff.assignment_id, kickoff.generation))
+    {
+        return Err(Error::invalid(
+            "fenced",
+            "review invalidated before delivery",
+        ));
+    }
+    send()
+}
+
+fn deliver_event_kickoff(
+    state: &Path,
+    binding: &WorkspaceBinding,
+    runtime: &EventRuntime,
+    lifetime: &Arc<dyn Fn() -> bool + Send + Sync>,
+    kickoff: &Kickoff,
+) -> Result<Value> {
+    let check_binding = || {
+        if !lifetime() {
+            return Err(Error::busy_coded(
+                "binding_cancelled",
+                "workspace binding stopped or changed",
+            ));
+        }
+        Ok(())
+    };
+    check_binding()?;
+    let sent = super::delivery::deliver_kickoff_with_adapter(
+        &binding.target(),
+        state,
+        kickoff,
+        30,
+        &|| binding.adapter_for(kickoff.alias).map(str::to_string),
+        &|params| {
+            let send = || {
+                check_binding()?;
+                (runtime.send)(kickoff, params)
+            };
+            if kickoff.review.is_some() {
+                send_if_current(state, binding, kickoff, send)
+            } else {
+                send()
+            }
+        },
+    )?;
+    (runtime.on_kickoff)(kickoff);
+    Ok(sent)
 }
 
 fn session(
@@ -1328,7 +1464,11 @@ fn session(
     pending: &std::sync::mpsc::SyncSender<()>,
     lifetime: &Arc<dyn Fn() -> bool + Send + Sync>,
 ) -> Result<()> {
-    let SessionRegistration { binding, sessions } = registration;
+    let SessionRegistration {
+        binding,
+        sessions,
+        assignment_pass,
+    } = registration;
     let target = binding.target();
     let mut http = guarded_http(&target, lifetime)?;
     let mut inbox = {
@@ -1355,42 +1495,18 @@ fn session(
         inbox.selected_operation = binding.resume_operation.clone();
         atomic(&binding.inbox_path(state), &inbox)?;
     }
-    let send = Arc::clone(&runtime.send);
-    let on_kickoff = Arc::clone(&runtime.on_kickoff);
-    let mut deliver = |kickoff: &Kickoff| {
-        if !lifetime() {
-            return Err(Error::busy_coded(
-                "binding_cancelled",
-                "workspace binding stopped or changed",
-            ));
-        }
-        let adapter_for_alias = binding.adapter_for(kickoff.alias).map(str::to_string);
-        let sent = super::delivery::deliver_kickoff_with_adapter(
-            &target,
-            state,
-            kickoff,
-            30,
-            &|| adapter_for_alias.clone(),
-            &|params| {
-                if !lifetime() {
-                    return Err(Error::busy_coded(
-                        "binding_cancelled",
-                        "workspace binding stopped or changed",
-                    ));
-                }
-                send(params)
-            },
-        )?;
-        on_kickoff(kickoff.alias, kickoff.assignment_id, kickoff.issue_id);
-        Ok(sent)
-    };
+    let mut deliver =
+        |kickoff: &Kickoff| deliver_event_kickoff(state, binding, runtime, lifetime, kickoff);
     if !inbox.initialized {
+        let _pass = assignment_pass.lock().unwrap_or_else(|e| e.into_inner());
         if inbox.recovery_watermark.is_none() {
-            let (watermark, rows) = coord.snapshot()?;
+            let owners = (runtime.snapshot)(binding).reviews;
+            let (watermark, mut rows) = coord.snapshot()?;
             if watermark < inbox.cursor {
                 return Err(Error::rejected("snapshot watermark regressed"));
             }
             if !stop.load(Ordering::SeqCst) {
+                reconcile_reviews(&mut rows, owners, runtime.on_terminal.as_ref());
                 let resume = binding.resume_operation.is_some()
                     && inbox.resumed_operation != binding.resume_operation;
                 deliver_assignments(
@@ -1415,8 +1531,11 @@ fn session(
         let resume = binding.resume_operation.is_some()
             && inbox.resumed_operation != binding.resume_operation;
         if resume || inbox.reread_assignments {
-            let (_, rows) = coord.snapshot()?;
+            let _pass = assignment_pass.lock().unwrap_or_else(|e| e.into_inner());
+            let owners = (runtime.snapshot)(binding).reviews;
+            let (_, mut rows) = coord.snapshot()?;
             if !stop.load(Ordering::SeqCst) {
+                reconcile_reviews(&mut rows, owners, runtime.on_terminal.as_ref());
                 deliver_assignments(
                     state,
                     binding,
@@ -1573,11 +1692,11 @@ fn record_event(inbox: &mut Inbox, event: Value, seq: u64, retain: bool) -> Resu
     Ok(true)
 }
 
-fn process<F: FnMut(&Kickoff) -> Result<Value>>(
+fn process<F: FnMut(&Kickoff) -> Result<Value>, H: CoordHttp>(
     state: &Path,
     binding: &WorkspaceBinding,
-    coord: &mut Coordinator<BoardHttp>,
-    http: &mut BoardHttp,
+    coord: &mut Coordinator<H>,
+    http: &mut impl CoordHttp,
     runtime: &EventRuntime,
     deliver: &mut F,
     stop: &AtomicBool,
@@ -1586,11 +1705,10 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
         let _lock = inbox_lock(state)?;
         load_inbox(state, binding)?.entries
     };
-    for event in entries {
-        if stop.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let seq = event["seq"].as_u64();
+    // Apply every persisted removal of authority before any fallible read or
+    // pickup. A retained earlier event must not hold a later cancellation
+    // behind a capacity refusal or a failed board request.
+    for event in &entries {
         if event["type"] == "assignment_changed" {
             let id = event["assignment_id"]
                 .as_str()
@@ -1602,8 +1720,11 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
                 event["state"].as_str(),
                 Some("result" | "failed" | "cancelled" | "blocked" | "queued" | "waiting")
             ) {
-                (runtime.on_terminal)(id);
+                (runtime.on_terminal)(id, None);
             }
+            let mut owners = (runtime.snapshot)(binding).reviews;
+            owners.retain(|key, _| key == id);
+            revoke_invalidated_review(event, &mut owners, runtime.on_terminal.as_ref());
             coord.with_ledger(|ledger| {
                 for attempt in ledger
                     .attempts
@@ -1631,29 +1752,67 @@ fn process<F: FnMut(&Kickoff) -> Result<Value>>(
                 }
                 Ok(())
             })?;
+        }
+    }
+    for event in entries {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let seq = event["seq"].as_u64();
+        if event["type"] == "assignment_changed" {
+            let id = event["assignment_id"]
+                .as_str()
+                .ok_or_else(|| Error::rejected("stored assignment event is invalid"))?;
+            let mut owners = (runtime.snapshot)(binding).reviews;
+            owners.retain(|key, _| key == id);
             let path = format!("{}/{id}", coord.base());
             let reply = coord.http.send("GET", &path, None)?;
-            match reply.status {
+            let mut invalidated_read = false;
+            let mut awaiting_current_event = false;
+            let mut rows = match reply.status {
                 200 => {
                     let row = coord.parse_owned(&reply.body)?;
                     if row.assignment_id != id {
                         return Err(Error::rejected("event read named another assignment"));
                     }
-                    coord.remember_discovered(&row)?;
-                    deliver_assignments(
-                        state,
-                        binding,
-                        coord,
-                        http,
-                        runtime,
-                        vec![row],
-                        false,
-                        deliver,
-                    )?;
+                    // A delayed read cannot recreate authority revoked by a
+                    // later persisted event, even when no ledger row existed
+                    // when the invalidations were applied.
+                    let invalidated = if attempt_ended(&row.state) {
+                        false
+                    } else {
+                        let _lock = inbox_lock(state)?;
+                        load_inbox(state, binding)?.entries.iter().any(|pending| {
+                            invalidates_claim(pending, &row.assignment_id, row.generation)
+                        })
+                    };
+                    if invalidated {
+                        invalidated_read = true;
+                        awaiting_current_event =
+                            invalidates_claim(&event, &row.assignment_id, row.generation);
+                        Vec::new()
+                    } else {
+                        coord.remember_discovered(&row)?;
+                        vec![row]
+                    }
                 }
-                403 | 404 => {}
+                403 | 404 => Vec::new(),
                 _ => return Err(Error::rejected("event assignment read was refused")),
+            };
+            // Keep the invalidation itself until readback catches up; otherwise
+            // a stale nonterminal response could erase the durable fence.
+            if awaiting_current_event {
+                return Err(Error::busy_coded(
+                    "pickup_pending",
+                    "the assignment read has not caught up with its event",
+                ));
             }
+            // An invalidated stale read is not an authoritative absence.
+            // The pre-pass already released the exact invalidated owner.
+            if !invalidated_read {
+                reconcile_reviews(&mut rows, owners, runtime.on_terminal.as_ref());
+            }
+            deliver_assignments(state, binding, coord, http, runtime, rows, false, deliver)?;
             let _lock = inbox_lock(state)?;
             let mut inbox = load_inbox(state, binding)?;
             inbox.entries.retain(|entry| entry["seq"].as_u64() != seq);
@@ -1722,6 +1881,71 @@ mod record_event_tests {
             entries: Vec::new(),
             reread_assignments: false,
         }
+    }
+
+    #[test]
+    fn review_snapshot_deduplicates_active_claims_and_revokes_obsolete_owners() {
+        use std::cell::RefCell;
+
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/agenticos/omp-review-role.json"
+        ))
+        .unwrap();
+        let assignment_id = |n: u32| format!("hla_00000000-0000-4000-8000-{n:012}");
+        let claim_id = |n: u32| format!("hlc_00000000-0000-4000-8000-{n:012}");
+        let row = |id, generation, claim, state: &str| {
+            let mut value = fixture.clone();
+            value["assignment_id"] = json!(assignment_id(id));
+            value["generation"] = json!(generation);
+            value["claim_id"] = json!(claim_id(claim));
+            value["client_agent_id"] = json!("worker");
+            value["state"] = json!(state);
+            parse_assignment(&value).unwrap()
+        };
+        let owner = |generation, claim| ReviewClaim {
+            generation,
+            claim_id: claim_id(claim),
+        };
+        let observed = BTreeMap::from([
+            (assignment_id(1), owner(2, 1)),
+            (assignment_id(2), owner(2, 2)),
+            (assignment_id(3), owner(2, 3)),
+            (assignment_id(4), owner(2, 4)),
+            (assignment_id(5), owner(2, 5)),
+            (assignment_id(6), owner(2, 6)),
+        ]);
+        let mut rows = vec![
+            row(1, 2, 1, "running"),
+            row(2, 1, 2, "running"),
+            row(3, 2, 3, "result"),
+            row(4, 3, 7, "running"),
+            row(5, 2, 8, "running"),
+            row(7, 1, 9, "running"),
+        ];
+        let revoked = RefCell::new(Vec::new());
+        reconcile_reviews(&mut rows, observed, &|id, claim| {
+            revoked.borrow_mut().push((
+                id.to_string(),
+                claim.map(|claim| (claim.generation, claim.claim_id.clone())),
+            ));
+        });
+
+        // The only occupied slot is already running: it must not be offered
+        // to pickup again, and a stale observation cannot evict its successor.
+        assert!(!rows.iter().any(|row| row.assignment_id == assignment_id(1)));
+        assert!(!rows.iter().any(|row| row.assignment_id == assignment_id(2)));
+        assert!(rows.iter().any(|row| row.assignment_id == assignment_id(7)));
+        let mut revoked = revoked.into_inner();
+        revoked.sort();
+        assert_eq!(
+            revoked,
+            vec![
+                (assignment_id(3), Some((2, claim_id(3)))),
+                (assignment_id(4), Some((2, claim_id(4)))),
+                (assignment_id(5), Some((2, claim_id(5)))),
+                (assignment_id(6), Some((2, claim_id(6)))),
+            ]
+        );
     }
 
     #[test]
@@ -1836,6 +2060,356 @@ mod record_event_tests {
         assert_eq!(full.cursor, 4);
     }
 
+    // Independent acceptance for the persisted event fence and claim custody.
+    #[test]
+    fn cad3199_persisted_cancellation_fences_kickoff_but_stale_event_does_not() {
+        use std::cell::Cell;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            dir.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        let binding: WorkspaceBinding = serde_json::from_value(json!({
+            "version": 1, "org": "example", "organization_id": "ws_1",
+            "endpoint": "https://example.test", "subject_id": "usr_1",
+            "issuer": "https://issuer.test",
+            "runner_id": "lri_00000000-0000-4000-8000-000000000001",
+            "agents": [], "connected": true, "lane_name": null,
+            "default_alias": null, "resume_operation": null
+        }))
+        .unwrap();
+        let kickoff = Kickoff {
+            alias: "worker",
+            issue_id: "CAD-1",
+            assignment_id: "hla_test",
+            worktree: "/absent",
+            message_id: "message",
+            claim_id: "claim",
+            generation: 3,
+            organization_id: "ws_1",
+            audience: "https://example.test",
+            subject_id: Some("usr_1"),
+            issuer: Some("https://issuer.test"),
+            profile_id: None,
+            action: "dispatch",
+            note: None,
+            review: None,
+            task_bundle: None,
+        };
+        for (generation, state, allowed) in [
+            (2, "cancelled", true),
+            (3, "cancelled", false),
+            (4, "running", false),
+        ] {
+            let mut saved = inbox(0);
+            let event = json!({
+                "seq": 1, "type": "assignment_changed", "assignment_id": "hla_test",
+                "generation": generation, "state": state
+            });
+            assert!(record_event(&mut saved, event, 1, true).unwrap());
+            atomic(&binding.inbox_path(dir.path()), &saved).unwrap();
+            let called = Cell::new(false);
+            let result = send_if_current(dir.path(), &binding, &kickoff, || {
+                called.set(true);
+                Ok(json!({"delivered": true}))
+            });
+            assert_eq!(
+                called.get(),
+                allowed,
+                "generation={generation} state={state} result={result:?}"
+            );
+            assert_eq!(
+                result.is_ok(),
+                allowed,
+                "generation={generation} state={state} result={result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cad3199_queue_revokes_behind_capacity_refusal_and_failed_read() {
+        use std::sync::Mutex;
+
+        struct ScriptedHttp {
+            replies: std::collections::VecDeque<Option<Value>>,
+            lanes: Arc<Mutex<BTreeMap<String, ReviewClaim>>>,
+            expected_lanes: Vec<usize>,
+            calls: usize,
+        }
+        impl CoordHttp for ScriptedHttp {
+            fn send(&mut self, method: &str, _: &str, _: Option<&Value>) -> Result<Reply> {
+                assert_eq!(method, "GET");
+                assert_eq!(
+                    self.lanes.lock().unwrap().len(),
+                    self.expected_lanes[self.calls]
+                );
+                self.calls += 1;
+                match self.replies.pop_front().unwrap() {
+                    Some(body) => Ok(Reply { status: 200, body }),
+                    None => Err(Error::rejected("synthetic read failure")),
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            dir.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        let binding: WorkspaceBinding = serde_json::from_value(json!({
+            "version": 1, "org": "example", "organization_id": "ws_fixture",
+            "endpoint": "https://example.test", "subject_id": "usr_fixture",
+            "issuer": "https://issuer.test",
+            "runner_id": "lri_00000000-0000-4000-8000-000000003199",
+            "agents": [], "connected": true, "lane_name": null,
+            "default_alias": null, "resume_operation": null,
+            "spawn_policy": {
+                "spawn_allowed": true,
+                "repos": [{"name": "example/widget", "path": "/absent"}],
+                "harnesses": ["omp"], "max_concurrent": 1
+            }
+        }))
+        .unwrap();
+        let b: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/agenticos/omp-review-role.json"
+        ))
+        .unwrap();
+        let a_id = "hla_00000000-0000-4000-8000-000000003198";
+        let b_id = b["assignment_id"].as_str().unwrap().to_string();
+        let mut a = b.clone();
+        a["assignment_id"] = json!(a_id);
+        a["state"] = json!("running");
+        a["claim_id"] = json!("hlc_00000000-0000-4000-8000-000000003198");
+        a["client_agent_id"] = json!("worker");
+        let owner = ReviewClaim {
+            generation: 1,
+            claim_id: "hlc_00000000-0000-4000-8000-000000003198".into(),
+        };
+        let lanes = Arc::new(Mutex::new(BTreeMap::from([(
+            a_id.to_string(),
+            owner.clone(),
+        )])));
+        let snapshot_lanes = Arc::clone(&lanes);
+        let terminal_lanes = Arc::clone(&lanes);
+        let runtime = EventRuntime {
+            send: Arc::new(|_, _| panic!("unexpected delivery")),
+            snapshot: Arc::new(move |_| {
+                let reviews = snapshot_lanes.lock().unwrap().clone();
+                RunnerRuntimeSnapshot {
+                    active_spawn_lanes: reviews.len() as u32,
+                    reviews,
+                    ..Default::default()
+                }
+            }),
+            spawn_worker: Arc::new(|_, _, _| panic!("unexpected spawn")),
+            resume_worker: Arc::new(|_, _, _, _, _| panic!("unexpected resume")),
+            on_kickoff: Arc::new(|_| panic!("unexpected kickoff")),
+            on_terminal: Arc::new(move |id, expected| {
+                let mut lanes = terminal_lanes.lock().unwrap();
+                if lanes.get(id) == expected {
+                    lanes.remove(id);
+                }
+            }),
+            notify: Arc::new(|| {}),
+        };
+        let fake = ScriptedHttp {
+            replies: [Some(b.clone()), Some(b.clone()), None, None].into(),
+            lanes: Arc::clone(&lanes),
+            expected_lanes: vec![1, 1, 0, 1],
+            calls: 0,
+        };
+        let mut coord = Coordinator::open(
+            fake,
+            "ws_fixture".into(),
+            dir.path().into(),
+            Some("usr_fixture".into()),
+            Some("https://issuer.test".into()),
+            String::new(),
+        )
+        .unwrap();
+        coord
+            .remember_discovered(&parse_assignment(&a).unwrap())
+            .unwrap();
+        let mut queue = load_inbox(dir.path(), &binding).unwrap();
+        assert!(record_event(
+            &mut queue,
+            json!({
+                "seq": 1, "type": "assignment_changed", "assignment_id": b_id,
+                "generation": 1, "state": "queued"
+            }),
+            1,
+            true
+        )
+        .unwrap());
+        atomic(&binding.inbox_path(dir.path()), &queue).unwrap();
+        let mut deliver = |_: &Kickoff| -> Result<Value> { panic!("unexpected delivery") };
+        let stop = AtomicBool::new(false);
+        assert!(process(
+            dir.path(),
+            &binding,
+            &mut coord,
+            &mut NoCalls,
+            &runtime,
+            &mut deliver,
+            &stop
+        )
+        .is_err());
+        assert_eq!(load_inbox(dir.path(), &binding).unwrap().entries.len(), 1);
+        assert_eq!(lanes.lock().unwrap().get(a_id), Some(&owner));
+
+        let mut queue = load_inbox(dir.path(), &binding).unwrap();
+        assert!(record_event(
+            &mut queue,
+            json!({
+                "seq": 2, "type": "assignment_changed", "assignment_id": a_id,
+                "generation": 1, "state": "cancelled"
+            }),
+            2,
+            true
+        )
+        .unwrap());
+        atomic(&binding.inbox_path(dir.path()), &queue).unwrap();
+        assert!(process(
+            dir.path(),
+            &binding,
+            &mut coord,
+            &mut NoCalls,
+            &runtime,
+            &mut deliver,
+            &stop
+        )
+        .is_err());
+        assert!(lanes.lock().unwrap().is_empty());
+        assert_eq!(load_inbox(dir.path(), &binding).unwrap().entries.len(), 2);
+        coord
+            .with_ledger(|ledger| {
+                let attempt = ledger
+                    .attempts
+                    .values()
+                    .find(|attempt| attempt.assignment_id.as_deref() == Some(a_id))
+                    .unwrap();
+                assert_eq!(attempt.state, "cancelled");
+                assert!(attempt.fenced);
+                Ok(())
+            })
+            .unwrap();
+
+        // Replaying the retained cancellation must not evict a newer owner.
+        let replacement = ReviewClaim {
+            generation: 2,
+            claim_id: "replacement".into(),
+        };
+        lanes
+            .lock()
+            .unwrap()
+            .insert(a_id.into(), replacement.clone());
+        assert!(process(
+            dir.path(),
+            &binding,
+            &mut coord,
+            &mut NoCalls,
+            &runtime,
+            &mut deliver,
+            &stop
+        )
+        .is_err());
+        assert_eq!(lanes.lock().unwrap().get(a_id), Some(&replacement));
+
+        // No ledger row exists for C. A stale queued GET must not recreate
+        // it when a later cancellation is already durably in the inbox.
+        let c_id = "hla_00000000-0000-4000-8000-000000003197";
+        let mut c = b.clone();
+        c["assignment_id"] = json!(c_id);
+        coord.http.replies.extend([Some(c), None]);
+        coord.http.expected_lanes.extend([1, 1]);
+        let mut queue = load_inbox(dir.path(), &binding).unwrap();
+        queue.entries.clear();
+        assert!(record_event(
+            &mut queue,
+            json!({
+                "seq": 3, "type": "assignment_changed", "assignment_id": c_id,
+                "generation": 1, "state": "queued"
+            }),
+            3,
+            true
+        )
+        .unwrap());
+        assert!(record_event(
+            &mut queue,
+            json!({
+                "seq": 4, "type": "assignment_changed", "assignment_id": c_id,
+                "generation": 1, "state": "cancelled"
+            }),
+            4,
+            true
+        )
+        .unwrap());
+        atomic(&binding.inbox_path(dir.path()), &queue).unwrap();
+        assert!(process(
+            dir.path(),
+            &binding,
+            &mut coord,
+            &mut NoCalls,
+            &runtime,
+            &mut deliver,
+            &stop
+        )
+        .is_err());
+        assert_eq!(load_inbox(dir.path(), &binding).unwrap().entries.len(), 1);
+        coord
+            .with_ledger(|ledger| {
+                assert!(!ledger
+                    .attempts
+                    .values()
+                    .any(|attempt| attempt.assignment_id.as_deref() == Some(c_id)));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn cad3199_terminal_events_revoke_exact_claim_without_readback() {
+        use std::cell::RefCell;
+        let id = "hla_test";
+        let successor = ReviewClaim {
+            generation: 3,
+            claim_id: "claim-3".into(),
+        };
+        for (generation, state, should_revoke) in [
+            (2, "cancelled", false),
+            (3, "cancelled", true),
+            (3, "result", true),
+            (4, "running", true),
+        ] {
+            let mut owners = BTreeMap::from([(id.to_string(), successor.clone())]);
+            let released = RefCell::new(Vec::new());
+            revoke_invalidated_review(
+                &json!({
+                    "type": "assignment_changed", "assignment_id": id,
+                    "generation": generation, "state": state
+                }),
+                &mut owners,
+                &|released_id, claim| {
+                    released
+                        .borrow_mut()
+                        .push((released_id.to_string(), claim.cloned()));
+                },
+            );
+            if should_revoke {
+                assert_eq!(
+                    *released.borrow(),
+                    vec![(id.to_string(), Some(successor.clone()))]
+                );
+                assert!(!owners.contains_key(id));
+            } else {
+                assert!(released.borrow().is_empty());
+                assert_eq!(owners.get(id), Some(&successor));
+            }
+        }
+    }
+
     #[test]
     fn a_replayed_event_changes_nothing() {
         let mut inbox = inbox(9);
@@ -1889,6 +2463,7 @@ mod record_event_tests {
             provider: "omp".into(),
             model: None,
             effort: None,
+            review_role: None,
             repo: "fav-limited/cadence".into(),
             profile_id: None,
             review_id: None,
