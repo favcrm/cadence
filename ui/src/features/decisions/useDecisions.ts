@@ -4,7 +4,7 @@ import { requestThreadReload, subscribeMasterChanged } from "../../lib/masterCha
 import { decideAccessRequest, type AccessOutcome, type AccessRequestDuration, type AccessRequestScope } from "../home/accessRequest";
 import { decideShareRequest, type ShareOutcome } from "../home/shareRequest";
 import { isBatchActive } from "./actionBatch";
-import { failureReason, hasPendingExternalUncertainty, isExternalToolDecision, outcomeOf, parseStagedList, type StagedOutcome, type StagedWrite } from "./stagedWrite";
+import { approvable, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, outcomeOf, parseStagedList, type StagedOutcome, type StagedWrite } from "./stagedWrite";
 import type { ReminderInput } from "./stagedWrite";
 
 /**
@@ -377,6 +377,7 @@ export function createDecisionsStore(
     // One decision at a time: a second click while one is in flight is dropped.
     if (current === undefined || current.status !== "pending") return "elsewhere";
     if (isExternalToolDecision(current) && (current.externalApprovalReceipts !== true || listSource?.rows !== state.rows || listSource.generation !== generation || !listSource.receipts)) return "unavailable";
+    if (verb === "approve" && current.customMcp?.activity?.priceReview !== undefined && (grant || !approvable(current))) return "unavailable";
     if (deciding() || hasPendingExternalUncertainty(current)) return "unconfirmed";
     if (state.attempts.get(id)?.phase === "unconfirmed") return "unconfirmed";
     setAttempt(id, { phase: "busy", verb, ...(verb === "approve" && current.kind === "reminder_propose" && reminder ? { reminder: { ...reminder } } : {}) });

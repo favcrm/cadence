@@ -1069,12 +1069,14 @@ function parseAgentKnowledgeProposeWrite(
 }
 
 /** Approve is offered only for a row whose whole request can be read. Deny is always safe. */
-export const approvable = (write: StagedWrite): boolean =>
-  (write.kind !== "cadence_cli" &&
+export function approvable(write: StagedWrite): boolean {
+  const prices = write.customMcp?.activity?.priceReview;
+  if (prices !== undefined) return prices !== null && prices.expiresAt * 1000 > Date.now();
+  return write.changesComplete || (write.kind !== "cadence_cli" &&
     write.kind !== "reminder_propose" &&
     write.kind !== "agent_profile_propose_create" &&
-    write.kind !== "agent_knowledge_propose_write") ||
-  write.changesComplete;
+    write.kind !== "agent_knowledge_propose_write");
+}
 
 /** One list row → a decision, or null when it is not one we can show. */
 export function parseStagedRow(row: unknown): StagedWrite | null {

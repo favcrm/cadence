@@ -3,7 +3,7 @@ import DrawerShell from "../app-shell/shared/DrawerShell";
 import { useWriteBlock } from "../auth/WriteGate";
 import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
-import { McpActivityAudit, McpActivityFields } from "./McpActivityDetail";
+import { McpActivityAudit, McpActivityFields, PriceComparison } from "./McpActivityDetail";
 import { mcpActivityTitle } from "./mcpActivity";
 import { ageText, approvable, askedBy, auditTime, externalToolReceipt, failureReason, hasPendingExternalUncertainty, isExternalToolDecision, isLegacyExternalRequest, isUncertain, isolate, knowledgeConflictChange, outcomeOf, reasonText, sentFields, stagedDomain, stagedDomainLabel, titleOf, visible, type StagedChange, type StagedDomain, type StagedWrite } from "./stagedWrite";
 import KnowledgeConflictCard from "./KnowledgeConflictCard";
@@ -179,7 +179,7 @@ function ApprovalsTab({
   const activity = mcp?.activity;
   const effectHeading = t(legacyReview ? "What was requested" : "What will happen");
   // Read-only activity normally uses the compact summary; some operations keep their argument list.
-  const showArguments = activity?.impact !== "Read only" || activity.showArguments === true;
+  const showArguments = activity?.priceReview === undefined && (activity?.impact !== "Read only" || activity.showArguments === true);
   const reviewBlocks = showArguments ? deriveReviewBlocks(write, { changes: shown, update }) : null;
   return (
     <div className="wi-panel dx-panel">
@@ -202,6 +202,7 @@ function ApprovalsTab({
             {notStarted && pending && write.result === null && <p className="rv-note m-0">{t("Nothing has run yet.")}</p>}
           </section>
           <McpActivityFields activity={activity} t={t} />
+          {activity && <PriceComparison activity={activity} pending={pending} t={t} />}
         </>
       )}
       {homeTool && !mcp && (
@@ -1729,7 +1730,7 @@ export default function StagedWriteDetail({
                 {showApprovalRefresh && approvalRefresh === "failed" && (
                   <CheckActionStatus purpose="request" onCheck={() => store.reloadDecisions()} returnFocusTo={approveButton} />
                 )}
-                {write.canAlwaysGrant && write.grantSuggestion && (
+                {activity?.priceReview === undefined && write.canAlwaysGrant && write.grantSuggestion && (
                   <button
                     type="button"
                     className="btn btn-sm"
@@ -1762,7 +1763,7 @@ export default function StagedWriteDetail({
                       knowledgeConflictChange(write) !== null
                         ? "Keep Old (Deny)"
                         : homeTool
-                          ? "Don’t allow"
+                          ? activity?.priceReview !== undefined ? "Reject" : "Don’t allow"
                           : "Deny",
                     )
                   )}
