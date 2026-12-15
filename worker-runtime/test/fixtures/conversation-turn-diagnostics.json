@@ -1,4 +1,5 @@
 {
+  "schemaRejection": { "pointer": "/name", "keyword": "required", "reasonCode": "d_req_name" },
   "toolFailure": {
     "events": [
       { "kind": "input", "at": null, "messageId": "operation-1", "settlement": { "outcome": "answered" } },

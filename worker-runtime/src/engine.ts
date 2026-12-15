@@ -4,7 +4,7 @@ import {
   type Extension,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { compile, type ValidationError } from "@earendil-works/pi-schema";
+import { compile, type ValidationError, type Validator } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
 import type {
   AppScope,
@@ -83,6 +83,11 @@ function invocation(
 
 const MAX_SCHEMA_ERRORS = 8;
 
+/** Use the same original-argument validation for execution and private diagnostics. */
+export function compileToolValidator(tool: RuntimeTool): Validator {
+  return compile(tool.parameters, { formats, unresolvedRefs: "reject" });
+}
+
 function formatValidationPath(pointer: string): string {
   if (!pointer) return "root";
   return pointer
@@ -111,7 +116,7 @@ function registration(
   resolveApp: AppScopeResolver | undefined,
   acceptsImages: boolean,
 ): ToolRegistration {
-  let validator: ReturnType<typeof compile> | undefined;
+  let validator: Validator | undefined;
   return {
     name: tool.name,
     description: tool.description,
@@ -121,7 +126,7 @@ function registration(
     prepareArguments(input) {
       // Pi coerces arguments after this hook; enforce the host's original
       // schema before a value such as a fractional revision can be changed.
-      validator ??= compile(tool.parameters, { formats, unresolvedRefs: "reject" });
+      validator ??= compileToolValidator(tool);
       const result = validator.validate(input);
       if (!result.ok)
         throw new Error(formatSchemaValidationError(tool.name, result.errors));

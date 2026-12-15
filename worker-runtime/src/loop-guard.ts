@@ -10,7 +10,9 @@ import {
   type Extension,
   type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
-import { HOST_TOOL_FAILURE_REASON_KEY, type RuntimeTools } from "./contract.ts";
+import type { Validator } from "@earendil-works/pi-schema";
+import { HOST_TOOL_FAILURE_REASON_KEY, isToolFailureReasonCode, type RuntimeTool, type RuntimeTools } from "./contract.ts";
+import { compileToolValidator } from "./engine.ts";
 
 export const DEFAULT_LOOP_GUARD_LIMIT = 4;
 export const DEFAULT_ERROR_LOOP_LIMIT = 3;
@@ -257,9 +259,31 @@ function retryInvalidInputOnce(names: ReadonlySet<string>) {
  */
 export function loopGuardExtension(guard: LoopGuard, groups: readonly RuntimeTools[] = []): Extension {
   const bounded = new Set<string>();
+  const reasonTools = new Map<string, RuntimeTool>();
+  const validators = new Map<string, Validator>();
   for (const group of groups)
-    for (const tool of group.tools ?? [])
+    for (const tool of group.tools ?? []) {
       if (tool.retryInvalidInputOnce) bounded.add(tool.name);
+      if (tool.schemaFailureReason) reasonTools.set(tool.name, tool);
+    }
+  function schemaReason(name: string, input: unknown): string {
+    const tool = reasonTools.get(name);
+    if (!tool?.schemaFailureReason) return "invalid_input";
+    try {
+      let validator = validators.get(name);
+      if (!validator) {
+        validator = compileToolValidator(tool);
+        validators.set(name, validator);
+      }
+      const validation = validator.validate(input);
+      const error = validation.ok ? undefined : validation.errors[0];
+      if (!error) return "invalid_input";
+      const reason = tool.schemaFailureReason(error.path, error.keyword);
+      return isToolFailureReasonCode(reason) ? reason : "invalid_input";
+    } catch {
+      return "invalid_input";
+    }
+  }
   return {
     name: "hosted-loop-guard",
     hooks: [
@@ -273,7 +297,7 @@ export function loopGuardExtension(guard: LoopGuard, groups: readonly RuntimeToo
           // that typed engine diagnostic, never text or model-supplied values.
           const tagged =
             result.isError && schemaRejected(result.diagnostics)
-              ? { ...result, details: { [HOST_TOOL_FAILURE_REASON_KEY]: "invalid_input" } }
+              ? { ...result, details: { [HOST_TOOL_FAILURE_REASON_KEY]: schemaReason(call.name, call.arguments) } }
               : undefined;
           const outcome = guard.recordResult(api.conversationId, call.name, result);
           if (!outcome.warn) return tagged;

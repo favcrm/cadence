@@ -134,6 +134,8 @@ export interface RuntimeTool<Input = unknown> {
     readonly executionMode?: "parallel" | "sequential";
     /** Stop after two schema-rejected rounds for this tool without a clean success in between. */
     readonly retryInvalidInputOnce?: true;
+    /** Map the first schema error's original JSON pointer and keyword to a private failure reason code. */
+    readonly schemaFailureReason?: (path: string, keyword: string) => string | undefined;
     execute(input: Input, invocation: ToolInvocation, context: ToolContext): Promise<ToolResult>;
 }
 /**

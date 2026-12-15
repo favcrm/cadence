@@ -55984,6 +55984,9 @@ function invocation(api, app) {
   };
 }
 var MAX_SCHEMA_ERRORS = 8;
+function compileToolValidator(tool) {
+  return compile(tool.parameters, { formats, unresolvedRefs: "reject" });
+}
 function formatValidationPath2(pointer) {
   if (!pointer)
     return "root";
@@ -56002,7 +56005,7 @@ function registration(tool, authority, resolveApp, acceptsImages) {
     ...tool.replay === undefined ? {} : { replay: tool.replay },
     executionMode: tool.executionMode ?? "sequential",
     prepareArguments(input) {
-      validator ??= compile(tool.parameters, { formats, unresolvedRefs: "reject" });
+      validator ??= compileToolValidator(tool);
       const result = validator.validate(input);
       if (!result.ok)
         throw new Error(formatSchemaValidationError(tool.name, result.errors));
@@ -56263,10 +56266,35 @@ function retryInvalidInputOnce(names) {
 }
 function loopGuardExtension(guard, groups = []) {
   const bounded = new Set;
+  const reasonTools = new Map;
+  const validators = new Map;
   for (const group of groups)
-    for (const tool of group.tools ?? [])
+    for (const tool of group.tools ?? []) {
       if (tool.retryInvalidInputOnce)
         bounded.add(tool.name);
+      if (tool.schemaFailureReason)
+        reasonTools.set(tool.name, tool);
+    }
+  function schemaReason(name, input) {
+    const tool = reasonTools.get(name);
+    if (!tool?.schemaFailureReason)
+      return "invalid_input";
+    try {
+      let validator = validators.get(name);
+      if (!validator) {
+        validator = compileToolValidator(tool);
+        validators.set(name, validator);
+      }
+      const validation = validator.validate(input);
+      const error = validation.ok ? undefined : validation.errors[0];
+      if (!error)
+        return "invalid_input";
+      const reason = tool.schemaFailureReason(error.path, error.keyword);
+      return isToolFailureReasonCode(reason) ? reason : "invalid_input";
+    } catch {
+      return "invalid_input";
+    }
+  }
   return {
     name: "hosted-loop-guard",
     hooks: [
@@ -56276,7 +56304,7 @@ function loopGuardExtension(guard, groups = []) {
           return block ? { block } : undefined;
         },
         afterTool: (call, result, api) => {
-          const tagged = result.isError && schemaRejected(result.diagnostics) ? { ...result, details: { [HOST_TOOL_FAILURE_REASON_KEY]: "invalid_input" } } : undefined;
+          const tagged = result.isError && schemaRejected(result.diagnostics) ? { ...result, details: { [HOST_TOOL_FAILURE_REASON_KEY]: schemaReason(call.name, call.arguments) } } : undefined;
           const outcome = guard.recordResult(api.conversationId, call.name, result);
           if (!outcome.warn)
             return tagged;

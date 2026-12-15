@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { answer, chunk, cleanups, session } from "./support/hosted-session.ts";
+import fixture from "./fixtures/conversation-turn-diagnostics.json";
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -147,6 +148,7 @@ it("retains schema rejection reasons and stops a second invalid round even along
   let turn = "failed";
   let before = 0;
   const saved: unknown[] = [];
+  const mappedErrors: Array<[string, string]> = [];
   const run = await session(
     (requests) => {
       switch (requests.length - before) {
@@ -177,6 +179,11 @@ it("retains schema rejection reasons and stops a second invalid round even along
               description: "Save a synthetic draft.",
               retryInvalidInputOnce: true,
               parameters: renderParameters,
+              schemaFailureReason(path, keyword) {
+                mappedErrors.push([path, keyword]);
+                const mapping = fixture.schemaRejection;
+                return path === mapping.pointer && keyword === mapping.keyword ? mapping.reasonCode : undefined;
+              },
               async execute(input: unknown) {
                 saved.push(input);
                 return { output: [{ type: "text", text: "Saved." }] };
@@ -212,13 +219,14 @@ it("retains schema rejection reasons and stops a second invalid round even along
   const results = page?.events.filter((event) => event.kind === "tool_result") ?? [];
   expect(Object.fromEntries(results.map((event) => [event.toolUseId, [event.outcome, event.reasonCode]])))
     .toEqual({
-      "failed-missing-name": ["error", "invalid_input"],
+      "failed-missing-name": ["error", "d_req_name"],
       "failed-lookup": ["error", "attachment_not_found"],
       "failed-correction": ["error", "invalid_input"],
       "failed-side-read": ["ok", undefined],
     });
-  expect(JSON.stringify(page)).not.toMatch(/Synthetic|synthetic\.html|declared schema/);
-  expect(JSON.stringify(run.requests[2]?.input)).not.toMatch(/cadenceHostReasonCode|attachment_not_found/);
+  expect(mappedErrors).toEqual([["/name", "required"], ["/title", "required"]]);
+  expect(JSON.stringify(page)).not.toMatch(/Synthetic|synthetic\.html|declared schema|\/name|\/title|required/);
+  expect(JSON.stringify(run.requests[2]?.input)).not.toMatch(/cadenceHostReasonCode|attachment_not_found|d_req_name/);
 
   // A new user input gets its own correction, even after the first turn ends on a refusal.
   turn = "corrected";
@@ -226,7 +234,69 @@ it("retains schema rejection reasons and stops a second invalid round even along
   await (await run.submit("Try a new draft, with a correction.")).wait(BACKGROUND_CONTEXT);
   expect(run.requests).toHaveLength(before + 4);
   expect(saved).toEqual([{ name: "synthetic.html", title: "Synthetic" }]);
+  expect(mappedErrors).toEqual([["/name", "required"], ["/title", "required"], ["/name", "required"]]);
 });
+
+it.each(["mapped", "undefined", "invalid", "oversized", "throws", "absent"] as const)(
+  "projects only valid mapped schema reasons and preserves handler outcomes (%s)",
+  async (scenario) => {
+    const mappedErrors: Array<[string, string]> = [];
+    const run = await session(
+      (requests) => {
+        switch (requests.length) {
+          case 1:
+            return toolCallResponse("invalid", "render", { "a/b~c": 42, privateValue: "SECRET_INPUT" });
+          case 2:
+            return toolCallResponse("success", "render", { "a/b~c": "ok" });
+          case 3:
+            return toolCallResponse("handler", "render", { "a/b~c": "fail" });
+          default:
+            return answer("Finished.");
+        }
+      },
+      { tools: [{ name: "fixture", tools: [{
+        name: "render",
+        description: "Synthetic renderer.",
+        parameters: {
+          type: "object",
+          properties: { "a/b~c": { type: "string" }, privateValue: { type: "string" } },
+          required: ["a/b~c"],
+        },
+        ...(scenario === "absent" ? {} : {
+          schemaFailureReason(path: string, keyword: string) {
+            mappedErrors.push([path, keyword]);
+            if (scenario === "throws") throw new Error("SECRET_MAPPER_MESSAGE");
+            if (scenario === "invalid") return "Invalid reason";
+            if (scenario === "oversized") return "a".repeat(49);
+            return scenario === "mapped" ? "schema_type_mismatch" : undefined;
+          },
+        }),
+        async execute(input: { "a/b~c": string }) {
+          return input["a/b~c"] === "fail"
+            ? { isError: true, reasonCode: "handler_failure" }
+            : { reasonCode: "ignored_success", output: [{ type: "text" as const, text: "Saved." }] };
+        },
+      }] }] },
+    );
+
+    await (await run.submit("Render the fixture.")).wait(BACKGROUND_CONTEXT);
+    const summary = run.hosted.sessionSummary();
+    if (summary.state !== "observed") throw new Error("missing diagnostic generation");
+    const page = run.diagnosticsReconstructed(summary.session.sessionId);
+    const results = page?.events.filter((event) => event.kind === "tool_result") ?? [];
+    expect(Object.fromEntries(results.map((event) => [event.toolUseId, [event.outcome, event.reasonCode]])))
+      .toEqual({
+        invalid: ["error", scenario === "mapped" ? "schema_type_mismatch" : "invalid_input"],
+        success: ["ok", undefined],
+        handler: ["error", "handler_failure"],
+      });
+    expect(mappedErrors).toEqual(scenario === "absent" ? [] : [["/a~1b~0c", "type"]]);
+    expect(JSON.stringify(page)).not.toMatch(/SECRET_INPUT|SECRET_MAPPER_MESSAGE|privateValue|a~1b~0c|declared schema/);
+    expect(JSON.stringify(run.requests.at(-1)?.input)).not.toMatch(
+      /cadenceHostReasonCode|schema_type_mismatch|handler_failure|SECRET_MAPPER_MESSAGE/,
+    );
+  },
+);
 
 it.each(["mixed", "handler"] as const)("bounds schema-rejected rounds without counting handler errors (%s)", async (scenario) => {
   const saved: string[] = [];
