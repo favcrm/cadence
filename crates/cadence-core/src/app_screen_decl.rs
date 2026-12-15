@@ -189,7 +189,7 @@ pub use operation::ScreenOperation;
 use views::validate_views;
 #[allow(unused_imports)]
 pub use views::{
-    MAX_VIEW_PARAM_VALUE, MAX_VIEW_PARAMS, MAX_VIEWS, ScreenView, ScreenViewCard,
+    MAX_VIEW_PARAM_VALUE, MAX_VIEW_PARAMS, MAX_VIEWS, OptionLabelMap, ScreenView, ScreenViewCard,
     ScreenViewCardAction, ScreenViewCardActionRun, ScreenViewCardActionStyle, ScreenViewCardField,
     ScreenViewCardIcon, ScreenViewParam, ScreenViewParamType, valid_view_param_name,
     valid_view_param_value,
