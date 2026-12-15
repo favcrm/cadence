@@ -1807,17 +1807,30 @@ listStatus = 200;
   actions = [priceAction(validUntil, prices)];
   {
     const w = await render();
+    assert(!labelled(w.host, "Quick preview"), "Home opens the actual price comparison, never a second raw approval path");
     await click(w.cards()[0]?.querySelector(".todo-hit"));
     const d = drawerEl()!;
     const comparison = d.querySelector("table");
     assert(comparison?.querySelectorAll("tbody tr").length === 3 && text(comparison).includes("220.00") && text(comparison).includes("396.00"), "a single review shows both SKUs and the changed tier");
     assert(!d.querySelector('[aria-label="Arguments"]') && text(d.querySelector("details")).includes("price-review-key"), "broker fields stay in technical disclosure");
     assert(labelled(d, "Apply prices") && labelled(d, "Reject") && !labelled(d, "Allow once") && !sent(), "live action is distinct and opening it cannot apply");
+    decideThrows[price.id] = true;
+    await click(labelled(d, "Apply prices"));
+    delete decideThrows[price.id];
+    await settle(() => assert(labelled(d, "Check again"), "a lost reply requires a status check"));
+    const reads = listCalls;
+    await click(labelled(d, "Check again"));
+    await settle(() => assert(listCalls > reads && labelled(d, "Check again") && text(d).includes("may already have gone through"), "a pending read cannot resolve a lost live price approval"));
+    assert(!labelled(d, "Apply prices") && !text(d).includes("Nothing has run yet") && sent() === 1, "no reapproval or false reassurance while pending");
+    actions = [{ ...priceAction(validUntil, prices), status: "approved", decidedAt: Date.now(), result: { ok: true } }];
+    await click(labelled(d, "Check again"));
+    await settle(() => assert(!drawerEl() && sent() === 1, "a terminal receipt settles without another approval"));
     await w.done();
   }
   for (const row of [priceAction(1, prices), priceAction(validUntil, [...prices, prices[0]]), priceAction(validUntil, [...prices, ["hidden"]])]) {
     actions = [row];
     const w = await render();
+    assert(!labelled(w.host, "Quick preview"), "invalid or expired prices cannot expose a quick approval");
     await click(w.cards()[0]?.querySelector(".todo-hit"));
     assert(text(drawerEl()).includes("new preview") && labelled(drawerEl()!, "Apply prices")?.getAttribute("aria-disabled") === "true", "expired or incomplete price comparisons cannot be approved");
     assert(await homeDecisions.decide(row.id, "approve") === "unavailable" && !sent(), "no alternate approval through the shared store");

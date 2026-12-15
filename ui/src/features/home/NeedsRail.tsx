@@ -1093,7 +1093,8 @@ export default function NeedsRail({
     const renderApprovalItem = (item: UnifiedTodoItem | DeliveryCard) => {
       if (item.kind === "need" && item.need.action.type === "staged") {
         const write = stagedById.get(item.need.action.id);
-        if (write) {
+        // Live prices require the full comparison, never the generic Quick preview action.
+        if (write && write.customMcp?.activity?.priceReview === undefined) {
           return (
             <StagedApprovalCard
               key={item.key}

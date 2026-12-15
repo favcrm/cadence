@@ -638,8 +638,12 @@ export function createDecisionsStore(
     if (row === undefined) return "unconfirmed";
     if (row.status === "pending" && isExternalToolDecision(row)) {
       if (hasPendingExternalUncertainty(row)) return "unconfirmed";
-      // A request may still arrive later; the server fence prevents provider replay.
-      if (state.attempts.get(id)?.phase === "unconfirmed" && (!listSource.receipts || row.externalApprovalReceipts !== true)) return "unconfirmed";
+      const attempt = state.attempts.get(id);
+      if (attempt?.phase === "unconfirmed") {
+        // A replay fence cannot prove a live price approval isn't still in flight.
+        if (attempt.verb === "approve" && row.customMcp?.activity?.priceReview !== undefined) return "unconfirmed";
+        if (!listSource.receipts || row.externalApprovalReceipts !== true) return "unconfirmed";
+      }
     }
     if (row.status === "pending") {
       const attempts = new Map(state.attempts);
