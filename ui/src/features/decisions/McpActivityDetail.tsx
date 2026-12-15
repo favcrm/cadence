@@ -1,7 +1,39 @@
 import { mcpFieldValue, type McpActivity } from "./mcpActivity";
-import { auditTime, isolate, type StagedWrite } from "./stagedWrite";
+import { auditTime, isolate, visible, type StagedWrite } from "./stagedWrite";
 
 type Say = (english: string) => string;
+
+const priceLabels = { RETAIL: "Retail", BRONZE: "Bronze", SILVER: "Silver", GOLD: "Gold" };
+
+export function PriceComparison({ activity, pending, t }: { activity: McpActivity; pending: boolean; t: Say }) {
+  const review = activity.priceReview;
+  if (review === undefined) return null;
+  if (!review) return <p className="issue-peek-note warn" role="alert">{t("Incomplete price review. Ask Atlas for a new preview.")}</p>;
+  const label = t("Price changes (HKD)");
+  return (
+    <>
+      {pending && review.expiresAt * 1000 <= Date.now() && (
+        <p className="issue-peek-note warn" role="alert">{t("This price review expired. Ask Atlas for a new preview.")}</p>
+      )}
+      <div className="dx-price-review" role="region" aria-label={label} tabIndex={0}>
+        <table>
+          <caption>{label}</caption>
+          <thead><tr><th scope="col">{t("SKU")}</th><th scope="col">{t("Price")}</th><th scope="col">{t("Current price")}</th><th scope="col">{t("Proposed price")}</th></tr></thead>
+          <tbody>
+            {review.changes.map(([sku, tier, before, after]) => (
+              <tr key={`${sku}:${tier}`}>
+                <th scope="row"><bdi>{isolate(visible(sku))}</bdi></th>
+                <td>{t(priceLabels[tier])}</td>
+                <td>{before === null ? t("Unset") : (before / 100).toFixed(2)}</td>
+                <td><strong>{(after / 100).toFixed(2)}</strong></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
 
 export function McpActivityFields({ activity, t }: { activity?: McpActivity; t: Say }) {
   if (!activity?.fields.length) return null;

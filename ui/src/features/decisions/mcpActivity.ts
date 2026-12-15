@@ -2,6 +2,32 @@ type Say = (english: string) => string;
 type Args = Record<string, unknown>;
 
 type Field = { label: string; value: string; translate?: true; showLabel?: true };
+type PriceChange = [sku: string, tier: "RETAIL" | "BRONZE" | "SILVER" | "GOLD", before: number | null, after: number];
+type PriceReview = { changes: PriceChange[]; expiresAt: number };
+
+function priceReview(args: Args, input: Args | null): PriceReview | null {
+  if (!input || Object.keys(input).length !== 3 || Object.keys(args).length !== 3 ||
+    typeof args.idempotency_key !== "string" || !/^[a-zA-Z0-9._:-]{8,160}$/.test(args.idempotency_key) ||
+    typeof input.digest !== "string" || !/^[a-f0-9]{64}$/.test(input.digest) ||
+    typeof input.expiresAt !== "number" || !Number.isSafeInteger(input.expiresAt) ||
+    !Array.isArray(input.changes) || !input.changes.length || input.changes.length > 400) return null;
+  const seen = new Set<string>();
+  const skus = new Set<string>();
+  const changes: PriceChange[] = [];
+  for (const cell of input.changes) {
+    if (!Array.isArray(cell) || cell.length !== 4) return null;
+    const [sku, tier, before, after] = cell;
+    if (typeof sku !== "string" || !sku || sku.length > 120 || sku.trim() !== sku || /[\p{Cc}\p{Cf}]/u.test(sku) ||
+      (tier !== "RETAIL" && tier !== "BRONZE" && tier !== "SILVER" && tier !== "GOLD") ||
+      (before === null ? tier === "RETAIL" : !Number.isSafeInteger(before) || before < 0) ||
+      !Number.isSafeInteger(after) || after <= 0 || after > 100_000_000 || before === after || seen.has(`${sku}:${tier}`)) return null;
+    skus.add(sku);
+    seen.add(`${sku}:${tier}`);
+    changes.push([sku, tier, before, after]);
+  }
+  return skus.size <= 100 ? { changes, expiresAt: input.expiresAt } : null;
+}
+
 export interface McpActivity {
   operation: string | null;
   title?: string;
@@ -10,6 +36,8 @@ export interface McpActivity {
   success?: string;
   completedLabel?: string;
   approveLabel?: string;
+  /** Absent for other operations; null means the exact review cannot be shown. */
+  priceReview?: PriceReview | null;
   showArguments?: true;
   fields: Field[];
 }
@@ -34,6 +62,15 @@ export function describeMcpActivity(host: string, tool: string, args: Args, visi
       impact: "Read only",
       effect: "Lists available merchant tools without running any of them.",
       showArguments: true,
+    };
+  }
+  if (host === "emw-mcp.simplebuild.site" && tool === "execute_tool" && operation === "catalog.pricing.apply") {
+    const review = priceReview(args, input);
+    return {
+      operation, fields, priceReview: review,
+      title: "Review price changes", impact: "Live prices", approveLabel: "Apply prices",
+      effect: "Approval updates the live prices below immediately. No second approval is needed in EMW.",
+      success: "EMW applied the approved price changes.", completedLabel: "Prices updated",
     };
   }
   if (host !== "emw-mcp.simplebuild.site" || !input) return broker ? { operation, fields } : undefined;
@@ -73,8 +110,8 @@ export function describeMcpActivity(host: string, tool: string, args: Args, visi
       if (input.mode === "rows" && Array.isArray(input.rows)) {
         quantity("Rows", input.rows.length);
         return {
-          ...describe("Stage catalogue spreadsheet", "Stages review", "Stages the supplied rows for review. No live prices or stock are updated.", "The rows were staged for review. Review them in EMW before applying any changes.", "Draft created"),
-          approveLabel: "Stage draft",
+          ...describe("Create a catalogue draft", "Draft only", "Creates a draft for review in EMW. No live prices or stock are updated.", "The draft was created. Review it in EMW before applying any changes.", "Draft created"),
+          approveLabel: "Create draft",
         };
       }
       return describe("Stage catalogue spreadsheet", "Does not apply changes", "The tool prepares an upload or stages rows for review. It does not apply prices or stock.");

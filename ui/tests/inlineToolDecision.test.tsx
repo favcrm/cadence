@@ -130,7 +130,7 @@ const button = (host: Element, label: string) => Array.from(host.querySelectorAl
 async function click(el: Element | undefined | null, quick = false) {
   assert(el, "click target exists");
   const label = text(el);
-  if (!quick && (label === "Approve" || label === "Always allow" || label === "Stage draft")) await arm();
+  if (!quick && (label === "Approve" || label === "Always allow" || label === "Create draft" || label === "Apply prices")) await arm();
   await React.act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 } as any)); });
   await flush();
 }
@@ -232,14 +232,14 @@ rows = [{ ...stageRow, input: {
 } }];
 const refreshStore = createDecisionsStore("refresh-blocked");
 ({ host, root } = await mount(true, "en", "refresh-blocked", refreshStore));
-await settle(() => assert(button(host, "Stage draft") && text(host).includes("No live prices or stock are updated."), "the inline request describes staging before approval"));
+await settle(() => assert(button(host, "Create draft") && text(host).includes("No live prices or stock are updated."), "the inline request describes staging before approval"));
 assert(text(host).includes("EMW Wines · emw-mcp.simplebuild.site"), "staging shows the selected connection as well as its host");
 holdRead = true;
 let refreshing!: ReturnType<typeof refreshStore.reloadDecisions>;
 await React.act(async () => { refreshing = refreshStore.reloadDecisions(); });
 await settle(() => assert(releaseRead, "the ambient read is pending"));
-await click(button(host, "Stage draft"));
-assert(text(host).includes("Refreshing request…") && button(host, "Stage draft")?.getAttribute("aria-disabled") === "true" && calls.length === 0, "the pending read explains why approval is paused");
+await click(button(host, "Create draft"));
+assert(text(host).includes("Refreshing request…") && button(host, "Create draft")?.getAttribute("aria-disabled") === "true" && calls.length === 0, "the pending read explains why approval is paused");
 await React.act(async () => { releaseRead?.(); await refreshing; });
 releaseRead = undefined;
 assert(calls.length === 0, "finishing the read never replays the click");
@@ -248,11 +248,30 @@ await React.act(async () => { await refreshStore.reloadDecisions(); });
 assert(text(host).includes("No decision was sent.") && button(host, "Refresh request"), "a failed inline refresh offers a read-only retry");
 readStatus = 200;
 await click(button(host, "Refresh request"));
-await settle(() => assert(button(host, "Stage draft") && !button(host, "Refresh request") && !text(host).includes("No decision was sent.") && !button(host, "Stage draft")?.hasAttribute("aria-disabled"), "the retry clears the stale warning and restores approval"));
+await settle(() => assert(button(host, "Create draft") && !button(host, "Refresh request") && !text(host).includes("No decision was sent.") && !button(host, "Create draft")?.hasAttribute("aria-disabled"), "the retry clears the stale warning and restores approval"));
 assert(calls.length === 0, "retry sends no decision");
-await click(button(host, "Stage draft"));
+await click(button(host, "Create draft"));
 await settle(() => assert(text(host).includes("Draft created") && !text(host).includes("Applied"), "a new explicit decision shows the draft receipt, not a live update"));
 assert(calls.join("|") === "approve:refresh-blocked", "the explicit decision sends exactly once");
+await React.act(async () => { root.unmount(); });
+
+const liveRow = mcpRow("live-prices");
+calls.length = 0;
+rows = [{ ...liveRow, input: {
+  ...liveRow.input, connection_name: "EMW Wines", endpoint_host: "emw-mcp.simplebuild.site", tool: "execute_tool",
+  args: JSON.stringify({ tool_id: "catalog.pricing.apply", idempotency_key: "price-review-001", input: {
+    digest: "a".repeat(64), expiresAt: Math.floor(Date.now() / 1000) + 1800,
+    changes: [["A-1", "RETAIL", 23800, 23900], ["A-1", "BRONZE", null, 22100], ["B-2", "RETAIL", 39500, 39650]],
+  } }),
+} }];
+({ host, root } = await mount(true, "en", "live-prices"));
+await settle(() => assert(button(host, "Apply prices"), "the owner can apply the batch in one decision"));
+const comparison = host.querySelector("table");
+assert(comparison?.querySelectorAll("tbody tr").length === 3 && text(comparison).includes("Unset") && text(comparison).includes("396.50"), "all prices including unset tiers and cents are shown");
+assert(!button(host, "Always allow") && !button(host, "Create draft") && !host.querySelector("details[open]"), "no standing shortcut or draft confusion");
+await click(button(host, "Apply prices"));
+await settle(() => assert(text(host).includes("Prices updated"), "an acknowledged execution has a price-specific receipt"));
+assert(calls.join("|") === "approve:live-prices", "one decision covers both SKUs and the tier");
 await React.act(async () => { root.unmount(); });
 
 calls.length = 0; rows = [mcpRow("resolved-by-refresh")];
