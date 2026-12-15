@@ -877,6 +877,37 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
     );
   };
 
+  const personalReminder = c.personalAssistant && activeRoutine?.target_kind === "reminder";
+  const reminderDetails = activeRoutine?.target_kind === "reminder" && (
+    <div className="space-y-3">
+      <ReminderControls
+        routine={canMutate ? activeRoutine : null}
+        refreshing={detailRefreshing || detailRefreshFailed}
+        onChange={(routine, action) => {
+          detailGeneration.current++;
+          if (routine && action === "repeat") {
+            if (routine.id !== activeRoutine.id) setRoutines((items) => items ? [...items.filter((item) => item.id !== routine.id), routine] : [routine]);
+          } else if (routine) {
+            setDetail(routine);
+            setRoutines((items) => items?.map((item) => item.id === routine.id ? routine : item) ?? null);
+          }
+          setDetailRefreshing(true);
+          setDetailRefresh((n) => n + 1);
+        }}
+      >
+        <p className="text-base font-medium whitespace-pre-wrap break-words">{activeRoutine.reminder_text}</p>
+        {personalReminder && activeRoutine.last_run_state && (
+          <p className="text-secondary text-ink-400">{t("Last outcome")}: {t(reminderOutcome(activeRoutine.last_run_state))}</p>
+        )}
+      </ReminderControls>
+      {activeRoutine.reminder_state && (activeRoutine.reminder_state === "posting" || detailRefreshFailed) && <button type="button" className="lnk" disabled={detailRefreshing} onClick={() => {
+        detailGeneration.current++;
+        setDetailRefreshing(true);
+        setDetailRefresh((n) => n + 1);
+      }}>{t("Check status")}</button>}
+    </div>
+  );
+
   const drawerMenu: DrawerMenuItem[] =
     activeRoutine && canMutate && !activeRoutine.reminder_state && !(activeRoutine.target_kind === "reminder" && ((isEventReminder(activeRoutine) && activeRoutine.event_state !== "waiting") || (activeRoutine.once_at && activeRoutine.next_due_at == null)))
       ? [
@@ -1711,7 +1742,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
               ) : undefined
             ) : undefined
           }
-          tabs={[
+          tabs={personalReminder ? undefined : [
             {
               id: "overview",
               label: t("Overview"),
@@ -1719,23 +1750,7 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
                 <div className="rtn-drawer-form">
                   <div className="rtn-card-box">
                     <span className="slabel">{t(activeRoutine.target_kind === "reminder" ? "Reminder" : "What runs")}</span>
-                    {activeRoutine.target_kind === "reminder" && <p className="text-label whitespace-pre-wrap break-words">{activeRoutine.reminder_text}</p>}
-                    {canMutate && activeRoutine.reminder_state && <ReminderControls routine={activeRoutine} refreshing={detailRefreshing || detailRefreshFailed} onChange={(routine, action) => {
-                      detailGeneration.current++;
-                      if (routine && action === "repeat") {
-                        if (routine.id !== activeRoutine.id) setRoutines((items) => items ? [...items.filter((item) => item.id !== routine.id), routine] : [routine]);
-                      } else if (routine) {
-                        setDetail(routine);
-                        setRoutines((items) => items?.map((item) => item.id === routine.id ? routine : item) ?? null);
-                      }
-                      setDetailRefreshing(true);
-                      setDetailRefresh((n) => n + 1);
-                    }} />}
-                    {activeRoutine.reminder_state && (activeRoutine.reminder_state === "posting" || detailRefreshFailed) && <button type="button" className="lnk" disabled={detailRefreshing} onClick={() => {
-                      detailGeneration.current++;
-                      setDetailRefreshing(true);
-                      setDetailRefresh((n) => n + 1);
-                    }}>{t("Check status")}</button>}
+                    {reminderDetails}
                     {activeRoutine.markdown_path && (
                       <dl className="space-y-1">
                         <div className="rtn-kv">
@@ -2220,7 +2235,9 @@ export default function RoutinesTab({ c }: { c: TabContext }) {
               ),
             },
           ]}
-        />
+        >
+          {personalReminder && reminderDetails}
+        </DrawerShell>
       )}
     </div>
   );
