@@ -104,15 +104,15 @@ const row = (status: string, result: Record<string, unknown> | undefined = undef
     input: { app: "crm", subject: "Add customer Northwind", operation: "records.create", args: '{"name":"Northwind","email":""}' },
   })!;
 
-function sourceWith(rows: StagedWrite[]): StagedSource {
-  const state = { phase: "ready", rows, pending: rows.filter((r) => r.status === "pending"), decided: [], attempts: new Map(), notice: null } as unknown as DecisionsState;
+function sourceWith(rows: StagedWrite[], pending = rows.filter((r) => r.status === "pending")): StagedSource {
+  const state = { phase: "ready", rows, pending, decided: [], attempts: new Map(), notice: null } as unknown as DecisionsState;
   return { subscribe: () => () => {}, currentDecisions: () => state, requestReview: () => {}, checkDecision: async () => "unconfirmed" };
 }
-const renderCards = (rows: StagedWrite[]): string =>
+const renderCards = (rows: StagedWrite[], pending?: StagedWrite[]): string =>
   renderToStaticMarkup(
     createElement(
       StagedSourceContext.Provider,
-      { value: sourceWith(rows) },
+      { value: sourceWith(rows, pending) },
       createElement(TurnStagedCards, { toolEntries: [result(`{"staged":true,"action_id":"${ID}"}`)], density: "full" }),
     ),
   );
@@ -233,10 +233,13 @@ check(
       input: { expiresAt: 1, digest: "d".repeat(64), changes: [["AC01-2015", "BRONZE", 22000, 22100]] } }) };
   const row = { id: ID, tool: "custom_mcp_effect", externalApprovalReceipts: true, createdAt: 1, input };
   const expired = parseStagedRow({ ...row, status: "pending" })!;
-  const html = renderToStaticMarkup(createElement(HomeTurnStagedCards, { toolEntries: [], density: "full", source: sourceWith([expired]), tools: [expired], streaming: false }));
+  const html = renderToStaticMarkup(createElement(HomeTurnStagedCards, { toolEntries: [], density: "full", source: sourceWith([expired], []), tools: [expired], streaming: false }));
   check(html.includes("Preview expired") && html.includes("AC01-2015") && !/execute_tool|Needs approval/.test(html), "expired chat card identifies its SKU and never asks for approval");
-  const app = renderCards([expired]);
+  const app = renderCards([expired], []);
   check(app.includes("Preview expired") && !/data-staged-review|price-chat|execute_tool/.test(app), "an expired app card cannot intercept navigation to a pending decision");
+  const incomplete = parseStagedRow({ ...row, status: "pending", input: { ...input, args: JSON.stringify({ tool_id: "catalog.pricing.apply", input: { changes: [] } }) } })!;
+  const rejectOnly = renderCards([incomplete]);
+  check(rejectOnly.includes("data-staged-review") && rejectOnly.includes("Incomplete price review") && !rejectOnly.includes("Apply prices"), "the shortcut reaches a reject-only request without offering to apply it");
   const source = sourceWith([expired]);
   const snapshot = source.currentDecisions();
   const checking = { ...source, currentDecisions: () => ({ ...snapshot, attempts: new Map([[ID, { phase: "unconfirmed" as const, verb: "approve" as const }]]) }) };

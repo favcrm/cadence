@@ -208,7 +208,8 @@ function PriceCard({ write, source, focusTarget }: {
   const t = useTranslate();
   const activity = write.customMcp!.activity!;
   const review = activity.priceReview;
-  const attempt = source?.currentDecisions().attempts.get(write.id);
+  const decisions = source?.currentDecisions();
+  const attempt = decisions?.attempts.get(write.id);
   const checking = attempt?.phase === "unconfirmed" || externalToolReceipt(write).execution === "Tool execution unconfirmed";
   const deciding = attempt?.phase === "busy";
   const active = write.status === "pending" && !checking && !deciding && approvable(write);
@@ -218,7 +219,7 @@ function PriceCard({ write, source, focusTarget }: {
       data-staged-id={write.id} data-outcome={write.status} label={mcpActivityTitle(activity, t)}
       kindLabel={write.customMcp!.connectionName}
       status={{ text: status, tone: checking || active ? "warn" : review?.receipt?.verified ? "ok" : "muted" }}
-      footer={source && <button type="button" className="btn btn-sm" data-staged-review={active || (checking && write.status === "pending") || undefined}
+      footer={source && <button type="button" className="btn btn-sm" data-staged-review={decisions?.pending.includes(write) || undefined}
         ref={(button) => { focusTarget.current = button; }} aria-haspopup="dialog"
         onClick={(event) => source.requestReview(write.id, event.currentTarget)}>
         {active ? mcpActivityTitle(activity, t) : t("Review details")}
