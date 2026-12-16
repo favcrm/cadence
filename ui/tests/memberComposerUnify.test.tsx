@@ -1497,6 +1497,25 @@ async function main(): Promise<void> {
   assert(calls.length === 3, "Edit, Cancel and Undo address the same server record");
   assert(JSON.stringify(calls[1]?.body) === JSON.stringify({ reminder: { action: "cancel" } }), "cancelling records a reversible cancellation");
   assert(JSON.stringify(calls[2]?.body) === JSON.stringify({ reminder: { action: "restore" } }), "undo restores the existing reminder");
+  await reminderButton("Edit", receipt);
+  const suspended = receipt.querySelector("textarea");
+  if (!suspended) throw new Error("expected the restored reminder editor");
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(suspended, "Keep this unsaved draft");
+    suspended.dispatchEvent(new win.Event("input", { bubbles: true }));
+  });
+  pendingLookup = Promise.resolve(Response.json({ routine: { ...directReminder, reminder_schedule: undefined } }));
+  await returnToChat(window);
+  assert(receipt.textContent?.includes("Reminder management is unavailable.") && !receipt.querySelector("button[type=submit]"),
+    "a missing schedule suspends the editor rather than offering a stale Save");
+  pendingLookup = undefined;
+  directReminder = { ...directReminder, status: "paused", reminder_state: "cancelled" };
+  await returnToChat(document);
+  await reminderButton("Undo cancellation", receipt);
+  assert(receipt.querySelector("textarea")?.value === "Keep this unsaved draft" &&
+    receipt.querySelector<HTMLButtonElement>("button[type=submit]")?.disabled === false,
+    "Undo resumes the draft suspended by a cancellation in another tab");
+  await reminderButton("Back", receipt);
   loseCancelReply = true;
   await reminderButton("Cancel reminder");
   assert(receipt.textContent?.includes("connection lost after cancelling"), "a lost cancel response is not reported as confirmed");

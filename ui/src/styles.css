@@ -5861,6 +5861,8 @@ button.refchip:hover {
   margin-top: 14px;
   gap: 10px;
 }
+.turn-artifacts + .turn-reminders,
+.turn-reminders + .turn-artifacts { margin-top: 10px; }
 
 /* The chosen answer in a sent or open form reads at a glance in both themes. */
 .agentform .chip-btn:is([aria-checked="true"], [aria-pressed="true"]) {

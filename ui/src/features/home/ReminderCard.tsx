@@ -214,8 +214,8 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
   const active = state === "scheduled" || state === "waiting";
   const completed = canRepeat(state);
   const locked = busy || refreshing || state === "posting";
-  const showDraft = !!draft && (state === "posting" || (draftRepeat === completed && (active || completed)));
   const saved = routine?.reminder_schedule;
+  const showDraft = !!draft && !!saved && (state === "posting" || (draftRepeat === completed && (active || completed)));
   const changedElsewhere = useMemo(() => {
     if (!editSource || !saved || editSource === saved) return false;
     const current = scheduleFields(saved);
@@ -279,7 +279,8 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
         response = await update();
       }
       onChange?.(response?.routine ?? routine, action);
-      closeDraft();
+      // Undo may resume a draft suspended by a cancellation in another tab.
+      if (action !== "restore" || !draft) closeDraft();
       const text = t(action === "repeat"
         ? response?.routine.reminder_state === "scheduled" || response?.routine.reminder_state === "waiting"
           ? "A new reminder was scheduled."
@@ -296,7 +297,7 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
   const cancelled = state === "cancelled";
   const cancel = active && <Button variant="ghost" disabled={locked} onClick={() => void act("cancel")}>{t("Cancel reminder")}</Button>;
   const actions = !showDraft && routine?.reminder_schedule && (active || completed || cancelled) && (
-    <div data-reminder-actions className={card ? "flex flex-wrap justify-end gap-2" : "flex flex-wrap gap-2 border-t border-ink-700 pt-3"}>
+    <div data-reminder-actions className={card ? "flex shrink-0 flex-wrap justify-end gap-2" : "flex flex-wrap gap-2 border-t border-ink-700 pt-3"}>
       {active && <>
         {card && cancel}
         <Button icon={<IconEdit />} disabled={locked} onClick={openDraft}>{t("Edit")}</Button>
@@ -560,7 +561,7 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
 export function ReminderReceipts({ entries, density }: { entries: readonly ThreadEntry[]; density: CardDensity }) {
   const cards = receipts(entries);
   if (!cards.length) return null;
-  return <div className="turn-artifacts">
+  return <div className="turn-artifacts turn-reminders">
     {cards.map((r) => <div key={r.id}><ReceiptCard receipt={r} density={density} /></div>)}
   </div>;
 }
