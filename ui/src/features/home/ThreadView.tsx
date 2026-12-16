@@ -71,7 +71,7 @@ import { PrivateRemindersContext, ReminderDelivery, ReminderReceipts } from "./R
 import { buildSkillDraftFromSteps } from "../agents/skillSafety";
 import { turnSources } from "./turnCards";
 import type { StagedSource } from "../../ui/StagedChip";
-import { failureReason, reasonText, type StagedWrite } from "../decisions/stagedWrite";
+import { failureReason, hasPendingExternalUncertainty, reasonText, type StagedWrite } from "../decisions/stagedWrite";
 
 /**
  * The one renderer for master-thread entries (CAD-1029). Home renders at
@@ -2029,7 +2029,9 @@ export function ThreadTurn({
   // Staging pauses that tool. A newer trace step or live preview can prove
   // that independent work has started while the review card is still pending.
   const generating = streaming && (!stagedTools?.length || homeTools?.continuing || hasPreview);
-  const paused = !generating && (stagedTools?.some((write) => write.status === "pending") ?? false);
+  const decisions = homeTools?.source.currentDecisions();
+  const paused = !generating && !!stagedTools?.some((write) => decisions?.pending.includes(write) &&
+    !hasPendingExternalUncertainty(write) && decisions.attempts.get(write.id)?.phase !== "unconfirmed");
   // CAD-2548 / CAD-2838: data cards (record, view, connect, artifact, ticket) wait for the
   // answer like TurnSources and TurnStagedCards. Image and video job cards
   // show their own progress and forms are unchanged, so both stay live.

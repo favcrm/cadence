@@ -12,6 +12,8 @@ import { stagedChipView } from "../decisions/stagedRef";
 import { externalToolDestination, externalToolReceipt, failureReason, isExternalToolDecision as isExternalTool, knowledgeConflictChange, reasonText, titleOf, visible, type StagedOutcome, type StagedWrite } from "../decisions/stagedWrite";
 import AgentProfileCreatePreview from "../decisions/AgentProfileCreatePreview";
 import CheckActionStatus from "../decisions/CheckActionStatus";
+import { mcpActivitySubject, mcpActivityTitle, priceTimeLeft } from "../decisions/mcpActivity";
+import { approvable, priceStatus } from "../decisions/stagedWrite";
 import KnowledgeConflictCard from "../decisions/KnowledgeConflictCard";
 import { wikiRevisionHref } from "../wiki/citations";
 import { baseName } from "../wiki/paths";
@@ -198,6 +200,37 @@ function useHomeToolFocus(id: string, local: RefObject<HTMLElement | null>) {
   }, [id, local, scope]);
 }
 
+function PriceCard({ write, source, focusTarget }: {
+  write: StagedWrite;
+  source: StagedSource | null;
+  focusTarget: RefObject<HTMLElement | null>;
+}) {
+  const t = useTranslate();
+  const activity = write.customMcp!.activity!;
+  const review = activity.priceReview;
+  const decisions = source?.currentDecisions();
+  const attempt = decisions?.attempts.get(write.id);
+  const checking = attempt?.phase === "unconfirmed" || externalToolReceipt(write).execution === "Tool execution unconfirmed";
+  const deciding = attempt?.phase === "busy";
+  const active = write.status === "pending" && !checking && !deciding && approvable(write);
+  const status = deciding ? t("Waiting for the result…") : priceStatus(write, t, checking);
+  return (
+    <TurnCard kind="staged" density="full" className="card turncard-staged" data-kind="staged-action"
+      data-staged-id={write.id} data-outcome={write.status} label={mcpActivityTitle(activity, t)}
+      kindLabel={write.customMcp!.connectionName}
+      status={{ text: status, tone: checking || active ? "warn" : review?.receipt?.verified ? "ok" : "muted" }}
+      footer={source && <button type="button" className="btn btn-sm" data-staged-review={decisions?.pending.includes(write) || undefined}
+        ref={(button) => { focusTarget.current = button; }} aria-haspopup="dialog"
+        onClick={(event) => source.requestReview(write.id, event.currentTarget)}>
+        {active ? mcpActivityTitle(activity, t) : t("Review details")}
+      </button>}
+    >
+      <p className="turncard-title"><bdi>{mcpActivitySubject(activity, t) ?? mcpActivityTitle(activity, t)}</bdi></p>
+      {active && review && <p className="turncard-from">{t("Live prices")} · {priceTimeLeft(review, t)}</p>}
+    </TurnCard>
+  );
+}
+
 export function HomeToolReceipt({ write, source: providedSource, focusTarget }: {
   write: StagedWrite;
   source?: StagedSource;
@@ -209,6 +242,7 @@ export function HomeToolReceipt({ write, source: providedSource, focusTarget }: 
   const ownSummary = useRef<HTMLElement>(null);
   const summary = focusTarget ?? ownSummary;
   const returnFocusTo = useHomeToolFocus(write.id, summary);
+  if (write.customMcp?.activity?.priceReview !== undefined) return <PriceCard write={write} source={source} focusTarget={summary} />;
   const { title, connection, tool } = toolReviewLabel(write);
   const destination = externalToolDestination(write);
   const { decision, execution } = externalToolReceipt(write);
@@ -256,6 +290,7 @@ function HomeToolRequest({ write, source, focusTarget }: {
 }) {
   const t = useTranslate();
   const returnFocusTo = useHomeToolFocus(write.id, focusTarget);
+  if (write.customMcp?.activity?.priceReview !== undefined) return <PriceCard write={write} source={source} focusTarget={focusTarget} />;
   const { title, connection } = toolReviewLabel(write);
   const unconfirmed = source.currentDecisions().attempts.get(write.id)?.phase === "unconfirmed";
   const destination = externalToolDestination(write);
@@ -481,9 +516,9 @@ function StagedCardsFor({ source, toolEntries, density, withoutExternalTools = f
   if (writes.length === 0) return null;
   return (
     <div className="turn-artifacts turn-staged" data-kind="staged-actions">
-      {writes.map((write) => (
-        <StagedActionCard key={write.id} write={write} source={source} density={density} />
-      ))}
+      {writes.map((write) => write.customMcp?.activity?.priceReview !== undefined
+        ? <HomeToolCard key={write.id} write={write} source={source} />
+        : <StagedActionCard key={write.id} write={write} source={source} density={density} />)}
     </div>
   );
 }

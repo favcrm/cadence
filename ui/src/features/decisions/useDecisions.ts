@@ -27,6 +27,13 @@ export type ApproveGrantInput = {
   ttl_seconds?: number;
 };
 
+// A durable refusal before dispatch is different from a timeout. The
+// provider was not called, and only a fresh comparison is eligible now.
+function refusedExpiredPrice(row: StagedWrite): boolean {
+  return row.status === "pending" && !!row.customMcp?.activity?.priceReview && row.externalApprovalReceipts === true &&
+    row.result?.ok === false && row.result.code === "expired" && !hasPendingExternalUncertainty(row);
+}
+
 /** What happened to one decision the owner just tried. */
 export type Attempt =
   | { phase: "busy"; verb: Verb; reminder?: ReminderInput }
@@ -46,8 +53,8 @@ export type DecideResult = "decided" | "elsewhere" | "access" | "refused" | "unc
 
 export interface DecisionNotice {
   outcome: StagedOutcome | "elsewhere" | "still-waiting";
-  /** An explicit receipt check reports only on the action it asked about. */
-  actionId?: string;
+  /** Never attach one request's result to another request in the queue. */
+  actionId: string;
   title: string;
   /** English reason for a failed apply (translated where shown). */
   reason?: string;
@@ -73,6 +80,8 @@ export interface DecisionsState {
   attempts: ReadonlyMap<string, Attempt>;
   /** The currently published list explicitly supports durable external receipts. */
   externalApprovalReceipts: boolean;
+  /** Only a Home board with the owner-only price proposal route may offer recovery. */
+  priceRecovery?: boolean;
   /** A cached external request is visible but not actionable during an unfinished refresh. */
   approvalRefresh: ApprovalRefreshState;
   notice: DecisionNotice | null;
@@ -87,6 +96,7 @@ const EMPTY: DecisionsState = {
   decided: [],
   attempts: new Map(),
   externalApprovalReceipts: false,
+  priceRecovery: false,
   approvalRefresh: "idle",
   notice: null,
   failedUnseen: false,
@@ -165,9 +175,31 @@ export function createDecisionsStore(
     }
   }
 
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   function publish(next: Omit<DecisionsState, "pending" | "decided" | "failedUnseen"> & Partial<Pick<DecisionsState, "failedUnseen">>) {
-    const pending = next.rows.filter(isActionableWrite).sort((a, b) => a.createdAt - b.createdAt);
-    const decided = next.rows.filter((r) => !isActionableWrite(r)).sort((a, b) => (b.decidedAt ?? b.createdAt) - (a.decidedAt ?? a.createdAt));
+    // One clock for the rail, badge, open drawer and chat. A lost reply is
+    // never converted to "expired" just because the preview clock ran out.
+    clearTimeout(deadlineTimer);
+    const now = Date.now();
+    let tick = Infinity;
+    const pending: StagedWrite[] = [];
+    const decided: StagedWrite[] = [];
+    for (const row of next.rows) {
+      const price = row.customMcp?.activity?.priceReview;
+      const phase = next.attempts.get(row.id)?.phase;
+      if (row.status === "pending" && price && phase !== "unconfirmed" && phase !== "busy" && !hasPendingExternalUncertainty(row)) {
+        const left = price.expiresAt * 1000 - now;
+        if (left <= 0 || price.replacedBy || row.result?.code === "expired") {
+          decided.push(row);
+          continue;
+        }
+        tick = Math.min(tick, (left % 60_000) || 60_000);
+      }
+      (isActionableWrite(row) ? pending : decided).push(row);
+    }
+    if (holders && Number.isFinite(tick)) deadlineTimer = setTimeout(() => patch({}), tick);
+    pending.sort((a, b) => a.createdAt - b.createdAt);
+    decided.sort((a, b) => (b.decidedAt ?? b.createdAt) - (a.decidedAt ?? a.createdAt));
     const failedUnseen = decided.some((r) => outcomeOf(r) === "failed" && !seenFailed.has(r.id));
     state = { ...next, pending, decided, failedUnseen };
     syncBatchPolling(next.rows);
@@ -175,7 +207,7 @@ export function createDecisionsStore(
     for (const fn of listeners) fn();
   }
 
-  const patch = (change: Partial<Pick<DecisionsState, "phase" | "rows" | "attempts" | "notice" | "externalApprovalReceipts" | "approvalRefresh">>) =>
+  const patch = (change: Partial<Pick<DecisionsState, "phase" | "rows" | "attempts" | "notice" | "externalApprovalReceipts" | "priceRecovery" | "approvalRefresh">>) =>
     publish({ ...state, ...change });
 
   function setApprovalRefresh(approvalRefresh: ApprovalRefreshState) {
@@ -262,7 +294,20 @@ export function createDecisionsStore(
       };
       const refreshAgain = backgroundQueued;
       backgroundQueued = false;
-      patch({ phase: "ready", rows, externalApprovalReceipts: listSource.receipts, approvalRefresh: "idle" });
+      const priceRecovery = !selector && listSource.receipts && typeof body === "object" && body !== null &&
+        "price_review_recovery" in body && body.price_review_recovery === true;
+      // Focus, polling and Check again all read the same durable receipts.
+      // Missing, pending or ambiguous rows cannot clear a lost response.
+      let resolved: Map<string, Attempt> | undefined;
+      if (listSource.receipts && state.attempts.size) {
+        for (const row of rows) {
+          if (row.customMcp?.activity?.priceReview === undefined || !row.externalApprovalReceipts ||
+            state.attempts.get(row.id)?.phase !== "unconfirmed") continue;
+          if (row.status === "pending" ? !refusedExpiredPrice(row) : outcomeOf(row) === "unconfirmed") continue;
+          (resolved ??= new Map(state.attempts)).delete(row.id);
+        }
+      }
+      patch({ phase: "ready", rows, attempts: resolved ?? state.attempts, externalApprovalReceipts: listSource.receipts, priceRecovery, approvalRefresh: "idle" });
       // Let receipt-check callers consume this result before a queued read invalidates it.
       if (refreshAgain) setTimeout(() => {
         if (mine === generation && holders > 0 && document.visibilityState !== "hidden") backgroundReload();
@@ -336,6 +381,7 @@ export function createDecisionsStore(
     stopMaster = null;
     stopPoll?.();
     stopPoll = null;
+    clearTimeout(deadlineTimer);
     clearTimeout(retryTimer ?? undefined);
     retryTimer = null;
     clearTimeout(batchPollTimer ?? undefined);
@@ -360,8 +406,11 @@ export function createDecisionsStore(
           ? {}
           : { effect: row.connected.effect };
     const completedLabel = row.customMcp?.activity?.completedLabel;
-    if (outcome === "applied" && completedLabel) return { outcome, title: row.title, completedLabel };
-    return outcome === "failed" ? { outcome, title: row.title, reason: failureReason(row), ...effect } : { outcome, title: row.title, ...effect };
+    return {
+      actionId: row.id, outcome, title: row.title, ...effect,
+      ...(outcome === "applied" && completedLabel ? { completedLabel } : {}),
+      ...(outcome === "failed" ? { reason: failureReason(row) } : {}),
+    };
   }
 
   /** Approve or deny one decision. Never retries; never submits twice. */
@@ -612,6 +661,10 @@ export function createDecisionsStore(
     // A failed or overtaken read cannot confirm with a list from before this POST.
     const rows = listSource !== null && listSource.generation > beforeRead && listSource.generation === generation ? listSource.rows : null;
     const row = rows?.find((r) => r.id === id);
+    if (row && listSource?.receipts && refusedExpiredPrice(row)) {
+      setAttempt(id, null);
+      return "refused";
+    }
     if (row === undefined || row.status === "pending") {
       // A successful reply without a matching terminal receipt does not settle the attempt.
       setAttempt(id, { phase: "unconfirmed", verb });
@@ -636,6 +689,7 @@ export function createDecisionsStore(
     const row = rows.find((r) => r.id === id);
     // Absence is not evidence of a decision; keep any unconfirmed attempt intact.
     if (row === undefined) return "unconfirmed";
+    if (listSource.receipts && refusedExpiredPrice(row)) return "refused";
     if (row.status === "pending" && isExternalToolDecision(row)) {
       if (hasPendingExternalUncertainty(row)) return "unconfirmed";
       const attempt = state.attempts.get(id);
@@ -654,7 +708,7 @@ export function createDecisionsStore(
     const attempts = new Map(state.attempts);
     attempts.delete(id);
     const batchInFlight = row.kind === "action_batch" && row.batch?.status === "running";
-    patch({ attempts, ...(batchInFlight ? {} : { notice: { ...failedOrDone(row), actionId: id } }) });
+    patch({ attempts, ...(batchInFlight ? {} : { notice: failedOrDone(row) }) });
     return "decided";
   }
 
@@ -683,6 +737,7 @@ export function createDecisionsStore(
     backgroundQueued = false;
     seenFailed.clear();
     if (persistSeenFailed) clearPersistedSeenFailed();
+    clearTimeout(deadlineTimer);
     clearTimeout(batchPollTimer ?? undefined);
     batchPollTimer = null;
     state = holders > 0 ? { ...EMPTY, phase: "loading" } : EMPTY;

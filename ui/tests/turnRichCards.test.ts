@@ -8,7 +8,7 @@ import { ToolDecisionDivider } from "../src/features/home/ThreadView";
 import type { ThreadEntry } from "../src/features/home/thread";
 import type { WorkspaceSkillSummary } from "../src/lib/types";
 import { turnSources } from "../src/features/home/turnCards";
-import { StagedSourceContext, type StagedSource } from "../src/ui/StagedChip";
+import StagedChip, { StagedSourceContext, type StagedSource } from "../src/ui/StagedChip";
 import { NavigationProvider, type NavigationAdapter } from "../screen-ui/src/navigation";
 
 /**
@@ -104,15 +104,15 @@ const row = (status: string, result: Record<string, unknown> | undefined = undef
     input: { app: "crm", subject: "Add customer Northwind", operation: "records.create", args: '{"name":"Northwind","email":""}' },
   })!;
 
-function sourceWith(rows: StagedWrite[]): StagedSource {
-  const state = { phase: "ready", rows, pending: rows.filter((r) => r.status === "pending"), decided: [], attempts: new Map(), notice: null } as unknown as DecisionsState;
+function sourceWith(rows: StagedWrite[], pending = rows.filter((r) => r.status === "pending")): StagedSource {
+  const state = { phase: "ready", rows, pending, decided: [], attempts: new Map(), notice: null } as unknown as DecisionsState;
   return { subscribe: () => () => {}, currentDecisions: () => state, requestReview: () => {}, checkDecision: async () => "unconfirmed" };
 }
-const renderCards = (rows: StagedWrite[]): string =>
+const renderCards = (rows: StagedWrite[], pending?: StagedWrite[]): string =>
   renderToStaticMarkup(
     createElement(
       StagedSourceContext.Provider,
-      { value: sourceWith(rows) },
+      { value: sourceWith(rows, pending) },
       createElement(TurnStagedCards, { toolEntries: [result(`{"staged":true,"action_id":"${ID}"}`)], density: "full" }),
     ),
   );
@@ -225,6 +225,31 @@ check(
     check(!summary.includes("full input") && !summary.includes("&lt;script&gt;"), "the collapsed summary does not expose the input");
     check(!html.includes("<script>") && !html.includes("data-staged-review"), "the receipt does not execute markup or offer another decision");
   }
+}
+
+{
+  const input = { connection_id: "emw", connection_name: "EMW Wines", endpoint_host: "emw-mcp.simplebuild.site",
+    tool: "execute_tool", snapshot_revision: 1, args: JSON.stringify({ tool_id: "catalog.pricing.apply", idempotency_key: "price-chat",
+      input: { expiresAt: 1, digest: "d".repeat(64), changes: [["AC01-2015", "BRONZE", 22000, 22100]] } }) };
+  const row = { id: ID, tool: "custom_mcp_effect", externalApprovalReceipts: true, createdAt: 1, input };
+  const expired = parseStagedRow({ ...row, status: "pending" })!;
+  const html = renderToStaticMarkup(createElement(HomeTurnStagedCards, { toolEntries: [], density: "full", source: sourceWith([expired], []), tools: [expired], streaming: false }));
+  check(html.includes("Preview expired") && html.includes("AC01-2015") && !/execute_tool|Needs approval/.test(html), "expired chat card identifies its SKU and never asks for approval");
+  const app = renderCards([expired], []);
+  check(app.includes("Preview expired") && !/data-staged-review|price-chat|execute_tool/.test(app), "an expired app card cannot intercept navigation to a pending decision");
+  const incomplete = parseStagedRow({ ...row, status: "pending", input: { ...input, args: JSON.stringify({ tool_id: "catalog.pricing.apply", input: { changes: [] } }) } })!;
+  const rejectOnly = renderCards([incomplete]);
+  check(rejectOnly.includes("data-staged-review") && rejectOnly.includes("Incomplete price review") && !rejectOnly.includes("Apply prices"), "the shortcut reaches a reject-only request without offering to apply it");
+  const source = sourceWith([expired]);
+  const snapshot = source.currentDecisions();
+  const checking = { ...source, currentDecisions: () => ({ ...snapshot, attempts: new Map([[ID, { phase: "unconfirmed" as const, verb: "approve" as const }]]) }) };
+  const chip = renderToStaticMarkup(createElement(StagedChip, { source: checking, token: ID, fallback: null }));
+  check(chip.includes("Decision not confirmed") && !chip.includes("Preview expired"), "a lost decision supersedes the clock on an answer chip");
+  const lost = renderToStaticMarkup(createElement(HomeTurnStagedCards, { toolEntries: [], density: "full", source: checking, tools: [expired], streaming: false }));
+  check(lost.includes("Decision not confirmed") && lost.includes("data-staged-review") && !lost.includes("Needs approval"), "Action required can reach the outstanding status check without inviting a second approval");
+  const applied = parseStagedRow({ ...row, status: "approved", result: { ok: true, priceReceipt: { operationId: "ce91e24a-aafe-4d94-aa06-640426949cd9", verified: true, changedPrices: 1 } } })!;
+  const receipt = renderToStaticMarkup(createElement(HomeToolReceipt, { write: applied, source: sourceWith([applied]) }));
+  check(receipt.includes("Applied and verified") && receipt.includes("Bronze") && !receipt.includes("execute_tool") && !receipt.includes("data-staged-review"), "historical chat prices never capture pending navigation");
 }
 
 // Decision and provider outcome remain distinct in the Home receipt.

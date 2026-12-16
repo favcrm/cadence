@@ -311,11 +311,7 @@ export default function NeedsRail({
   };
   const inspectNoticeReceipt = (opener: HTMLElement) => {
     const notice = staged.notice;
-    const match = notice?.actionId
-      ? staged.decided.find((row) => row.id === notice.actionId)
-      : notice
-        ? staged.decided.find((row) => row.title === notice.title && outcomeOf(row) === notice.outcome)
-        : undefined;
+    const match = staged.decided.find((row) => row.id === notice?.actionId);
     homeDecisions.clearNotice();
     homeDecisions.markFailedSeen();
     if (match) {
@@ -344,6 +340,10 @@ export default function NeedsRail({
     detailOpener.current = opener;
     if (next.kind === "staged_receipt" && outcomeOf(next.write) === "failed") {
       homeDecisions.markFailedSeen();
+    }
+    if (next.kind === "staged_receipt" && next.write.customMcp?.activity?.priceReview !== undefined) {
+      reviewStaged([next.write.id], 0, opener);
+      return;
     }
     setFeedTarget(next.kind === "staged_receipt"
       ? { kind: "staged_receipt", id: next.write.id, checkable: canCheckActivityReceipt(next.write, staged.attempts.get(next.write.id)) }
@@ -538,7 +538,12 @@ export default function NeedsRail({
   ) => {
     stagedOpener.current = opener;
     homeDecisions.clearNotice();
-    setReview({ queue, at, initialView });
+    // A live price comparison is one transaction, never a stop in a
+    // carousel of unrelated decisions.
+    const selected = queue[at];
+    const isPrice = (id: string) => stagedById.get(id)?.customMcp?.activity?.priceReview !== undefined;
+    const scoped = isPrice(selected) ? [selected] : queue.filter((id) => !isPrice(id));
+    setReview({ queue: scoped, at: scoped.indexOf(selected), initialView });
   };
 
   const stagedQueue = useCallback((id: string) => {
@@ -551,6 +556,12 @@ export default function NeedsRail({
   // CAD-2364: a chip in the thread opens the same review card, over what is waiting now.
   const openStaged = useRef<(id: string, opener: HTMLElement) => void>(() => {});
   openStaged.current = (id: string, opener: HTMLElement) => {
+    // A renewal can finish between publishing the new list and React's next render.
+    const row = homeDecisions.currentDecisions().rows.find((w) => w.id === id);
+    if (row?.customMcp?.activity?.priceReview !== undefined) {
+      reviewStaged([id], 0, review ? stagedOpener.current : opener);
+      return;
+    }
     const queue = stagedQueue(id);
     const at = queue.indexOf(id);
     if (at >= 0) {
@@ -601,6 +612,12 @@ export default function NeedsRail({
       return;
     }
     const decidedMatch = staged.decided.find((w) => w.id === deepLinkActionId);
+    if (decidedMatch?.customMcp?.activity?.priceReview !== undefined) {
+      setDeepLinkNotice(null);
+      reviewStaged([deepLinkActionId], 0, null);
+      onClearDeepLinkAction?.();
+      return;
+    }
     if (decidedMatch) {
       const msg = t("That staged action has already been decided.");
       setDeepLinkNotice(msg);
@@ -999,10 +1016,17 @@ export default function NeedsRail({
         ),
       });
     }
-    for (const write of [...pendingToolReceipts, ...staged.decided.slice(0, 8)]) {
+    // The history cap is for receipts, not expired proposals the owner
+    // can still inspect and refresh. Replaced previews are history.
+    let historyCount = 0;
+    for (const write of [...pendingToolReceipts, ...staged.decided]) {
+      const review = write.customMcp?.activity?.priceReview;
+      if ((write.status !== "pending" || review?.replacedBy) && ++historyCount > 8) continue;
       const outcome = write.status === "pending" ? "unconfirmed" : outcomeOf(write);
       const at = write.decidedAt ?? write.createdAt;
-      const status = decidedWriteStatusLabel(write, outcome, t);
+      const price = write.customMcp?.activity?.priceReview;
+      const checking = staged.attempts.get(write.id)?.phase === "unconfirmed";
+      const status = price && checking ? t("Decision not confirmed") : decidedWriteStatusLabel(write, outcome, t);
       const external = isExternalToolDecision(write);
       const activity = write.customMcp?.activity;
       const subject = mcpActivitySubject(activity, t);
@@ -1011,7 +1035,7 @@ export default function NeedsRail({
         outcome === "failed" || (outcome === "unconfirmed" && external && isUncertain(write))
           ? reasonText(failureReason(write), t)
           : write.target?.label;
-      const summary = [receipt?.decision ? t(receipt.decision) : null, reason].filter(Boolean).join(" · ");
+      const summary = price ? reason : [receipt?.decision ? t(receipt.decision) : null, reason].filter(Boolean).join(" · ");
       recent.push({
         at,
         categories: external && outcome === "unconfirmed" ? ["external"] : feedCategoriesForDecidedWrite(write),
@@ -1020,7 +1044,7 @@ export default function NeedsRail({
           <li key={`write:${write.id}`} className="needrow" data-decided-write={write.status !== "pending" ? "" : undefined} data-fail={outcome === "failed" ? "" : undefined}>
             <RailCard
               className="decided-card"
-              tone={outcome === "failed" ? "fail" : outcome === "unconfirmed" ? "warn" : outcome === "denied" ? "muted" : "ok"}
+              tone={outcome === "failed" ? "fail" : outcome === "unconfirmed" || price?.receipt?.verified === false ? "warn" : outcome === "denied" ? "muted" : "ok"}
               statusLabel={status}
               source={write.app ? <bdi>{isolate(activity ? write.customMcp?.connectionName ?? write.app : write.app)}</bdi> : t("Workspace")}
               title={<bdi>{isolate(activity ? mcpActivityTitle(activity, t) : titleOf(write, t))}</bdi>}
@@ -1138,7 +1162,7 @@ export default function NeedsRail({
       return (
         <>
           {Array.from(groups.entries()).map(([groupName, entries]) => {
-            const groupIds = entries.map((e) => e.write.id);
+            const groupIds = entries.filter(({ write }) => write.customMcp?.activity?.priceReview === undefined).map(({ write }) => write.id);
             return (
               <li key={`grp:${groupName}`} className="activity-app-group" data-approval-group={groupName}>
                 <div className="activity-app-group-head">
@@ -1146,14 +1170,14 @@ export default function NeedsRail({
                     <bdi>{isolate(groupName)}</bdi>{" "}
                     <span className="todo-count">{entries.length}</span>
                   </span>
-                  {entries.length > 1 && (
+                  {groupIds.length > 1 && (
                     <button
                       type="button"
                       className="activity-expand"
                       data-review-group={groupName}
                       onClick={(event) => reviewStaged(groupIds, 0, event.currentTarget, "overview")}
                     >
-                      {t("Review group")} ({entries.length})
+                      {t("Review group")} ({groupIds.length})
                     </button>
                   )}
                 </div>
