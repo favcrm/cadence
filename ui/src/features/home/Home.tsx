@@ -1048,7 +1048,7 @@ function MasterHome({
   // message, Cancel only for this surface's own queued message. Home uses
   // the server-issued thread ID, just as app conversations do.
   const threadEntries = thread.data?.entries ?? [];
-  const { rows: decisionRows } = useDecisions(showToolApprovals);
+  const { rows: decisionRows, pending: pendingDecisions } = useDecisions(showToolApprovals);
   const latestStaging = useMemo(() => {
     if (decisionRows.length === 0) return null;
     const start = threadEntries.findLastIndex((entry) => entry.role === "operator" && entry.kind === "message");
@@ -1057,10 +1057,10 @@ function MasterHome({
     const actions = homeToolWrites(tail, decisionRows);
     if (actions.length === 0) return null;
     return {
-      pending: actions.some((action) => action.status === "pending"),
+      pending: actions.some((action) => pendingDecisions.includes(action)),
       ...activityAfterStagedTool(tail, actions),
     };
-  }, [threadEntries, decisionRows]);
+  }, [threadEntries, decisionRows, pendingDecisions]);
   const lastDecisionSeq = useRef<number | null>(null);
   useEffect(() => {
     if (!showToolApprovals || thread.data === null) return;

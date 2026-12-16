@@ -237,7 +237,7 @@ check(
   check(html.includes("Preview expired") && html.includes("AC01-2015") && !/execute_tool|Needs approval/.test(html), "expired chat card identifies its SKU and never asks for approval");
   const applied = parseStagedRow({ ...row, status: "approved", result: { ok: true, priceReceipt: { operationId: "ce91e24a-aafe-4d94-aa06-640426949cd9", verified: true, changedPrices: 1 } } })!;
   const receipt = renderToStaticMarkup(createElement(HomeToolReceipt, { write: applied, source: sourceWith([applied]) }));
-  check(receipt.includes("Applied and verified") && receipt.includes("1 price") && !receipt.includes("execute_tool"), "chat receipt shows verified pricing without raw tool names");
+  check(receipt.includes("Applied and verified") && receipt.includes("Bronze") && !receipt.includes("execute_tool") && !receipt.includes("data-staged-review"), "historical chat prices never capture pending navigation");
 }
 
 // Decision and provider outcome remain distinct in the Home receipt.

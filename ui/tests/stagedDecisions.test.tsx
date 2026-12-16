@@ -1851,6 +1851,7 @@ listStatus = 200;
     actions = [original, unrelated];
     onDecide = (id) => { actions = [{ ...original, id, status: "denied", decidedAt: Date.now() }, unrelated]; };
     const w = await render();
+    assert(!w.host.querySelector("[data-review-group]") && text(w.host).includes("Retail, Bronze"), "prices are distinguished by tier and cannot be reviewed as a group");
     await click(w.cards()[0]?.querySelector(".todo-hit"));
     await click(labelled(drawerEl()!, "Reject"));
     await settle(() => assert(text(drawerEl()).includes("Rejected") && text(drawerEl()).includes("AC05-2020"), "the denial remains on the correct comparison"));
@@ -1862,25 +1863,40 @@ listStatus = 200;
     onDecide = null;
   }
   {
-    const expiring = priceAction(Math.floor(Date.now() / 1000) + 2, prices);
+    const clock = Date.now, schedule = globalThis.setTimeout;
+    const start = Math.floor(clock() / 1000);
+    const expiring = priceAction(start + 42, prices);
     actions = [expiring];
     recovery = () => json({ status: "conflict" });
+    let deadline: (() => void) | undefined;
     const w = await render();
-    await click(w.cards()[0]?.querySelector(".todo-hit"));
-    assert(text(drawerEl()).includes("Less than a minute left") && text(drawerEl()).includes("Expires at"), "shows remaining time before a live decision");
-    await sleep(2050);
-    assert(text(drawerEl()).includes("Preview expired") && w.cards().length === 0, "expiry removes pending affordances without reloading");
-    assert(!labelled(drawerEl()!, "Apply prices") && await homeDecisions.decide(price.id, "approve") === "unavailable" && !sent(), "an expired request cannot be submitted");
-    await click(labelled(drawerEl()!, "Refresh preview"));
-    assert(text(drawerEl()).includes("Prices have changed") && !labelled(drawerEl()!, "Apply prices"), "intervening edits require a new comparison");
-    recovery = (id, mode) => {
-      actions = [{ ...expiring, priceReviewReplacedBy: "renewed" }, { ...priceAction(validUntil, prices), id: "renewed", priceReviewSource: { actionId: id, mode } }];
-      throw new TypeError("lost preview response");
-    };
-    await click(labelled(drawerEl()!, "Refresh preview"));
-    await settle(() => assert(labelled(drawerEl()!, "Apply prices") && text(drawerEl()).includes("min left"), "the linked preview is recovered from the list after a lost response"));
-    assert(sent() === 2 && posts.every((p) => p.body.mode === "refresh" && p.path.endsWith("/price-review")), "refresh never approves either comparison");
-    await w.done();
+    try {
+      Date.now = () => start * 1000;
+      globalThis.setTimeout = ((fn: () => void, delay: number, ...args: unknown[]) => {
+        if (delay === 42_000) { deadline = fn; return 0; }
+        return schedule(fn, delay, ...args);
+      }) as typeof setTimeout;
+      await React.act(async () => { await homeDecisions.reloadDecisions(); });
+      await click(w.cards()[0]?.querySelector(".todo-hit"));
+      assert(deadline && text(drawerEl()).includes("Less than a minute left") && text(drawerEl()).includes("Expires at"), "shows remaining time before a live decision");
+      Date.now = () => (start + 42) * 1000;
+      await React.act(async () => { deadline!(); });
+      assert(text(drawerEl()).includes("Preview expired") && w.cards().length === 0, "expiry removes pending affordances without reloading");
+      assert(!labelled(drawerEl()!, "Apply prices") && await homeDecisions.decide(price.id, "approve") === "unavailable" && !sent(), "an expired request cannot be submitted");
+      await click(labelled(drawerEl()!, "Refresh preview"));
+      assert(text(drawerEl()).includes("Prices have changed") && !labelled(drawerEl()!, "Apply prices"), "intervening edits require a new comparison");
+      recovery = (id, mode) => {
+        actions = [{ ...expiring, priceReviewReplacedBy: "renewed" }, { ...priceAction(validUntil, prices), id: "renewed", priceReviewSource: { actionId: id, mode } }];
+        throw new TypeError("lost preview response");
+      };
+      await click(labelled(drawerEl()!, "Refresh preview"));
+      await settle(() => assert(labelled(drawerEl()!, "Apply prices") && text(drawerEl()).includes("min left"), "the linked preview is recovered from the list after a lost response"));
+      assert(sent() === 2 && posts.every((p) => p.body.mode === "refresh" && p.path.endsWith("/price-review")), "refresh never approves either comparison");
+    } finally {
+      Date.now = clock;
+      globalThis.setTimeout = schedule;
+      await w.done();
+    }
   }
   {
     const applied = { ...priceAction(validUntil, [["AC01-2015", "SILVER", null, 36000]]), status: "approved", decidedAt: Date.now(),
@@ -1893,11 +1909,28 @@ listStatus = 200;
     const w = await render();
     await click(w.host.querySelector("[data-decided-write] .rc-title"));
     assert(text(drawerEl()).includes("Applied and verified") && !labelled(drawerEl()!, "Apply prices"), "the receipt exposes only a rollback preview");
+    listStatus = 503;
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(text(drawerEl()).includes("Applied and verified") && !text(drawerEl()).includes("No decision was sent"), "a failed read cannot contradict a verified receipt");
+    listStatus = 200;
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
     await click(labelled(drawerEl()!, "Preview rollback"));
     await settle(() => assert(text(drawerEl()).includes("Restore previous prices") && text(drawerEl()!.querySelector("tbody tr td:last-child")) === "Unset", "the new proposal clears the original unset tier"));
     assert(sent() === 1 && posts[0].body.mode === "rollback" && posts[0].path.endsWith("/price-review") && labelled(drawerEl()!, "Apply prices"), "rollback needs its own explicit decision");
     await w.done();
     recovery = undefined;
+  }
+
+  {
+    const proposal = priceAction(validUntil, prices);
+    actions = [{ ...proposal, result: { ok: false, code: "upstream_error" } }];
+    const w = await render();
+    await click(w.cards()[0]?.querySelector(".todo-hit"));
+    assert(text(drawerEl()).includes("last approval attempt") && text(drawerEl()).includes("remote Custom MCP server"), "a refused attempt keeps its reason visible");
+    actions = [{ ...proposal, status: "approved", result: { ok: true, priceReceipt: { operationId: "ce91e24a-aafe-4d94-aa06-640426949cd9", verified: false, changedPrices: prices.length } } }];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(text(drawerEl()).includes("verification mismatch") && text(drawerEl()!.querySelector("thead")).includes("Proposed price") && !labelled(drawerEl()!, "Preview rollback"), "the proposed target is not a verified saved price");
+    await w.done();
   }
 
   actions = [mcpEffect("mcp-denied")];

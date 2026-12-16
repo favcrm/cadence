@@ -6309,6 +6309,7 @@ Object.assign(zhTW, {
   "{n} min left": "剩餘 {n} 分鐘",
   "Expires at {time}": "到期時間：{time}",
   "Refresh preview": "更新預覽",
+  "Could not refresh. Showing the last known status.": "未能重新整理。現顯示上次已知的狀態。",
   "View newer preview": "檢視新預覽",
   "Preview rollback": "預覽還原價格",
   "Checking prices…": "正在核對價格…",

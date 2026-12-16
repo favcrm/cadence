@@ -1157,7 +1157,7 @@ export default function NeedsRail({
       return (
         <>
           {Array.from(groups.entries()).map(([groupName, entries]) => {
-            const groupIds = entries.map((e) => e.write.id);
+            const groupIds = entries.filter(({ write }) => write.customMcp?.activity?.priceReview === undefined).map(({ write }) => write.id);
             return (
               <li key={`grp:${groupName}`} className="activity-app-group" data-approval-group={groupName}>
                 <div className="activity-app-group-head">
@@ -1165,14 +1165,14 @@ export default function NeedsRail({
                     <bdi>{isolate(groupName)}</bdi>{" "}
                     <span className="todo-count">{entries.length}</span>
                   </span>
-                  {entries.length > 1 && (
+                  {groupIds.length > 1 && (
                     <button
                       type="button"
                       className="activity-expand"
                       data-review-group={groupName}
                       onClick={(event) => reviewStaged(groupIds, 0, event.currentTarget, "overview")}
                     >
-                      {t("Review group")} ({entries.length})
+                      {t("Review group")} ({groupIds.length})
                     </button>
                   )}
                 </div>

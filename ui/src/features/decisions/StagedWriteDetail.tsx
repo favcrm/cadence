@@ -958,7 +958,7 @@ export default function StagedWriteDetail({
     if (!alive.current || idRef.current !== activeId || scope.current !== activeScope) return;
     if (result === "decided") {
       const latest = store.currentDecisions().rows.find((r) => r.id === activeId);
-      if (home && latest?.customMcp?.activity?.priceReview !== undefined) return;
+      if (latest?.customMcp?.activity?.priceReview !== undefined) return;
       if (
         (latest?.kind === "action_batch" && (latest.batch?.status === "running" || latest.batch?.status === "partial_failed")) ||
         (mode === "check" && toolReceipt(latest)?.execution === "Tool execution unconfirmed")
@@ -1500,7 +1500,7 @@ export default function StagedWriteDetail({
   const link = safeLink(write.recordLink);
   const homeMcp = home ? write.customMcp : null;
   const activity = homeMcp?.activity;
-  if (activity?.priceReview !== undefined && !legacyReview) {
+  if (write.customMcp?.activity?.priceReview !== undefined && !legacyReview) {
     return <PriceReviewDrawer key={id} write={write} store={store} decisions={decisions}
       blocked={block !== null || lost || legacyExternal} busy={busy !== undefined}
       uncertain={uncertain} arming={arming} onDecide={act} onCheck={check} onClose={onClose} />;

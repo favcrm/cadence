@@ -271,7 +271,7 @@ export default function Conversation(props: HomeListProps | AppPaneProps) {
  * other item keeps the row renderer unchanged.
  */
 const emptyToolDecisions: readonly StagedWrite[] = [];
-const noToolDecisions = () => emptyToolDecisions;
+const noToolDecisions = () => null;
 const noToolDecisionSubscription = () => () => {};
 
 function HomeList({
@@ -298,16 +298,18 @@ function HomeList({
   const transcript = useRef<HTMLOListElement>(null);
   const decisionSource = useContext(StagedSourceContext);
   const toolSource = homeToolApprovals ? decisionSource : null;
-  const toolRows = useSyncExternalStore(
+  const toolState = useSyncExternalStore(
     toolSource?.subscribe ?? noToolDecisionSubscription,
-    toolSource === null ? noToolDecisions : () => toolSource.currentDecisions().rows,
+    toolSource?.currentDecisions ?? noToolDecisions,
     noToolDecisions,
   );
+  const toolRows = toolState?.rows ?? emptyToolDecisions;
+  const waiting = toolState?.pending ?? emptyToolDecisions;
   const runs = useMemo(() => threadRuns(items), [items]);
   const { toolNotes, toolsByRun, pendingIds, externalIds, decidedById } = useMemo(() => {
     const toolNotes = new Map<string, StagedWrite>();
     const toolsByRun = new Map<string, { all: readonly StagedWrite[]; visible: readonly StagedWrite[]; continuing: boolean }>();
-    const pendingIds = new Set(toolRows.filter((write) => write.status === "pending").map((write) => write.id));
+    const pendingIds = new Set(waiting.map((write) => write.id));
     const decidedById = new Map(
       toolRows
         .filter((write) => write.status !== "pending" && !isExternalToolDecision(write))
@@ -343,7 +345,7 @@ function HomeList({
       toolsByRun.set(run.key, { all: tools, visible, continuing: activityAfterStagedTool(entries, tools).continuing });
     }
     return { toolNotes, toolsByRun, pendingIds, externalIds, decidedById };
-  }, [items, runs, toolRows]);
+  }, [items, runs, toolRows, waiting]);
   const clocks = useMemo(() => clockRuns(runs), [runs]);
   // Only a transcript with no answer kind anywhere predates the mapper. A
   // current transcript may legitimately have answer-less runs (tool turns,

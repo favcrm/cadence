@@ -2029,7 +2029,7 @@ export function ThreadTurn({
   // Staging pauses that tool. A newer trace step or live preview can prove
   // that independent work has started while the review card is still pending.
   const generating = streaming && (!stagedTools?.length || homeTools?.continuing || hasPreview);
-  const paused = !generating && (stagedTools?.some((write) => write.status === "pending") ?? false);
+  const paused = !generating && (stagedTools?.some((write) => homeTools?.source.currentDecisions().pending.includes(write)) ?? false);
   // CAD-2548 / CAD-2838: data cards (record, view, connect, artifact, ticket) wait for the
   // answer like TurnSources and TurnStagedCards. Image and video job cards
   // show their own progress and forms are unchanged, so both stay live.

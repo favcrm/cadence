@@ -119,7 +119,7 @@ export default function InlineToolDecision({
       {!decided && !legacy && !inactive && activity?.effect && <p className="m-0 text-label text-ink-300">{t(activity.effect)}</p>}
       {!decided && inactive && activity?.priceReview && !activity.priceReview.replacedBy && <p className="m-0 text-label text-ink-300">{t("This price review expired. Ask Atlas for a new preview.")}</p>}
       {!missing && operation && <p className="m-0 text-label text-ink-300"><bdi>{isolate(operation)}</bdi></p>}
-      {!missing && activity && <PriceComparison activity={activity} pending={!decided && !inactive} applied={receipt.execution === "Applied"} t={t} />}
+      {!missing && activity && <PriceComparison activity={activity} pending={!decided && !inactive} t={t} />}
       {!missing && (
         <details>
           <summary ref={disclosure} className="text-label text-ink-300">{t(priceDecision ? "Technical details & audit" : "Show input")}</summary>
@@ -142,7 +142,7 @@ export default function InlineToolDecision({
           {!priceDecision && canAlwaysAllow && write.kind === "custom_mcp_effect" && (
             <button type="button" className="btn btn-sm" disabled={busy || !armed} aria-disabled={refreshBlocked || undefined} onClick={guarded("always")}>{t("Always allow")}</button>
           )}
-          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} aria-disabled={refreshBlocked || undefined} onClick={() => { if (!refreshBlocked) onDecide("reject"); }}>{t("Reject")}</button>
+          {!(inactive && activity?.priceReview) && <button type="button" className="btn btn-sm btn-ghost" disabled={busy} aria-disabled={refreshBlocked || undefined} onClick={() => { if (!refreshBlocked) onDecide("reject"); }}>{t("Reject")}</button>}
           {showApprovalRefresh && approvalRefresh === "failed" && <CheckActionStatus purpose="request" onCheck={onRefresh} returnFocusTo={approveButton} />}
         </div>
       )}

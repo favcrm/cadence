@@ -1,11 +1,9 @@
-import { mcpFieldValue, type McpActivity } from "./mcpActivity";
+import { mcpFieldValue, priceLabels, type McpActivity } from "./mcpActivity";
 import { auditTime, isolate, visible, type StagedWrite } from "./stagedWrite";
 
 type Say = (english: string) => string;
 
-const priceLabels = { RETAIL: "Retail", BRONZE: "Bronze", SILVER: "Silver", GOLD: "Gold" };
-
-export function PriceComparison({ activity, pending, applied = false, t }: { activity: McpActivity; pending: boolean; applied?: boolean; t: Say }) {
+export function PriceComparison({ activity, pending, t }: { activity: McpActivity; pending: boolean; t: Say }) {
   const review = activity.priceReview;
   if (review === undefined) return null;
   if (!review) return <p className="issue-peek-note warn" role="alert">{t("Incomplete price review. Ask Atlas for a new preview.")}</p>;
@@ -14,7 +12,7 @@ export function PriceComparison({ activity, pending, applied = false, t }: { act
       <div className="dx-price-review" role="region" aria-label={label} tabIndex={0}>
         <table>
           <caption>{label}</caption>
-          <thead><tr><th scope="col">{t("SKU")}</th><th scope="col">{t("Price")}</th><th scope="col">{t(pending ? "Current price" : "Before")}</th><th scope="col">{t(applied ? "After" : "Proposed price")}</th></tr></thead>
+          <thead><tr><th scope="col">{t("SKU")}</th><th scope="col">{t("Price")}</th><th scope="col">{t(pending ? "Current price" : "Before")}</th><th scope="col">{t(review.receipt?.verified ? "After" : "Proposed price")}</th></tr></thead>
           <tbody>
             {review.changes.map(([sku, tier, before, after]) => (
               <tr key={`${sku}:${tier}`}>

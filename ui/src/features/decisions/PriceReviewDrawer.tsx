@@ -6,7 +6,7 @@ import { READ_ONLY_COPY } from "../home/AnswerForm";
 import CheckActionStatus from "./CheckActionStatus";
 import { McpActivityAudit, PriceComparison } from "./McpActivityDetail";
 import { mcpActivitySubject, mcpActivityTitle, priceTimeLeft } from "./mcpActivity";
-import { approvable, isolate, outcomeOf, priceStatus, type StagedWrite } from "./stagedWrite";
+import { approvable, failureReason, isolate, outcomeOf, priceStatus, reasonText, type StagedWrite } from "./stagedWrite";
 import type { DecisionsState, DecisionsStore } from "./useDecisions";
 
 type Mode = "refresh" | "rollback";
@@ -63,7 +63,7 @@ export default function PriceReviewDrawer({ write, store, decisions, blocked, bu
   const paused = busy || preparing || refresh !== "idle";
   const title = pending && !expired && !check ? mcpActivityTitle(activity, t) : priceStatus(write, t, check);
   const openPreview = async (opener: HTMLElement) => {
-    if (paused || blocked || check || (!review?.replacedBy && !canPropose)) return;
+    if (paused || blocked || check || !decisions.priceRecovery || (!review?.replacedBy && !canPropose)) return;
     setPreparing(true);
     setMessage("");
     const next = review?.replacedBy ? { actionId: review.replacedBy } : await prepareReview(write.id, mode!).catch(() => null);
@@ -95,7 +95,7 @@ export default function PriceReviewDrawer({ write, store, decisions, blocked, bu
             {t(attempt?.phase === "busy" && attempt.verb === "approve" ? "Applying…" : "Apply prices")}
           </button>}
           <button type="button" className="btn btn-sm" disabled={paused || arming} onClick={(event) => onDecide("deny", write.id, event.detail)}>{t("Reject")}</button>
-        </> : !blocked && (review?.replacedBy || canPropose) ? (
+        </> : !blocked && decisions.priceRecovery && (review?.replacedBy || canPropose) ? (
           <button type="button" className="btn btn-sm btn-primary" disabled={paused} onClick={(event) => void openPreview(event.currentTarget)}>
             {t(preparing ? "Checking prices…" : review?.replacedBy ? "View newer preview" : mode === "refresh" ? "Refresh preview" : "Preview rollback")}
           </button>
@@ -118,8 +118,13 @@ export default function PriceReviewDrawer({ write, store, decisions, blocked, bu
         {blocked && <p className="issue-peek-note warn m-0">{t(READ_ONLY_COPY)}</p>}
         {attempt?.phase === "refused" && <p role="alert">{t(attempt.message)}</p>}
         {message && <p className="issue-peek-note warn m-0" role="status">{t(message)}</p>}
-        {refresh !== "idle" && !check && <p role="status">{t(refresh === "refreshing" ? "Refreshing request…" : "Could not refresh this request. No decision was sent.")}</p>}
-        <PriceComparison activity={activity} pending={pending && !expired && !check} applied={applied} t={t} />
+        {pending && !check && write.result?.ok === false && (
+          <p className="issue-peek-note warn m-0" role="status">
+            {t("The last approval attempt did not finish: {reason}. It is still waiting; check before approving again.").replace("{reason}", reasonText(failureReason(write), t))}
+          </p>
+        )}
+        {refresh !== "idle" && !check && !busy && <p role="status">{t(refresh === "refreshing" ? "Refreshing request…" : "Could not refresh. Showing the last known status.")}</p>}
+        <PriceComparison activity={activity} pending={pending && !expired && !check && write.result === null} t={t} />
         <details><summary>{t("Technical details & audit")}</summary><McpActivityAudit write={write} mcp={mcp} t={t} /></details>
       </div>
     </DrawerShell>

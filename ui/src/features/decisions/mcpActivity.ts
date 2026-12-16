@@ -3,10 +3,12 @@ type Args = Record<string, unknown>;
 
 type Field = { label: string; value: string; translate?: true; showLabel?: true };
 type PriceChange = [sku: string, tier: "RETAIL" | "BRONZE" | "SILVER" | "GOLD", before: number | null, after: number | null];
+export const priceLabels = { RETAIL: "Retail", BRONZE: "Bronze", SILVER: "Silver", GOLD: "Gold" };
 export type PriceReview = {
   changes: PriceChange[];
   expiresAt: number;
   skus: string[];
+  tiers: string[];
   source?: { mode: "refresh" | "rollback"; actionId: string };
   replacedBy?: string;
   receipt?: { operationId: string; verified: boolean; changedPrices: number };
@@ -27,6 +29,7 @@ function priceReview(args: Args, input: Args | null): PriceReview | null {
     !Array.isArray(input.changes) || !input.changes.length || input.changes.length > 400) return null;
   const seen = new Set<string>();
   const skus = new Set<string>();
+  const tiers = new Set<string>();
   const changes: PriceChange[] = [];
   for (const cell of input.changes) {
     if (!Array.isArray(cell) || cell.length !== 4) return null;
@@ -37,10 +40,11 @@ function priceReview(args: Args, input: Args | null): PriceReview | null {
       (after === null ? tier === "RETAIL" : !Number.isSafeInteger(after) || after <= 0 || after > 100_000_000) ||
       before === after || seen.has(`${sku}:${tier}`)) return null;
     skus.add(sku);
+    tiers.add(priceLabels[tier as keyof typeof priceLabels]);
     seen.add(`${sku}:${tier}`);
     changes.push([sku, tier, before, after]);
   }
-  return skus.size <= 100 ? { changes, expiresAt: input.expiresAt, skus: [...skus] } : null;
+  return skus.size <= 100 ? { changes, expiresAt: input.expiresAt, skus: [...skus], tiers: [...tiers] } : null;
 }
 
 export interface McpActivity {
@@ -153,7 +157,7 @@ export function mcpActivitySubject(activity: McpActivity | undefined, t: Say): s
     const names = review.skus.slice(0, 2).join(", ");
     const more = review.skus.length > 2 ? ` +${review.skus.length - 2}` : "";
     const count = review.changes.length;
-    return `${names}${more} · ${count === 1 ? t("1 price") : t("{n} prices").replace("{n}", String(count))}`;
+    return `${names}${more} · ${review.tiers.map(t).join(", ")} · ${count === 1 ? t("1 price") : t("{n} prices").replace("{n}", String(count))}`;
   }
   if (!activity?.fields.length) return undefined;
   return activity.fields.map((field) => {
