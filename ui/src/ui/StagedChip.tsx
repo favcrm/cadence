@@ -24,14 +24,14 @@ export const AppActivityTranscriptContext = createContext(false);
  */
 export default function StagedChip({ source, token, fallback }: { source: StagedSource; token: string; fallback: ReactNode }) {
   const t = useTranslate();
-  const { rows } = useSyncExternalStore(source.subscribe, source.currentDecisions, source.currentDecisions);
+  const { rows, attempts } = useSyncExternalStore(source.subscribe, source.currentDecisions, source.currentDecisions);
   const appTranscript = useContext(AppActivityTranscriptContext);
   const write = matchStaged(token, rows);
   if (write === null) return <>{fallback}</>;
   if (appTranscript && !(write.status === "pending" && (!write.batch || write.batch.status === "pending"))) {
     return <code>{token}</code>;
   }
-  const view = stagedChipView(write);
+  const view = stagedChipView(write, attempts.get(write.id)?.phase === "unconfirmed");
   const meta = [view.app, t(view.kind)].filter((part): part is string => !!part).join(" · ");
   const status = t(view.status);
   return (

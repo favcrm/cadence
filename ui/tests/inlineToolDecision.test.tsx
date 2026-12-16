@@ -273,6 +273,18 @@ await click(button(host, "Apply prices"));
 await settle(() => assert(text(host).includes("Prices updated"), "an acknowledged execution has a price-specific receipt"));
 assert(calls.join("|") === "approve:live-prices", "one decision covers both SKUs and the tier");
 await React.act(async () => { root.unmount(); });
+const liveStore = createDecisionsStore("price-drawer");
+calls.length = 0;
+rows = [{ ...rows[0], status: "pending", result: null }, appRow("other-app")];
+({ host, root } = await mount(true, "en", "price-drawer", liveStore));
+await settle(() => assert(button(host, "Apply prices"), "the price proposal is loaded"));
+await React.act(async () => { liveStore.requestReview("live-prices", host); });
+const priceDrawer = document.querySelector<HTMLElement>('[data-drawer="staged"]')!;
+assert(priceDrawer.querySelector("table") && !text(priceDrawer).includes("of 2"), "conversation price drawer has only the exact comparison");
+await click(button(priceDrawer, "Reject"));
+await settle(() => assert(text(priceDrawer).includes("Rejected") && !text(priceDrawer).includes("Marlow Books"), "denial stays on the price transaction in a conversation"));
+assert(calls.join("|") === "deny:live-prices", "only the selected comparison is rejected");
+await React.act(async () => { root.unmount(); });
 
 calls.length = 0; rows = [mcpRow("resolved-by-refresh")];
 const resolvedStore = createDecisionsStore("resolved-by-refresh");

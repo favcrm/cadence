@@ -596,6 +596,13 @@ async function main() {
   assert(!host.querySelector("[data-tool-decision-receipt]"), "the early continuation is not proof of the decision");
   assert(host.querySelectorAll('[data-chat-message="user"]').length === 2, "the early continuation does not paint a user bubble");
   const { homeDecisions } = require<typeof Decisions>("../src/features/decisions/useDecisions");
+  stagedActions = [{ ...action, input: { ...action.input, endpoint_host: "emw-mcp.simplebuild.site", tool: "execute_tool",
+    args: JSON.stringify({ tool_id: "catalog.pricing.apply", idempotency_key: "price-expiry", input: {
+      digest: "a".repeat(64), expiresAt: 1, changes: [["AC05-2020", "GOLD", 19000, 19100]],
+    } }) } }];
+  await React.act(async () => { await homeDecisions.reloadDecisions(); });
+  assert(host.textContent?.includes("Preview expired") && !host.querySelector('[data-staged-review], [data-turn-state="awaiting-approval"]') &&
+    host.querySelector("[data-assistant-status]")?.textContent?.trim() !== "Needs you", "expired price reviews do not attract attention as waiting decisions");
   stagedActions = [{ ...action, result: { ok: false, code: "uncertain", retry: true } }];
   await React.act(async () => { await homeDecisions.reloadDecisions(); });
   const check = [...host.querySelectorAll<HTMLButtonElement>("[data-staged-id] button")].find((button) => button.textContent?.trim() === "Check again");

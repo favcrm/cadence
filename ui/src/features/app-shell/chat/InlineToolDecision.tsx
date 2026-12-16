@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ARM_MS } from "../../decisions/StagedWriteDetail";
 import { approvable, externalToolDestination, externalToolReceipt, isolate, visible, type StagedWrite } from "../../decisions/stagedWrite";
 import { PriceComparison } from "../../decisions/McpActivityDetail";
+import { priceTimeLeft } from "../../decisions/mcpActivity";
 import CheckActionStatus from "../../decisions/CheckActionStatus";
 import type { ApprovalRefreshState } from "../../decisions/useDecisions";
 
@@ -87,6 +88,7 @@ export default function InlineToolDecision({
     .replace("{connection}", () => `⁨${isolate(connection)}⁩`);
   const priceDecision = activity?.priceReview !== undefined;
   const operation = priceDecision ? null : operationLine(write);
+  const inactive = priceDecision && !approvable(write);
   const destination = externalToolDestination(write);
   const connectionLabel = activityTitle && connection !== destination ? connection : "";
   return (
@@ -104,7 +106,7 @@ export default function InlineToolDecision({
       ) : (
         <div className="app-assistant-card-head">
           <strong className="text-label text-ink-100">{heading}</strong>
-          <span className="text-micro text-ink-400">{t("Waiting")}</span>
+          <span className="text-micro text-ink-400">{activity?.priceReview ? activity.priceReview.replacedBy ? t("Preview replaced") : inactive ? t("Preview expired") : priceTimeLeft(activity.priceReview, t) : priceDecision ? t("Incomplete price review") : t("Waiting")}</span>
         </div>
       )}
       {!missing && (connectionLabel || destination) && (
@@ -114,9 +116,10 @@ export default function InlineToolDecision({
           {destination && <bdi>{isolate(visible(destination))}</bdi>}
         </p>
       )}
-      {!decided && !legacy && activity?.effect && <p className="m-0 text-label text-ink-300">{t(activity.effect)}</p>}
+      {!decided && !legacy && !inactive && activity?.effect && <p className="m-0 text-label text-ink-300">{t(activity.effect)}</p>}
+      {!decided && inactive && activity?.priceReview && !activity.priceReview.replacedBy && <p className="m-0 text-label text-ink-300">{t("This price review expired. Ask Atlas for a new preview.")}</p>}
       {!missing && operation && <p className="m-0 text-label text-ink-300"><bdi>{isolate(operation)}</bdi></p>}
-      {!missing && activity && <PriceComparison activity={activity} pending={!decided} t={t} />}
+      {!missing && activity && <PriceComparison activity={activity} pending={!decided && !inactive} t={t} />}
       {!missing && (
         <details>
           <summary ref={disclosure} className="text-label text-ink-300">{t(priceDecision ? "Technical details & audit" : "Show input")}</summary>
@@ -133,13 +136,13 @@ export default function InlineToolDecision({
         <p className="m-0 text-label text-ink-400">{t("External decisions require a newer board API.")} {t("For a request staged before the upgrade, check its original outcome before starting a fresh request.")}</p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <button ref={approveButton} type="button" className="btn btn-sm btn-primary" disabled={busy || !armed || !approvable(write)} aria-disabled={refreshBlocked || undefined} onClick={guarded("approve")}>
+          {!inactive && <button ref={approveButton} type="button" className="btn btn-sm btn-primary" disabled={busy || !armed || !approvable(write)} aria-disabled={refreshBlocked || undefined} onClick={guarded("approve")}>
             {t(activity?.approveLabel ?? "Approve")}
-          </button>
+          </button>}
           {!priceDecision && canAlwaysAllow && write.kind === "custom_mcp_effect" && (
             <button type="button" className="btn btn-sm" disabled={busy || !armed} aria-disabled={refreshBlocked || undefined} onClick={guarded("always")}>{t("Always allow")}</button>
           )}
-          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} aria-disabled={refreshBlocked || undefined} onClick={() => { if (!refreshBlocked) onDecide("reject"); }}>{t("Reject")}</button>
+          {!(inactive && activity?.priceReview) && <button type="button" className="btn btn-sm btn-ghost" disabled={busy} aria-disabled={refreshBlocked || undefined} onClick={() => { if (!refreshBlocked) onDecide("reject"); }}>{t("Reject")}</button>}
           {showApprovalRefresh && approvalRefresh === "failed" && <CheckActionStatus purpose="request" onCheck={onRefresh} returnFocusTo={approveButton} />}
         </div>
       )}

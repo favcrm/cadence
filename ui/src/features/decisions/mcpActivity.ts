@@ -2,8 +2,24 @@ type Say = (english: string) => string;
 type Args = Record<string, unknown>;
 
 type Field = { label: string; value: string; translate?: true; showLabel?: true };
-type PriceChange = [sku: string, tier: "RETAIL" | "BRONZE" | "SILVER" | "GOLD", before: number | null, after: number];
-type PriceReview = { changes: PriceChange[]; expiresAt: number };
+type PriceChange = [sku: string, tier: "RETAIL" | "BRONZE" | "SILVER" | "GOLD", before: number | null, after: number | null];
+export const priceLabels = { RETAIL: "Retail", BRONZE: "Bronze", SILVER: "Silver", GOLD: "Gold" };
+export type PriceReview = {
+  changes: PriceChange[];
+  expiresAt: number;
+  skus: string[];
+  tiers: string[];
+  source?: { mode: "refresh" | "rollback"; actionId: string };
+  replacedBy?: string;
+  receipt?: { operationId: string; verified: boolean; changedPrices: number };
+};
+
+export function priceTimeLeft(review: PriceReview, t: Say, now = Date.now()): string {
+  const left = review.expiresAt * 1000 - now;
+  if (left <= 0) return t("Preview expired");
+  if (left < 60_000) return t("Less than a minute left");
+  return t("{n} min left").replace("{n}", String(Math.ceil(left / 60_000)));
+}
 
 function priceReview(args: Args, input: Args | null): PriceReview | null {
   if (!input || Object.keys(input).length !== 3 || Object.keys(args).length !== 3 ||
@@ -13,6 +29,7 @@ function priceReview(args: Args, input: Args | null): PriceReview | null {
     !Array.isArray(input.changes) || !input.changes.length || input.changes.length > 400) return null;
   const seen = new Set<string>();
   const skus = new Set<string>();
+  const tiers = new Set<string>();
   const changes: PriceChange[] = [];
   for (const cell of input.changes) {
     if (!Array.isArray(cell) || cell.length !== 4) return null;
@@ -20,12 +37,14 @@ function priceReview(args: Args, input: Args | null): PriceReview | null {
     if (typeof sku !== "string" || !sku || sku.length > 120 || sku.trim() !== sku || /[\p{Cc}\p{Cf}]/u.test(sku) ||
       (tier !== "RETAIL" && tier !== "BRONZE" && tier !== "SILVER" && tier !== "GOLD") ||
       (before === null ? tier === "RETAIL" : !Number.isSafeInteger(before) || before < 0) ||
-      !Number.isSafeInteger(after) || after <= 0 || after > 100_000_000 || before === after || seen.has(`${sku}:${tier}`)) return null;
+      (after === null ? tier === "RETAIL" : !Number.isSafeInteger(after) || after <= 0 || after > 100_000_000) ||
+      before === after || seen.has(`${sku}:${tier}`)) return null;
     skus.add(sku);
+    tiers.add(priceLabels[tier as keyof typeof priceLabels]);
     seen.add(`${sku}:${tier}`);
     changes.push([sku, tier, before, after]);
   }
-  return skus.size <= 100 ? { changes, expiresAt: input.expiresAt } : null;
+  return skus.size <= 100 ? { changes, expiresAt: input.expiresAt, skus: [...skus], tiers: [...tiers] } : null;
 }
 
 export interface McpActivity {
@@ -133,6 +152,13 @@ export function mcpFieldValue(field: McpActivity["fields"][number], t: Say): str
 }
 
 export function mcpActivitySubject(activity: McpActivity | undefined, t: Say): string | undefined {
+  const review = activity?.priceReview;
+  if (review) {
+    const names = review.skus.slice(0, 2).join(", ");
+    const more = review.skus.length > 2 ? ` +${review.skus.length - 2}` : "";
+    const count = review.changes.length;
+    return `${names}${more} · ${review.tiers.map(t).join(", ")} · ${count === 1 ? t("1 price") : t("{n} prices").replace("{n}", String(count))}`;
+  }
   if (!activity?.fields.length) return undefined;
   return activity.fields.map((field) => {
     const value = mcpFieldValue(field, t);

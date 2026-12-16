@@ -160,7 +160,9 @@ export default function ConversationDecisions({
 
   const open = (id: string, button: HTMLElement) => {
     const inPane = waitingBatches.some((row) => row.id === id);
-    const queue = inPane ? [id] : (appActivity ? active : decisions.pending).map((row) => row.id);
+    const price = liveRows.get(id)?.customMcp?.activity?.priceReview !== undefined;
+    const queue = inPane || price ? [id] : (appActivity ? active : decisions.pending)
+      .filter((row) => row.customMcp?.activity?.priceReview === undefined).map((row) => row.id);
     const at = queue.indexOf(id);
     if (at < 0) return;
     if (inPane && !activityOpen) appActivity?.onOpenChange(true);

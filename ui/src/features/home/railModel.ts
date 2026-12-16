@@ -11,6 +11,7 @@ import type { TemplateSummary } from "../templates/templatesApi";
 import {
   externalToolReceipt,
   hasPendingExternalUncertainty,
+  priceStatus,
   isExternalToolDecision,
   isLegacyExternalRequest,
   type StagedOutcome,
@@ -75,6 +76,7 @@ export function isInlineQuickApprovable(
 ): boolean {
   if (write.status !== "pending") return false;
   if (!INLINE_QUICK_KINDS.has(write.kind)) return false;
+  if (write.customMcp?.activity?.priceReview !== undefined) return false;
   if ((write.consent?.length ?? 0) > 0 || write.canAlwaysGrant === true) return false;
   if (isLegacyExternalRequest(write, externalApprovalReceipts)) return false;
   if (hasPendingExternalUncertainty(write)) return false;
@@ -384,6 +386,7 @@ export function decidedWriteStatusLabel(
       .replace("{total}", String(write.batch.totalCount));
   }
   const mcp = write.customMcp;
+  if (mcp?.activity?.priceReview !== undefined) return priceStatus(write, t);
   if (mcp?.activity && outcome === "applied") return t(mcp.activity.completedLabel ?? "Completed");
   if (mcp && write.externalApprovalReceipts && outcome === "denied") return t("Not run");
   if (isExternalToolDecision(write)) {
