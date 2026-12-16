@@ -1,4 +1,4 @@
-export {};
+import { waitForDom } from "./waitForDom";
 /**
  * Settings → Connections → Email, mounted.
  * One page chooses the CRM sender (SMTP or hosted AgenticOS), binds or
@@ -160,11 +160,8 @@ world.origin = { unsubscribe_origin: body.unsubscribe_origin, stored: body.unsub
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const flush = () => React.act(async () => { await sleep(0); });
   const settle = async (check: () => void, budget = 6000) => {
-    const end = Date.now() + budget;
-    for (;;) {
-      await flush();
-      try { check(); return; } catch (e) { if (Date.now() > end) throw e; await sleep(60); }
-    }
+    await flush();
+    await waitForDom(check, budget);
   };
   const click = async (el: Element | null | undefined) => {
     assert(el, "click target exists");
@@ -189,7 +186,8 @@ world.origin = { unsubscribe_origin: body.unsubscribe_origin, stored: body.unsub
     Array.from(host.querySelectorAll("button.settings-row")).find((b) => b.querySelector("b")?.textContent === name);
   const closeDrawer = async () => {
     await click(Array.from(document.querySelectorAll("button")).find((b) => /close/i.test(b.getAttribute("aria-label") ?? b.textContent ?? "")));
-    await sleep(320);
+    const closing = document.querySelector("[data-drawer][data-closing]");
+    if (closing) await React.act(async () => { closing.dispatchEvent(new Event("transitionend", { bubbles: true })); });
     await flush();
   };
   const mainText = () => {

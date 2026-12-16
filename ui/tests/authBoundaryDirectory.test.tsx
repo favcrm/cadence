@@ -6,6 +6,7 @@
  * directory branch must not render, and no catalogue UI may appear, when the
  * board answers every request with `board_session_required`.
  */
+import { waitForDom } from "./waitForDom";
 import type * as HappyDom from "happy-dom";
 import type * as ReactNs from "react";
 import type * as ReactDomClient from "react-dom/client";
@@ -69,12 +70,9 @@ await React.act(async () => {
   root.render(React.createElement(LocaleProvider, null,
     React.createElement(AuthBoundary, { children: () => React.createElement("main", null, "PRIVATE WORKSPACE") })));
 });
-// Let the bootstrap check settle, then poll briefly for the gate to appear.
-for (let i = 0; i < 20 && !host.textContent?.includes("Your work, behind a sign-in."); i++) {
-  await flush();
-  await delay(10);
-}
+// Let the bootstrap check settle, then await the gate's DOM update.
 await flush();
+await waitForDom(() => assert(host.textContent?.includes("Your work, behind a sign-in."), "the sign-in gate appears"), 200);
 
 const text = host.textContent ?? "";
 assert(text.includes("Your work, behind a sign-in."), "signed-out hosted tab shows the sign-in gate");

@@ -7,6 +7,7 @@
  * - Member refusal (`403 member_role`) and PrPanel hosted card mounting
  * - Clean fallback to LegacyMergeReview on `501` / generic `404` / `{}`
  */
+import { waitForDom } from "./waitForDom";
 import type { ApproveCardState, ApproveCardView } from "../src/lib/api";
 import type { IssueDetail } from "../src/lib/types";
 import type { HomeNeed } from "../src/features/home/needs";
@@ -282,23 +283,9 @@ async function main() {
       await Promise.resolve();
     });
   };
-  const tick = () =>
-    React.act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
-    });
   async function settle(check: () => void) {
-    for (let i = 0; i < 60; i++) {
-      await flush();
-      await tick();
-      try {
-        check();
-        return;
-      } catch {
-        // retry
-      }
-    }
     await flush();
-    check();
+    await waitForDom(check, 600);
   }
   async function click(el: Element | null | undefined) {
     assert(el, "button exists to click");

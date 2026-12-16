@@ -1,4 +1,4 @@
-export {};
+import { waitForDom } from "./waitForDom";
 /**
  * AOS-711 (CAD-2705): the owner's side of a member's request for an owner-only
  * report, on the real To do rail and detail drawer, against the contract
@@ -25,6 +25,7 @@ const fixture = (name: string): any => JSON.parse(require("fs").readFileSync(`${
 async function main() {
 const { Window } = require("happy-dom");
 const win = new Window({ url: "http://localhost/" });
+const armingClock = (require("./drawerArmingClock") as typeof import("./drawerArmingClock")).drawerArmingClock(win);
 for (const name of ["window", "document", "Node", "Element", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement", "SVGElement", "navigator", "MutationObserver", "ResizeObserver", "Event", "MouseEvent", "KeyboardEvent", "location", "history", "sessionStorage"])
   Object.defineProperty(globalThis, name, { value: name === "window" ? win : win[name], configurable: true, writable: true });
 for (const name of ["addEventListener", "removeEventListener"])
@@ -70,21 +71,14 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 }) as typeof fetch;
 
 const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-const tick = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 12)); });
 async function settle(check: () => void) {
-  for (let i = 0; i < 80; i++) {
-    await flush();
-    await tick();
-    try { check(); return; } catch { /* keep polling */ }
-  }
   await flush();
-  check();
+  await waitForDom(check, 960);
 }
-const sleep = (ms: number) => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
-/** A deciding click waits out the drawer's arming delay. */
+/** A deciding click advances the drawer's arming timer. */
 async function click(element: Element | undefined | null, arm = false) {
   assert(element, "click target exists");
-  if (arm) await sleep(850);
+  if (arm) await React.act(async () => { armingClock.advance(); });
   await React.act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 } as any)); });
   await flush();
 }
@@ -237,6 +231,7 @@ const setNote = async (value: string) => {
   await settle(() => assert(/Only the workspace owner can decide this request\./.test(text(drawerEl())), "403 is explained"));
   await v.done();
 }
+armingClock.restore();
 console.log("shareRequestOwner ok");
 }
 main().then(() => process.exit(0), (error) => { console.error(error); process.exit(1); });

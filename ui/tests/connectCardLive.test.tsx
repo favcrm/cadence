@@ -1,4 +1,4 @@
-export {};
+import { waitForDom } from "./waitForDom";
 /**
  * CAD-2764: ConnectCard self-updates from live `resources.connections` state
  * using the shared `useVisiblePoll` hook:
@@ -169,18 +169,8 @@ async function main() {
     });
 
   async function settle(check: () => void) {
-    for (let i = 0; i < 60; i += 1) {
-      await flush();
-      try {
-        check();
-        return;
-      } catch {
-        await React.act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        });
-      }
-    }
-    check();
+    await flush();
+    await waitForDom(check, 600);
   }
 
   const mountCard = async (gate: string | null = null) => {

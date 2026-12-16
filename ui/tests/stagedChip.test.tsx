@@ -1,4 +1,4 @@
-export {};
+import { waitForDom } from "./waitForDom";
 /**
  * CAD-2364: an answer that names a staged write by id shows a chip with its
  * title, app, kind and live status, and the chip opens the rail's own review
@@ -99,15 +99,9 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 }) as typeof fetch;
 
 const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-const tick = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 12)); });
 async function settle(check: () => void) {
-  for (let i = 0; i < 80; i++) {
-    await flush();
-    await tick();
-    try { check(); return; } catch { /* keep polling */ }
-  }
   await flush();
-  check();
+  await waitForDom(check, 960);
 }
 async function click(element: Element | undefined | null) {
   assert(element, "click target exists");
@@ -206,7 +200,6 @@ actions = [row(GIA, "Add contact Gia"), row(SF, "Add contact San Francisco"), ro
   assert(posts.length === 0 && listCalls === before, "opening sends nothing and reads nothing");
 
   // Deny on the card: the chip follows without a reload of the page.
-  await new Promise((resolve) => setTimeout(resolve, 850));
   await click(Array.from(drawerEl()!.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Deny"));
   await settle(() => assert(posts.length === 1 && posts[0].endsWith(`/${GIA}/deny`), "the card sent the deny"));
   await settle(() => assert(text(v.chips()[0].querySelector(".stagedchip-status")) === "Denied", "the chip now says Denied"));

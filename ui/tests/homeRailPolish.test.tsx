@@ -56,6 +56,10 @@ async function main() {
       configurable: true,
     });
   }
+  Object.defineProperty(globalThis, "requestAnimationFrame", {
+    value: (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0),
+    configurable: true,
+  });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true });
 
   const loader = require("module") as { prototype: { require: (id: string) => unknown } };
@@ -85,7 +89,10 @@ async function main() {
 
   const originalFetch = globalThis.fetch;
   const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  const tick = (ms = 20) => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+  const tick = () => React.act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 
   try {
     // Drawer body padding overrides the shared unlayered drawer styles.
@@ -292,7 +299,7 @@ async function main() {
       await React.act(async () => {
         root.render(React.createElement(LocaleProvider, null, React.createElement(Probe)));
       });
-      await tick(30);
+      await tick();
       await flush();
 
       const railCountText = cleanText(host.querySelector(".needbtn .chip"));
@@ -334,13 +341,13 @@ async function main() {
       (win as unknown as { innerWidth: number }).innerWidth = 390;
       document.body.focus();
       restoreDetailFocus(disconnectedCard);
-      await tick(30);
+      await tick();
       assert(document.activeElement === needBtn, "narrow Home focuses visible .needbtn when opener unmounted from .needsdrawer");
 
       (win as unknown as { innerWidth: number }).innerWidth = 1440;
       document.body.focus();
       restoreDetailFocus(disconnectedCard);
-      await tick(30);
+      await tick();
       assert(document.activeElement === activityHeading, "wide Home focuses the Activity heading, never .needbtn");
 
       const drawer = document.createElement("div");
@@ -354,19 +361,19 @@ async function main() {
       (win as unknown as { innerWidth: number }).innerWidth = 390;
       document.body.focus();
       restoreDetailFocus(drawerCard);
-      await tick(30);
+      await tick();
       assert(document.activeElement === drawerCard, "connected Activity drawer card regains focus");
       drawerCard.remove();
       document.body.focus();
       restoreDetailFocus(drawerCard);
-      await tick(30);
+      await tick();
       assert(document.activeElement === close, "open Activity drawer close button receives fallback focus");
 
       const composer = document.createElement("textarea");
       host.append(composer);
       composer.focus();
       restoreDetailFocus(disconnectedCard);
-      await tick(30);
+      await tick();
       assert(document.activeElement === composer, "live composer focus is never stolen");
 
       host.remove();

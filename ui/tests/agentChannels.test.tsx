@@ -18,7 +18,7 @@ function equal(actual: unknown, expected: unknown, msg: string): void {
 }
 
 async function flushUi(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 async function main(): Promise<void> {

@@ -302,6 +302,10 @@ pub struct ServeOptions {
     /// write — a recovery that outlives the lease TTL. In-process
     /// fixtures only; production leaves it unset.
     pub startup_delay_for_test: Option<Duration>,
+    /// Signals a bound daemon socket to the owning in-process fixture.
+    #[cfg(feature = "test-seam")]
+    #[doc(hidden)]
+    pub socket_bound_for_test: Option<std::sync::mpsc::Sender<()>>,
     /// Test seam (CAD-694): runs inside the shutdown flush worker
     /// before the checkpoint — park it to hold the flush open while the
     /// exit tail's budget lapses. Production leaves it unset.

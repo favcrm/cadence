@@ -238,7 +238,8 @@ async function run() {
     })));
     assert(drawer()!.querySelector('[role="status"]')?.textContent?.includes("out of date"), "stale detail is labeled after a failed refresh");
     await React.act(() => window.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    for (let i = 0; i < 40 && closed === 0; i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    const closing = document.querySelector("[data-drawer][data-closing]");
+    if (closing) await React.act(async () => { closing.dispatchEvent(new win.Event("transitionend", { bubbles: true })); });
     assert(closed === 1, "Escape closes the shared detail");
     await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     await React.act(() => drawerRoot.unmount());

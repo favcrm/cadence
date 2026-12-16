@@ -233,7 +233,7 @@ async function main() {
   const root = createRoot(host);
   const flush = async () => {
     await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 0));
     });
   };
   const findBtn = (label: string) =>

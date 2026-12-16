@@ -218,13 +218,7 @@ async function main() {
   }) as typeof fetch;
 
   const flush = () => React.act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  const tick = () => React.act(async () => { await new Promise((r) => setTimeout(r, 15)); });
   async function settle(check: () => void) {
-    for (let i = 0; i < 60; i++) {
-      await flush();
-      await tick();
-      try { check(); return; } catch { /* retry */ }
-    }
     await flush();
     check();
   }

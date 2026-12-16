@@ -1024,6 +1024,8 @@ Object.assign(zhTW, {
   "Lets this agent create cards, comment and attach in its project, and edit only cards it created": "讓此代理程式在其專案中建立卡片、留言和附加內容，並只編輯自己建立的卡片",
   "WhatsApp read": "WhatsApp 讀取",
   "Lets this agent read WhatsApp conversations, messages, templates, broadcasts, and inbound media metadata (still subject to workspace MCP/CLI scope grants)": "讓此代理程式讀取 WhatsApp 對話、訊息、範本、廣播與收件媒體中繼資料（仍受工作區 MCP/CLI 權限範圍限制）",
+  "WhatsApp auto-reply": "WhatsApp 自動回覆",
+  "Lets this agent send grounded plain-text WhatsApp replies autonomously during open conversations when WABA AI mode is set to Auto (subject to 24h window, rate cap, and human-reply pause)": "當 WABA AI 模式設為自動時，讓此代理程式在進行中的對話自主傳送有依據的 WhatsApp 純文字回覆（受 24 小時時限、速率上限及人工回覆暫停規則限制）",
   "WhatsApp draft & stage": "WhatsApp 草稿與暫存",
   "Lets this agent save WhatsApp reply/broadcast drafts and stage replies, templates, broadcasts, or handoffs in Home for owner approval": "讓此代理程式儲存 WhatsApp 回覆／廣播草稿，並在首頁暫存回覆、範本、廣播或轉接以待擁有者核准",
   "WhatsApp lifecycle": "WhatsApp 連線生命週期",

@@ -1,18 +1,4 @@
-//! Test-only board ports (CAD-1712).
-//!
-//! Board fixtures used to pick a port by binding it, keep the listener as a
-//! reservation, then drop it so the real board could bind. Two tests could pick
-//! the same port in that window and the second board would fail with
-//! `fixture BLOCKED: board could not bind` — which ejects PRs from the merge
-//! queue.
-//!
-//! CAD-1970: a cursor that started at the bottom of the range for every process
-//! did not remove that collision, because nextest runs each test as its own
-//! process — so every test began at the first port and they raced each other in
-//! the drop→bind window regardless. The cursor now starts at a per-process
-//! offset derived from the process id and wraps within the range, so two tests
-//! running at once start in different places. The bind in
-//! [`reserve_board_port`] still proves the port is free of outside holders.
+//! Test-only board listeners in the authorized staging range.
 
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -34,26 +20,18 @@ static CURSOR: AtomicU32 = AtomicU32::new(0);
 const RANGE: u32 = (LAST - FIRST) as u32 + 1;
 
 /// The next board port this process has not handed out, bound as the caller's
-/// reservation. The caller drops the listener immediately before starting the
-/// board, exactly as the inline scan did.
-pub(crate) fn reserve_board_port() -> (u16, TcpListener) {
+/// listener. Hand the listener to the server without releasing the port.
+pub fn reserve_board_port() -> (u16, TcpListener) {
     loop {
         // RANGE steps cover every port once, so a port this process has
         // handed out is not offered again before exhaustion fails closed.
-        let offset = loop {
-            let value = CURSOR.load(Ordering::Relaxed);
-            if CURSOR
-                .compare_exchange_weak(
-                    value,
-                    value.saturating_add(1),
-                    Ordering::Relaxed,
-                    Ordering::Relaxed,
-                )
-                .is_ok()
-            {
-                break value;
-            }
-        };
+        let offset = CURSOR
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                (value < RANGE).then_some(value + 1)
+            })
+            .unwrap_or_else(|_| {
+                panic!("fixture BLOCKED: no isolated board port in {FIRST}-{LAST}")
+            });
         // CAD-1970: nextest runs each test as its own process, so a cursor
         // that always began at FIRST put every test on the same port. Each
         // process now starts at its own offset and scans from there, wrapping

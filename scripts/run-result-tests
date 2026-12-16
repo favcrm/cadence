@@ -50,12 +50,15 @@ manifest_path=
 selection_file=
 partition=
 jobs=2
+archive_create=
+archive_file=
+suite_group=
 runner_args=("$@")
 partition_seen=0
 jobs_seen=0
 while [ "$#" -gt 0 ]; do
   case $1 in
-    --manifest-path|--test-selection|--partition|--jobs)
+    --manifest-path|--test-selection|--partition|--jobs|--archive-create|--archive-file|--suite-group)
       if [ "$#" -lt 2 ]; then
         echo "usage: $0 [--manifest-path CARGO_TOML] [--test-selection FILE] [--partition K/N] [--jobs N]" >&2
         exit 2
@@ -63,6 +66,9 @@ while [ "$#" -gt 0 ]; do
       case $1 in
         --manifest-path) manifest_path=$2 ;;
         --test-selection) selection_file=$2 ;;
+        --archive-create) [ -z "$archive_create" ] || exit 2; archive_create=$2 ;;
+        --archive-file) [ -z "$archive_file" ] || exit 2; archive_file=$2 ;;
+        --suite-group) [ -z "$suite_group" ] || exit 2; suite_group=$2 ;;
         --partition)
           # repeat or empty flag is never a silent no-op
           [ "$partition_seen" -eq 0 ] || { echo "::error::--partition given twice" >&2; exit 2; }
@@ -76,6 +82,28 @@ while [ "$#" -gt 0 ]; do
       echo "usage: $0 [--manifest-path CARGO_TOML] [--test-selection FILE] [--partition K/N] [--jobs N]" >&2
       exit 2 ;;
   esac
+done
+if [ -n "$archive_create$archive_file" ] && { [ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ] || [ -n "$manifest_path$selection_file$partition" ]; }; then
+  echo "::error::archive mode requires workflow_dispatch and the full workspace suite" >&2
+  exit 2
+fi
+if [ -n "$archive_create" ] && [ -n "$archive_file" ]; then
+  echo "::error::archive creation and execution are mutually exclusive" >&2
+  exit 2
+fi
+if [ -n "$suite_group" ] && { [ -z "$archive_file" ] || [[ $suite_group != logic && $suite_group != integration ]]; }; then
+  echo "::error::--suite-group requires --archive-file and logic or integration" >&2
+  exit 2
+fi
+if [ -n "$archive_file" ] && [ -z "$suite_group" ]; then
+  echo "::error::--archive-file requires --suite-group" >&2
+  exit 2
+fi
+for archive_var in archive_create archive_file; do
+  archive_value=${!archive_var}
+  if [ -n "$archive_value" ] && [[ $archive_value != /* ]]; then
+    printf -v "$archive_var" '%s/%s' "$caller_cwd" "$archive_value"
+  fi
 done
 if [ "$partition_seen" -eq 1 ]; then
   # CAD-1480: CI shards split the whole selected suite with nextest's
@@ -462,19 +490,34 @@ nextest() {
 }
 
 build_start=$SECONDS
-nextest list --list-type binaries-only --message-format json --locked \
-  --features test-seam "${package_args[@]}" "${target_args[@]}" \
-  --lib --bins "${manifest_args[@]}" > "$scratch/compiled.json"
+if [ -n "$archive_create" ] || [ -n "$archive_file" ]; then
+  if [ -n "$archive_create" ]; then
+    nextest archive --archive-file "$archive_create" --locked \
+      --features test-seam "${package_args[@]}" "${target_args[@]}" \
+      --lib --bins "${manifest_args[@]}"
+    archive_file=$archive_create
+  fi
+  # Extraction also writes nextest's Cargo and binary metadata. The original
+  # workspace path must match because some fixtures embed compile-time paths.
+  nextest list --archive-file "$archive_file" --extract-to "$root" \
+    --extract-overwrite --message-format json > "$scratch/extracted.json"
+  cp "$root/target/nextest/binaries-metadata.json" "$scratch/compiled.json"
+else
+  nextest list --list-type binaries-only --message-format json --locked \
+    --features test-seam "${package_args[@]}" "${target_args[@]}" \
+    --lib --bins "${manifest_args[@]}" > "$scratch/compiled.json"
+fi
 # --lib and --bins also build those harnesses in secondary packages. They
 # are not in the suite scope. Keep the default-member harnesses and exact
 # integration IDs in the metadata that both execution and inventory consume.
-platform=$(python3 - "$scratch" "$targets_report" "${default_packages[@]}" 9>&- <<'PY'
+platform=$(python3 - "$scratch" "$targets_report" "$suite_group" "${default_packages[@]}" 9>&- <<'PY'
 import json
 import sys
 from pathlib import Path
 
 scratch, targets = map(Path, sys.argv[1:3])
-default_pkgs = set(sys.argv[3:])
+group = sys.argv[3]
+default_pkgs = set(sys.argv[4:])
 metadata = json.loads((scratch / "compiled.json").read_bytes())
 wanted = set(Path(targets).read_text().splitlines())
 binaries = metadata["rust-binaries"]
@@ -487,6 +530,13 @@ metadata["rust-binaries"] = {
     or name in default_pkgs
     or any(name.startswith(f"{pkg}::bin/") for pkg in default_pkgs)
 }
+with (scratch / "full-binaries.json").open("w") as output:
+    json.dump(metadata, output)
+if group:
+    metadata["rust-binaries"] = {
+        name: binary for name, binary in metadata["rust-binaries"].items()
+        if (name in wanted) == (group == "integration")
+    }
 with (scratch / "binaries.json").open("w") as output:
     json.dump(metadata, output)
 # Match the platform and feature graph used by this pinned nextest build.
@@ -501,10 +551,19 @@ else:
     print(triple)
 PY
 )
-PATH=$lib_path "$cargo_cmd" metadata --format-version 1 --locked --all-features \
-  --filter-platform "$platform" "${manifest_args[@]}" > "$scratch/cargo.json" 9>&-
+if [ -n "$archive_file" ]; then
+  cp "$root/target/nextest/cargo-metadata.json" "$scratch/cargo.json"
+else
+  PATH=$lib_path "$cargo_cmd" metadata --format-version 1 --locked --all-features \
+    --filter-platform "$platform" "${manifest_args[@]}" > "$scratch/cargo.json" 9>&-
+fi
 printf 'suite_build_seconds=%s\n' "$((SECONDS - build_start))"
 reuse_args=(--cargo-metadata "$scratch/cargo.json" --binaries-metadata "$scratch/binaries.json")
+if [ -n "$archive_create" ]; then
+  nextest list --cargo-metadata "$scratch/cargo.json" \
+    --binaries-metadata "$scratch/full-binaries.json" --message-format json > "$inventory_report"
+  exit 0
+fi
 run_start=$SECONDS
 if ! nextest "${reuse_args[@]}" "${partition_args[@]}" -j "$jobs" 2>&1; then
   status=1
@@ -536,8 +595,10 @@ if [ -f "$junit_report" ] && [ -n "$partition" ]; then
     status=1
   fi
 elif [ -f "$junit_report" ]; then
+  target_guard=(--targets-file "$targets_report")
+  if [ -n "$suite_group" ]; then target_guard=(); fi
   if ! python3 "$root/scripts/check-test-junit.py" "${coverage_package_args[@]}" \
-      --targets-file "$targets_report" \
+      "${target_guard[@]}" \
       "${guard_args[@]}" \
       "$junit_report"; then
     status=1

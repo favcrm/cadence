@@ -15,6 +15,11 @@ on:
   schedule:
     - cron: "0 18 * * *" # 02:00 HKT
   workflow_dispatch:
+    inputs:
+      archive_benchmark:
+        description: Run the experimental compile-once archive suite alongside the normal suite
+        type: boolean
+        default: false
 
 concurrency:
   group: tests-${{ github.ref }}
@@ -79,9 +84,168 @@ jobs:
         if: ${{ !cancelled() }}
         run: sh $GITHUB_WORKSPACE/scripts/ci-sccache stats
 
+  archive-prepare:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.archive_benchmark }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: scripts/ci-rust-toolchain --profile minimal
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: gate-test-ld2
+          save-if: false
+      - name: Enable fast linker
+        run: sh "$GITHUB_WORKSPACE/scripts/ci-fast-linker" enable
+      - name: Enable shared sccache
+        env:
+          SCCACHE_CI_RO_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_RO_ACCESS_KEY_ID }}
+          SCCACHE_CI_RO_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_RO_SECRET_ACCESS_KEY }}
+          SCCACHE_CI_ENDPOINT: ${{ vars.SCCACHE_R2_ENDPOINT }}
+        run: sh "$GITHUB_WORKSPACE/scripts/ci-sccache" enable
+      - name: Compile and inventory the exact suite once
+        env:
+          CARGO_BUILD_JOBS: 4
+          CADENCE_SUITE_LOCK: ${{ runner.temp }}/cadence-suite.lock
+        run: |
+          set +e
+          SECONDS=0
+          scripts/run-result-tests --jobs 4 --archive-create "$RUNNER_TEMP/suite.tar.zst"
+          status=$?
+          echo "Archive preparation: ${SECONDS}s (exit $status). Job time also includes setup and artifact upload." >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" -eq 0 ] || exit "$status"
+          sha256sum "$RUNNER_TEMP/suite.tar.zst" | cut -d' ' -f1 > "$RUNNER_TEMP/archive.sha256"
+      - name: Upload archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: archive-payload
+          path: |
+            ${{ runner.temp }}/suite.tar.zst
+            ${{ runner.temp }}/archive.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload full inventory
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: archive-suite-input
+          path: |
+            target/nextest/cadence/inventory.json
+            target/nextest/cadence/expected-targets.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  archive-execute:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.archive_benchmark }}
+    needs: archive-prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [logic, integration]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install pdftotext for PDF attachment tests
+        run: |
+          set -euo pipefail
+          if ! command -v pdftotext >/dev/null 2>&1; then
+            sudo -n apt-get update
+            sudo -n apt-get install -y --no-install-recommends poppler-utils
+          fi
+          pdftotext -v
+      - run: scripts/ci-rust-toolchain --profile minimal
+      - name: Enable fast linker
+        run: sh "$GITHUB_WORKSPACE/scripts/ci-fast-linker" enable
+      - name: Enable shared sccache
+        env:
+          SCCACHE_CI_RO_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_RO_ACCESS_KEY_ID }}
+          SCCACHE_CI_RO_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_RO_SECRET_ACCESS_KEY }}
+          SCCACHE_CI_ENDPOINT: ${{ vars.SCCACHE_R2_ENDPOINT }}
+        run: sh "$GITHUB_WORKSPACE/scripts/ci-sccache" enable
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: archive-payload
+          path: ${{ runner.temp }}/archive-input
+      - name: Locate and verify archive
+        run: |
+          set -euo pipefail
+          archive=$(find "$RUNNER_TEMP/archive-input" -name suite.tar.zst -type f)
+          checksum=$(find "$RUNNER_TEMP/archive-input" -name archive.sha256 -type f)
+          test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$(cat "$checksum")"
+          echo "SUITE_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - name: Execute ${{ matrix.group }} archive suite
+        env:
+          CARGO_BUILD_JOBS: 4
+          CADENCE_SUITE_LOCK: ${{ runner.temp }}/cadence-suite.lock
+        run: |
+          set +e
+          SECONDS=0
+          scripts/run-result-tests --jobs 4 --archive-file "$SUITE_ARCHIVE" --suite-group "${{ matrix.group }}"
+          status=$?
+          echo "${{ matrix.group }} execution: ${SECONDS}s (exit $status). Compare job timestamps for setup and artifact transfer." >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Preserve ${{ matrix.group }} report and inventory
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: archive-suite-${{ matrix.group }}
+          path: |
+            target/nextest/cadence/junit.xml
+            target/nextest/cadence/inventory.json
+          if-no-files-found: error
+          retention-days: 7
+
+  archive-coverage:
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.archive_benchmark }}
+    needs: [archive-prepare, archive-execute]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: scripts/ci-rust-toolchain --profile minimal
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: archive-suite-*
+          path: ${{ runner.temp }}/archive-reports
+      - name: Require the full inventory and exact combined coverage
+        env:
+          PREPARE_RESULT: ${{ needs.archive-prepare.result }}
+          EXECUTE_RESULT: ${{ needs.archive-execute.result }}
+        run: |
+          set -euo pipefail
+          reports="$RUNNER_TEMP/archive-reports"
+          input="$reports/archive-suite-input"
+          reference=$(find "$input" -name inventory.json -type f)
+          targets=$(find "$input" -name expected-targets.txt -type f)
+          package_args=()
+          while IFS= read -r pkg; do
+            [ -n "$pkg" ] && package_args+=(--package "$pkg")
+          done < <(cargo metadata --no-deps --format-version 1 --locked | python3 -c '
+          import json, sys
+          m = json.load(sys.stdin)
+          d = set(m.get("workspace_default_members") or [])
+          for n in sorted({p["name"] for p in m["packages"] if not d or p["id"] in d}):
+              print(n)
+          ')
+          python3 scripts/check-test-junit.py "${package_args[@]}" \
+            --targets-file "$targets" --complete-partition \
+            --reference-inventory "$reference" \
+            --inventory "$reports/archive-suite-logic/inventory.json" \
+            --inventory "$reports/archive-suite-integration/inventory.json" \
+            --ignored-manifest .config/nextest-ignored.txt \
+            "$reports/archive-suite-logic/junit.xml" \
+            "$reports/archive-suite-integration/junit.xml"
+          test "$PREPARE_RESULT" = success
+          test "$EXECUTE_RESULT" = success
+
   ui:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unit, fixtures, app-kit]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -92,11 +256,22 @@ jobs:
           node-version: 22
       - run: bun install --frozen-lockfile
         working-directory: ui
-      - run: bun run test:url-state
+      - run: bun run test:${{ matrix.suite }}
         working-directory: ui
-      - name: App-kit receiver and bundle-check tests
-        run: bun run test:app-kit
-        working-directory: ui
+        env:
+          UI_TEST_WORKERS: "4"
+
+  worker-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: ui/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
       - name: Worker runtime tests
         working-directory: worker-runtime
         run: |

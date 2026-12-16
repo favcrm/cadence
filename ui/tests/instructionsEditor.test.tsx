@@ -88,7 +88,7 @@ async function main() {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
-  const flush = async () => { await React.act(async () => { await new Promise((r) => setTimeout(r, 20)); }); };
+  const flush = async () => { await React.act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
   const render = async (writable: boolean, tick = 0) => {
     await React.act(async () => { root.render(React.createElement(Harness, { writable, tick })); });
     await flush();

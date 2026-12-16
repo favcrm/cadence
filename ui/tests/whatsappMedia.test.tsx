@@ -724,6 +724,7 @@ async function testComposerInteractions(): Promise<void> {
     announce: (dirty) => { dirtyStates.push(dirty); },
   };
 
+  let restorePollTimers = () => {};
   const realCreateObjectURL = URL.createObjectURL;
   const realRevokeObjectURL = URL.revokeObjectURL;
   URL.createObjectURL = () => "blob:mock-preview";
@@ -852,6 +853,43 @@ async function testComposerInteractions(): Promise<void> {
     });
     assert(!audioSendBtn.disabled && audioText.readOnly, "audio with empty caption enables send and locks caption input");
 
+    // Drive the real poll callbacks on a virtual clock; zero-delay event-loop
+    // checkpoints still use the native timer.
+    const nativeSetTimeout = globalThis.setTimeout;
+    const nativeClearTimeout = globalThis.clearTimeout;
+    const pollDelays = new Set([300, 500, 700, 1_000, 1_200, 1_600, 2_000, 2_200, 3_500]);
+    const pollTimers = new Map<number, { at: number; run: () => void }>();
+    let pollNow = 0;
+    let nextPollId = -1;
+    globalThis.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+      if (typeof handler !== "function" || delay === undefined || !pollDelays.has(delay)) {
+        return nativeSetTimeout(handler as (...args: never[]) => void, delay, ...(args as never[]));
+      }
+      const id = nextPollId--;
+      pollTimers.set(id, { at: pollNow + delay, run: () => handler(...args) });
+      return id as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+      if (typeof id === "number" && pollTimers.delete(id)) return;
+      nativeClearTimeout(id);
+    }) as typeof clearTimeout;
+    restorePollTimers = () => {
+      globalThis.setTimeout = nativeSetTimeout;
+      globalThis.clearTimeout = nativeClearTimeout;
+      pollTimers.clear();
+    };
+    async function advancePollTimers(ms: number) {
+      const end = pollNow + ms;
+      while (true) {
+        const next = [...pollTimers.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next || next[1].at > end) break;
+        pollNow = next[1].at;
+        pollTimers.delete(next[0]);
+        await React.act(async () => { next[1].run(); await flush(); });
+      }
+      pollNow = end;
+    }
+
     // 5. Bounded auto-poll resolves transient uncertain -> sent without alert lock
     statusOutcome = "sent";
     confirmOutcome = "uncertain";
@@ -886,10 +924,7 @@ async function testComposerInteractions(): Promise<void> {
         apSend.disabled,
       "initial uncertain starts confirming state on send button without banner or locking card or showing alert immediately",
     );
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 700));
-      await flush();
-    });
+    await advancePollTimers(700);
     assert(
       !container.querySelector(".wa-reply-status") &&
         apSend.getAttribute("data-loading") !== "true" &&
@@ -928,10 +963,7 @@ async function testComposerInteractions(): Promise<void> {
         esSend.disabled,
       "escalate scenario keeps data-locked off while showing loading spinner on Send button during auto-poll confirmation",
     );
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 6_400));
-      await flush();
-    });
+    await advancePollTimers(6_400);
     const checkBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Check status");
     assert(
       container.querySelector(".wa-reply-status")?.getAttribute("data-tone") === "uncertain" &&
@@ -993,10 +1025,7 @@ async function testComposerInteractions(): Promise<void> {
       await flush();
     });
     statusOutcome = "sent";
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 600));
-      await flush();
-    });
+    await advancePollTimers(600);
     assert(
       !container.querySelector(".wa-reply-status") &&
         acceptedRefreshes > refreshesRightAfterSend &&
@@ -1048,10 +1077,7 @@ async function testComposerInteractions(): Promise<void> {
     });
     assert(!container.querySelector(".wa-reply-status"), "no pill immediately on accepted");
     statusOutcome = "failed";
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 600));
-      await flush();
-    });
+    await advancePollTimers(600);
     assert(
       container.querySelector(".wa-reply-status")?.getAttribute("data-tone") === "failed",
       "silent background poll still surfaces error banner if delivery subsequently fails",
@@ -1130,10 +1156,7 @@ async function testComposerInteractions(): Promise<void> {
       sendGate.resolve();
       await flush();
     });
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 6_400));
-      await flush();
-    });
+    await advancePollTimers(6_400);
     const manualCheckBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Check status");
     assert(!!manualCheckBtn, "uncertain outcome renders Check status button");
     const checkGate = defer();
@@ -1158,6 +1181,9 @@ async function testComposerInteractions(): Promise<void> {
         container.querySelector(".wa-reply-card")?.getAttribute("data-locked") !== "true",
       "resolved Check status unlocks composer cleanly without Delivered pill",
     );
+
+    restorePollTimers();
+    restorePollTimers = () => {};
 
     // 9. Overlay mode delays 'Verifying recipient…' placeholder by 300ms deterministically while keeping
     //    read-only safety; fast (<300ms) and blocked conversations cancel the timer and settle cleanly.
@@ -1284,6 +1310,7 @@ async function testComposerInteractions(): Promise<void> {
     }
   } finally {
     React.act(() => { root.unmount(); });
+    restorePollTimers();
     container.remove();
     URL.createObjectURL = realCreateObjectURL;
     URL.revokeObjectURL = realRevokeObjectURL;

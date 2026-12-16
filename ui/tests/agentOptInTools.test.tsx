@@ -217,7 +217,7 @@ async function main() {
     root.render(React.createElement(Harness));
   });
   await React.act(async () => {
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 0));
   });
   let out = await React.act(async () => doc!.saveEnabledTools(["cadence_writes"]));
   assert(out.kind === "saved", "the save lands");

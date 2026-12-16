@@ -97,10 +97,7 @@ async function closeDrawer(ariaLabel: string) {
     await React.act(async () => { closing.dispatchEvent(new Event("transitionend", { bubbles: true })); });
     await flush();
   }
-  if (document.querySelector("[data-drawer][data-closing]")) {
-    await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
-    await flush();
-  }
+  assert(!document.querySelector("[data-drawer][data-closing]"), "transition completes drawer close");
 }
 async function fill(selector: string, value: string) {
   const element = document.querySelector(selector) as HTMLInputElement | HTMLTextAreaElement;

@@ -37,7 +37,7 @@ async function main() {
     return null;
   }
   const root = createRoot(win.document.createElement("div"));
-  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
   await act(async () => { root.render(React.createElement(Probe, { enabled: true })); });
   await settle();

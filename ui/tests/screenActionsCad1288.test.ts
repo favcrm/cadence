@@ -43,7 +43,7 @@ async function main() {
   const order: string[] = [];
   const unsubscribe = subscribeContext((_, id) => { order.push(`select ${id}`); });
   const saved = await runCall({ installation, installId: "inst", contextId: "", runs: [],
-    onChanged: async () => { await new Promise(resolve => setTimeout(resolve, 5)); order.push("reread"); } },
+    onChanged: async () => { await Promise.resolve(); order.push("reread"); } },
     "context.defaults.save", { values: { handle: "x" }, expected_revision: 0 }, ui([]));
   unsubscribe();
   assert(saved.ok, "first save creates the Default context");

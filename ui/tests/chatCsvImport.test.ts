@@ -13,6 +13,7 @@
 
 declare function require(name: string): any;
 import type { act as reactAct } from "react";
+import { waitForDom } from "./waitForDom";
 import type { HostScope } from "../src/features/app-shell/hostActions";
 
 function assert(cond: unknown, why: string): asserts cond {
@@ -43,16 +44,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let act: typeof reactAct;
 async function settle(fn: () => void, ms = 12000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    try {
-      fn();
-      return;
-    } catch (e) {
-      if (Date.now() > end) throw e;
-      await act(async () => sleep(25));
-    }
-  }
+  await act(async () => { await sleep(0); });
+  await waitForDom(fn, ms);
 }
 
 const CSV = "record_id,display_name,email\nrec-1,Ada,ada@example.com\n";

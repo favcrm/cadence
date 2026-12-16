@@ -56,8 +56,11 @@ const seedAway = () => globalThis.localStorage.setItem(KEY, String(Math.floor(Da
 // not the away window — is what suppresses it.
 seedAway();
 const calls: string[] = [];
+let signalRequest!: () => void;
+const requestStarted = new Promise<void>((resolve) => { signalRequest = resolve; });
 globalThis.fetch = (async (url: string) => {
   calls.push(String(url));
+  signalRequest();
   return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
 }) as typeof fetch;
 
@@ -68,8 +71,7 @@ await React.act(async () => {
   root.render(React.createElement(LocaleProvider, null,
     React.createElement(SinceCard, { onOpenIssue: () => {}, hosted: true })));
 });
-await new Promise((resolve) => setTimeout(resolve, 50));
-await React.act(async () => {});
+await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 assert(host.textContent === "", "a hosted board renders no since-you-left card");
 assert(calls.length === 0, "a hosted board never requests the daemon summary");
 await React.act(async () => { root.unmount(); });
@@ -84,7 +86,7 @@ await React.act(async () => {
   localRoot.render(React.createElement(LocaleProvider, null,
     React.createElement(SinceCard, { onOpenIssue: () => {} })));
 });
-await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)); });
+await React.act(async () => { await requestStarted; });
 assert(calls.length > 0, "a local return visit requests the daemon summary");
 assert(local.textContent !== "", "a local return visit renders the card");
 await React.act(async () => { localRoot.unmount(); });

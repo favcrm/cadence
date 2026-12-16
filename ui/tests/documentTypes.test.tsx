@@ -123,8 +123,12 @@ async function main() {
   document.body.append(host);
   let root = createRoot(host);
   const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  /** A drawer's close waits out its exit transition (a 320ms fallback here). */
-  const closed = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+  /** Complete an exit transition when a drawer is closing. */
+  const closed = () => React.act(async () => {
+    const closing = document.querySelector("[data-drawer][data-closing]");
+    if (closing) closing.dispatchEvent(new Event("transitionend", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   async function settle(check: () => void, what: string) {
     let last: unknown;
     for (let i = 0; i < 60; i++) {

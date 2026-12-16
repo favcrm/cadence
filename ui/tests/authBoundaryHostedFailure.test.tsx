@@ -53,9 +53,11 @@ const AuthBoundary = namedExport(require("../src/features/auth/AuthBoundary"), "
 
 const delay = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
-// A verification failure, after enough delay for the checking state to paint.
+// Hold verification until the checking state has been inspected.
+let releaseVerification!: () => void;
+const verification = new Promise<void>((resolve) => { releaseVerification = resolve; });
 globalThis.fetch = (async () => {
-  await delay(40);
+  await verification;
   return new Response(JSON.stringify({ ok: false, error: { code: "capability_unavailable", message: "unavailable" } }), {
     status: 503,
     headers: { "Content-Type": "application/json" },
@@ -80,7 +82,7 @@ assert(!checking.includes("Private board"), "checking a hosted board never says 
 assert(!checking.includes("cadence ui login"), "checking a hosted board never shows the CLI sign-in");
 
 // Let the 503 settle into the unavailable state.
-await React.act(async () => { await delay(120); });
+await React.act(async () => { releaseVerification(); });
 await flush();
 const settled = host.textContent ?? "";
 assert(settled.includes("We couldn’t verify your session."), "verification failure is explained");

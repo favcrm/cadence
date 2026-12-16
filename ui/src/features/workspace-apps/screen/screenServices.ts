@@ -125,7 +125,7 @@ export const SCREEN_READ_VERBS: ReadonlySet<string> = new Set([
   "whatsapp.templates.list", "whatsapp.template.show", "whatsapp.template.status",
   "whatsapp.broadcasts.list", "whatsapp.broadcast.show", "whatsapp.broadcast.estimate",
   "whatsapp.broadcast.results", "whatsapp.draft.show", "whatsapp.ai_rules.list", "campaign-work.show", "calendar.query", "records.aggregate", "works.query", "works.get",
-  "brands.list", "brands.show", "media.artifact.read",
+  "brands.list", "brands.show", "media.artifact.read", "mcp.connections.list", "mcp.call",
 ]);
 const READ_ONLY_CALL_MESSAGE = "a read-only screen admits only read operations";
 

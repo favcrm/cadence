@@ -129,21 +129,14 @@ async function main() {
 
   const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   async function settle(check: () => void) {
-    for (let i = 0; i < 120; i++) {
-      await flush();
-      await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-      try { check(); return; } catch { /* keep polling */ }
-    }
+    await React.act(async () => {
+      document.querySelector("[data-drawer][data-closing]")?.dispatchEvent(new Event("transitionend", { bubbles: true }));
+    });
     await flush();
     check();
   }
   /** Let a resolved request's promise chain and follow-up reads settle. */
-  const settleLate = async () => {
-    for (let i = 0; i < 12; i++) {
-      await flush();
-      await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-    }
-  };
+  const settleLate = flush;
   const click = async (element: Element | undefined | null) => {
     assert(element, "click target exists");
     await React.act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true })); });

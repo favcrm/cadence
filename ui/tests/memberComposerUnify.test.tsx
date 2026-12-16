@@ -434,7 +434,7 @@ async function main(): Promise<void> {
   win.document.body.appendChild(host);
   const flush = async () => {
     await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 0));
     });
   };
 

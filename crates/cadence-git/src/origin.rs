@@ -1,4 +1,4 @@
-//! One bounded local read of the checkout's `origin`.
+//! Bounded local reads of the checkout's `origin`.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -47,13 +47,13 @@ impl OriginUrl {
     }
 }
 
-/// Build the local origin command and run it once through the caller's
+/// Build the local origin command and run it through the caller's
 /// bounded process runner. The runner returns its captured output with
 /// a boolean recording whether stdout exceeded the limit; `None` is a
 /// failed execution. An over-limit prefix is never parsed as a URL.
 pub fn read_with(
     root: &Path,
-    run: impl FnOnce(&mut Command, Duration, usize) -> Option<(Output, bool)>,
+    mut run: impl FnMut(&mut Command, Duration, usize) -> Option<(Output, bool)>,
 ) -> OriginUrl {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
@@ -75,6 +75,37 @@ pub fn read_with(
         return OriginUrl::OverLimit;
     }
     let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if value == "origin" {
+        // Newer Git treats an empty remote URL as a reset and get-url then
+        // returns the remote name. Disambiguate it from a literal URL of
+        // "origin" without losing get-url's normal insteadOf expansion.
+        let mut config = Command::new("git");
+        config
+            .arg("-C")
+            .arg(root)
+            .args(["config", "--null", "--get-all", "remote.origin.url"])
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_TERMINAL_PROMPT", "0");
+        let Some((configured, exceeded)) = run(&mut config, TIMEOUT, OUTPUT_LIMIT) else {
+            return OriginUrl::Missing;
+        };
+        if exceeded {
+            return OriginUrl::OverLimit;
+        }
+        if !configured.status.success() {
+            return OriginUrl::Missing;
+        }
+        if configured
+            .stdout
+            .strip_suffix(b"\0")
+            .and_then(|values| values.rsplit(|byte| *byte == 0).next())
+            == Some(&b""[..])
+        {
+            return OriginUrl::Blank;
+        }
+    }
     if value.is_empty() {
         OriginUrl::Blank
     } else {

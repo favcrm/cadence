@@ -239,7 +239,7 @@ async function main() {
   const host = document.createElement("div");
   document.body.appendChild(host);
   let root = createRoot(host);
-  const flush = async () => { await React.act(async () => { await new Promise((r) => setTimeout(r, 20)); }); };
+  const flush = async () => { await React.act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
   const mount = async (writable: boolean, scopedRoster = false) => {
     await React.act(async () => { root.unmount(); });
     root = createRoot(host);
@@ -263,8 +263,10 @@ async function main() {
   const tabButton = (label: RegExp) => [...document.body.querySelectorAll<HTMLButtonElement>("[role=tab]")].find((b) => label.test(b.textContent ?? ""));
   const closeDrawer = async () => {
     await React.act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-    // The drawer finishes closing on its transition, or 320 ms without one.
-    await React.act(async () => { await new Promise((r) => setTimeout(r, 360)); });
+    // Complete the drawer's exit transition without waiting for its fallback timer.
+    const closing = drawer();
+    assert(closing, "the closing drawer exists");
+    await React.act(async () => { closing.dispatchEvent(new Event("transitionend", { bubbles: true })); });
     assert(!drawer(), "the drawer closed");
   };
   const key = async (el: Element | null | undefined, k: string) => {

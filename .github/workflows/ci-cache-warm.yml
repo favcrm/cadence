@@ -75,7 +75,7 @@ jobs:
       # measured successor could not reuse the revision-stamped library.
       - name: Warm the ci profile
         if: matrix.profile == 'release' && steps.cache.outputs.cache-hit != 'true'
-        run: cargo build --profile ci --locked
+        run: cargo build --profile ci --locked --workspace
       # CAD-1131: the shipping profile, so the queue's release-queue-build
       # restores warm dependencies (no fast linker or sccache: the same
       # build as release-artifact).

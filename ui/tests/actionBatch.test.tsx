@@ -4,6 +4,7 @@ export {};
  * Canvas artifact link, live progress polling, failed-item inspection, and
  * Retry Failed Only across pending, running, partial_failed, denied, and completed states.
  */
+import { waitForDom } from "./waitForDom";
 import type { Overview } from "../src/lib/types";
 import type { ResourceState } from "../src/lib/cache";
 
@@ -211,19 +212,8 @@ async function main() {
 
   const text = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
   const settle = async (fn: () => void, maxTicks = 25) => {
-    let lastError: unknown;
-    for (let i = 0; i < maxTicks; i += 1) {
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
-      try {
-        fn();
-        return;
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    throw lastError;
+    await act(async () => { await Promise.resolve(); });
+    await waitForDom(fn, maxTicks * 10);
   };
   const click = async (el: Element | null | undefined) => {
     assert(el, "expected element to click");

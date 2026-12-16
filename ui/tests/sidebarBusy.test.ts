@@ -127,12 +127,22 @@ await settle(() => assert(!notice(), "notice clears after a good retry"));
 assert(appLink("CRM") && appLink("Social Content"), "list intact after retry");
 
 // A busy daemon is retried automatically, with the notice while waiting.
+const { BUSY_BACKOFF_MS } = require("../src/features/workspace-apps/installationsLoad");
+const realTimeout = globalThis.setTimeout;
+let retryBusy: (() => void) | undefined;
+globalThis.setTimeout = (callback, delay, ...args) => {
+  if (delay !== BUSY_BACKOFF_MS[0] || typeof callback !== "function") return realTimeout(callback, delay, ...args);
+  retryBusy = () => callback(...args);
+  return -1;
+};
 mode = "busy-once";
 await go("/");
 await React.act(async () => { notifyAppsChanged(); });
 await settle(() => assert(notice()?.textContent?.includes("busy") && !retryButton(), "busy shows a retrying notice without a manual button"));
 assert(appLink("CRM"), "the last good list stays while retrying");
-for (let i = 0; i < 40 && notice(); i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+globalThis.setTimeout = realTimeout;
+assert(retryBusy, "busy response schedules the first retry");
+await React.act(async () => { retryBusy!(); });
 assert(!notice(), "the automatic retry recovered");
 assert(appLink("CRM") && appLink("Social Content"), "list intact after the automatic retry");
 await React.act(async () => { root.unmount(); });

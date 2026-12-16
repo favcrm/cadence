@@ -320,6 +320,7 @@ def main():
     parser.add_argument("--package", action="append", required=True)
     parser.add_argument("--targets-file")
     parser.add_argument("--inventory", action="append", default=[])
+    parser.add_argument("--reference-inventory")
     parser.add_argument("--ignored-manifest")
     parser.add_argument(
         "--no-ignored-manifest",
@@ -330,6 +331,8 @@ def main():
     parser.add_argument("junit", nargs="+")
     args = parser.parse_args()
 
+    if args.reference_inventory and (not args.inventory or not args.complete_partition):
+        refuse("--reference-inventory requires inventories and --complete-partition")
     executed, skipped = load_reports(args.junit)
     if not executed and not skipped:
         refuse("the junit reports carry no testcase")
@@ -348,6 +351,14 @@ def main():
         merged, ignored, selected = check_strict(
             args.inventory, executed, skipped, args.complete_partition
         )
+        if args.reference_inventory:
+            reference = load_inventory(args.reference_inventory)
+            if set(reference) != set(merged):
+                refuse("shard inventories differ from the full compiled inventory")
+            for identity, case in reference.items():
+                shard = merged[identity]
+                if case["ignored"] != shard["ignored"] or bool(shard["selected"]) != case["selected"]:
+                    refuse(f"shard selection differs from full inventory for {identity[0]}::{identity[1]}")
         if args.ignored_manifest:
             check_manifest(load_manifest(args.ignored_manifest), merged, ignored)
         print(

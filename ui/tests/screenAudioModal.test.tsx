@@ -3,6 +3,7 @@
  * refusal mapping (AOS-572 codes), upload segment transcription + idempotent
  * `request_id` preservation on retry, and AbortSignal cancellation.
  */
+import { waitForDom } from "./waitForDom";
 import type * as HappyDom from "happy-dom";
 import type * as ReactNs from "react";
 import type * as ReactDomClient from "react-dom/client";
@@ -42,14 +43,6 @@ function makeCanonicalWavFile(name: string, seconds: number, lastModified: numbe
   const copy = new Uint8Array(wavBytes.byteLength);
   copy.set(wavBytes);
   return new File([copy.buffer], name, { type: "audio/wav", lastModified });
-}
-
-async function flush(React: typeof ReactNs, rounds = 6): Promise<void> {
-  for (let i = 0; i < rounds; i++) {
-    await React.act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    });
-  }
 }
 
 async function main() {
@@ -207,7 +200,6 @@ async function main() {
       ),
     );
   });
-  await flush(React);
 
   assert(
     (host.textContent ?? "").includes("Workspace credits are insufficient for audio transcription."),
@@ -222,7 +214,6 @@ async function main() {
   await React.act(async () => {
     retryQuoteBtn.click();
   });
-  await flush(React);
 
   const fileInput = host.querySelector('input[type="file"]') as HTMLInputElement | null;
   assert(fileInput, "Upload mode renders file input once quote is ready");
@@ -235,12 +226,10 @@ async function main() {
     });
     fileInput.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await flush(React, 10);
-
-  assert(
+  await waitForDom(() => assert(
     (host.textContent ?? "").includes("Speech transcription is busy right now. Retry the failed segment."),
     "409 idempotency_in_progress maps to busy retry copy",
-  );
+  ), 3000);
 
   const firstTranscribeCalls = fetchCalls.filter((c) => c.url === "/api/app-screen-audio/transcribe");
   assert(firstTranscribeCalls.length === 1, "first transcribe attempt ran once");
@@ -263,7 +252,10 @@ async function main() {
   await React.act(async () => {
     retrySegBtn.click();
   });
-  await flush(React, 10);
+  await waitForDom(() => assert(
+    Array.from(host.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Use transcript" && !b.disabled),
+    "transcript becomes available after retry",
+  ), 3000);
 
   const allTranscribeCalls = fetchCalls.filter((c) => c.url === "/api/app-screen-audio/transcribe");
   assert(allTranscribeCalls.length === 2, "second transcribe attempt ran");
@@ -312,7 +304,6 @@ async function main() {
       ),
     );
   });
-  await flush(React);
   await React.act(async () => {
     abort2.abort();
   });

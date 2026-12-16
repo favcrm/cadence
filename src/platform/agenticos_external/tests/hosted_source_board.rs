@@ -79,8 +79,10 @@ fn boot_daemon_pinned(
     let root = tempfile::Builder::new().prefix("c1096").tempdir().unwrap();
     let (state, pm) = (root.path().join("s"), root.path().join("pm"));
     crate::issue::Pm::init(&pm).unwrap();
+    let (bound, ready) = std::sync::mpsc::channel();
     let mut opts = crate::daemon::ServeOptions {
         test_seam: true,
+        socket_bound_for_test: Some(bound),
         stop: Some(stop.0.clone()),
         ..Default::default()
     };
@@ -93,12 +95,32 @@ fn boot_daemon_pinned(
     stop.1.push(std::thread::spawn(move || {
         crate::daemon::serve_with(&daemon_state, opts).unwrap()
     }));
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    while !state.join("cadence.sock").exists() || Seam::token_at(&state).is_none() {
-        assert!(std::time::Instant::now() < deadline, "daemon never started");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    ready
+        .recv_timeout(Duration::from_secs(20))
+        .expect("daemon startup");
+    assert!(state.join("cadence.sock").exists() && Seam::token_at(&state).is_some());
     (stop, root, state)
+}
+
+fn start_board(stop: &mut Stop, state: PathBuf, pm: PathBuf) -> u16 {
+    let (port, listener) = cadence_agent::test_ports::reserve_board_port();
+    let (startup, ready) = std::sync::mpsc::channel();
+    let board = crate::ui::ServeOpts {
+        host: "127.0.0.1".into(),
+        port,
+        stop: Some(stop.0.clone()),
+        startup: Some(startup),
+        test_seam: true,
+        ..Default::default()
+    };
+    stop.1.push(std::thread::spawn(move || {
+        crate::ui::serve_with_listener(&state, &pm, &board, listener).unwrap()
+    }));
+    ready
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap()
+        .unwrap();
+    port
 }
 
 fn board_quote(answer: fn(&str, &str, &Value) -> Reply, slot: &str) -> (u16, Value, Value) {
@@ -117,26 +139,7 @@ fn board_quote(answer: fn(&str, &str, &Value) -> Reply, slot: &str) -> (u16, Val
         .find(|row| row["account"] == "hosted");
     let bind = json!({"install_id":install["install_id"],"slot":"source","connection_id":hosted.unwrap()["id"],"request_id":"bind-1096"});
     let binding = operator(&state, "app_binding_create", bind)["binding"].clone();
-    let mut port = 3110 + (std::process::id() % 80) as u16;
-    loop {
-        let (startup, ready) = std::sync::mpsc::channel();
-        let board = crate::ui::ServeOpts {
-            host: "127.0.0.1".into(),
-            port,
-            stop: Some(stop.0.clone()),
-            startup: Some(startup),
-            test_seam: true,
-            ..Default::default()
-        };
-        let (state, pm) = (state.clone(), pm.clone());
-        let thread = std::thread::spawn(move || drop(crate::ui::serve(&state, &pm, &board)));
-        match ready.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Ok(()) => break stop.1.push(thread),
-            Err(_) if port < 3199 => port += 1,
-            Err(kind) => panic!("board could not bind: {kind:?}"),
-        }
-        thread.join().unwrap();
-    }
+    let port = start_board(&mut stop, state.clone(), pm);
     // The operator's session comes from the real login-link exchange.
     let token = Seam::token_at(&state).unwrap();
     let host = format!("cadence-{port}.localhost:{port}");
@@ -963,26 +966,7 @@ fn cad1303_discard_is_operator_only_refuses_in_use_and_stale_and_hides_for_good(
 
     // The board, and the operator's session from the real login-link
     // exchange. Its cookie token and key serve the RPC calls as well.
-    let mut port = 3110 + (std::process::id() % 80) as u16;
-    loop {
-        let (startup, ready) = std::sync::mpsc::channel();
-        let board_opts = crate::ui::ServeOpts {
-            host: "127.0.0.1".into(),
-            port,
-            stop: Some(stop.0.clone()),
-            startup: Some(startup),
-            test_seam: true,
-            ..Default::default()
-        };
-        let (state, pm) = (state.clone(), root.path().join("pm"));
-        let thread = std::thread::spawn(move || drop(crate::ui::serve(&state, &pm, &board_opts)));
-        match ready.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Ok(()) => break stop.1.push(thread),
-            Err(_) if port < 3199 => port += 1,
-            Err(kind) => panic!("board could not bind: {kind:?}"),
-        }
-        thread.join().unwrap();
-    }
+    let port = start_board(&mut stop, state.clone(), root.path().join("pm"));
     let seam = Seam::token_at(&state).unwrap();
     let host = format!("cadence-{port}.localhost:{port}");
     crate::operator_auth::ensure_secret(&state).unwrap();
@@ -1354,26 +1338,7 @@ fn soc54_a_retained_read_backs_a_draft_until_its_profile_is_removed() {
         .unwrap()
         .app_social_sources_save(&context, 0, &["juicysuite_crm".to_owned()], "src-1923")
         .unwrap();
-    let mut port = 3110 + (std::process::id() % 80) as u16;
-    loop {
-        let (startup, ready) = std::sync::mpsc::channel();
-        let board_opts = crate::ui::ServeOpts {
-            host: "127.0.0.1".into(),
-            port,
-            stop: Some(stop.0.clone()),
-            startup: Some(startup),
-            test_seam: true,
-            ..Default::default()
-        };
-        let (state, pm) = (state.clone(), root.path().join("pm"));
-        let thread = std::thread::spawn(move || drop(crate::ui::serve(&state, &pm, &board_opts)));
-        match ready.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Ok(()) => break stop.1.push(thread),
-            Err(_) if port < 3199 => port += 1,
-            Err(kind) => panic!("board could not bind: {kind:?}"),
-        }
-        thread.join().unwrap();
-    }
+    let port = start_board(&mut stop, state.clone(), root.path().join("pm"));
     let seam = Seam::token_at(&state).unwrap();
     let host = format!("cadence-{port}.localhost:{port}");
     crate::operator_auth::ensure_secret(&state).unwrap();

@@ -1,7 +1,7 @@
 import type * as EvidenceModule from "../src/features/issues/Evidence";
 import type * as SessionKeyModule from "../src/lib/sessionKey";
 import type * as PrivateSessionModule from "../src/lib/privateSession";
-export {};
+import { waitForDom } from "./waitForDom";
 /** Real Setup and shared stores: loading, readiness, project refresh and copy feedback. */
 declare function require(name: string): any;
 const { Window } = require("happy-dom");
@@ -148,10 +148,7 @@ const assert: (v: unknown, why: string) => asserts v = (v, why) => {
   if (!v) throw new Error(why);
 };
 const flush = async () => {
-  for (let i = 0; i < 3; i++)
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
+  await React.act(async () => { await Promise.resolve(); });
 };
 const text = () => host.textContent ?? "";
 const button = (name: RegExp) =>
@@ -385,9 +382,15 @@ async function run() {
   if (scenario === "all" || scenario === "content") {
     assert(
       Array.from(host.querySelectorAll("h2")).filter(
-        (h) => h.textContent === "Acceptance",
+        (h) => h.textContent === "Acceptance checklist",
       ).length === 1,
-      "Acceptance renders exactly once",
+      "Acceptance checklist renders exactly once",
+    );
+    assert(
+      Array.from(host.querySelectorAll(".issue-check-text")).filter(
+        (item) => item.textContent?.includes("Unique criterion"),
+      ).length === 1,
+      "Acceptance criterion renders exactly once in the checklist",
     );
     assert(!button(/^Approve$/), "Unsupported approval action is absent");
     assert(
@@ -578,9 +581,8 @@ async function run() {
         requests[0].resolve(artifactResponse("image/png"));
         requests[1].resolve(artifactResponse("application/octet-stream"));
       });
-      await flush();
-      const image = host.querySelector("img");
-      assert(image !== null, "Authenticated screenshot bytes mount a preview image");
+      await waitForDom(() => assert(host.querySelector("img"), "Authenticated screenshot bytes mount a preview image"), 3000);
+      const image = host.querySelector("img")!;
       assert(image.src.startsWith("data:image/png;") && image.alt === "screen shot.png", "Screenshots retain CSP-compatible previews and their accessible filename");
       await click(image.closest('button[aria-label="Preview screen shot.png"]'));
       const reader = win.document.querySelector('[role="dialog"][aria-label="Preview screen shot.png"]');

@@ -322,7 +322,7 @@ async function main() {
       );
     });
     await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 0));
     });
 
     equal(laneRequests, 0, "hosted IssuePage never fetches /api/issues/:id/lane");
@@ -392,7 +392,7 @@ async function main() {
       );
     });
     await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 0));
     });
     const text = host.textContent ?? "";
     const tabLinks = Array.from(host.querySelectorAll(".section-nav-link")).map((a) => a.textContent?.trim() ?? "");
@@ -586,7 +586,7 @@ async function main() {
       );
     });
     await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 0));
     });
     const pageText = host.textContent ?? "";
     assert(pageText.includes("Approval records could not be read."), "WorkResult keeps unavailability warning when stagedMatches exist");

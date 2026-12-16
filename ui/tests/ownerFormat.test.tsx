@@ -201,7 +201,7 @@ async function main(): Promise<void> {
   win.document.body.appendChild(host);
   const root = createRoot(host);
 
-  const flush = () => new Promise((resolve) => setTimeout(resolve, 25));
+  const flush = () => React.act(async () => { await Promise.resolve(); });
 
   root.render(
     React.createElement(

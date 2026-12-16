@@ -150,11 +150,21 @@ async function main() {
   await React.act(async () => { root.render(null); });
   await settle();
   graceMs = 1;
+  const nativeSetTimeout = globalThis.setTimeout;
+  let expireGrace: (() => void) | undefined;
+  globalThis.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay === graceMs && typeof callback === "function") {
+      expireGrace = () => callback(...args);
+      return -1 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return nativeSetTimeout(callback as (...args: never[]) => void, delay, ...(args as never[]));
+  }) as typeof setTimeout;
   await mount();
-  const silentSince = Date.now();
-  while (host.querySelector("main")?.getAttribute("data-link") === "connecting" && Date.now() - silentSince < 2000) {
-    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-  }
+  assert(expireGrace, "the first-connect grace timer is scheduled");
+  const runGrace = expireGrace as () => void;
+  await React.act(async () => { runGrace(); });
+  globalThis.setTimeout = nativeSetTimeout;
+  await settle();
   assert(host.querySelector("main")?.getAttribute("data-link") === "reconnecting", "a silent first attempt becomes an outage after its grace");
   await React.act(async () => { emit(`event: master\ndata: ${JSON.stringify(snapshot("m-next"))}\n\n`); });
   await settle();

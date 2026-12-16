@@ -1,4 +1,4 @@
-export {};
+import { waitForDom } from "./waitForDom";
 /**
  * CAD-1810: the shared ConfirmDialog must take focus on open, keep Tab
  * inside, close on Escape from anywhere in the dialog, and restore focus
@@ -35,11 +35,8 @@ async function main() {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const flush = () => React.act(async () => { await sleep(0); });
   const settle = async (check: () => void, budget = 4000) => {
-    const end = Date.now() + budget;
-    for (;;) {
-      await flush();
-      try { check(); return; } catch (e) { if (Date.now() > end) throw e; await sleep(20); }
-    }
+    await flush();
+    await waitForDom(check, budget);
   };
   const click = async (el: Element) => {
     await React.act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); });

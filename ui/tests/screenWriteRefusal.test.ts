@@ -27,6 +27,8 @@ function makeReceipt(): MountReceipt {
     host_contract: "screen-records.v1",
     operations: [
       "records.list",
+      "mcp.connections.list",
+      "mcp.call",
       "records.create",
       "records.update",
       "records.merge",
@@ -235,6 +237,16 @@ async function main(): Promise<void> {
       const fx = makeFixture(() => ({ status: 403, json: { code: "forbidden", error: "a read-only screen admits only read operations" } }));
       assert.equal((await fx.services.call("works.get", { id: "w-1" } as ActionArgs)).ok, false, "a refused works.get is a refusal");
       assert.equal(fx.refusedCount(), 1, "works.get is a read: a read-only 403 retires the mount like any read");
+    }
+
+    // MCP read refusals retire the mount; connect and write remain non-read operations.
+    for (const verb of ["mcp.connections.list", "mcp.call"] as const) {
+      const fx = makeFixture(() => ({ status: 403, json: { code: "forbidden", error: "a read-only screen admits only read operations" } }));
+      assert.equal((await fx.services.call(verb, {})).ok, false, `${verb} refusal is returned`);
+      assert.equal(fx.refusedCount(), 1, `${verb} read refusal retires the mount`);
+    }
+    for (const verb of ["mcp.connect", "mcp.write"]) {
+      assert.ok(!SCREEN_READ_VERBS.has(verb), `${verb} is not a screen read`);
     }
 
     // 3. Hosted undeclared operation refusal (`operation_not_declared`) on non-read verb is non-fatal.

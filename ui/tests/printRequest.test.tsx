@@ -98,11 +98,7 @@ globalThis.fetch = (async (input: unknown) => {
 
 const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 async function settle(check: () => void) {
-  for (let i = 0; i < 100; i++) {
-    await flush();
-    try { check(); return; } catch { /* keep polling */ }
-    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-  }
+  await flush();
   check();
 }
 const w = win as unknown as { __printReady?: boolean };
@@ -137,7 +133,7 @@ async function neverReady(why: string, search: string, behaviour: typeof outletB
   outletBehaviour = behaviour; scope = access;
   const p = await page(search);
   await settle(() => assert(p.state() === "refused" || ((behaviour === "silent" || behaviour === "nullOnly") && mounted.length === 1), `${why}: settled`));
-  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+  await flush();
   assert(w.__printReady === false, `${why}: __printReady stays false`);
   await p.done();
 }
@@ -172,7 +168,7 @@ await neverReady("a frame that only reports a null navigation", REQUEST, "nullOn
   await p.done();
   outletBehaviour = "nullOnly";
   const q = await page(REQUEST, 0, true);
-  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+  await flush();
   assert(w.__printReady === false, "StrictMode's mount and cleanup never leave ready set");
   await q.done();
 }

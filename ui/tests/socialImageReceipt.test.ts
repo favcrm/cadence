@@ -1,4 +1,4 @@
-export {};
+import { waitForDom } from "./waitForDom";
 /** The operator sees retained bytes only after the run, receipt, and digest agree. */
 declare function require(name: string): any;
 const { Window } = require("happy-dom");
@@ -54,11 +54,7 @@ function observedPanel({ nextRun }: { nextRun: typeof run }) {
   return React.createElement(ImageReceiptPanel, { run: nextRun, onDenied, onVerified });
 }
 async function settleUntil(condition: () => boolean, reason: string) {
-  const deadline = Date.now() + 3000;
-  while (!condition()) {
-    if (Date.now() >= deadline) throw new Error(reason);
-    await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 1)); });
-  }
+  await waitForDom(() => assert(condition(), reason), 3000);
 }
 async function render(nextRun = run) {
   await React.act(async () => root.render(React.createElement(observedPanel, { nextRun })));

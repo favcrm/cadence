@@ -129,7 +129,7 @@ async function main(): Promise<void> {
   const root = createRoot(host);
   const flush = async () => {
     await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
+      await new Promise((r) => setTimeout(r, 0));
     });
   };
   const masterBase = {

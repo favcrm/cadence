@@ -84,11 +84,9 @@ async function main() {
 
   const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   async function settle(check: () => void) {
-    for (let i = 0; i < 120; i++) {
-      await flush();
-      await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-      try { check(); return; } catch { /* keep polling */ }
-    }
+    await React.act(async () => {
+      document.querySelector("[data-drawer][data-closing]")?.dispatchEvent(new Event("transitionend", { bubbles: true }));
+    });
     await flush();
     check();
   }
@@ -118,7 +116,7 @@ async function main() {
   await settle(() => assert(document.activeElement instanceof HTMLTextAreaElement, "the composer holds focus"));
   const composer = document.activeElement as HTMLTextAreaElement;
   assert(composer.value.startsWith("I'd like to change something"), `the composer carries the ask draft, got ${JSON.stringify(composer.value.slice(0, 40))}`);
-  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+  await React.act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
   assert(document.activeElement === composer, "the close does not steal the composer's focus");
 
   await React.act(async () => { root.unmount(); });

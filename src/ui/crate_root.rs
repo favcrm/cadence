@@ -124,6 +124,8 @@ pub use cadence_core::PublicBoard;
 
 pub use operator::{route_class, RouteClass, WriteRoute, WRITE_ROUTES};
 pub use serve::serve;
+#[cfg(all(test, feature = "test-seam", debug_assertions))]
+pub(crate) use serve::serve_with_listener;
 pub use setup::{read_model_stats, setup_runs};
 
 pub(crate) use serve::{

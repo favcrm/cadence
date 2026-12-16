@@ -2124,6 +2124,32 @@ pub(super) fn handle(
     }
 }
 pub fn serve(state_dir: &Path, pm_dir: &Path, opts: &ServeOpts) -> Result<()> {
+    #[cfg(test)]
+    {
+        serve_inner(state_dir, pm_dir, opts, None)
+    }
+    #[cfg(not(test))]
+    {
+        serve_inner(state_dir, pm_dir, opts)
+    }
+}
+
+#[cfg(all(test, feature = "test-seam", debug_assertions))]
+pub(crate) fn serve_with_listener(
+    state_dir: &Path,
+    pm_dir: &Path,
+    opts: &ServeOpts,
+    listener: std::net::TcpListener,
+) -> Result<()> {
+    serve_inner(state_dir, pm_dir, opts, Some(listener))
+}
+
+fn serve_inner(
+    state_dir: &Path,
+    pm_dir: &Path,
+    opts: &ServeOpts,
+    #[cfg(test)] listener: Option<std::net::TcpListener>,
+) -> Result<()> {
     let dedicated = operator::dedicated_config(opts)?.map(std::sync::Arc::<str>::from);
     if opts.board_public_only && opts.public.is_none() {
         return Err(Error::rejected(
@@ -2214,7 +2240,14 @@ pub fn serve(state_dir: &Path, pm_dir: &Path, opts: &ServeOpts) -> Result<()> {
             }
         }
     }
-    let server = Server::http(format!("{}:{}", opts.host, opts.port)).map_err(|e| {
+    #[cfg(test)]
+    let server = match listener {
+        Some(listener) => Server::from_listener(listener, None),
+        None => Server::http(format!("{}:{}", opts.host, opts.port)),
+    };
+    #[cfg(not(test))]
+    let server = Server::http(format!("{}:{}", opts.host, opts.port));
+    let server = server.map_err(|e| {
         let kind = e
             .downcast_ref::<std::io::Error>()
             .map_or(std::io::ErrorKind::Other, std::io::Error::kind);

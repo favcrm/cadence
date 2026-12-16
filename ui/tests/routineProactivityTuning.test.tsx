@@ -191,7 +191,6 @@ async function main() {
   async function flush() {
     await React.act(async () => {
       await Promise.resolve();
-      await new Promise((r) => setTimeout(r, 10));
     });
   }
 

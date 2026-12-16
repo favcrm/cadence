@@ -257,18 +257,24 @@ To bump the pin, in one PR:
 
 ## PR-gate `ci` profile and fast linker
 
-The `build` and `ui` jobs compile with `cargo build --profile ci` (inherits
-`release`; opt-level 1, 256 codegen units, no debuginfo, no incremental, no
-LTO) and link with mold, or lld, installed by `scripts/ci-fast-linker enable`
+The `build` job links the default binaries and board assertion fixture in
+one workspace invocation. Its separate UI-feature pass still follows the
+default-binary checks. Both passes use `cargo build --profile ci` (the profile
+inherits `release` with opt-level 1, 256 codegen units, no debuginfo, no
+incremental, no LTO) and link with mold or lld via `scripts/ci-fast-linker enable`
 (it falls back to the default linker when neither works). These jobs prove the
 tree compiles, links, carries no test seam and passes the migration rehearsal;
 none of that depends on optimisation. `release-artifact`, `release-build`,
 staging and promotion keep the full `--release` profile, `require-full-gates`
 and the `cargo check --release --features test-seam` refusal probe. The
 `cache-warm` release leg warms the same `ci` profile with the same linker flag
-(the flag is part of cargo's fingerprint). Not merged: `build` and `ui` stay two
-compiles (default features vs `--features ui`, different path scopes), and the
-two clippy passes stay (default vs `test-seam` lint different cfg code).
+(the flag is part of cargo's fingerprint). The two clippy passes stay
+(default vs `test-seam` lint different cfg code).
+
+The scheduled `tests` workflow runs UI unit tests, app-fixture acceptance,
+app-kit and worker-runtime independently. `bun run --cwd ui test` runs both
+the unit and fixture suites locally. Unit tests use two Node processes by
+default; set `UI_TEST_WORKERS=1` for serial diagnosis.
 
 ## Build once per tree
 

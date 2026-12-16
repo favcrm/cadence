@@ -24,8 +24,8 @@ function equal(actual: unknown, expected: unknown, msg: string): void {
   if (a !== e) throw new Error(`${msg}: expected ${e}, got ${a}`);
 }
 
-async function flushUi(ms = 25): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
+async function flushUi(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 async function main(): Promise<void> {

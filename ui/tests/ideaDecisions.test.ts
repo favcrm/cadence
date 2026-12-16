@@ -1,4 +1,4 @@
-export {};
+import { waitForDom } from "./waitForDom";
 /**
  * CAD-140, CAD-1216: the operator's decision surfaces at a 390px phone
  * width — the researched-idea drawer (approve/send back/park) and the
@@ -52,17 +52,9 @@ host.setAttribute("style", "width:390px;overflow:hidden;");
 document.body.append(host);
 const root = createRoot(host);
 const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-// The shared detail closes through DrawerShell's exit transition (its 320ms
-// fallback when no transition runs, as in happy-dom).
-const tick = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 12)); });
 async function settle(check: () => void) {
-  for (let i = 0; i < 80; i++) {
-    await flush();
-    await tick();
-    try { check(); return; } catch { /* keep polling */ }
-  }
   await flush();
-  check();
+  await waitForDom(check, 960);
 }
 async function click(element: Element | undefined | null) {
   assert(element, "click target exists");

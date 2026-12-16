@@ -7,13 +7,16 @@ const originalRequire = moduleLoader.prototype.require;
 moduleLoader.prototype.require = function (this: unknown, id: string) {
   if (id === "@hugeicons/core-free-icons") return new Proxy({}, { get: () => ({}) });
   if (id === "@hugeicons/react") return { HugeiconsIcon: () => null };
+  // No live hosted review resource during static rendering. Keep the actual
+  // PR panel, URL parser and SafeLink implementation under test.
+  if (id === "../../lib/useResource") return { ...originalRequire.apply(this, arguments), useMaybeResource: () => null };
   return originalRequire.apply(this, arguments);
 };
 const { createElement: h } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const { default: SafeLink } = require("../src/ui/SafeLink");
 const { NeedMenu } = require("../src/features/home/NeedsRail");
-const { Links } = require("../src/features/issues/Links");
+const { Evidence } = require("../src/features/issues/Evidence");
 const { PrPanel } = require("../src/features/issues/PrPanel");
 const { MilestoneCheckpoint } = require("../src/features/projects/Milestones");
 const { LocaleProvider } = require("../src/lib/locale");
@@ -65,8 +68,8 @@ const menu = (link: string | null) =>
 const detail = (url: string) =>
   ({ id: "CAD-1", rev: 1, refs: [{ kind: "pr", url, label: "PR #1" }, { kind: "url", url, label: "ref" }], links: { parent: null, children: [], blocked_by: [], blocks: [], relates: [], duplicate_of: null, duplicates: [] }, reports: [] }) as never;
 const links = (url: string) =>
-  // Links reads its labels from the locale (CAD-2253), so it renders inside the app's provider.
-  renderToStaticMarkup(h(LocaleProvider, null, h(Links, { detail: detail(url), readOnly: true, hrefFor: (id: string) => `/i/${id}`, onWrite: (async () => {}) as never, onError: () => {} })));
+  // External issue refs live in Files & Links; Relations only displays issue relationships.
+  renderToStaticMarkup(h(LocaleProvider, null, h(Evidence, { id: "CAD-1", images: [], files: [], refs: [{ kind: "url", url, label: "ref" }], readOnly: true })));
 const prPanel = (url: string) =>
   renderToStaticMarkup(h(PrPanel, { detail: detail(url), readOnly: true, onWrite: (async () => {}) as never, onError: () => {} }));
 const ms = (entry: string) =>

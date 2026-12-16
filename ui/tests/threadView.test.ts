@@ -520,7 +520,7 @@ for (const density of ["full", "compact"] as const) {
   ok(!banner.includes("border ") && !banner.includes("bg-warn"), "reconnect: no stale card styling");
 
   // CAD-3041: consecutive folding, lazy per-step detail drawer, failed auto-open,
-  // and streaming render-isolation (TurnTrace never re-renders on preview deltas).
+  // and streaming render-isolation (only the writing phase change repaints the trace).
   {
     const { createRoot } = require("react-dom/client") as typeof import("react-dom/client");
     const React = require("react") as typeof import("react");
@@ -580,7 +580,7 @@ for (const density of ["full", "compact"] as const) {
       const traceBtn = host.querySelector(".turntrace-head") as HTMLButtonElement | null;
       ok(traceBtn !== null && traceBtn.getAttribute("aria-expanded") === "false", "cad3041: trace starts collapsed");
       ok(host.querySelector(".step-detail") === null, "cad3041: detail drawer is lazy-mounted (absent while closed)");
-      ok((host.textContent ?? "").includes("Looked up 2 tools and Propose a reminder"), "cad3041: natural-English summary folds find_tools + unwrapped use_tool");
+      ok((host.textContent ?? "").includes("Looked up 2 tools and Set a reminder"), "cad3041: natural-English summary folds find_tools + unwrapped use_tool");
 
       // Expand trace, expand group, open step detail drawer, toggle Raw JSON
       await React.act(async () => { traceBtn!.click(); });
@@ -591,7 +591,7 @@ for (const density of ["full", "compact"] as const) {
       ok(host.querySelectorAll(".step-sublist .step-row-btn").length === 2, "cad3041: expanding group reveals both find_tools steps");
 
       const rowBtns = Array.from(host.querySelectorAll(".step-row-btn")) as HTMLButtonElement[];
-      const proposeBtn = rowBtns.find((b) => (b.textContent ?? "").includes("Propose a reminder"));
+      const proposeBtn = rowBtns.find((b) => (b.textContent ?? "").includes("Set a reminder"));
       ok(proposeBtn !== undefined, "cad3041: unwrapped step button exists");
       await React.act(async () => { proposeBtn!.click(); });
       const detail = host.querySelector(".step-detail");
@@ -711,15 +711,16 @@ for (const density of ["full", "compact"] as const) {
       await flushRaf();
       ok((host.querySelector('[data-kind="preview"]')?.textContent ?? "").includes("Hello"), "cad3041: live preview paints first token");
       ok(host.querySelector('[data-kind="typing"]') === null, "cad3041: typing dots hide once preview streams and no tool is running");
-      ok(traceRenders === 1, `cad3041: first preview token does not re-render TurnTrace (got ${traceRenders})`);
+      ok(host.querySelector('[data-kind="turn-trace"]')?.getAttribute("data-writing") === "true", "first preview switches the trace from working to writing");
+      ok(traceRenders === 2, `first preview repaints the writing state exactly once (got ${traceRenders})`);
       setConversationPreview("conv-stream-iso", "Hello world, streaming tokens!");
       await flushRaf();
       setConversationPreview("conv-stream-iso", "Hello world, streaming tokens! More text here.");
       await flushRaf();
       ok((host.querySelector('[data-kind="preview"]')?.textContent ?? "").includes("More text here."), "cad3041: live preview updates with streamed bursts");
-      ok(traceRenders === 1, `cad3041: preview token bursts do not re-render TurnTrace (got ${traceRenders})`);
+      ok(traceRenders === 2, `cad3041: preview token bursts do not re-render TurnTrace (got ${traceRenders})`);
       await renderObservedTurn(streamItems, createElement("span", null, "parent-rerender"));
-      ok(traceRenders === 1, `cad3041: React.memo keeps TurnTrace bailed out when parent re-renders (got ${traceRenders})`);
+      ok(traceRenders === 2, `cad3041: React.memo keeps TurnTrace bailed out when parent re-renders (got ${traceRenders})`);
       const moreStreamItems = threadItems(
         state([
           agent(1, "tool_call", 'run_js {"code":"return 42"}', { tool_use_id: "s1" }),
@@ -728,7 +729,7 @@ for (const density of ["full", "compact"] as const) {
         ]),
       );
       await renderObservedTurn(moreStreamItems);
-      ok(traceRenders === 2, `cad3041: TurnTrace re-renders when trace items change (got ${traceRenders})`);
+      ok(traceRenders === 3, `cad3041: TurnTrace re-renders when trace items change (got ${traceRenders})`);
       setConversationPreview("conv-stream-iso", null);
       await React.act(async () => { root.unmount(); });
     };

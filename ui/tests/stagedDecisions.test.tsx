@@ -1,4 +1,4 @@
-export {};
+import { waitForDom } from "./waitForDom";
 /**
  * CAD-2186: owner decisions staged by the assistant or the hosted CLI, in the
  * Home rail's To do and a detail drawer, checked on the rendered rail.
@@ -25,6 +25,14 @@ function assert(value: unknown, why: string): asserts value {
 async function main() {
 const { Window } = require("happy-dom");
 const win = new Window({ url: "http://localhost/" });
+const armingClock = (require("./drawerArmingClock") as typeof import("./drawerArmingClock")).drawerArmingClock(win);
+const schedule = win.setTimeout.bind(win);
+const focusRestores: Array<() => void> = [];
+win.setTimeout = (callback: () => void, delay?: number, ...args: unknown[]) => {
+  if (delay !== 20) return schedule(callback, delay, ...args);
+  focusRestores.push(callback);
+  return -focusRestores.length - 1000;
+};
 for (const name of ["window", "document", "Node", "Element", "HTMLElement", "HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement", "SVGElement", "navigator", "MutationObserver", "ResizeObserver", "Event", "MouseEvent", "KeyboardEvent", "location", "history", "localStorage", "sessionStorage"])
   Object.defineProperty(globalThis, name, { value: name === "window" ? win : win[name], configurable: true, writable: true });
 for (const name of ["addEventListener", "removeEventListener"])
@@ -126,22 +134,20 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
 }) as typeof fetch;
 
 const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-const tick = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 12)); });
-async function settle(check: () => void) {
-  for (let i = 0; i < 80; i++) {
-    await flush();
-    await tick();
-    try { check(); return; } catch { /* keep polling */ }
-  }
-  await flush();
-  check();
+async function tick() {
+  await React.act(async () => {
+    for (const restore of focusRestores.splice(0)) restore();
+  });
 }
-const sleep = (ms: number) => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
-/** `detail` is the click count; a deciding click waits out the arming delay unless `quick`. */
+async function settle(check: () => void) {
+  await flush();
+  await waitForDom(check, 960);
+}
+/** `detail` is the click count; a deciding click advances the arming timer unless `quick`. */
 async function click(element: Element | undefined | null, opts: { detail?: number; quick?: boolean } = {}) {
   assert(element, "click target exists");
   const label = element.textContent?.trim();
-  if (!opts.quick && element.closest('[data-drawer="staged"]') && (label === "Approve" || label === "Allow once" || label === "Always allow" || label === "Deny" || label === "Don’t allow")) await sleep(850);
+  if (!opts.quick && element.closest('[data-drawer="staged"]') && (label === "Approve" || label === "Allow once" || label === "Always allow" || label === "Deny" || label === "Don’t allow")) await React.act(async () => { armingClock.advance(); });
   await React.act(async () => { element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: opts.detail ?? 1 } as any)); });
   await flush();
 }
@@ -483,7 +489,7 @@ listStatus = 200;
   await settle(() => assert(!drawerEl(), "the last decision closes the drawer"));
   assert(sent() === 2 && posts[1].path === "/api/assist/actions/a2/deny", "deny posts to deny");
   assert(v.cards().length === 0 && v.badge() === "0", "nothing waits; the count drops");
-  await tick(); await tick();
+  await tick();
   assert(document.activeElement && v.host.contains(document.activeElement), "focus returns to the rail");
   const lines = text(v.host.querySelector('[aria-label="Recent activity"]'));
   assert(lines.includes("Update Marlow Books") && lines.includes("Applied") && lines.includes("Denied"), `decision receipts in Recent activity (got ${lines})`);
@@ -685,7 +691,7 @@ listStatus = 200;
   await click(v.cards()[0].querySelector(".todo-hit"));
   await settle(() => assert(drawerEl(), "open"));
   const approve = labelled(drawerEl()!, "Approve")!;
-  await sleep(850);
+  await React.act(async () => { armingClock.advance(); });
   // The exact probe: the first click decides a1 and the list is re-read before the second lands.
   await click(approve, { quick: true, detail: 1 });
   await settle(() => assert(text(drawerEl()!.querySelector(".crm-drawer-title")) === "Update Harbour Tea", "advanced"));
@@ -749,7 +755,7 @@ listStatus = 200;
   assert(document.activeElement !== needBtn, "focus is not put on the button behind the scrim");
   await click(labelled(drawerEl()!, "Not now"));
   await settle(() => assert(!drawerEl(), "closed"));
-  await tick(); await tick();
+  await tick();
   assert(document.activeElement === opener, "narrow: focus returns to the card in Activity");
   await v.done();
   win.innerWidth = 1400;
@@ -760,7 +766,7 @@ listStatus = 200;
   await settle(() => assert(drawerEl(), "open"));
   await click(labelled(drawerEl()!, "Not now"));
   await settle(() => assert(!drawerEl(), "closed"));
-  await tick(); await tick();
+  await tick();
   assert(document.activeElement?.closest(".needsrail") !== null && document.activeElement !== w.host.querySelector(".needbtn"), "wide: focus returns into the rail column");
   win.innerWidth = 1024;
   await w.done();
@@ -966,6 +972,7 @@ listStatus = 200;
   assert(armingBtn.getAttribute("aria-disabled") === "true" && armingBtn.getAttribute("data-arming") === "true", "queue advance shows disabled Arming… state");
   await click(armingBtn, { quick: true });
   assert(sent() === 0, "inside the arming window a click does nothing");
+  await React.act(async () => { armingClock.advance(); });
   await settle(() => {
     const btn = labelled(drawerEl()!, "Approve");
     assert(btn && btn.getAttribute("aria-disabled") !== "true", "Approve enables after arming delay");
@@ -1369,6 +1376,7 @@ listStatus = 200;
   await click(labelled(d, "Allow once"));
   await settle(() => assert(text(drawerEl()!.querySelector(".crm-drawer-title")) === "gmail_create_email_draft", "advanced"));
   assert(text(drawerEl()!).includes("Sent · gmail_send_email"), "ok:true reads Sent");
+  await React.act(async () => { armingClock.advance(); });
   await settle(() => {
     const btn = labelled(drawerEl()!, "Allow once");
     assert(btn && btn.getAttribute("aria-disabled") !== "true", "Allow once armed after advance");
@@ -1511,6 +1519,7 @@ listStatus = 200;
         : row);
     };
     await click(labelled(drawerEl()!, "Allow once"));
+    await React.act(async () => { armingClock.advance(); });
     await settle(() => assert(text(drawerEl()).includes("next@example.com") && labelled(drawerEl()!, "Allow once"), "review advances past the legacy row to the next supported approval"));
     assert(sent() === 1, "advancing does not decide either remaining row");
     onDecide = null;
@@ -1791,6 +1800,7 @@ listStatus = 200;
     await click(w.cards().find((row) => text(row).includes("Create a catalogue draft"))?.querySelector(".todo-hit"));
     const staging = drawerEl()!.querySelector('[aria-label="Arguments"]');
     assert(text(staging).includes("DEMO-SKU-42") && text(staging).includes("demo-warehouse"), "the staging request shows affected SKUs and location before approval");
+    await React.act(async () => { armingClock.advance(); });
     await settle(() => assert(labelled(drawerEl()!, "Create draft"), "staging is labelled as creating a draft, not applying prices or stock"));
     assert(text(drawerEl()).includes("No live prices or stock are updated."), "the stage-only boundary is visible before approval");
     assert(sent() === 0, "defer and review do not run either tool");
@@ -1981,6 +1991,7 @@ listStatus = 200;
   await settle(() => assert(text(drawerEl()!.querySelector(".crm-drawer-pills")).includes("2 of 2"), "queue pill updates on advance"));
   const armingBtn = labelled(drawerEl()!, "Arming…")!;
   assert(armingBtn.getAttribute("aria-disabled") === "true" && armingBtn.getAttribute("data-arming") === "true", "Queue advance shows disabled Arming… state");
+  await React.act(async () => { armingClock.advance(); });
   await settle(() => {
     const btn = labelled(drawerEl()!, "Approve");
     assert(btn && btn.getAttribute("aria-disabled") === null && btn.getAttribute("data-arming") === null, "Approve restores after the arming window");
@@ -2017,6 +2028,7 @@ listStatus = 200;
   assert(titleOf(parseStagedRow(customer("t4", { title: "Add a record" }))!, mockT) === "新增 1 筆記錄", "localizes Add a record");
 }
 
+armingClock.restore();
 console.log("staged decision checks passed");
 }
 void main();

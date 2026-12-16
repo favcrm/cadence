@@ -13,6 +13,7 @@
  */
 declare function require(name: string): any;
 import type { act as reactAct } from "react";
+import { waitForDom } from "./waitForDom";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`assert: ${msg}`);
@@ -20,16 +21,8 @@ function assert(cond: unknown, msg: string): asserts cond {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let act: typeof reactAct;
 async function settle(fn: () => void, ms = 15000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    try {
-      fn();
-      return;
-    } catch (e) {
-      if (Date.now() > end) throw e;
-      await act(async () => sleep(25));
-    }
-  }
+  await act(async () => { await sleep(0); });
+  await waitForDom(fn, ms);
 }
 
 async function main() {

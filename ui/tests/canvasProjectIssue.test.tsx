@@ -332,7 +332,7 @@ async function main() {
   const root = createRoot(container);
   const flush = async () => {
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 0));
     });
   };
 

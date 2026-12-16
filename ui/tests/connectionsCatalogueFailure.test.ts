@@ -5,20 +5,15 @@
  */
 declare function require(name: string): any;
 import type { act as reactAct } from "react";
+import { waitForDom } from "./waitForDom";
 
 function assert(value: unknown, why: string): asserts value {
   if (!value) throw new Error(why);
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let act: typeof reactAct;
 async function settle(fn: () => void, ms = 8000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    try { fn(); return; } catch (e) {
-      if (Date.now() > end) throw e;
-      await act(async () => sleep(20));
-    }
-  }
+  await act(async () => { await Promise.resolve(); });
+  await waitForDom(fn, ms);
 }
 
 async function main() {
