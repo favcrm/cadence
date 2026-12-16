@@ -149,6 +149,8 @@ describe("assistant identity context rendering", () => {
     });
     expect(ownerPending).toContain("BOOTSTRAP-OWNER");
     expect(ownerPending).toContain("global/COMPANY.md");
+    expect(ownerPending).toContain("connect_ref");
+    expect(ownerPending).toContain("zero-OAuth");
     expect(ownerPending).toContain("Owner prefers concise bullet points");
 
     const memberPending = assistantIdentityText({

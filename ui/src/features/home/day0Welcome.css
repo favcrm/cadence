@@ -1,0 +1,150 @@
+.day0-welcome {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+.day0-welcome-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.day0-welcome-name {
+  font-size: var(--text-cardtitle);
+  font-weight: 600;
+  color: var(--color-ink-100);
+}
+
+.day0-welcome-copy {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.55;
+  color: var(--color-ink-200);
+}
+
+.day0-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .day0-action-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.day0-action-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 13px;
+  text-align: left;
+  border-radius: 0.55rem;
+  border: 1px solid var(--color-ink-700);
+  background: var(--board-surface-recessed, var(--color-ink-875));
+  color: var(--color-ink-100);
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease;
+}
+
+.day0-action-card:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--color-accent) 65%, var(--color-ink-600));
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.14);
+  transform: translateY(-1px);
+}
+
+.day0-action-card:focus-visible {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 16%, transparent);
+}
+
+.day0-action-card:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.day0-action-card.is-recommended {
+  border-color: color-mix(in srgb, var(--color-accent) 62%, var(--color-ink-700));
+  background: color-mix(in srgb, var(--color-accent) 8%, var(--board-surface-recessed, var(--color-ink-875)));
+}
+
+.day0-icon-tile {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.day0-icon-tile.tile-ok {
+  background: color-mix(in srgb, var(--color-ok) 14%, transparent);
+  color: var(--color-ok);
+  border: 1px solid color-mix(in srgb, var(--color-ok) 26%, transparent);
+}
+
+.day0-icon-tile.tile-accent {
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  color: var(--color-accent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 26%, transparent);
+}
+
+.day0-icon-tile.tile-warn {
+  background: color-mix(in srgb, var(--color-warn) 14%, transparent);
+  color: var(--color-warn);
+  border: 1px solid color-mix(in srgb, var(--color-warn) 26%, transparent);
+}
+
+.day0-action-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.day0-action-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.day0-action-title {
+  font-size: var(--text-secondary);
+  font-weight: 600;
+  color: var(--color-ink-100);
+  line-height: 1.35;
+}
+
+.day0-action-desc {
+  font-size: var(--text-micro);
+  color: var(--color-ink-400);
+  line-height: 1.45;
+}
+
+.day0-action-foot {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  color: var(--color-ink-500);
+}
+
+.day0-action-arrow {
+  opacity: 0.6;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.day0-action-card:hover:not(:disabled) .day0-action-arrow {
+  opacity: 1;
+  transform: translateX(2px);
+  color: var(--color-accent);
+}
