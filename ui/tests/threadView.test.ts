@@ -707,6 +707,9 @@ for (const density of ["full", "compact"] as const) {
       };
       await renderObservedTurn(streamItems);
       ok(traceRenders === 1, `cad3041: TurnTrace renders once on initial mount (got ${traceRenders})`);
+      // ThreadTurn derives TurnTrace.writing from useHasConversationPreview,
+      // not the preview text. Only the false → true transition can repaint it.
+      ok(!host.querySelector('[data-kind="turn-trace"]')?.hasAttribute("data-writing"), "trace does not start in the writing phase");
       setConversationPreview("conv-stream-iso", "Hello");
       await flushRaf();
       ok((host.querySelector('[data-kind="preview"]')?.textContent ?? "").includes("Hello"), "cad3041: live preview paints first token");
@@ -715,6 +718,7 @@ for (const density of ["full", "compact"] as const) {
       ok(traceRenders === 2, `first preview repaints the writing state exactly once (got ${traceRenders})`);
       setConversationPreview("conv-stream-iso", "Hello world, streaming tokens!");
       await flushRaf();
+      ok(traceRenders === 2, `first text-only delta leaves the trace untouched (got ${traceRenders})`);
       setConversationPreview("conv-stream-iso", "Hello world, streaming tokens! More text here.");
       await flushRaf();
       ok((host.querySelector('[data-kind="preview"]')?.textContent ?? "").includes("More text here."), "cad3041: live preview updates with streamed bursts");

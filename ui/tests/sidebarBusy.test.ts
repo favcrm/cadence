@@ -82,7 +82,7 @@ globalThis.fetch = (async (input: unknown) => {
 const host = document.createElement("div");
 document.body.append(host);
 const root = createRoot(host);
-const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const flush = () => React.act(async () => { await Promise.resolve(); });
 async function settle(check: () => void) {
   for (let i = 0; i < 60; i++) {
     await flush();

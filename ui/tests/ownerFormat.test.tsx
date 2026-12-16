@@ -62,11 +62,11 @@ async function main(): Promise<void> {
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
   }
   Object.defineProperty(globalThis, "requestAnimationFrame", {
-    value: (cb: (time: number) => void) => setTimeout(() => cb(Date.now()), 0),
+    value: win.requestAnimationFrame.bind(win),
     configurable: true,
   });
   Object.defineProperty(globalThis, "cancelAnimationFrame", {
-    value: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+    value: win.cancelAnimationFrame.bind(win),
     configurable: true,
   });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });

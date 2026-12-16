@@ -24,7 +24,7 @@ async function main() {
   for (const name of ["addEventListener", "removeEventListener"])
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true });
-  Object.defineProperty(globalThis, "requestAnimationFrame", { value: (fn: () => void) => setTimeout(fn, 0), configurable: true });
+  Object.defineProperty(globalThis, "requestAnimationFrame", { value: win.requestAnimationFrame.bind(win), configurable: true });
   const loader = require("module"), originalRequire = loader.prototype.require;
   loader.prototype.require = function (this: unknown, id: string) {
     if (id.endsWith(".css")) return {};

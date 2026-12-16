@@ -50,11 +50,11 @@ async function main(): Promise<void> {
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
   }
   Object.defineProperty(globalThis, "requestAnimationFrame", {
-    value: (cb: (time: number) => void) => setTimeout(() => cb(Date.now()), 0),
+    value: win.requestAnimationFrame.bind(win),
     configurable: true,
   });
   Object.defineProperty(globalThis, "cancelAnimationFrame", {
-    value: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+    value: win.cancelAnimationFrame.bind(win),
     configurable: true,
   });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
@@ -127,11 +127,6 @@ async function main(): Promise<void> {
   const host: Element = win.document.createElement("div");
   win.document.body.appendChild(host);
   const root = createRoot(host);
-  const flush = async () => {
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
-  };
   const masterBase = {
     alias: "master" as const,
     provider: "cadence",
@@ -162,7 +157,6 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
 
   const modelBtn = host.querySelector("[data-composer-model]") as HTMLButtonElement | null;
   const effortBtn = host.querySelector("[data-composer-effort]") as HTMLButtonElement | null;
@@ -184,7 +178,6 @@ async function main(): Promise<void> {
   await React.act(async () => {
     modelBtn.click();
   });
-  await flush();
 
   const search = win.document.body.querySelector("[data-composer-model-search]") as HTMLInputElement | null;
   assert(search !== null, "model menu renders sticky search filter");
@@ -212,7 +205,6 @@ async function main(): Promise<void> {
     inputSetter.call(search, "deepseek");
     search.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await flush();
 
   const filteredItems = Array.from(win.document.body.querySelectorAll(".composer-pop-item")) as HTMLButtonElement[];
   assert(filteredItems.length === 1, `search narrows to 1 model (got ${filteredItems.length})`);
@@ -221,7 +213,6 @@ async function main(): Promise<void> {
   await React.act(async () => {
     filteredItems[0].click();
   });
-  await flush();
   assert(
     calls.some(
       (c) =>
@@ -258,7 +249,6 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
   serverModelsPayload = {
     ...serverModelsPayload,
     current: { model: "thinkingmachines/inkling-2-mini", effort: "low" },
@@ -284,7 +274,6 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
 
   // 3. Open effort popover and pick high -> dispatches { command: "effort", arg: "high" }.
   const currentEffortBtn = host.querySelector("[data-composer-effort]") as HTMLButtonElement | null;
@@ -292,14 +281,12 @@ async function main(): Promise<void> {
   await React.act(async () => {
     currentEffortBtn.click();
   });
-  await flush();
   const effortItems = Array.from(win.document.body.querySelectorAll(".composer-pop-item")) as HTMLButtonElement[];
   const highBtn = effortItems.find((b) => b.textContent?.includes("High"));
   assert(highBtn !== undefined, "effort menu lists High");
   await React.act(async () => {
     highBtn.click();
   });
-  await flush();
   assert(
     calls.some(
       (c) =>
@@ -337,7 +324,6 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
   assert(
     host.querySelector("[data-composer-effort]") === null,
     "effort pill hides when active model exposes no supported efforts",
@@ -363,7 +349,6 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
   assert(
     host.querySelector("[data-composer-model]") === null &&
       host.querySelector("[data-composer-effort]") === null &&
@@ -387,7 +372,6 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
   assert(
     host.querySelector("[data-composer-model-loading]") !== null &&
       host.querySelector(".composer-pill-skeleton-model") !== null &&
@@ -419,7 +403,6 @@ async function main(): Promise<void> {
       ),
     );
   });
-  await flush();
   assert(
     host.querySelector("[data-composer-model] .composer-pill-label")?.textContent === "Inkling 2 Mini",
     "strips colon-separated provider prefix from model label",

@@ -77,7 +77,7 @@ const html = () => {
   const host = document.createElement("div");
   return { host, root: createRoot(host) };
 };
-const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const flush = () => React.act(async () => { await Promise.resolve(); });
 async function settle(check: () => void) {
   await flush();
   check();

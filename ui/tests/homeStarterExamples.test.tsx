@@ -1,3 +1,4 @@
+import { waitForDom } from "./waitForDom";
 import type * as ReactTypes from "react";
 import type { Root } from "react-dom/client";
 import type * as AuthBoundaryModule from "../src/features/auth/AuthBoundary";
@@ -23,7 +24,7 @@ async function main(): Promise<void> {
   type Dom = Window &
     Pick<
       typeof globalThis,
-      "Node" | "HTMLElement" | "HTMLInputElement" | "HTMLButtonElement" | "Event" | "MouseEvent"
+      "Node" | "MutationObserver" | "HTMLElement" | "HTMLInputElement" | "HTMLButtonElement" | "Event" | "MouseEvent"
     >;
   const { Window: BrowserWindow } = require<{ Window: new (options: { url: string }) => Dom }>("happy-dom");
   const win = new BrowserWindow({ url: "http://localhost/" });
@@ -38,6 +39,7 @@ async function main(): Promise<void> {
     sessionStorage: { value: win.sessionStorage, configurable: true },
     localStorage: { value: win.localStorage, configurable: true },
     Node: { value: win.Node, configurable: true },
+    MutationObserver: { value: win.MutationObserver, configurable: true },
     HTMLElement: { value: win.HTMLElement, configurable: true },
     HTMLInputElement: { value: win.HTMLInputElement, configurable: true },
     HTMLButtonElement: { value: win.HTMLButtonElement, configurable: true },
@@ -63,21 +65,10 @@ async function main(): Promise<void> {
   const AuthBoundary = require<typeof AuthBoundaryModule>("../src/features/auth/AuthBoundary").default;
   const { Examples, DAY0_EXAMPLES, EXAMPLES } = require<typeof HomeModule>("../src/features/home/Home");
   const { resetPrivateSession } = require<typeof PrivateSessionModule>("../src/lib/privateSession");
-  const { setImmediate: nextTurn } = require<{ setImmediate: (callback: () => void) => void }>("node:timers");
-  const flush = () =>
-    React.act(async () => {
-      await new Promise<void>(nextTurn);
-    });
   const json = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
 
-  async function settle(check: () => boolean, message: string) {
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      await flush();
-      if (check()) return;
-    }
-    throw new Error(message);
-  }
+  const settle = (check: () => boolean, message: string) => waitForDom(() => assert(check(), message), 2000);
 
   // 1. Starter examples translate in zh-TW and pass translated text to onPick.
   win.localStorage.setItem("cadence-locale", "zh-TW");
@@ -181,7 +172,7 @@ async function main(): Promise<void> {
       () => hostedHost.querySelector("[data-hosted-locale]")?.textContent === "zh-TW",
       "expected stored cadence-locale zh-TW to prevent English flash while /api/locale is pending",
     );
-    pendingLocale.resolve({ organization_locale: "en", user_locale: "en" });
+    await React.act(async () => { pendingLocale.resolve({ organization_locale: "en", user_locale: "en" }); });
     await settle(
       () => hostedHost.querySelector("[data-hosted-locale]")?.textContent === "en",
       "expected authoritative server locale en once /api/locale resolves",

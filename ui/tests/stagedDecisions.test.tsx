@@ -140,7 +140,7 @@ globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   return json({});
 }) as typeof fetch;
 
-const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const flush = () => React.act(async () => { await Promise.resolve(); });
 async function tick() {
   await React.act(async () => {
     for (const restore of focusRestores.splice(0)) restore();

@@ -18,10 +18,8 @@ import { waitForDom } from "./waitForDom";
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`assert: ${msg}`);
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let act: typeof reactAct;
 async function settle(fn: () => void, ms = 15000) {
-  await act(async () => { await sleep(0); });
   await waitForDom(fn, ms);
 }
 
@@ -274,7 +272,7 @@ async function main() {
 
   // 1. Hosted mode: summary-first index, deferred detail, no eager connection-providers.
   holdSummary = true;
-  act(() => {
+  await act(async () => {
     root.render(
       React.createElement(Connections, {
         hostedBoard: true,
@@ -283,14 +281,12 @@ async function main() {
     );
   });
 
-  await settle(() => {
-    assert(requests.includes("/api/connections?view=summary"), "hosted index starts ?view=summary");
-    assert(
-      requests.includes("/api/connections/temp-channels?limit=1"),
-      "hosted index fetches temp-channels in parallel while summary is pending",
-    );
-    assert(releaseSummary !== null, "summary request is still in flight");
-  });
+  assert(requests.includes("/api/connections?view=summary"), "hosted index starts ?view=summary");
+  assert(
+    requests.includes("/api/connections/temp-channels?limit=1"),
+    "hosted index fetches temp-channels in parallel while summary is pending",
+  );
+  assert(releaseSummary !== null, "summary request is still in flight");
   holdSummary = false;
   await act(async () => {
     (releaseSummary as (() => void) | null)?.();
@@ -310,7 +306,7 @@ async function main() {
   // Open GSC drawer: shows Loading tools... immediately while GET /api/connections/con_gsc_1 is in flight.
   const gscBtn = host.querySelector('[data-record-id="con_gsc_1"]') as HTMLButtonElement | null;
   assert(gscBtn, "GSC row button exists");
-  act(() => {
+  await act(async () => {
     gscBtn!.click();
   });
 
@@ -336,7 +332,7 @@ async function main() {
 
   const legacyBtn = host.querySelector('[data-record-id="con_legacy_1"]') as HTMLButtonElement | null;
   assert(legacyBtn, "legacy row button exists");
-  act(() => {
+  await act(async () => {
     legacyBtn!.click();
   });
 
@@ -355,7 +351,7 @@ async function main() {
     (el.textContent ?? "").includes("Workspace Docs"),
   ) as HTMLButtonElement | undefined;
   assert(mcpBtn, "Custom MCP row button exists");
-  act(() => {
+  await act(async () => {
     mcpBtn!.click();
   });
 
@@ -382,7 +378,7 @@ async function main() {
   resources.connectionProviders.reset();
   const root2 = createRoot(host);
 
-  act(() => {
+  await act(async () => {
     root2.render(
       React.createElement(Connections, {
         hostedBoard: false,
@@ -391,11 +387,9 @@ async function main() {
     );
   });
 
-  await settle(() => {
-    assert(requests.includes("/api/connections"), "native index calls /api/connections without query params");
-    assert(!requests.includes("/api/connections?view=summary"), "native index never passes ?view=summary");
-    assert(requests.includes("/api/connection-providers"), "native index loads /api/connection-providers");
-  });
+  assert(requests.includes("/api/connections"), "native index calls /api/connections without query params");
+  assert(!requests.includes("/api/connections?view=summary"), "native index never passes ?view=summary");
+  assert(requests.includes("/api/connection-providers"), "native index loads /api/connection-providers");
 
   await act(async () => {
     root2.unmount();

@@ -230,7 +230,7 @@ let state = loaded<import("../src/lib/types").AgentsPayload>({
 let issueState = loaded(issues);
 const flush = async () => {
   await React.act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Promise.resolve();
   });
 };
 async function render() {

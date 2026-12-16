@@ -93,7 +93,7 @@ async function main() {
     }
   }) as typeof fetch;
 
-  const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);

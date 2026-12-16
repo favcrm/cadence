@@ -84,7 +84,7 @@ win.setInterval = () => 1; win.clearInterval = () => {};
 const host = document.createElement("div"); document.body.append(host);
 let root = createRoot(host);
 function assert(value: unknown, why: string): asserts value { if (!value) throw new Error(why); }
-const flush = () => React.act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+const flush = () => React.act(async () => { await Promise.resolve(); });
 const button = (label: string) => Array.from(document.querySelectorAll("button")).find(value => value.textContent?.trim() === label);
 async function click(element: Element | undefined | null) {
   assert(element, "Click target exists");

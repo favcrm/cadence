@@ -67,14 +67,37 @@ globalThis.fetch = (async (url: string) => {
 const host = document.createElement("div");
 document.body.appendChild(host);
 const root = createRoot(host);
-await React.act(async () => {
-  root.render(React.createElement(LocaleProvider, null,
-    React.createElement(SinceCard, { onOpenIssue: () => {}, hosted: true })));
-});
-await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-assert(host.textContent === "", "a hosted board renders no since-you-left card");
-assert(calls.length === 0, "a hosted board never requests the daemon summary");
-await React.act(async () => { root.unmount(); });
+// Capture timers throughout the hosted mount, including cleanup. A delayed
+// request must not escape the negative assertion after the component unmounts.
+const timerNames = ["setTimeout", "setInterval"] as const;
+const timerDescriptors = timerNames.map((name) => ({
+  name,
+  global: Object.getOwnPropertyDescriptor(globalThis, name),
+  window: Object.getOwnPropertyDescriptor(win, name),
+}));
+const scheduledTimers: string[] = [];
+for (const name of timerNames) {
+  const capture = () => { scheduledTimers.push(name); return 1; };
+  Object.defineProperty(globalThis, name, { value: capture, configurable: true, writable: true });
+  Object.defineProperty(win, name, { value: capture, configurable: true, writable: true });
+}
+try {
+  await React.act(async () => {
+    root.render(React.createElement(LocaleProvider, null,
+      React.createElement(SinceCard, { onOpenIssue: () => {}, hosted: true })));
+  });
+  assert(host.textContent === "", "a hosted board renders no since-you-left card");
+  await React.act(async () => { root.unmount(); });
+  assert(calls.length === 0, "a hosted board never requests the daemon summary, including during unmount");
+  assert(scheduledTimers.length === 0, "a hosted board schedules no delayed work that could request the summary");
+} finally {
+  for (const descriptor of timerDescriptors) {
+    if (descriptor.global) Object.defineProperty(globalThis, descriptor.name, descriptor.global);
+    else Reflect.deleteProperty(globalThis, descriptor.name);
+    if (descriptor.window) Object.defineProperty(win, descriptor.name, descriptor.window);
+    else Reflect.deleteProperty(win, descriptor.name);
+  }
+}
 
 // The same away state without `hosted` must fetch and render: otherwise the
 // hosted assertions above would pass on a card that never had a premise.

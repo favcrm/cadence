@@ -83,7 +83,7 @@ async function main() {
     return json({});
   }) as typeof fetch;
 
-  const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   async function settle(check: () => void) {
     await flush();
     await waitForDom(check, 960);

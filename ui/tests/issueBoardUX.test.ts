@@ -241,7 +241,7 @@ async function run() {
     const closing = document.querySelector("[data-drawer][data-closing]");
     if (closing) await React.act(async () => { closing.dispatchEvent(new win.Event("transitionend", { bubbles: true })); });
     assert(closed === 1, "Escape closes the shared detail");
-    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await React.act(async () => { await Promise.resolve(); });
     await React.act(() => drawerRoot.unmount());
     assert(document.activeElement === opener, "closing the detail returns focus to its trigger");
   }

@@ -51,7 +51,7 @@ const host = document.createElement("div");
 host.setAttribute("style", "width:390px;overflow:hidden;");
 document.body.append(host);
 const root = createRoot(host);
-const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+const flush = () => React.act(async () => { await Promise.resolve(); });
 async function settle(check: () => void) {
   await flush();
   await waitForDom(check, 960);

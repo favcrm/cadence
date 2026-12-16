@@ -51,7 +51,6 @@ const { createRoot } = require("react-dom/client") as typeof ReactDomClient;
 const { LocaleProvider } = require("../src/lib/locale") as typeof LocaleModule;
 const AuthBoundary = namedExport(require("../src/features/auth/AuthBoundary"), "default") as typeof AuthBoundaryType;
 
-const delay = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 // Hold verification until the checking state has been inspected.
 let releaseVerification!: () => void;
@@ -67,7 +66,7 @@ globalThis.fetch = (async () => {
 const host = document.createElement("div");
 document.body.appendChild(host);
 const root = createRoot(host);
-const flush = () => React.act(async () => { await delay(0); });
+const flush = () => React.act(async () => { await Promise.resolve(); });
 await React.act(async () => {
   root.render(React.createElement(LocaleProvider, null,
     React.createElement(AuthBoundary, { children: () => React.createElement("main", null, "PRIVATE WORKSPACE") })));

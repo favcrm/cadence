@@ -165,7 +165,7 @@ async function main() {
 
   const flush = () =>
     React.act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await Promise.resolve();
     });
 
   async function settle(check: () => void) {

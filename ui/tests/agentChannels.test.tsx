@@ -17,10 +17,6 @@ function equal(actual: unknown, expected: unknown, msg: string): void {
   if (a !== e) throw new Error(`${msg}: expected ${e}, got ${a}`);
 }
 
-async function flushUi(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
-}
-
 async function main(): Promise<void> {
   const { Window } = require<{ Window: new (options: { url: string }) => Record<string, any> }>("happy-dom");
   const win = new Window({ url: "http://127.0.0.1/agents/builder" });
@@ -136,7 +132,6 @@ async function main(): Promise<void> {
   const renderChannels = async (element: ReactModule.ReactElement) => {
     await React.act(async () => {
       root.render(React.createElement(NavigationProvider, { adapter: hostNavigation, children: element }));
-      await flushUi();
     });
   };
 

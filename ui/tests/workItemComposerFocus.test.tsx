@@ -82,7 +82,7 @@ async function main() {
     }
   }) as typeof fetch;
 
-  const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   async function settle(check: () => void) {
     await React.act(async () => {
       document.querySelector("[data-drawer][data-closing]")?.dispatchEvent(new Event("transitionend", { bubbles: true }));

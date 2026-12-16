@@ -15,10 +15,8 @@ function equal(actual: unknown, expected: unknown, why: string): void {
   const a = JSON.stringify(actual), e = JSON.stringify(expected);
   if (a !== e) throw new Error(`${why}: expected ${e}, got ${a}`);
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let act: typeof reactAct;
 async function settle(fn: () => void, ms = 8000) {
-  await act(async () => { await sleep(0); });
   await waitForDom(fn, ms);
 }
 
@@ -30,7 +28,8 @@ async function main() {
   for (const name of ["addEventListener", "removeEventListener"])
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true });
-  Object.defineProperty(globalThis, "requestAnimationFrame", { value: (fn: () => void) => setTimeout(fn, 0), configurable: true });
+  Object.defineProperty(globalThis, "requestAnimationFrame", { value: win.requestAnimationFrame.bind(win), configurable: true });
+  Object.defineProperty(globalThis, "cancelAnimationFrame", { value: win.cancelAnimationFrame.bind(win), configurable: true });
   const loader = require("module"), originalRequire = loader.prototype.require;
   loader.prototype.require = function (this: unknown, id: string) {
     if (id.endsWith(".css")) return {};
@@ -97,8 +96,8 @@ async function main() {
   fill("Your email address", "owner@essentialfoods.test");
   fill("App password", "stub-app-password");
   const add = Array.from(host.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === "Connect email") as HTMLButtonElement;
-  act(() => add.click());
-  await settle(() => assert(posts.length === 1, "one connection create posted"));
+  await act(async () => add.click());
+  assert(posts.length === 1, "one connection create posted");
   equal(posts[0].body.provider, "smtp", "SMTP provider");
   equal(posts[0].body.account, "email", "workspace account");
   equal(posts[0].body.shape, "smtp", "SMTP shape");
@@ -141,7 +140,7 @@ async function main() {
   fill2("Your email address", "owner@essentialfoods.test");
   fill2("App password", "stub-app-password");
   const submit2 = Array.from(host2.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === "Connect email") as HTMLButtonElement;
-  act(() => submit2.click());
+  await act(async () => submit2.click());
   await settle(() => {
     const password = host2.querySelector("#hs-password") as HTMLInputElement;
     assert(password.value === "", "password is cleared after a custody refusal");
@@ -187,14 +186,13 @@ async function main() {
   fill3("Your email address", "owner@essentialfoods.test");
   fill3("App password", "stub-app-password");
   const submit3 = Array.from(host3.querySelectorAll("button")).find((b) => (b.textContent ?? "").trim() === "Connect email") as HTMLButtonElement;
-  act(() => submit3.click());
-  await settle(() => assert(typeof resolveSave === "function", "save request started"));
+  await act(async () => submit3.click());
+  assert(typeof resolveSave === "function", "save request started");
   await act(async () => root3.unmount());
   await act(async () => {
     resolveSave(new Response(JSON.stringify({ connection: { id: "late-save" } }), {
       status: 200, headers: { "Content-Type": "application/json" },
     }));
-    await sleep(0);
   });
   assert(saved === null, "a save completing after unmount does not navigate");
   console.log("connections fallback checks passed");

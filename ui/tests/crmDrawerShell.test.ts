@@ -2,7 +2,7 @@
  * CAD-1052 CRM drawer shell: header, tabs, pinned footer, overflow menu,
  * in-place edit mode, scrim scope, Escape layering and focus return.
  */
-export {};
+import { waitForFocus } from "./waitForDom";
 declare function require(name: string): any;
 declare const process: any;
 
@@ -34,8 +34,7 @@ async function main() {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const flush = () => React.act(async () => { await sleep(0); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector(sel) as T | null;
   const click = async (el: Element | null | undefined) => {
     assert(el, "click target exists");
@@ -168,7 +167,7 @@ async function main() {
   const runFallback = finishClose as () => void;
   await React.act(async () => { runFallback(); });
   win.setTimeout = nativeSetTimeout;
-  await flush();
+  await waitForFocus(heading);
   assert(closedCount() === 1, "onClose fires once");
   assert(document.activeElement === heading, "deep-linked drawer returns focus to the outlet heading, not body");
   await React.act(async () => { root.unmount(); });

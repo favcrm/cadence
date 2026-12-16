@@ -62,7 +62,7 @@ async function mount(world: World, viewer = { operator: true, readOnly: false },
   for (const name of ["addEventListener", "removeEventListener"])
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
-  Object.defineProperty(globalThis, "requestAnimationFrame", { value: (fn: () => void) => setTimeout(fn, 0), configurable: true });
+  Object.defineProperty(globalThis, "requestAnimationFrame", { value: win.requestAnimationFrame.bind(win), configurable: true });
   const loader = require("module"), originalRequire = loader.prototype.require;
   loader.prototype.require = function (this: unknown, id: string) {
     if (id.endsWith(".css")) return {};
@@ -157,8 +157,7 @@ world.origin = { unsubscribe_origin: body.unsubscribe_origin, stored: body.unsub
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const flush = () => React.act(async () => { await sleep(0); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   const settle = async (check: () => void, budget = 6000) => {
     await flush();
     await waitForDom(check, budget);
@@ -203,7 +202,6 @@ world.origin = { unsubscribe_origin: body.unsubscribe_origin, stored: body.unsub
     open,
     rowFor,
     closeDrawer,
-    sleep,
     flush,
     React,
     mainText,

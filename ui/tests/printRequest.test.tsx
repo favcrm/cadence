@@ -96,19 +96,20 @@ globalThis.fetch = (async (input: unknown) => {
   return json({}, 404);
 }) as typeof fetch;
 
-const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-async function settle(check: () => void) {
-  await flush();
-  check();
-}
+// Drive the actual PrintView settle timer only after React commits the frame.
+const { timers } = require("node:test").mock;
+timers.enable({ apis: ["setTimeout"] });
+const frameDelay = 250;
 const w = win as unknown as { __printReady?: boolean };
-async function page(search: string, settleMs = 0, strict = false) {
+async function page(search: string, strict = false) {
   mounted.length = 0;
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await React.act(async () => { root.render(React.createElement(strict ? React.StrictMode : React.Fragment, null, React.createElement(LocaleProvider, null, React.createElement(PrintView, { search, settleMs })))); });
+  await React.act(async () => { root.render(React.createElement(strict ? React.StrictMode : React.Fragment, null, React.createElement(LocaleProvider, null, React.createElement(PrintView, { search, settleMs: frameDelay })))); });
   const state = () => host.querySelector("[data-print-view]")?.getAttribute("data-print-state");
+  equal(w.__printReady, false, "rendering alone cannot publish a print snapshot");
+  timers.tick(frameDelay);
   const done = async () => { await React.act(async () => { root.unmount(); }); host.remove(); };
   return { host, state, done };
 }
@@ -118,7 +119,7 @@ const REQUEST = "?install=inst_acc&screen=accounting&section=pnl&view=pnl&params
 {
   outletBehaviour = "ready"; scope = "ok";
   const p = await page(REQUEST);
-  await settle(() => assert(w.__printReady === true, "ready is set once the frame reports ready"));
+  equal(w.__printReady, true, "ready is set once the frame reports ready");
   assert(mounted.length === 1, `exactly one view is mounted (got ${mounted.length})`);
   const m = mounted[0]!;
   assert(m.readOnly === true && m.admitted === true, "read-only, under the viewer's session");
@@ -132,9 +133,8 @@ const REQUEST = "?install=inst_acc&screen=accounting&section=pnl&view=pnl&params
 async function neverReady(why: string, search: string, behaviour: typeof outletBehaviour, access: typeof scope) {
   outletBehaviour = behaviour; scope = access;
   const p = await page(search);
-  await settle(() => assert(p.state() === "refused" || ((behaviour === "silent" || behaviour === "nullOnly") && mounted.length === 1), `${why}: settled`));
-  await flush();
-  assert(w.__printReady === false, `${why}: __printReady stays false`);
+  assert(p.state() === "refused" || ((behaviour === "silent" || behaviour === "nullOnly") && mounted.length === 1), `${why}: settled`);
+  equal(w.__printReady, false, `${why}: __printReady stays false`);
   await p.done();
 }
 await neverReady("an invalid request", "?install=inst_acc", "ready", "ok");
@@ -149,27 +149,26 @@ await neverReady("a frame that only reports a null navigation", REQUEST, "nullOn
 {
   outletBehaviour = "ready"; scope = "ok";
   const p = await page(REQUEST);
-  await settle(() => assert(w.__printReady === true, "ready first"));
+  equal(w.__printReady, true, "ready first");
   await React.act(async () => { mounted[0]!.onNavigation?.(null); });
-  assert(w.__printReady === false, "the frame failing after it settled withdraws ready");
+  equal(w.__printReady, false, "the frame failing after it settled withdraws ready");
   await p.done();
 }
 {
   outletBehaviour = "ready"; scope = "ok";
   const p = await page(REQUEST);
-  await settle(() => assert(w.__printReady === true, "ready before unmount"));
+  equal(w.__printReady, true, "ready before unmount");
   await p.done();
-  assert(w.__printReady === false, "unmounting withdraws ready");
+  equal(w.__printReady, false, "unmounting withdraws ready");
 }
 {
   outletBehaviour = "ready"; scope = "ok";
-  const p = await page(REQUEST, 0, true);
-  await settle(() => assert(w.__printReady === true, "StrictMode's double mount still ends ready"));
+  const p = await page(REQUEST, true);
+  equal(w.__printReady, true, "StrictMode's double mount still ends ready");
   await p.done();
   outletBehaviour = "nullOnly";
-  const q = await page(REQUEST, 0, true);
-  await flush();
-  assert(w.__printReady === false, "StrictMode's mount and cleanup never leave ready set");
+  const q = await page(REQUEST, true);
+  equal(w.__printReady, false, "StrictMode's mount and cleanup never leave ready set");
   await q.done();
 }
 
@@ -179,12 +178,12 @@ await neverReady("a frame that only reports a null navigation", REQUEST, "nullOn
   const ctx = (id: string, state = "active") => ({ id, install_id: "inst_acc", state, config: { label: id } });
   contexts = [ctx("ctx_q3")];
   const p = await page(REQUEST);
-  await settle(() => assert(w.__printReady === true, "a sole non-default context is drawn"));
+  equal(w.__printReady, true, "a sole non-default context is drawn");
   assert(mounted[0]!.contextId === "ctx_q3", `the sole active context (got ${mounted[0]!.contextId})`);
   await p.done();
   contexts = [ctx("ctx_a"), ctx("default"), ctx("ctx_b")];
   const d = await page(REQUEST);
-  await settle(() => assert(mounted.length === 1, "mounted"));
+  assert(mounted.length === 1, "mounted");
   assert((mounted[0]!.contextId as string) === "default", "among several, the default one");
   await d.done();
   for (const none of [[], [ctx("ctx_a", "archived")], [ctx("ctx_a"), ctx("ctx_b")]]) {
@@ -193,6 +192,7 @@ await neverReady("a frame that only reports a null navigation", REQUEST, "nullOn
   }
   contexts = [ctx("default")];
 }
+timers.reset();
 console.log("printView ok");
 }
 main().then(() => process.exit(0), (error) => { console.error(error); process.exit(1); });

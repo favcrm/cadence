@@ -37,10 +37,7 @@ async function main() {
     return null;
   }
   const root = createRoot(win.document.createElement("div"));
-  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-
   await act(async () => { root.render(React.createElement(Probe, { enabled: true })); });
-  await settle();
   equal(seen?.list, operatorList, "operator list loaded while enabled");
   equal(calls, 1, "one request while enabled");
   await act(async () => { root.render(React.createElement(Probe, { enabled: true, paused: true })); });
@@ -48,12 +45,10 @@ async function main() {
   equal({ list: seen?.list, error: seen?.error, loading: seen?.loading }, { list: null, error: null, loading: false }, "paused consumer exposes no stale state");
   equal(calls, 1, "pausing does not issue a read");
   await act(async () => { root.render(React.createElement(Probe, { enabled: true })); });
-  await settle();
   equal(calls, 2, "resuming reads again");
 
 
   await act(async () => { root.render(React.createElement(Probe, { enabled: false })); });
-  await settle();
   equal(
     { list: seen?.list, error: seen?.error, retrying: seen?.retrying, loading: seen?.loading },
     { list: null, error: null, retrying: false, loading: false },
@@ -63,7 +58,6 @@ async function main() {
   equal(readInstallationsSnapshot(), null, "loss of authority still evicts the shared snapshot");
 
   await act(async () => { root.render(React.createElement(Probe, { enabled: true })); });
-  await settle();
   equal(calls, 3, "re-enabling requests again");
   equal(seen?.list, operatorList, "re-enabled hook loads the list again");
 
@@ -101,7 +95,6 @@ async function main() {
   };
   try {
     await act(async () => { root.render(React.createElement(Probe, { enabled: true, source: "home" })); });
-    await settle();
     const { canOpenInstall } = require("../src/features/explorer/installAccess") as typeof import("../src/features/explorer/installAccess");
     const launchable = seen?.list?.filter((row) => canOpenInstall(row.state, row.removed)).map((row) => row.install_id);
     equal(launchable, ["install_ok"], "member launch links exclude disabled and removed installs from app home");

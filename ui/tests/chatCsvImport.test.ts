@@ -40,11 +40,8 @@ function sorted(_key: string, value: unknown): unknown {
   }
   return value;
 }
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 let act: typeof reactAct;
 async function settle(fn: () => void, ms = 12000) {
-  await act(async () => { await sleep(0); });
   await waitForDom(fn, ms);
 }
 
@@ -152,7 +149,6 @@ async function mount(opts: {
   const click = async (el: Element | undefined | null) => {
     assert(el, "expected element to click");
     await act(async () => { (el as HTMLElement).click(); });
-    await act(async () => { await Promise.resolve(); });
   };
 
   return { host, text, byText, fillCsv, click, posts, sentIntents, setSendError: (e: string | null) => { sendError = e; }, unmount: () => act(() => root.unmount()) };
@@ -170,7 +166,10 @@ async function main() {
     equal(m.posts[0].body.csv_text, CSV, "preview sent the pasted bytes");
     // Confirm: the durable plan goes to csv-confirm; the message carries only the receipt.
     await m.click(m.byText("button", "Confirm import"));
-    await settle(() => assert(m.sentIntents.length === 1, "the confirmed import handed off once"));
+    await settle(() => {
+      assert(m.sentIntents.length === 1, "the confirmed import handed off once");
+      assert(m.text().includes("import went to the assistant"), "the hand-off status shows");
+    });
     const confirmBody = m.posts.find((p) => p.path === "csv-confirm")!.body;
     equal(confirmBody.csv_text, CSV, "confirm stores the exact CSV bytes");
     assert(typeof confirmBody.request_id === "string", "confirm carries the request id");
@@ -266,15 +265,25 @@ async function main() {
 
   // ---- Double-Confirm: at most one confirm post + one intent ----
   {
-    const m = await mount({});
+    let releaseSend!: (result: string | null) => void;
+    let sends = 0;
+    const m = await mount({
+      sendIntent: () => {
+        sends += 1;
+        return new Promise<string | null>((resolve) => { releaseSend = resolve; });
+      },
+    });
     await m.fillCsv(CSV);
     await m.click(m.byText("button", "Preview plan"));
     await settle(() => assert(m.byText("button", "Confirm import"), "preview landed"));
     const btn = m.byText("button", "Confirm import") as HTMLButtonElement;
     await m.click(btn);
-    await m.click(btn); // second click — the pending guard disables it
-    await settle(() => assert(m.sentIntents.length === 1, "at most one intent sent"));
+    assert(sends === 1, "the first confirm starts one intent");
+    await m.click(btn); // second click while the hand-off is pending
     equal(m.posts.filter((p) => p.path === "csv-confirm").length, 1, "at most one confirm posted");
+    assert(sends === 1, "at most one intent sent");
+    await act(async () => releaseSend(null));
+    await settle(() => assert(m.text().includes("import went to the assistant"), "the hand-off status shows"));
     await m.unmount();
   }
 

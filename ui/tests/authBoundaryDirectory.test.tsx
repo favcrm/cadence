@@ -60,12 +60,11 @@ globalThis.fetch = (async () => {
   return new Response(JSON.stringify(REFUSAL), { status: 401, headers: { "Content-Type": "application/json" } });
 }) as typeof fetch;
 
-const delay = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 const host = document.createElement("div");
 document.body.appendChild(host);
 const root = createRoot(host);
-const flush = () => React.act(async () => { await delay(0); });
+const flush = () => React.act(async () => { await Promise.resolve(); });
 await React.act(async () => {
   root.render(React.createElement(LocaleProvider, null,
     React.createElement(AuthBoundary, { children: () => React.createElement("main", null, "PRIVATE WORKSPACE") })));

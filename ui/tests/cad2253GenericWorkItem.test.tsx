@@ -321,9 +321,6 @@ async function main() {
         ),
       );
     });
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
 
     equal(laneRequests, 0, "hosted IssuePage never fetches /api/issues/:id/lane");
     const text = host.textContent ?? "";
@@ -391,9 +388,6 @@ async function main() {
         ),
       );
     });
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
     const text = host.textContent ?? "";
     const tabLinks = Array.from(host.querySelectorAll(".section-nav-link")).map((a) => a.textContent?.trim() ?? "");
     equal(tabLinks[0], "Overview", "PR-bearing hosted issue keeps Overview tab");
@@ -449,9 +443,6 @@ async function main() {
         ),
       );
     });
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
 
     const tabs = Array.from(document.querySelectorAll('[role="tab"]')).map((b) => b.textContent?.trim());
     equal(tabs, ["Overview", "Evidence", "Approvals", "Activity", "Audit"], "WorkItemDetail omits Code tab on non-repo item");
@@ -505,9 +496,6 @@ async function main() {
           }),
         ),
       );
-    });
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
     });
     const tabs = Array.from(document.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
     equal(tabs.length, 6, "PR/approval-bearing WorkItemDetail keeps all 6 tabs including Code");
@@ -585,9 +573,6 @@ async function main() {
         ),
       );
     });
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
     const pageText = host.textContent ?? "";
     assert(pageText.includes("Approval records could not be read."), "WorkResult keeps unavailability warning when stagedMatches exist");
     assert(pageText.includes("Approve Q3 enterprise pricing"), "WorkResult still renders stagedMatches alongside unavailability warning");
@@ -619,9 +604,6 @@ async function main() {
           }),
         ),
       );
-    });
-    await React.act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
     });
     assert(
       !document.body.textContent?.includes("recorded in Approvals."),

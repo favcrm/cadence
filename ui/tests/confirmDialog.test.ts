@@ -18,7 +18,7 @@ async function main() {
   for (const name of ["addEventListener", "removeEventListener"])
     Object.defineProperty(globalThis, name, { value: win[name].bind(win), configurable: true });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true });
-  Object.defineProperty(globalThis, "requestAnimationFrame", { value: (fn: () => void) => setTimeout(fn, 0), configurable: true });
+  Object.defineProperty(globalThis, "requestAnimationFrame", { value: win.requestAnimationFrame.bind(win), configurable: true });
   const loader = require("module"), originalRequire = loader.prototype.require;
   loader.prototype.require = function (this: unknown, id: string) {
     if (id.endsWith(".css")) return {};
@@ -32,8 +32,7 @@ async function main() {
   const { LocaleProvider } = require("../src/lib/locale") as typeof import("../src/lib/locale");
   const ConfirmDialog = (require("../src/features/app-shell/shared/ConfirmDialog") as typeof import("../src/features/app-shell/shared/ConfirmDialog")).default;
 
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const flush = () => React.act(async () => { await sleep(0); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   const settle = async (check: () => void, budget = 4000) => {
     await flush();
     await waitForDom(check, budget);

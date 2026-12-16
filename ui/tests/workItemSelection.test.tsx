@@ -6,6 +6,7 @@
  *    cannot close or replace a newer My work selection.
  */
 import { streamFixture } from "./streamFixture";
+import { waitForFocus } from "./waitForDom";
 
 declare function require(name: string): any;
 
@@ -127,7 +128,7 @@ async function main() {
     return json({});
   }) as typeof fetch;
 
-  const flush = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const flush = () => React.act(async () => { await Promise.resolve(); });
   async function settle(check: () => void) {
     await React.act(async () => {
       document.querySelector("[data-drawer][data-closing]")?.dispatchEvent(new Event("transitionend", { bubbles: true }));
@@ -181,7 +182,7 @@ async function main() {
   const review = await openPlan();
   await click(labelled(drawer("review")!, "Not now"));
   await settle(() => assert(document.querySelector("[data-drawer]") === null, "Not now closes the shared detail"));
-  await settleLate();
+  await waitForFocus(review);
   assert(document.activeElement === review, `dismissing returns focus to the opening card, got ${document.activeElement?.tagName}`);
 
   // 2. A late approval cannot replace a newer My work selection, even when
