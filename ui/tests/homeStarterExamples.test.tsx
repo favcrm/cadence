@@ -59,7 +59,7 @@ async function main(): Promise<void> {
 
   const React = require<typeof ReactTypes>("react");
   const { createRoot } = require<{ createRoot: (host: Element) => Root }>("react-dom/client");
-  const { LocaleProvider, useLocale } = require<typeof LocaleModule>("../src/lib/locale");
+  const { LocaleProvider, translateUiText, useLocale } = require<typeof LocaleModule>("../src/lib/locale");
   const AuthBoundary = require<typeof AuthBoundaryModule>("../src/features/auth/AuthBoundary").default;
   const { Examples, DAY0_EXAMPLES, EXAMPLES } = require<typeof HomeModule>("../src/features/home/Home");
   const { resetPrivateSession } = require<typeof PrivateSessionModule>("../src/lib/privateSession");
@@ -98,10 +98,14 @@ async function main(): Promise<void> {
       );
     });
     const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>("button"));
-    assert(buttons.length === DAY0_EXAMPLES.length + EXAMPLES.length, "renders all starter prompt buttons");
-    for (const button of buttons) {
+    const prompts = [...DAY0_EXAMPLES, ...EXAMPLES];
+    assert(buttons.length === prompts.length, "renders all starter prompt buttons");
+    for (const [index, prompt] of prompts.entries()) {
+      const button = buttons[index]!;
       const label = button.textContent ?? "";
-      assert(!DAY0_EXAMPLES.includes(label) && !EXAMPLES.includes(label), `expected translated starter label, got ${label}`);
+      const translated = translateUiText(prompt, "zh-TW");
+      assert(translated !== prompt && translated.trim() !== "", `Expected zh-TW translation for starter prompt "${prompt}"`);
+      assert(label === translated, `expected translated starter label "${translated}", got "${label}"`);
       assert(!label.includes("global/COMPANY.md"), `expected natural prompt text without global/COMPANY.md, got ${label}`);
       await React.act(async () => {
         button.click();
