@@ -1345,6 +1345,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     (installId: string) => installationAppHref(installations.list, installId),
     [installations.list],
   );
+  const wabaInstalled = installed.find((app) => app.kind === "waba");
+  const wabaAppPath = wabaInstalled ? resolveAppPath(wabaInstalled.installId) : null;
+  const homeWabaHref = wabaAppPath ? `${wabaAppPath}?waba=connection` : null;
   const [appBreadcrumbTarget, setAppBreadcrumbTarget] = useState<HTMLSpanElement | null>(null);
   const [appActionsTarget, setAppActionsTarget] = useState<HTMLDivElement | null>(null);
   const receipt = onAppScreen && activeApp !== null && activeApp.installId === routeInstallId ? activeApp : null;
@@ -1804,6 +1807,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
             resolveAppPath={resolveAppPath}
             streamHealthy={streamHealthy}
             workspaceEmpty={workspaceEmpty}
+            wabaHref={homeWabaHref}
             canUpgrade={canUpgradeBilling}
             trialStatus={trialStatus}
             setupNotice={

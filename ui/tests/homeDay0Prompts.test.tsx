@@ -129,7 +129,7 @@ async function main(): Promise<void> {
     host,
     () =>
       (host.querySelector('[data-empty="thread"]')?.textContent ?? "").includes(
-        "Help me set up my first project and break down the initial milestones.",
+        "Help me connect my email or calendar and prepare a weekly operating brief for my business.",
       ),
     "Day-0 prompts on empty workspace",
   );
@@ -153,7 +153,8 @@ async function main(): Promise<void> {
     "1-click starter prompt sends immediately",
   );
   assert(
-    sentMessages[0]!.text === "Introduce yourself and help me set up my company profile.",
+    sentMessages[0]!.text ===
+      "Set up my WhatsApp or Gmail customer reply workflow — guide me to connect it and draft my first reply template.",
     `expected first Day-0 prompt to send directly, got ${sentMessages[0]?.text}`,
   );
 
@@ -185,7 +186,7 @@ async function main(): Promise<void> {
     host,
     () =>
       host.querySelector('[data-empty="thread"]') !== null &&
-      (host.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "").includes("Introduce yourself"),
+      (host.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "").includes("WhatsApp or Gmail"),
     "failed 1-click send discards pending bubble and falls back to seeding composer draft",
   );
 
