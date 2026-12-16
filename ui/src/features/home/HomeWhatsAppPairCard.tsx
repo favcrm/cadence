@@ -3,7 +3,8 @@ import Button from "../../ui/Button";
 import { IconCheck, IconConnection, IconWarning } from "../../ui/icons";
 import { errorMessage } from "../../lib/apiError";
 import { useTranslate } from "../../lib/locale";
-import { encodeQrMatrix, qrSvgPath } from "../settings/qrCode";
+import { encodeQrMatrix } from "../settings/qrCode";
+import WhatsAppQrSvg from "../workspace-apps/WhatsAppQrSvg";
 import {
   fetchHomeWhatsAppOnboarding,
   requestHomeWhatsAppPairingCode,
@@ -252,22 +253,7 @@ export default function HomeWhatsAppPairCard({
               {qrMatrix ? (
                 <div className="day0-wa-qr-row">
                   <div className="day0-wa-qr-box">
-                    <svg
-                      viewBox={`-4 -4 ${qrMatrix.size + 8} ${qrMatrix.size + 8}`}
-                      width={184}
-                      height={184}
-                      role="img"
-                      aria-label={t("WhatsApp pairing QR code")}
-                    >
-                      <rect
-                        x={-4}
-                        y={-4}
-                        width={qrMatrix.size + 8}
-                        height={qrMatrix.size + 8}
-                        fill="#ffffff"
-                      />
-                      <path d={qrSvgPath(qrMatrix)} fill="#000000" />
-                    </svg>
+                    <WhatsAppQrSvg matrix={qrMatrix} size={184} label={t("WhatsApp pairing QR code")} />
                   </div>
                   <div className="day0-wa-qr-copy">
                     <p>{t("Point another phone or camera at this QR via WhatsApp → Linked Devices.")}</p>

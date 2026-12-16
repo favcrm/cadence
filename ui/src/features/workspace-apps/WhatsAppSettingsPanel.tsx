@@ -12,7 +12,8 @@ import {
 } from "../../ui/icons";
 import { ApiError } from "../../lib/apiError";
 import { useTranslate } from "../../lib/locale";
-import { encodeQrMatrix, qrSvgPath } from "../settings/qrCode";
+import { encodeQrMatrix } from "../settings/qrCode";
+import WhatsAppQrSvg from "./WhatsAppQrSvg";
 import {
   WhatsAppActionUncertainError,
   isWhatsAppSettingsUnsupported,
@@ -1580,22 +1581,7 @@ export default function WhatsAppSettingsPanel({
                     <div className="wa-qr-panel">
                       <div className="wa-qr-box">
                         <div className="wa-qr-wrap">
-                          <svg
-                            viewBox={`-4 -4 ${qrMatrix.size + 8} ${qrMatrix.size + 8}`}
-                            width={256}
-                            height={256}
-                            role="img"
-                            aria-label={t("WhatsApp pairing QR code")}
-                          >
-                            <rect
-                              x={-4}
-                              y={-4}
-                              width={qrMatrix.size + 8}
-                              height={qrMatrix.size + 8}
-                              fill="#ffffff"
-                            />
-                            <path d={qrSvgPath(qrMatrix)} fill="#000000" />
-                          </svg>
+                          <WhatsAppQrSvg matrix={qrMatrix} size={256} label={t("WhatsApp pairing QR code")} />
                         </div>
                         <div className="wa-qr-meta">
                           <span className="wa-qr-live">

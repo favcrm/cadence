@@ -35,6 +35,8 @@ body {
   --viz-2: #45c7b5;
   --viz-3: #e5a94c;
   --viz-4: #9d94f2;
+  --color-qr-bg: #ffffff;
+  --color-qr-fg: #000000;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
