@@ -11,6 +11,8 @@ import type * as ReactDOM from "react-dom/client";
 import type * as HomeModule from "../src/features/home/Home";
 import type * as Locale from "../src/lib/locale";
 import type * as Stores from "../src/lib/resources";
+import type * as WhatsappSettings from "../src/features/workspace-apps/whatsappSettings";
+import type * as HomeWaPair from "../src/features/home/HomeWhatsAppPairCard";
 
 declare function require<T>(name: string): T;
 
@@ -21,6 +23,12 @@ const { createRoot } = require<typeof ReactDOM>("react-dom/client");
 const Home = require<typeof HomeModule>("../src/features/home/Home").default;
 const { LocaleProvider } = require<typeof Locale>("../src/lib/locale");
 const { resources } = require<typeof Stores>("../src/lib/resources");
+const { parseLinkedSnapshot } = require<typeof WhatsappSettings>(
+  "../src/features/workspace-apps/whatsappSettings",
+);
+const HomeWhatsAppPairCard = require<typeof HomeWaPair>(
+  "../src/features/home/HomeWhatsAppPairCard",
+).default;
 
 const identity = { name: null, tone: null, look: "robot", revision: "fixture" };
 const personalIdentity = { name: null, tone: null, look: "robot", revision: 0 };
@@ -50,6 +58,8 @@ const personalMasterPayload = {
 let activeMasterPayload: typeof masterPayload | typeof personalMasterPayload = masterPayload;
 const sentMessages: Array<{ text: string; message: string; conversation?: string }> = [];
 let nextSendShouldFail = false;
+let mockWaOnboarding = false;
+const pairCodePhones: string[] = [];
 
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
@@ -88,6 +98,27 @@ globalThis.fetch = async (input, init) => {
     return json({ daemon: "reachable", agents: [{ alias: "master", state: "running" }], profiles: [], totals: null });
   }
   if (url.pathname === "/api/meta") return json({ operator: true, read_only: false, hosted: true });
+  if (mockWaOnboarding && url.pathname === "/api/whatsapp-onboarding/linked") {
+    return json({
+      viewer_role: "owner",
+      linked: { available: true, granted: true, state: "idle", connected: false, qr: null },
+    });
+  }
+  if (mockWaOnboarding && url.pathname === "/api/whatsapp-onboarding/linked/pair-code") {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { phone_number?: string };
+    pairCodePhones.push(body.phone_number ?? "");
+    return json({
+      linked: {
+        available: true,
+        granted: true,
+        state: "pairing",
+        connected: false,
+        qr: "WA_QR_INLINE",
+        pairing_code: "K4M9-2X7P",
+        pairing_code_updated_at: 1_700_000_000_000,
+      },
+    });
+  }
   return json({});
 };
 
@@ -280,6 +311,69 @@ async function main(): Promise<void> {
       ),
     "operational prompts on populated workspace",
   );
+
+  // 6. parseLinkedSnapshot keeps owner pairing_code during pairing and redacts it for members
+  const ownerPairing = parseLinkedSnapshot(
+    {
+      available: true,
+      granted: true,
+      state: "pairing",
+      connected: false,
+      qr: "QR_DATA",
+      pairing_code: "K4M9-2X7P",
+      pairing_code_updated_at: 1_700_000_000_000,
+    },
+    "owner",
+  );
+  assert(
+    ownerPairing.available && ownerPairing.pairing_code === "K4M9-2X7P",
+    "owner receives pairing_code while pairing",
+  );
+  const memberPairing = parseLinkedSnapshot(
+    {
+      available: true,
+      granted: true,
+      state: "pairing",
+      connected: false,
+      qr: "QR_DATA",
+      pairing_code: "K4M9-2X7P",
+      pairing_code_updated_at: 1_700_000_000_000,
+    },
+    "member",
+  );
+  assert(
+    memberPairing.available && !("pairing_code" in memberPairing) && memberPairing.qr === null,
+    "member snapshot redacts qr and pairing_code",
+  );
+
+  // 7. HomeWhatsAppPairCard renders for granted owner and submits 8-digit phone pairing code request
+  mockWaOnboarding = true;
+  await React.act(async () => {
+    root.render(
+      React.createElement(
+        LocaleProvider,
+        null,
+        React.createElement(HomeWhatsAppPairCard, { defaultOpen: true }),
+      ),
+    );
+  });
+  await waitForDom(
+    React.act,
+    host,
+    () => host.querySelector('[data-day0-wa-pair="true"] form input[type="tel"]') !== null,
+    "HomeWhatsAppPairCard renders inline phone pairing input",
+  );
+  const waForm = host.querySelector('[data-day0-wa-pair="true"] form')!;
+  await React.act(async () => {
+    waForm.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await waitForDom(
+    React.act,
+    host,
+    () => (host.querySelector(".day0-wa-code")?.textContent ?? "") === "K4M9-2X7P",
+    "HomeWhatsAppPairCard renders 8-digit pairing code after submission",
+  );
+  assert(pairCodePhones.length === 1, "submitted 1 pair-code request");
 
   await React.act(async () => root.unmount());
   host.remove();

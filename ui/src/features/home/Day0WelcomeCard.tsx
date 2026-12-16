@@ -2,6 +2,7 @@ import { useTranslate } from "../../lib/locale";
 import { IconAgents, IconCaret, IconDocuments, IconThreads, IconWiki } from "../../ui/icons";
 import { AssistantFace, useAssistantActor } from "../assistant/AssistantIdentity";
 import { displayName } from "../assistant/identity";
+import HomeWhatsAppPairCard from "./HomeWhatsAppPairCard";
 import "./day0Welcome.css";
 
 interface Day0ActionCardSpec {
@@ -137,6 +138,7 @@ export default function Day0WelcomeCard({
           );
         })}
       </div>
+      <HomeWhatsAppPairCard defaultOpen={roleHint === "whatsapp-cs"} disabled={disabled} />
     </section>
   );
 }

@@ -32,6 +32,8 @@ export type LinkedWhatsAppSnapshot =
       state: LinkedWhatsAppState;
       connected: boolean;
       qr: string | null;
+      pairing_code?: string | null;
+      pairing_code_updated_at?: number | null;
       has_credentials?: boolean;
       qr_seq?: number | null;
       qr_updated_at?: number | null;
@@ -349,6 +351,22 @@ export function parseLinkedSnapshot(
     raw.qr_updated_at >= 0
       ? raw.qr_updated_at
       : null;
+  const pairingCode =
+    viewerRole === "owner" &&
+    granted &&
+    state === "pairing" &&
+    typeof raw.pairing_code === "string" &&
+    raw.pairing_code.length > 0 &&
+    raw.pairing_code.length <= 32
+      ? raw.pairing_code
+      : null;
+  const pairingCodeUpdatedAt =
+    pairingCode !== null &&
+    typeof raw.pairing_code_updated_at === "number" &&
+    Number.isSafeInteger(raw.pairing_code_updated_at) &&
+    raw.pairing_code_updated_at >= 0
+      ? raw.pairing_code_updated_at
+      : null;
   const lastFailureReason =
     viewerRole === "owner" &&
     granted &&
@@ -362,6 +380,8 @@ export function parseLinkedSnapshot(
     state,
     connected,
     qr,
+    ...(pairingCode !== null ? { pairing_code: pairingCode } : {}),
+    ...(pairingCodeUpdatedAt !== null ? { pairing_code_updated_at: pairingCodeUpdatedAt } : {}),
     ...(hasCredentials !== undefined ? { has_credentials: hasCredentials } : {}),
     ...(qrSeq !== null ? { qr_seq: qrSeq } : {}),
     ...(qrUpdatedAt !== null ? { qr_updated_at: qrUpdatedAt } : {}),
@@ -549,6 +569,96 @@ export async function runLinkedWhatsAppAction(
     },
     "Could not update Linked WhatsApp device.",
     opts?.timeoutMs ?? (action === "start" ? LINKED_START_TIMEOUT_MS : MUTATION_TIMEOUT_MS),
+  );
+}
+
+export async function requestLinkedWhatsAppPairingCode(
+  installId: string,
+  phoneNumber: string,
+  opts?: { timeoutMs?: number },
+): Promise<LinkedWhatsAppSnapshot> {
+  const safeId = assertSafeInstallId(installId);
+  return postJsonMutation(
+    `/api/apps/${safeId}/whatsapp-settings/linked/pair-code`,
+    "POST",
+    { phone_number: phoneNumber },
+    (body) => {
+      if (!isRecord(body)) throw new Error("Invalid Linked WhatsApp response.");
+      return parseLinkedSnapshot(body.linked, "owner");
+    },
+    "Could not generate WhatsApp pairing code.",
+    opts?.timeoutMs ?? LINKED_START_TIMEOUT_MS,
+  );
+}
+
+export async function fetchHomeWhatsAppOnboarding(opts?: {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<{ viewer_role: "owner" | "member"; linked: LinkedWhatsAppSnapshot } | null> {
+  try {
+    return await withPrivateOperation(async (operation) => {
+      const response = await privateFetch(
+        "/api/whatsapp-onboarding/linked",
+        {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: sessionHeaders(),
+        },
+        operation,
+      );
+      if (response.status === 404 || response.status === 501) return null;
+      const body: unknown = await response.json().catch(() => null);
+      operation.assertCurrent();
+      if (!response.ok) {
+        throw buildApiError(body, response, "Could not load Linked WhatsApp status.");
+      }
+      if (!isRecord(body) || (body.viewer_role !== "owner" && body.viewer_role !== "member")) {
+        throw new Error("Invalid Linked WhatsApp response.");
+      }
+      return {
+        viewer_role: body.viewer_role,
+        linked: parseLinkedSnapshot(body.linked, body.viewer_role),
+      };
+    }, opts?.signal);
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function runHomeWhatsAppOnboardingAction(
+  action: "start" | "stop" | "reset",
+  opts?: { timeoutMs?: number },
+): Promise<LinkedWhatsAppSnapshot> {
+  return postJsonMutation(
+    `/api/whatsapp-onboarding/linked/${action}`,
+    "POST",
+    {},
+    (body) => {
+      if (!isRecord(body)) throw new Error("Invalid Linked WhatsApp response.");
+      return parseLinkedSnapshot(body.linked, "owner");
+    },
+    "Could not update Linked WhatsApp device.",
+    opts?.timeoutMs ?? (action === "start" ? LINKED_START_TIMEOUT_MS : MUTATION_TIMEOUT_MS),
+  );
+}
+
+export async function requestHomeWhatsAppPairingCode(
+  phoneNumber: string,
+  opts?: { timeoutMs?: number },
+): Promise<LinkedWhatsAppSnapshot> {
+  return postJsonMutation(
+    "/api/whatsapp-onboarding/linked/pair-code",
+    "POST",
+    { phone_number: phoneNumber },
+    (body) => {
+      if (!isRecord(body)) throw new Error("Invalid Linked WhatsApp response.");
+      return parseLinkedSnapshot(body.linked, "owner");
+    },
+    "Could not generate WhatsApp pairing code.",
+    opts?.timeoutMs ?? LINKED_START_TIMEOUT_MS,
   );
 }
 
