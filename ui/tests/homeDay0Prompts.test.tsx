@@ -50,6 +50,7 @@ const personalMasterPayload = {
 let activeMasterPayload: typeof masterPayload | typeof personalMasterPayload = masterPayload;
 const sentMessages: Array<{ text: string; message: string; conversation?: string }> = [];
 let nextSendShouldFail = false;
+let masterUnavailable = false;
 
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
@@ -73,7 +74,7 @@ globalThis.fetch = async (input, init) => {
     sentMessages.push(body);
     return json({ ok: true, seq: sentMessages.length, message: body.message });
   }
-  if (url.pathname === "/api/master/state") return json(activeMasterPayload);
+  if (url.pathname === "/api/master/state") return masterUnavailable ? json({}, 503) : json(activeMasterPayload);
   if (url.pathname === "/api/member-assistant/state") {
     return json({
       assistant: {
@@ -280,6 +281,26 @@ async function main(): Promise<void> {
       ),
     "operational prompts on populated workspace",
   );
+
+  // A failed first send has no stored thread. Its retry belongs to the
+  // original Home even if the master state recovers after the empty tail.
+  const retry = { message: "first", text: "Retry my first send", conversation: "conv-day0", at: 1, state: "failed" as const };
+  for (const id of ["conv-day0", "conv-other"]) {
+    masterUnavailable = true;
+    await React.act(async () => {
+      await resources.masterState.refresh();
+      resources.masterThread.write(() => ({ exists: false, entries: [], pending: [retry] }));
+    });
+    assert(!host.querySelector('[data-pending="failed"]'), "no retry on an unresolved Home");
+    masterUnavailable = false;
+    activeMasterPayload = {
+      ...personalMasterPayload,
+      actor_identity: { ...personalMasterPayload.actor_identity, conversation_id: id },
+    };
+    await React.act(async () => { await resources.masterState.refresh(); });
+    assert(Boolean(host.querySelector('[data-pending="failed"]')?.textContent?.includes(retry.text)) === (id === retry.conversation),
+      "only a matching recovered Home can show the failed first send");
+  }
 
   await React.act(async () => root.unmount());
   host.remove();

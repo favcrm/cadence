@@ -48,6 +48,27 @@ async function main() {
   equal(withResume("/api/threads/pm/stream", "7"), "/api/threads/pm/stream?after=7", "cursor added");
   equal(withResume("/x?after=3&y=1", "9"), "/x?after=9&y=1", "cursor replaced");
 
+  // A rejected entry can have a higher ID than the last row admitted by the store.
+  {
+    const sources: FakeSource[] = [];
+    const retries: (() => void)[] = [];
+    let admitted = "10";
+    const sub = subscribeSse({
+      url: "/stream", events: ["entry"], lastEventId: () => admitted,
+      onEvent: (e) => { if (e.data === "own" && e.id) admitted = e.id; },
+      probe: async () => 503,
+      schedule: (fn) => { retries.push(fn); return () => {}; },
+      open: (url) => { const source = new FakeSource(url); sources.push(source); return source; },
+    });
+    sources[0].emit("entry", "own", "11");
+    sources[0].emit("entry", "foreign", "100");
+    sources[0].fail(2);
+    await flush();
+    retries.shift()?.();
+    equal(sources[1].url, "/stream?after=11", "resume from the admitted cursor, not a quarantined event");
+    sub.close();
+  }
+
   // Tracks ids, resumes a closed source with ?after=, ignores the old one,
   // backs off exponentially up to the cap and resets once a source opens.
   {
