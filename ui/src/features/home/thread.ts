@@ -1084,9 +1084,6 @@ export interface ThreadPageLike {
 /** How the store reads pages: forward after a seq, the newest page, or
  *  the page below a seq. */
 export interface PageReader {
-  /** An empty personal Home has no persisted thread yet. Its pending sends
-   *  are scoped to the conversation resolved by the current master state. */
-  emptyConversation?: () => string | undefined;
   after: (after: number, limit: number) => Promise<ThreadPageLike>;
   tail: (limit: number) => Promise<ThreadPageLike>;
   before: (before: number, limit: number) => Promise<ThreadPageLike>;
@@ -1157,12 +1154,15 @@ export async function loadThread(
       // Too far behind to replay: reopen on the newest page.
     }
     const page = await read.tail(limit);
-    const conversation = page.thread === null && !page.entries?.length
-      ? read.emptyConversation?.()
-      : pageConversation(page);
+    const conversation = pageConversation(page);
     const switched = conversation !== held.conversation && (held.conversation !== undefined || held.entries.length > 0);
+    // A null tail cannot tell whether Home switched or its first send failed.
+    // Reset the transcript, but leave retry envelopes bound to their original
+    // destination. Home only presents them when that destination is known.
     const base = switched
-      ? { ...EMPTY_THREAD, pending: held.pending.filter((p) => p.conversation !== undefined && p.conversation === conversation) }
+      ? { ...EMPTY_THREAD, pending: conversation === undefined
+        ? held.pending
+        : held.pending.filter((p) => p.conversation === conversation) }
       : state.cloudRefreshNeeded || state.cloudWithheld != null
         ? state
         : { ...EMPTY_THREAD, pending: held.pending, replySeq: state.replySeq };

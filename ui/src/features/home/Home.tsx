@@ -1001,7 +1001,6 @@ function MasterHome({
     [modelState.offered, wikiEnabled],
   );
   const showToolApprovals = hosted === true && decisions;
-  const items = useMemo(() => threadItems(thread.data, showToolApprovals), [thread.data, showToolApprovals]);
   const loaded = thread.data !== null;
   // The seq watermark for the enter animation: items at or below the mount
   // tail are history and render still; only what lands after rises in. Set
@@ -1031,6 +1030,16 @@ function MasterHome({
       ? { ...current, conversation: homeConversation }
       : current);
   }, [homeConversation, thread.data, master.data]);
+  const pending = useMemo(() => {
+    const rows = thread.data?.pending ?? [];
+    return rows.some((p) => p.conversation !== undefined && p.conversation !== homeConversation)
+      ? rows.filter((p) => p.conversation === undefined || p.conversation === homeConversation)
+      : rows;
+  }, [thread.data?.pending, homeConversation]);
+  const items = useMemo(() => {
+    const data = thread.data;
+    return threadItems(data && pending !== data.pending ? { ...data, pending } : data, showToolApprovals);
+  }, [thread.data, pending, showToolApprovals]);
   const attachDestination: AttachDestination | undefined = loaded && !missing
     ? homeConversation ? { conversation: homeConversation } : {}
     : undefined;
@@ -1041,8 +1050,8 @@ function MasterHome({
     canAttach && !effectiveReadOnly && homeConversation !== undefined;
 
   const masterRow = agents.data?.agents.find((a) => a.alias === MASTER);
-  const handoff = useSendHandoff(thread.data?.entries ?? [], thread.data?.pending ?? [], master);
-  const submitting = handoff !== null || (thread.data?.pending ?? []).some((p) => p.state !== "failed");
+  const handoff = useSendHandoff(thread.data?.entries ?? [], pending, master);
+  const submitting = handoff !== null || pending.some((p) => p.state !== "failed");
   const turn = turnState(master.data, masterRow, submitting);
   // The turn bar (turnBar.ts) is the same derivation Conversation uses, so
   // the two surfaces cannot disagree: Stop only for the running turn's own
@@ -1092,7 +1101,7 @@ function MasterHome({
       master: master.data,
       entries: threadEntries,
       pendingMessages: [
-        ...(thread.data?.pending ?? []).filter((p) => p.state !== "failed").map((p) => p.message),
+        ...pending.filter((p) => p.state !== "failed").map((p) => p.message),
         ...(handoff !== null ? [handoff] : []),
       ],
       awaitingApproval: permissionPending,

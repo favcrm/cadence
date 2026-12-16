@@ -243,11 +243,8 @@ async function main() {
     const empty = { ...EMPTY_THREAD, conversation: "t1" };
     const failed = settlePending(addPending(empty, "first", "try again", 1, undefined, undefined, undefined, "t1"),
       "first", { ok: false, error: "offline" });
-    const refreshEmpty = (id: string) => loadThread({
-      ...read, tail: async () => ({ thread: null, entries: [] }), emptyConversation: () => id,
-    }, failed);
-    equal((await refreshEmpty("t1")).pending, failed.pending, "failed first send remains retryable in the same empty Home");
-    equal((await refreshEmpty("t2")).pending, [], "a new empty Home does not inherit another conversation's retry");
+    const refresh = await loadThread({ ...read, tail: async () => ({ thread: null, entries: [] }) }, failed);
+    equal(refresh.pending, failed.pending, "an unresolved empty page preserves the first send and its original retry destination");
     calls.length = 0;
     const far = addPending(mergePage(null, { thread: { id: "t1" }, entries: all.slice(0, 3) }), "p", "keep me", 1);
     const reopened = await loadThread(read, far);
