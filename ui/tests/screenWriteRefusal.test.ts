@@ -1,5 +1,6 @@
 import { recordServices, SCREEN_READ_VERBS, type HostCommand, type ScreenRefusalReason } from "../src/features/workspace-apps/screen/screenServices";
 import type { MountReceipt } from "../src/features/workspace-apps/screen/screenLifecycle";
+import { readOnlyReceipt } from "../src/features/workspace-apps/screen/screenReadOnly";
 import type { ActionArgs, RecordCallVerb } from "../src/features/workspace-apps/screen/screenProtocol";
 
 export {};
@@ -58,7 +59,7 @@ function makeReceipt(): MountReceipt {
   };
 }
 
-function makeFixture(responder: (path: string, body: Record<string, unknown>) => { status: number; json: unknown }) {
+function makeFixture(responder: (path: string, body: Record<string, unknown>) => { status: number; json: unknown }, receipt = makeReceipt()) {
   let current = true;
   let refused = 0;
   const refusedReasons: (ScreenRefusalReason | undefined)[] = [];
@@ -79,7 +80,7 @@ function makeFixture(responder: (path: string, body: Record<string, unknown>) =>
     });
   }) as typeof fetch;
 
-  const services = recordServices(makeReceipt(), "write-refusal-domain", {
+  const services = recordServices(receipt, "write-refusal-domain", {
     current: () => current,
     refused: (reason) => {
       refused += 1;
@@ -140,7 +141,7 @@ function assertScreenReadVerbsParity(): void {
   for (const hostedRead of ["brands.list", "brands.show", "media.artifact.read", "whatsapp.ai_rules.list"]) rustReadVerbs.add(hostedRead);
   const missingInTs = [...rustReadVerbs].filter((v) => !SCREEN_READ_VERBS.has(v));
   const extraInTs = [...SCREEN_READ_VERBS].filter((v) => !rustReadVerbs.has(v));
-  assert.equal(JSON.stringify(missingInTs), "[]", "TS read set must cover native and hosted-only reads");
+  assert.equal(JSON.stringify(missingInTs), '["mcp.call"]', "the only native read excluded from the canvas is generic tool invocation");
   assert.equal(JSON.stringify(extraInTs), "[]", "TS may not classify other verbs as reads");
 }
 
@@ -239,13 +240,17 @@ async function main(): Promise<void> {
       assert.equal(fx.refusedCount(), 1, "works.get is a read: a read-only 403 retires the mount like any read");
     }
 
-    // MCP read refusals retire the mount; connect and write remain non-read operations.
-    for (const verb of ["mcp.connections.list", "mcp.call"] as const) {
-      const fx = makeFixture(() => ({ status: 403, json: { code: "forbidden", error: "a read-only screen admits only read operations" } }));
-      assert.equal((await fx.services.call(verb, {})).ok, false, `${verb} refusal is returned`);
-      assert.equal(fx.refusedCount(), 1, `${verb} read refusal retires the mount`);
+    // Discovery lists connections; a call could invoke a mutating tool even on an owner mount.
+    {
+      const fx = makeFixture(() => ({ status: 403, json: { code: "forbidden", error: "a read-only screen admits only read operations" } }), readOnlyReceipt(makeReceipt()));
+      const call = await fx.services.call("mcp.call", { connection_id: "calendar", tool_name: "delete_event", arguments: { id: "event-1" } } as ActionArgs);
+      assert.ok(!call.ok && call.refusal.code === "forbidden", "the canvas rejects a tool invocation before dispatch");
+      assert.equal(fx.requests.length, 0, "no MCP tool request left the browser");
+      assert.equal((await fx.services.call("mcp.connections.list", {})).ok, false, "MCP discovery refusal is returned");
+      assert.equal(fx.requests.length, 1, "only the granted discovery read reached the server");
+      assert.equal(fx.refusedCount(), 1, "a refused MCP discovery read retires the mount");
     }
-    for (const verb of ["mcp.connect", "mcp.write"]) {
+    for (const verb of ["mcp.call", "mcp.connect", "mcp.write"]) {
       assert.ok(!SCREEN_READ_VERBS.has(verb), `${verb} is not a screen read`);
     }
 

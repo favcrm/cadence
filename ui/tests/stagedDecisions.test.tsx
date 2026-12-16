@@ -1374,9 +1374,9 @@ listStatus = 200;
   assert(text(d.querySelector(".crm-drawer-sub")).includes("ops@example.com (gmail)") && /Asked by Atlas \(agent\), via mcp/.test(text(d)), "account, toolkit and asker in the detail");
   assert(text(d).includes("Nothing has been sent yet"), "pending says nothing was sent");
   await click(labelled(d, "Allow once"));
+  await React.act(async () => { armingClock.advance(); });
   await settle(() => assert(text(drawerEl()!.querySelector(".crm-drawer-title")) === "gmail_create_email_draft", "advanced"));
   assert(text(drawerEl()!).includes("Sent · gmail_send_email"), "ok:true reads Sent");
-  await React.act(async () => { armingClock.advance(); });
   await settle(() => {
     const btn = labelled(drawerEl()!, "Allow once");
     assert(btn && btn.getAttribute("aria-disabled") !== "true", "Allow once armed after advance");
