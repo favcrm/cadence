@@ -106,12 +106,10 @@ function assertScreenReadVerbsParity(): void {
   const fs = require("fs");
   const path = require("path");
   const cwd = require("process").cwd();
-  const candidates = [
-    path.resolve(cwd, "crates/cadence-core/src/app_screen_decl.rs"),
-    path.resolve(cwd, "..", "crates/cadence-core/src/app_screen_decl.rs"),
-  ];
+  const declaration = "crates/cadence-core/src/app_screen_decl/operation.rs";
+  const candidates = [path.resolve(cwd, declaration), path.resolve(cwd, "..", declaration)];
   const filePath = candidates.find((p: string) => fs.existsSync(p));
-  assert.ok(filePath, "app_screen_decl.rs must be readable from test runner cwd");
+  assert.ok(filePath, `${declaration} must be readable from test runner cwd`);
   const src = fs.readFileSync(filePath, "utf8") as string;
 
   const enumStart = src.indexOf("pub enum ScreenOperation {");
