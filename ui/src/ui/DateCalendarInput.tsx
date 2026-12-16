@@ -67,8 +67,8 @@ export function DateCalendarInput({
   required = false,
   timeZone,
   disablePast = false,
-  min: lowerBound,
-  max,
+  min: rawMin,
+  max: rawMax,
   disabled = false,
   placeholder,
   ...rest
@@ -86,6 +86,8 @@ export function DateCalendarInput({
   const parts = useMemo(() => parseDateTimeParts(value, mode), [value, mode]);
   const [today, setToday] = useState(todayIsoDate);
   const readToday = () => (timeZone && clockInZone(Date.now() / 1000, timeZone)?.day) || todayIsoDate();
+  const lowerBound = rawMin?.trim().slice(0, 10);
+  const max = rawMax?.trim().slice(0, 10);
   const minimum = (day: string) => disablePast && (!lowerBound || day > lowerBound) ? day : lowerBound;
   const min = minimum(today);
   const [cursor, setCursor] = useState(parts.date || today);
@@ -94,10 +96,10 @@ export function DateCalendarInput({
   const toggle = () => {
     if (open) { close(false); return; }
     const day = readToday();
-    const earliest = minimum(day)?.slice(0, 10);
+    const earliest = minimum(day);
     let initial = parts.date || day;
     if (earliest && initial < earliest) initial = earliest;
-    if (max && initial > max.slice(0, 10)) initial = max.slice(0, 10);
+    if (max && initial > max) initial = max;
     setToday(day);
     setCursor(initial);
     setViewMonth(parseIsoDate(initial) ?? parseIsoDate(day)!);
@@ -183,7 +185,7 @@ export function DateCalendarInput({
     // A reminder can be left open across midnight in its own time zone.
     const day = readToday();
     const iso = selection === "today" ? day : selection === "tomorrow" ? shiftDay(day, 1) : selection;
-    const earliest = minimum(day)?.slice(0, 10);
+    const earliest = minimum(day);
     setToday(day);
     if (earliest && iso < earliest) {
       setCursor(earliest);
@@ -191,7 +193,7 @@ export function DateCalendarInput({
       focusDay.current = true;
       return;
     }
-    if (maxDateBound && iso > maxDateBound) return;
+    if (max && iso > max) return;
     onChange(combineDateTimeParts(iso, parts.time || "09:00", mode));
     if (mode === "date") {
       close(true);
@@ -222,7 +224,7 @@ export function DateCalendarInput({
     event.preventDefault();
     const next = shiftDay(cells[index]!.iso, step);
     const date = parseIsoDate(next);
-    if (!date || (minDateBound && next < minDateBound) || (maxDateBound && next > maxDateBound)) return;
+    if (!date || (min && next < min) || (max && next > max)) return;
     focusDay.current = true;
     setCursor(next);
     setViewMonth(date);
@@ -238,15 +240,13 @@ export function DateCalendarInput({
       : value || placeholder || (mode === "time" ? t("Select time") : mode === "datetime" ? t("Select date & time") : t("Select date"));
 
   const hasValue = Boolean(value.trim());
-  const minDateBound = min?.trim() ? min.trim().slice(0, 10) : undefined;
-  const maxDateBound = max?.trim() ? max.trim().slice(0, 10) : undefined;
-  const todayAllowed = (!minDateBound || today >= minDateBound) && (!maxDateBound || today <= maxDateBound);
+  const todayAllowed = (!min || today >= min) && (!max || today <= max);
   const tomorrow = open && mode === "date" ? shiftDay(today, 1) : "";
   const title = open && mode !== "time" ? monthTitle(viewMonth.year, viewMonth.month) : "";
   const monthKey = formatIsoDate(viewMonth.year, viewMonth.month, 1).slice(0, 7);
   const navigateMonth = (delta: -1 | 1) => {
     const next = stepMonth(viewMonth.year, viewMonth.month, delta);
-    const bound = delta < 0 ? minDateBound : maxDateBound;
+    const bound = delta < 0 ? min : max;
     // Don't leave focus on a navigation button that is about to become disabled.
     focusDay.current = bound?.slice(0, 7) === formatIsoDate(next.year, next.month, 1).slice(0, 7);
     setViewMonth(next);
@@ -307,7 +307,7 @@ export function DateCalendarInput({
                     type="button"
                     className="datecal-nav"
                     aria-label={t("Previous month")}
-                    disabled={!!minDateBound && minDateBound.slice(0, 7) >= monthKey}
+                    disabled={!!min && min.slice(0, 7) >= monthKey}
                     onClick={() => navigateMonth(-1)}
                   >
                     ‹
@@ -317,7 +317,7 @@ export function DateCalendarInput({
                     type="button"
                     className="datecal-nav"
                     aria-label={t("Next month")}
-                    disabled={!!maxDateBound && maxDateBound.slice(0, 7) <= monthKey}
+                    disabled={!!max && max.slice(0, 7) <= monthKey}
                     onClick={() => navigateMonth(1)}
                   >
                     ›
@@ -408,7 +408,7 @@ export function DateCalendarInput({
               )}
               {tomorrow && (
                 <button type="button" className="lnk text-micro"
-                  disabled={!!((minDateBound && tomorrow < minDateBound) || (maxDateBound && tomorrow > maxDateBound))}
+                  disabled={!!((min && tomorrow < min) || (max && tomorrow > max))}
                   onClick={() => pickDate("tomorrow")}>
                   {t("Tomorrow")}
                 </button>

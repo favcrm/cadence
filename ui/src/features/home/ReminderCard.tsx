@@ -5,7 +5,6 @@ import { clockInZone, fmtInZone, zoneOptions } from "../../lib/timeZone";
 import type { ReminderSchedule, Routine } from "../../lib/types";
 import Button from "../../ui/Button";
 import { DateCalendarInput } from "../../ui/DateCalendarInput";
-import Select from "../../ui/Select";
 import { IconBell, IconCheck, IconEdit } from "../../ui/icons";
 import { TurnCard, type CardDensity } from "../../ui/TurnCard";
 import { routinesApi } from "../agents/routinesApi";
@@ -188,8 +187,10 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const fieldId = useId();
-  const zone = draft && "timezone" in draft ? draft.timezone : null;
-  const zones = useMemo(() => zone === null ? [] : zoneOptions(zone), [zone]);
+  const hasZone = draft !== null && "timezone" in draft;
+  const zoneSuggestions = useMemo(() => hasZone
+    ? zoneOptions(null).map(({ value }) => <option key={value} value={value} />)
+    : null, [hasZone]);
   const controls = useRef<HTMLDivElement>(null);
   const returnFocus = useRef(false);
   const state = routine?.reminder_state;
@@ -353,8 +354,10 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
           </>}
           <div className="rtn-field rtn-reminder-zone">
             <label htmlFor={`${fieldId}-zone`}>{t("Time zone")}</label>
-            <Select id={`${fieldId}-zone`} full searchable options={zones} value={draft.timezone}
-              aria-label={t("Time zone")} onChange={(timezone) => setDraft({ ...draft, timezone })} />
+            <input id={`${fieldId}-zone`} className="rtn-input" list={`${fieldId}-zones`}
+              required autoComplete="off" spellCheck={false} autoCapitalize="none"
+              value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
+            <datalist id={`${fieldId}-zones`}>{zoneSuggestions}</datalist>
           </div>
         </>}
       </div>

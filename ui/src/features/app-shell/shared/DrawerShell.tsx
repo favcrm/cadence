@@ -434,9 +434,8 @@ export default function DrawerShell(props: DrawerShellProps) {
       }
       if (outside || index === -1 || (event.shiftKey ? index === 0 : index === items.length - 1)) {
         event.preventDefault();
-        // A portalled search field still has a position through its owning combobox.
         const next =
-          index === -1
+          outside || index === -1
             ? event.shiftKey
               ? items.length - 1
               : 0
