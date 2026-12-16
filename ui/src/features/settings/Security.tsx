@@ -7,6 +7,7 @@ import Button from "../../ui/Button";
 import Switch from "../../ui/Switch";
 import Toast, { type ToastMsg } from "../../ui/Toast";
 import { encodeQrMatrix, qrSvgPath } from "./qrCode";
+import { createPasskeyCredential, isCancelledWebAuthnError, isPasskeySupported } from "./passkeyWebAuthn";
 import WorkspaceTwoFactorPolicy, {
   formatTemplate,
   isOrgAuthPolicyMode,
@@ -46,7 +47,6 @@ export type AccountSecurityState = {
   backupCodesRemaining: number;
   requiredByWorkspaces: RequiredWorkspace[];
   passkeys: UserPasskey[];
-  passkeyRegisterUrl: string | null;
 };
 
 type TwoFactorSetup = { totpURI: string; backupCodes: string[] };
@@ -152,23 +152,6 @@ function parsePasskeys(raw: unknown): UserPasskey[] {
   return out;
 }
 
-function parseSafeRegisterUrl(raw: unknown): string | null {
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  try {
-    const parsed = new URL(raw.trim());
-    if (parsed.protocol === "https:") return parsed.href;
-    if (
-      parsed.protocol === "http:" &&
-      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
-    ) {
-      return parsed.href;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 function formatMetaDate(iso: string | null): string {
   if (!iso) return "";
   const ms = Date.parse(iso);
@@ -193,7 +176,6 @@ function parseSecurityState(payload: unknown): AccountSecurityState {
     backupCodesRemaining: payload.backupCodesRemaining,
     requiredByWorkspaces,
     passkeys: parsePasskeys(payload.passkeys),
-    passkeyRegisterUrl: parseSafeRegisterUrl(payload.passkeyRegisterUrl),
   };
 }
 
@@ -218,6 +200,14 @@ function translateSecurityError(error: unknown, t: Translate, fallback: string):
       return t("Two-factor authentication is required by workspace policy and cannot be disabled.");
     case "not_found":
       return t("That passkey was already removed.");
+    case "user_passkey_unavailable":
+      return t("Passkeys are unavailable on this browser or site right now.");
+    case "user_passkey_invalid":
+      return t("Passkey verification failed or timed out. Try again.");
+    case "passkey_limit_reached":
+      return t("You have reached the maximum number of passkeys.");
+    case "passkey_already_registered":
+      return t("That passkey is already registered to your account.");
     case "rate_limited":
       return t("Too many attempts. Please wait a moment and try again.");
     case "account_temporarily_locked":
@@ -348,6 +338,9 @@ export default function Security({
   const [copiedTarget, setCopiedTarget] = useState<"secret" | "codes" | null>(null);
 
   // Passkeys state
+  const [passkeyOpen, setPasskeyOpen] = useState(false);
+  const [passkeyLabel, setPasskeyLabel] = useState("");
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [passkeyError, setPasskeyError] = useState<string | null>(null);
 
@@ -386,6 +379,9 @@ export default function Security({
     setVerifyCode("");
     setRevealedCodes(null);
     setCopiedTarget(null);
+    setPasskeyOpen(false);
+    setPasskeyLabel("");
+    setPasskeyBusy(false);
     setRevokingId(null);
     setPasskeyError(null);
   }, []);
@@ -425,17 +421,6 @@ export default function Security({
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("passkey") !== "added") return;
-    params.delete("passkey");
-    const nextSearch = params.toString();
-    const cleaned = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
-    window.history?.replaceState?.(null, "", cleaned);
-    showToast("ok", tRef.current("Passkey registered."));
-  }, [showToast]);
 
   useEffect(() => {
     return onPrivateSessionReset(() => {
@@ -677,6 +662,50 @@ export default function Security({
       setTfaError(translateSecurityError(failure, t, "Could not disable two-factor authentication."));
     } finally {
       setTfaBusy(false);
+    }
+  };
+
+  const submitAddPasskey = async (e: FormEvent) => {
+    e.preventDefault();
+    if (passkeyBusy || revokingId !== null) return;
+    if (!isPasskeySupported()) {
+      setPasskeyError(t("Passkeys are not supported in this browser."));
+      return;
+    }
+    setPasskeyBusy(true);
+    setPasskeyError(null);
+    try {
+      const start = await postSecurity("/api/account/security/passkeys/register/options", {});
+      if (!isRecord(start) || typeof start.challengeId !== "string" || !start.challengeId || !start.options) {
+        throw new Error("unexpected passkey options response");
+      }
+      const credential = await createPasskeyCredential(start.options);
+      const trimmedLabel = passkeyLabel.trim().slice(0, 80);
+      const created = await postSecurity(
+        "/api/account/security/passkeys/register/verify",
+        {
+          challengeId: start.challengeId,
+          credential,
+          ...(trimmedLabel ? { label: trimmedLabel } : {}),
+        },
+      );
+      const [parsed] = parsePasskeys([created]);
+      if (parsed) {
+        setState((prev) => (prev ? { ...prev, passkeys: [parsed, ...prev.passkeys] } : prev));
+      } else {
+        await load();
+      }
+      setPasskeyOpen(false);
+      setPasskeyLabel("");
+      showToast("ok", t("Passkey registered."));
+    } catch (failure) {
+      if (isCancelledWebAuthnError(failure)) {
+        setPasskeyError(t("Passkey creation was cancelled."));
+      } else {
+        setPasskeyError(translateSecurityError(failure, t, "Could not register passkey."));
+      }
+    } finally {
+      setPasskeyBusy(false);
     }
   };
 
@@ -942,17 +971,67 @@ export default function Security({
                   {t("Sign in faster with Face ID, Touch ID, or a hardware security key.")}
                 </p>
               </div>
-              {state.passkeyRegisterUrl && (
-                <a
-                  href={state.passkeyRegisterUrl}
-                  className={passkeyCount === 0 ? "btn btn-primary" : "btn"}
+              {!passkeyOpen && (
+                <Button
+                  variant={passkeyCount === 0 ? "primary" : undefined}
+                  disabled={revokingId !== null}
+                  onClick={() => {
+                    setPasskeyError(null);
+                    if (!isPasskeySupported()) {
+                      setPasskeyError(t("Passkeys are not supported in this browser."));
+                      return;
+                    }
+                    setPasskeyLabel("");
+                    setPasskeyOpen(true);
+                  }}
                 >
-                  <span className="btn-label">{t("Add passkey")}</span>
-                </a>
+                  {t("Add passkey")}
+                </Button>
               )}
             </div>
 
-            {passkeyError && (
+            {passkeyOpen && (
+              <form noValidate className="security-panel" onSubmit={submitAddPasskey}>
+                <div className="security-field">
+                  <label htmlFor={`${id}-passkey-label`} className="text-label text-ink-300">
+                    {t("Passkey name (optional)")}
+                  </label>
+                  <input
+                    id={`${id}-passkey-label`}
+                    type="text"
+                    maxLength={80}
+                    value={passkeyLabel}
+                    onChange={(e) => setPasskeyLabel(e.target.value)}
+                    placeholder={t("e.g. MacBook Touch ID")}
+                    className="field w-full"
+                    disabled={passkeyBusy}
+                  />
+                </div>
+                {passkeyError && (
+                  <p role="alert" className="security-error">
+                    {passkeyError}
+                  </p>
+                )}
+                <div className="security-actions">
+                  <Button type="submit" variant="primary" loading={passkeyBusy}>
+                    {t("Register passkey")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    disabled={passkeyBusy}
+                    onClick={() => {
+                      setPasskeyOpen(false);
+                      setPasskeyLabel("");
+                      setPasskeyError(null);
+                    }}
+                  >
+                    {t("Cancel")}
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {!passkeyOpen && passkeyError && (
               <p role="alert" className="security-error mt-3">
                 {passkeyError}
               </p>
