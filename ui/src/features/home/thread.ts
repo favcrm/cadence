@@ -270,6 +270,12 @@ export function reduceFrame(
   return mergeEntries(base, [entry]);
 }
 
+function pageConversation(page: { thread?: unknown }): string | undefined {
+  const thread = page.thread;
+  return thread && typeof thread === "object" && "id" in thread &&
+    typeof thread.id === "string" && thread.id.length > 0 ? thread.id : undefined;
+}
+
 /** A page from `GET /api/threads/<alias>` folded into the state. */
 export function mergePage(
   state: ThreadState | null,
@@ -291,11 +297,8 @@ export function mergePage(
       ? merged
       : { ...merged, replySeq: Math.max(merged.replySeq ?? 0, reply) };
   const found = withReply.missing ? { ...withReply, missing: false } : withReply;
-  const wireThread = page.thread && typeof page.thread === "object"
-    ? (page.thread as Record<string, unknown>)
-    : null;
-  const conversation =
-    typeof wireThread?.id === "string" && wireThread.id.length > 0 ? wireThread.id : undefined;
+  // A status-only update has no thread field and supplies no new rows.
+  const conversation = !("thread" in page) && !entries.length ? found.conversation : pageConversation(page);
   const exists = found.exists || page.thread != null;
   if (found.exists === exists && found.conversation === conversation) return found;
   return { ...found, exists, conversation };
@@ -1118,6 +1121,9 @@ export async function loadThread(
       let after: number = resume;
       for (let i = 0; i < CATCH_UP_PAGES; i++) {
         const page = await read.after(after, limit);
+        // A cursor only belongs to its original conversation. A default Home
+        // switch can return an empty catch-up even when the new tail is full.
+        if (pageConversation(page) !== state.conversation) break;
         const visible = (page.entries ?? []).length;
         state = mergePage(state, page);
         if (state.cloudRefreshNeeded) break;
@@ -1148,12 +1154,19 @@ export async function loadThread(
       // Too far behind to replay: reopen on the newest page.
     }
     const page = await read.tail(limit);
-    const fresh = mergePage(
-      state.cloudRefreshNeeded || state.cloudWithheld != null
+    const conversation = pageConversation(page);
+    const switched = conversation !== held.conversation && (held.conversation !== undefined || held.entries.length > 0);
+    // A null tail cannot tell whether Home switched or its first send failed.
+    // Reset the transcript, but leave retry envelopes bound to their original
+    // destination. Home only presents them when that destination is known.
+    const base = switched
+      ? { ...EMPTY_THREAD, pending: conversation === undefined
+        ? held.pending
+        : held.pending.filter((p) => p.conversation === conversation) }
+      : state.cloudRefreshNeeded || state.cloudWithheld != null
         ? state
-        : { ...EMPTY_THREAD, pending: held.pending, replySeq: state.replySeq },
-      page,
-    );
+        : { ...EMPTY_THREAD, pending: held.pending, replySeq: state.replySeq };
+    const fresh = mergePage(base, page);
     const scanned = Math.max(
       typeof page.cursor === "number" && Number.isSafeInteger(page.cursor)
         ? page.cursor
@@ -1211,6 +1224,7 @@ export function fetchEarlier(
  * anything older remains.
  */
 export function applyEarlier(state: ThreadState | null, page: ThreadPageLike): ThreadState {
+  if (state && pageConversation(page) !== state.conversation) return state;
   const merged = mergePage(state, page);
   // The backward boundary only moves DOWN as pages fold in; keeping the
   // smallest boundary read so far is what makes repeated "earlier" presses

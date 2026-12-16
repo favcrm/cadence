@@ -513,18 +513,16 @@ async function main() {
     oldMount.unmount();
   }
 
-  // 7. Passkeys: listing, Add passkey handoff URL, revocation, cross-factor org locks, and ?passkey=added toast
+  // 7. Passkeys: 1-click add, quiet cancel, Added/Rename modals, Remove confirmation modal, and org 2FA policy locks
   {
     calls.length = 0;
-    const registerUrl =
-      "https://app-v2.agenticos.hk/security/passkey?to=https%3A%2F%2Facme.cadencecloud.app%2Fsettings%2Fsecurity";
     const secState = {
       email: "passkey@example.com",
       hasPassword: false,
       twoFactorEnabled: true,
       backupCodesRemaining: 5,
       requiredByWorkspaces: [{ id: "ws_1", name: "Acme Corp" }],
-      passkeyRegisterUrl: registerUrl as string | null,
+      passkeyRegisterUrl: null,
       passkeys: [
         {
           credentialId: "cred_1",
@@ -547,8 +545,47 @@ async function main() {
       ],
     };
 
+    let nextVerifyError: { status: number; code: string } | null = null;
     routeHandler = (method, path, body) => {
       if (method === "GET" && path === "/api/account/security") return json(secState);
+      if (method === "POST" && path === "/api/account/security/passkeys/register/options") {
+        return json({
+          challengeId: "chal_inline_1",
+          options: {
+            rp: { id: "cadencecloud.app", name: "Cadence" },
+            user: { id: "dXNyXzE", name: "passkey@example.com", displayName: "Passkey User" },
+            challenge: "AQIDBA",
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          },
+        });
+      }
+      if (method === "POST" && path === "/api/account/security/passkeys/register/verify") {
+        if (nextVerifyError) {
+          const err = nextVerifyError;
+          nextVerifyError = null;
+          return fail(err.status, err.code);
+        }
+        const b = body as { challengeId?: string; label?: string; credential?: { id?: string } };
+        const created = {
+          credentialId: b.credential?.id || "cred_3",
+          label: b.label || "iCloud Keychain",
+          deviceType: "multiDevice",
+          backedUp: true,
+          transports: ["internal"],
+          createdAt: "2026-12-16T00:00:00.000Z",
+          lastUsedAt: null,
+        };
+        secState.passkeys = [created, ...secState.passkeys];
+        return json(created);
+      }
+      if (method === "POST" && path === "/api/account/security/passkeys/rename") {
+        const b = body as { credentialId?: string; label?: string };
+        secState.passkeys = secState.passkeys.map((p) =>
+          p.credentialId === b.credentialId ? { ...p, label: String(b.label || p.label) } : p,
+        );
+        const updated = secState.passkeys.find((p) => p.credentialId === b.credentialId);
+        return updated ? json(updated) : fail(404, "not_found");
+      }
       if (method === "POST" && path === "/api/account/security/passkeys/revoke") {
         const b = body as { credentialId?: string };
         secState.passkeys = secState.passkeys.filter((p) => p.credentialId !== b.credentialId);
@@ -557,10 +594,7 @@ async function main() {
       return fail(404, "not_found");
     };
 
-    win.history.replaceState(null, "", "http://localhost/settings/security?passkey=added&foo=bar");
     const mounted = await mount();
-    ok(mounted.host.textContent?.includes("Passkey registered."), "?passkey=added displays confirmation toast");
-    equal(win.location.search, "?foo=bar", "?passkey=added stripped from query string while preserving other params");
     ok(mounted.host.textContent?.includes("2 registered"), "passkey count chip renders");
     ok(mounted.host.textContent?.includes("MacBook Touch ID"), "first passkey label renders");
     ok(mounted.host.textContent?.includes("Synced"), "synced badge renders");
@@ -569,30 +603,181 @@ async function main() {
 
     const addAnchor = Array.from(mounted.host.querySelectorAll("a")).find(
       (a) => a.textContent?.trim() === "Add passkey",
-    ) as HTMLAnchorElement | undefined;
-    ok(addAnchor?.getAttribute("href") === registerUrl, "Add passkey links to portal /security/passkey URL");
+    );
+    ok(addAnchor === undefined, "Add passkey must not render a redirect link");
 
-    // Org requires 2FA, user has both TOTP and passkey -> TOTP Disable button is NOT locked
+    // Clicking Add passkey when browser lacks WebAuthn shows clear error without navigating
+    const prevPkc = (globalThis as Record<string, unknown>).PublicKeyCredential;
+    const prevNav = (globalThis as Record<string, unknown>).navigator;
+    delete (globalThis as Record<string, unknown>).PublicKeyCredential;
+    const unsupportedAddBtn = buttonByText(mounted.host, "Add passkey");
+    ok(unsupportedAddBtn !== undefined, "Add passkey button rendered");
+    act(() => { unsupportedAddBtn.click(); });
+    await flush();
+    ok(
+      mounted.host.textContent?.includes("Passkeys are not supported in this browser."),
+      "shows unsupported browser alert when PublicKeyCredential is missing",
+    );
+
+    // Enable mocked WebAuthn and test quiet cancel, server error, and 1-click add -> Added modal
+    let nextCredOutcome: "ok" | "cancel" = "cancel";
+    Object.defineProperty(globalThis, "PublicKeyCredential", {
+      value: function PublicKeyCredential() {},
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "navigator", {
+      value: {
+        ...win.navigator,
+        credentials: {
+          create: async () => {
+            if (nextCredOutcome === "cancel") {
+              throw Object.assign(new Error("User cancelled"), { name: "NotAllowedError" });
+            }
+            return {
+              id: "cred_3",
+              rawId: new Uint8Array([7, 8, 9]).buffer,
+              type: "public-key",
+              authenticatorAttachment: "platform",
+              response: {
+                clientDataJSON: new Uint8Array([1, 2, 3]).buffer,
+                attestationObject: new Uint8Array([4, 5, 6]).buffer,
+                getTransports: () => ["internal"],
+              },
+              getClientExtensionResults: () => ({}),
+            };
+          },
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const addBtn = buttonByText(mounted.host, "Add passkey");
+      ok(addBtn !== undefined, "Add passkey button rendered");
+
+      // 1-click Add passkey -> cancel dismisses quietly (no alert banner!)
+      act(() => { addBtn.click(); });
+      await flush();
+      ok(
+        mounted.host.querySelector('[role="alert"]') === null,
+        "cancelling OS passkey prompt dismisses quietly without an error alert",
+      );
+
+      // Server error mapping (passkey_already_registered)
+      nextCredOutcome = "ok";
+      nextVerifyError = { status: 409, code: "passkey_already_registered" };
+      act(() => { addBtn.click(); });
+      await flush();
+      ok(
+        mounted.host.textContent?.includes("That passkey is already registered to your account."),
+        "maps passkey_already_registered error code",
+      );
+
+      // Successful 1-click registration -> AAGUID auto-named ("iCloud Keychain") + Passkey added modal
+      act(() => { addBtn.click(); });
+      await flush();
+
+      const optCall = calls.find((c) => c.path === "/api/account/security/passkeys/register/options");
+      const verifyCall = calls.filter((c) => c.path === "/api/account/security/passkeys/register/verify").at(-1);
+      ok(optCall !== undefined, "calls register/options immediately on Add passkey click");
+      ok(optCall?.headers["X-Cadence-Board"] === "1", "register/options sends X-Cadence-Board header");
+      equal(
+        verifyCall?.body && {
+          challengeId: (verifyCall.body as { challengeId: string }).challengeId,
+          credId: (verifyCall.body as { credential: { id: string } }).credential.id,
+        },
+        { challengeId: "chal_inline_1", credId: "cred_3" },
+        "register/verify sends challengeId and credential cleanly",
+      );
+      ok(verifyCall?.headers["X-Cadence-Board"] === "1", "register/verify sends X-Cadence-Board header");
+      ok(mounted.host.textContent?.includes("Passkey added"), "Passkey added modal opens");
+      ok(mounted.host.textContent?.includes("3 registered"), "passkey count updates to 3 registered");
+
+      const addedDialog = mounted.host.querySelector('[role="dialog"]');
+      ok(addedDialog !== null, "added modal uses role=dialog");
+      const nameInput = addedDialog.querySelector("input") as HTMLInputElement | null;
+      ok(nameInput?.value === "iCloud Keychain", "Added modal prefills AAGUID-detected label");
+      setInput(nameInput, "Work MacBook Pro");
+      const saveNameBtn = buttonByText(mounted.host, "Save name");
+      ok(saveNameBtn !== undefined, "button updates to Save name when edited");
+      act(() => { saveNameBtn.click(); });
+      await flush();
+
+      const renameCall = calls.find((c) => c.path === "/api/account/security/passkeys/rename");
+      equal(
+        renameCall?.body,
+        { credentialId: "cred_3", label: "Work MacBook Pro" },
+        "Added modal rename saves via /passkeys/rename",
+      );
+      ok(mounted.host.textContent?.includes("Work MacBook Pro"), "renamed passkey renders in list");
+      ok(mounted.host.textContent?.includes("Passkey renamed."), "rename toast shown");
+    } finally {
+      if (prevPkc !== undefined) {
+        Object.defineProperty(globalThis, "PublicKeyCredential", { value: prevPkc, configurable: true, writable: true });
+      } else {
+        delete (globalThis as Record<string, unknown>).PublicKeyCredential;
+      }
+      Object.defineProperty(globalThis, "navigator", { value: prevNav, configurable: true, writable: true });
+    }
+
+    // Row Rename modal works directly too
+    const rowRenameBtn = buttonByText(mounted.host, "Rename");
+    ok(rowRenameBtn !== undefined, "row Rename button rendered");
+    act(() => { rowRenameBtn.click(); });
+    await flush();
+    const renameDialog = mounted.host.querySelector('[role="dialog"]');
+    ok(renameDialog !== null && renameDialog.textContent?.includes("Rename passkey"), "row Rename modal opens");
+    const rowInput = renameDialog.querySelector("input") as HTMLInputElement | null;
+    ok(rowInput !== null, "row Rename input exists");
+    setInput(rowInput, "Office Key");
+    const saveBtn = buttonByText(mounted.host, "Save");
+    ok(saveBtn !== undefined, "Save button rendered in Rename modal");
+    act(() => { saveBtn.click(); });
+    await flush();
+    ok(mounted.host.textContent?.includes("Office Key"), "row Rename updates label in list");
+
+    // Org requires 2FA, user has both TOTP and passkey -> TOTP Disable button stays enabled
     const tfaDisableWhilePasskeyPresent = buttonByText(mounted.host, "Disable");
     ok(tfaDisableWhilePasskeyPresent?.disabled === false, "Disable TOTP stays enabled when passkey satisfies workspace policy");
 
-    // Revoke first passkey -> sends CSRF headers & credentialId, removes row
+    // Remove button opens ConfirmDialog first (Cancel leaves row untouched; Confirm revokes)
     const firstRemove = buttonByText(mounted.host, "Remove");
     ok(firstRemove !== undefined, "Remove passkey button rendered");
     act(() => { firstRemove.click(); });
     await flush();
+    const removeDialog = mounted.host.querySelector('[role="alertdialog"]');
+    ok(removeDialog !== null, "Remove opens alertdialog confirmation modal");
+    ok(removeDialog.textContent?.includes("Office Key"), "Remove dialog names target passkey");
+    const cancelRemove = Array.from(removeDialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Cancel",
+    );
+    ok(cancelRemove !== undefined, "Remove dialog renders Cancel button");
+    act(() => { cancelRemove.click(); });
+    await flush();
+    ok(calls.every((c) => c.path !== "/api/account/security/passkeys/revoke"), "Cancel does not revoke");
+
+    act(() => { firstRemove.click(); });
+    await flush();
+    const confirmRemove = buttonByText(mounted.host, "Remove passkey");
+    ok(confirmRemove !== undefined, "Remove dialog renders Remove passkey confirm button");
+    act(() => { confirmRemove.click(); });
+    await flush();
+
     const revokeCall = calls.find((c) => c.path === "/api/account/security/passkeys/revoke");
-    equal(revokeCall?.body, { credentialId: "cred_1" }, "revoke payload contains credentialId");
+    equal(revokeCall?.body, { credentialId: "cred_3" }, "revoke payload contains credentialId");
     ok(revokeCall?.headers["X-Cadence-Board"] === "1", "revoke sends X-Cadence-Board header");
     ok(revokeCall?.headers["Content-Type"] === "application/json", "revoke sends exact JSON content-type");
-    ok(!mounted.host.textContent?.includes("MacBook Touch ID"), "revoked passkey removed from DOM");
-    ok(mounted.host.textContent?.includes("1 registered"), "passkey count updates to 1 registered");
+    ok(!mounted.host.textContent?.includes("Office Key"), "revoked passkey removed from DOM");
+    ok(mounted.host.textContent?.includes("2 registered"), "passkey count updates to 2 registered");
     ok(mounted.host.textContent?.includes("Passkey removed."), "revocation toast shown");
     mounted.unmount();
 
     // Org requires 2FA + 1 passkey + no TOTP -> Remove passkey locked, enrollment warning suppressed
     secState.twoFactorEnabled = false;
     secState.backupCodesRemaining = 0;
+    secState.passkeys = [secState.passkeys[0]!];
     const lastFactorMount = await mount();
     const lockedRemove = buttonByText(lastFactorMount.host, "Remove");
     ok(lockedRemove?.disabled === true, "last remaining passkey Remove button disabled when TOTP is off under org policy");
@@ -601,15 +786,6 @@ async function main() {
       "enrollment warning suppressed when active passkey satisfies org policy",
     );
     lastFactorMount.unmount();
-
-    // Reject unsafe non-https passkeyRegisterUrl schemes
-    secState.passkeyRegisterUrl = "javascript:alert(1)";
-    const unsafeMount = await mount();
-    const unsafeAnchor = Array.from(unsafeMount.host.querySelectorAll("a")).find(
-      (a) => a.textContent?.trim() === "Add passkey",
-    );
-    ok(unsafeAnchor === undefined, "unsafe passkeyRegisterUrl scheme rejected");
-    unsafeMount.unmount();
   }
 
   console.log("settingsSecurity tests passed");

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { Resource } from "../../../lib/cache";
 import { subscribeSse, type SseErrorState } from "../../../lib/sse";
 import { resources } from "../../../lib/resources";
@@ -76,7 +76,9 @@ export function useThreadStream(
   graceMs: number = FIRST_CONNECT_GRACE_MS,
   previewConversation: string | null = null,
   clearPreviewOnStaging = false,
-): void {
+): boolean {
+  // A connection outage alone does not invalidate the last verified page.
+  const [bindingRejected, setBindingRejected] = useState(false);
   useEffect(() => {
     if (!enabled || url === null) {
       // No subscription, no live text: a paused or switched surface shows
@@ -97,6 +99,9 @@ export function useThreadStream(
     // subscription start; a buffered frame from a replaced connection, a
     // mismatched identity snapshot or a replaced conversation fails closed.
     let accepted = false;
+    // A rejected master snapshot also disowns subsequent durable entries.
+    // Legacy streams without a projection still work until an explicit conflict.
+    let rejected = false;
     let active = true;
     // Until this subscription has been live or has failed, an open is still
     // its first attempt, not a reconnect.
@@ -115,7 +120,7 @@ export function useThreadStream(
       // entry: a projection can hide rows past the last kept seq, and
       // resuming below them would re-request the same hidden page on every
       // (re)connect.
-      lastEventId: String(resumeSeq(store.get().data) ?? 0),
+      lastEventId: () => String(resumeSeq(store.get().data) ?? 0),
       onOpen: () => {
         // A new connection's master must arrive before any preview paints.
         accepted = false;
@@ -123,10 +128,12 @@ export function useThreadStream(
         onLink(settled ? "reconnecting" : "connecting");
       },
       onEvent: (event) => {
+        if (!active || session !== privateSessionGeneration()) return;
+        if (rejected && event.type === "entry") return;
         if (event.type === "preview") {
           // Ephemeral by contract: it replaces the in-flight text only and
           // never enters the thread store, its seq or its reply watermark.
-          if (!accepted || session !== privateSessionGeneration()) return;
+          if (rejected || !accepted) return;
           applyPreviewFrame(previewConversation, event.data);
           return;
         }
@@ -150,10 +157,14 @@ export function useThreadStream(
               const heldConversation = data?.conversation;
               const expectedConversation = heldConversation === undefined ? previewConversation : heldConversation;
               if (typeof conversation !== "string" || conversation === "" || conversation !== expectedConversation ||
-                  (heldConversation === undefined && !accepted)) {
+                  (previewConversation !== null && conversation !== previewConversation) ||
+                  (snapshot.session != null && snapshot.session.id !== conversation) ||
+                  (heldConversation === undefined && (!accepted || data?.entries.length))) {
                 // A new app thread has no server thread id until its first
                 // message. Only the selected id, proved by this connection's
                 // session and actor identity, can bind that empty store.
+                rejected = true;
+                setBindingRejected(true);
                 accepted = false;
                 setConversationPreview(previewConversation, null);
                 onLink("reconnecting");
@@ -163,6 +174,8 @@ export function useThreadStream(
               // canonical actor_identity revision; only hit GET /api/master/state
               // when the resource has not loaded yet, the frame lacks capability
               // commands, or its actor_identity disagrees with the held one.
+              rejected = false;
+              setBindingRejected(false);
               const target = resources.masterConversation(conversation);
               const prev = target.get().data;
               const incomingKey = JSON.stringify(snapshot.actor_identity);
@@ -183,6 +196,7 @@ export function useThreadStream(
                 writeMasterStreamSnapshot(resources.masterState, snapshot);
               }
             } else {
+              if (rejected) return data ?? EMPTY_THREAD;
               writeMasterStreamSnapshot(resources.masterState, snapshot, { invalidateIfBare: false });
             }
             onSnapshot?.();
@@ -193,6 +207,7 @@ export function useThreadStream(
               ? { ...(data ?? EMPTY_THREAD), conversation: previewConversation }
               : data ?? EMPTY_THREAD;
           }
+          if (event.type === "entry" && previewConversation !== null && data?.conversation && data.conversation !== previewConversation) return data;
           const next = reduceFrame(data, event, (entry) => {
             // Committed results and approval boundaries replace the live text
             // that came before them, even if the clear frame is lost.
@@ -204,6 +219,9 @@ export function useThreadStream(
               setConversationPreview(previewConversation, null);
             }
           });
+          // Revocations may arrive before the first valid master. A rejected
+          // connection can evict cloud history but cannot restore access.
+          if (rejected && next.cloudWithheld == null) return data ?? EMPTY_THREAD;
           if (data?.cloudWithheld != null && next.cloudWithheld == null) {
             // A fresh tail can restore rows below the stream's resume cursor.
             // Defer until the store has published `next`.
@@ -239,6 +257,7 @@ export function useThreadStream(
     // its own preview snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, url, enabled, previewConversation, clearPreviewOnStaging]);
+  return bindingRejected;
 }
 
 /** What one "Load earlier" press does. */
