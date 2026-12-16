@@ -52,6 +52,7 @@ import { displayName, personalAssistantProfileHref, readConversationIdentity, sc
 import type { AttachDestination } from "../app-shell/chat/attach";
 import { jumpLabel } from "./dock";
 import MasterChips from "./MasterChips";
+import Day0WelcomeCard from "./Day0WelcomeCard";
 import ConversationIdCopy from "./ConversationIdCopy";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
 import type { ManagedDeliveryActivity } from "./useManagedDeliveryActivity";
@@ -121,10 +122,10 @@ export const EXAMPLES = [
 ];
 
 export const DAY0_EXAMPLES = [
-  "Introduce yourself and help me set up my company profile.",
-  "Help me set up my first project and break down the initial milestones.",
-  "Draft a weekly operating plan for my team and turn the key tasks into tickets.",
-  "Draft a client follow-up email or quotation outline for my business.",
+  "Paste a customer WhatsApp inquiry and draft a polished bilingual reply.",
+  "Extract vendor, date, and HKD totals from a receipt or invoice I upload.",
+  "Draft a Hong Kong client quotation outline and turn the follow-ups into tracked tickets.",
+  "Recommend my first AI specialist and built-in workspace app — no external account setup needed.",
 ];
 
 
@@ -1771,13 +1772,21 @@ function MasterHome({
                 )}
                 {thread.data?.cloudWithheld == null && empty && !showNotStarted && (
                   <div className="chat-empty">
-                    <Examples
-                      compact={bootstrapCardIdentity !== null}
-                      sending={sendingStarter}
-                      onPick={(prompt) => void sendStarterPrompt(prompt)}
-                      disabled={!!block || preparing}
-                      workspaceEmpty={workspaceEmpty}
-                    />
+                    {workspaceEmpty && bootstrapCardIdentity === null ? (
+                      <Day0WelcomeCard
+                        sending={sendingStarter}
+                        onPick={(prompt) => void sendStarterPrompt(prompt)}
+                        disabled={!!block || preparing}
+                      />
+                    ) : (
+                      <Examples
+                        compact={bootstrapCardIdentity !== null}
+                        sending={sendingStarter}
+                        onPick={(prompt) => void sendStarterPrompt(prompt)}
+                        disabled={!!block || preparing}
+                        workspaceEmpty={workspaceEmpty}
+                      />
+                    )}
                   </div>
                 )}
 

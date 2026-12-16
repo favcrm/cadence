@@ -128,10 +128,11 @@ async function main(): Promise<void> {
     React.act,
     host,
     () =>
+      host.querySelector('[data-day0-welcome]') !== null &&
       (host.querySelector('[data-empty="thread"]')?.textContent ?? "").includes(
-        "Help me set up my first project and break down the initial milestones.",
+        "Extract HK supplier invoice & ledger entry",
       ),
-    "Day-0 prompts on empty workspace",
+    "Day-0 interactive action cards on empty workspace",
   );
 
   const day0Text = host.querySelector('[data-empty="thread"]')?.textContent ?? "";
@@ -139,6 +140,32 @@ async function main(): Promise<void> {
     !day0Text.includes("What is every agent working on right now, and is anything stuck?"),
     "omits active-team prompt when workspace is empty",
   );
+
+  // 1b. ?role=bookkeeper highlights the invoice action card
+  window.history.replaceState({}, "", "/?role=bookkeeper");
+  await React.act(async () => {
+    root.render(
+      React.createElement(
+        LocaleProvider,
+        null,
+        React.createElement(Home, {
+          readOnly: false,
+          hosted: true,
+          overview: resources.overview.get(),
+          onOpenIssue: () => undefined,
+          onOpenDecision: () => undefined,
+          permissionsHref: "/settings/permissions",
+          resolveAppPath: () => null,
+          workspaceEmpty: true,
+        }),
+      ),
+    );
+  });
+  assert(
+    host.querySelector('[data-action-id="invoice"][data-recommended="true"]') !== null,
+    "highlights invoice action card when ?role=bookkeeper",
+  );
+  window.history.replaceState({}, "", "/");
 
   // 2. Clicking a Day-0 starter button immediately sends via POST /api/threads/master/messages
   const firstBtn = host.querySelector<HTMLButtonElement>('[data-empty="thread"] button');
@@ -153,7 +180,8 @@ async function main(): Promise<void> {
     "1-click starter prompt sends immediately",
   );
   assert(
-    sentMessages[0]!.text === "Introduce yourself and help me set up my company profile.",
+    sentMessages[0]!.text ===
+      "Paste a customer WhatsApp inquiry and draft a polished bilingual reply.",
     `expected first Day-0 prompt to send directly, got ${sentMessages[0]?.text}`,
   );
 
@@ -185,11 +213,11 @@ async function main(): Promise<void> {
     host,
     () =>
       host.querySelector('[data-empty="thread"]') !== null &&
-      (host.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "").includes("Introduce yourself"),
+      (host.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "").includes("WhatsApp inquiry"),
     "failed 1-click send discards pending bubble and falls back to seeding composer draft",
   );
 
-  // 4. First-run empty Home with AssistantBootstrapCard still shows compact starter prompts
+  // 4. First-run empty Home renders AssistantBootstrapCard ABOVE compact starter prompts
   activeMasterPayload = personalMasterPayload;
   await React.act(async () => {
     resources.masterThread.write(() => ({
@@ -214,6 +242,12 @@ async function main(): Promise<void> {
       "Or jump straight in — tap any prompt to start:",
     ),
     "uses compact copy alongside AssistantBootstrapCard",
+  );
+  const examplesEl = host.querySelector('[data-empty="thread"]')!;
+  const bootstrapEl = host.querySelector('[data-assistant-bootstrap="pending"]')!;
+  assert(
+    (bootstrapEl.compareDocumentPosition(examplesEl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    "AssistantBootstrapCard appears before compact starter prompts on first-run empty Home",
   );
 
   // 5. workspaceEmpty = false -> standard operational prompts

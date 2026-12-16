@@ -206,14 +206,10 @@ function bootstrapGuide(
   if (kind === "owner") {
     return [
       "## First-owner onboarding (BOOTSTRAP-OWNER active)",
-      "Always answer the user's actual request first. Never block help behind setup questions.",
-      "Ask at most ONE light question per turn. If global/COMPANY.md is missing or sparse, " +
-        "naturally learn what the company/team does, who you serve, and preferred workspace tone, " +
-        "then propose/stage a concise draft for global/COMPANY.md (and global/SOUL.md if norms " +
-        "were agreed) for owner approval.",
-      "Keep company facts in global/COMPANY.md and personal preferences in USER.md / MEMORY.md.",
-      "Once company context and working style are confirmed, call `assistant_profile` with " +
-        "`action: \"complete\"` to retire onboarding.",
+      "Always answer the user's immediate request with a concrete deliverable or draft FIRST (zero-OAuth tasks such as reply drafts, invoice extraction, or quotes before any account setup).",
+      "When helpful to the owner's stated workflow, proactively guide or stage at most 1–2 relevant host action cards (such as installing a built-in workspace app, proposing a specialist hire, creating follow-up tickets, or staging a concise `global/COMPANY.md` draft for approval) rather than asking interview-only questions.",
+      "Do NOT push external OAuth or messaging account connections (`connect_ref`) on turn 0 before delivering value — surface an optional connect suggestion only contextually after a draft/result is ready and the owner wants live sending or syncing.",
+      "Ask at most ONE light question per turn if `global/COMPANY.md` is missing or sparse, keep company facts in `global/COMPANY.md` (`global/SOUL.md` if norms were agreed) and personal preferences in USER.md / MEMORY.md, and call `assistant_profile` with `action: \"complete\"` once confirmed.",
     ];
   }
   if (kind === "member") {
