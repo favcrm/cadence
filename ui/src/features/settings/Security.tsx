@@ -29,12 +29,24 @@ type RequiredWorkspace = {
   enforcementStartsAt?: string | null;
 };
 
+export type UserPasskey = {
+  credentialId: string;
+  label: string;
+  deviceType: string | null;
+  backedUp: boolean | null;
+  transports: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+
 export type AccountSecurityState = {
   email: string;
   hasPassword: boolean;
   twoFactorEnabled: boolean;
   backupCodesRemaining: number;
   requiredByWorkspaces: RequiredWorkspace[];
+  passkeys: UserPasskey[];
+  passkeyRegisterUrl: string | null;
 };
 
 type TwoFactorSetup = { totpURI: string; backupCodes: string[] };
@@ -111,6 +123,58 @@ function parseRequiredWorkspaces(raw: unknown): RequiredWorkspace[] {
   return out;
 }
 
+function parsePasskeys(raw: unknown): UserPasskey[] {
+  if (!Array.isArray(raw)) return [];
+  const out: UserPasskey[] = [];
+  for (const entry of raw) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.credentialId !== "string" ||
+      !entry.credentialId ||
+      typeof entry.label !== "string" ||
+      typeof entry.createdAt !== "string"
+    ) {
+      continue;
+    }
+    const transports = Array.isArray(entry.transports)
+      ? entry.transports.filter((item): item is string => typeof item === "string")
+      : [];
+    out.push({
+      credentialId: entry.credentialId,
+      label: entry.label,
+      deviceType: typeof entry.deviceType === "string" ? entry.deviceType : null,
+      backedUp: typeof entry.backedUp === "boolean" ? entry.backedUp : null,
+      transports,
+      createdAt: entry.createdAt,
+      lastUsedAt: typeof entry.lastUsedAt === "string" ? entry.lastUsedAt : null,
+    });
+  }
+  return out;
+}
+
+function parseSafeRegisterUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === "https:") return parsed.href;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    ) {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function formatMetaDate(iso: string | null): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms).toLocaleDateString() : iso;
+}
+
 function parseSecurityState(payload: unknown): AccountSecurityState {
   if (
     !isRecord(payload) ||
@@ -128,6 +192,8 @@ function parseSecurityState(payload: unknown): AccountSecurityState {
     twoFactorEnabled: payload.twoFactorEnabled,
     backupCodesRemaining: payload.backupCodesRemaining,
     requiredByWorkspaces,
+    passkeys: parsePasskeys(payload.passkeys),
+    passkeyRegisterUrl: parseSafeRegisterUrl(payload.passkeyRegisterUrl),
   };
 }
 
@@ -150,6 +216,8 @@ function translateSecurityError(error: unknown, t: Translate, fallback: string):
       return t("Two-factor setup expired. Start again.");
     case "two_factor_required_by_org":
       return t("Two-factor authentication is required by workspace policy and cannot be disabled.");
+    case "not_found":
+      return t("That passkey was already removed.");
     case "rate_limited":
       return t("Too many attempts. Please wait a moment and try again.");
     case "account_temporarily_locked":
@@ -279,6 +347,10 @@ export default function Security({
   const [revealedCodes, setRevealedCodes] = useState<string[] | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<"secret" | "codes" | null>(null);
 
+  // Passkeys state
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [passkeyError, setPasskeyError] = useState<string | null>(null);
+
   // Workspace 2FA policy state (owners only)
   const [orgPolicy, setOrgPolicy] = useState<OrgAuthPolicyDetail | null>(null);
 
@@ -314,6 +386,8 @@ export default function Security({
     setVerifyCode("");
     setRevealedCodes(null);
     setCopiedTarget(null);
+    setRevokingId(null);
+    setPasskeyError(null);
   }, []);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -351,6 +425,17 @@ export default function Security({
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("passkey") !== "added") return;
+    params.delete("passkey");
+    const nextSearch = params.toString();
+    const cleaned = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history?.replaceState?.(null, "", cleaned);
+    showToast("ok", tRef.current("Passkey registered."));
+  }, [showToast]);
 
   useEffect(() => {
     return onPrivateSessionReset(() => {
@@ -595,9 +680,41 @@ export default function Security({
     }
   };
 
+  const submitRemovePasskey = async (credentialId: string) => {
+    if (!state || revokingId !== null) return;
+    setRevokingId(credentialId);
+    setPasskeyError(null);
+    try {
+      await postSecurity("/api/account/security/passkeys/revoke", { credentialId });
+      setState((prev) =>
+        prev
+          ? { ...prev, passkeys: prev.passkeys.filter((item) => item.credentialId !== credentialId) }
+          : prev,
+      );
+      showToast("ok", t("Passkey removed."));
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.code === "two_factor_required_by_org") {
+        setPasskeyError(
+          t(
+            "At least one passkey or authenticator app is required by workspace policy before removing this passkey.",
+          ),
+        );
+      } else {
+        setPasskeyError(translateSecurityError(failure, t, "Could not remove passkey."));
+      }
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
   const qrMatrix = setup ? encodeQrMatrix(setup.totpURI) : null;
   const manualSecret = setup ? extractSecret(setup.totpURI) : "";
+  const passkeys = state?.passkeys ?? [];
+  const passkeyCount = passkeys.length;
   const orgLocked = (state?.requiredByWorkspaces.length ?? 0) > 0;
+  const hasMfaFactor = Boolean(state?.twoFactorEnabled || passkeyCount > 0);
+  const tfaDisableLocked = orgLocked && passkeyCount === 0;
+  const passkeyRemoveLocked = orgLocked && !state?.twoFactorEnabled && passkeyCount <= 1;
   const requiredNames = state?.requiredByWorkspaces.map((w) => w.name || w.id).join(", ") ?? "";
   const graceFutureMs = (state?.requiredByWorkspaces ?? []).flatMap((w) => {
     const ms = parseFutureMs(w.enforcementStartsAt);
@@ -614,7 +731,7 @@ export default function Security({
       <header>
         <h1 className="text-section font-semibold text-ink-100">{t("Security")}</h1>
         <p className="mt-1 text-secondary text-ink-400">
-          {t("Manage your password and two-factor authentication.")}
+          {t("Manage your password, passkeys, and two-factor authentication.")}
         </p>
       </header>
 
@@ -804,6 +921,90 @@ export default function Security({
             )}
           </section>
 
+          <section className="security-section" aria-labelledby={`${id}-passkeys`}>
+            <div className="security-row-head">
+              <div className="security-row-meta">
+                <h2 id={`${id}-passkeys`} className="text-cardtitle font-medium text-ink-100">
+                  {t("Passkeys")}
+                </h2>
+                <div className="security-status-line">
+                  <span className={`security-chip ${passkeyCount > 0 ? "security-chip-ok" : ""}`}>
+                    {passkeyCount === 0
+                      ? t("None registered")
+                      : passkeyCount === 1
+                        ? t("1 registered")
+                        : formatTemplate(t("{count} registered"), {
+                            "{count}": String(passkeyCount),
+                          })}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-label leading-relaxed text-ink-400">
+                  {t("Sign in faster with Face ID, Touch ID, or a hardware security key.")}
+                </p>
+              </div>
+              {state.passkeyRegisterUrl && (
+                <a
+                  href={state.passkeyRegisterUrl}
+                  className={passkeyCount === 0 ? "btn btn-primary" : "btn"}
+                >
+                  <span className="btn-label">{t("Add passkey")}</span>
+                </a>
+              )}
+            </div>
+
+            {passkeyError && (
+              <p role="alert" className="security-error mt-3">
+                {passkeyError}
+              </p>
+            )}
+
+            {passkeys.length > 0 && (
+              <ul className="security-passkey-list">
+                {passkeys.map((item) => (
+                  <li key={item.credentialId} className="security-passkey-item">
+                    <div className="security-row-meta">
+                      <div className="security-status-line">
+                        <span className="text-secondary font-medium text-ink-100">{item.label}</span>
+                        {item.backedUp !== null && (
+                          <span className="security-chip">
+                            {t(item.backedUp ? "Synced" : "This device")}
+                          </span>
+                        )}
+                      </div>
+                      <p className="security-passkey-meta">
+                        {formatTemplate(t("Added {date}"), {
+                          "{date}": formatMetaDate(item.createdAt),
+                        })}
+                        {item.lastUsedAt
+                          ? ` · ${formatTemplate(t("Last used {date}"), {
+                              "{date}": formatMetaDate(item.lastUsedAt),
+                            })}`
+                          : ""}
+                      </p>
+                    </div>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      disabled={passkeyRemoveLocked || revokingId !== null}
+                      loading={revokingId === item.credentialId}
+                      onClick={() => void submitRemovePasskey(item.credentialId)}
+                    >
+                      {t("Remove")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {passkeyRemoveLocked && passkeys.length > 0 && (
+              <p className="mt-2 text-label text-ink-400">
+                {t(
+                  "Keep a passkey registered or enable an authenticator app while workspace policy requires two-factor authentication.",
+                )}
+              </p>
+            )}
+          </section>
+
           <section className="security-section" aria-labelledby={`${id}-tfa`}>
             <div className="security-row-head">
               <div className="security-row-meta">
@@ -827,14 +1028,14 @@ export default function Security({
                 <p className="mt-1.5 text-label leading-relaxed text-ink-400">
                   {t("Require a 6-digit code from your authenticator app when signing in.")}
                 </p>
-                {orgLocked && (
+                {tfaDisableLocked && (
                   <p className="mt-1.5 text-label text-ink-300">
                     {formatTemplate(t("Required by workspace policy ({names})."), {
                       "{names}": requiredNames,
                     })}
                   </p>
                 )}
-                {!state.twoFactorEnabled && orgLocked && (
+                {!hasMfaFactor && orgLocked && (
                   <div role="status" className="security-banner security-banner-warn">
                     {earliestGraceDate && graceWorkspaceNames
                       ? formatTemplate(
@@ -886,16 +1087,16 @@ export default function Security({
                   </Button>
                   <Button
                     variant="danger"
-                    disabled={orgLocked}
+                    disabled={tfaDisableLocked}
                     title={
-                      orgLocked
+                      tfaDisableLocked
                         ? formatTemplate(t("Required by workspace policy ({names})."), {
                             "{names}": requiredNames,
                           })
                         : undefined
                     }
                     onClick={() => {
-                      if (orgLocked) return;
+                      if (tfaDisableLocked) return;
                       setTfaError(null);
                       setRevealedCodes(null);
                       setTfaPassword("");
