@@ -54,6 +54,12 @@ export default function HomeWhatsAppPairCard({
     if (defaultOpen) setExpanded(true);
   }, [defaultOpen]);
 
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
   const pollActive =
     viewerRole === "owner" &&
     linked?.available === true &&
@@ -220,11 +226,14 @@ export default function HomeWhatsAppPairCard({
                     <Button
                       size="sm"
                       onClick={() => {
-                        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-                          void navigator.clipboard.writeText(linked.pairing_code ?? "");
+                        const code = linked.pairing_code ?? "";
+                        if (!code || typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+                          return;
                         }
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1800);
+                        void navigator.clipboard.writeText(code).then(
+                          () => setCopied(true),
+                          () => setCopied(false),
+                        );
                       }}
                     >
                       {copied ? t("Copied") : t("Copy code")}

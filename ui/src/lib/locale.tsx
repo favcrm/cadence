@@ -6867,6 +6867,7 @@ Object.assign(zhTW, {
   "Link WhatsApp": "連結 WhatsApp",
   "WhatsApp pairing method": "WhatsApp 配對方式",
   "Phone code (mobile best)": "電話配對碼（手機推薦）",
+  "Phone number code (mobile best)": "電話號碼配對碼（手機推薦）",
   "QR code (desktop)": "二維碼（電腦適用）",
   "QR code (desktop scan)": "二維碼（電腦掃描）",
   "WhatsApp phone number": "WhatsApp 電話號碼",

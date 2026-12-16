@@ -291,6 +291,12 @@ export default function WhatsAppSettingsPanel({
   const [pairError, setPairError] = useState<string | null>(null);
   const [copiedPairCode, setCopiedPairCode] = useState(false);
 
+  useEffect(() => {
+    if (!copiedPairCode) return;
+    const timer = window.setTimeout(() => setCopiedPairCode(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedPairCode]);
+
   const unsupportedRef = useRef(onUnsupported);
   unsupportedRef.current = onUnsupported;
   const changedRef = useRef(onSettingsChanged);
@@ -1018,11 +1024,13 @@ export default function WhatsAppSettingsPanel({
                   <Button
                     size="sm"
                     onClick={() => {
-                      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-                        void navigator.clipboard.writeText(pairingCodeValue);
+                      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+                        return;
                       }
-                      setCopiedPairCode(true);
-                      setTimeout(() => setCopiedPairCode(false), 1800);
+                      void navigator.clipboard.writeText(pairingCodeValue).then(
+                        () => setCopiedPairCode(true),
+                        () => setCopiedPairCode(false),
+                      );
                     }}
                   >
                     {copiedPairCode ? t("Copied") : t("Copy code")}
