@@ -1500,6 +1500,11 @@ async function main(): Promise<void> {
     if (!day || day.disabled) throw new Error("the edited repeat day must remain selectable for reconciliation");
     await React.act(async () => { day.click(); });
     await reminderButton("Repeat reminder", card);
+    // The repeat key is hashed asynchronously, outside React's click transaction.
+    await waitForDom(() => assert(
+      card.querySelector('[data-reminder-controls] > p:is([role="alert"], [role="status"])'),
+      "repeat reminder reports a refusal, validation error or scheduling outcome",
+    ), 2000);
   };
   loseRepeatReply = true;
   await repeatOnEditedDay(posted);
