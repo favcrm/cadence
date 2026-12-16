@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import Button from "../../ui/Button";
 import Link from "../../ui/Link";
 import {
@@ -12,13 +12,15 @@ import {
 } from "../../ui/icons";
 import { ApiError } from "../../lib/apiError";
 import { useTranslate } from "../../lib/locale";
-import { encodeQrMatrix, qrSvgPath } from "../settings/qrCode";
+import { encodeQrMatrix } from "../settings/qrCode";
+import WhatsAppQrSvg from "./WhatsAppQrSvg";
 import {
   WhatsAppActionUncertainError,
   isWhatsAppSettingsUnsupported,
   markWhatsAppSettingsUnsupported,
   readLinkedWhatsAppStatus,
   readWhatsAppSettings,
+  requestLinkedWhatsAppPairingCode,
   resetLinkedConversations,
   runLinkedWhatsAppAction,
   runOfficialWhatsAppAction,
@@ -283,6 +285,18 @@ export default function WhatsAppSettingsPanel({
   const [otpNowMs, setOtpNowMs] = useState(() => Date.now());
   const resetOtpInputRef = useRef<HTMLInputElement | null>(null);
   const pendingOtpRefocusRef = useRef(false);
+  const [pairMethod, setPairMethod] = useState<"code" | "qr">(() =>
+    typeof window !== "undefined" && window.innerWidth < 640 ? "code" : "qr",
+  );
+  const [pairPhone, setPairPhone] = useState("");
+  const [pairError, setPairError] = useState<string | null>(null);
+  const [copiedPairCode, setCopiedPairCode] = useState(false);
+
+  useEffect(() => {
+    if (!copiedPairCode) return;
+    const timer = window.setTimeout(() => setCopiedPairCode(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedPairCode]);
 
   const unsupportedRef = useRef(onUnsupported);
   unsupportedRef.current = onUnsupported;
@@ -418,6 +432,9 @@ export default function WhatsAppSettingsPanel({
       const prevState = prevLinkedStateRef.current;
       const nextState = nextLinked.available ? effectiveLinkedState(nextLinked) : null;
       if (nextState !== null) {
+        if (nextLinked.available && nextLinked.pairing_code) {
+          setPairMethod("code");
+        }
         if (prevState === "pairing" && nextState === "connecting") {
           setJustScanned(true);
         } else if (nextState === "pairing" || nextState === "connected" || nextState === "idle" || nextState === "stopped") {
@@ -649,6 +666,7 @@ export default function WhatsAppSettingsPanel({
     if (!snapshot || snapshot.viewer_role !== "owner") return;
     setBusyAction(`linked:${action}`);
     setActionError(null);
+    setPairError(null);
     setStatusNotice(null);
     try {
       const nextLinked = await runLinkedWhatsAppAction(installId, action);
@@ -665,6 +683,34 @@ export default function WhatsAppSettingsPanel({
         setLinkedConfirm(null);
       } else {
         setActionError(formatError(err, t, "Could not update Linked WhatsApp device."));
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRequestPairCode = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!snapshot || snapshot.viewer_role !== "owner") return;
+    setBusyAction("linked:pair-code");
+    setActionError(null);
+    setPairError(null);
+    setCopiedPairCode(false);
+    setStatusNotice(null);
+    try {
+      const nextLinked = await requestLinkedWhatsAppPairingCode(installId, pairPhone);
+      setLinkedUncertain(false);
+      setLinkedConfirm(null);
+      setPollErrorCount(0);
+      setJustScanned(false);
+      setPairMethod("code");
+      applyLinkedUpdate(nextLinked);
+      changedRef.current?.();
+    } catch (err) {
+      if (err instanceof WhatsAppActionUncertainError) {
+        setLinkedUncertain(true);
+      } else {
+        setPairError(formatError(err, t, "Could not generate WhatsApp pairing code."));
       }
     } finally {
       setBusyAction(null);
@@ -909,6 +955,100 @@ export default function WhatsAppSettingsPanel({
       : null;
   const qrMatrix = qrString ? encodeQrMatrix(qrString, { ecLevel: "L" }) : null;
   const effectiveState = effectiveLinkedState(snapshot.linked);
+  const pairingCodeValue =
+    isOwner &&
+    snapshot.linked.available &&
+    snapshot.linked.granted &&
+    snapshot.linked.state === "pairing" &&
+    snapshot.linked.pairing_code
+      ? snapshot.linked.pairing_code
+      : null;
+  const renderPairMethodSection = () => {
+    if (!isOwner) return null;
+    return (
+      <div className="wa-pair-method-wrap">
+        <div className="wa-pair-tabs" role="tablist" aria-label={t("WhatsApp pairing method")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pairMethod === "code"}
+            className={pairMethod === "code" ? "wa-pair-tab is-active" : "wa-pair-tab"}
+            onClick={() => setPairMethod("code")}
+          >
+            {t("Phone number code (mobile best)")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pairMethod === "qr"}
+            className={pairMethod === "qr" ? "wa-pair-tab is-active" : "wa-pair-tab"}
+            onClick={() => setPairMethod("qr")}
+          >
+            {t("QR code (desktop scan)")}
+          </button>
+        </div>
+        {pairMethod === "code" ? (
+          <div className="wa-pair-code-panel">
+            <form noValidate className="wa-pair-form" onSubmit={(e) => void handleRequestPairCode(e)}>
+              <input
+                type="tel"
+                className="wa-pair-input"
+                value={pairPhone}
+                onChange={(event) => setPairPhone(event.target.value)}
+                placeholder="+852 9123 4567"
+                aria-label={t("WhatsApp phone number")}
+                disabled={busy}
+              />
+              <Button
+                type="submit"
+                variant="primary"
+                loading={busyAction === "linked:pair-code"}
+                disabled={busy}
+              >
+                {t("Get 8-digit code")}
+              </Button>
+            </form>
+            {pairError ? (
+              <div className="wa-notice bad" role="alert">
+                <div className="wa-notice-body">
+                  <IconWarning size={14} />
+                  <div>
+                    <p>{pairError}</p>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+            {pairingCodeValue ? (
+              <div className="wa-pair-code-box" role="status">
+                <div className="wa-pair-code-row">
+                  <code className="wa-pair-code-val">{pairingCodeValue}</code>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+                        return;
+                      }
+                      void navigator.clipboard.writeText(pairingCodeValue).then(
+                        () => setCopiedPairCode(true),
+                        () => setCopiedPairCode(false),
+                      );
+                    }}
+                  >
+                    {copiedPairCode ? t("Copied") : t("Copy code")}
+                  </Button>
+                </div>
+                <ol className="wa-pair-steps">
+                  <li>{t("Open WhatsApp → Settings → Linked Devices → Link a Device.")}</li>
+                  <li>{t("Tap 'Link with phone number instead' at the bottom.")}</li>
+                  <li>{t("Enter the 8-digit code above to finish linking.")}</li>
+                </ol>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
   const failureHint =
     isOwner && snapshot.linked.available
       ? linkedFailureHint(snapshot.linked.last_failure_reason, t)
@@ -1287,12 +1427,13 @@ export default function WhatsAppSettingsPanel({
                   <strong>{t("No device linked yet")}</strong>
                   <p>
                     {t(
-                      "Link your WhatsApp phone with a QR code to handle Inbox messages directly in Cadence.",
+                      "Link directly on your phone with an 8-digit code or scan a QR code to handle Inbox messages in Cadence.",
                     )}
                   </p>
                 </div>
               </div>
-              {isOwner ? (
+              {renderPairMethodSection()}
+              {isOwner && pairMethod === "qr" ? (
                 <div className="wa-card-footer">
                   <div className="wa-card-footer-left">
                     <Button
@@ -1357,132 +1498,146 @@ export default function WhatsAppSettingsPanel({
                   <p>{t("Only workspace owners can pair devices or change connection settings.")}</p>
                 </div>
               </div>
-            ) : !qrMatrix ? (
-              <>
-                <div className="wa-notice warn">
-                  <div className="wa-notice-body">
-                    <IconWarning size={15} />
-                    <div>
-                      <strong>{t("QR code is preparing or expired")}</strong>
-                      <p>{t("Refresh or generate a new QR code to continue linking your phone.")}</p>
-                    </div>
-                  </div>
-                </div>
-                <div className="wa-card-footer">
-                  <div className="wa-card-footer-left">
-                    <Button
-                      variant="primary"
-                      icon={<IconRefresh size={13} />}
-                      loading={busyAction === "recheck"}
-                      disabled={busy}
-                      onClick={() => void handleRecheck()}
-                    >
-                      {t("Refresh")}
-                    </Button>
-                    <Button
-                      loading={busyAction === "linked:relink"}
-                      disabled={busy}
-                      onClick={() => void handleLinkedRelink()}
-                    >
-                      {t("Generate new QR")}
-                    </Button>
-                  </div>
-                  <div className="wa-card-footer-right">
-                    <Button
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => void handleLinkedMutation("stop")}
-                    >
-                      {t("Cancel")}
-                    </Button>
-                  </div>
-                </div>
-              </>
             ) : (
               <>
-                {failureHint ? (
-                  <div className="wa-notice warn" role="status">
-                    <div className="wa-notice-body">
-                      <IconWarning size={15} />
-                      <div>
-                        <p>{failureHint}</p>
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-                <div className="wa-qr-panel">
-                  <div className="wa-qr-box">
-                    <div className="wa-qr-wrap">
-                      <svg
-                        viewBox={`-4 -4 ${qrMatrix.size + 8} ${qrMatrix.size + 8}`}
-                        width={256}
-                        height={256}
-                        role="img"
-                        aria-label={t("WhatsApp pairing QR code")}
-                      >
-                        <rect
-                          x={-4}
-                          y={-4}
-                          width={qrMatrix.size + 8}
-                          height={qrMatrix.size + 8}
-                          fill="#ffffff"
-                        />
-                        <path d={qrSvgPath(qrMatrix)} fill="#000000" />
-                      </svg>
-                    </div>
-                    <div className="wa-qr-meta">
-                      <span className="wa-qr-live">
-                        <span className="wa-pulse" aria-hidden="true" />
-                        <span>
-                          {pollErrorCount >= 2
-                            ? t("Status check delayed — retrying…")
-                            : snapshot.linked.qr_seq
-                              ? t("Live · QR #{n}").replace("{n}", () =>
-                                  String(snapshot.linked.available ? (snapshot.linked.qr_seq ?? 1) : 1),
-                                )
-                              : t("Live · waiting for scan")}
-                        </span>
-                      </span>
+                {renderPairMethodSection()}
+                {pairMethod === "code" ? (
+                  <div className="wa-card-footer">
+                    <div className="wa-card-footer-left">
                       <Button
                         size="sm"
                         variant="ghost"
                         icon={<IconRefresh size={12} />}
+                        loading={busyAction === "recheck"}
                         disabled={busy}
                         onClick={() => void handleRecheck()}
                       >
                         {t("Refresh")}
                       </Button>
                     </div>
+                    <div className="wa-card-footer-right">
+                      <Button
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => void handleLinkedMutation("stop")}
+                      >
+                        {t("Cancel")}
+                      </Button>
+                    </div>
                   </div>
-                  <div className="wa-qr-steps">
-                    <strong>{t("Scan with WhatsApp")}</strong>
-                    <ol>
-                      <li>{t("Open WhatsApp on your phone.")}</li>
-                      <li>{t("Go to Settings → Linked Devices → Link a Device.")}</li>
-                      <li>{t("Point your camera at this QR code.")}</li>
-                    </ol>
-                  </div>
-                </div>
-                <div className="wa-card-footer">
-                  <div className="wa-card-footer-left">
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setLinkedConfirm("relink")}
-                    >
-                      {t("Generate new QR")}
-                    </Button>
-                  </div>
-                  <div className="wa-card-footer-right">
-                    <Button
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => void handleLinkedMutation("stop")}
-                    >
-                      {t("Cancel")}
-                    </Button>
-                  </div>
-                </div>
+                ) : !qrMatrix ? (
+                  <>
+                    <div className="wa-notice warn">
+                      <div className="wa-notice-body">
+                        <IconWarning size={15} />
+                        <div>
+                          <strong>{t("QR code is preparing or expired")}</strong>
+                          <p>{t("Refresh or generate a new QR code to continue linking your phone.")}</p>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="wa-card-footer">
+                      <div className="wa-card-footer-left">
+                        <Button
+                          variant="primary"
+                          icon={<IconRefresh size={13} />}
+                          loading={busyAction === "recheck"}
+                          disabled={busy}
+                          onClick={() => void handleRecheck()}
+                        >
+                          {t("Refresh")}
+                        </Button>
+                        <Button
+                          loading={busyAction === "linked:relink"}
+                          disabled={busy}
+                          onClick={() => void handleLinkedRelink()}
+                        >
+                          {t("Generate new QR")}
+                        </Button>
+                      </div>
+                      <div className="wa-card-footer-right">
+                        <Button
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void handleLinkedMutation("stop")}
+                        >
+                          {t("Cancel")}
+                        </Button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {failureHint ? (
+                      <div className="wa-notice warn" role="status">
+                        <div className="wa-notice-body">
+                          <IconWarning size={15} />
+                          <div>
+                            <p>{failureHint}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+                    <div className="wa-qr-panel">
+                      <div className="wa-qr-box">
+                        <div className="wa-qr-wrap">
+                          <WhatsAppQrSvg matrix={qrMatrix} size={256} label={t("WhatsApp pairing QR code")} />
+                        </div>
+                        <div className="wa-qr-meta">
+                          <span className="wa-qr-live">
+                            <span className="wa-pulse" aria-hidden="true" />
+                            <span>
+                              {pollErrorCount >= 2
+                                ? t("Status check delayed — retrying…")
+                                : snapshot.linked.qr_seq
+                                  ? t("Live · QR #{n}").replace("{n}", () =>
+                                      String(snapshot.linked.available ? (snapshot.linked.qr_seq ?? 1) : 1),
+                                    )
+                                  : t("Live · waiting for scan")}
+                            </span>
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<IconRefresh size={12} />}
+                            disabled={busy}
+                            onClick={() => void handleRecheck()}
+                          >
+                            {t("Refresh")}
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="wa-qr-steps">
+                        <strong>{t("Scan with WhatsApp")}</strong>
+                        <ol>
+                          <li>{t("Open WhatsApp on your phone.")}</li>
+                          <li>{t("Go to Settings → Linked Devices → Link a Device.")}</li>
+                          <li>{t("Point your camera at this QR code.")}</li>
+                        </ol>
+                      </div>
+                    </div>
+                    <div className="wa-card-footer">
+                      <div className="wa-card-footer-left">
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => setLinkedConfirm("relink")}
+                        >
+                          {t("Generate new QR")}
+                        </Button>
+                      </div>
+                      <div className="wa-card-footer-right">
+                        <Button
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void handleLinkedMutation("stop")}
+                        >
+                          {t("Cancel")}
+                        </Button>
+                      </div>
+                    </div>
+                  </>
+                )}
               </>
             )
           ) : effectiveState === "stopped" ? (
