@@ -55,11 +55,13 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install pdftotext (poppler-utils) for the PDF attachment tests
-        run: |
+        run: &install-pdftotext |
           set -euo pipefail
           if ! command -v pdftotext >/dev/null 2>&1; then
-            sudo -n apt-get update
-            sudo -n apt-get install -y --no-install-recommends poppler-utils
+            # Poppler is in Ubuntu. Unrelated vendor repos on the runner can fail update.
+            ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo -n apt-get "${ubuntu[@]}" update
+            sudo -n apt-get "${ubuntu[@]}" install -y --no-install-recommends poppler-utils
           fi
           pdftotext -v
       - run: scripts/ci-rust-toolchain --profile minimal
@@ -182,13 +184,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install pdftotext for PDF attachment tests
-        run: |
-          set -euo pipefail
-          if ! command -v pdftotext >/dev/null 2>&1; then
-            sudo -n apt-get update
-            sudo -n apt-get install -y --no-install-recommends poppler-utils
-          fi
-          pdftotext -v
+        run: *install-pdftotext
       - run: scripts/ci-rust-toolchain --profile minimal
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         if: matrix.group == 'logic'
