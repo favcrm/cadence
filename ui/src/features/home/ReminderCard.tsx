@@ -321,7 +321,9 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
                 id={`${fieldId}-date`}
                 mode="date"
                 required
-                minTodayInZone={draft.timezone}
+                timeZone={draft.timezone}
+                // Replaying a lost repeat response can require reselecting an elapsed day.
+                disablePast={!draftRepeat}
                 value={draft.at.slice(0, 10)}
                 onChange={(day) => setDraft({ ...draft, at: day + draft.at.slice(10) })}
               />

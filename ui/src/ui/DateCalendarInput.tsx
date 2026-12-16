@@ -30,8 +30,9 @@ export type DateCalendarInputProps = {
   mode: DateCalendarMode;
   value: string;
   onChange: (value: string) => void;
-  /** Limit reminders to today or later in their zone, independently of literal form bounds. */
-  minTodayInZone?: string;
+  /** Interpret Today and Tomorrow in the schedule's zone, not the device's. */
+  timeZone?: string;
+  disablePast?: boolean;
   required?: boolean;
   min?: string;
   max?: string;
@@ -64,7 +65,8 @@ export function DateCalendarInput({
   value,
   onChange,
   required = false,
-  minTodayInZone,
+  timeZone,
+  disablePast = false,
   min: lowerBound,
   max,
   disabled = false,
@@ -83,8 +85,8 @@ export function DateCalendarInput({
 
   const parts = useMemo(() => parseDateTimeParts(value, mode), [value, mode]);
   const [today, setToday] = useState(todayIsoDate);
-  const readToday = () => (minTodayInZone && clockInZone(Date.now() / 1000, minTodayInZone)?.day) || todayIsoDate();
-  const minimum = (day: string) => minTodayInZone && (!lowerBound || day > lowerBound) ? day : lowerBound;
+  const readToday = () => (timeZone && clockInZone(Date.now() / 1000, timeZone)?.day) || todayIsoDate();
+  const minimum = (day: string) => disablePast && (!lowerBound || day > lowerBound) ? day : lowerBound;
   const min = minimum(today);
   const [cursor, setCursor] = useState(parts.date || today);
   const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>(() => parseIsoDate(cursor)!);
