@@ -78,6 +78,7 @@ import {
 import { composerDraftState, requestComposerFocus, setComposerDraft } from "../app-shell/chat/composerStore";
 import { usePendingPermissionRequest } from "../app-shell/chat/usePendingApproval";
 import PrivateAppReviewCards from "./PrivateAppReviewCards";
+import { PrivateRemindersContext, reminderDeliveryVersions } from "./ReminderCard";
 import { noteHomeSeen } from "../app-shell/chat/homeUnread";
 import { earlierStep, useThreadStream, type StreamLink } from "../app-shell/chat/conversationThread";
 import { useConversationPreview } from "../app-shell/chat/conversationPreview";
@@ -1000,7 +1001,6 @@ function MasterHome({
     [modelState.offered, wikiEnabled],
   );
   const showToolApprovals = hosted === true && decisions;
-  const items = useMemo(() => threadItems(thread.data, showToolApprovals), [thread.data, showToolApprovals]);
   const loaded = thread.data !== null;
   // The seq watermark for the enter animation: items at or below the mount
   // tail are history and render still; only what lands after rises in. Set
@@ -1011,8 +1011,8 @@ function MasterHome({
   }
   const moreBefore = thread.data?.moreBefore === true;
   // The default master-state response already resolves Home before its first
-  // transcript exists. Keep that server-issued binding when the empty thread
-  // (or its first streamed entries) does not carry a thread ID yet.
+  // transcript exists. Seed only an empty thread: a projection cannot prove
+  // the origin of previously loaded entries that lack a conversation ID.
   const homeProjection = master.status === "ok" ? master.data?.actor_identity : null;
   const homeConversation = thread.data?.conversation
     ?? (homeProjection?.scope === "personal"
@@ -1026,10 +1026,20 @@ function MasterHome({
       || resources.masterState.get().data !== master.data) return;
     // Stream admission and turn controls use the same canonical binding.
     // Never replace a transcript's ID or seed a superseded session's store.
-    resources.masterThread.mutate((current) => current.conversation === undefined
+    resources.masterThread.mutate((current) => current.conversation === undefined && !current.entries.length
       ? { ...current, conversation: homeConversation }
       : current);
   }, [homeConversation, thread.data, master.data]);
+  const pending = useMemo(() => {
+    const rows = thread.data?.pending ?? [];
+    return rows.some((p) => p.conversation !== undefined && p.conversation !== homeConversation)
+      ? rows.filter((p) => p.conversation === undefined || p.conversation === homeConversation)
+      : rows;
+  }, [thread.data?.pending, homeConversation]);
+  const items = useMemo(() => {
+    const data = thread.data;
+    return threadItems(data && pending !== data.pending ? { ...data, pending } : data, showToolApprovals);
+  }, [thread.data, pending, showToolApprovals]);
   const attachDestination: AttachDestination | undefined = loaded && !missing
     ? homeConversation ? { conversation: homeConversation } : {}
     : undefined;
@@ -1040,8 +1050,8 @@ function MasterHome({
     canAttach && !effectiveReadOnly && homeConversation !== undefined;
 
   const masterRow = agents.data?.agents.find((a) => a.alias === MASTER);
-  const handoff = useSendHandoff(thread.data?.entries ?? [], thread.data?.pending ?? [], master);
-  const submitting = handoff !== null || (thread.data?.pending ?? []).some((p) => p.state !== "failed");
+  const handoff = useSendHandoff(thread.data?.entries ?? [], pending, master);
+  const submitting = handoff !== null || pending.some((p) => p.state !== "failed");
   const turn = turnState(master.data, masterRow, submitting);
   // The turn bar (turnBar.ts) is the same derivation Conversation uses, so
   // the two surfaces cannot disagree: Stop only for the running turn's own
@@ -1091,7 +1101,7 @@ function MasterHome({
       master: master.data,
       entries: threadEntries,
       pendingMessages: [
-        ...(thread.data?.pending ?? []).filter((p) => p.state !== "failed").map((p) => p.message),
+        ...pending.filter((p) => p.state !== "failed").map((p) => p.message),
         ...(handoff !== null ? [handoff] : []),
       ],
       awaitingApproval: permissionPending,
@@ -1241,7 +1251,7 @@ function MasterHome({
   // resumes after its last seq — never a replay of the history. On a
   // reconnect the subscription resumes with `?after=<last id>` and the
   // reducer dedupes by seq: no gaps, no repeats.
-  useThreadStream(
+  const bindingRejected = useThreadStream(
     resources.masterThread,
     `/api/threads/${MASTER}/stream`,
     loaded && !missing && (master.data === null
@@ -1336,6 +1346,19 @@ function MasterHome({
     readOnly || !!block || homeConversation === undefined ? null : sendPersonalRequest,
     !readOnly,
     personalBootstrap.identity,
+  );
+  // The owner layout also carries workspace threads. Both the default Home
+  // projection and the conversation-specific actor must attest this thread.
+  const canManageReminders = hosted === true && !effectiveReadOnly &&
+    !!viewerSub && !viewerSub.startsWith("operator-token:") &&
+    thread.status === "ok" && !missing && !bindingRejected &&
+    thread.data?.cloudWithheld == null && !thread.data?.cloudRefreshNeeded &&
+    !!thread.data?.conversation && homeProjection?.scope === "personal" &&
+    homeProjection.conversation_id === thread.data.conversation &&
+    actor.scope === "personal" && actor.read.state === "ready";
+  const reminderDeliveries = useMemo(
+    () => canManageReminders ? reminderDeliveryVersions(thread.data?.entries ?? []) : null,
+    [canManageReminders, thread.data?.entries],
   );
   // A native public board is also hosted, but its daemon returns a native
   // endpoint and no actor projection. Tenant Home needs a workspace projection
@@ -1793,6 +1816,7 @@ function MasterHome({
                 <CredentialRequestList conversationId={homeConversation} enabled={credentialRequestsEnabled} className="mx-1" />
                 <ImageConversation.Provider value={homeConversation ?? null}>
                 <AgentSurfaceScopeContext.Provider value={agentSurfaceScope}>
+                <PrivateRemindersContext.Provider value={reminderDeliveries}>
                 <ThreadList
                   items={items}
                   conversation={homeConversation ?? null}
@@ -1827,6 +1851,7 @@ function MasterHome({
                   queued={(master.data?.queue ?? []).map((q) => q.message)}
                   stale={streamReconnecting && activeTurn}
                 />
+                </PrivateRemindersContext.Provider>
                 </AgentSurfaceScopeContext.Provider>
                 </ImageConversation.Provider>
                 <PrivateAppReviewCards enabled={decisions && !effectiveReadOnly && hosted === true} revision={lastSeq(thread.data) ?? 0} />
