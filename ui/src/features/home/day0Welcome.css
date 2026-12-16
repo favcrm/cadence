@@ -53,14 +53,14 @@
 
 .day0-action-card:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--color-accent) 65%, var(--color-ink-600));
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.14);
+  box-shadow: var(--board-composer-shadow);
   transform: translateY(-1px);
 }
 
 .day0-action-card:focus-visible {
-  outline: none;
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
   border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 16%, transparent);
 }
 
 .day0-action-card:disabled {
@@ -110,6 +110,7 @@
 
 .day0-action-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
