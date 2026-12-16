@@ -513,7 +513,7 @@ async function main() {
     oldMount.unmount();
   }
 
-  // 7. Passkeys: listing, inline WebAuthn registration, revocation, cross-factor org locks, and unsupported/cancel/error states
+  // 7. Passkeys: 1-click add, quiet cancel, Added/Rename modals, Remove confirmation modal, and org 2FA policy locks
   {
     calls.length = 0;
     const secState = {
@@ -568,7 +568,7 @@ async function main() {
         const b = body as { challengeId?: string; label?: string; credential?: { id?: string } };
         const created = {
           credentialId: b.credential?.id || "cred_3",
-          label: b.label || "Passkey",
+          label: b.label || "iCloud Keychain",
           deviceType: "multiDevice",
           backedUp: true,
           transports: ["internal"],
@@ -577,6 +577,14 @@ async function main() {
         };
         secState.passkeys = [created, ...secState.passkeys];
         return json(created);
+      }
+      if (method === "POST" && path === "/api/account/security/passkeys/rename") {
+        const b = body as { credentialId?: string; label?: string };
+        secState.passkeys = secState.passkeys.map((p) =>
+          p.credentialId === b.credentialId ? { ...p, label: String(b.label || p.label) } : p,
+        );
+        const updated = secState.passkeys.find((p) => p.credentialId === b.credentialId);
+        return updated ? json(updated) : fail(404, "not_found");
       }
       if (method === "POST" && path === "/api/account/security/passkeys/revoke") {
         const b = body as { credentialId?: string };
@@ -593,7 +601,6 @@ async function main() {
     ok(mounted.host.textContent?.includes("YubiKey 5C"), "second passkey label renders");
     ok(mounted.host.textContent?.includes("This device"), "device badge renders");
 
-    // No external portal redirect anchor
     const addAnchor = Array.from(mounted.host.querySelectorAll("a")).find(
       (a) => a.textContent?.trim() === "Add passkey",
     );
@@ -612,7 +619,7 @@ async function main() {
       "shows unsupported browser alert when PublicKeyCredential is missing",
     );
 
-    // Enable mocked WebAuthn and test cancelled ceremony, server error, and full inline registration
+    // Enable mocked WebAuthn and test quiet cancel, server error, and 1-click add -> Added modal
     let nextCredOutcome: "ok" | "cancel" = "cancel";
     Object.defineProperty(globalThis, "PublicKeyCredential", {
       value: function PublicKeyCredential() {},
@@ -649,54 +656,63 @@ async function main() {
     try {
       const addBtn = buttonByText(mounted.host, "Add passkey");
       ok(addBtn !== undefined, "Add passkey button rendered");
+
+      // 1-click Add passkey -> cancel dismisses quietly (no alert banner!)
       act(() => { addBtn.click(); });
       await flush();
-
-      const labelInput = mounted.host.querySelector("input[placeholder='e.g. MacBook Touch ID']") as HTMLInputElement | null;
-      ok(labelInput !== null, "inline passkey label input opened");
-      const registerBtn = buttonByText(mounted.host, "Register passkey");
-      ok(registerBtn !== undefined, "Register passkey submit button rendered");
-
-      // Cancel in authenticator prompt
-      act(() => { registerBtn.click(); });
-      await flush();
       ok(
-        mounted.host.textContent?.includes("Passkey creation was cancelled."),
-        "cancelled WebAuthn ceremony maps to friendly message",
+        mounted.host.querySelector('[role="alert"]') === null,
+        "cancelling OS passkey prompt dismisses quietly without an error alert",
       );
 
       // Server error mapping (passkey_already_registered)
       nextCredOutcome = "ok";
       nextVerifyError = { status: 409, code: "passkey_already_registered" };
-      act(() => { registerBtn.click(); });
+      act(() => { addBtn.click(); });
       await flush();
       ok(
         mounted.host.textContent?.includes("That passkey is already registered to your account."),
         "maps passkey_already_registered error code",
       );
 
-      // Successful inline passkey registration with custom label
-      setInput(labelInput, "Office Key");
-      act(() => { registerBtn.click(); });
+      // Successful 1-click registration -> AAGUID auto-named ("iCloud Keychain") + Passkey added modal
+      act(() => { addBtn.click(); });
       await flush();
 
       const optCall = calls.find((c) => c.path === "/api/account/security/passkeys/register/options");
       const verifyCall = calls.filter((c) => c.path === "/api/account/security/passkeys/register/verify").at(-1);
-      ok(optCall !== undefined, "calls inline register/options endpoint");
+      ok(optCall !== undefined, "calls register/options immediately on Add passkey click");
       ok(optCall?.headers["X-Cadence-Board"] === "1", "register/options sends X-Cadence-Board header");
       equal(
         verifyCall?.body && {
           challengeId: (verifyCall.body as { challengeId: string }).challengeId,
-          label: (verifyCall.body as { label: string }).label,
           credId: (verifyCall.body as { credential: { id: string } }).credential.id,
         },
-        { challengeId: "chal_inline_1", label: "Office Key", credId: "cred_3" },
-        "register/verify sends challengeId, credential, and trimmed label",
+        { challengeId: "chal_inline_1", credId: "cred_3" },
+        "register/verify sends challengeId and credential cleanly",
       );
       ok(verifyCall?.headers["X-Cadence-Board"] === "1", "register/verify sends X-Cadence-Board header");
-      ok(mounted.host.textContent?.includes("Office Key"), "newly registered passkey renders in list");
+      ok(mounted.host.textContent?.includes("Passkey added"), "Passkey added modal opens");
       ok(mounted.host.textContent?.includes("3 registered"), "passkey count updates to 3 registered");
-      ok(mounted.host.textContent?.includes("Passkey registered."), "inline registration shows toast");
+
+      const addedDialog = mounted.host.querySelector('[role="dialog"]');
+      ok(addedDialog !== null, "added modal uses role=dialog");
+      const nameInput = addedDialog.querySelector("input") as HTMLInputElement | null;
+      ok(nameInput?.value === "iCloud Keychain", "Added modal prefills AAGUID-detected label");
+      setInput(nameInput, "Work MacBook Pro");
+      const saveNameBtn = buttonByText(mounted.host, "Save name");
+      ok(saveNameBtn !== undefined, "button updates to Save name when edited");
+      act(() => { saveNameBtn.click(); });
+      await flush();
+
+      const renameCall = calls.find((c) => c.path === "/api/account/security/passkeys/rename");
+      equal(
+        renameCall?.body,
+        { credentialId: "cred_3", label: "Work MacBook Pro" },
+        "Added modal rename saves via /passkeys/rename",
+      );
+      ok(mounted.host.textContent?.includes("Work MacBook Pro"), "renamed passkey renders in list");
+      ok(mounted.host.textContent?.includes("Passkey renamed."), "rename toast shown");
     } finally {
       if (prevPkc !== undefined) {
         Object.defineProperty(globalThis, "PublicKeyCredential", { value: prevPkc, configurable: true, writable: true });
@@ -706,15 +722,49 @@ async function main() {
       Object.defineProperty(globalThis, "navigator", { value: prevNav, configurable: true, writable: true });
     }
 
-    // Org requires 2FA, user has both TOTP and passkey -> TOTP Disable button is NOT locked
+    // Row Rename modal works directly too
+    const rowRenameBtn = buttonByText(mounted.host, "Rename");
+    ok(rowRenameBtn !== undefined, "row Rename button rendered");
+    act(() => { rowRenameBtn.click(); });
+    await flush();
+    const renameDialog = mounted.host.querySelector('[role="dialog"]');
+    ok(renameDialog !== null && renameDialog.textContent?.includes("Rename passkey"), "row Rename modal opens");
+    const rowInput = renameDialog.querySelector("input") as HTMLInputElement | null;
+    ok(rowInput !== null, "row Rename input exists");
+    setInput(rowInput, "Office Key");
+    const saveBtn = buttonByText(mounted.host, "Save");
+    ok(saveBtn !== undefined, "Save button rendered in Rename modal");
+    act(() => { saveBtn.click(); });
+    await flush();
+    ok(mounted.host.textContent?.includes("Office Key"), "row Rename updates label in list");
+
+    // Org requires 2FA, user has both TOTP and passkey -> TOTP Disable button stays enabled
     const tfaDisableWhilePasskeyPresent = buttonByText(mounted.host, "Disable");
     ok(tfaDisableWhilePasskeyPresent?.disabled === false, "Disable TOTP stays enabled when passkey satisfies workspace policy");
 
-    // Revoke newly added passkey -> removes row, restores 2 registered
+    // Remove button opens ConfirmDialog first (Cancel leaves row untouched; Confirm revokes)
     const firstRemove = buttonByText(mounted.host, "Remove");
     ok(firstRemove !== undefined, "Remove passkey button rendered");
     act(() => { firstRemove.click(); });
     await flush();
+    const removeDialog = mounted.host.querySelector('[role="alertdialog"]');
+    ok(removeDialog !== null, "Remove opens alertdialog confirmation modal");
+    ok(removeDialog.textContent?.includes("Office Key"), "Remove dialog names target passkey");
+    const cancelRemove = Array.from(removeDialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Cancel",
+    );
+    ok(cancelRemove !== undefined, "Remove dialog renders Cancel button");
+    act(() => { cancelRemove.click(); });
+    await flush();
+    ok(calls.every((c) => c.path !== "/api/account/security/passkeys/revoke"), "Cancel does not revoke");
+
+    act(() => { firstRemove.click(); });
+    await flush();
+    const confirmRemove = buttonByText(mounted.host, "Remove passkey");
+    ok(confirmRemove !== undefined, "Remove dialog renders Remove passkey confirm button");
+    act(() => { confirmRemove.click(); });
+    await flush();
+
     const revokeCall = calls.find((c) => c.path === "/api/account/security/passkeys/revoke");
     equal(revokeCall?.body, { credentialId: "cred_3" }, "revoke payload contains credentialId");
     ok(revokeCall?.headers["X-Cadence-Board"] === "1", "revoke sends X-Cadence-Board header");
