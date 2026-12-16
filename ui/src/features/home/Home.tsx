@@ -1012,8 +1012,8 @@ function MasterHome({
   }
   const moreBefore = thread.data?.moreBefore === true;
   // The default master-state response already resolves Home before its first
-  // transcript exists. Keep that server-issued binding when the empty thread
-  // (or its first streamed entries) does not carry a thread ID yet.
+  // transcript exists. Seed only an empty thread: a projection cannot prove
+  // the origin of previously loaded entries that lack a conversation ID.
   const homeProjection = master.status === "ok" ? master.data?.actor_identity : null;
   const homeConversation = thread.data?.conversation
     ?? (homeProjection?.scope === "personal"
@@ -1027,7 +1027,7 @@ function MasterHome({
       || resources.masterState.get().data !== master.data) return;
     // Stream admission and turn controls use the same canonical binding.
     // Never replace a transcript's ID or seed a superseded session's store.
-    resources.masterThread.mutate((current) => current.conversation === undefined
+    resources.masterThread.mutate((current) => current.conversation === undefined && !current.entries.length
       ? { ...current, conversation: homeConversation }
       : current);
   }, [homeConversation, thread.data, master.data]);
@@ -1342,7 +1342,8 @@ function MasterHome({
   // projection and the conversation-specific actor must attest this thread.
   const canManageReminders = hosted === true && !effectiveReadOnly &&
     !!viewerSub && !viewerSub.startsWith("operator-token:") &&
-    thread.status === "ok" && !missing && thread.data?.cloudWithheld == null &&
+    thread.status === "ok" && !missing && !streamReconnecting &&
+    thread.data?.cloudWithheld == null && !thread.data?.cloudRefreshNeeded &&
     !!thread.data?.conversation && homeProjection?.scope === "personal" &&
     homeProjection.conversation_id === thread.data.conversation &&
     actor.scope === "personal" && actor.read.state === "ready";

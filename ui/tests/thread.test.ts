@@ -229,6 +229,17 @@ async function main() {
     const caught = await loadThread(read, near);
     equal(calls, [`after:${10_000 - 2}`], "one forward page");
     equal([lastSeq(caught), caught.pending.length], [10_000, 1], "caught up, pending kept");
+
+    // A changed default Home can have fewer rows than the prior cursor.
+    const switched = await loadThread({
+      ...read,
+      after: async () => ({ thread: { id: "t2" }, entries: [] }),
+      tail: async () => ({ thread: { id: "t2" }, entries: [entry(1, "agent", "turn_result", "new Home")] }),
+    }, caught);
+    equal([switched.conversation, switched.entries.map((e) => e.text), switched.replySeq],
+      ["t2", ["new Home"], 1], "a switch never relabels old rows or carries the prior reply watermark");
+    const late = applyEarlier(switched, { thread: { id: "t1" }, entries: [entry(2, "agent", "turn_result", "old Home")] });
+    equal(late.entries.map((e) => e.text), ["new Home"], "an old page cannot inject another conversation's entries");
     calls.length = 0;
     const far = addPending(mergePage(null, { thread: { id: "t1" }, entries: all.slice(0, 3) }), "p", "keep me", 1);
     const reopened = await loadThread(read, far);

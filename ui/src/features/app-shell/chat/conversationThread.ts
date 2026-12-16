@@ -97,6 +97,9 @@ export function useThreadStream(
     // subscription start; a buffered frame from a replaced connection, a
     // mismatched identity snapshot or a replaced conversation fails closed.
     let accepted = false;
+    // A rejected master snapshot also disowns subsequent durable entries.
+    // Legacy streams without a projection still work until an explicit conflict.
+    let rejected = false;
     let active = true;
     // Until this subscription has been live or has failed, an open is still
     // its first attempt, not a reconnect.
@@ -123,10 +126,12 @@ export function useThreadStream(
         onLink(settled ? "reconnecting" : "connecting");
       },
       onEvent: (event) => {
+        if (!active || session !== privateSessionGeneration()) return;
+        if (rejected && event.type !== "master") return;
         if (event.type === "preview") {
           // Ephemeral by contract: it replaces the in-flight text only and
           // never enters the thread store, its seq or its reply watermark.
-          if (!accepted || session !== privateSessionGeneration()) return;
+          if (!accepted) return;
           applyPreviewFrame(previewConversation, event.data);
           return;
         }
@@ -150,10 +155,13 @@ export function useThreadStream(
               const heldConversation = data?.conversation;
               const expectedConversation = heldConversation === undefined ? previewConversation : heldConversation;
               if (typeof conversation !== "string" || conversation === "" || conversation !== expectedConversation ||
-                  (heldConversation === undefined && !accepted)) {
+                  (previewConversation !== null && conversation !== previewConversation) ||
+                  (snapshot.session != null && snapshot.session.id !== conversation) ||
+                  (heldConversation === undefined && (!accepted || data?.entries.length))) {
                 // A new app thread has no server thread id until its first
                 // message. Only the selected id, proved by this connection's
                 // session and actor identity, can bind that empty store.
+                rejected = true;
                 accepted = false;
                 setConversationPreview(previewConversation, null);
                 onLink("reconnecting");
@@ -163,6 +171,7 @@ export function useThreadStream(
               // canonical actor_identity revision; only hit GET /api/master/state
               // when the resource has not loaded yet, the frame lacks capability
               // commands, or its actor_identity disagrees with the held one.
+              rejected = false;
               const target = resources.masterConversation(conversation);
               const prev = target.get().data;
               const incomingKey = JSON.stringify(snapshot.actor_identity);
@@ -183,6 +192,7 @@ export function useThreadStream(
                 writeMasterStreamSnapshot(resources.masterState, snapshot);
               }
             } else {
+              if (rejected) return data ?? EMPTY_THREAD;
               writeMasterStreamSnapshot(resources.masterState, snapshot, { invalidateIfBare: false });
             }
             onSnapshot?.();
@@ -193,6 +203,7 @@ export function useThreadStream(
               ? { ...(data ?? EMPTY_THREAD), conversation: previewConversation }
               : data ?? EMPTY_THREAD;
           }
+          if (previewConversation !== null && data?.conversation && data.conversation !== previewConversation) return data;
           const next = reduceFrame(data, event, (entry) => {
             // Committed results and approval boundaries replace the live text
             // that came before them, even if the clear frame is lost.
