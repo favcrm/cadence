@@ -189,7 +189,7 @@ function canFocusReminder(container: HTMLElement | null): container is HTMLEleme
 }
 
 export function ReminderControls({ routine, children, onChange, startEditing = false, refreshing = false, card }: {
-  card?: { density: CardDensity; status: CardStatus };
+  card?: { density: CardDensity; status: CardStatus; checkStatus?: () => void };
   routine: Routine | null | undefined;
   children: ReactNode;
   onChange?: (routine: Routine | null, action: "edit" | "cancel" | "restore" | "repeat") => void;
@@ -253,7 +253,9 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
   const openDraft = () => {
     setDraftRepeat(completed);
     setEditSource(completed ? undefined : saved);
-    setDraft(draftSchedule(saved));
+    // A due reminder can finish mid-edit. Only the explicit Repeat action
+    // carries that unsaved draft forward; never submit it as a stale Edit.
+    setDraft(completed && draft ? draft : draftSchedule(saved));
     setError(null);
     setNotice(null);
   };
@@ -398,6 +400,7 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
         <Button type="submit" variant="primary" icon={<IconCheck />} loading={busy} disabled={locked || changedElsewhere || (!active && !completed)}>{t(completed ? "Repeat reminder" : "Save")}</Button>
       </div>
     </form>}
+    {card?.checkStatus && <button type="button" className="lnk justify-self-start" disabled={busy} onClick={card.checkStatus}>{t("Check status")}</button>}
     {error && <p role="alert" className="text-fail">{error}</p>}
     {notice && notice.state === state && <p role="status" className={card && !draftRepeat ? "sr-only" : "text-secondary text-ink-400"}>{notice.text}</p>}
   </>;
@@ -529,8 +532,10 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
     : schedule && "weekday" in schedule
       ? `${t("Weekly")} · ${t(WEEKDAYS[schedule.weekday] ?? "")} ${String(schedule.hour).padStart(2, "0")}:${String(schedule.minute).padStart(2, "0")} (${schedule.timezone})`
       : date ?? t("No upcoming occurrence");
+  const canCheck = state === "posting" || (state === "scheduled" && nextDue != null && nextDue > 0 && nextDue * 1000 <= Date.now())
+    || (lookup && routine && !schedule);
   return <ReminderControls
-    card={{ density, status: { text: t(label), tone: tone === "ink" ? "muted" : tone } }}
+    card={{ density, status: { text: t(label), tone: tone === "ink" ? "muted" : tone }, checkStatus: canCheck ? recheck : undefined }}
     refreshing={!lookup}
     routine={routine}
     onChange={recheck}
@@ -549,8 +554,6 @@ function ReceiptCard({ receipt, density }: { receipt: Receipt; density: CardDens
     {state === "waiting" && receipt.already_at_target && when?.issueId === receipt.when?.issueId &&
       when?.toStatus === receipt.when?.toStatus && <p>{t("Already at this status. The reminder waits for the next change into it.")}</p>}
     {routine && !routine.reminder_schedule && <p>{t("Reminder management is unavailable.")}</p>}
-    {(state === "posting" || (state === "scheduled" && nextDue != null && nextDue > 0 && nextDue * 1000 <= Date.now())) &&
-      <button type="button" className="lnk" onClick={() => setRequested((n) => n + 1)}>{t("Check status")}</button>}
     {lookup && !routine && <>
       <p role="status">{t("Could not load reminder.")}</p>
       <button type="button" className="lnk" onClick={() => setRequested((n) => n + 1)}>{t("Retry")}</button>

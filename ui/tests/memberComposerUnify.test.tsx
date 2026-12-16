@@ -1593,10 +1593,25 @@ async function main(): Promise<void> {
   const missedRoot = await mountReminderChat("sess_missed_reminder:user_member");
   const overdue = host.querySelector("[data-reminder-receipt]");
   if (!overdue) throw new Error("expected the overdue receipt");
+  await reminderButton("Edit", overdue);
+  const interrupted = overdue.querySelector("textarea");
+  if (!interrupted) throw new Error("expected the overdue editor");
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(interrupted, "Resume after the missed occurrence");
+    interrupted.dispatchEvent(new win.Event("input", { bubbles: true }));
+  });
+  directReminder = { ...directReminder, reminder_state: "posting" };
+  await returnToChat(document);
+  assert(overdue.querySelector<HTMLButtonElement>("button[type=submit]")?.disabled && overdue.textContent?.includes("Posting"),
+    "posting keeps the editor locked until Check status resolves the occurrence");
   directReminder = { ...directReminder, reminder_state: "missed" };
   await reminderButton("Check status", overdue);
   assert(overdue.textContent?.includes("Missed") && !overdue.textContent.includes("Cancel reminder"),
     "an overdue reminder can report a missed occurrence without a delivery entry");
+  await reminderButton("Set another reminder", overdue);
+  assert(overdue.querySelector("textarea")?.value === "Resume after the missed occurrence" &&
+    overdue.querySelector("button[type=submit]")?.textContent?.includes("Repeat reminder"),
+    "explicit Repeat reuses the interrupted draft without offering a stale Edit");
   await React.act(async () => { missedRoot.unmount(); });
   Date.now = originalNow;
   resetPrivateSession();
