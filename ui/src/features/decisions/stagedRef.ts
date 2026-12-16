@@ -58,12 +58,12 @@ export interface StagedChipView {
 }
 
 /** What a chip shows for one write, read from the row as it is now. */
-export function stagedChipView(write: StagedWrite): StagedChipView {
+export function stagedChipView(write: StagedWrite, checking = false): StagedChipView {
   const outcome = outcomeOf(write);
   const partial = write.batch?.status === "partial_failed" ? write.batch : null;
   const activity = write.customMcp?.activity;
   const price = activity?.priceReview !== undefined;
-  const toolStatus = price ? priceStatus(write, (key) => key) : isExternalToolDecision(write) ? externalToolReceipt(write).execution : null;
+  const toolStatus = price ? priceStatus(write, (key) => key, checking) : isExternalToolDecision(write) ? externalToolReceipt(write).execution : null;
   return {
     title: isolate(price ? activity.priceReview?.skus[0] ?? activity.title ?? write.title : write.title),
     app: write.app === null ? null : isolate(write.app),

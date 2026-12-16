@@ -515,9 +515,9 @@ function StagedCardsFor({ source, toolEntries, density, withoutExternalTools = f
   if (writes.length === 0) return null;
   return (
     <div className="turn-artifacts turn-staged" data-kind="staged-actions">
-      {writes.map((write) => (
-        <StagedActionCard key={write.id} write={write} source={source} density={density} />
-      ))}
+      {writes.map((write) => write.customMcp?.activity?.priceReview !== undefined
+        ? <HomeToolCard key={write.id} write={write} source={source} />
+        : <StagedActionCard key={write.id} write={write} source={source} density={density} />)}
     </div>
   );
 }

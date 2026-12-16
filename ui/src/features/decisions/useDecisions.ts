@@ -289,7 +289,17 @@ export function createDecisionsStore(
       backgroundQueued = false;
       const priceRecovery = !selector && listSource.receipts && typeof body === "object" && body !== null &&
         "price_review_recovery" in body && body.price_review_recovery === true;
-      patch({ phase: "ready", rows, externalApprovalReceipts: listSource.receipts, priceRecovery, approvalRefresh: "idle" });
+      // Focus, polling and Check again all read the same durable receipts.
+      // Missing, pending or ambiguous rows cannot clear a lost response.
+      let resolved: Map<string, Attempt> | undefined;
+      if (listSource.receipts && state.attempts.size) {
+        for (const row of rows) {
+          if (row.customMcp?.activity?.priceReview === undefined || !row.externalApprovalReceipts ||
+            state.attempts.get(row.id)?.phase !== "unconfirmed" || row.status === "pending" || outcomeOf(row) === "unconfirmed") continue;
+          (resolved ??= new Map(state.attempts)).delete(row.id);
+        }
+      }
+      patch({ phase: "ready", rows, attempts: resolved ?? state.attempts, externalApprovalReceipts: listSource.receipts, priceRecovery, approvalRefresh: "idle" });
       // Let receipt-check callers consume this result before a queued read invalidates it.
       if (refreshAgain) setTimeout(() => {
         if (mine === generation && holders > 0 && document.visibilityState !== "hidden") backgroundReload();

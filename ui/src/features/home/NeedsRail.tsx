@@ -1016,7 +1016,13 @@ export default function NeedsRail({
         ),
       });
     }
-    for (const write of [...pendingToolReceipts, ...staged.decided.slice(0, 8)]) {
+    // The history cap is for receipts, not expired proposals the owner
+    // can still inspect and refresh. Replaced previews are history.
+    const recentWrites = staged.decided.filter((row, index) => {
+      const price = row.customMcp?.activity?.priceReview;
+      return index < 8 || (row.status === "pending" && price && !price.replacedBy);
+    });
+    for (const write of [...pendingToolReceipts, ...recentWrites]) {
       const outcome = write.status === "pending" ? "unconfirmed" : outcomeOf(write);
       const at = write.decidedAt ?? write.createdAt;
       const price = write.customMcp?.activity?.priceReview;

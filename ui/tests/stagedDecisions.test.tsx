@@ -1811,6 +1811,32 @@ listStatus = 200;
   } });
   const prices = [["AC05-2020", "RETAIL", 23800, 23900], ["AC05-2020", "BRONZE", 22000, 22100], ["AC01-2015", "RETAIL", 39500, 39600]];
   const validUntil = Math.floor(Date.now() / 1000) + 1800;
+  {
+    actions = [priceAction(1, prices), ...Array.from({ length: 9 }, (_, i) => ({
+      ...mcpEffect(`recent-${i}`), status: "denied", decidedAt: Date.now() - i,
+    }))];
+    const w = await render();
+    assert(!w.cards().length && text(w.host).includes("Preview expired"), "newer activity cannot displace a recoverable comparison");
+    await w.done();
+  }
+  {
+    const proposal = priceAction(validUntil, prices);
+    actions = [proposal];
+    const w = await render();
+    await click(w.cards()[0]?.querySelector(".todo-hit"));
+    decideThrows[price.id] = true;
+    await click(labelled(drawerEl()!, "Apply prices"));
+    delete decideThrows[price.id];
+    const applied = { ...proposal, status: "approved", decidedAt: Date.now(),
+      result: { ok: true, priceReceipt: { operationId: "ce91e24a-aafe-4d94-aa06-640426949cd9", verified: true, changedPrices: prices.length } } };
+    actions = [proposal, { ...applied, id: "different" }];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(labelled(drawerEl()!, "Check again"), "a different receipt cannot resolve the lost approval");
+    actions = [applied];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(text(drawerEl()).includes("Applied and verified") && !labelled(drawerEl()!, "Check again") && sent() === 1, "a fresh matching receipt resolves the lost response without a second submit");
+    await w.done();
+  }
   actions = [priceAction(validUntil, prices)];
   {
     const w = await render();

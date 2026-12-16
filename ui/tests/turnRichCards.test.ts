@@ -8,7 +8,7 @@ import { ToolDecisionDivider } from "../src/features/home/ThreadView";
 import type { ThreadEntry } from "../src/features/home/thread";
 import type { WorkspaceSkillSummary } from "../src/lib/types";
 import { turnSources } from "../src/features/home/turnCards";
-import { StagedSourceContext, type StagedSource } from "../src/ui/StagedChip";
+import StagedChip, { StagedSourceContext, type StagedSource } from "../src/ui/StagedChip";
 import { NavigationProvider, type NavigationAdapter } from "../screen-ui/src/navigation";
 
 /**
@@ -235,6 +235,13 @@ check(
   const expired = parseStagedRow({ ...row, status: "pending" })!;
   const html = renderToStaticMarkup(createElement(HomeTurnStagedCards, { toolEntries: [], density: "full", source: sourceWith([expired]), tools: [expired], streaming: false }));
   check(html.includes("Preview expired") && html.includes("AC01-2015") && !/execute_tool|Needs approval/.test(html), "expired chat card identifies its SKU and never asks for approval");
+  const app = renderCards([expired]);
+  check(app.includes("Preview expired") && !/data-staged-review|price-chat|execute_tool/.test(app), "an expired app card cannot intercept navigation to a pending decision");
+  const source = sourceWith([expired]);
+  const snapshot = source.currentDecisions();
+  const checking = { ...source, currentDecisions: () => ({ ...snapshot, attempts: new Map([[ID, { phase: "unconfirmed" as const, verb: "approve" as const }]]) }) };
+  const chip = renderToStaticMarkup(createElement(StagedChip, { source: checking, token: ID, fallback: null }));
+  check(chip.includes("Decision not confirmed") && !chip.includes("Preview expired"), "a lost decision supersedes the clock on an answer chip");
   const applied = parseStagedRow({ ...row, status: "approved", result: { ok: true, priceReceipt: { operationId: "ce91e24a-aafe-4d94-aa06-640426949cd9", verified: true, changedPrices: 1 } } })!;
   const receipt = renderToStaticMarkup(createElement(HomeToolReceipt, { write: applied, source: sourceWith([applied]) }));
   check(receipt.includes("Applied and verified") && receipt.includes("Bronze") && !receipt.includes("execute_tool") && !receipt.includes("data-staged-review"), "historical chat prices never capture pending navigation");
