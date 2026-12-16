@@ -33,6 +33,7 @@ const zhTW: Record<string, string> = {
   "Checking reminder status…": "正在查看提醒狀態…",
   "Reminder status unavailable": "暫時無法查看提醒狀態",
   "Could not update reminder.": "無法更新提醒。",
+  "This reminder changed elsewhere. Go back and reopen it before saving.": "此提醒已在其他地方變更。請返回並重新開啟後再儲存。",
   "Could not load reminder.": "無法載入提醒。",
   "Manage reminder": "管理提醒",
   "Reminder management is unavailable.": "無法管理此提醒。",
