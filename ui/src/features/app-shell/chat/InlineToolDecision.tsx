@@ -106,7 +106,7 @@ export default function InlineToolDecision({
       ) : (
         <div className="app-assistant-card-head">
           <strong className="text-label text-ink-100">{heading}</strong>
-          <span className="text-micro text-ink-400">{activity?.priceReview ? activity.priceReview.replacedBy ? t("Preview replaced") : priceTimeLeft(activity.priceReview, t) : priceDecision ? t("Incomplete price review") : t("Waiting")}</span>
+          <span className="text-micro text-ink-400">{activity?.priceReview ? activity.priceReview.replacedBy ? t("Preview replaced") : inactive ? t("Preview expired") : priceTimeLeft(activity.priceReview, t) : priceDecision ? t("Incomplete price review") : t("Waiting")}</span>
         </div>
       )}
       {!missing && (connectionLabel || destination) && (

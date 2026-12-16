@@ -1817,7 +1817,41 @@ listStatus = 200;
     }))];
     const w = await render();
     assert(!w.cards().length && text(w.host).includes("Preview expired"), "newer activity cannot displace a recoverable comparison");
+    actions = [...Array.from({ length: 9 }, (_, i) => ({
+      ...priceAction(1, prices), id: `expired-${i}`, createdAt: Date.now() - i,
+    })), { ...priceAction(validUntil, prices), status: "approved", decidedAt: Date.now() - 1000,
+      result: { ok: true, priceReceipt: { operationId: "ce91e24a-aafe-4d94-aa06-640426949cd9", verified: true, changedPrices: prices.length } } }];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(text(w.host).includes("Applied and verified"), "expired proposals do not consume the receipt history budget");
     await w.done();
+  }
+  {
+    const proposal = priceAction(validUntil, prices);
+    actions = [proposal];
+    recovery = () => json({ status: "conflict" });
+    onDecide = () => { actions = [{ ...proposal, result: { ok: false, code: "expired" } }]; };
+    const w = await render();
+    await click(w.cards()[0]?.querySelector(".todo-hit"));
+    await click(labelled(drawerEl()!, "Apply prices"));
+    await settle(() => assert(labelled(drawerEl()!, "Refresh preview") && !labelled(drawerEl()!, "Check again"), "expiry at admission allows a new comparison, not another approval"));
+    assert(!w.cards().length && !labelled(drawerEl()!, "Apply prices") && sent() === 1, "server expiry wins over the local clock");
+    onDecide = null;
+    await w.done();
+  }
+  {
+    const proposal = priceAction(1, prices);
+    actions = [{ ...proposal, result: { ok: false, code: "decision_submission_unconfirmed" } }];
+    const w = await render({ deepLinkActionId: price.id });
+    await settle(() => assert(labelled(drawerEl()!, "Check again") && !labelled(drawerEl()!, "Refresh preview"), "even without a retry flag, a persisted submission fence wins over expiry on a fresh load"));
+    assert(await homeDecisions.decide(price.id, "deny") === "unconfirmed" && !sent(), "a durable uncertain attempt cannot be rejected");
+    actions = [{ ...proposal, result: { ok: false, code: "expired" } }];
+    await click(labelled(drawerEl()!, "Check again"));
+    await settle(() => assert(labelled(drawerEl()!, "Refresh preview") && !sent(), "an explicit pre-dispatch expiry reconciles without another submit"));
+    actions = [{ ...proposal, result: { ok: false, code: "upstream_error" } }];
+    await React.act(async () => { await homeDecisions.reloadDecisions(); });
+    assert(!labelled(drawerEl()!, "Refresh preview") && text(drawerEl()).includes("Ask Atlas"), "ineligible failed previews cannot request a refresh");
+    await w.done();
+    recovery = undefined;
   }
   {
     const proposal = priceAction(validUntil, prices);

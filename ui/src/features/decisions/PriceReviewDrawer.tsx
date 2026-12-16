@@ -49,7 +49,8 @@ export default function PriceReviewDrawer({ write, store, decisions, blocked, bu
   const applied = outcomeOf(write) === "applied";
   const check = uncertain || (pending && attempt?.phase === "elsewhere") || outcomeOf(write) === "unconfirmed";
   const expired = pending && !!review && !approvable(write);
-  const mode = expired ? "refresh" : applied && review?.receipt?.verified ? "rollback" : null;
+  const refreshable = expired && (!write.result || write.result.code === "expired");
+  const mode = refreshable ? "refresh" : applied && review?.receipt?.verified ? "rollback" : null;
   const canPropose = mode && decisions.priceRecovery && !blocked && !check && !review?.replacedBy;
   const canDecide = pending && !expired && !check && !blocked;
   const [preparing, setPreparing] = useState(false);
@@ -118,7 +119,7 @@ export default function PriceReviewDrawer({ write, store, decisions, blocked, bu
         {blocked && <p className="issue-peek-note warn m-0">{t(READ_ONLY_COPY)}</p>}
         {attempt?.phase === "refused" && <p role="alert">{t(attempt.message)}</p>}
         {message && <p className="issue-peek-note warn m-0" role="status">{t(message)}</p>}
-        {pending && !check && write.result?.ok === false && (
+        {pending && !check && !expired && write.result?.ok === false && (
           <p className="issue-peek-note warn m-0" role="status">
             {t("The last approval attempt did not finish: {reason}. It is still waiting; check before approving again.").replace("{reason}", reasonText(failureReason(write), t))}
           </p>

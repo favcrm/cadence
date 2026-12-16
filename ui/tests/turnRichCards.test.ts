@@ -242,6 +242,8 @@ check(
   const checking = { ...source, currentDecisions: () => ({ ...snapshot, attempts: new Map([[ID, { phase: "unconfirmed" as const, verb: "approve" as const }]]) }) };
   const chip = renderToStaticMarkup(createElement(StagedChip, { source: checking, token: ID, fallback: null }));
   check(chip.includes("Decision not confirmed") && !chip.includes("Preview expired"), "a lost decision supersedes the clock on an answer chip");
+  const lost = renderToStaticMarkup(createElement(HomeTurnStagedCards, { toolEntries: [], density: "full", source: checking, tools: [expired], streaming: false }));
+  check(lost.includes("Decision not confirmed") && lost.includes("data-staged-review") && !lost.includes("Needs approval"), "Action required can reach the outstanding status check without inviting a second approval");
   const applied = parseStagedRow({ ...row, status: "approved", result: { ok: true, priceReceipt: { operationId: "ce91e24a-aafe-4d94-aa06-640426949cd9", verified: true, changedPrices: 1 } } })!;
   const receipt = renderToStaticMarkup(createElement(HomeToolReceipt, { write: applied, source: sourceWith([applied]) }));
   check(receipt.includes("Applied and verified") && receipt.includes("Bronze") && !receipt.includes("execute_tool") && !receipt.includes("data-staged-review"), "historical chat prices never capture pending navigation");

@@ -1018,11 +1018,10 @@ export default function NeedsRail({
     }
     // The history cap is for receipts, not expired proposals the owner
     // can still inspect and refresh. Replaced previews are history.
-    const recentWrites = staged.decided.filter((row, index) => {
-      const price = row.customMcp?.activity?.priceReview;
-      return index < 8 || (row.status === "pending" && price && !price.replacedBy);
-    });
-    for (const write of [...pendingToolReceipts, ...recentWrites]) {
+    let historyCount = 0;
+    for (const write of [...pendingToolReceipts, ...staged.decided]) {
+      const review = write.customMcp?.activity?.priceReview;
+      if ((write.status !== "pending" || review?.replacedBy) && ++historyCount > 8) continue;
       const outcome = write.status === "pending" ? "unconfirmed" : outcomeOf(write);
       const at = write.decidedAt ?? write.createdAt;
       const price = write.customMcp?.activity?.priceReview;

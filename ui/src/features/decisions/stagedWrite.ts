@@ -1088,7 +1088,7 @@ function parseAgentKnowledgeProposeWrite(
 /** Approve is offered only for a row whose whole request can be read. Deny is always safe. */
 export function approvable(write: StagedWrite): boolean {
   const prices = write.customMcp?.activity?.priceReview;
-  if (prices !== undefined) return prices !== null && !prices.replacedBy && prices.expiresAt * 1000 > Date.now();
+  if (prices !== undefined) return prices !== null && !prices.replacedBy && write.result?.code !== "expired" && prices.expiresAt * 1000 > Date.now();
   return write.changesComplete || (write.kind !== "cadence_cli" &&
     write.kind !== "reminder_propose" &&
     write.kind !== "agent_profile_propose_create" &&
@@ -1166,7 +1166,7 @@ export function externalToolDestination(write: StagedWrite): string | null {
 export const isUncertain = (write: StagedWrite): boolean =>
   (isExternalToolDecision(write) || write.whatsapp != null) &&
   write.result?.ok === false &&
-  (write.result.code === "uncertain" || write.result.retry === true);
+  (write.result.code === "uncertain" || write.result.code === "decision_submission_unconfirmed" || write.result.retry === true);
 
 export function hasPendingExternalUncertainty(write: StagedWrite): boolean {
   return write.status === "pending" && isExternalToolDecision(write) && isUncertain(write);

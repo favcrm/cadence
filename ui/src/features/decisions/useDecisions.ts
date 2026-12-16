@@ -27,6 +27,13 @@ export type ApproveGrantInput = {
   ttl_seconds?: number;
 };
 
+// A durable refusal before dispatch is different from a timeout. The
+// provider was not called, and only a fresh comparison is eligible now.
+function refusedExpiredPrice(row: StagedWrite): boolean {
+  return row.status === "pending" && !!row.customMcp?.activity?.priceReview && row.externalApprovalReceipts === true &&
+    row.result?.ok === false && row.result.code === "expired" && !hasPendingExternalUncertainty(row);
+}
+
 /** What happened to one decision the owner just tried. */
 export type Attempt =
   | { phase: "busy"; verb: Verb; reminder?: ReminderInput }
@@ -182,7 +189,7 @@ export function createDecisionsStore(
       const phase = next.attempts.get(row.id)?.phase;
       if (row.status === "pending" && price && phase !== "unconfirmed" && phase !== "busy" && !hasPendingExternalUncertainty(row)) {
         const left = price.expiresAt * 1000 - now;
-        if (left <= 0 || price.replacedBy) {
+        if (left <= 0 || price.replacedBy || row.result?.code === "expired") {
           decided.push(row);
           continue;
         }
@@ -295,7 +302,8 @@ export function createDecisionsStore(
       if (listSource.receipts && state.attempts.size) {
         for (const row of rows) {
           if (row.customMcp?.activity?.priceReview === undefined || !row.externalApprovalReceipts ||
-            state.attempts.get(row.id)?.phase !== "unconfirmed" || row.status === "pending" || outcomeOf(row) === "unconfirmed") continue;
+            state.attempts.get(row.id)?.phase !== "unconfirmed") continue;
+          if (row.status === "pending" ? !refusedExpiredPrice(row) : outcomeOf(row) === "unconfirmed") continue;
           (resolved ??= new Map(state.attempts)).delete(row.id);
         }
       }
@@ -653,6 +661,10 @@ export function createDecisionsStore(
     // A failed or overtaken read cannot confirm with a list from before this POST.
     const rows = listSource !== null && listSource.generation > beforeRead && listSource.generation === generation ? listSource.rows : null;
     const row = rows?.find((r) => r.id === id);
+    if (row && listSource?.receipts && refusedExpiredPrice(row)) {
+      setAttempt(id, null);
+      return "refused";
+    }
     if (row === undefined || row.status === "pending") {
       // A successful reply without a matching terminal receipt does not settle the attempt.
       setAttempt(id, { phase: "unconfirmed", verb });
@@ -677,6 +689,7 @@ export function createDecisionsStore(
     const row = rows.find((r) => r.id === id);
     // Absence is not evidence of a decision; keep any unconfirmed attempt intact.
     if (row === undefined) return "unconfirmed";
+    if (listSource.receipts && refusedExpiredPrice(row)) return "refused";
     if (row.status === "pending" && isExternalToolDecision(row)) {
       if (hasPendingExternalUncertainty(row)) return "unconfirmed";
       const attempt = state.attempts.get(id);
