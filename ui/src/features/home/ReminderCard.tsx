@@ -1,9 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/apiError";
 import { useTranslate } from "../../lib/locale";
-import { clockInZone, fmtInZone } from "../../lib/timeZone";
+import { clockInZone, fmtInZone, zoneOptions } from "../../lib/timeZone";
 import type { ReminderSchedule, Routine } from "../../lib/types";
 import Button from "../../ui/Button";
+import { DateCalendarInput } from "../../ui/DateCalendarInput";
+import Select from "../../ui/Select";
 import { IconBell, IconCheck, IconEdit } from "../../ui/icons";
 import { TurnCard, type CardDensity } from "../../ui/TurnCard";
 import { routinesApi } from "../agents/routinesApi";
@@ -185,6 +187,9 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const fieldId = useId();
+  const zone = draft && "timezone" in draft ? draft.timezone : null;
+  const zones = useMemo(() => zone === null ? [] : zoneOptions(zone), [zone]);
   const controls = useRef<HTMLDivElement>(null);
   const returnFocus = useRef(false);
   const state = routine?.reminder_state;
@@ -199,6 +204,12 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
     editor.querySelector("textarea")?.focus();
     // Expanding a short receipt can leave Save behind the chat composer.
     editor.scrollIntoView({ block: "nearest" });
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (editor.contains(document.activeElement)) editor.scrollIntoView({ block: "nearest" });
+    });
+    observer.observe(editor);
+    return () => observer.disconnect();
   }, [showDraft]);
   useEffect(() => {
     if (!returnFocus.current || locked) return;
@@ -284,11 +295,13 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
         void act(completed ? "repeat" : "edit", { ...draft, at });
       } else void act(completed ? "repeat" : "edit", draft);
     }}>
-      <h3 className="text-section font-semibold">{title}</h3>
+      <h3 className="flex items-center gap-2 text-section font-semibold">
+        <IconBell className="text-accent" size={18} />{title}
+      </h3>
       {state === "posting" && <p role="status" className="text-warn">{t("Posting")}</p>}
       <label className="rtn-field">
         <span className="rtn-field-label">{t("Reminder text")}</span>
-        <textarea className="rtn-input" rows={3} required value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
+        <textarea className="rtn-input" rows={2} required value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
       </label>
       <div className="rtn-reminder-fields">
         {"when" in draft ? <>
@@ -301,10 +314,25 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
             <input className="rtn-input" required value={draft.when.toStatus} onChange={(e) => setDraft({ ...draft, when: { ...draft.when, toStatus: e.target.value } })} />
           </label>
         </> : <>
-          {"at" in draft ? <label className="rtn-field">
-            <span className="rtn-field-label">{t("Date and time")}</span>
-            <input className="rtn-input" type="datetime-local" required value={draft.at} onChange={(e) => setDraft({ ...draft, at: e.target.value })} />
-          </label> : <>
+          {"at" in draft ? <>
+            <div className="rtn-field">
+              <label htmlFor={`${fieldId}-date`}>{t("Date")}</label>
+              <DateCalendarInput
+                id={`${fieldId}-date`}
+                mode="date"
+                required
+                timeZone={draft.timezone}
+                min="today"
+                value={draft.at.slice(0, 10)}
+                onChange={(day) => setDraft({ ...draft, at: day + draft.at.slice(10) })}
+              />
+            </div>
+            <label className="rtn-field">
+              <span className="rtn-field-label">{t("Time")}</span>
+              <input className="rtn-input" type="time" required value={draft.at.slice(11)}
+                onChange={(e) => setDraft({ ...draft, at: draft.at.slice(0, 11) + e.target.value })} />
+            </label>
+          </> : <>
             <label className="rtn-field">
               <span className="rtn-field-label">{t("Weekday")}</span>
               <select className="rtn-input" value={draft.weekday} onChange={(e) => setDraft({ ...draft, weekday: Number(e.target.value) })}>
@@ -322,15 +350,16 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
               />
             </label>
           </>}
-          <label className={"weekday" in draft ? "rtn-field rtn-reminder-zone" : "rtn-field"}>
-            <span className="rtn-field-label">{t("Time zone")}</span>
-            <input className="rtn-input" required value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
-          </label>
+          <div className="rtn-field rtn-reminder-zone">
+            <label htmlFor={`${fieldId}-zone`}>{t("Time zone")}</label>
+            <Select id={`${fieldId}-zone`} full searchable options={zones} value={draft.timezone}
+              aria-label={t("Time zone")} onChange={(timezone) => setDraft({ ...draft, timezone })} />
+          </div>
         </>}
       </div>
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="primary" disabled={locked || (!active && !completed)}>{t(completed ? "Repeat reminder" : "Save")}</Button>
+      <div className="rtn-reminder-footer">
         <Button variant="ghost" disabled={busy} onClick={closeDraft}>{t("Back")}</Button>
+        <Button type="submit" variant="primary" icon={<IconCheck />} loading={busy} disabled={locked || (!active && !completed)}>{t(completed ? "Repeat reminder" : "Save")}</Button>
       </div>
     </form>}
     {error && <p role="alert" className="text-fail">{error}</p>}

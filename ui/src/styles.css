@@ -1491,6 +1491,9 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
 .datecal-pop {
   position: fixed;
   z-index: 90;
+  max-height: calc(100dvh - 1rem);
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: .72rem;
   border-radius: .55rem;
   border: 1px solid var(--color-ink-700);
@@ -1500,32 +1503,34 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
   gap: .55rem;
 }
 .datecal-head { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
-.datecal-title { font-size: var(--text-label); font-weight: 600; color: var(--color-ink-100); }
+.datecal-title { font-size: var(--text-body); font-weight: 600; color: var(--color-ink-100); }
 .datecal-nav {
-  width: 1.65rem; height: 1.65rem;
+  width: 2rem; height: 2rem;
   display: grid; place-items: center;
+  font-size: 1.125rem;
   border-radius: .35rem;
   border: 1px solid var(--color-ink-700);
   background: var(--color-ink-900);
   color: var(--color-ink-200);
   cursor: pointer;
 }
-.datecal-nav:hover { border-color: var(--color-edge-hover); background: var(--color-ink-800); }
+.datecal-nav:hover:not(:disabled) { border-color: var(--color-edge-hover); background: var(--color-ink-800); }
+.datecal-nav:disabled { opacity: .35; cursor: default; }
 .datecal-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; font: 500 var(--text-micro) var(--font-mono); color: var(--color-ink-500); }
 .datecal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
 .datecal-day {
-  height: 1.85rem;
-  border-radius: .32rem;
-  font-size: var(--text-micro);
+  height: 2.125rem;
+  border-radius: .45rem;
+  font-size: var(--text-secondary);
   color: var(--color-ink-200);
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 .datecal-day[data-outside] { color: var(--color-ink-500); opacity: .6; }
-.datecal-day[data-today]:not([aria-selected="true"]) { border: 1px solid var(--color-ink-600); font-weight: 600; }
-.datecal-day:hover:not(:disabled) { background: var(--color-ink-800); }
-.datecal-day[aria-selected="true"] { background: var(--color-accent); color: var(--color-on-accent); font-weight: 600; }
+.datecal-day[data-today]:not([aria-pressed="true"]) { border: 1px solid var(--color-accent); font-weight: 600; }
+.datecal-day:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--color-ink-800); }
+.datecal-day[aria-pressed="true"] { background: var(--color-accent); color: var(--color-on-accent); font-weight: 600; }
 .datecal-day:disabled { opacity: .35; cursor: default; }
 .datecal-day:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .datecal-time { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; padding-top: .45rem; border-top: 1px solid var(--color-ink-700); }
@@ -1536,6 +1541,7 @@ textarea.agentform-input { height: auto; width: 100%; padding: .52rem .68rem; li
 .datecal-time-btn:hover { background: var(--color-ink-800); }
 .datecal-time-btn[aria-pressed="true"] { background: var(--color-accent); color: var(--color-on-accent); font-weight: 600; }
 .datecal-foot { display: flex; align-items: center; gap: .6rem; padding-top: .45rem; border-top: 1px solid var(--color-ink-700); }
+.datecal-foot .lnk { min-height: 2rem; padding-inline: .375rem; font-size: var(--text-label); }
 .datecal-clear { margin-left: auto; }
 .datecal-done { margin-left: .25rem; }
 
@@ -4168,6 +4174,12 @@ button.refchip:hover {
   .chat-scroll-wrap .newpill {
     bottom: calc(.75rem + var(--need-clear));
   }
+}
+
+/* Leave the reminder actions above both Jump to latest and the activity rail. */
+.chat-scroll:has(.rtn-reminder-form) {
+  padding-bottom: calc(4rem + var(--need-clear, 0px));
+  scroll-padding-bottom: calc(4rem + var(--need-clear, 0px));
 }
 
 /* The empty and not-started states sit centred in the panel — the

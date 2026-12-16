@@ -8,10 +8,12 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { useTranslate } from "../lib/localeText";
+import { useLocaleTag, useTranslate } from "../lib/locale";
+import { clockInZone } from "../lib/timeZone";
 import {
   buildMonthGrid,
   combineDateTimeParts,
+  formatIsoDate,
   formatIsoTime,
   monthTitle,
   parseDateTimeParts,
@@ -28,6 +30,9 @@ export type DateCalendarInputProps = {
   mode: DateCalendarMode;
   value: string;
   onChange: (value: string) => void;
+  /** Zone for calendar shortcuts and the relative "today" lower bound. */
+  timeZone?: string;
+  required?: boolean;
   min?: string;
   max?: string;
   disabled?: boolean;
@@ -41,6 +46,13 @@ const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] as const;
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5);
 
+// Step calendar days, not elapsed hours in the browser's time zone.
+function shiftDay(iso: string, days: number) {
+  const day = new Date(`${iso}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + days);
+  return formatIsoDate(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate());
+}
+
 /**
  * Custom theme-aware calendar and time picker (CAD-2970).
  * Never renders a native `<input type="date|time|datetime-local">` so browser/OS
@@ -51,13 +63,16 @@ export function DateCalendarInput({
   mode,
   value,
   onChange,
-  min,
+  required = false,
+  timeZone,
+  min: lowerBound,
   max,
   disabled = false,
   placeholder,
   ...rest
 }: DateCalendarInputProps) {
   const t = useTranslate();
+  const locale = useLocaleTag();
   const reactId = useId();
   const baseId = id ?? reactId;
   const popId = `${baseId}-calendar`;
@@ -67,18 +82,24 @@ export function DateCalendarInput({
   const restoreFocus = useRef(false);
 
   const parts = useMemo(() => parseDateTimeParts(value, mode), [value, mode]);
-  const today = todayIsoDate();
-  const initialDate = parseIsoDate(parts.date) ?? parseIsoDate(today) ?? { year: 2026, month: 1, day: 1 };
-  const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>({
-    year: initialDate.year,
-    month: initialDate.month,
-  });
-
-  useEffect(() => {
-    if (!open) return;
-    const parsed = parseIsoDate(parts.date) ?? parseIsoDate(today);
-    if (parsed) setViewMonth({ year: parsed.year, month: parsed.month });
-  }, [open, parts.date, today]);
+  const [today, setToday] = useState(todayIsoDate);
+  const min = lowerBound === "today" ? today : lowerBound;
+  const [cursor, setCursor] = useState(parts.date || today);
+  const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>(() => parseIsoDate(cursor)!);
+  const focusDay = useRef(false);
+  const toggle = () => {
+    if (open) { close(false); return; }
+    const day = (timeZone && clockInZone(Date.now() / 1000, timeZone)?.day) || todayIsoDate();
+    const earliest = lowerBound === "today" ? day : lowerBound?.slice(0, 10);
+    let initial = parts.date || day;
+    if (earliest && initial < earliest) initial = earliest;
+    if (max && initial > max.slice(0, 10)) initial = max.slice(0, 10);
+    setToday(day);
+    setCursor(initial);
+    setViewMonth(parseIsoDate(initial) ?? parseIsoDate(day)!);
+    focusDay.current = mode === "date";
+    setOpen(true);
+  };
 
   useLayoutEffect(() => {
     if (open || !restoreFocus.current) return;
@@ -122,15 +143,13 @@ export function DateCalendarInput({
       if (!trigger || !pop) return;
       const rect = trigger.getBoundingClientRect();
       const gap = 4;
-      const width = Math.min(Math.max(rect.width, mode === "time" ? 236 : 272), window.innerWidth - 16);
-      const placement = flipPlacement(rect, pop.offsetHeight, window.innerHeight, gap);
-      let left = rect.left;
-      const maxLeft = window.innerWidth - width - 8;
-      if (left > maxLeft) left = Math.max(8, maxLeft);
-      const top = placement === "below" ? rect.bottom + gap : Math.max(8, rect.top - gap - pop.offsetHeight);
-      pop.style.top = `${top}px`;
-      pop.style.left = `${left}px`;
+      const width = Math.min(Math.max(rect.width, mode === "time" ? 236 : 304), window.innerWidth - 16);
       pop.style.width = `${width}px`;
+      const height = pop.offsetHeight;
+      const placement = flipPlacement(rect, height, window.innerHeight, gap);
+      const top = placement === "below" ? rect.bottom + gap : rect.top - gap - height;
+      pop.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+      pop.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
       pop.dataset.placement = placement;
     };
     place();
@@ -143,9 +162,16 @@ export function DateCalendarInput({
   }, [open, mode, viewMonth.year, viewMonth.month]);
 
   const cells = useMemo(
-    () => (mode === "time" ? [] : buildMonthGrid(viewMonth.year, viewMonth.month, min, max, today)),
-    [mode, viewMonth.year, viewMonth.month, min, max, today],
+    () => (!open || mode === "time" ? [] : buildMonthGrid(viewMonth.year, viewMonth.month, min, max, today)),
+    [open, mode, viewMonth.year, viewMonth.month, min, max, today],
   );
+  const activeDay = cells.find((cell) => cell.iso === cursor && cell.inMonth && !cell.disabled)
+    ?? cells.find((cell) => cell.inMonth && !cell.disabled);
+  useLayoutEffect(() => {
+    if (!open || !focusDay.current) return;
+    focusDay.current = false;
+    popRef.current?.querySelector<HTMLButtonElement>(".datecal-day[tabindex='0']")?.focus();
+  }, [open, activeDay]);
 
   const timeParsed = parseIsoTime(parts.time) ?? { hour: 9, minute: 0 };
 
@@ -174,21 +200,20 @@ export function DateCalendarInput({
               : 0;
     if (step === 0) return;
     event.preventDefault();
-    const target = index + step;
-    if (target < 0) {
-      setViewMonth((m) => stepMonth(m.year, m.month, -1));
-      return;
-    }
-    if (target >= cells.length) {
-      setViewMonth((m) => stepMonth(m.year, m.month, 1));
-      return;
-    }
-    const btn = popRef.current?.querySelector<HTMLButtonElement>(`[data-cal-idx="${target}"]`);
-    btn?.focus();
+    const next = shiftDay(cells[index]!.iso, step);
+    const date = parseIsoDate(next);
+    if (!date || (minDateBound && next < minDateBound) || (maxDateBound && next > maxDateBound)) return;
+    focusDay.current = true;
+    setCursor(next);
+    setViewMonth(date);
   };
 
   const displayText =
-    mode === "datetime" && parts.date && parts.time
+    mode === "date" && parts.date
+      ? new Date(`${parts.date}T00:00:00Z`).toLocaleDateString(locale === "en" ? "en-GB" : locale, {
+          day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+        })
+      : mode === "datetime" && parts.date && parts.time
       ? `${parts.date} · ${parts.time}`
       : value || placeholder || (mode === "time" ? t("Select time") : mode === "datetime" ? t("Select date & time") : t("Select date"));
 
@@ -196,6 +221,9 @@ export function DateCalendarInput({
   const minDateBound = min?.trim() ? min.trim().slice(0, 10) : undefined;
   const maxDateBound = max?.trim() ? max.trim().slice(0, 10) : undefined;
   const todayAllowed = (!minDateBound || today >= minDateBound) && (!maxDateBound || today <= maxDateBound);
+  const tomorrow = open && mode === "date" ? shiftDay(today, 1) : "";
+  const title = open && mode !== "time" ? monthTitle(viewMonth.year, viewMonth.month) : "";
+  const monthKey = formatIsoDate(viewMonth.year, viewMonth.month, 1).slice(0, 7);
 
   return (
     <>
@@ -209,12 +237,12 @@ export function DateCalendarInput({
         aria-controls={open ? popId : undefined}
         aria-label={rest["aria-label"]}
         aria-invalid={rest["aria-invalid"]}
-        aria-describedby={rest["aria-describedby"]}
+        aria-describedby={rest["aria-describedby"] ?? (hasValue ? `${baseId}-value` : undefined)}
         className="field num datecal-trigger"
         data-placeholder={!hasValue || undefined}
-        onClick={() => !disabled && setOpen((was) => !was)}
+        onClick={toggle}
       >
-        <span className="datecal-value">{displayText}</span>
+        <span id={`${baseId}-value`} className="datecal-value">{displayText}</span>
         {mode === "time" ? (
           <svg className="datecal-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
             <circle cx="8" cy="8" r="5.5" />
@@ -236,6 +264,14 @@ export function DateCalendarInput({
             role="dialog"
             aria-label={mode === "time" ? t("Choose time") : t("Choose date")}
             className="datecal-pop"
+            onKeyDown={(event) => {
+              if (event.key !== "Tab") return;
+              const stops = event.currentTarget.querySelectorAll("button:enabled:not([tabindex='-1'])");
+              if (event.target === stops[event.shiftKey ? 0 : stops.length - 1]) {
+                event.preventDefault();
+                close(true);
+              }
+            }}
           >
             {mode !== "time" && (
               <>
@@ -244,15 +280,17 @@ export function DateCalendarInput({
                     type="button"
                     className="datecal-nav"
                     aria-label={t("Previous month")}
+                    disabled={!!minDateBound && minDateBound.slice(0, 7) >= monthKey}
                     onClick={() => setViewMonth((m) => stepMonth(m.year, m.month, -1))}
                   >
                     ‹
                   </button>
-                  <span className="datecal-title">{monthTitle(viewMonth.year, viewMonth.month)}</span>
+                  <span className="datecal-title" aria-live="polite">{title}</span>
                   <button
                     type="button"
                     className="datecal-nav"
                     aria-label={t("Next month")}
+                    disabled={!!maxDateBound && maxDateBound.slice(0, 7) <= monthKey}
                     onClick={() => setViewMonth((m) => stepMonth(m.year, m.month, 1))}
                   >
                     ›
@@ -265,7 +303,7 @@ export function DateCalendarInput({
                   ))}
                 </div>
 
-                <div className="datecal-grid" role="grid" aria-label={monthTitle(viewMonth.year, viewMonth.month)}>
+                <div className="datecal-grid" role="group" aria-label={title}>
                   {cells.map((cell, index) => {
                     const selected = parts.date === cell.iso;
                     return (
@@ -276,7 +314,10 @@ export function DateCalendarInput({
                         data-date={cell.iso}
                         data-outside={!cell.inMonth || undefined}
                         data-today={cell.isToday || undefined}
-                        aria-selected={selected}
+                        aria-label={cell.iso}
+                        aria-current={cell.isToday ? "date" : undefined}
+                        aria-pressed={selected}
+                        tabIndex={cell === activeDay ? 0 : -1}
                         disabled={cell.disabled}
                         className="datecal-day num"
                         onClick={() => pickDate(cell.iso)}
@@ -342,7 +383,14 @@ export function DateCalendarInput({
                   {t("Today")}
                 </button>
               )}
-              <button
+              {tomorrow && (
+                <button type="button" className="lnk text-micro"
+                  disabled={!!((minDateBound && tomorrow < minDateBound) || (maxDateBound && tomorrow > maxDateBound))}
+                  onClick={() => pickDate(tomorrow)}>
+                  {t("Tomorrow")}
+                </button>
+              )}
+              {!required && <button
                 type="button"
                 className="lnk text-micro datecal-clear"
                 disabled={!hasValue}
@@ -352,7 +400,7 @@ export function DateCalendarInput({
                 }}
               >
                 {t("Clear")}
-              </button>
+              </button>}
               {mode === "datetime" && (
                 <button type="button" className="btn btn-sm btn-primary datecal-done" onClick={() => close(true)}>
                   {t("Done")}

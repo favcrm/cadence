@@ -1,21 +1,8 @@
 import { useId, useMemo, useState } from "react";
 import { useTranslate } from "../../lib/locale";
+import { zoneOptions } from "../../lib/timeZone";
 import Select from "../../ui/Select";
 import SettingsFieldRow from "./SettingsFieldRow";
-
-/** Every zone this browser's IANA database names, with UTC always offered. */
-function zoneOptions(extra: string | null): { value: string; label: string }[] {
-  let names: string[] = [];
-  try {
-    names = Intl.supportedValuesOf("timeZone");
-  } catch {
-    // An older runtime: offer the common zones only.
-    names = ["Asia/Hong_Kong", "Europe/London", "America/New_York", "America/Los_Angeles"];
-  }
-  const all = new Set(["UTC", ...names]);
-  if (extra) all.add(extra);
-  return [...all].sort().map((name) => ({ value: name, label: name }));
-}
 
 /**
  * One time-zone setting row. `followLabel` adds the "follow the company zone"

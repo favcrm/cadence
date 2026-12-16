@@ -1427,6 +1427,19 @@ async function main(): Promise<void> {
   assert(receipt.contains(editText) && editText.value === scheduledFixture.one_time.reminder.text &&
     !receipt.querySelector("[data-reminder-actions]") && !receipt.textContent?.includes("Scheduled"),
     "editing replaces the summary and cancellation action inside the same receipt");
+  const calendar = receipt.querySelector<HTMLButtonElement>("button[aria-haspopup='dialog']");
+  if (!calendar) throw new Error("expected an in-board reminder calendar");
+  await React.act(async () => { calendar.click(); });
+  const firstDay = document.activeElement;
+  assert(firstDay?.getAttribute("data-date") === "2030-02-01", "opening the calendar focuses the saved day");
+  await React.act(async () => {
+    firstDay?.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  });
+  const previousDay = document.activeElement;
+  if (previousDay?.getAttribute("data-date") !== "2030-01-31") throw new Error("Left crosses the month boundary by one day");
+  await React.act(async () => { (previousDay as HTMLElement).click(); });
+  assert(document.activeElement === calendar,
+    "choosing a date returns to the trigger in the draft, without submitting");
   await React.act(async () => {
     Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(editText, "Send the new print proofs");
     editText.dispatchEvent(new win.Event("input", { bubbles: true }));
@@ -1434,6 +1447,9 @@ async function main(): Promise<void> {
   });
   await reminderButton("Save");
   assert(receipt.textContent?.includes("Send the new print proofs"), "saving updates the existing receipt");
+  const savedSchedule = directReminder?.reminder_schedule;
+  assert(savedSchedule && "at" in savedSchedule && savedSchedule.at === "2030-01-31T09:00+08:00" &&
+    savedSchedule.timezone === "Asia/Hong_Kong", "picking a day preserves the reminder's wall time and zone");
   const composer = host.querySelector("textarea");
   const cancel = Array.from(receipt.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Cancel reminder");
   if (!composer || !cancel) throw new Error("expected the Home composer and cancellation action");
