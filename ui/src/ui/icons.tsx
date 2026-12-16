@@ -11,6 +11,7 @@ import {
   ArrowDown02Icon,
   ArrowRight01Icon,
   BellIcon,
+  Calendar03Icon,
   Cancel01Icon,
   CheckListIcon,
   CircleArrowUp01Icon,
@@ -106,6 +107,9 @@ export const IconThreads = ({ size = 15, ...rest }: IconProps = {}) => (
 /** Notification bell — header inbox trigger. */
 export const IconBell = ({ size = 16, ...rest }: IconProps = {}) => (
   <Glyph icon={BellIcon} size={size} {...rest} />
+);
+export const IconCalendar = ({ size = 16, ...rest }: IconProps = {}) => (
+  <Glyph icon={Calendar03Icon} size={size} {...rest} />
 );
 /** Down arrow — scroll/jump to latest messages. */
 export const IconArrowDown = ({ size = 13, ...rest }: IconProps = {}) => (

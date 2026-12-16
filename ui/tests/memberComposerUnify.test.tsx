@@ -108,6 +108,7 @@ async function main(): Promise<void> {
   let loseRepeatReply = false;
   let loseCancelReply = false;
   let failRoutineLookup = false;
+  let pendingLookup: Promise<Response> | undefined;
   const scheduledRepeatIds = new Set<string>();
   let repeatSettled: "cancelled" | "posted" | undefined;
   let onPostingRecheck: (() => void) | undefined;
@@ -149,6 +150,7 @@ async function main(): Promise<void> {
       const parsedBody = init?.body ? (JSON.parse(init.body) as unknown) : undefined;
       requests.push({ method, url: `${url.pathname}${url.search}`, body: parsedBody });
       if (directReminder && url.pathname === `/api/routines/${directReminder.id}`) {
+        if (pendingLookup) return pendingLookup;
         if (failRoutineLookup) return Response.json({ error: { code: "unavailable" } }, { status: 503 });
         if (onPostingRecheck) {
           if (directReminder.reminder_state === "posting") {
@@ -1416,11 +1418,34 @@ async function main(): Promise<void> {
   await React.act(async () => { retry.click(); });
   await flush();
   async function reminderButton(name: string, scope: ParentNode = document) {
-    const button = Array.from(scope.querySelectorAll("button")).find((element) => element.textContent?.trim() === name);
+    const button = Array.from(scope.querySelectorAll("button")).find((element) =>
+      element.textContent?.trim() === name || element.getAttribute("aria-label") === name);
     if (!button) throw new Error(`expected '${name}' in the reminder flow`);
     await React.act(async () => { button.click(); });
     await flush();
   }
+  if (!directReminder) throw new Error("expected the saved reminder");
+  const originalReminder = directReminder;
+  const returnToChat = async (target: Window | Document) => {
+    await React.act(async () => { target.dispatchEvent(new win.Event(target === window ? "focus" : "visibilitychange")); });
+    await flush();
+  };
+  const earlier = Promise.withResolvers<Response>();
+  pendingLookup = earlier.promise;
+  await returnToChat(window);
+  const pendingAction = receipt.querySelector<HTMLButtonElement>("[data-reminder-actions] button");
+  assert(pendingAction?.disabled, "the previous schedule is not actionable while Home checks its status");
+  pendingLookup = undefined;
+  directReminder = { ...originalReminder, reminder_state: "cancelled", status: "paused" };
+  await returnToChat(document);
+  await React.act(async () => { earlier.resolve(Response.json({ routine: originalReminder })); });
+  await flush();
+  assert(receipt.textContent?.includes("Cancelled") && !receipt.textContent.includes("Cancel reminder") &&
+    receipt.querySelector('[aria-label="Undo cancellation"]'), "returning to Home picks up another tab's cancellation");
+  directReminder = originalReminder;
+  await returnToChat(window);
+  assert(receipt.textContent?.includes("Scheduled") && !receipt.querySelector('[aria-label="Undo cancellation"]'),
+    "returning focus also picks up a remote restoration");
   await reminderButton("Edit");
   const editText = document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Reminder'], [data-reminder-controls] textarea, [data-drawer] textarea");
   if (!editText) throw new Error("an existing reminder opens editable details without a scheduling approval");
@@ -1445,6 +1470,12 @@ async function main(): Promise<void> {
     editText.dispatchEvent(new win.Event("input", { bubbles: true }));
     editText.dispatchEvent(new win.Event("change", { bubbles: true }));
   });
+  directReminder = { ...originalReminder, reminder_schedule: { ...originalReminder.reminder_schedule, text: "Updated in another tab" } };
+  await returnToChat(window);
+  assert(editText.value === "Send the new print proofs" && receipt.querySelector<HTMLButtonElement>("button[type=submit]")?.disabled,
+    "refresh preserves the draft but prevents overwriting a concurrent edit");
+  directReminder = originalReminder;
+  await returnToChat(document);
   await reminderButton("Save");
   assert(receipt.textContent?.includes("Send the new print proofs"), "saving updates the existing receipt");
   const savedSchedule = directReminder?.reminder_schedule;
@@ -1469,7 +1500,8 @@ async function main(): Promise<void> {
   loseCancelReply = true;
   await reminderButton("Cancel reminder");
   assert(receipt.textContent?.includes("connection lost after cancelling"), "a lost cancel response is not reported as confirmed");
-  assert(receipt.textContent?.includes("Undo cancellation"), "a fresh read exposes Undo after a lost cancellation response");
+  const undo = receipt.querySelector<HTMLButtonElement>('button[aria-label="Undo cancellation"]');
+  assert(undo && !undo.disabled, "a fresh read exposes Undo after a lost cancellation response");
   loseCancelReply = false;
   await reminderButton("Undo cancellation");
   if (!directReminder) throw new Error("expected a reminder to post");

@@ -6199,6 +6199,8 @@ button.turnsource:hover {
 .chatcard-line { min-width: 0; overflow-wrap: anywhere; }
 .chatcard .turncard-head { margin-bottom: 0; }
 .chatcard .turncard-kind { flex: none; }
+[data-reminder-receipt] .turncard-head { flex-wrap: wrap; }
+[data-reminder-receipt] .turncard-status { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .chatcard .btn { height: auto; min-height: 2rem; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .viewcard .turncard-head { min-width: 0; }
 .viewcard-initial, .viewcard-icon { display: inline-grid; place-items: center; width: 1.25rem; height: 1.25rem; flex: none; border-radius: 4px; background: var(--color-ink-800); color: var(--color-ink-200); font-size: var(--text-micro); font-weight: 600; }
