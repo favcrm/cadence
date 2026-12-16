@@ -78,6 +78,7 @@ import {
 import { composerDraftState, requestComposerFocus, setComposerDraft } from "../app-shell/chat/composerStore";
 import { usePendingPermissionRequest } from "../app-shell/chat/usePendingApproval";
 import PrivateAppReviewCards from "./PrivateAppReviewCards";
+import { PrivateRemindersContext, reminderDeliveryVersions } from "./ReminderCard";
 import { noteHomeSeen } from "../app-shell/chat/homeUnread";
 import { earlierStep, useThreadStream, type StreamLink } from "../app-shell/chat/conversationThread";
 import { useConversationPreview } from "../app-shell/chat/conversationPreview";
@@ -1337,6 +1338,18 @@ function MasterHome({
     !readOnly,
     personalBootstrap.identity,
   );
+  // The owner layout also carries workspace threads. Both the default Home
+  // projection and the conversation-specific actor must attest this thread.
+  const canManageReminders = hosted === true && !effectiveReadOnly &&
+    !!viewerSub && !viewerSub.startsWith("operator-token:") &&
+    thread.status === "ok" && !missing && thread.data?.cloudWithheld == null &&
+    !!thread.data?.conversation && homeProjection?.scope === "personal" &&
+    homeProjection.conversation_id === thread.data.conversation &&
+    actor.scope === "personal" && actor.read.state === "ready";
+  const reminderDeliveries = useMemo(
+    () => canManageReminders ? reminderDeliveryVersions(thread.data?.entries ?? []) : null,
+    [canManageReminders, thread.data?.entries],
+  );
   // A native public board is also hosted, but its daemon returns a native
   // endpoint and no actor projection. Tenant Home needs a workspace projection
   // for this conversation; a missing tenant projection proves nothing.
@@ -1793,6 +1806,7 @@ function MasterHome({
                 <CredentialRequestList conversationId={homeConversation} enabled={credentialRequestsEnabled} className="mx-1" />
                 <ImageConversation.Provider value={homeConversation ?? null}>
                 <AgentSurfaceScopeContext.Provider value={agentSurfaceScope}>
+                <PrivateRemindersContext.Provider value={reminderDeliveries}>
                 <ThreadList
                   items={items}
                   conversation={homeConversation ?? null}
@@ -1827,6 +1841,7 @@ function MasterHome({
                   queued={(master.data?.queue ?? []).map((q) => q.message)}
                   stale={streamReconnecting && activeTurn}
                 />
+                </PrivateRemindersContext.Provider>
                 </AgentSurfaceScopeContext.Provider>
                 </ImageConversation.Provider>
                 <PrivateAppReviewCards enabled={decisions && !effectiveReadOnly && hosted === true} revision={lastSeq(thread.data) ?? 0} />
