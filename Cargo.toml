@@ -238,6 +238,16 @@ debug = false
 [profile.test.package.cadence-agent]
 incremental = false
 
+# Fast policy feedback builds only cadence-core. Keep test assertions and
+# overflow checks; don't pay the image-heavy suite's dependency optimisation.
+[profile.ci-logic]
+inherits = "test"
+debug = 0
+incremental = false
+
+[profile.ci-logic.package."*"]
+opt-level = 0
+
 # CAD-1103: PR/merge-queue gate profile. Used ONLY by the ci.yml `build` and
 # `ui` jobs, which prove "compiles, links, no test seam, migration rehearsal",
 # not performance. opt-level 1 with many codegen units compiles the single

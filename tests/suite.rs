@@ -738,6 +738,7 @@ jobs:
 mod cad2081_workflow_verdicts {
     use serde_json::{json, Value};
     use std::cell::RefCell;
+    use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Write};
     use std::path::{Path, PathBuf};
     use std::process::{Child, ChildStdout, Command, Stdio};
@@ -795,6 +796,7 @@ sys.exit(p.returncode)
     struct Fixture {
         dir: tempfile::TempDir,
         direct: RefCell<Option<DirectGate>>,
+        touched: RefCell<HashMap<String, String>>,
         base: String,
         head: String,
         self_edit_head: String,
@@ -928,6 +930,7 @@ sys.exit(p.returncode)
             Fixture {
                 dir,
                 direct: RefCell::new(None),
+                touched: RefCell::new(HashMap::new()),
                 base,
                 head,
                 self_edit_head,
@@ -954,11 +957,18 @@ sys.exit(p.returncode)
 
         /// A head off the PR's base that adds or rewrites only `path`.
         fn touch(&self, path: &str) -> String {
+            if let Some(head) = self.touched.borrow().get(path) {
+                return head.clone();
+            }
             let name: String = path
                 .chars()
                 .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
                 .collect();
-            self.make_head(&format!("touch-{name}"), |d| put(d, path, "// x\n"))
+            let head = self.make_head(&format!("touch-{name}"), |d| put(d, path, "// x\n"));
+            self.touched
+                .borrow_mut()
+                .insert(path.to_owned(), head.clone());
+            head
         }
 
         /// A branch that merged main's tip and then put `restore` back to its old copy,
@@ -2375,6 +2385,7 @@ sys.exit(p.returncode)
     #[test]
     fn instruction_files_and_dot_paths_are_never_eligible_whatever_the_list_says() {
         let f = Fixture::new();
+        f.use_direct_gate();
         for list in ["design-plans/**", "**"] {
             let case = |head: String| {
                 let mut case = unapproved(&f, head);
@@ -2598,6 +2609,7 @@ sys.exit(p.returncode)
         let (code, stdout, stderr) = f.gate(&routine(vec![f.std(), f.spec()]));
         assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
         assert!(stdout.contains("class: human"), "{stdout}");
+        f.use_direct_gate();
 
         // Without the approval the workflow rows carry, it refuses.
         let mut unapproved = routine(vec![f.std(), f.spec()]);
@@ -2774,6 +2786,7 @@ sys.exit(p.returncode)
         }
         assert!(!stdout.contains("EXCEPTION"), "{stdout}");
         assert!(!stdout.contains("routine outcome:"), "{stdout}");
+        f.use_direct_gate();
 
         // Reviews missing. A dispatch is named only for a review not yet filed.
         let said = check(
@@ -4490,6 +4503,7 @@ sys.exit(p.returncode)
         #[test]
         fn a_case_alias_of_a_protected_path_never_reaches_class_auto() {
             let f = Fixture::new();
+            f.use_direct_gate();
             for path in ALIASES {
                 // Under the real list, and under a wide served list.
                 operator(&f, case_on(&f, f.touch(path), f.base_files()), &[*path]);
@@ -4809,6 +4823,7 @@ sys.exit(p.returncode)
         #[test]
         fn trigger_list_paths_size_deletes_renames_and_mode_changes_still_need_the_operator() {
             let f = Fixture::new();
+            f.use_direct_gate();
             for list in [AUTO_LIST, EVERYTHING] {
                 // Risk trigger-list paths (4, 7 and exact names), listed or not.
                 for path in [

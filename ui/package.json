@@ -13,7 +13,7 @@
     "lint": "oxlint --deny-warnings src tests scripts screen-ui acceptance vite.config.ts",
     "preview": "vite preview",
     "test": "bun run test:unit && bun run test:fixtures",
-    "test:unit": "node --test scripts/check-module-names.test.mjs scripts/check-forms.test.mjs && tmp_dir=$(mktemp -d \"${TMPDIR:-/tmp}/cadence-ui-tests.XXXXXX\") && trap 'rm -rf \"$tmp_dir\"' EXIT && tsrs -p tsconfig.tests.json --outDir \"$tmp_dir\" && NODE_PATH=\"$PWD/node_modules\" node --require \"$PWD/tests/stylesheet-stub.cjs\" --test --test-concurrency=\"${UI_TEST_WORKERS:-2}\" \"$tmp_dir\"/tests/*.test.js",
+    "test:unit": "bash scripts/test-unit.sh",
     "test:fixtures": "node scripts/build-app-fixtures.mjs && for check in drift-acceptance tag-base-acceptance; do status=0; bash \"scripts/app-fixtures/$check.sh\" || status=$?; if [ \"$status\" -eq 77 ] && [ -z \"${CI:-}\" ]; then printf '%s\\n' \"SKIP $check: source or prerequisites are not in acceptance-ready state (local non-CI run)\"; elif [ \"$status\" -ne 0 ]; then exit \"$status\"; fi; done",
     "test:app-kit": "node --test app-kit/tests/*.test.mjs"
   },

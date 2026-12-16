@@ -3,15 +3,12 @@
 # Every PR push used to compile and run ~3,500 in-source unit tests, which put
 # a serializing job in front of every merge for a suite whose failures were
 # almost never the thing the PR changed. Type-correctness, lints, the release
-# seam and both targets are still proved on the PR by `ci.yml`; behaviour is
-# proved here, on a schedule and on demand, so a red test finds its owner the
-# next morning instead of blocking an unrelated push.
-#
-# This workflow is not a required check. Removing `test` from the required
-# status contexts in the branch ruleset is an operator action.
+# seam and both targets are still proved on the PR by `ci.yml`. The queue
+# calls this workflow on its exact merge tree through changed-tests.yml.
 name: tests
 
 on:
+  workflow_call:
   schedule:
     - cron: "0 18 * * *" # 02:00 HKT
   workflow_dispatch:
@@ -22,13 +19,36 @@ on:
         default: false
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
+# Match the trusted cache writer and changed-tests. GitHub scopes branch
+# benchmark caches to their ref; queue jobs never publish caches.
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
 jobs:
+  core-logic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: scripts/ci-rust-toolchain --profile minimal
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: core-logic-v1
+          save-if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      - name: Run core library and delivery policy tests without the daemon
+        env:
+          CADENCE_SUITE_LOCK: ${{ runner.temp }}/core.lock
+        run: |
+          scripts/install-cadence-nextest
+          scripts/cadence-nextest --locked --cargo-profile ci-logic -p cadence-core --lib --tests
+
   suite:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -46,7 +66,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: gate-test-ld2
-          save-if: false
+          # Only the main seed workflow may write the shared main cache.
+          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.ref != 'refs/heads/main' }}
       - name: Enable fast linker (mold/lld; falls back to the default linker)
         run: sh $GITHUB_WORKSPACE/scripts/ci-fast-linker enable
       - name: Enable shared sccache (read-only; no-op without credentials)
@@ -258,7 +279,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [unit, fixtures, app-kit]
+        include:
+          - { suite: unit, shard: "1/4" }
+          - { suite: unit, shard: "2/4" }
+          - { suite: unit, shard: "3/4" }
+          - { suite: unit, shard: "4/4" }
+          - { suite: fixtures }
+          - { suite: app-kit }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -273,6 +300,7 @@ jobs:
         working-directory: ui
         env:
           UI_TEST_WORKERS: "4"
+          UI_TEST_SHARD: ${{ matrix.shard }}
 
   worker-runtime:
     runs-on: ubuntu-24.04
