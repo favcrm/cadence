@@ -1440,7 +1440,7 @@ async function main(): Promise<void> {
   await returnToChat(document);
   await React.act(async () => { earlier.resolve(Response.json({ routine: originalReminder })); });
   await flush();
-  assert(receipt.textContent?.includes("Cancelled") && !receipt.textContent.includes("Cancel reminder") &&
+  assert(receipt.textContent?.includes("Cancelled") && !receipt.querySelector('[aria-label="Cancel reminder"]') &&
     receipt.querySelector('[aria-label="Undo cancellation"]'), "returning to Home picks up another tab's cancellation");
   directReminder = originalReminder;
   await returnToChat(window);
@@ -1482,7 +1482,7 @@ async function main(): Promise<void> {
   assert(savedSchedule && "at" in savedSchedule && savedSchedule.at === "2030-01-31T09:00+08:00" &&
     savedSchedule.timezone === "Asia/Hong_Kong", "picking a day preserves the reminder's wall time and zone");
   const composer = host.querySelector("textarea");
-  const cancel = Array.from(receipt.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Cancel reminder");
+  const cancel = receipt.querySelector<HTMLButtonElement>('button[aria-label="Cancel reminder"]');
   if (!composer || !cancel) throw new Error("expected the Home composer and cancellation action");
   await React.act(async () => {
     cancel.click();
@@ -1606,7 +1606,7 @@ async function main(): Promise<void> {
     "posting keeps the editor locked until Check status resolves the occurrence");
   directReminder = { ...directReminder, reminder_state: "missed" };
   await reminderButton("Check status", overdue);
-  assert(overdue.textContent?.includes("Missed") && !overdue.textContent.includes("Cancel reminder"),
+  assert(overdue.textContent?.includes("Missed") && !overdue.querySelector('[aria-label="Cancel reminder"]'),
     "an overdue reminder can report a missed occurrence without a delivery entry");
   await reminderButton("Set another reminder", overdue);
   assert(overdue.querySelector("textarea")?.value === "Resume after the missed occurrence" &&
