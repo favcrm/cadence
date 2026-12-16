@@ -5,33 +5,28 @@ type Say = (english: string) => string;
 
 const priceLabels = { RETAIL: "Retail", BRONZE: "Bronze", SILVER: "Silver", GOLD: "Gold" };
 
-export function PriceComparison({ activity, pending, t }: { activity: McpActivity; pending: boolean; t: Say }) {
+export function PriceComparison({ activity, pending, applied = false, t }: { activity: McpActivity; pending: boolean; applied?: boolean; t: Say }) {
   const review = activity.priceReview;
   if (review === undefined) return null;
   if (!review) return <p className="issue-peek-note warn" role="alert">{t("Incomplete price review. Ask Atlas for a new preview.")}</p>;
   const label = t("Price changes (HKD)");
   return (
-    <>
-      {pending && review.expiresAt * 1000 <= Date.now() && (
-        <p className="issue-peek-note warn" role="alert">{t("This price review expired. Ask Atlas for a new preview.")}</p>
-      )}
       <div className="dx-price-review" role="region" aria-label={label} tabIndex={0}>
         <table>
           <caption>{label}</caption>
-          <thead><tr><th scope="col">{t("SKU")}</th><th scope="col">{t("Price")}</th><th scope="col">{t("Current price")}</th><th scope="col">{t("Proposed price")}</th></tr></thead>
+          <thead><tr><th scope="col">{t("SKU")}</th><th scope="col">{t("Price")}</th><th scope="col">{t(pending ? "Current price" : "Before")}</th><th scope="col">{t(applied ? "After" : "Proposed price")}</th></tr></thead>
           <tbody>
             {review.changes.map(([sku, tier, before, after]) => (
               <tr key={`${sku}:${tier}`}>
                 <th scope="row"><bdi>{isolate(visible(sku))}</bdi></th>
                 <td>{t(priceLabels[tier])}</td>
                 <td>{before === null ? t("Unset") : (before / 100).toFixed(2)}</td>
-                <td><strong>{(after / 100).toFixed(2)}</strong></td>
+                <td><strong>{after === null ? t("Unset") : (after / 100).toFixed(2)}</strong></td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-    </>
   );
 }
 
@@ -58,6 +53,7 @@ export function McpActivityAudit({ write, mcp, t }: { write: StagedWrite; mcp: N
     <>
       <dl className="dx-kv-card">
         <div className="dx-kv-line"><dt>{t("Request ID")}</dt><dd><bdi>{isolate(write.id)}</bdi></dd></div>
+        {mcp.activity?.priceReview?.receipt && <div className="dx-kv-line"><dt>{t("Operation ID")}</dt><dd><bdi>{isolate(mcp.activity.priceReview.receipt.operationId)}</bdi></dd></div>}
         <div className="dx-kv-line"><dt>{t("Destination")}</dt><dd><bdi>{isolate(mcp.endpointHost)}</bdi></dd></div>
         <div className="dx-kv-line"><dt>{t("Operation")}</dt><dd><bdi>{isolate(operation)}</bdi></dd></div>
         {operation !== mcp.tool && <div className="dx-kv-line"><dt>{t("Called through")}</dt><dd><bdi>{isolate(mcp.tool)}</bdi></dd></div>}

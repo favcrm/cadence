@@ -46,8 +46,8 @@ export type DecideResult = "decided" | "elsewhere" | "access" | "refused" | "unc
 
 export interface DecisionNotice {
   outcome: StagedOutcome | "elsewhere" | "still-waiting";
-  /** An explicit receipt check reports only on the action it asked about. */
-  actionId?: string;
+  /** Never attach one request's result to another request in the queue. */
+  actionId: string;
   title: string;
   /** English reason for a failed apply (translated where shown). */
   reason?: string;
@@ -73,6 +73,8 @@ export interface DecisionsState {
   attempts: ReadonlyMap<string, Attempt>;
   /** The currently published list explicitly supports durable external receipts. */
   externalApprovalReceipts: boolean;
+  /** Only a Home board with the owner-only price proposal route may offer recovery. */
+  priceRecovery?: boolean;
   /** A cached external request is visible but not actionable during an unfinished refresh. */
   approvalRefresh: ApprovalRefreshState;
   notice: DecisionNotice | null;
@@ -87,6 +89,7 @@ const EMPTY: DecisionsState = {
   decided: [],
   attempts: new Map(),
   externalApprovalReceipts: false,
+  priceRecovery: false,
   approvalRefresh: "idle",
   notice: null,
   failedUnseen: false,
@@ -165,9 +168,31 @@ export function createDecisionsStore(
     }
   }
 
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   function publish(next: Omit<DecisionsState, "pending" | "decided" | "failedUnseen"> & Partial<Pick<DecisionsState, "failedUnseen">>) {
-    const pending = next.rows.filter(isActionableWrite).sort((a, b) => a.createdAt - b.createdAt);
-    const decided = next.rows.filter((r) => !isActionableWrite(r)).sort((a, b) => (b.decidedAt ?? b.createdAt) - (a.decidedAt ?? a.createdAt));
+    // One clock for the rail, badge, open drawer and chat. A lost reply is
+    // never converted to "expired" just because the preview clock ran out.
+    clearTimeout(deadlineTimer);
+    const now = Date.now();
+    let tick = Infinity;
+    const pending: StagedWrite[] = [];
+    const decided: StagedWrite[] = [];
+    for (const row of next.rows) {
+      const price = row.customMcp?.activity?.priceReview;
+      const phase = next.attempts.get(row.id)?.phase;
+      if (row.status === "pending" && price && phase !== "unconfirmed" && phase !== "busy" && !hasPendingExternalUncertainty(row)) {
+        const left = price.expiresAt * 1000 - now;
+        if (left <= 0 || price.replacedBy) {
+          decided.push(row);
+          continue;
+        }
+        tick = Math.min(tick, (left % 60_000) || 60_000);
+      }
+      (isActionableWrite(row) ? pending : decided).push(row);
+    }
+    if (holders && Number.isFinite(tick)) deadlineTimer = setTimeout(() => patch({}), tick);
+    pending.sort((a, b) => a.createdAt - b.createdAt);
+    decided.sort((a, b) => (b.decidedAt ?? b.createdAt) - (a.decidedAt ?? a.createdAt));
     const failedUnseen = decided.some((r) => outcomeOf(r) === "failed" && !seenFailed.has(r.id));
     state = { ...next, pending, decided, failedUnseen };
     syncBatchPolling(next.rows);
@@ -175,7 +200,7 @@ export function createDecisionsStore(
     for (const fn of listeners) fn();
   }
 
-  const patch = (change: Partial<Pick<DecisionsState, "phase" | "rows" | "attempts" | "notice" | "externalApprovalReceipts" | "approvalRefresh">>) =>
+  const patch = (change: Partial<Pick<DecisionsState, "phase" | "rows" | "attempts" | "notice" | "externalApprovalReceipts" | "priceRecovery" | "approvalRefresh">>) =>
     publish({ ...state, ...change });
 
   function setApprovalRefresh(approvalRefresh: ApprovalRefreshState) {
@@ -262,7 +287,9 @@ export function createDecisionsStore(
       };
       const refreshAgain = backgroundQueued;
       backgroundQueued = false;
-      patch({ phase: "ready", rows, externalApprovalReceipts: listSource.receipts, approvalRefresh: "idle" });
+      const priceRecovery = !selector && listSource.receipts && typeof body === "object" && body !== null &&
+        "price_review_recovery" in body && body.price_review_recovery === true;
+      patch({ phase: "ready", rows, externalApprovalReceipts: listSource.receipts, priceRecovery, approvalRefresh: "idle" });
       // Let receipt-check callers consume this result before a queued read invalidates it.
       if (refreshAgain) setTimeout(() => {
         if (mine === generation && holders > 0 && document.visibilityState !== "hidden") backgroundReload();
@@ -336,6 +363,7 @@ export function createDecisionsStore(
     stopMaster = null;
     stopPoll?.();
     stopPoll = null;
+    clearTimeout(deadlineTimer);
     clearTimeout(retryTimer ?? undefined);
     retryTimer = null;
     clearTimeout(batchPollTimer ?? undefined);
@@ -360,8 +388,11 @@ export function createDecisionsStore(
           ? {}
           : { effect: row.connected.effect };
     const completedLabel = row.customMcp?.activity?.completedLabel;
-    if (outcome === "applied" && completedLabel) return { outcome, title: row.title, completedLabel };
-    return outcome === "failed" ? { outcome, title: row.title, reason: failureReason(row), ...effect } : { outcome, title: row.title, ...effect };
+    return {
+      actionId: row.id, outcome, title: row.title, ...effect,
+      ...(outcome === "applied" && completedLabel ? { completedLabel } : {}),
+      ...(outcome === "failed" ? { reason: failureReason(row) } : {}),
+    };
   }
 
   /** Approve or deny one decision. Never retries; never submits twice. */
@@ -654,7 +685,7 @@ export function createDecisionsStore(
     const attempts = new Map(state.attempts);
     attempts.delete(id);
     const batchInFlight = row.kind === "action_batch" && row.batch?.status === "running";
-    patch({ attempts, ...(batchInFlight ? {} : { notice: { ...failedOrDone(row), actionId: id } }) });
+    patch({ attempts, ...(batchInFlight ? {} : { notice: failedOrDone(row) }) });
     return "decided";
   }
 
@@ -683,6 +714,7 @@ export function createDecisionsStore(
     backgroundQueued = false;
     seenFailed.clear();
     if (persistSeenFailed) clearPersistedSeenFailed();
+    clearTimeout(deadlineTimer);
     clearTimeout(batchPollTimer ?? undefined);
     batchPollTimer = null;
     state = holders > 0 ? { ...EMPTY, phase: "loading" } : EMPTY;

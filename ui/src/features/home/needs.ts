@@ -4,7 +4,7 @@ import { hasScopedAssistantRoster, PERSONAL_ALIAS } from "../agents/personalAssi
 import { MASTER } from "./master";
 import type { StagedBatch } from "../decisions/actionBatch";
 import { askedBy, sourceLine, titleOf, type StagedWrite } from "../decisions/stagedWrite";
-import { mcpActivitySubject, mcpActivityTitle } from "../decisions/mcpActivity";
+import { mcpActivitySubject, mcpActivityTitle, priceTimeLeft } from "../decisions/mcpActivity";
 
 /**
  * The Home rail's "Needs you" (CAD-328), built from the overview's
@@ -571,7 +571,8 @@ export function stagedNeed(write: StagedWrite, t: (english: string) => string, n
     age: Math.max(0, Math.floor((nowMs - write.createdAt) / 1000)),
     project: null,
     subject: null,
-    summary: activity ? mcpActivitySubject(activity, t) ?? null : stagedSummary(write),
+    summary: activity?.priceReview ? `${priceTimeLeft(activity.priceReview, t, nowMs)} · ${mcpActivitySubject(activity, t)}`
+      : activity ? mcpActivitySubject(activity, t) ?? null : stagedSummary(write),
     escalatedBy: null,
     command: "",
     link: null,

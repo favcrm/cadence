@@ -227,6 +227,19 @@ check(
   }
 }
 
+{
+  const input = { connection_id: "emw", connection_name: "EMW Wines", endpoint_host: "emw-mcp.simplebuild.site",
+    tool: "execute_tool", snapshot_revision: 1, args: JSON.stringify({ tool_id: "catalog.pricing.apply", idempotency_key: "price-chat",
+      input: { expiresAt: 1, digest: "d".repeat(64), changes: [["AC01-2015", "BRONZE", 22000, 22100]] } }) };
+  const row = { id: ID, tool: "custom_mcp_effect", externalApprovalReceipts: true, createdAt: 1, input };
+  const expired = parseStagedRow({ ...row, status: "pending" })!;
+  const html = renderToStaticMarkup(createElement(HomeTurnStagedCards, { toolEntries: [], density: "full", source: sourceWith([expired]), tools: [expired], streaming: false }));
+  check(html.includes("Preview expired") && html.includes("AC01-2015") && !/execute_tool|Needs approval/.test(html), "expired chat card identifies its SKU and never asks for approval");
+  const applied = parseStagedRow({ ...row, status: "approved", result: { ok: true, priceReceipt: { operationId: "ce91e24a-aafe-4d94-aa06-640426949cd9", verified: true, changedPrices: 1 } } })!;
+  const receipt = renderToStaticMarkup(createElement(HomeToolReceipt, { write: applied, source: sourceWith([applied]) }));
+  check(receipt.includes("Applied and verified") && receipt.includes("1 price") && !receipt.includes("execute_tool"), "chat receipt shows verified pricing without raw tool names");
+}
+
 // Decision and provider outcome remain distinct in the Home receipt.
 {
   const input = { slug: "gmail_send", toolkit: "gmail", effect: "send", connection_id: "c", account: "a@b.test", args: JSON.stringify({ subject: "Exact sent input" }) };

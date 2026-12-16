@@ -630,6 +630,23 @@ function parseCustomMcpEffect(
   const preview = parsePreview(input.preview);
   const origin = parseOrigin(row.origin);
   const activity = describeMcpActivity(endpointHost, tool, args, visible);
+  const price = activity?.priceReview;
+  if (price) {
+    // Only trust server-side provenance and receipts, never the agent's arguments.
+    const source = row.priceReviewSource;
+    if (isRecord(source) && (source.mode === "refresh" || source.mode === "rollback") && typeof source.actionId === "string" && source.actionId) {
+      price.source = { mode: source.mode, actionId: source.actionId };
+      if (source.mode === "rollback") activity.title = "Restore previous prices";
+    }
+    if (typeof row.priceReviewReplacedBy === "string" && row.priceReviewReplacedBy) price.replacedBy = row.priceReviewReplacedBy;
+    const receipt = isRecord(row.result) ? row.result.priceReceipt : null;
+    if (base.status === "approved" && result?.ok && isRecord(receipt) &&
+      typeof receipt.operationId === "string" && /^[a-f0-9-]{36}$/i.test(receipt.operationId) &&
+      typeof receipt.verified === "boolean" && receipt.changedPrices === price.changes.length) {
+      price.receipt = { operationId: receipt.operationId, verified: receipt.verified, changedPrices: price.changes.length };
+      activity.completedLabel = receipt.verified ? "Applied and verified" : "Applied · verification mismatch";
+    }
+  }
   return {
     ...base,
     kind: "custom_mcp_effect",
@@ -1071,7 +1088,7 @@ function parseAgentKnowledgeProposeWrite(
 /** Approve is offered only for a row whose whole request can be read. Deny is always safe. */
 export function approvable(write: StagedWrite): boolean {
   const prices = write.customMcp?.activity?.priceReview;
-  if (prices !== undefined) return prices !== null && prices.expiresAt * 1000 > Date.now();
+  if (prices !== undefined) return prices !== null && !prices.replacedBy && prices.expiresAt * 1000 > Date.now();
   return write.changesComplete || (write.kind !== "cadence_cli" &&
     write.kind !== "reminder_propose" &&
     write.kind !== "agent_profile_propose_create" &&
@@ -1171,6 +1188,19 @@ export function outcomeOf(write: StagedWrite): StagedOutcome {
   // Success is only ever what the row says: ok === true (or the ticket a create made).
   if (write.result?.ok === true || (write.kind === "create_issue" && write.result?.ticket)) return "applied";
   return "unconfirmed";
+}
+
+export function priceStatus(write: StagedWrite, t: (s: string) => string, checking = false): string {
+  const activity = write.customMcp?.activity;
+  const price = activity?.priceReview;
+  const outcome = outcomeOf(write);
+  if (checking || isUncertain(write) || outcome === "unconfirmed") return t("Decision not confirmed");
+  if (outcome === "applied") return t(activity?.completedLabel ?? "Prices updated");
+  if (outcome === "failed") return t("Did not apply");
+  if (outcome === "denied") return t("Rejected");
+  if (price?.replacedBy) return t("Preview replaced");
+  if (!price) return t("Incomplete price review");
+  return t(approvable(write) ? "Needs approval" : "Preview expired");
 }
 
 type ToolReceipt = {

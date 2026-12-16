@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import DrawerShell from "../app-shell/shared/DrawerShell";
+import PriceReviewDrawer from "./PriceReviewDrawer";
 import { useWriteBlock } from "../auth/WriteGate";
 import { READ_ONLY_COPY } from "../home/AnswerForm";
 import { useTranslate } from "../../lib/localeText";
@@ -735,7 +736,7 @@ export default function StagedWriteDetail({
   const block = useWriteBlock(readOnly);
   const id = queue[at] ?? "";
   const write = decisions.rows.find((r) => r.id === id) ?? null;
-  const notice = decisions.notice?.actionId && decisions.notice.actionId !== id ? null : decisions.notice;
+  const notice = decisions.notice?.actionId === id ? decisions.notice : null;
   const attempt = decisions.attempts.get(id);
   const busy = [...decisions.attempts.values()].find((a) => a.phase === "busy");
   const pending = write?.status === "pending";
@@ -957,6 +958,7 @@ export default function StagedWriteDetail({
     if (!alive.current || idRef.current !== activeId || scope.current !== activeScope) return;
     if (result === "decided") {
       const latest = store.currentDecisions().rows.find((r) => r.id === activeId);
+      if (home && latest?.customMcp?.activity?.priceReview !== undefined) return;
       if (
         (latest?.kind === "action_batch" && (latest.batch?.status === "running" || latest.batch?.status === "partial_failed")) ||
         (mode === "check" && toolReceipt(latest)?.execution === "Tool execution unconfirmed")
@@ -1498,6 +1500,11 @@ export default function StagedWriteDetail({
   const link = safeLink(write.recordLink);
   const homeMcp = home ? write.customMcp : null;
   const activity = homeMcp?.activity;
+  if (activity?.priceReview !== undefined && !legacyReview) {
+    return <PriceReviewDrawer key={id} write={write} store={store} decisions={decisions}
+      blocked={block !== null || lost || legacyExternal} busy={busy !== undefined}
+      uncertain={uncertain} arming={arming} onDecide={act} onCheck={check} onClose={onClose} />;
+  }
   const where = [homeMcp?.connectionName ?? write.app, write.target?.label].filter((p): p is string => !!p).join(" · ");
   const domain = stagedDomain(write);
   const off = block !== null || busy !== undefined || lost || uncertain || legacyExternal || !pending;
