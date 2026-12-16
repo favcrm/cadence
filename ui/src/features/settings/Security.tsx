@@ -6,6 +6,8 @@ import { sessionHeaders } from "../../lib/sessionKey";
 import Button from "../../ui/Button";
 import Switch from "../../ui/Switch";
 import Toast, { type ToastMsg } from "../../ui/Toast";
+import ConfirmDialog from "../app-shell/shared/ConfirmDialog";
+import PasskeyLabelModal, { PasskeyKindIcon } from "./PasskeyLabelModal";
 import { encodeQrMatrix, qrSvgPath } from "./qrCode";
 import { createPasskeyCredential, isCancelledWebAuthnError, isPasskeySupported } from "./passkeyWebAuthn";
 import WorkspaceTwoFactorPolicy, {
@@ -338,9 +340,11 @@ export default function Security({
   const [copiedTarget, setCopiedTarget] = useState<"secret" | "codes" | null>(null);
 
   // Passkeys state
-  const [passkeyOpen, setPasskeyOpen] = useState(false);
-  const [passkeyLabel, setPasskeyLabel] = useState("");
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyModal, setPasskeyModal] = useState<{ mode: "added" | "rename"; passkey: UserPasskey } | null>(null);
+  const [passkeyModalBusy, setPasskeyModalBusy] = useState(false);
+  const [passkeyModalError, setPasskeyModalError] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<UserPasskey | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [passkeyError, setPasskeyError] = useState<string | null>(null);
 
@@ -379,9 +383,11 @@ export default function Security({
     setVerifyCode("");
     setRevealedCodes(null);
     setCopiedTarget(null);
-    setPasskeyOpen(false);
-    setPasskeyLabel("");
     setPasskeyBusy(false);
+    setPasskeyModal(null);
+    setPasskeyModalBusy(false);
+    setPasskeyModalError(null);
+    setRemoveTarget(null);
     setRevokingId(null);
     setPasskeyError(null);
   }, []);
@@ -665,9 +671,8 @@ export default function Security({
     }
   };
 
-  const submitAddPasskey = async (e: FormEvent) => {
-    e.preventDefault();
-    if (passkeyBusy || revokingId !== null) return;
+  const startAddPasskey = async () => {
+    if (passkeyBusy || revokingId !== null || passkeyModalBusy) return;
     if (!isPasskeySupported()) {
       setPasskeyError(t("Passkeys are not supported in this browser."));
       return;
@@ -680,32 +685,59 @@ export default function Security({
         throw new Error("unexpected passkey options response");
       }
       const credential = await createPasskeyCredential(start.options);
-      const trimmedLabel = passkeyLabel.trim().slice(0, 80);
       const created = await postSecurity(
         "/api/account/security/passkeys/register/verify",
         {
           challengeId: start.challengeId,
           credential,
-          ...(trimmedLabel ? { label: trimmedLabel } : {}),
         },
       );
       const [parsed] = parsePasskeys([created]);
       if (parsed) {
         setState((prev) => (prev ? { ...prev, passkeys: [parsed, ...prev.passkeys] } : prev));
+        setPasskeyModalError(null);
+        setPasskeyModal({ mode: "added", passkey: parsed });
       } else {
         await load();
       }
-      setPasskeyOpen(false);
-      setPasskeyLabel("");
-      showToast("ok", t("Passkey registered."));
+      showToast("ok", t("Passkey added."));
     } catch (failure) {
       if (isCancelledWebAuthnError(failure)) {
-        setPasskeyError(t("Passkey creation was cancelled."));
-      } else {
-        setPasskeyError(translateSecurityError(failure, t, "Could not register passkey."));
+        return;
       }
+      setPasskeyError(translateSecurityError(failure, t, "Could not register passkey."));
     } finally {
       setPasskeyBusy(false);
+    }
+  };
+
+  const submitRenamePasskey = async (label: string) => {
+    if (!passkeyModal || passkeyModalBusy) return;
+    const credentialId = passkeyModal.passkey.credentialId;
+    setPasskeyModalBusy(true);
+    setPasskeyModalError(null);
+    try {
+      const updatedRaw = await postSecurity("/api/account/security/passkeys/rename", {
+        credentialId,
+        label,
+      });
+      const [parsed] = parsePasskeys([updatedRaw]);
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              passkeys: prev.passkeys.map((item) =>
+                item.credentialId === credentialId ? (parsed ?? { ...item, label }) : item,
+              ),
+            }
+          : prev,
+      );
+      setPasskeyModal(null);
+      showToast("ok", t("Passkey renamed."));
+    } catch (failure) {
+      setPasskeyModalError(translateSecurityError(failure, t, "Could not rename passkey."));
+    } finally {
+      setPasskeyModalBusy(false);
     }
   };
 
@@ -720,8 +752,10 @@ export default function Security({
           ? { ...prev, passkeys: prev.passkeys.filter((item) => item.credentialId !== credentialId) }
           : prev,
       );
+      setRemoveTarget(null);
       showToast("ok", t("Passkey removed."));
     } catch (failure) {
+      setRemoveTarget(null);
       if (failure instanceof ApiError && failure.code === "two_factor_required_by_org") {
         setPasskeyError(
           t(
@@ -971,105 +1005,87 @@ export default function Security({
                   {t("Sign in faster with Face ID, Touch ID, or a hardware security key.")}
                 </p>
               </div>
-              {!passkeyOpen && (
-                <Button
-                  variant={passkeyCount === 0 ? "primary" : undefined}
-                  disabled={revokingId !== null}
-                  onClick={() => {
-                    setPasskeyError(null);
-                    if (!isPasskeySupported()) {
-                      setPasskeyError(t("Passkeys are not supported in this browser."));
-                      return;
-                    }
-                    setPasskeyLabel("");
-                    setPasskeyOpen(true);
-                  }}
-                >
-                  {t("Add passkey")}
-                </Button>
-              )}
+              <Button
+                variant={passkeyCount === 0 ? "primary" : undefined}
+                loading={passkeyBusy}
+                disabled={passkeyBusy || revokingId !== null || passkeyModalBusy}
+                onClick={() => void startAddPasskey()}
+              >
+                {passkeyBusy ? t("Waiting for passkey…") : t("Add passkey")}
+              </Button>
             </div>
 
-            {passkeyOpen && (
-              <form noValidate className="security-panel" onSubmit={submitAddPasskey}>
-                <div className="security-field">
-                  <label htmlFor={`${id}-passkey-label`} className="text-label text-ink-300">
-                    {t("Passkey name (optional)")}
-                  </label>
-                  <input
-                    id={`${id}-passkey-label`}
-                    type="text"
-                    maxLength={80}
-                    value={passkeyLabel}
-                    onChange={(e) => setPasskeyLabel(e.target.value)}
-                    placeholder={t("e.g. MacBook Touch ID")}
-                    className="field w-full"
-                    disabled={passkeyBusy}
-                  />
-                </div>
-                {passkeyError && (
-                  <p role="alert" className="security-error">
-                    {passkeyError}
-                  </p>
-                )}
-                <div className="security-actions">
-                  <Button type="submit" variant="primary" loading={passkeyBusy}>
-                    {t("Register passkey")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    disabled={passkeyBusy}
-                    onClick={() => {
-                      setPasskeyOpen(false);
-                      setPasskeyLabel("");
-                      setPasskeyError(null);
-                    }}
-                  >
-                    {t("Cancel")}
-                  </Button>
-                </div>
-              </form>
-            )}
-
-            {!passkeyOpen && passkeyError && (
+            {passkeyError && (
               <p role="alert" className="security-error mt-3">
                 {passkeyError}
               </p>
             )}
 
-            {passkeys.length > 0 && (
+            {passkeys.length === 0 ? (
+              <div className="security-passkey-empty">
+                <span className="security-passkey-icon">
+                  <PasskeyKindIcon transports={[]} backedUp={true} />
+                </span>
+                <span>
+                  {t(
+                    "No passkeys added yet. Click “Add passkey” to save one with Touch ID, Face ID, or a security key.",
+                  )}
+                </span>
+              </div>
+            ) : (
               <ul className="security-passkey-list">
                 {passkeys.map((item) => (
                   <li key={item.credentialId} className="security-passkey-item">
-                    <div className="security-row-meta">
-                      <div className="security-status-line">
-                        <span className="text-secondary font-medium text-ink-100">{item.label}</span>
-                        {item.backedUp !== null && (
-                          <span className="security-chip">
-                            {t(item.backedUp ? "Synced" : "This device")}
-                          </span>
-                        )}
+                    <div className="security-passkey-main">
+                      <span className="security-passkey-icon">
+                        <PasskeyKindIcon transports={item.transports} backedUp={item.backedUp} />
+                      </span>
+                      <div className="security-row-meta">
+                        <div className="security-status-line">
+                          <span className="text-secondary font-medium text-ink-100">{item.label}</span>
+                          {item.backedUp !== null && (
+                            <span className="security-chip">
+                              {t(item.backedUp ? "Synced" : "This device")}
+                            </span>
+                          )}
+                        </div>
+                        <p className="security-passkey-meta">
+                          {formatTemplate(t("Added {date}"), {
+                            "{date}": formatMetaDate(item.createdAt),
+                          })}
+                          {item.lastUsedAt
+                            ? ` · ${formatTemplate(t("Last used {date}"), {
+                                "{date}": formatMetaDate(item.lastUsedAt),
+                              })}`
+                            : ""}
+                        </p>
                       </div>
-                      <p className="security-passkey-meta">
-                        {formatTemplate(t("Added {date}"), {
-                          "{date}": formatMetaDate(item.createdAt),
-                        })}
-                        {item.lastUsedAt
-                          ? ` · ${formatTemplate(t("Last used {date}"), {
-                              "{date}": formatMetaDate(item.lastUsedAt),
-                            })}`
-                          : ""}
-                      </p>
                     </div>
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      disabled={passkeyRemoveLocked || revokingId !== null}
-                      loading={revokingId === item.credentialId}
-                      onClick={() => void submitRemovePasskey(item.credentialId)}
-                    >
-                      {t("Remove")}
-                    </Button>
+                    <div className="security-passkey-actions">
+                      <Button
+                        size="sm"
+                        disabled={passkeyBusy || revokingId !== null || passkeyModalBusy}
+                        onClick={() => {
+                          setPasskeyError(null);
+                          setPasskeyModalError(null);
+                          setPasskeyModal({ mode: "rename", passkey: item });
+                        }}
+                      >
+                        {t("Rename")}
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={passkeyRemoveLocked || revokingId !== null || passkeyBusy}
+                        loading={revokingId === item.credentialId}
+                        onClick={() => {
+                          setPasskeyError(null);
+                          setRemoveTarget(item);
+                        }}
+                      >
+                        {t("Remove")}
+                      </Button>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -1481,6 +1497,41 @@ export default function Security({
             />
           )}
         </div>
+      )}
+
+      {passkeyModal && (
+        <PasskeyLabelModal
+          mode={passkeyModal.mode}
+          passkey={passkeyModal.passkey}
+          pending={passkeyModalBusy}
+          error={passkeyModalError}
+          onSave={submitRenamePasskey}
+          onClose={() => {
+            if (!passkeyModalBusy) {
+              setPasskeyModal(null);
+              setPasskeyModalError(null);
+            }
+          }}
+        />
+      )}
+
+      {removeTarget && (
+        <ConfirmDialog
+          title={formatTemplate(t("Remove “{name}”?"), { "{name}": removeTarget.label })}
+          body={t(
+            "You will no longer be able to sign in with this passkey. If it is stored on your device or password manager, you may also want to remove it there.",
+          )}
+          confirmLabel={t("Remove passkey")}
+          confirmVariant="danger"
+          role="alertdialog"
+          initialFocus="cancel"
+          pending={revokingId === removeTarget.credentialId}
+          error={null}
+          onConfirm={() => void submitRemovePasskey(removeTarget.credentialId)}
+          onCancel={() => {
+            if (revokingId === null) setRemoveTarget(null);
+          }}
+        />
       )}
 
       <Toast msg={toast} />
