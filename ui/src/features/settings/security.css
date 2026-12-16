@@ -284,6 +284,29 @@
   max-inline-size: none;
 }
 
+.security-passkey-list {
+  margin: 0.9rem 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-ink-700);
+}
+
+.security-passkey-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  padding-block: 0.7rem;
+  border-bottom: 1px solid var(--color-ink-700);
+}
+
+.security-passkey-meta {
+  margin: 0.2rem 0 0;
+  font-size: var(--text-label);
+  color: var(--color-ink-400);
+}
+
 @media (max-width: 480px) {
   .security-backup-grid {
     grid-template-columns: minmax(0, 1fr);

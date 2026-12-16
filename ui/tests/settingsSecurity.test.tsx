@@ -352,9 +352,18 @@ async function main() {
       twoFactorEnabled: false,
       backupCodesRemaining: 0,
       requiredByWorkspaces: [],
+      passkeys: [],
+      passkeyRegisterUrl: "https://app-v2.agenticos.hk/security/passkey?to=https%3A%2F%2Ftw.cadencecloud.app%2Fsettings%2Fsecurity",
     });
     const { host, unmount } = await mount({ zh: true });
-    ok(host.textContent?.includes("安全性") && host.textContent?.includes("雙重驗證") && host.textContent?.includes("變更密碼"), "zh-TW copy localized");
+    ok(
+      host.textContent?.includes("安全性") &&
+        host.textContent?.includes("通行密鑰") &&
+        host.textContent?.includes("新增通行密鑰") &&
+        host.textContent?.includes("雙重驗證") &&
+        host.textContent?.includes("變更密碼"),
+      "zh-TW copy localized",
+    );
     unmount();
   }
 
@@ -502,6 +511,105 @@ async function main() {
     ok(!oldMount.host.textContent?.includes("Workspace two-factor policy"), "404 hides workspace policy cleanly");
     ok(!oldMount.host.textContent?.includes("Could not load"), "404 shows no error banner");
     oldMount.unmount();
+  }
+
+  // 7. Passkeys: listing, Add passkey handoff URL, revocation, cross-factor org locks, and ?passkey=added toast
+  {
+    calls.length = 0;
+    const registerUrl =
+      "https://app-v2.agenticos.hk/security/passkey?to=https%3A%2F%2Facme.cadencecloud.app%2Fsettings%2Fsecurity";
+    const secState = {
+      email: "passkey@example.com",
+      hasPassword: false,
+      twoFactorEnabled: true,
+      backupCodesRemaining: 5,
+      requiredByWorkspaces: [{ id: "ws_1", name: "Acme Corp" }],
+      passkeyRegisterUrl: registerUrl as string | null,
+      passkeys: [
+        {
+          credentialId: "cred_1",
+          label: "MacBook Touch ID",
+          deviceType: "multiDevice",
+          backedUp: true,
+          transports: ["internal"],
+          createdAt: "2026-12-01T00:00:00.000Z",
+          lastUsedAt: "2026-12-10T00:00:00.000Z",
+        },
+        {
+          credentialId: "cred_2",
+          label: "YubiKey 5C",
+          deviceType: "singleDevice",
+          backedUp: false,
+          transports: ["usb"],
+          createdAt: "2026-12-05T00:00:00.000Z",
+          lastUsedAt: null,
+        },
+      ],
+    };
+
+    routeHandler = (method, path, body) => {
+      if (method === "GET" && path === "/api/account/security") return json(secState);
+      if (method === "POST" && path === "/api/account/security/passkeys/revoke") {
+        const b = body as { credentialId?: string };
+        secState.passkeys = secState.passkeys.filter((p) => p.credentialId !== b.credentialId);
+        return json({ credentialId: b.credentialId, revoked: true });
+      }
+      return fail(404, "not_found");
+    };
+
+    win.history.replaceState(null, "", "http://localhost/settings/security?passkey=added&foo=bar");
+    const mounted = await mount();
+    ok(mounted.host.textContent?.includes("Passkey registered."), "?passkey=added displays confirmation toast");
+    equal(win.location.search, "?foo=bar", "?passkey=added stripped from query string while preserving other params");
+    ok(mounted.host.textContent?.includes("2 registered"), "passkey count chip renders");
+    ok(mounted.host.textContent?.includes("MacBook Touch ID"), "first passkey label renders");
+    ok(mounted.host.textContent?.includes("Synced"), "synced badge renders");
+    ok(mounted.host.textContent?.includes("YubiKey 5C"), "second passkey label renders");
+    ok(mounted.host.textContent?.includes("This device"), "device badge renders");
+
+    const addAnchor = Array.from(mounted.host.querySelectorAll("a")).find(
+      (a) => a.textContent?.trim() === "Add passkey",
+    ) as HTMLAnchorElement | undefined;
+    ok(addAnchor?.getAttribute("href") === registerUrl, "Add passkey links to portal /security/passkey URL");
+
+    // Org requires 2FA, user has both TOTP and passkey -> TOTP Disable button is NOT locked
+    const tfaDisableWhilePasskeyPresent = buttonByText(mounted.host, "Disable");
+    ok(tfaDisableWhilePasskeyPresent?.disabled === false, "Disable TOTP stays enabled when passkey satisfies workspace policy");
+
+    // Revoke first passkey -> sends CSRF headers & credentialId, removes row
+    const firstRemove = buttonByText(mounted.host, "Remove");
+    ok(firstRemove !== undefined, "Remove passkey button rendered");
+    act(() => { firstRemove.click(); });
+    await flush();
+    const revokeCall = calls.find((c) => c.path === "/api/account/security/passkeys/revoke");
+    equal(revokeCall?.body, { credentialId: "cred_1" }, "revoke payload contains credentialId");
+    ok(revokeCall?.headers["X-Cadence-Board"] === "1", "revoke sends X-Cadence-Board header");
+    ok(revokeCall?.headers["Content-Type"] === "application/json", "revoke sends exact JSON content-type");
+    ok(!mounted.host.textContent?.includes("MacBook Touch ID"), "revoked passkey removed from DOM");
+    ok(mounted.host.textContent?.includes("1 registered"), "passkey count updates to 1 registered");
+    ok(mounted.host.textContent?.includes("Passkey removed."), "revocation toast shown");
+    mounted.unmount();
+
+    // Org requires 2FA + 1 passkey + no TOTP -> Remove passkey locked, enrollment warning suppressed
+    secState.twoFactorEnabled = false;
+    secState.backupCodesRemaining = 0;
+    const lastFactorMount = await mount();
+    const lockedRemove = buttonByText(lastFactorMount.host, "Remove");
+    ok(lockedRemove?.disabled === true, "last remaining passkey Remove button disabled when TOTP is off under org policy");
+    ok(
+      !lastFactorMount.host.textContent?.includes("Enable two-factor authentication to keep access"),
+      "enrollment warning suppressed when active passkey satisfies org policy",
+    );
+    lastFactorMount.unmount();
+
+    // Reject unsafe non-https passkeyRegisterUrl schemes
+    secState.passkeyRegisterUrl = "javascript:alert(1)";
+    const unsafeMount = await mount();
+    const unsafeAnchor = Array.from(unsafeMount.host.querySelectorAll("a")).find(
+      (a) => a.textContent?.trim() === "Add passkey",
+    );
+    ok(unsafeAnchor === undefined, "unsafe passkeyRegisterUrl scheme rejected");
+    unsafeMount.unmount();
   }
 
   console.log("settingsSecurity tests passed");
