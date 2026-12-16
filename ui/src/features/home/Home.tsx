@@ -52,7 +52,6 @@ import { displayName, personalAssistantProfileHref, readConversationIdentity, sc
 import type { AttachDestination } from "../app-shell/chat/attach";
 import { jumpLabel } from "./dock";
 import MasterChips from "./MasterChips";
-import Day0ConnectBar from "./Day0ConnectBar";
 import ConversationIdCopy from "./ConversationIdCopy";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
 import type { ManagedDeliveryActivity } from "./useManagedDeliveryActivity";
@@ -122,10 +121,10 @@ export const EXAMPLES = [
 ];
 
 export const DAY0_EXAMPLES = [
-  "Set up my WhatsApp or Gmail customer reply workflow — guide me to connect it and draft my first reply template.",
-  "Help me connect my email or calendar and prepare a weekly operating brief for my business.",
-  "Draft a Hong Kong client quotation or invoice follow-up email and turn the follow-ups into tracked tickets.",
-  "Introduce yourself, recommend the first AI specialist for my business, and show me which tool to connect first.",
+  "Paste a customer WhatsApp inquiry and draft a polished bilingual reply.",
+  "Extract vendor, date, and HKD totals from a receipt or invoice I upload.",
+  "Draft a Hong Kong client quotation outline and turn the follow-ups into tracked tickets.",
+  "Recommend my first AI specialist and built-in workspace app — no external account setup needed.",
 ];
 
 
@@ -716,7 +715,6 @@ export default function Home({
   onClearDeepLinkAction,
   canUpgrade = false,
   trialStatus = null,
-  wabaHref = null,
 }: {
   readOnly: boolean;
   canLocalDispatch?: boolean;
@@ -770,8 +768,6 @@ export default function Home({
   canUpgrade?: boolean;
   /** Compact trial allowance state for urgent Home nudge display. */
   trialStatus?: TrialBannerState | null;
-  /** Resolved canonical `/apps/<key>?waba=connection` href when WhatsApp is installed. */
-  wabaHref?: string | null;
 }) {
   // `?chat=assistant` is a UI-mode selector only — it names the signed-in
   // user's OWN private assistant, never another actor. It changes no actor
@@ -862,7 +858,6 @@ export default function Home({
         onClearDeepLinkAction={onClearDeepLinkAction}
         canUpgrade={canUpgrade}
         trialStatus={trialStatus}
-        wabaHref={wabaHref}
       />
       {review.drawer}
       {skillReview.drawer}
@@ -900,7 +895,6 @@ function MasterHome({
   onClearDeepLinkAction,
   canUpgrade = false,
   trialStatus = null,
-  wabaHref = null,
 }: {
   readOnly: boolean;
   canLocalDispatch?: boolean;
@@ -930,7 +924,6 @@ function MasterHome({
   workspaceEmpty?: boolean;
   canUpgrade?: boolean;
   trialStatus?: TrialBannerState | null;
-  wabaHref?: string | null;
 }) {
   const t = useTranslate();
   const thread = useQuery(resources.masterThread);
@@ -1764,6 +1757,17 @@ function MasterHome({
             >
               <div className="chat-scroll-content" ref={contentRef} data-scroll-content>
                 <CloudContentNotice withheld={thread.data?.cloudWithheld} />
+                {thread.data?.cloudWithheld == null && empty && !showNotStarted && (
+                  <div className="chat-empty">
+                    <Examples
+                      compact={false}
+                      sending={sendingStarter}
+                      onPick={(prompt) => void sendStarterPrompt(prompt)}
+                      disabled={!!block || preparing}
+                      workspaceEmpty={workspaceEmpty}
+                    />
+                  </div>
+                )}
                 {thread.data?.cloudWithheld == null && bootstrapCardIdentity !== null && (
                   <AssistantBootstrapCard
                     identity={bootstrapCardIdentity}
@@ -1774,27 +1778,6 @@ function MasterHome({
                 {thread.data?.cloudWithheld == null && showNotStarted && items.length === 0 && bootstrapCardIdentity === null && (
                   <div className="chat-empty">
                     <NotStarted status={status} hosted={hosted} />
-                  </div>
-                )}
-                {thread.data?.cloudWithheld == null && !showNotStarted && hosted === true && !effectiveReadOnly && !block && (
-                  <Day0ConnectBar
-                    hosted={hosted}
-                    readOnly={effectiveReadOnly}
-                    disabled={!!block || preparing}
-                    compact={!empty}
-                    wabaHref={wabaHref}
-                    resolveAppPath={resolveAppPath}
-                  />
-                )}
-                {thread.data?.cloudWithheld == null && empty && !showNotStarted && (
-                  <div className="chat-empty">
-                    <Examples
-                      compact={bootstrapCardIdentity !== null}
-                      sending={sendingStarter}
-                      onPick={(prompt) => void sendStarterPrompt(prompt)}
-                      disabled={!!block || preparing}
-                      workspaceEmpty={workspaceEmpty}
-                    />
                   </div>
                 )}
 

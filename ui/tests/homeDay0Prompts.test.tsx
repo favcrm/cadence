@@ -129,7 +129,7 @@ async function main(): Promise<void> {
     host,
     () =>
       (host.querySelector('[data-empty="thread"]')?.textContent ?? "").includes(
-        "Help me connect my email or calendar and prepare a weekly operating brief for my business.",
+        "Extract vendor, date, and HKD totals from a receipt or invoice I upload.",
       ),
     "Day-0 prompts on empty workspace",
   );
@@ -154,7 +154,7 @@ async function main(): Promise<void> {
   );
   assert(
     sentMessages[0]!.text ===
-      "Set up my WhatsApp or Gmail customer reply workflow — guide me to connect it and draft my first reply template.",
+      "Paste a customer WhatsApp inquiry and draft a polished bilingual reply.",
     `expected first Day-0 prompt to send directly, got ${sentMessages[0]?.text}`,
   );
 
@@ -186,11 +186,11 @@ async function main(): Promise<void> {
     host,
     () =>
       host.querySelector('[data-empty="thread"]') !== null &&
-      (host.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "").includes("WhatsApp or Gmail"),
+      (host.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "").includes("WhatsApp inquiry"),
     "failed 1-click send discards pending bubble and falls back to seeding composer draft",
   );
 
-  // 4. First-run empty Home with AssistantBootstrapCard still shows compact starter prompts
+  // 4. First-run empty Home renders starter prompts BEFORE AssistantBootstrapCard
   activeMasterPayload = personalMasterPayload;
   await React.act(async () => {
     resources.masterThread.write(() => ({
@@ -208,13 +208,13 @@ async function main(): Promise<void> {
     () =>
       host.querySelector('[data-assistant-bootstrap="pending"]') !== null &&
       host.querySelector('[data-empty="thread"]') !== null,
-    "compact starter prompts render below AssistantBootstrapCard on first-run empty Home",
+    "starter prompts and AssistantBootstrapCard render on first-run empty Home",
   );
+  const examplesEl = host.querySelector('[data-empty="thread"]')!;
+  const bootstrapEl = host.querySelector('[data-assistant-bootstrap="pending"]')!;
   assert(
-    (host.querySelector('[data-empty="thread"]')?.textContent ?? "").includes(
-      "Or jump straight in — tap any prompt to start:",
-    ),
-    "uses compact copy alongside AssistantBootstrapCard",
+    (examplesEl.compareDocumentPosition(bootstrapEl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    "starter prompts appear before AssistantBootstrapCard on first-run empty Home",
   );
 
   // 5. workspaceEmpty = false -> standard operational prompts
