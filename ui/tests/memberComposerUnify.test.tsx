@@ -1427,6 +1427,19 @@ async function main(): Promise<void> {
   assert(receipt.contains(editText) && editText.value === scheduledFixture.one_time.reminder.text &&
     !receipt.querySelector("[data-reminder-actions]") && !receipt.textContent?.includes("Scheduled"),
     "editing replaces the summary and cancellation action inside the same receipt");
+  const calendar = receipt.querySelector<HTMLButtonElement>("button[aria-haspopup='dialog']");
+  if (!calendar) throw new Error("expected an in-board reminder calendar");
+  await React.act(async () => { calendar.click(); });
+  const firstDay = document.activeElement;
+  assert(firstDay?.getAttribute("data-date") === "2030-02-01", "opening the calendar focuses the saved day");
+  await React.act(async () => {
+    firstDay?.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  });
+  const previousDay = document.activeElement;
+  if (previousDay?.getAttribute("data-date") !== "2030-01-31") throw new Error("Left crosses the month boundary by one day");
+  await React.act(async () => { (previousDay as HTMLElement).click(); });
+  assert(document.activeElement === calendar,
+    "choosing a date returns to the trigger in the draft, without submitting");
   await React.act(async () => {
     Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(editText, "Send the new print proofs");
     editText.dispatchEvent(new win.Event("input", { bubbles: true }));
@@ -1434,6 +1447,9 @@ async function main(): Promise<void> {
   });
   await reminderButton("Save");
   assert(receipt.textContent?.includes("Send the new print proofs"), "saving updates the existing receipt");
+  const savedSchedule = directReminder?.reminder_schedule;
+  assert(savedSchedule && "at" in savedSchedule && savedSchedule.at === "2030-01-31T09:00+08:00" &&
+    savedSchedule.timezone === "Asia/Hong_Kong", "picking a day preserves the reminder's wall time and zone");
   const composer = host.querySelector("textarea");
   const cancel = Array.from(receipt.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Cancel reminder");
   if (!composer || !cancel) throw new Error("expected the Home composer and cancellation action");
@@ -1475,9 +1491,18 @@ async function main(): Promise<void> {
   if (!posted) throw new Error("a private posted occurrence gets the delivery card");
   assert(posted.textContent?.includes(directReminder.reminder_text), "the posted occurrence contains the reminder text");
   assert(host.querySelectorAll('[data-card-kind="reminder-delivery"]').length === 1, "Morning Brief stays on its existing rendering path");
+  const repeatOnEditedDay = async (card: Element) => {
+    await reminderButton("Set another reminder", card);
+    const trigger = card.querySelector<HTMLButtonElement>("button[aria-haspopup='dialog']");
+    if (!trigger) throw new Error("expected the repeat calendar");
+    await React.act(async () => { trigger.click(); });
+    const day = document.querySelector<HTMLButtonElement>('[data-date="2030-01-30"]');
+    if (!day || day.disabled) throw new Error("the edited repeat day must remain selectable for reconciliation");
+    await React.act(async () => { day.click(); });
+    await reminderButton("Repeat reminder", card);
+  };
   loseRepeatReply = true;
-  await reminderButton("Set another reminder", posted);
-  await reminderButton("Repeat reminder", posted);
+  await repeatOnEditedDay(posted);
   assert(posted?.textContent?.includes("connection lost after scheduling"), "a lost response does not claim a new reminder was confirmed");
   await React.act(async () => { directRoot.unmount(); });
   loseRepeatReply = false;
@@ -1487,14 +1512,16 @@ async function main(): Promise<void> {
   const reloadedRoot = await mountReminderChat("sess_posted_reloaded:user_member");
   const reloaded = host.querySelector('[data-card-kind="reminder-delivery"]');
   if (!reloaded) throw new Error("expected the posted reminder after reloading");
-  await reminderButton("Set another reminder", reloaded);
-  await reminderButton("Repeat reminder", reloaded);
+  await repeatOnEditedDay(reloaded);
   assert(reloaded.textContent?.includes("The previous reminder request is no longer scheduled.") && reloaded.textContent.includes("Posted in Home"),
     "reconciliation reports the saved outcome and does not claim a cancelled repeat was newly scheduled");
   assert(scheduledRepeatIds.size === 1, "retrying the same repeat after leaving Home does not create a duplicate");
+  await repeatOnEditedDay(reloaded);
+  assert(reloaded.textContent?.includes("Choose a future date and time.") && scheduledRepeatIds.size === 1,
+    "a past day cannot start a new repeat once the stored request has been reconciled");
+  await reminderButton("Back", reloaded);
   now = beforeDue;
-  await reminderButton("Set another reminder", reloaded);
-  await reminderButton("Repeat reminder", reloaded);
+  await repeatOnEditedDay(reloaded);
   assert(Number(scheduledRepeatIds.size) === 2 && reloaded.textContent?.includes("A new reminder was scheduled."),
     "a new explicit repeat can schedule the same text and trigger once the previous request is reconciled");
   await reminderButton("Set another reminder", reloaded);

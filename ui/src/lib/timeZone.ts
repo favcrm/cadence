@@ -37,6 +37,20 @@ export function validZone(name: string): boolean {
   }
 }
 
+/** Every zone this browser's IANA database names, with UTC always offered. */
+export function zoneOptions(extra: string | null): { value: string; label: string }[] {
+  let names: string[] = [];
+  try {
+    names = Intl.supportedValuesOf("timeZone");
+  } catch {
+    // An older runtime: offer the common zones only.
+    names = ["Asia/Hong_Kong", "Europe/London", "America/New_York", "America/Los_Angeles"];
+  }
+  const all = new Set(["UTC", ...names]);
+  if (extra) all.add(extra);
+  return [...all].sort().map((name) => ({ value: name, label: name }));
+}
+
 const SECOND = 1000;
 
 function instant(value: number | string): Date | null {
