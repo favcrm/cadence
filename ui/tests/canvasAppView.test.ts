@@ -110,6 +110,8 @@ equal(readOnlyReceipt(receipt).operations, ["records.list", "records.show", "scr
 const aggregateReceipt = { ...receipt, operations: ["records.aggregate", "records.batch", "records.update", "records.list"] } as unknown as MountReceipt;
 equal(readOnlyReceipt(aggregateReceipt).operations, ["records.aggregate", "records.list"], "records.aggregate is kept, writes still dropped");
 equal([...READ_ONLY_OPERATIONS].sort(), [...SCREEN_READ_VERBS].sort(), "canvas read-only set matches the screen read set");
+const mcpReceipt = { ...receipt, operations: ["mcp.connections.list", "mcp.connect", "mcp.call", "mcp.write"] } as MountReceipt;
+equal(readOnlyReceipt(mcpReceipt).operations, ["mcp.connections.list", "mcp.call"], "only granted MCP reads survive; connecting and writing remain blocked");
 // CAD-2683: a read-only mount keeps the Works reads and drops every Works write and slot.
 const worksReceipt = { ...receipt, operations: ["works.query", "works.get", "works.create", "works.patch", "works.trash", "works.restore", "works.request_review", "works.review", "works.export"] } as unknown as MountReceipt;
 equal(readOnlyReceipt(worksReceipt).operations, ["works.query", "works.get"], "works reads survive; works writes and slots are dropped");

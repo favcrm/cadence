@@ -567,8 +567,12 @@ fi
 run_start=$SECONDS
 if ! nextest "${reuse_args[@]}" "${partition_args[@]}" -j "$jobs" 2>&1; then
   status=1
-  printf '::error::integration target selection or test run failed: %s\n' \
-    "${integration_targets[*]}" >&2
+  if [ -n "$suite_group" ]; then
+    echo "::error::$suite_group archive group failed" >&2
+  else
+    printf '::error::integration target selection or test run failed: %s\n' \
+      "${integration_targets[*]}" >&2
+  fi
 fi
 printf 'suite_execution_seconds=%s\n' "$((SECONDS - run_start))"
 
