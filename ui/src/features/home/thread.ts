@@ -1084,6 +1084,9 @@ export interface ThreadPageLike {
 /** How the store reads pages: forward after a seq, the newest page, or
  *  the page below a seq. */
 export interface PageReader {
+  /** An empty personal Home has no persisted thread yet. Its pending sends
+   *  are scoped to the conversation resolved by the current master state. */
+  emptyConversation?: () => string | undefined;
   after: (after: number, limit: number) => Promise<ThreadPageLike>;
   tail: (limit: number) => Promise<ThreadPageLike>;
   before: (before: number, limit: number) => Promise<ThreadPageLike>;
@@ -1154,7 +1157,9 @@ export async function loadThread(
       // Too far behind to replay: reopen on the newest page.
     }
     const page = await read.tail(limit);
-    const conversation = pageConversation(page);
+    const conversation = page.thread === null && !page.entries?.length
+      ? read.emptyConversation?.()
+      : pageConversation(page);
     const switched = conversation !== held.conversation && (held.conversation !== undefined || held.entries.length > 0);
     const base = switched
       ? { ...EMPTY_THREAD, pending: held.pending.filter((p) => p.conversation !== undefined && p.conversation === conversation) }

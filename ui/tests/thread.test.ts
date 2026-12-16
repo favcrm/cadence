@@ -240,6 +240,14 @@ async function main() {
       ["t2", ["new Home"], 1], "a switch never relabels old rows or carries the prior reply watermark");
     const late = applyEarlier(switched, { thread: { id: "t1" }, entries: [entry(2, "agent", "turn_result", "old Home")] });
     equal(late.entries.map((e) => e.text), ["new Home"], "an old page cannot inject another conversation's entries");
+    const empty = { ...EMPTY_THREAD, conversation: "t1" };
+    const failed = settlePending(addPending(empty, "first", "try again", 1, undefined, undefined, undefined, "t1"),
+      "first", { ok: false, error: "offline" });
+    const refreshEmpty = (id: string) => loadThread({
+      ...read, tail: async () => ({ thread: null, entries: [] }), emptyConversation: () => id,
+    }, failed);
+    equal((await refreshEmpty("t1")).pending, failed.pending, "failed first send remains retryable in the same empty Home");
+    equal((await refreshEmpty("t2")).pending, [], "a new empty Home does not inherit another conversation's retry");
     calls.length = 0;
     const far = addPending(mergePage(null, { thread: { id: "t1" }, entries: all.slice(0, 3) }), "p", "keep me", 1);
     const reopened = await loadThread(read, far);

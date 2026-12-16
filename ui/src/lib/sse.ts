@@ -104,8 +104,8 @@ export interface SseOptions {
   onEvent: (event: SseEvent) => void;
   /** Every successful open, including native reconnects. */
   onOpen?: () => void;
-  /** Resume point from earlier (say, the last entry already cached). */
-  lastEventId?: string | null;
+  /** A store may reject frames. In that case read its admitted cursor on every open. */
+  lastEventId?: string | null | (() => string);
   /** First delay before reopening a closed source; doubles per failure. */
   retryMs?: number;
   /** Cap on the reopen delay. */
@@ -297,7 +297,7 @@ export function subscribeSse(opts: SseOptions): SseSubscription {
   const firstDelay = opts.retryMs ?? 1_000;
   const maxDelay = opts.maxRetryMs ?? 30_000;
   let delay = firstDelay;
-  let lastId = opts.lastEventId ?? null;
+  let lastId = typeof opts.lastEventId === "function" ? null : opts.lastEventId ?? null;
   let source: EventSourceLike | null = null;
   let cancelTimer: (() => void) | null = null;
   let closed = false;
@@ -324,6 +324,7 @@ export function subscribeSse(opts: SseOptions): SseSubscription {
   const connect = () => {
     cancelTimer = null;
     if (closed || !privateReadsAllowed()) return;
+    if (typeof opts.lastEventId === "function") lastId = opts.lastEventId();
     const url = withResume(opts.url, lastId);
     const es = open(url);
     source = es;

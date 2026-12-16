@@ -1242,7 +1242,7 @@ function MasterHome({
   // resumes after its last seq — never a replay of the history. On a
   // reconnect the subscription resumes with `?after=<last id>` and the
   // reducer dedupes by seq: no gaps, no repeats.
-  useThreadStream(
+  const bindingRejected = useThreadStream(
     resources.masterThread,
     `/api/threads/${MASTER}/stream`,
     loaded && !missing && (master.data === null
@@ -1342,7 +1342,7 @@ function MasterHome({
   // projection and the conversation-specific actor must attest this thread.
   const canManageReminders = hosted === true && !effectiveReadOnly &&
     !!viewerSub && !viewerSub.startsWith("operator-token:") &&
-    thread.status === "ok" && !missing && !streamReconnecting &&
+    thread.status === "ok" && !missing && !bindingRejected &&
     thread.data?.cloudWithheld == null && !thread.data?.cloudRefreshNeeded &&
     !!thread.data?.conversation && homeProjection?.scope === "personal" &&
     homeProjection.conversation_id === thread.data.conversation &&

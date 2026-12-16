@@ -17,6 +17,11 @@ import { sessionHeaders } from "./sessionKey";
 /** Page reads of one agent's thread. */
 export function threadReader(alias: string): PageReader {
   return {
+    emptyConversation: () => {
+      const master = resources.masterState.get();
+      const actor = master.status === "ok" ? master.data?.actor_identity : null;
+      return alias === "master" && actor?.scope === "personal" ? actor.conversation_id : undefined;
+    },
     after: (after, limit) => api.thread(alias, { after, limit }),
     tail: (limit) => api.thread(alias, { tail: true, limit }),
     before: (before, limit) => api.thread(alias, { before, limit }),

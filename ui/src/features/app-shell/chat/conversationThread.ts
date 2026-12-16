@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { Resource } from "../../../lib/cache";
 import { subscribeSse, type SseErrorState } from "../../../lib/sse";
 import { resources } from "../../../lib/resources";
@@ -76,7 +76,9 @@ export function useThreadStream(
   graceMs: number = FIRST_CONNECT_GRACE_MS,
   previewConversation: string | null = null,
   clearPreviewOnStaging = false,
-): void {
+): boolean {
+  // A connection outage alone does not invalidate the last verified page.
+  const [bindingRejected, setBindingRejected] = useState(false);
   useEffect(() => {
     if (!enabled || url === null) {
       // No subscription, no live text: a paused or switched surface shows
@@ -118,7 +120,7 @@ export function useThreadStream(
       // entry: a projection can hide rows past the last kept seq, and
       // resuming below them would re-request the same hidden page on every
       // (re)connect.
-      lastEventId: String(resumeSeq(store.get().data) ?? 0),
+      lastEventId: () => String(resumeSeq(store.get().data) ?? 0),
       onOpen: () => {
         // A new connection's master must arrive before any preview paints.
         accepted = false;
@@ -127,11 +129,11 @@ export function useThreadStream(
       },
       onEvent: (event) => {
         if (!active || session !== privateSessionGeneration()) return;
-        if (rejected && event.type !== "master") return;
+        if (rejected && event.type === "entry") return;
         if (event.type === "preview") {
           // Ephemeral by contract: it replaces the in-flight text only and
           // never enters the thread store, its seq or its reply watermark.
-          if (!accepted) return;
+          if (rejected || !accepted) return;
           applyPreviewFrame(previewConversation, event.data);
           return;
         }
@@ -162,6 +164,7 @@ export function useThreadStream(
                 // message. Only the selected id, proved by this connection's
                 // session and actor identity, can bind that empty store.
                 rejected = true;
+                setBindingRejected(true);
                 accepted = false;
                 setConversationPreview(previewConversation, null);
                 onLink("reconnecting");
@@ -172,6 +175,7 @@ export function useThreadStream(
               // when the resource has not loaded yet, the frame lacks capability
               // commands, or its actor_identity disagrees with the held one.
               rejected = false;
+              setBindingRejected(false);
               const target = resources.masterConversation(conversation);
               const prev = target.get().data;
               const incomingKey = JSON.stringify(snapshot.actor_identity);
@@ -203,7 +207,7 @@ export function useThreadStream(
               ? { ...(data ?? EMPTY_THREAD), conversation: previewConversation }
               : data ?? EMPTY_THREAD;
           }
-          if (previewConversation !== null && data?.conversation && data.conversation !== previewConversation) return data;
+          if (event.type === "entry" && previewConversation !== null && data?.conversation && data.conversation !== previewConversation) return data;
           const next = reduceFrame(data, event, (entry) => {
             // Committed results and approval boundaries replace the live text
             // that came before them, even if the clear frame is lost.
@@ -215,6 +219,9 @@ export function useThreadStream(
               setConversationPreview(previewConversation, null);
             }
           });
+          // Revocations may arrive before the first valid master. A rejected
+          // connection can evict cloud history but cannot restore access.
+          if (rejected && next.cloudWithheld == null) return data ?? EMPTY_THREAD;
           if (data?.cloudWithheld != null && next.cloudWithheld == null) {
             // A fresh tail can restore rows below the stream's resume cursor.
             // Defer until the store has published `next`.
@@ -250,6 +257,7 @@ export function useThreadStream(
     // its own preview snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, url, enabled, previewConversation, clearPreviewOnStaging]);
+  return bindingRejected;
 }
 
 /** What one "Load earlier" press does. */

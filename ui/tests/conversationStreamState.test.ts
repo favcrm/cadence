@@ -286,8 +286,10 @@ async function main() {
   await settle();
   assert(masterFetchCount() === 2, `repeated frames from same pinned stream do not re-fetch (got ${masterFetchCount()})`);
   await React.act(async () => {
+    emit(`event: entry\ndata: ${JSON.stringify({ ...entry(70), payload: { cloud_agent: {} } })}\n\n`);
     emit(`event: master\ndata: ${JSON.stringify({ ...warmSameIdentity, actor_identity: null })}\n\n`);
-    emit(`event: entry\ndata: ${JSON.stringify(entry(71))}\n\n`);
+    emit(`id: 71\nevent: entry\ndata: ${JSON.stringify(entry(71))}\n\n`);
+    emit(`event: cloud_withheld\ndata: {"cloud_withheld":"revoked"}\n\nevent: cloud_withheld\ndata: {"cloud_withheld":null}\n\n`);
   });
   await settle();
   assert(host.querySelector("main")?.getAttribute("data-link") === "reconnecting" &&
@@ -298,6 +300,8 @@ async function main() {
   });
   await settle();
   assert(warm.get().data?.entries.some((e) => e.seq === 72), "a matching snapshot reopens the live thread");
+  assert(warm.get().data?.cloudWithheld === "revoked" && !warm.get().data?.entries.some((e) => e.seq === 70),
+    "a rejected stream can revoke cloud history but cannot restore it");
   globalThis.fetch = origFetch;
 
   globalThis.requestAnimationFrame = originalFrame;
