@@ -4176,10 +4176,13 @@ button.refchip:hover {
   }
 }
 
-/* Leave the reminder actions above both Jump to latest and the activity rail. */
+/* Activity steps aside while editing; keep room for Jump to latest. */
 .chat-scroll:has(.rtn-reminder-form) {
-  padding-bottom: calc(4rem + var(--need-clear, 0px));
-  scroll-padding-bottom: calc(4rem + var(--need-clear, 0px));
+  padding-bottom: 4rem;
+  scroll-padding-bottom: 4rem;
+}
+.chat-scroll:has(.rtn-reminder-form) ~ .newpill {
+  bottom: .75rem;
 }
 
 /* The empty and not-started states sit centred in the panel — the
@@ -4209,7 +4212,7 @@ button.refchip:hover {
 .chatdock:has(.slashmenu) {
   z-index: 46;
 }
-.home-workspace:has(.slashmenu) .needbtn {
+.home-workspace:has(.slashmenu, .chat-scroll .rtn-reminder-form) .needbtn {
   display: none;
 }
 .chatdock > [data-composer] {

@@ -321,8 +321,7 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
                 id={`${fieldId}-date`}
                 mode="date"
                 required
-                timeZone={draft.timezone}
-                min="today"
+                minTodayInZone={draft.timezone}
                 value={draft.at.slice(0, 10)}
                 onChange={(day) => setDraft({ ...draft, at: day + draft.at.slice(10) })}
               />
