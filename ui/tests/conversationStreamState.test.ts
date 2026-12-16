@@ -284,14 +284,12 @@ async function main() {
     emit(`id: 71\nevent: entry\ndata: ${JSON.stringify(entry(71))}\n\n`);
     emit(`event: cloud_withheld\ndata: {"cloud_withheld":"revoked"}\n\nevent: cloud_withheld\ndata: {"cloud_withheld":null}\n\n`);
   });
-  await settle();
   assert(host.querySelector("main")?.getAttribute("data-link") === "reconnecting" &&
     !warm.get().data?.entries.some((e) => e.seq === 71), "a rejected projection cannot add a durable tool result");
   await React.act(async () => {
     emit(`event: master\ndata: ${JSON.stringify(warmSameIdentity)}\n\n`);
     emit(`event: entry\ndata: ${JSON.stringify(entry(72))}\n\n`);
   });
-  await settle();
   assert(warm.get().data?.entries.some((e) => e.seq === 72), "a matching snapshot reopens the live thread");
   assert(warm.get().data?.cloudWithheld === "revoked" && !warm.get().data?.entries.some((e) => e.seq === 70),
     "a rejected stream can revoke cloud history but cannot restore it");
