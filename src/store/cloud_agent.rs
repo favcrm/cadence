@@ -18,7 +18,6 @@ use super::{now, Store, StoreConn};
 use crate::error::{Error, Result};
 
 mod model;
-pub(crate) use model::SCHEMA;
 use model::{
     agent_row, digest, is_unique_violation, operation_row, pin_source_invoker_in, session_row,
     source_row, AGENT_COLUMNS, OPERATION_COLUMNS, SESSION_COLUMNS, SOURCE_COLUMNS,
@@ -29,6 +28,92 @@ pub use model::{
     STATE_CONNECTED, STATE_DISCONNECTED, STATUSES, STATUS_COMPLETED, STATUS_FAILED, STATUS_PARKED,
     STATUS_QUEUED, STATUS_RUNNING, STATUS_UNKNOWN,
 };
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS cloud_agents(
+    id TEXT PRIMARY KEY,
+    alias TEXT NOT NULL UNIQUE,
+    organization_id TEXT NOT NULL,
+    org_slug TEXT NOT NULL,
+    endpoint TEXT NOT NULL,
+    remote_agent_id TEXT NOT NULL,
+    runtime TEXT NOT NULL,
+    model TEXT,
+    capabilities TEXT NOT NULL,
+    provider_session_id TEXT,
+    provenance TEXT,
+    recipient_uid TEXT NOT NULL,
+    consent_scope TEXT NOT NULL,
+    state TEXT NOT NULL,
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    UNIQUE(endpoint, organization_id, remote_agent_id));
+CREATE TABLE IF NOT EXISTS cloud_agent_sources(
+    cloud_agent_id TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    source_uid TEXT NOT NULL,
+    registration_epoch INTEGER NOT NULL,
+    owner_issuer TEXT NOT NULL,
+    owner_subject TEXT NOT NULL,
+    label TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    granted_by TEXT NOT NULL,
+    granted_at REAL NOT NULL,
+    invoker_id TEXT,
+    state TEXT NOT NULL,
+    PRIMARY KEY(cloud_agent_id, source_kind, source_uid, registration_epoch,
+                owner_issuer, owner_subject));
+CREATE TABLE IF NOT EXISTS cloud_agent_sessions(
+    id TEXT PRIMARY KEY,
+    cloud_agent_id TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    source_uid TEXT NOT NULL,
+    registration_epoch INTEGER NOT NULL,
+    owner_issuer TEXT NOT NULL,
+    owner_subject TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    remote_session_id TEXT NOT NULL,
+    provider_session_id TEXT,
+    invoker_id TEXT,
+    created REAL NOT NULL,
+    UNIQUE(cloud_agent_id, source_kind, source_uid, registration_epoch,
+           owner_issuer, owner_subject, thread_id),
+    UNIQUE(cloud_agent_id, source_kind, source_uid, registration_epoch,
+           owner_issuer, owner_subject, conversation_id),
+    UNIQUE(cloud_agent_id, remote_session_id));
+CREATE TABLE IF NOT EXISTS cloud_agent_operations(
+    operation_id TEXT NOT NULL,
+    cloud_agent_id TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    source_uid TEXT NOT NULL,
+    registration_epoch INTEGER NOT NULL,
+    owner_issuer TEXT NOT NULL,
+    owner_subject TEXT NOT NULL,
+    recipient_uid TEXT NOT NULL,
+    sender_label TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    remote_session_id TEXT NOT NULL,
+    request_digest TEXT NOT NULL,
+    request_text TEXT NOT NULL,
+    status TEXT NOT NULL,
+    remote_operation_id TEXT,
+    message_id TEXT,
+    reply_text TEXT,
+    reply_message_id TEXT,
+    error_code TEXT,
+    error_message TEXT,
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    grant_admitted_at REAL NOT NULL DEFAULT 0,
+    claimed_at REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY(cloud_agent_id, operation_id));
+CREATE INDEX IF NOT EXISTS cloud_agent_operations_thread
+    ON cloud_agent_operations(cloud_agent_id, thread_id, created);
+CREATE INDEX IF NOT EXISTS cloud_agent_operations_status
+    ON cloud_agent_operations(cloud_agent_id, status);
+";
 
 impl Store {
     pub fn cloud_agent(&self, id: &str) -> Result<Option<CloudAgent>> {
