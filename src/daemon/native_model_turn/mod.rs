@@ -26,23 +26,27 @@
     allow(dead_code, unused_imports)
 )]
 mod agenticos_gateway;
+mod authorization;
+mod binding;
 pub(crate) mod catalog;
 pub(crate) mod dto;
 pub(crate) mod sdk;
+
+use self::authorization::{
+    approved_tool_bindings, authorize_result, authorize_tools, commitment_digest, destination,
+    is_canonical_uuid, operation_input_digest, receipt, require_source_account, role_of,
+    runtime_binding_digest,
+};
+pub(crate) use self::binding::NativeModelTaskGuard;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use zeroize::Zeroizing;
 
 use cadence_core::connection_dispatch::{pi_model_decision, Digest, ModelId, Revision, RoleV1};
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use crate::daemon::credential_entry_rpc::{
-    BoundedSecretInputV1, SecretKind, VerifiedHumanAttemptV1,
-};
 use crate::daemon::protected_runtime::{ManagementProfileEvidence, ProtectedRuntimeCoordinator};
 use crate::daemon::Shared;
 use crate::error::{Error, Result};
@@ -51,22 +55,21 @@ use crate::protected_runtime::ops::{OpsMethod, RuntimeCaller};
 use crate::protected_runtime::strict;
 use crate::store::native_model_turn as durable;
 
-use self::catalog::{NativeModelProfile, RouteBackend, AGENTICOS, DEVIN};
+use self::catalog::{NativeModelProfile, RouteBackend, AGENTICOS};
 use self::dto::{
-    ClosedModelTurnErrorV1, InvokeArgsV1, NativeAssistantV1, NativeBillingProjectionV1,
-    NativeMessageV1, NativeToolV1,
+    ClosedModelTurnErrorV1, InvokeArgsV1, NativeBillingProjectionV1, NativeMessageV1, NativeToolV1,
 };
 
 /// The absolute admitted-execution deadline for one private SDK child,
 /// independent of the 10s frame budget.
 const EXECUTION_DEADLINE: Duration = Duration::from_secs(60);
 /// The vault `exchange` identity of a broker-private native model source.
-const SOURCE_EXCHANGE: &str = "native-model-v1";
+pub(super) const SOURCE_EXCHANGE: &str = "native-model-v1";
 /// Prepare is finite even though it is not inference admission.
 const PREPARE_PER_MINUTE: usize = 60;
-const MAX_ARTIFACT_BYTES: usize = 1024 * 1024;
+pub(super) const MAX_ARTIFACT_BYTES: usize = 1024 * 1024;
 
-fn refused(code: &'static str, message: &str) -> Error {
+pub(super) fn refused(code: &'static str, message: &str) -> Error {
     Error::invalid(code, message)
 }
 
@@ -104,7 +107,7 @@ fn catalog_model_id<'a>(model: &'a str, expected_provider: &str) -> &'a str {
     }
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
@@ -149,12 +152,12 @@ pub(crate) struct NativeModelRuntimeEvidence {
 /// The broker. Holds only a `Weak` back-reference to the daemon, so there is
 /// no `Arc` cycle and no second authority cache.
 pub(crate) struct NativeModelBroker {
-    shared: Weak<Shared>,
+    pub(super) shared: Weak<Shared>,
     coordinator: Arc<ProtectedRuntimeCoordinator>,
     profile: Option<NativeModelProfile>,
     /// The one active task per exact runtime/session. A restart drops it,
     /// which denies preparation until the adapter re-binds from durable state.
-    active: Arc<Mutex<HashMap<String, durable::TaskRow>>>,
+    pub(super) active: Arc<Mutex<HashMap<String, durable::TaskRow>>>,
     /// Requests currently executing in this process. A second invoke is a
     /// status read, never a second provider call.
     inflight: Arc<Mutex<HashSet<String>>>,
@@ -178,7 +181,7 @@ impl NativeModelBroker {
         }))
     }
 
-    fn shared(&self) -> Result<Arc<Shared>> {
+    pub(super) fn shared(&self) -> Result<Arc<Shared>> {
         self.shared
             .upgrade()
             .ok_or_else(|| Error::invalid("runtime_unqualified", "the daemon is shutting down"))
@@ -193,17 +196,17 @@ impl NativeModelBroker {
         })
     }
 
-    fn route(&self) -> Result<&catalog::RouteFacts> {
+    pub(super) fn route(&self) -> Result<&catalog::RouteFacts> {
         Ok(&self.profile()?.route)
     }
 
-    fn runtime_key(runtime_id: &str, session_binding: &str) -> String {
+    pub(super) fn runtime_key(runtime_id: &str, session_binding: &str) -> String {
         format!("{runtime_id}\u{1f}{session_binding}")
     }
 
     /// Live authenticated profile facts and their typed owner epoch. Human
     /// attempts must also match these facts to their already-claimed context.
-    fn management_owner_evidence(
+    pub(super) fn management_owner_evidence(
         &self,
         workspace_id: &str,
     ) -> Result<(ManagementProfileEvidence, Revision)> {
@@ -225,7 +228,7 @@ impl NativeModelBroker {
         Ok((evidence, owner_epoch))
     }
 
-    fn measured(&self, caller: &RuntimeCaller) -> Result<NativeModelRuntimeEvidence> {
+    pub(super) fn measured(&self, caller: &RuntimeCaller) -> Result<NativeModelRuntimeEvidence> {
         let evidence = self.coordinator.measure_native_model_caller(caller)?;
         if evidence.agent_uid != caller.agent_uid()
             || evidence.session_binding != caller.session_binding()
@@ -1262,428 +1265,6 @@ impl NativeModelBroker {
         }
         receipt(&row)
     }
-
-    // -- durable task binding ----------------------------------------------
-
-    pub(crate) fn bind_task(
-        &self,
-        caller: &RuntimeCaller,
-        client_message_id: &str,
-        claim: &crate::store::NativeTurnClaim,
-        turn_token: &str,
-    ) -> Result<NativeModelTaskGuard> {
-        for (value, what) in [
-            (client_message_id, "client message"),
-            (turn_token, "turn token"),
-        ] {
-            if value.is_empty() || value.len() > 200 || value.bytes().any(|b| b.is_ascii_control())
-            {
-                return Err(refused(
-                    "invalid_request",
-                    &format!("the {what} binding is malformed"),
-                ));
-            }
-        }
-        let evidence = self.measured(caller)?;
-        let shared = self.shared()?;
-        // Both IDs name the same message on the owned console protocol.
-        // The Store checks the exact actor attempt in the task's write.
-        let candidate = durable::TaskRow {
-            durable_task_id: uuid::Uuid::new_v4().to_string(),
-            workspace_id: evidence.workspace_id.clone(),
-            agent_uid: evidence.agent_uid.clone(),
-            session_binding: evidence.session_binding.clone(),
-            client_message_id: client_message_id.to_owned(),
-            server_message_id: client_message_id.to_owned(),
-            turn_token: turn_token.to_owned(),
-            state: durable::TASK_ACTIVE.to_string(),
-            created_ms: now_ms(),
-        };
-        let (task, lease) = shared.store.bind_claimed_native_task(claim, &candidate)?;
-        let key = Self::runtime_key(&evidence.runtime_id, &evidence.session_binding);
-        {
-            let mut active = self
-                .active
-                .lock()
-                .map_err(|_| Error::internal("native model task lock poisoned"))?;
-            if let Some(existing) = active.get(&key) {
-                if existing.durable_task_id != task.durable_task_id {
-                    return Err(refused(
-                        "concurrency_limit",
-                        "another model turn is already active on this runtime",
-                    ));
-                }
-            }
-            active.insert(key.clone(), task);
-        }
-        Ok(NativeModelTaskGuard {
-            shared: Arc::downgrade(&shared),
-            active: Arc::clone(&self.active),
-            lease,
-            runtime_key: key,
-            fenced: Mutex::new(false),
-        })
-    }
-
-    // -- trusted human source link -----------------------------------------
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    pub(crate) fn apply_human_attempt(
-        &self,
-        attempt: &VerifiedHumanAttemptV1,
-        input: &BoundedSecretInputV1,
-    ) -> Result<Value> {
-        let route = self.route()?;
-        if attempt.provider() != route.provider || attempt.connection_id().is_some() {
-            return Err(refused(
-                "unsupported_transport",
-                "the native model source request is not a supported provider link",
-            ));
-        }
-        let shared = self.shared()?;
-        let workspace = shared.store.connection_workspace_id()?;
-        let vault = shared
-            .platform_custody
-            .encrypted()
-            .cloned()
-            .ok_or_else(|| {
-                refused(
-                    "auth_unavailable",
-                    "the daemon has no protected encrypted custody",
-                )
-            })?;
-        let kind = match attempt.shape() {
-            Some("native-model-api-key") => "api_key",
-            Some("native-model-devin-credentials") if route.provider == DEVIN => "credentials",
-            _ => {
-                return Err(refused(
-                    "unsupported_content",
-                    "the native model source submission is not supported",
-                ))
-            }
-        };
-        match attempt.verb() {
-            "verify" if input.kind() != SecretKind::None => {
-                return Err(refused(
-                    "invalid_request",
-                    "a verification request carries no credential",
-                ));
-            }
-            "enroll" | "rotate" => {
-                let expected = if kind == "api_key" {
-                    SecretKind::NativeProviderApiKey
-                } else {
-                    SecretKind::NativeProviderDevinCredentials
-                };
-                if input.kind() != expected {
-                    return Err(refused(
-                        "invalid_request",
-                        "the submitted credential does not match the requested shape",
-                    ));
-                }
-            }
-            "verify" => {
-                // The initial qualified profile has no reviewed human
-                // authentication-only adapter for this provider. Decrypting
-                // custody proves the material exists, not that the provider
-                // accepted the sign-in, so a presence check must never complete
-                // a verification attempt as verified. Refusing here changes no
-                // source or verification state.
-                return Err(refused(
-                    "unsupported_verification",
-                    "this profile has no reviewed sign-in verification for the native model source",
-                ));
-            }
-            _ => {
-                return Err(refused(
-                    "invalid_request",
-                    "the credential request verb is unsupported",
-                ))
-            }
-        }
-
-        let (bytes, origin_hint) = match kind {
-            "api_key" => {
-                let text = std::str::from_utf8(input.expose())
-                    .map_err(|_| refused("invalid_request", "the native model key is unusable"))?;
-                let trimmed = text.trim();
-                if trimmed.is_empty()
-                    || trimmed.len() > 8192
-                    || trimmed
-                        .bytes()
-                        .any(|b| b.is_ascii_control() || b == b' ' || b == b'\t')
-                {
-                    return Err(refused(
-                        "invalid_request",
-                        "the native model key is unusable",
-                    ));
-                }
-                (Zeroizing::new(trimmed.as_bytes().to_vec()), None)
-            }
-            "credentials" => {
-                let text = std::str::from_utf8(input.expose()).map_err(|_| {
-                    refused("unsupported_content", "the credential file is not UTF-8")
-                })?;
-                if text.len() > 65_536 {
-                    return Err(refused(
-                        "payload_too_large",
-                        "the credential file exceeds its bound",
-                    ));
-                }
-                let parsed = parse_devin_credentials(text)?;
-                (Zeroizing::new(parsed.0), parsed.1)
-            }
-            _ => unreachable!(),
-        };
-
-        let key_id = vault
-            .key_id()
-            .ok_or_else(|| refused("auth_unavailable", "protected custody is locked"))?;
-        let rotated = attempt.verb() == "rotate";
-        let existing =
-            if rotated {
-                Some(shared.store.native_model_rotation_source(
-                    attempt.target_id(),
-                    &route.provider,
-                    attempt.expected_credential_revision().ok_or_else(|| {
-                        refused("invalid_request", "the source revision is required")
-                    })?,
-                )?)
-            } else {
-                None
-            };
-        let account = match existing.as_ref() {
-            Some(source) => source.account.clone(),
-            None => route
-                .backend
-                .agenticos_workspace()
-                .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned),
-        };
-        require_source_account(route, &account)?;
-        let origin = match &origin_hint {
-            Some(origin) => route.require_origin(origin)?,
-            None => existing
-                .as_ref()
-                .map(|source| source.origin.clone())
-                .unwrap_or_else(|| route.default_origin.clone()),
-        };
-        let source_id = existing
-            .as_ref()
-            .map(|source| source.source_id.clone())
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let revision = existing
-            .as_ref()
-            .map(|source| source.revision + 1)
-            .unwrap_or(1);
-        let catalog_revision = i64::try_from(route.catalog_revision)
-            .map_err(|_| Error::internal("catalog revision out of range"))?;
-        let model_uid_map = model_uid_map(route)?;
-        crate::platform::refuse_leak(
-            "native model source",
-            &format!(
-                "{source_id} {account} {origin} {} {model_uid_map}",
-                revision
-            ),
-            &bytes,
-        )
-        .map_err(|_| {
-            refused(
-                "invalid_request",
-                "the native model source would disclose its own key",
-            )
-        })?;
-        // Authenticated evidence first: no custody or metadata write happens
-        // unless the live owner/profile chain answers with its real epoch. The
-        // ledger's `database_epoch` is never the checkpoint's owner epoch — an
-        // owner restart advances the owner epoch without restoring or
-        // incrementing the database.
-        let (evidence, owner_epoch) = self.management_owner_evidence(&workspace)?;
-        attempt.require_management_context(
-            &evidence.workspace_id,
-            evidence.custody_domain,
-            evidence.database_epoch,
-            evidence.owner_epoch,
-            &evidence.supervisor_generation,
-        )?;
-        let identity = ExpectedIdentity {
-            workspace_id: workspace.clone(),
-            connection_id: source_id.clone(),
-            provider: route.provider.clone(),
-            account: account.clone(),
-            credential_revision: u64::try_from(revision)
-                .map_err(|_| Error::internal("the source revision is out of range"))?,
-            exchange: SOURCE_EXCHANGE.to_string(),
-            key_id,
-        };
-        let reference = vault.write_row(&identity, bytes.as_slice())?;
-        let now = now_ms();
-        let action = if rotated { "rotated" } else { "linked" };
-        let actor = format!("human:{}", attempt.request_id());
-        let existing_revision = existing.as_ref().map(|source| source.revision);
-        // The exact row this commit produces. The checkpoint binds this
-        // binding, so it is derived before the mutation and verified against
-        // the row that actually commits.
-        let next = durable::SourceRow {
-            source_id,
-            workspace_id: workspace.clone(),
-            provider: route.provider.clone(),
-            account,
-            revision,
-            origin,
-            origin_kind: if kind == "credentials" {
-                durable::ORIGIN_CREDENTIALS.to_string()
-            } else {
-                durable::ORIGIN_PINNED.to_string()
-            },
-            catalog_revision,
-            model_uid_map,
-            vault_reference: reference,
-            key_id: key_id.to_vec(),
-            state: durable::SOURCE_ACTIVE.to_string(),
-            created_ms: existing
-                .as_ref()
-                .map(|source| source.created_ms)
-                .unwrap_or(now),
-            updated_ms: now,
-        };
-        let binding = material_digest_for_runtime(&next, &workspace)?;
-        let digest = Digest::try_from(binding.clone())
-            .map_err(|_| Error::internal("source binding digest is malformed"))?;
-        let workspace_for_verify = workspace.clone();
-        // One commit and one external acknowledgement. A lost acknowledgement
-        // fences protected admission and answers `outcome_unknown`; the
-        // mutation is never re-run.
-        let stored = shared.store.protected_save_native_model_source(
-            &workspace,
-            owner_epoch,
-            digest,
-            existing_revision,
-            next,
-            action,
-            &actor,
-            now,
-            move |stored| {
-                if material_digest_for_runtime(stored, &workspace_for_verify)? != binding {
-                    return Err(Error::internal(
-                        "the native model source binding changed under its commit",
-                    ));
-                }
-                Ok(())
-            },
-        )?;
-        Ok(json!({
-            "source_id": stored.source_id,
-            "revision": stored.revision.to_string(),
-            "state": stored.state,
-            "verification": "saved",
-        }))
-    }
-
-    /// The trusted owner hook that fences a source for new preparation and
-    /// admission. The private child is per-turn, so no cached key survives.
-    pub(crate) fn fence_source(
-        &self,
-        workspace_id: &str,
-        source_id: &str,
-        owner_epoch: Revision,
-        state: &str,
-    ) -> Result<()> {
-        let state = match state {
-            "locked" => durable::SOURCE_LOCKED,
-            "revoked" => durable::SOURCE_REVOKED,
-            _ => {
-                return Err(refused(
-                    "invalid_request",
-                    "the source state is unsupported",
-                ))
-            }
-        };
-        let shared = self.shared()?;
-        let workspace = workspace_id.to_string();
-        let id = source_id.to_string();
-        let action = if state == durable::SOURCE_REVOKED {
-            "revoked"
-        } else {
-            "locked"
-        };
-        let now = now_ms();
-        let state = state.to_string();
-        // Preserve the management nonce's already-checked owner epoch. A later
-        // owner change may leave an unknown fenced commitment, never success
-        // under a freshly rebound epoch.
-        let mut expected = shared
-            .store
-            .native_model_source(&workspace, &id)?
-            .ok_or_else(|| refused("auth_unavailable", "the model source is unknown"))?;
-        expected.state = state.clone();
-        let binding = material_digest_for_runtime(&expected, &workspace)?;
-        let digest = Digest::try_from(binding.clone())
-            .map_err(|_| Error::internal("source binding digest is malformed"))?;
-        let workspace_for_verify = workspace.clone();
-        shared.store.protected_fence_native_model_source(
-            &workspace,
-            &id,
-            owner_epoch,
-            digest,
-            &state,
-            action,
-            now,
-            move |fenced| {
-                if material_digest_for_runtime(fenced, &workspace_for_verify)? != binding {
-                    // Never commit a fence that a concurrent rotation made
-                    // stale; the transaction rolls back, nothing was applied.
-                    return Err(refused(
-                        "stale_configuration",
-                        "the native model source changed under its commit",
-                    ));
-                }
-                Ok(())
-            },
-        )
-    }
-}
-
-/// A held turn binding. Dropping it fences the task for new preparation; the
-/// adapter may also call [`Self::fence`] explicitly on settle/interrupt.
-pub(crate) struct NativeModelTaskGuard {
-    shared: Weak<Shared>,
-    active: Arc<Mutex<HashMap<String, durable::TaskRow>>>,
-    lease: durable::NativeTaskLease,
-    runtime_key: String,
-    fenced: Mutex<bool>,
-}
-
-impl NativeModelTaskGuard {
-    pub(crate) fn fence(&self, reason: &str) {
-        let mut fenced = match self.fenced.lock() {
-            Ok(fenced) => fenced,
-            Err(_) => return,
-        };
-        if *fenced {
-            return;
-        }
-        *fenced = true;
-        if let Some(shared) = self.shared.upgrade() {
-            let _ = shared
-                .store
-                .fence_claimed_native_task(&self.lease, reason, now_ms());
-        }
-        if let Ok(mut active) = self.active.lock() {
-            if active
-                .get(&self.runtime_key)
-                .map(|task| task.durable_task_id == self.lease.id())
-                .unwrap_or(false)
-            {
-                active.remove(&self.runtime_key);
-            }
-        }
-    }
-}
-
-impl Drop for NativeModelTaskGuard {
-    fn drop(&mut self) {
-        self.fence("the native model turn ended");
-    }
 }
 
 /// Remove the in-flight marker on every exit path.
@@ -1698,483 +1279,6 @@ impl Drop for InflightGuard {
             inflight.remove(&self.request_id);
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-fn role_of(role: &str) -> RoleV1 {
-    if role == "master" {
-        RoleV1::Master
-    } else {
-        RoleV1::Worker
-    }
-}
-
-fn is_canonical_uuid(value: &str) -> bool {
-    let b = value.as_bytes();
-    b.len() == 36
-        && b.iter().enumerate().all(|(i, c)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                *c == b'-'
-            } else {
-                c.is_ascii_digit() || (b'a'..=b'f').contains(c)
-            }
-        })
-}
-
-fn destination(route: &catalog::RouteFacts, origin: &str) -> String {
-    let path = match route.backend {
-        RouteBackend::Devin(_) => "/exa.api_server_pb.ApiServerService/GetChatMessage",
-        RouteBackend::AgenticOs { .. } => agenticos_gateway::CHAT_PATH,
-    };
-    format!("{origin}{path}")
-}
-
-fn require_source_account(route: &catalog::RouteFacts, account: &str) -> Result<()> {
-    if route
-        .backend
-        .agenticos_workspace()
-        .is_some_and(|workspace_id| workspace_id != account)
-    {
-        return Err(refused(
-            "auth_unavailable",
-            "the linked source does not belong to the pinned AgenticOS workspace",
-        ));
-    }
-    Ok(())
-}
-
-fn approved_tool_bindings(route: &catalog::RouteFacts) -> Result<String> {
-    let mut items: Vec<Value> = Vec::with_capacity(route.approved_tools.len());
-    for tool in &route.approved_tools {
-        items.push(json!({
-            "name": tool.name,
-            "declaration_digest": tool.declaration_digest()?,
-            "schema_digest": tool.schema_digest()?,
-        }));
-    }
-    items.sort_by(|left, right| {
-        left["name"]
-            .as_str()
-            .unwrap_or("")
-            .cmp(right["name"].as_str().unwrap_or(""))
-    });
-    serde_json::to_string(&cadence_core::connection_dispatch::canonical_value(
-        &json!({
-            "v": 1,
-            "tools": items,
-            "set_digest": route.approved_tools_digest,
-        }),
-    ))
-    .map_err(|_| Error::internal("the approved tool set could not be encoded"))
-}
-
-fn canonical_declaration(tool: &NativeToolV1) -> Result<String> {
-    serde_json::to_string(&cadence_core::connection_dispatch::canonical_value(
-        &tool.to_json(),
-    ))
-    .map_err(|_| Error::internal("the tool declaration could not be encoded"))
-}
-
-fn authorize_tools(
-    messages: &[NativeMessageV1],
-    evidence: &NativeModelRuntimeEvidence,
-    route: &catalog::RouteFacts,
-) -> Result<Vec<NativeToolV1>> {
-    use std::collections::HashMap;
-    let observed: HashMap<&str, &str> = evidence
-        .approved_tools
-        .iter()
-        .map(|tool| (tool.name.as_str(), tool.schema_digest.as_str()))
-        .collect();
-    let approved: HashMap<&str, &NativeToolV1> = route
-        .approved_tools
-        .iter()
-        .map(|tool| (tool.name.as_str(), tool))
-        .collect();
-    let check = |declared: &NativeToolV1| -> Result<()> {
-        let expected = approved.get(declared.name.as_str()).ok_or_else(|| {
-            refused(
-                "operation_not_granted",
-                "a declared tool is not in the approved loaded set",
-            )
-        })?;
-        if canonical_declaration(declared)? != canonical_declaration(expected)? {
-            return Err(refused(
-                "operation_not_granted",
-                &format!(
-                    "a declared tool does not match its approved declaration: {}",
-                    declared.name
-                ),
-            ));
-        }
-        let schema = declared.schema_digest()?;
-        let seen = observed.get(declared.name.as_str()).ok_or_else(|| {
-            refused(
-                "operation_not_granted",
-                "a declared tool was not observed in the loaded registry",
-            )
-        })?;
-        if schema != *seen {
-            return Err(refused(
-                "operation_not_granted",
-                "a declared tool schema does not match the observed registry",
-            ));
-        }
-        Ok(())
-    };
-    for message in messages {
-        for declared in message.declared_tools() {
-            check(declared)?;
-        }
-    }
-    let active = dto::active_tools(messages)?;
-    for declared in &active {
-        check(declared)?;
-    }
-    Ok(active)
-}
-
-fn operation_input_digest(
-    binding: &Value,
-    configuration: &durable::ConfigurationRow,
-    max_output_tokens: u32,
-    tool_choice: &str,
-) -> Result<String> {
-    dto::material_digest(
-        "cadence-native-model-input-v1",
-        &json!({
-            "v": 1,
-            "binding": binding,
-            "configuration_id": configuration.configuration_id,
-            "configuration_revision": configuration.revision,
-            "model": configuration.model,
-            "model_uid": configuration.model_uid,
-            "effort": configuration.effort,
-            "provider": configuration.provider,
-            "source_id": configuration.source_id,
-            "source_revision": configuration.source_revision,
-            "account": configuration.account,
-            "origin": configuration.origin,
-            "sdk_graph_digest": configuration.sdk_graph_digest,
-            "snapshot_id": configuration.snapshot_id,
-            "loaded_receipt_id": configuration.loaded_receipt_id,
-            "max_output_tokens": max_output_tokens,
-            "tool_choice": tool_choice,
-        }),
-    )
-}
-
-fn commitment_digest(
-    input_digest: &str,
-    source: &durable::SourceRow,
-    configuration: &durable::ConfigurationRow,
-    max_output_tokens: u32,
-    tool_choice: &str,
-    evidence: &NativeModelRuntimeEvidence,
-) -> Result<String> {
-    dto::material_digest(
-        "cadence-native-model-commitment-v1",
-        &json!({
-            "v": 1,
-            "input_digest": input_digest,
-            "source_id": source.source_id,
-            "source_revision": source.revision,
-            "account": source.account,
-            "origin": configuration.origin,
-            "destination": configuration.destination,
-            "model_uid": configuration.model_uid,
-            "model": configuration.model,
-            "effort": configuration.effort,
-            "max_output_tokens": max_output_tokens,
-            "tool_choice": tool_choice,
-            "sdk_graph_digest": evidence.sdk_graph_digest,
-            "configuration_id": configuration.configuration_id,
-            "configuration_revision": configuration.revision,
-            "snapshot_id": configuration.snapshot_id,
-            "loaded_receipt_id": configuration.loaded_receipt_id,
-            "runtime_generation": evidence.runtime_generation,
-            "owner_epoch": evidence.owner_epoch,
-        }),
-    )
-}
-
-fn runtime_binding_digest(
-    evidence: &NativeModelRuntimeEvidence,
-    snapshot_id: &str,
-    loaded_receipt_id: &str,
-) -> String {
-    cadence_core::connection_dispatch::material_digest_for_domain(
-        "cadence-native-model-runtime-binding-v1",
-        &json!({
-            "v": 1,
-            "workspace_id": evidence.workspace_id,
-            "agent_uid": evidence.agent_uid,
-            "session_binding": evidence.session_binding,
-            "runtime_id": evidence.runtime_id,
-            "runtime_generation": evidence.runtime_generation,
-            "owner_epoch": evidence.owner_epoch,
-            "os_uid": evidence.os_uid,
-            "node_pid": evidence.node_pid,
-            "node_starttime": evidence.node_starttime,
-            "container_id": evidence.container_id,
-            "image_digest": evidence.image_digest,
-            "profile_digest": evidence.profile_digest,
-            "manifest_digest": evidence.manifest_digest,
-            "sdk_graph_digest": evidence.sdk_graph_digest,
-            "snapshot_id": snapshot_id,
-            "loaded_receipt_id": loaded_receipt_id,
-        }),
-    )
-}
-
-fn material_digest_for_runtime(source: &durable::SourceRow, workspace_id: &str) -> Result<String> {
-    Ok(
-        cadence_core::connection_dispatch::material_digest_for_domain(
-            "cadence-native-model-source-v1",
-            &json!({
-                "v": 1,
-                "workspace_id": workspace_id,
-                "source_id": source.source_id,
-                "provider": source.provider,
-                "account": source.account,
-                "revision": source.revision,
-                "origin": source.origin,
-                "origin_kind": source.origin_kind,
-                "catalog_revision": source.catalog_revision,
-                "model_uid_map": source.model_uid_map,
-                "state": source.state,
-            }),
-        ),
-    )
-}
-
-/// Reject a completed assistant that cannot be projected: wrong identity,
-/// unauthorized tool calls, invalid arguments, or a truncated tool turn.
-fn authorize_result(
-    assistant: &NativeAssistantV1,
-    messages: &[NativeMessageV1],
-    evidence: &NativeModelRuntimeEvidence,
-    configuration: &durable::ConfigurationRow,
-    route: &catalog::RouteFacts,
-    parsed: &InvokeArgsV1,
-) -> Result<()> {
-    if assistant.api != route.provider
-        || assistant.provider != route.provider
-        || assistant.model != configuration.model
-    {
-        return Err(refused(
-            "result_refused",
-            "the model result identity is not the configured route",
-        ));
-    }
-    // The configuration itself was frozen from this route; re-resolving here
-    // only proves the executable route still matches it.
-    let resolved = route.resolve(
-        &configuration.model,
-        Some(configuration.effort.as_str()),
-        Some(configuration.origin.as_str()),
-    )?;
-    if resolved.model_uid != configuration.model_uid || resolved.effort != configuration.effort {
-        return Err(refused(
-            "route_unavailable",
-            "the model route changed under the frozen configuration",
-        ));
-    }
-    let active = authorize_tools(messages, evidence, route)?;
-    let active_names: HashSet<&str> = active.iter().map(|tool| tool.name.as_str()).collect();
-    let mut tool_calls = 0usize;
-    for call in assistant.tool_calls() {
-        tool_calls += 1;
-        if call.arguments_error.is_some() {
-            return Err(refused(
-                "result_refused",
-                "the model returned a malformed tool call",
-            ));
-        }
-        if !active_names.contains(call.name.as_str()) {
-            return Err(refused(
-                "operation_not_granted",
-                "the model requested a tool that is not active and approved",
-            ));
-        }
-        let declared = active
-            .iter()
-            .find(|tool| tool.name == call.name)
-            .ok_or_else(|| {
-                refused(
-                    "operation_not_granted",
-                    "the model requested an unknown tool",
-                )
-            })?;
-        dto::validate_integer_json(&call.arguments, 0)?;
-        let _ = declared;
-    }
-    if assistant.stop_reason == "length" && tool_calls > 0 {
-        return Err(refused(
-            "result_refused",
-            "a length-truncated result cannot execute tools",
-        ));
-    }
-    if assistant.stop_reason == "toolUse" && tool_calls == 0 {
-        return Err(refused(
-            "result_refused",
-            "the model reported tool use without a tool call",
-        ));
-    }
-    if parsed.tool_choice == dto::ToolChoiceV1::None && tool_calls > 0 {
-        return Err(refused(
-            "result_refused",
-            "the model returned a tool call when tools were disabled",
-        ));
-    }
-    Ok(())
-}
-
-fn model_uid_map(route: &catalog::RouteFacts) -> Result<String> {
-    let mut families = Vec::with_capacity(route.families.len());
-    for family in &route.families {
-        let mut levels = serde_json::Map::new();
-        for (level, uid) in &family.thinking_level_map {
-            levels.insert(level.clone(), json!(uid));
-        }
-        families.push(json!({
-            "model_id": family.model_id,
-            "family_uid": family.family_uid,
-            "label": family.family_label,
-            "reasoning": family.reasoning,
-            "levels": Value::Object(levels),
-            "variants": family.variants.iter().map(|variant| json!({
-                "model_uid": variant.model_uid,
-                "max_context_tokens": variant.max_context_tokens,
-                "max_output_tokens": variant.max_output_tokens,
-            })).collect::<Vec<_>>(),
-        }));
-    }
-    serde_json::to_string(&cadence_core::connection_dispatch::canonical_value(
-        &json!({
-            "v": 1,
-            "families": families,
-        }),
-    ))
-    .map_err(|_| Error::internal("the model uid map could not be encoded"))
-}
-
-/// `~/.local/share/devin/credentials.toml`-shaped content, submitted by the
-/// human on the isolated form. Only the provider key and its server URL are
-/// read; nothing is executed and no path/environment is consulted.
-fn parse_devin_credentials(text: &str) -> Result<(Vec<u8>, Option<String>)> {
-    let mut key: Option<String> = None;
-    let mut origin: Option<String> = None;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
-            continue;
-        }
-        let Some((name, value)) = line.split_once('=') else {
-            return Err(refused(
-                "unsupported_content",
-                "the credential file is not a supported Devin credentials file",
-            ));
-        };
-        let name = name.trim();
-        let value = value.trim();
-        if !value.starts_with('"') || !value.ends_with('"') || value.len() < 2 {
-            continue;
-        }
-        let value = &value[1..value.len() - 1];
-        if value.contains('"')
-            || value.contains('\\')
-            || value.bytes().any(|b| b.is_ascii_control())
-        {
-            return Err(refused(
-                "unsupported_content",
-                "the credential file is not a supported Devin credentials file",
-            ));
-        }
-        match name {
-            "windsurf_api_key" | "api_key" => {
-                if key.is_none() && !value.is_empty() && value.len() <= 8192 {
-                    key = Some(value.to_string());
-                }
-            }
-            "api_server_url" if origin.is_none() && !value.is_empty() && value.len() <= 200 => {
-                origin = Some(value.to_string());
-            }
-            _ => {}
-        }
-    }
-    let key = key.ok_or_else(|| {
-        refused(
-            "unsupported_content",
-            "the credential file carries no Devin API key",
-        )
-    })?;
-    if key.bytes().any(|b| b == b' ' || b == b'\t') {
-        return Err(refused(
-            "invalid_request",
-            "the native model key is unusable",
-        ));
-    }
-    Ok((key.into_bytes(), origin))
-}
-
-fn receipt(row: &durable::RequestRow) -> Result<Value> {
-    let state = match row.state.as_str() {
-        durable::STATE_PREPARED => "prepared",
-        durable::STATE_COMMITTED => "committed",
-        durable::STATE_DONE => "done",
-        durable::STATE_REFUSED => "refused",
-        durable::STATE_UNKNOWN => "unknown",
-        durable::STATE_RESULT_REFUSED => "done",
-        _ => "unknown",
-    };
-    let assistant = if row.state == durable::STATE_DONE {
-        match &row.assistant_json {
-            Some(json_text) if json_text.len() <= MAX_ARTIFACT_BYTES => {
-                let value: Value = serde_json::from_str(json_text)
-                    .map_err(|_| Error::internal("the model result is unreadable"))?;
-                // Re-validate on every read: a stored row is not authority.
-                NativeAssistantV1::parse(&value)?.to_json()
-            }
-            _ => Value::Null,
-        }
-    } else {
-        Value::Null
-    };
-    let usage = match &row.usage_json {
-        Some(json_text) if json_text.len() <= MAX_ARTIFACT_BYTES => serde_json::from_str(json_text)
-            .map_err(|_| Error::internal("the model usage is unreadable"))?,
-        _ => Value::Null,
-    };
-    let error = match &row.error_json {
-        Some(json_text) if json_text.len() <= MAX_ARTIFACT_BYTES => serde_json::from_str(json_text)
-            .map_err(|_| Error::internal("the model error is unreadable"))?,
-        _ => Value::Null,
-    };
-    let billing: Value = serde_json::from_str(&row.billing_json)
-        .map_err(|_| Error::internal("the model billing projection is unreadable"))?;
-    let value = json!({
-        "v": 1,
-        "request_id": row.request_id,
-        "input_digest": row.input_digest,
-        "state": state,
-        "assistant": assistant,
-        "usage": usage,
-        "error": error,
-        "billing": billing,
-    });
-    let bytes = serde_json::to_vec(&value)
-        .map_err(|_| Error::internal("the model receipt could not be encoded"))?;
-    if bytes.len() > dto::MAX_RECEIPT_BYTES {
-        return Err(refused(
-            "payload_too_large",
-            "the model receipt exceeds its bound",
-        ));
-    }
-    Ok(value)
 }
 
 // ---------------------------------------------------------------------------
@@ -2196,67 +1300,4 @@ impl Shared {
 }
 
 #[cfg(test)]
-mod agenticos_authorization_acceptance {
-    use super::*;
-    use cadence_core::connection_dispatch::RoleModelPolicyV1;
-
-    #[test]
-    fn agenticos_route_refuses_allowlisted_worker_but_allows_master() {
-        let model = ModelId::try_from("agenticos/example/model".to_string()).unwrap();
-        let policy = RoleModelPolicyV1 {
-            allow: vec![],
-            master_allow: Some(vec![model.clone()]),
-            worker_allow: Some(vec![model.clone()]),
-            agentic_providers: vec![],
-        };
-        let limit = catalog::ScopeLimit {
-            requests_per_minute: 1,
-            unresolved: 1,
-        };
-        let origin = "https://api-v2.agenticos.hk".to_string();
-        let route = catalog::RouteFacts {
-            provider: AGENTICOS.to_string(),
-            origins: vec![origin.clone()],
-            default_origin: origin,
-            catalog_revision: 1,
-            families: vec![catalog::FamilyFacts {
-                family_uid: "example/model".to_string(),
-                family_label: "Example model".to_string(),
-                variants: vec![catalog::VariantFacts {
-                    model_uid: "example/model".to_string(),
-                    max_context_tokens: Some(131_072),
-                    max_output_tokens: Some(8192),
-                }],
-                model_id: "example/model".to_string(),
-                thinking_level_map: vec![],
-                reasoning: false,
-            }],
-            max_output_tokens: 8192,
-            limits: catalog::OwnerLimits {
-                agent: limit,
-                account: limit,
-                workspace: limit,
-            },
-            backend: RouteBackend::AgenticOs {
-                tls: agenticos_gateway::GatewayTls::Production,
-                workspace_id: "ws_example".to_string(),
-            },
-            approved_tools: vec![],
-            approved_tools_digest: format!("sha256:{}", "0".repeat(64)),
-        };
-
-        assert!(pi_model_decision(RoleV1::Worker, &model, Some(&policy)).is_ok());
-        assert!(!native_model_allowed(
-            RoleV1::Worker,
-            &model,
-            Some(&policy),
-            &route,
-        ));
-        assert!(native_model_allowed(
-            RoleV1::Master,
-            &model,
-            Some(&policy),
-            &route,
-        ));
-    }
-}
+mod agenticos_authorization_acceptance;
