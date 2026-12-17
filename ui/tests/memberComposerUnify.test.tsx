@@ -613,7 +613,7 @@ async function main(): Promise<void> {
   }
 
   // CAD-3089: replay the hosted operator → tools → tagged view → untagged final message.
-  const { canvasSnapshot: memberCanvas, resetCanvas: clearMemberCanvas } =
+  const { canvasSnapshot: memberCanvas, resetCanvas: clearMemberCanvas, openIssueView } =
     require<typeof CanvasStoreModule>("../src/features/canvas/canvasStore");
   const viewScope = "sess_canvas_reply:user_member";
   const beforeHistory = historyEntries;
@@ -1290,7 +1290,7 @@ async function main(): Promise<void> {
   function reminderChat(scope: string, readOnly = false) {
     return React.createElement(LocaleProvider, null, React.createElement(MemberChat, {
       scope, viewerSub: "user_member", readOnly,
-      onOpenIssue: () => undefined, decisions: false,
+      onOpenIssue: (issue: string) => openIssueView({ issue }), decisions: false,
     }));
   }
   async function mountReminderChat(scope = "sess_reminders:user_member") {
@@ -1531,7 +1531,9 @@ async function main(): Promise<void> {
   });
   historyEntries = [...historyEntries,
     { id: "csrid_posted_1", role: "system", kind: "reminder", text: directReminder.reminder_text, message: `${directReminder.id}:1896138000` },
-    { id: "csrid_posted_2", role: "system", kind: "reminder", text: "Your Morning Brief", message: "morning_brief:2030-02-01" },
+    { id: "csrid_posted_2", role: "system", kind: "reminder", message: "morning_brief:sample:2030-01-31",
+      text: "**Morning Brief (2030-01-31)**\n\n**Blocked tickets (1)**\n- OPS-1 [proj] (P1/doing): Fix cancelled reminders\n\n**Routine alerts (1)**\n- Reminder (rtn_123abc): paused (reminder_cancelled)" },
+    { id: "csrid_posted_3", ...JSON.parse(readFileSync("tests/fixtures/chat-cards/morning-brief.json", "utf8")) },
   ];
   await React.act(async () => { await memberThreadStore("sess_direct_reminder:user_member").refresh(); });
   await flush();
@@ -1541,7 +1543,24 @@ async function main(): Promise<void> {
   const posted = host.querySelector('[data-card-kind="reminder-delivery"]');
   if (!posted) throw new Error("a private posted occurrence gets the delivery card");
   assert(posted.textContent?.includes(directReminder.reminder_text), "the posted occurrence contains the reminder text");
-  assert(host.querySelectorAll('[data-card-kind="reminder-delivery"]').length === 1, "Morning Brief stays on its existing rendering path");
+  assert(host.querySelectorAll('[data-card-kind="reminder-delivery"]').length === 1, "a brief is never a repeatable reminder");
+  const briefs = host.querySelectorAll('[data-card-kind="morning-brief"]');
+  const oldBrief = briefs[0], brief = briefs[1];
+  assert(oldBrief?.textContent?.includes("Fix cancelled reminders") && !oldBrief.textContent.includes("reminder_cancelled"),
+    "old briefs preserve ticket titles without presenting cancelled routines as failures");
+  assert(brief?.textContent?.includes("Start with project file storage") &&
+    brief.querySelectorAll(".morningbrief-rows button").length === 3 && !brief.textContent.includes("OPS-263"),
+    "a private brief shows its recommendation and three priority tickets before expansion");
+  const more = brief.querySelector<HTMLButtonElement>(".morningbrief-more");
+  assert(more, "the rest of the brief can be opened inline");
+  await React.act(async () => { more.click(); });
+  const fourth = brief.querySelectorAll<HTMLButtonElement>(".morningbrief-rows button")[3];
+  assert(fourth?.textContent?.includes("OPS-263"), "expansion reveals the fourth ticket");
+  await React.act(async () => { fourth.click(); });
+  assert(memberCanvas().open && memberCanvas().tabs.some((tab) => tab.issue?.issue === "OPS-263"),
+    "the expanded ticket opens in the Home issue canvas");
+  await React.act(async () => { more.click(); clearMemberCanvas(); });
+  assert(!brief.textContent.includes("OPS-263"), "the extra row collapses again");
   const repeatOnEditedDay = async (card: Element) => {
     await reminderButton("Set another reminder", card);
     const trigger = card.querySelector<HTMLButtonElement>("button[aria-haspopup='dialog']");

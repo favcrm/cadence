@@ -38,6 +38,7 @@ import type { DocumentFollowUpState } from "./features/home/NeedsRail";
 import { countNonLegacyRequests } from "./features/decisions/stagedWrite";
 import { ownerDecisionsOn, useDecisions } from "./features/decisions/useDecisions";
 import { useHomeCount } from "./features/home/todoLocal";
+import { HomeViewerName } from "./features/home/homeViewer";
 import { useManagedDeliveryActivity } from "./features/home/useManagedDeliveryActivity";
 import { contextNavigationSearch } from "./features/projects/contextRoute";
 import Sidebar from "./ui/Sidebar";
@@ -1771,6 +1772,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
         )}
 
         {screen === "home" && (
+          <HomeViewerName.Provider value={meta?.session?.user?.name ?? null}>
           <Home
             readOnly={readOnly}
             canLocalDispatch={meta?.settings_sections?.includes("daemons") === true}
@@ -1813,6 +1815,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
               />
             }
           />
+          </HomeViewerName.Provider>
         )}
         </Suspense>
         </RouteErrorBoundary>

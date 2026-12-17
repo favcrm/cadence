@@ -453,6 +453,12 @@ operator; do not reopen it in plans or reviews.
 
 ## Working in this repo
 
+### Home chat cards
+
+Before designing or changing a Home chat card, read the
+[Home card guide](ui/src/features/home/DESIGN.md). Use the shared frame and
+check the result in the conversation, not just in an isolated preview.
+
 ### Hosted workspace
 
 - Use the selected hosted workspace for shared issues and wiki; do not fall back

@@ -26,6 +26,7 @@ import { IssueCard } from "./IssueCard";
 import { BusinessCardEntry } from "./BusinessCards";
 import { IncomingDeliveryCard } from "./IncomingDeliveryCard";
 import { MeetingCaptureCard } from "./MeetingCaptureCard";
+import { MorningBriefCard } from "./MorningBriefCard";
 import { ProjectCard } from "./ProjectCard";
 import { RecordCard } from "./RecordCard";
 import { ViewCard } from "./ViewCard";
@@ -890,7 +891,7 @@ export function ThreadItemView({
         return <ReminderDelivery entry={e} density={density} />;
       }
       if (e.kind === "reminder") {
-        return <Bubble who={t("Reminder")} at={time(e.created)}><div className={`chat-bubble ${bodyText} text-ink-200 whitespace-pre-wrap break-words`} data-kind="reminder">{e.text}</div></Bubble>;
+        return <MorningBriefCard entry={e} density={density} onOpenIssue={onOpenIssue} />;
       }
       if (e.payload?.source === "permission") {
         return <ThreadPermission text={e.text} readOnly={readOnly} />;
