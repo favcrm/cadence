@@ -427,14 +427,22 @@ async function runEdgeCaseChecks(): Promise<void> {
     let scrollTop = 0;
     let latestCtrl: ReturnType<typeof useChatAutoScroll> | null = null;
 
-    function EdgeHarness({ items, streaming = false }: { items: readonly ThreadItem[]; streaming?: boolean }) {
+    function EdgeHarness({
+      items,
+      streaming = false,
+      resetKey = "edge-test",
+    }: {
+      items: readonly ThreadItem[];
+      streaming?: boolean;
+      resetKey?: string;
+    }) {
       const scrollRef = React.useRef<HTMLDivElement | null>(null);
       const contentRef = React.useRef<HTMLDivElement | null>(null);
       const ctrl = useChatAutoScroll({
         scrollRef,
         contentRef,
         items,
-        resetKey: "edge-test",
+        resetKey,
         streaming,
       });
       latestCtrl = ctrl;
@@ -688,6 +696,22 @@ async function runEdgeCaseChecks(): Promise<void> {
     });
     equal(scrollTop, 2420, "10b. upward drag while holding scrollbar unpins inside TAIL_SLACK");
     equal(scrollerDom.getAttribute("data-pill-show"), "true", "10c. jump pill shown after scrollbar drag unpin");
+
+    // 11. Empty thread (items = []): ResizeObserver growth keeps scrollTop at 0 so Day-0 cards stay visible;
+    //     once a thread item arrives, tail snapping resumes cleanly.
+    scrollTop = 0;
+    scrollHeight = 1100;
+    await React.act(async () => {
+      root.render(React.createElement(EdgeHarness, { items: [], resetKey: "empty-day0-test" }));
+      roCallback?.();
+      flushFrames();
+    });
+    equal(scrollTop, 0, "11a. empty thread stays scrolled to top (0) on Day-0 resize growth");
+    await React.act(async () => {
+      root.render(React.createElement(EdgeHarness, { items: [stored(10, "operator")], resetKey: "empty-day0-test" }));
+      flushFrames();
+    });
+    equal(scrollTop, 600, "11b. thread snaps to tail once first item arrives");
 
     await React.act(async () => {
       root.unmount();
