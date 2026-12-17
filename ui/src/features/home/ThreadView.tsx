@@ -887,10 +887,13 @@ export function ThreadItemView({
     }
     case "system": {
       const e = item.entry;
-      if (e.kind === "reminder" && !e.message?.startsWith("morning_brief:")) {
-        return <ReminderDelivery entry={e} density={density} />;
-      }
       if (e.kind === "reminder") {
+        if (!e.message?.startsWith("morning_brief:")) {
+          return <ReminderDelivery entry={e} density={density} />;
+        }
+        if (e.role !== "system") {
+          return <div data-kind="system" className="whitespace-pre-wrap break-words text-ink-400">{e.text}</div>;
+        }
         return <MorningBriefCard entry={e} density={density} onOpenIssue={onOpenIssue} />;
       }
       if (e.payload?.source === "permission") {

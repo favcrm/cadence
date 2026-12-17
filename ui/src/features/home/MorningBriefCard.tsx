@@ -53,13 +53,18 @@ function legacyText(text: string): string {
       let removed = false;
       while (i + 1 < lines.length && /^\s*-\s/.test(lines[i + 1]!)) {
         const alert = lines[++i]!;
-        if (/^\s*-\s+Reminder\s+\(rtn_[^)]*\):\s*paused\s*\(reminder_cancelled\)\s*$/i.test(alert)) removed = true;
-        else alerts.push(alert);
+        if (/^\s*-\s+.+\s+\([^)]+\):\s*paused\s*\(reminder_cancelled\)\s*$/i.test(alert)) {
+          removed = true;
+          continue;
+        }
+        // The old formatter capped this section. Omitted routines may still need attention.
+        const omitted = alert.match(/^\s*-\s+(?:…|\.\.\.)\s+and\s+(\d+)\s+more\s*$/i);
+        if (omitted) alerts.push(`${omitted[1]} more not shown in the original brief.`);
+        else alerts.push(alert.replace(/^\s*-\s+/, "• ").replace(/ \([^)]+\): (?=paused \(|last run )/, ": "));
       }
-      const visible = removed ? alerts.filter((alert) => !/^\s*-\s+(?:…|\.\.\.)\s+and\s+\d+\s+more\s*$/i.test(alert)) : alerts;
-      if (visible.length > 0) {
+      if (alerts.length > 0) {
         result.push(removed ? "Routine alerts" : line.trim().slice(2, -2));
-        result.push(...visible.map((alert) => alert.replace(/^(\s*)-\s+/, "$1• ")));
+        result.push(...alerts);
       }
       continue;
     }
