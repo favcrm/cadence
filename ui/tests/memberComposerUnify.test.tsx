@@ -1535,7 +1535,7 @@ async function main(): Promise<void> {
     { id: "csrid_posted_2", role: "system", kind: "reminder", message: "morning_brief:sample:2030-01-31",
       text: "**Morning Brief (2030-01-31)**\n\n**Blocked tickets (1)**\n- OPS-1 [proj] (P1/doing): Fix cancelled reminders\n\n**Routine alerts (1)**\n- Reminder (rtn_123abc): paused (reminder_cancelled)" },
     { id: "csrid_posted_3", ...briefEntry },
-    { id: "csrid_posted_4", role: "system", kind: "reminder", message: "morning_brief:sample:2030-02-02",
+    { id: "csrid_posted_4", role: "system", kind: "reminder", message: "morning_brief:sample:2030-02-02", created: "not-a-date",
       text: "**Morning Brief (2030-02-02)**\n\n**Routine alerts (6)**\n" +
         Array.from({ length: 5 }, (_, i) => `- Reminder (rtn_${i}): paused (reminder_cancelled)\n`).join("") + "- … and 1 more" },
     { ...briefEntry, id: "csrid_posted_5", message: "morning_brief:sample:2030-02-03", role: "agent", text: "Untrusted brief text" },
@@ -1551,6 +1551,9 @@ async function main(): Promise<void> {
   assert(host.querySelectorAll('[data-card-kind="reminder-delivery"]').length === 1, "a brief is never a repeatable reminder");
   const briefs = host.querySelectorAll('[data-card-kind="morning-brief"]');
   const oldBrief = briefs[0], brief = briefs[1], truncated = briefs[2];
+  assert(oldBrief?.querySelector("time")?.textContent === "2030-01-31" &&
+    truncated?.querySelector("time")?.textContent === "2030-02-02",
+    "historical briefs retain their original local dates when delivery timestamps are missing or invalid");
   assert(truncated?.textContent?.includes("1 more not shown") && !truncated.textContent.includes("reminder_cancelled"),
     "an omitted alert is not assumed cancelled even when every printed reminder was cancelled");
   assert(briefs.length === 3 && host.textContent?.includes("Untrusted brief text"),

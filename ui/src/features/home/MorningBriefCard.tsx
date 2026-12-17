@@ -40,9 +40,10 @@ function StateIcon({ state }: { state: TicketState }) {
 }
 
 /** Tidy the known old generator's chrome without interpreting ticket prose. */
-function legacyText(text: string): string {
+function legacyContent(text: string) {
   const lines = text.split(/\r?\n/);
-  if (!/^\s*\*\*Morning Brief \(\d{4}-\d{2}-\d{2}\)\*\*\s*$/.test(lines[0] ?? "")) return text.trim();
+  const date = lines[0]?.trim().match(/^\*\*Morning Brief \((\d{4}-\d{2}-\d{2})\)\*\*$/)?.[1];
+  if (!date) return { text: text.trim(), date: null };
 
   const result: string[] = [];
   for (let i = 1; i < lines.length; i++) {
@@ -71,7 +72,7 @@ function legacyText(text: string): string {
     const heading = line.match(/^\s*\*\*((?:Blocked tickets|Pending approvals|Due today or overdue|Updated in the last 24h) \(\d+\))\*\*\s*$/);
     result.push(heading ? heading[1]! : line.replace(/^(\s*)-\s+/, "$1• "));
   }
-  return result.join("\n").trim();
+  return { text: result.join("\n").trim(), date };
 }
 
 export function MorningBriefCard({ entry, density = "full", onOpenIssue }: {
@@ -90,7 +91,7 @@ export function MorningBriefCard({ entry, density = "full", onOpenIssue }: {
   const viewerName = name?.trim();
   const greeting = viewerName ? t("Good morning, {name}.").replace("{name}", () => viewerName) : t("Good morning.");
   const rows = brief ? (expanded ? brief.tickets : brief.tickets.slice(0, 3)) : [];
-  const legacy = brief ? "" : legacyText(entry.text);
+  const legacy = useMemo(() => brief ? null : legacyContent(entry.text), [brief, entry.text]);
   return (
     <TurnCard
       kind="morning-brief"
@@ -105,16 +106,18 @@ export function MorningBriefCard({ entry, density = "full", onOpenIssue }: {
           <path d="M2 17h20M6 21h12M6 17a6 6 0 0 1 12 0M12 2v4M4 6l2 2M20 6l-2 2M1 11l2 1M23 11l-2 1" />
         </svg>
       }
-      headerAction={stamp && (
+      headerAction={stamp ? (
         <time className="morningbrief-time" dateTime={entry.created ?? undefined}>
           {formatDate(stamp, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
         </time>
+      ) : legacy?.date && (
+        <time className="morningbrief-time" dateTime={legacy.date}>{legacy.date}</time>
       )}
     >
       <div className="morningbrief-intro">
         <h2 className="turncard-title">{greeting}</h2>
         {brief?.summary && <p>{brief.summary}</p>}
-        {!brief && <div className="morningbrief-legacy">{legacy || t("No action needed.")}</div>}
+        {legacy && <div className="morningbrief-legacy">{legacy.text || t("No action needed.")}</div>}
       </div>
       {brief && (brief.pending_approvals > 0 || brief.alerts.length > 0) && (
         <div className="morningbrief-notices">

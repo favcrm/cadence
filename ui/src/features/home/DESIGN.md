@@ -40,6 +40,15 @@ spacing after an answer. Don't copy those values into a feature stylesheet.
   titles, dates and translated actions. Drop decorative cues before hiding
   useful content. Don't shrink text or fix the card height to fit.
 
+## Morning Brief rollout
+
+Keep the [Morning Brief v1 fixture](../../../tests/fixtures/chat-cards/morning-brief.json)
+identical to `agenticos-v2/packages/contracts/fixtures/chat-cards/morning-brief.json`.
+Release the agenticos-v2 API first. Verify that Home history includes both
+the readable text and the optional `payload.morning_brief` for the recipient.
+Then release the Cadence UI. Older clients still show the text; if the API is
+rolled back or a historical entry has no card data, keep it text-only.
+
 ## Before review
 
 Check the real Home thread at desktop and narrow phone widths in dark and light
