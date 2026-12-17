@@ -9,6 +9,15 @@ type Scope = "user" | "organization";
 type Preferences = { organization_locale: Locale | null; user_locale: Locale | null };
 
 const zhTW: Record<string, string> = {
+  "Morning brief": "晨間簡報",
+  "Good morning.": "早安。",
+  "Good morning, {name}.": "{name}，早安。",
+  "Priority tickets": "優先工作單",
+  "Ready to start": "可以開始",
+  "No action needed.": "無需跟進。",
+  "{count} pending approval": "{count} 項待審批",
+  "{count} pending approvals": "{count} 項待審批",
+  "View all {count} flagged tickets": "查看全部 {count} 項重點工作單",
   "Reminders": "提醒",
   "Reminder scheduled": "已安排提醒",
   "Private Home": "私人首頁",
