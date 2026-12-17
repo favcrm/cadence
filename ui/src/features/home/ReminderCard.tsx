@@ -297,9 +297,11 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
   };
   const title = t(draftRepeat ? "Repeat reminder" : "Edit reminder");
   const cancelled = state === "cancelled";
-  const cancel = active && <Button variant="ghost" disabled={locked} onClick={() => void act("cancel")}>{t("Cancel reminder")}</Button>;
+  const cancel = active && <Button variant="ghost" aria-label={t("Cancel reminder")} disabled={locked} onClick={() => void act("cancel")}>
+    {card ? t("Cancel") : t("Cancel reminder")}
+  </Button>;
   const actions = !showDraft && routine?.reminder_schedule && (active || completed || cancelled) && (
-    <div data-reminder-actions className={card ? "flex shrink-0 flex-wrap justify-end gap-2" : "flex flex-wrap gap-2 border-t border-ink-700 pt-3"}>
+    <div data-reminder-actions className={card ? "flex max-w-full flex-wrap justify-end gap-2" : "flex flex-wrap gap-2 border-t border-ink-700 pt-3"}>
       {active && <>
         {card && cancel}
         <Button icon={<IconEdit />} disabled={locked} onClick={openDraft}>{t("Edit")}</Button>
@@ -404,14 +406,16 @@ export function ReminderControls({ routine, children, onChange, startEditing = f
     {error && <p role="alert" className="text-fail">{error}</p>}
     {notice && notice.state === state && <p role="status" className={card && !draftRepeat ? "sr-only" : "text-secondary text-ink-400"}>{notice.text}</p>}
   </>;
+  const inlineActions = (active || cancelled) && actions;
   if (card) return <TurnCard
     ref={controls} data-reminder-controls data-reminder-receipt kind="reminder" label={t("Reminder")}
     density={card.density} className="card chatcard w-full border border-ink-700" bodyClassName="chatcard-body"
     icon={showDraft ? undefined : <IconBell />} kindLabel={showDraft ? undefined : t("Reminder")}
-    status={showDraft ? undefined : card.status} footer={cancelled ? null : actions}
+    status={showDraft ? undefined : card.status} footer={completed ? actions : null}
   >
-    {cancelled ? <div className="flex items-center justify-between gap-3">
-      <div className="min-w-0 space-y-1">{body}</div>{actions}
+    {inlineActions ? <div className="flex flex-wrap items-center justify-end gap-3">
+      <div className="min-w-0 grow basis-60 space-y-1">{body}</div>
+      {inlineActions}
     </div> : body}
   </TurnCard>;
   return <div ref={(node) => { controls.current = node; }} className="space-y-3 min-w-0" data-reminder-controls>
