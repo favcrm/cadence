@@ -474,7 +474,8 @@ export function useChatAutoScroll({
   useEffect(() => {
     const el = scrollRef.current;
     const content = contentRef.current;
-    if (!el) return;
+    // Leave empty threads at the top so Day-0 welcome/pairing cards are not scrolled off-screen on resize.
+    if (!el || !hasItems) return;
     let alive = true;
     lastHeightRef.current = el.scrollHeight;
 

@@ -34,6 +34,9 @@
   .day0-action-grid {
     grid-template-columns: 1fr;
   }
+  .day0-wa-card {
+    padding: 0.75rem 0.875rem;
+  }
 }
 
 .day0-action-card {
@@ -151,6 +154,9 @@
 }
 
 .day0-wa-connected {
+  width: 100%;
+  max-width: 42rem;
+  margin: 0 auto 0.75rem;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -164,11 +170,14 @@
 }
 
 .day0-wa-card {
-  border-top: 1px solid var(--color-ink-700);
-  padding-top: 12px;
+  width: 100%;
+  max-width: 42rem;
+  margin: 0 auto 0.75rem;
+  padding: 0.875rem 1rem;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
 .day0-wa-head {
