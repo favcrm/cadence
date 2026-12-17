@@ -33,7 +33,9 @@ import { resolveChatCollapsed, useChatCollapsed, selectConversation, setDraftSub
 import { installedAppHref } from "../apps/appViewModel";
 import { useLocale } from "../../lib/locale";
 import { InstalledScreenOutlet } from "../workspace-apps/screen/ScreenHost";
-import { CustomerChatLauncher, CustomerHeaderActionsTarget } from "../workspace-apps/screen/ScreenOutlet";
+import { CustomerChatLauncher, CustomerHeaderActionsTarget, McpConnectInterceptor } from "../workspace-apps/screen/ScreenOutlet";
+import { McpConnectModal, type McpConnectModalRequest } from "../workspace-apps/screen/McpConnectModal";
+import type { ActionResult } from "../workspace-apps/screen/screenProtocol";
 import ScreenFailurePane from "../workspace-apps/screen/ScreenFailurePane";
 import type { ScreenFailure } from "../workspace-apps/screen/screenFailure";
 import type { ScreenDrawerSize, ScreenNavigation } from "../workspace-apps/screen/screenProtocol";
@@ -257,6 +259,9 @@ export default function AppShell({
   const [generalSetupAttempt, setGeneralSetupAttempt] = useState(0);
   const [contextId, setContextId] = useState("");
   const [screenState, setScreenState] = useState<"loading" | "ready" | "fallback">("loading");
+  const [mcpScreenRevision, setMcpScreenRevision] = useState(0);
+  const [mcpConnectRequest, setMcpConnectRequest] = useState<McpConnectModalRequest | null>(null);
+  useEffect(() => { setMcpConnectRequest(null); }, [installId, contextId]);
   // CAD-1615 — the legacy embedded drawer: an older presentation peer asks
   // for it, and the shell promotes the app outlet (kept unchanged).
   const [screenDrawer, setScreenDrawer] = useState<string | null>(null);
@@ -1294,6 +1299,50 @@ export default function AppShell({
         t,
       ) || t("App")
     : (initialTitle || t("App"));
+  const interceptMcpConnect = useCallback(
+    (args: Record<string, unknown>, signal?: AbortSignal) => {
+      if (!installation || viewer.operator !== true || viewer.readOnly) {
+        return Promise.resolve(undefined);
+      }
+      if (signal?.aborted) {
+        return Promise.resolve({ ok: false as const, refusal: { code: "cancelled", text: t("Request was cancelled.") } });
+      }
+      const sectionKey = installation.name;
+      const section = typeof args.section === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(args.section)
+        ? args.section
+        : undefined;
+      const queryParams = new URLSearchParams();
+      if (section) queryParams.set(sectionKey, section);
+      const baseReturn = `${window.location.origin}/apps/${encodeURIComponent(installation.name)}`;
+      const returnTo = queryParams.size > 0 ? `${baseReturn}?${queryParams.toString()}` : baseReturn;
+      return new Promise<ActionResult | undefined>((resolve) => {
+        if (signal) {
+          signal.addEventListener(
+            "abort",
+            () => {
+              setMcpConnectRequest(null);
+              resolve({ ok: false, refusal: { code: "cancelled", text: t("Request was cancelled.") } });
+            },
+            { once: true },
+          );
+        }
+        setMcpConnectRequest({
+          appName: installation.name,
+          appTitle: title,
+          ...(typeof args.endpoint_url === "string" ? { endpointUrl: args.endpoint_url } : {}),
+          ...(typeof args.name === "string" ? { name: args.name } : {}),
+          ...(Array.isArray(args.required_scopes)
+            ? { requiredScopes: args.required_scopes.filter((s): s is string => typeof s === "string") }
+            : {}),
+          ...(section ? { section } : {}),
+          ...(typeof args.connection_id === "string" ? { connectionId: args.connection_id } : {}),
+          returnTo,
+          resolve,
+        });
+      });
+    },
+    [installation, viewer.operator, viewer.readOnly, title, t],
+  );
   const isSocial = isSocialContent(installation);
   const initialScope = useMemo(
     () => (installation && installation.install_id === installId ? { installation, contexts } : undefined),
@@ -1646,8 +1695,9 @@ export default function AppShell({
                 // screen their package declares.
                 children(attachMediaReference, scope.contextId, { onScreenDrawer: canDriveScreen ? onScreenDrawer : undefined, onRoute: canDriveScreen ? screenRoute : undefined, presentation: canDriveScreen && screenDrawer !== null ? "drawer" : "outlet", drawerTarget: independentOpen ? drawerTarget : null, restoreDrawer: canDriveScreen && screenViewer ? returnDrawer : null, onRestoreDrawerConsumed: consumeReturnDrawer, onScreenClosed: closeScreenDrawer, initialScope, onScreenState: setScreenState, suppressLoadingOverlay: true })
               ) : (
+                <McpConnectInterceptor.Provider value={viewer.operator === true && !viewer.readOnly ? interceptMcpConnect : null}>
                 <CustomerChatLauncher.Provider value={customerChat}><CustomerHeaderActionsTarget.Provider value={customerActionsTarget}><InstalledScreenOutlet
-                  key={installation.name === "waba" ? `waba-screen:${wabaScreenRevision}` : undefined}
+                  key={installation.name === "waba" ? `waba-screen:${wabaScreenRevision}:${mcpScreenRevision}` : `mcp-screen:${mcpScreenRevision}`}
                   installation={installation} contexts={contexts} contextId={scope.contextId}
                   onScreenDrawer={canDriveScreen ? onScreenDrawer : undefined} presentation={canDriveScreen && screenDrawer !== null ? "drawer" : "outlet"}
                   drawerTarget={independentOpen ? drawerTarget : null}
@@ -1669,7 +1719,7 @@ export default function AppShell({
                   fallback={contextAdoptionReady
                     ? <ScreenUnavailable installation={installation} contexts={contexts} contextId={scope.contextId}
                         admitted={viewer.operator === true && !viewer.readOnly} operator={viewer.operator === true} />
-                    : null} /></CustomerHeaderActionsTarget.Provider></CustomerChatLauncher.Provider>
+                    : null} /></CustomerHeaderActionsTarget.Provider></CustomerChatLauncher.Provider></McpConnectInterceptor.Provider>
               )}
             </>
           )}
@@ -1748,6 +1798,13 @@ export default function AppShell({
           viewer={viewer}
           stillCurrent={() => launcherOwnership.current.intent === launcherRun && launcherOwnership.current.current}
           onClose={() => setLauncherRun((open) => open === launcherRun ? null : open)}
+        />
+      )}
+      {mcpConnectRequest && (
+        <McpConnectModal
+          request={mcpConnectRequest}
+          onConnected={() => setMcpScreenRevision((n) => n + 1)}
+          onDismiss={() => setMcpConnectRequest(null)}
         />
       )}
     </div>
