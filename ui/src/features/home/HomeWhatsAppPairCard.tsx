@@ -3,6 +3,7 @@ import Button from "../../ui/Button";
 import { IconCheck, IconConnection, IconWarning } from "../../ui/icons";
 import { errorMessage } from "../../lib/apiError";
 import { useTranslate } from "../../lib/locale";
+import "./day0Welcome.css";
 import { encodeQrMatrix } from "../settings/qrCode";
 import WhatsAppQrSvg from "../workspace-apps/WhatsAppQrSvg";
 import {
@@ -140,7 +141,7 @@ export default function HomeWhatsAppPairCard({
       : null;
 
   return (
-    <div className="day0-wa-card" data-day0-wa-pair="true">
+    <div className="card day0-wa-card" data-day0-wa-pair="true">
       <div className="day0-wa-head">
         <div className="day0-wa-head-copy">
           <span className="day0-icon-tile tile-ok" aria-hidden="true">

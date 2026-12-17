@@ -2,7 +2,6 @@ import { useTranslate } from "../../lib/locale";
 import { IconAgents, IconCaret, IconDocuments, IconThreads, IconWiki } from "../../ui/icons";
 import { AssistantFace, useAssistantActor } from "../assistant/AssistantIdentity";
 import { displayName } from "../assistant/identity";
-import HomeWhatsAppPairCard from "./HomeWhatsAppPairCard";
 import "./day0Welcome.css";
 
 interface Day0ActionCardSpec {
@@ -67,7 +66,7 @@ function cardIcon(id: Day0ActionCardSpec["id"]) {
   }
 }
 
-function readRoleFromLocation(): string | null {
+export function readRoleFromLocation(): string | null {
   if (typeof window === "undefined") return null;
   const raw = new URLSearchParams(window.location.search).get("role")?.trim().toLowerCase();
   return raw || null;
@@ -138,7 +137,6 @@ export default function Day0WelcomeCard({
           );
         })}
       </div>
-      <HomeWhatsAppPairCard defaultOpen={roleHint === "whatsapp-cs"} disabled={disabled} />
     </section>
   );
 }

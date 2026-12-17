@@ -52,7 +52,8 @@ import { displayName, personalAssistantProfileHref, readConversationIdentity, sc
 import type { AttachDestination } from "../app-shell/chat/attach";
 import { jumpLabel } from "./dock";
 import MasterChips from "./MasterChips";
-import Day0WelcomeCard from "./Day0WelcomeCard";
+import Day0WelcomeCard, { readRoleFromLocation } from "./Day0WelcomeCard";
+import HomeWhatsAppPairCard from "./HomeWhatsAppPairCard";
 import ConversationIdCopy from "./ConversationIdCopy";
 import NeedsRail, { type DocumentFollowUpState } from "./NeedsRail";
 import type { ManagedDeliveryActivity } from "./useManagedDeliveryActivity";
@@ -1555,6 +1556,9 @@ function MasterHome({
     rawBootstrapIdentity !== null && rawBootstrapIdentity.name === null
       ? rawBootstrapIdentity
       : null;
+  const roleHint = readRoleFromLocation();
+  const showHomeWaPair =
+    thread.data?.cloudWithheld == null && workspaceEmpty && empty && !showNotStarted;
 
   /** Ask master: a prefilled draft with the row's subject as refs —
    *  never sends; the operator reviews it in the composer. */
@@ -1781,12 +1785,18 @@ function MasterHome({
             >
               <div className="chat-scroll-content" ref={contentRef} data-scroll-content>
                 <CloudContentNotice withheld={thread.data?.cloudWithheld} />
+                {showHomeWaPair && roleHint === "whatsapp-cs" && (
+                  <HomeWhatsAppPairCard defaultOpen disabled={!!block || preparing} />
+                )}
                 {thread.data?.cloudWithheld == null && bootstrapCardIdentity !== null && (
                   <AssistantBootstrapCard
                     identity={bootstrapCardIdentity}
                     onComplete={personalBootstrap.complete}
                     onDefer={personalBootstrap.defer}
                   />
+                )}
+                {showHomeWaPair && roleHint !== "whatsapp-cs" && (
+                  <HomeWhatsAppPairCard defaultOpen={false} disabled={!!block || preparing} />
                 )}
                 {thread.data?.cloudWithheld == null && showNotStarted && items.length === 0 && bootstrapCardIdentity === null && (
                   <div className="chat-empty">
