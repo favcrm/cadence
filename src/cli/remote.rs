@@ -10,10 +10,12 @@
 mod agent;
 mod answer;
 mod app;
+mod artifact_upload;
 mod blob_cat;
 mod connection;
 mod delivery;
 mod document_template;
+mod endpoint;
 mod issue;
 pub(super) mod issue_query;
 mod issue_text;
@@ -23,24 +25,30 @@ mod merge_gate;
 mod message;
 mod platform;
 mod project;
+mod restore;
 mod review_assignments;
+mod support;
 mod team;
 mod utility;
 
 use super::*;
+use artifact_upload::{artifact, upload, wiki_for};
 #[cfg(test)]
 use blob_cat::collect_remote_blob;
 use cadence_agent::remote_cli::{RemoteTarget, REMOTE_CREDENTIAL_UNCERTAIN};
 use cadence_agent::wiki::cli::WikiAction;
-use cadence_ops::remote_migration::MigrationCommand;
 use document_template::{remote_document, remote_template};
+#[cfg(test)]
+use endpoint::endpoint_request_plan;
+use endpoint::remote_endpoint;
 use media_artifact::remote_platform_artifact;
 #[cfg(test)]
 use media_artifact::{
     collect_platform_artifact, PLATFORM_MEDIA_ARTIFACT_MAX_BYTES, PLATFORM_VIDEO_ARTIFACT_MAX_BYTES,
 };
 use merge_gate::{merge_gate, refuse_managed};
-use std::path::PathBuf;
+use restore::remote_restore;
+use support::support;
 
 /// The hosted request a family builder produces.
 pub(super) type Built = (&'static str, serde_json::Map<String, Value>);
@@ -50,7 +58,7 @@ pub(super) struct Ctx<'a> {
     pub command_path: Option<&'a str>,
 }
 
-fn unsupported(verb: &str, flag: &str, why: &str) -> Error {
+pub(super) fn unsupported(verb: &str, flag: &str, why: &str) -> Error {
     Error::rejected(format!("remote `{verb}` cannot {flag} — {why}"))
 }
 
@@ -351,370 +359,7 @@ fn scope_hint(error: Error, capabilities: &[String], scope: &str, hint: &str) ->
          (it has: {carried}); run `{hint}` once, then repeat the command. Nothing was sent"
     ))
 }
-/// `cadence wiki …` → the contract action (CAD-1401). `ls` and `search` are
-/// `enumerate` (search carries `q`, ls does not), `cat` is `read`, a text
-/// `put` is `write`. The argument names are the local CLI's own. Blob upload,
-/// index, mkdir/mv/rm and history have no remote mapping and refuse here.
-fn wiki_for(
-    action: &WikiAction,
-    command_path: Option<&str>,
-) -> Result<(&'static str, serde_json::Map<String, Value>)> {
-    let mut args = serde_json::Map::new();
-    let verb = match action {
-        WikiAction::Upload { .. } => {
-            return Err(Error::rejected("wiki upload is sent by its own path"));
-        }
-        WikiAction::Cp { .. } => {
-            return Err(Error::rejected("wiki cp is sent by its own path"));
-        }
-        WikiAction::Ls { path } => {
-            args.insert("path".into(), json!(path.clone().unwrap_or_default()));
-            "enumerate"
-        }
-        WikiAction::Search { q, path, .. } => {
-            args.insert("q".into(), json!(q.join(" ")));
-            args.insert("path".into(), json!(path.clone().unwrap_or_default()));
-            "enumerate"
-        }
-        WikiAction::Cat {
-            path,
-            offset,
-            bytes,
-            rev,
-            ..
-        } => {
-            args.insert("path".into(), json!(path));
-            if let Some(offset) = offset {
-                args.insert("offset".into(), json!(offset));
-            }
-            if let Some(bytes) = bytes {
-                args.insert("bytes".into(), json!(bytes));
-            }
-            if let Some(rev) = rev {
-                args.insert("rev".into(), json!(rev));
-            }
-            "read"
-        }
-        WikiAction::Put {
-            path,
-            text,
-            file,
-            blob,
-            if_rev,
-        } => {
-            if *blob {
-                return Err(Error::rejected(
-                    "remote `wiki put --blob` is not available in this build — blob upload \
-                     is out of scope; nothing was sent",
-                ));
-            }
-            // The text is read client-side, as `issue new --file` does: a
-            // remote caller has no master confinement, and `-` is stdin.
-            let body = match (text, file) {
-                (Some(t), _) => t.clone(),
-                (None, Some(f)) if f.as_os_str() == "-" => {
-                    std::io::read_to_string(std::io::stdin())?
-                }
-                (None, Some(f)) => std::fs::read_to_string(f).map_err(|e| {
-                    Error::rejected(format!(
-                        "wiki put --file {}: cannot read it locally: {e}",
-                        f.display()
-                    ))
-                })?,
-                (None, None) => std::io::read_to_string(std::io::stdin())?,
-            };
-            args.insert("path".into(), json!(path));
-            args.insert("text".into(), json!(body));
-            if let Some(rev) = if_rev {
-                args.insert("if_rev".into(), json!(rev));
-            }
-            "write"
-        }
-        _ => return Err(unavailable(command_path)),
-    };
-    Ok((verb, args))
-}
-
-/// CAD-913: `wiki upload <file> <path>` on a remote org. Every local check
-/// runs before a request: the logical path, the regular-file and symlink
-/// refusal, and the 15 MiB cap. A refused file sends nothing. The reply is
-/// the remote's JSON body.
-fn upload(
-    target: &cadence_agent::remote_cli::RemoteTarget,
-    file: &std::path::Path,
-    path: &str,
-    overwrite: bool,
-    wake_timeout: u64,
-) -> Result<i32> {
-    use cadence_agent::wiki::upload::{
-        logical_upload_path, part_file_name, read_local_file, UPLOAD_CAP_BYTES,
-    };
-    let logical = logical_upload_path(path)?;
-    let bytes = read_local_file(file, UPLOAD_CAP_BYTES)?;
-    let name = part_file_name(logical.rsplit('/').next().unwrap_or("upload"));
-    let out = cadence_agent::remote_cli::upload_file(
-        target,
-        &logical,
-        &name,
-        &bytes,
-        overwrite,
-        wake_timeout,
-        eprint_line,
-    )
-    .inspect_err(|error| {
-        if error.kind() == "busy" && error.code() == Some("waking") {
-            eprint_line(&json!({"kind": "busy", "state": "waking"}).to_string());
-        }
-    })?;
-    print_json(&out);
-    Ok(0)
-}
-
-/// A version's size on a hosted org; the server refuses more.
-const ARTIFACT_MAX_BYTES: u64 = 10 * 1024 * 1024;
-
-/// AOS-346: `cadence artifact` on a hosted org. The server decides who may see
-/// what from the credential; nothing here names an actor or a scope.
-fn artifact(
-    target: &cadence_agent::remote_cli::RemoteTarget,
-    action: &super::artifact::ArtifactAction,
-    wake_timeout: u64,
-) -> Result<i32> {
-    use super::artifact::ArtifactAction;
-    use cadence_agent::remote_cli::{call_verb, upload_artifact, ArtifactUpload, RemoteAnswer};
-    let deadline = std::time::Instant::now()
-        .checked_add(std::time::Duration::from_secs(wake_timeout))
-        .ok_or_else(|| Error::usage("invalid wake timeout"))?;
-    let read = |verb: &str, args: serde_json::Map<String, Value>| -> Result<Value> {
-        match call_verb(target, verb, args, deadline, wake_timeout, eprint_line)? {
-            RemoteAnswer::Ok(body) => Ok(body),
-            RemoteAnswer::Conflict(_) => Err(Error::rejected("remote read answered a conflict")),
-        }
-    };
-    match action {
-        ArtifactAction::Put {
-            kind,
-            title,
-            file,
-            id,
-            issue,
-            label,
-            customer,
-        } => {
-            if cadence_agent::master::caller_is_master() {
-                return Err(Error::rejected(
-                    "the master puts artifacts on its own board; nothing was sent",
-                ));
-            }
-            let bytes = cadence_agent::wiki::upload::read_local_file(file, ARTIFACT_MAX_BYTES)?;
-            let name = file
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "artifact".into());
-            let title = title.join(" ");
-            let out = upload_artifact(
-                target,
-                &ArtifactUpload {
-                    kind,
-                    title: &title,
-                    id: id.as_deref(),
-                    issue: issue.as_deref(),
-                    label: label.as_deref(),
-                    customer: customer.as_deref(),
-                    file_name: &cadence_agent::wiki::upload::part_file_name(&name),
-                    bytes: &bytes,
-                },
-                wake_timeout,
-                eprint_line,
-            )?;
-            print_json(&out);
-            Ok(0)
-        }
-        ArtifactAction::Find {
-            q,
-            label,
-            customer,
-            kind,
-            limit,
-        } => {
-            let mut args = serde_json::Map::new();
-            for (key, value) in [
-                ("q", q),
-                ("label", label),
-                ("customer", customer),
-                ("kind", kind),
-            ] {
-                if let Some(value) = value {
-                    args.insert(key.into(), json!(value));
-                }
-            }
-            if let Some(limit) = limit {
-                args.insert("limit".into(), json!(limit));
-            }
-            let out = read("artifact_find", args)?;
-            print_json(&out);
-            Ok(0)
-        }
-        // CAD-2286: the type list is also the probe that decides whether the
-        // document lifecycle is available here.
-        ArtifactAction::Types => {
-            print_json(&read("document_types", serde_json::Map::new())?);
-            Ok(0)
-        }
-        // The probe, the submit and the probe-then-submit race are in
-        // `remote_cli::submit_document`.
-        ArtifactAction::Submit { id } => {
-            print_json(&cadence_agent::remote_cli::submit_document(
-                target,
-                id,
-                deadline,
-                wake_timeout,
-                eprint_line,
-            )?);
-            Ok(0)
-        }
-        ArtifactAction::Show { id, version, out } => {
-            let Some(path) = out else {
-                if version.is_some() {
-                    return Err(Error::usage(
-                        "--version selects the bytes to write; pass --out <new file>",
-                    ));
-                }
-                let mut args = serde_json::Map::new();
-                args.insert("id".into(), json!(id));
-                let found = read("artifact_show", args)?;
-                print_json(&found);
-                return Ok(0);
-            };
-            fn malformed_page() -> Error {
-                Error::rejected(
-                    "remote answered a malformed or inconsistent artifact page; nothing was written",
-                )
-            }
-            let mut bytes = Vec::new();
-            let mut pinned = version.map(u64::from);
-            let mut pinned_total: Option<usize> = None;
-            let mut pinned_digest: Option<[u8; 64]> = None;
-            let file = loop {
-                let mut args = serde_json::Map::new();
-                args.insert("id".into(), json!(id));
-                args.insert("offset".into(), json!(bytes.len()));
-                if let Some(version) = pinned {
-                    args.insert("version".into(), json!(version));
-                }
-                let mut body = read("artifact_read", args)?;
-                let metadata = body
-                    .get("file")
-                    .and_then(Value::as_object)
-                    .ok_or_else(malformed_page)?;
-                if metadata.get("id").and_then(Value::as_str) != Some(id.as_str()) {
-                    return Err(malformed_page());
-                }
-                let page_version = metadata
-                    .get("version")
-                    .and_then(Value::as_u64)
-                    .filter(|v| *v > 0 && *v <= 9_007_199_254_740_991)
-                    .ok_or_else(malformed_page)?;
-                if pinned.is_some_and(|version| version != page_version) {
-                    return Err(malformed_page());
-                }
-                pinned = Some(page_version);
-                let total = body
-                    .get("total")
-                    .and_then(Value::as_u64)
-                    .filter(|total| *total <= ARTIFACT_MAX_BYTES)
-                    .and_then(|total| usize::try_from(total).ok())
-                    .ok_or_else(malformed_page)?;
-                if pinned_total.is_some_and(|expected| expected != total)
-                    || body.get("offset").and_then(Value::as_u64) != Some(bytes.len() as u64)
-                    || metadata
-                        .get("bytes")
-                        .is_some_and(|size| size.as_u64() != Some(total as u64))
-                {
-                    return Err(malformed_page());
-                }
-                pinned_total = Some(total);
-                let digest = metadata
-                    .get("digest")
-                    .and_then(Value::as_str)
-                    .filter(|digest| {
-                        digest.len() == 64
-                            && digest
-                                .bytes()
-                                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                    })
-                    .ok_or_else(malformed_page)?;
-                if let Some(expected) = &pinned_digest {
-                    if expected.as_slice() != digest.as_bytes() {
-                        return Err(malformed_page());
-                    }
-                } else {
-                    let mut expected = [0; 64];
-                    expected.copy_from_slice(digest.as_bytes());
-                    pinned_digest = Some(expected);
-                }
-                let encoded = body
-                    .get("content_base64")
-                    .and_then(Value::as_str)
-                    .ok_or_else(malformed_page)?;
-                let remaining = total.checked_sub(bytes.len()).ok_or_else(malformed_page)?;
-                if encoded.len() > remaining.div_ceil(3) * 4 {
-                    return Err(malformed_page());
-                }
-                let previous_len = bytes.len();
-                use base64::Engine;
-                base64::engine::general_purpose::STANDARD
-                    .decode_vec(encoded, &mut bytes)
-                    .map_err(|_| malformed_page())?;
-                if bytes.len() > total || (bytes.len() == previous_len && bytes.len() < total) {
-                    return Err(malformed_page());
-                }
-                if bytes.len() == total {
-                    break body["file"].take();
-                }
-            };
-            use sha2::{Digest, Sha256};
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            let actual = Sha256::digest(&bytes);
-            let expected = pinned_digest.expect("a completed page has a digest");
-            if !actual
-                .iter()
-                .zip(expected.as_chunks::<2>().0.iter())
-                .all(|(byte, pair)| {
-                    pair[0] == HEX[(byte >> 4) as usize] && pair[1] == HEX[(byte & 0xf) as usize]
-                })
-            {
-                return Err(Error::rejected(
-                    "the artifact's bytes do not match its digest. Nothing was written",
-                ));
-            }
-            use std::io::Write;
-            #[cfg(unix)]
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            options.mode(0o600); // An artifact may be private to its creator.
-            let mut target_file = options
-                .open(path)
-                .map_err(|e| Error::rejected(format!("cannot create {}: {e}", path.display())))?;
-            if let Err(error) = target_file.write_all(&bytes) {
-                let _ = std::fs::remove_file(path);
-                return Err(Error::rejected(format!(
-                    "cannot write {}: {error}",
-                    path.display()
-                )));
-            }
-            print_json(&json!({
-                "file": file,
-                "written": path.display().to_string(),
-            }));
-            Ok(0)
-        }
-    }
-}
-
-fn unavailable(command_path: Option<&str>) -> Error {
+pub(super) fn unavailable(command_path: Option<&str>) -> Error {
     let path = command_path.unwrap_or("<command>");
     let listed = "`cadence commands --all` lists every verb this client offers.";
     Error::rejected(format!(
@@ -741,7 +386,7 @@ fn read_stdin_remote(flag: &str) -> Result<String> {
     String::from_utf8(buf).map_err(|_| Error::rejected(format!("{flag}: body is not UTF-8")))
 }
 
-fn atty_remote_stdin() -> bool {
+pub(super) fn atty_remote_stdin() -> bool {
     unsafe { libc::isatty(libc::STDIN_FILENO) == 1 }
 }
 
@@ -759,151 +404,6 @@ fn name(command: &Commands) -> &'static str {
         Commands::Settings { .. } => "settings agents <verb>",
         Commands::Master { .. } => "master <verb>",
         _ => "<command>",
-    }
-}
-
-fn support_receipt(value: &Value) -> bool {
-    let id = value.get("id").and_then(Value::as_str).unwrap_or("");
-    id.len() == 20
-        && id.starts_with("SUP-")
-        && id[4..]
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
-        && value.get("subject").and_then(Value::as_str).is_some()
-        && matches!(
-            value.get("impact").and_then(Value::as_str),
-            Some("blocked" | "degraded" | "question")
-        )
-        && matches!(
-            value.get("status").and_then(Value::as_str),
-            Some("open" | "in_progress" | "resolved")
-        )
-        && matches!(
-            value.get("source").and_then(Value::as_str),
-            Some("board" | "cli" | "mcp")
-        )
-        && value.get("createdAt").and_then(Value::as_i64).is_some()
-        && value.get("updatedAt").and_then(Value::as_i64).is_some()
-}
-
-fn support(
-    target: RemoteTarget,
-    action: &super::commands::SupportAction,
-    timeout: u64,
-) -> Result<i32> {
-    use super::commands::SupportAction;
-    use std::io::Read;
-    // This transport spends the stored member login, not an agent credential.
-    if target.identity.is_some()
-        || std::env::var_os("CADENCE_ALIAS").is_some()
-        || std::env::var_os("CADENCE_GRANT_TOKEN").is_some()
-    {
-        return Err(Error::rejected(
-            "remote `support` refused for a managed caller: use the Board or CLI from an authorized human session. Nothing was sent",
-        ));
-    }
-    cadence_agent::remote_cli::refuse_non_human_actor(Some(&target), "support")?;
-    let (method, suffix, body) = match action {
-        SupportAction::New {
-            subject,
-            impact,
-            file,
-            request_id,
-        } => {
-            let reader: Box<dyn Read> = if file.as_os_str() == "-" {
-                Box::new(std::io::stdin())
-            } else {
-                Box::new(
-                    std::fs::File::open(file)
-                        .map_err(|_| Error::rejected("cannot open support description file"))?,
-                )
-            };
-            let mut bytes = Vec::new();
-            reader
-                .take(16_001)
-                .read_to_end(&mut bytes)
-                .map_err(|_| Error::rejected("cannot read support description"))?;
-            if bytes.len() > 16_000 {
-                return Err(Error::rejected("support description is too long"));
-            }
-            let description = String::from_utf8(bytes)
-                .map_err(|_| Error::rejected("support description must be UTF-8"))?;
-            let request_id = request_id.unwrap_or_else(uuid::Uuid::new_v4);
-            eprintln!("support request id: {request_id} (retain for --request-id if the outcome is unknown)");
-            (
-                "POST",
-                String::new(),
-                Some(json!({
-                    "requestId": request_id.to_string(),
-                    "subject": subject,
-                    "impact": impact.as_str(),
-                    "description": description,
-                })),
-            )
-        }
-        SupportAction::Status { id } => {
-            if id.len() != 20
-                || !id.starts_with("SUP-")
-                || !id[4..]
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
-            {
-                return Err(Error::rejected(
-                    "support case id must be SUP- followed by 16 uppercase hex digits",
-                ));
-            }
-            ("GET", format!("/{id}"), None)
-        }
-        SupportAction::Ls { offset } => ("GET", format!("?offset={offset}"), None),
-    };
-    let answer = cadence_agent::remote_cli::support_request(
-        &target,
-        method,
-        &suffix,
-        body.as_ref(),
-        timeout,
-    )?;
-    let valid = match action {
-        SupportAction::New { impact, .. } => {
-            support_receipt(&answer) && answer["impact"] == impact.as_str()
-        }
-        SupportAction::Status { id } => support_receipt(&answer) && answer["id"] == *id,
-        SupportAction::Ls { .. } => {
-            answer.get("hasMore").and_then(Value::as_bool).is_some()
-                && answer
-                    .get("cases")
-                    .and_then(Value::as_array)
-                    .is_some_and(|cases| cases.iter().all(support_receipt))
-        }
-    };
-    if !valid {
-        return Err(if method == "POST" {
-            Error::unknown("support response was invalid; the case may have been saved; repeat only with the same --request-id and input")
-        } else {
-            Error::rejected("support response was invalid")
-        });
-    }
-    print_json(&answer);
-    Ok(0)
-}
-
-#[cfg(test)]
-mod support_tests {
-    use super::*;
-
-    #[test]
-    fn support_receipt_requires_complete_public_case() {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/agenticos/hosted-technical-support.json"
-        ))
-        .unwrap();
-        let mut receipt = fixture["receipt"].clone();
-        assert!(support_receipt(&receipt));
-        receipt["id"] = json!("SUP-0123456789abcdef");
-        assert!(!support_receipt(&receipt));
-        receipt["id"] = json!("SUP-0123456789ABCDEF");
-        receipt.as_object_mut().unwrap().remove("updatedAt");
-        assert!(!support_receipt(&receipt));
     }
 }
 
@@ -1678,203 +1178,6 @@ fn connection_owner_verb(command: &Commands) -> Option<&'static str> {
     }
 }
 
-/// CAD-1593: `restore` against a remote org. Only `--portable` forms exist
-/// remotely — everything else refuses before a request is built, exactly
-/// like the local flag checks, so a misplaced knob is a usage error, never
-/// a silently ignored local-mode option. `dir` is the *credential* state
-/// dir (`cli_material_until` reads the registered workspace login); a
-/// caller-chosen `--state-dir` never becomes a hosted path.
-#[allow(clippy::too_many_arguments)]
-fn remote_restore(
-    target: RemoteTarget,
-    portable: bool,
-    preflight: bool,
-    replace: bool,
-    source: Option<PathBuf>,
-    repos: Vec<PathBuf>,
-    force: bool,
-    controller_state: Option<PathBuf>,
-    expected_package_digest: Option<String>,
-    expected_destination_digest: Option<String>,
-    expected_generation: Option<String>,
-    activate: bool,
-    activate_disabled: bool,
-    activate_preflight: bool,
-    reconciliation: Option<PathBuf>,
-    request_id: Option<String>,
-    status: Option<String>,
-    rollback: Option<String>,
-    state_dir: Option<PathBuf>,
-) -> Result<i32> {
-    if state_dir.is_some() {
-        return Err(unsupported(
-            "restore --portable",
-            "--state-dir",
-            "it names a local destination — the hosted migration never opens one",
-        ));
-    }
-    if !portable {
-        return Err(Error::rejected(
-            "remote `restore` is `restore --portable` only — a hosted workspace \
-             holds no local backup or export-bundle path",
-        ));
-    }
-    for (flag, present) in [
-        ("--repo", !repos.is_empty()),
-        ("--force", force),
-        ("--controller-state", controller_state.is_some()),
-        ("--activate", activate),
-        ("--activate-disabled", activate_disabled),
-        ("--activate-preflight", activate_preflight),
-        ("--reconciliation", reconciliation.is_some()),
-    ] {
-        if present {
-            return Err(unsupported(
-                "restore --portable",
-                flag,
-                "it names a local destination or controller — the hosted \
-                 migration never opens one",
-            ));
-        }
-    }
-    let note = eprint_line;
-    let digests = expected_package_digest.is_some()
-        || expected_destination_digest.is_some()
-        || expected_generation.is_some();
-    if let Some(id) = status.as_deref() {
-        if source.is_some() || rollback.is_some() || preflight || replace || digests {
-            return Err(Error::usage(
-                "--status takes an operation id or request:<id>, without a source — choose one remote \
-                 restore action: --preflight, --status, --rollback or an \
-                 import/--replace run",
-            ));
-        }
-        let receipt = cadence_ops::remote_migration::run(
-            &target,
-            MigrationCommand::Status {
-                operation_id: id.to_string(),
-                // A caller-supplied request id binds the receipt check.
-                request_id,
-            },
-            note,
-        )?;
-        print_json(&receipt);
-        return Ok(0);
-    }
-    if let Some(id) = rollback {
-        if source.is_some() || preflight || replace || expected_package_digest.is_some() {
-            return Err(Error::usage(
-                "choose one remote restore action: --rollback does not combine \
-                 with --preflight, --replace or --expected-package-digest",
-            ));
-        }
-        if request_id.is_none() {
-            return Err(Error::usage(
-                "--rollback needs --request-id — the same stable id the \
-                 replacement run minted, never a fresh one",
-            ));
-        }
-        if expected_destination_digest.is_none() || expected_generation.is_none() {
-            return Err(Error::usage(
-                "--rollback needs --expected-destination-digest and \
-                 --expected-generation — the CURRENT values from \
-                 `restore --portable --status`, never a preflight pair",
-            ));
-        }
-        let receipt = cadence_ops::remote_migration::run(
-            &target,
-            MigrationCommand::Rollback {
-                operation_id: id,
-                request_id: request_id.unwrap_or_default(),
-                expected_destination_digest: expected_destination_digest.unwrap_or_default(),
-                expected_generation: expected_generation.unwrap_or_default(),
-            },
-            note,
-        )?;
-        print_json(&receipt);
-        return Ok(migration_outcome_exit_code(&receipt));
-    }
-    let source = source.ok_or_else(|| {
-        Error::usage(
-            "remote `restore --portable` needs the package directory — \
-             only `--status`/`--rollback` omit the source",
-        )
-    })?;
-    if preflight {
-        if digests || request_id.is_some() || replace {
-            return Err(Error::usage(
-                "--preflight is read-only: no --request-id, --replace or \
-                 --expected-* — it prints the values those flags need",
-            ));
-        }
-        let receipt = cadence_ops::remote_migration::run(
-            &target,
-            MigrationCommand::Preflight { source },
-            note,
-        )?;
-        print_json(&receipt);
-        return Ok(0);
-    }
-    let request_id = request_id.ok_or_else(|| {
-        Error::usage(
-            "remote `restore --portable` needs --request-id — a stable id you \
-             mint once and reuse verbatim on replay",
-        )
-    })?;
-    if replace {
-        if expected_package_digest.is_none()
-            || expected_destination_digest.is_none()
-            || expected_generation.is_none()
-        {
-            return Err(Error::usage(
-                "remote `restore --portable --replace` needs \
-                 --expected-package-digest, --expected-destination-digest \
-                 and --expected-generation — the exact values from \
-                 `restore --portable --preflight`",
-            ));
-        }
-        let receipt = cadence_ops::remote_migration::run(
-            &target,
-            MigrationCommand::Replace {
-                source,
-                request_id,
-                expected_package_digest: expected_package_digest.unwrap_or_default(),
-                expected_destination_digest: expected_destination_digest.unwrap_or_default(),
-                expected_generation: expected_generation.unwrap_or_default(),
-            },
-            note,
-        )?;
-        print_json(&receipt);
-        return Ok(migration_outcome_exit_code(&receipt));
-    }
-    if digests {
-        return Err(Error::usage(
-            "--expected-* digests belong to --replace; a plain remote \
-             `restore --portable` imports inactive with just --request-id",
-        ));
-    }
-    // A plain remote `restore --portable --request-id …` imports INACTIVE —
-    // it never replaces or activates a running workspace.
-    let receipt = cadence_ops::remote_migration::run(
-        &target,
-        MigrationCommand::Import { source, request_id },
-        note,
-    )?;
-    print_json(&receipt);
-    Ok(migration_outcome_exit_code(&receipt))
-}
-
-/// Mutation success means a verified terminal result, not HTTP acceptance.
-/// Status queries remain successful reads even when the recorded job failed.
-fn migration_outcome_exit_code(receipt: &Value) -> i32 {
-    match receipt.get("phase").and_then(Value::as_str) {
-        Some("committed_inactive" | "replaced_inactive" | "rolled_back") => 0,
-        Some("failed") => cadence_agent::error::exit_code_for_kind("rejected"),
-        Some("unknown") => cadence_agent::error::exit_code_for_kind("unknown"),
-        _ => cadence_agent::error::exit_code_for_kind("busy"),
-    }
-}
-
 pub(super) fn remote_failure(error: Error) -> Result<i32> {
     if error.kind() == "busy" && error.code() == Some("waking") {
         // The wake verdict is a nonzero status (75): print it through the
@@ -1901,146 +1204,23 @@ mod read_contract_tests;
 #[cfg(test)]
 mod blob_download_tests;
 
-fn valid_endpoint_id_param(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
+#[cfg(test)]
+mod support_tests {
+    use super::support::support_receipt;
+    use super::*;
 
-fn percent_encode_query(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(byte as char);
-        } else {
-            use std::fmt::Write;
-            let _ = write!(out, "%{byte:02X}");
-        }
+    #[test]
+    fn support_receipt_requires_complete_public_case() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/agenticos/hosted-technical-support.json"
+        ))
+        .unwrap();
+        let mut receipt = fixture["receipt"].clone();
+        assert!(support_receipt(&receipt));
+        receipt["id"] = json!("SUP-0123456789abcdef");
+        assert!(!support_receipt(&receipt));
+        receipt["id"] = json!("SUP-0123456789ABCDEF");
+        receipt.as_object_mut().unwrap().remove("updatedAt");
+        assert!(!support_receipt(&receipt));
     }
-    out
-}
-
-fn endpoint_request_plan(
-    action: &EndpointAction,
-) -> Result<(&'static str, &'static str, String, Option<Value>)> {
-    let id_path = |id: &str, suffix: &str| -> Result<String> {
-        if !valid_endpoint_id_param(id) {
-            return Err(Error::usage("invalid endpoint id"));
-        }
-        Ok(format!("/api/endpoints/{id}{suffix}"))
-    };
-    match action {
-        EndpointAction::Add {
-            agent,
-            kind,
-            slug,
-            project: _,
-            workflow: _,
-            target_kind,
-            routine,
-            auth_mode,
-            allow_sender,
-            rate_limit_rpm,
-            hold_capacity,
-        } => {
-            let mut body = serde_json::Map::new();
-            body.insert("agent_uid".into(), json!(agent));
-            body.insert("kind".into(), json!(kind));
-            body.insert("slug".into(), json!(slug));
-            if let Some(target) = target_kind {
-                body.insert("target_kind".into(), json!(target));
-            }
-            if let Some(routine_id) = routine {
-                body.insert("routine_id".into(), json!(routine_id));
-            }
-            if let Some(mode) = auth_mode {
-                body.insert("auth_mode".into(), json!(mode));
-            }
-            if !allow_sender.is_empty() {
-                body.insert("sender_allowlist".into(), json!(allow_sender));
-            }
-            if let Some(rpm) = rate_limit_rpm {
-                body.insert("rate_limit_rpm".into(), json!(rpm));
-            }
-            if let Some(cap) = hold_capacity {
-                body.insert("hold_capacity".into(), json!(cap));
-            }
-            Ok((
-                "endpoint add",
-                "POST",
-                "/api/endpoints".into(),
-                Some(Value::Object(body)),
-            ))
-        }
-        EndpointAction::List { agent, .. } => {
-            let path = match agent.as_deref() {
-                Some(agent_uid) if !agent_uid.trim().is_empty() => {
-                    format!(
-                        "/api/endpoints?agent={}",
-                        percent_encode_query(agent_uid.trim())
-                    )
-                }
-                _ => "/api/endpoints".into(),
-            };
-            Ok(("endpoint ls", "GET", path, None))
-        }
-        EndpointAction::Show { id } => Ok(("endpoint show", "GET", id_path(id, "")?, None)),
-        EndpointAction::Deliveries { id, limit } => Ok((
-            "endpoint deliveries",
-            "GET",
-            id_path(id, &format!("/deliveries?limit={}", (*limit).clamp(1, 50)))?,
-            None,
-        )),
-        EndpointAction::Verify { id } => {
-            Ok(("endpoint verify", "POST", id_path(id, "/verify")?, None))
-        }
-        EndpointAction::Enable { id } => {
-            Ok(("endpoint enable", "POST", id_path(id, "/enable")?, None))
-        }
-        EndpointAction::Pause { id } => {
-            Ok(("endpoint pause", "POST", id_path(id, "/pause")?, None))
-        }
-        EndpointAction::Disable { id } => {
-            Ok(("endpoint disable", "POST", id_path(id, "/disable")?, None))
-        }
-        EndpointAction::RotateSecret { id } => Ok((
-            "endpoint rotate-secret",
-            "POST",
-            id_path(id, "/rotate-secret")?,
-            None,
-        )),
-        EndpointAction::Remove { id } => Ok(("endpoint rm", "POST", id_path(id, "/delete")?, None)),
-    }
-}
-
-fn remote_endpoint(
-    target: &RemoteTarget,
-    action: &EndpointAction,
-    wake_timeout: u64,
-) -> Result<i32> {
-    let (verb, method, path, body) = endpoint_request_plan(action)?;
-    refuse_managed(target, verb)?;
-    let mut answer = cadence_agent::remote_cli::endpoint_request(
-        target,
-        method,
-        &path,
-        body.as_ref(),
-        wake_timeout,
-        eprint_line,
-    )?;
-    if let EndpointAction::List {
-        state: Some(want_state),
-        ..
-    } = action
-    {
-        if let Some(items) = answer.get_mut("endpoints").and_then(Value::as_array_mut) {
-            items.retain(|item| {
-                item.get("state").and_then(Value::as_str) == Some(want_state.as_str())
-            });
-        }
-    }
-    print_json(&answer);
-    Ok(0)
 }
