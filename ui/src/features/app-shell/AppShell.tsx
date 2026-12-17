@@ -261,7 +261,12 @@ export default function AppShell({
   const [screenState, setScreenState] = useState<"loading" | "ready" | "fallback">("loading");
   const [mcpScreenRevision, setMcpScreenRevision] = useState(0);
   const [mcpConnectRequest, setMcpConnectRequest] = useState<McpConnectModalRequest | null>(null);
-  useEffect(() => { setMcpConnectRequest(null); }, [installId, contextId]);
+  useEffect(() => {
+    setMcpConnectRequest((prev) => {
+      prev?.resolve({ ok: false, refusal: { code: "cancelled", text: "Authorization cancelled." } });
+      return null;
+    });
+  }, [installId, contextId]);
   // CAD-1615 — the legacy embedded drawer: an older presentation peer asks
   // for it, and the shell promotes the app outlet (kept unchanged).
   const [screenDrawer, setScreenDrawer] = useState<string | null>(null);
@@ -1326,18 +1331,21 @@ export default function AppShell({
             { once: true },
           );
         }
-        setMcpConnectRequest({
-          appName: installation.name,
-          appTitle: title,
-          ...(typeof args.endpoint_url === "string" ? { endpointUrl: args.endpoint_url } : {}),
-          ...(typeof args.name === "string" ? { name: args.name } : {}),
-          ...(Array.isArray(args.required_scopes)
-            ? { requiredScopes: args.required_scopes.filter((s): s is string => typeof s === "string") }
-            : {}),
-          ...(section ? { section } : {}),
-          ...(typeof args.connection_id === "string" ? { connectionId: args.connection_id } : {}),
-          returnTo,
-          resolve,
+        setMcpConnectRequest((prev) => {
+          prev?.resolve({ ok: false, refusal: { code: "cancelled", text: "Authorization cancelled." } });
+          return {
+            appName: installation.name,
+            appTitle: title,
+            ...(typeof args.endpoint_url === "string" ? { endpointUrl: args.endpoint_url } : {}),
+            ...(typeof args.name === "string" ? { name: args.name } : {}),
+            ...(Array.isArray(args.required_scopes)
+              ? { requiredScopes: args.required_scopes.filter((s): s is string => typeof s === "string") }
+              : {}),
+            ...(section ? { section } : {}),
+            ...(typeof args.connection_id === "string" ? { connectionId: args.connection_id } : {}),
+            returnTo,
+            resolve,
+          };
         });
       });
     },

@@ -66,12 +66,10 @@ export function McpConnectModal({
   };
 
   useEffect(() => {
+    settledRef.current = false;
     return () => {
       popupCleanupRef.current?.();
-      if (!settledRef.current) {
-        settledRef.current = true;
-        request.resolve({ ok: false, refusal: { code: "cancelled", text: "Authorization cancelled." } });
-      }
+      popupCleanupRef.current = null;
     };
   }, [request]);
 
