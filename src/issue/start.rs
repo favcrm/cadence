@@ -20,6 +20,8 @@ use crate::worktree::{self, layout};
 
 mod base;
 mod lane;
+#[cfg(test)]
+mod resolve_base_tests;
 
 pub use base::declared_repos;
 pub(crate) use base::integration_branch;
@@ -1053,6 +1055,3 @@ pub(super) fn run_with_verified_job(
     };
     build_and_finalize_start(&req, &actors, &pre, &init, &locked, &params)
 }
-
-#[cfg(test)]
-mod resolve_base_tests;
