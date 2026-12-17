@@ -757,6 +757,133 @@ async function main() {
 
   globalThis.fetch = innerFetch;
   await act(async () => root.unmount());
+
+  // Provider Permissions Matrix in Auth & Access tab: renders grouped modules, computes diff, and sends scope_mode: "replace" + popup: true.
+  const matrixHost = document.createElement("div");
+  document.body.appendChild(matrixHost);
+  const matrixRoot = createRoot(matrixHost);
+  const oauthStarts: Array<Record<string, unknown>> = [];
+  const matrixConn = {
+    ...sampleMcp,
+    oauth_scopes: ["bookings:read", "blog:read", "openid", "profile"],
+    oauth_supported_scopes: [
+      "openid",
+      "profile",
+      "bookings:read",
+      "bookings:write",
+      "blog:read",
+      "blog:write",
+      "crm:read",
+    ],
+  };
+  let matrixAssignedUrl: string | null = null;
+  const origOpen = win.open;
+  win.open = () => null; // trigger fallback assignment cleanly in HappyDOM
+  Object.defineProperty(win.location, "assign", {
+    configurable: true,
+    value: (nextUrl: string) => { matrixAssignedUrl = nextUrl; },
+  });
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    const pathname = new URL(url, "http://localhost").pathname;
+    const method = init?.method ?? "GET";
+    if (pathname === "/api/connections/mcp" && method === "GET") return jsonRes({ connections: [matrixConn] });
+    if (url.endsWith(`/api/connections/mcp/${matrixConn.id}/oauth/start`) && method === "POST") {
+      oauthStarts.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return jsonRes({
+        connection_id: matrixConn.id,
+        authorization_url: "https://mcp.acme.example/oauth/authorize?state=matrix1",
+      });
+    }
+    if (pathname === "/api/connections") return jsonRes({ connections: platformRows });
+    if (pathname === "/api/connection-providers") return jsonRes({ providers: [] });
+    if (pathname === "/api/agents") return jsonRes({ agents: [{ alias: "nova" }] });
+    return jsonRes({ ok: true });
+  }) as typeof fetch;
+
+  await act(async () => { matrixRoot.render(React.createElement(Connections, { viewer: { operator: true, readOnly: false }, hostedBoard: true })); });
+  await settle(() => assert(matrixHost.querySelector('[data-connections-group="custom-mcp"] button'), "matrix connection row renders"));
+  await act(async () => (matrixHost.querySelector('[data-connections-group="custom-mcp"] button') as HTMLButtonElement).click());
+  await settle(() => assert(byText('[role="tab"]', "Auth & Access"), "Auth & Access tab available"));
+  await act(async () => byText('[role="tab"]', "Auth & Access")!.click());
+  await settle(() => assert(document.querySelector("[data-mcp-permission-matrix]"), "Provider permissions matrix renders"));
+  assert(document.querySelector('[data-permission-module="bookings"]'), "bookings row rendered");
+  assert(!document.querySelector('[data-permission-module="openid"]'), "identity openid omitted from matrix");
+
+  await act(async () => {
+    const bookingsWrite = document.querySelector('[data-permission-module="bookings"] [role="radio"]:nth-child(3)') as HTMLButtonElement | null;
+    const crmRead = document.querySelector('[data-permission-module="crm"] [role="radio"]:nth-child(2)') as HTMLButtonElement | null;
+    bookingsWrite?.click();
+    crmRead?.click();
+  });
+  await settle(() => assert(document.querySelector("[data-mcp-permission-diff]")?.textContent?.includes("+2"), "diff shows +2 pending scopes"));
+  await act(async () => byText("[data-mcp-permission-matrix] button", "Update permissions")!.click());
+  await settle(() => assert(oauthStarts.length === 1 && matrixAssignedUrl?.includes("state=matrix1"), "Update permissions initiates OAuth flow"));
+  assert(oauthStarts[0]?.scope_mode === "replace" && oauthStarts[0]?.popup === true, "Update permissions sends scope_mode=replace and popup=true");
+  assert(Array.isArray(oauthStarts[0]?.required_scopes) && oauthStarts[0].required_scopes.includes("crm:read") && oauthStarts[0].required_scopes.includes("bookings:write"), "Update permissions sends updated required_scopes");
+
+  win.open = origOpen;
+  if (origAssign) {
+    Object.defineProperty(win.location, "assign", { configurable: true, value: origAssign });
+  }
+  globalThis.fetch = innerFetch;
+  await act(async () => matrixRoot.unmount());
+  matrixHost.remove();
+
+  // Regression check: McpConnectModal inside React <StrictMode> does not self-cancel on mount and dismisses on Cancel.
+  const { McpConnectModal } = require("../src/features/workspace-apps/screen/McpConnectModal") as typeof import("../src/features/workspace-apps/screen/McpConnectModal");
+  const modalHost = document.createElement("div");
+  document.body.appendChild(modalHost);
+  const modalRoot = createRoot(modalHost);
+  const DialogProto = win.HTMLDialogElement?.prototype as { showModal?: () => void; close?: () => void } | undefined;
+  const origShowModal = DialogProto?.showModal;
+  const origDialogClose = DialogProto?.close;
+  if (DialogProto) {
+    DialogProto.showModal = function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    DialogProto.close = function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+  }
+  globalThis.fetch = (async () => jsonRes({ connections: [matrixConn] })) as typeof fetch;
+  const strictResults: unknown[] = [];
+  const strictDismissals: boolean[] = [];
+  await act(async () => {
+    modalRoot.render(
+      React.createElement(
+        React.StrictMode,
+        null,
+        React.createElement(PageLocale, null,
+          React.createElement(McpConnectModal, {
+            request: {
+              appName: "bookings-screen",
+              appTitle: "Bookings",
+              endpointUrl: matrixConn.endpoint_url,
+              name: matrixConn.name,
+              requiredScopes: ["invoices:read"],
+              connectionId: matrixConn.id,
+              returnTo: "/apps/bookings",
+              resolve: (result) => { strictResults.push(result); },
+            },
+            onConnected: () => {},
+            onDismiss: () => { strictDismissals.push(true); },
+          }),
+        ),
+      ),
+    );
+  });
+  await settle(() => assert(byText("dialog button", "Cancel"), "StrictMode McpConnectModal renders Cancel button"));
+  assert(strictResults.length === 0, "StrictMode mount cleanup must not resolve request as cancelled");
+  await act(async () => byText("dialog button", "Cancel")!.click());
+  await settle(() => {
+    assert(strictDismissals.length === 1, "Cancel calls onDismiss under StrictMode");
+    assert(strictResults.length === 1 && (strictResults[0] as { ok?: boolean; refusal?: { code?: string } })?.ok === false && (strictResults[0] as { refusal?: { code?: string } })?.refusal?.code === "cancelled", "Cancel resolves request with cancelled refusal");
+  });
+  if (DialogProto) {
+    if (origShowModal) DialogProto.showModal = origShowModal;
+    if (origDialogClose) DialogProto.close = origDialogClose;
+  }
+  globalThis.fetch = innerFetch;
+  await act(async () => modalRoot.unmount());
+  modalHost.remove();
+
   console.log("customMcpUi: ok");
 }
 

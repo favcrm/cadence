@@ -35,6 +35,15 @@ import {
   validateCustomMcpUrlInput,
 } from "./customMcpView";
 import { submitCustomMcpConnect } from "./customMcpConnect";
+import {
+  applyPermissionPreset,
+  computePermissionSelectionDiff,
+  groupOAuthScopes,
+  humanizeOAuthScope,
+  openOAuthPopup,
+  setModulePermissionLevel,
+  type OAuthModuleLevel,
+} from "./oauthPermissions";
 import SettingsDrawer from "./SettingsDrawer";
 import "./connections.css";
 
@@ -467,6 +476,13 @@ export function CustomMcpInspectDrawer({
     if (connection.agent_guide_source) setImportUrl(connection.agent_guide_source);
   }, [connection.id, connection.agent_guide_md, connection.agent_guide_source]);
 
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(connection.oauth_scopes);
+  const popupCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    setSelectedScopes(connection.oauth_scopes);
+  }, [connection.id, connection.oauth_scopes]);
+  useEffect(() => () => { popupCleanupRef.current?.(); }, []);
+
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab, connection.id]);
@@ -576,15 +592,58 @@ export function CustomMcpInspectDrawer({
     });
   });
 
-  const reconnectOAuth = () => runAction("oauth", async () => {
-    const res = await api.customMcpOAuthStart(connection.id, returnTo ? { return_to: returnTo } : {});
+  const launchOAuthFlow = async (body: {
+    return_to?: string;
+    required_scopes?: string[];
+    scope_mode?: "union" | "replace";
+  }) => {
+    const res = await api.customMcpOAuthStart(connection.id, { ...body, popup: true });
     const safeUrl = customMcpAuthorizationUrl(res);
     if (safeUrl === null) {
       setFeedback({ ok: false, text: t("Server did not return a valid https:// authorization URL.") });
       return;
     }
-    if (typeof window !== "undefined") window.location.assign(safeUrl);
-  });
+    if (typeof window === "undefined") return;
+    popupCleanupRef.current?.();
+    let blocked = false;
+    popupCleanupRef.current = openOAuthPopup(safeUrl, {
+      expectedOrigin: window.location.origin,
+      onBlocked: () => {
+        blocked = true;
+        window.location.assign(safeUrl);
+      },
+      onComplete: async (result) => {
+        popupCleanupRef.current = null;
+        if (result.outcome === "connected") {
+          try {
+            const refreshed = await api.customMcpList(true);
+            const updated = refreshed.connections.find((item) => item.id === connection.id);
+            if (updated) onUpdatedRef.current(updated);
+            setFeedback({ ok: true, text: t("OAuth permissions updated.") });
+          } catch (e: unknown) {
+            setFeedback({ ok: false, text: customMcpErrorText(e) });
+          }
+        } else if (result.outcome === "cancelled") {
+          setFeedback({ ok: false, text: t("Authorization cancelled.") });
+        } else {
+          setFeedback({ ok: false, text: t("OAuth authorization could not complete.") });
+        }
+      },
+    });
+    if (blocked) popupCleanupRef.current = null;
+  };
+
+  const reconnectOAuth = () => runAction("oauth", () =>
+    launchOAuthFlow(returnTo ? { return_to: returnTo } : {}),
+  );
+
+  const updatePermissionsOAuth = () => runAction("oauth-permissions", () =>
+    launchOAuthFlow({
+      ...(returnTo ? { return_to: returnTo } : {}),
+      required_scopes: selectedScopes,
+      scope_mode: "replace",
+    }),
+  );
 
   const importGuide = () => {
     const normalizedImportUrl = normalizeUrlInput(importUrl);
@@ -1057,6 +1116,13 @@ export function CustomMcpInspectDrawer({
     </div>
   );
 
+  const permissionGroups = groupOAuthScopes(
+    connection.oauth_supported_scopes ?? [],
+    connection.oauth_scopes,
+  );
+  const selectedScopeSet = new Set(selectedScopes);
+  const permissionDiff = computePermissionSelectionDiff(connection.oauth_scopes, selectedScopes);
+
   const authPanel = (
     <div className="space-y-4 min-w-0">
       {okBanner}
@@ -1069,6 +1135,126 @@ export function CustomMcpInspectDrawer({
           {connection.oauth_scopes.length > 0 && <MetaRow label={t("Scopes")} value={connection.oauth_scopes.join(" ")} />}
         </dl>
       </div>
+      {canEdit && isOAuth && !isStandingCatalog && permissionGroups.length > 0 && (
+        <div className="border-t border-ink-700 pt-3 space-y-3" data-mcp-permission-matrix>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="slabel">{t("Provider permissions")}</span>
+              <p className="text-micro text-ink-400">
+                {t("Grant or restrict access per module. Changes take effect after one OAuth approval.")}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busyAction !== null}
+                onClick={() => setSelectedScopes(applyPermissionPreset(permissionGroups, "read_all", connection.oauth_scopes))}
+              >
+                {t("Read-only all")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busyAction !== null}
+                onClick={() => setSelectedScopes(applyPermissionPreset(permissionGroups, "read_write_all", connection.oauth_scopes))}
+              >
+                {t("Read + Write all")}
+              </Button>
+            </div>
+          </div>
+          <div className="rounded border border-ink-700 divide-y divide-ink-800 bg-ink-900/40">
+            {permissionGroups.map((group) => {
+              const hasWrite = group.writeScopes.some((s) => selectedScopeSet.has(s));
+              const hasRead =
+                group.readScopes.some((s) => selectedScopeSet.has(s)) ||
+                group.otherScopes.some((s) => selectedScopeSet.has(s));
+              const currentLevel: OAuthModuleLevel = hasWrite ? "write" : hasRead ? "read" : "off";
+              const canRead = group.readScopes.length > 0 || group.otherScopes.length > 0;
+              const canWrite = group.writeScopes.length > 0;
+              const options: Array<{ level: OAuthModuleLevel; label: string }> = [
+                { level: "off", label: t("Off") },
+                ...(canRead ? [{ level: "read" as const, label: t("Read") }] : []),
+                ...(canWrite ? [{ level: "write" as const, label: t("Read + Write") }] : []),
+              ];
+              return (
+                <div
+                  key={group.moduleKey}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                  data-permission-module={group.moduleKey}
+                >
+                  <div className="min-w-0">
+                    <span className="text-label font-medium text-ink-200">{t(group.moduleLabel)}</span>
+                    <span className="block text-micro text-ink-500 num">{group.allScopes.join(", ")}</span>
+                  </div>
+                  <div className="flex items-center gap-1" role="radiogroup" aria-label={group.moduleLabel}>
+                    {options.map((opt) => {
+                      const active = currentLevel === opt.level;
+                      return (
+                        <button
+                          key={opt.level}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={busyAction !== null}
+                          onClick={() =>
+                            setSelectedScopes((prev) =>
+                              setModulePermissionLevel(permissionGroups, prev, group.moduleKey, opt.level),
+                            )
+                          }
+                          className={`btn btn-sm ${active ? "btn-primary" : "btn-ghost"}`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {permissionDiff.dirty && (
+            <div className="rounded border border-ink-700 bg-ink-850 px-3 py-2 text-micro space-y-1" data-mcp-permission-diff>
+              <div className="font-medium text-ink-200">
+                {t("Pending permission changes")} (
+                {permissionDiff.added.length > 0 ? `+${permissionDiff.added.length}` : "0"} /{" "}
+                {permissionDiff.removed.length > 0 ? `-${permissionDiff.removed.length}` : "0"})
+              </div>
+              {permissionDiff.added.length > 0 && (
+                <p className="text-ink-300 break-words">
+                  + {permissionDiff.added.map((s) => humanizeOAuthScope(s).description).join(" · ")}
+                </p>
+              )}
+              {permissionDiff.removed.length > 0 && (
+                <p className="text-ink-400 break-words">
+                  - {permissionDiff.removed.map((s) => humanizeOAuthScope(s).description).join(" · ")}
+                </p>
+              )}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              loading={busyAction === "oauth-permissions"}
+              disabled={busyAction !== null || !permissionDiff.dirty || selectedScopes.length === 0}
+              onClick={() => void updatePermissionsOAuth()}
+            >
+              {t("Update permissions")}
+            </Button>
+            {permissionDiff.dirty && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busyAction !== null}
+                onClick={() => setSelectedScopes(connection.oauth_scopes)}
+              >
+                {t("Reset")}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       {canEdit && (!isStandingCatalog || connection.status === "auth_expired") && (
         <div className="border-t border-ink-700 pt-3 space-y-2.5">
           {isOAuth ? (

@@ -2296,6 +2296,7 @@ export interface CustomMcpConnectionSummary {
   auth_hint: string | null;
   oauth_issuer: string | null;
   oauth_scopes: string[];
+  oauth_supported_scopes?: string[];
   oauth_account: string | null;
   visibility: "shared" | "personal";
   status: CustomMcpStatus;
@@ -2330,6 +2331,17 @@ export interface CustomMcpListPayload {
   standing_read_offers?: Array<{ profile: string; endpoint_url: string; required_scopes: string[]; tool_name: string }>;
 }
 
+export type CustomMcpOAuthScopeMode = "union" | "replace";
+
+export interface CustomMcpOAuthPermissionDiff {
+  scope_mode: CustomMcpOAuthScopeMode;
+  previous_scopes: string[];
+  requested_scopes: string[];
+  added_scopes: string[];
+  removed_scopes: string[];
+  supported_scopes?: string[];
+}
+
 export interface CustomMcpOAuthDiscovery {
   issuer: string | null;
   authorization_host: string;
@@ -2345,12 +2357,14 @@ export type CustomMcpCreatePayload =
       authorization_url: string;
       connection_id: string;
       discovery?: CustomMcpOAuthDiscovery;
+      permission_diff?: CustomMcpOAuthPermissionDiff;
     };
 
 export interface CustomMcpOAuthStartPayload {
   authorization_url: string;
   connection_id: string;
   discovery?: CustomMcpOAuthDiscovery;
+  permission_diff?: CustomMcpOAuthPermissionDiff;
 }
 
 export interface CustomMcpConnectionPayload {
