@@ -1203,3 +1203,24 @@ mod read_contract_tests;
 
 #[cfg(test)]
 mod blob_download_tests;
+
+#[cfg(test)]
+mod support_tests {
+    use super::support::support_receipt;
+    use super::*;
+
+    #[test]
+    fn support_receipt_requires_complete_public_case() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/agenticos/hosted-technical-support.json"
+        ))
+        .unwrap();
+        let mut receipt = fixture["receipt"].clone();
+        assert!(support_receipt(&receipt));
+        receipt["id"] = json!("SUP-0123456789abcdef");
+        assert!(!support_receipt(&receipt));
+        receipt["id"] = json!("SUP-0123456789ABCDEF");
+        receipt.as_object_mut().unwrap().remove("updatedAt");
+        assert!(!support_receipt(&receipt));
+    }
+}

@@ -1,7 +1,7 @@
 use super::super::*;
 use cadence_agent::remote_cli::RemoteTarget;
 
-fn support_receipt(value: &Value) -> bool {
+pub(super) fn support_receipt(value: &Value) -> bool {
     let id = value.get("id").and_then(Value::as_str).unwrap_or("");
     id.len() == 20
         && id.starts_with("SUP-")
@@ -124,24 +124,4 @@ pub(super) fn support(
     }
     print_json(&answer);
     Ok(0)
-}
-
-#[cfg(test)]
-mod support_tests {
-    use super::*;
-
-    #[test]
-    fn support_receipt_requires_complete_public_case() {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/agenticos/hosted-technical-support.json"
-        ))
-        .unwrap();
-        let mut receipt = fixture["receipt"].clone();
-        assert!(support_receipt(&receipt));
-        receipt["id"] = json!("SUP-0123456789abcdef");
-        assert!(!support_receipt(&receipt));
-        receipt["id"] = json!("SUP-0123456789ABCDEF");
-        receipt.as_object_mut().unwrap().remove("updatedAt");
-        assert!(!support_receipt(&receipt));
-    }
 }
