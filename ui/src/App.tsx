@@ -4,19 +4,16 @@ import { useLocale } from "./lib/locale";
 import type { AgentTab } from "./features/agents/agentTabModel";
 import "./features/agents/recruit.css";
 import { installationAppHref } from "./features/apps/appViewModel";
-import type { ActiveInstallation, AppShellHeaderTargets } from "./features/app-shell/AppShell";
-import { Notice } from "./features/app-shell/shared/States";
+import type { ActiveInstallation } from "./features/app-shell/AppShell";
 import { ScreenLoading } from "./ui/ScreenLoading";
-import type { Viewer } from "./features/projects/work";
 import { buildAppNav, readLastApp, sectionFromSearch, writeLastApp, type LastApp, type VerifiedApp } from "./features/app-shell/appNav";
 import { useWhatsAppUnread } from "./features/app-shell/whatsappUnread";
 import { useCanvasChrome } from "./features/canvas/canvasChrome";
 import { noteAppScreen, noteProjectVisit, updateSidebarPrefs, useSidebarPrefs } from "./features/app-shell/sidebarPrefs";
 import { parseAppDisplayI18n } from "./features/workspace-apps/appLocale";
-import { isSocialContent } from "./features/workspace-apps/socialContentSupport";
 import { parseNavigation } from "./features/workspace-apps/screen/screenLifecycle";
-import { useInstallations, type InstallationsState } from "./features/workspace-apps/useInstallations";
-import { APPS_CHANGED_EVENT, type Installation } from "./features/workspace-apps/workspaceApps";
+import { useInstallations } from "./features/workspace-apps/useInstallations";
+import { APPS_CHANGED_EVENT } from "./features/workspace-apps/workspaceApps";
 import { appLoadErrorCopy } from "./features/explorer/appErrors";
 import { restoreDetailFocus } from "./features/work-items/focus";
 import { applyDecisionDone, homeNeedIssueId, type HomeDecisionOpen, type MyWorkDraft, type WorkItemOrigin } from "./lib/workItems";
@@ -64,7 +61,7 @@ import { NotificationToastProvider } from "./features/threads/NotificationToast"
 import SetupNudge from "./features/setup/SetupNudge";
 import AuthBoundary, { type SubscribeVerifiedTick } from "./features/auth/AuthBoundary";
 import SignIn from "./features/auth/SignIn";
-import { metaAccess, wakingBanner } from "./features/auth/access";
+import { metaAccess } from "./features/auth/access";
 import {
   hireBlock,
   kickoffBlock as operatorKickoffBlock,
@@ -75,11 +72,11 @@ import {
 import { HireBlock, WriteGate } from "./features/auth/WriteGate";
 import { sessionHeaders } from "./lib/sessionKey";
 import { onPrivateSessionReset, privateReadsAllowed, privateSessionGeneration, withPrivateOperation } from "./lib/privateSession";
-import { lazyRoute, watchUiBuild } from "./lib/chunkRecovery";
+import { watchUiBuild } from "./lib/chunkRecovery";
 import { useBoardLiveUpdates } from "./lib/useBoardLiveUpdates";
 import { UI_BUILD } from "./lib/sse";
 import { runningRelease } from "./lib/fmt";
-import { applyDraft, composerField, sessionStore, stashDraft, takeDraft } from "./lib/draft";
+import { applyDraft, composerField, sessionStore, takeDraft } from "./lib/draft";
 import Toast, { type ToastMsg } from "./ui/Toast";
 import { IconList, IconRefresh, IconSidebarCollapse, IconSidebarExpand } from "./ui/icons";
 import type { BoardFilters } from "./lib/filters";
@@ -92,218 +89,92 @@ import { isPrintPath } from "./features/print/printRequest";
 import { useHomeUnread } from "./features/app-shell/chat/homeUnread";
 import { AssistantUnreadProbes } from "./features/app-shell/chat/unreadShell";
 import { WhatsAppUnreadProbes } from "./features/app-shell/WhatsAppUnreadProbes";
-import { ScreenLaunchRoute } from "./features/workspace-apps/screen/ScreenLaunchRoute";
-import { applyIssueCollectionChange, cache, onIssueUnavailable, optimisticIssueStatus, resources, type MyWorkList } from "./lib/resources";
+import { applyIssueCollectionChange, cache, onIssueUnavailable, optimisticIssueStatus, resources } from "./lib/resources";
 import { useMaybeResource, useResource } from "./lib/useResource";
 import { useDeferredOverview } from "./lib/useDeferredOverview";
-
-const Home = lazyRoute(() => import("./features/home/Home"));
-const MyWork = lazyRoute(() => import("./features/home/MyWork"));
-const Agents = lazyRoute(() => import("./features/agents/Agents"));
-const Apps = lazyRoute(() => import("./features/apps/Apps"));
-const AppDetail = lazyRoute(() => import("./features/apps/AppDetail"));
-const Explorer = lazyRoute(() => import("./features/explorer/Explorer"));
-const CatalogDetail = lazyRoute(() => import("./features/explorer/CatalogDetail"));
-const ManageApp = lazyRoute(() => import("./features/explorer/ManageApp"));
-const loadAppShell = () => import("./features/app-shell/AppShell");
-const AppShell = lazyRoute(loadAppShell);
-const warmAppShell = () => { void loadAppShell().catch(() => {}); };
-
-/** Only an ordinary primary route can take the combined scope/mount response. */
-function primaryScreenLaunch(installation: Installation): string | null {
-  if (
-    isSocialContent(installation) ||
-    (installation.name === "waba" && installation.navigation?.default_section === "connection")
-  ) return null;
-  return installation.screen_launch_tag ?? null;
-}
-const WorkspaceApp = lazyRoute(() => import("./features/workspace-apps/WorkspaceApp"));
-const Board = lazyRoute(() => import("./features/projects/Board"));
-const WorkItemDetail = lazyRoute(() => import("./features/work-items/WorkItemDetail"));
-const ProjectSettings = lazyRoute(() => import("./features/projects/ProjectSettings"));
-const ProjectFinancials = lazyRoute(() => import("./features/projects/ProjectFinancials"));
-const ProjectsOverview = lazyRoute(() => import("./features/projects/ProjectsOverview"));
-const loadIssuePage = () => import("./features/issues/IssuePage");
-const IssuePage = lazyRoute(loadIssuePage);
-const warmIssuePage = () => { void loadIssuePage().catch(() => {}); };
-const Epics = lazyRoute(() => import("./features/projects/Epics"));
-const Milestones = lazyRoute(() => import("./features/projects/Milestones"));
-const Plan = lazyRoute(() => import("./features/projects/Plan"));
-const Timeline = lazyRoute(() => import("./features/projects/Timeline"));
-const MasterPermissions = lazyRoute(() => import("./features/settings/MasterPermissions"));
-const CanvasDrawer = lazyRoute(() => import("./features/canvas/CanvasDrawer"));
-const Memory = lazyRoute(() => import("./features/settings/Memory"));
-const Members = lazyRoute(() => import("./features/settings/Members"));
-const DocumentTypes = lazyRoute(() => import("./features/settings/DocumentTypes"));
-const DocumentsScreen = lazyRoute(() => import("./features/documents/DocumentsScreen"));
-const ModelDefaults = lazyRoute(() => import("./features/settings/ModelDefaults"));
-const PlatformAccount = lazyRoute(() => import("./features/settings/PlatformAccount"));
-const Connections = lazyRoute(() => import("./features/settings/Connections"));
-const CredentialEntry = lazyRoute(() => import("./features/connections/CredentialEntry"));
-const CredentialAuthorize = lazyRoute(() => import("./features/connections/CredentialAuthorize"));
-const EmailSending = lazyRoute(() => import("./features/settings/EmailSending"));
-const EmailAccount = lazyRoute(() =>
-  import("./features/settings/EmailSending").then((m) =>
-    m ? { default: m.EmailAccount } : (undefined as never),
-  ),
-);
-const SettingsLayout = lazyRoute(() => import("./features/settings/SettingsLayout"));
-const General = lazyRoute(() => import("./features/settings/General"));
-const HostedStatus = lazyRoute(() => import("./features/settings/HostedStatus"));
-const Daemons = lazyRoute(() => import("./features/settings/Daemons"));
-const AdvancedCustody = lazyRoute(() => import("./features/settings/AdvancedCustody"));
-const Preferences = lazyRoute(() => import("./features/settings/Preferences"));
-const Security = lazyRoute(() => import("./features/settings/Security"));
-const TechnicalSupport = lazyRoute(() => import("./features/settings/TechnicalSupport"));
-const Templates = lazyRoute(() => import("./features/templates/Templates"));
-const Update = lazyRoute(() => import("./features/settings/Update"));
-const Outbox = lazyRoute(() => import("./features/outbox/Outbox"));
-const JobHistory = lazyRoute(() => import("./features/home/JobHistory"));
-const ThreadsPage = lazyRoute(() => import("./features/threads/ThreadsPage"));
-const Context = lazyRoute(() => import("./features/projects/Context"));
-const Wiki = lazyRoute(() => import("./features/wiki/Wiki"));
-const Setup = lazyRoute(() => import("./features/setup/Setup"));
-const PrintView = lazyRoute(() => import("./features/print/PrintView"));
 import {
-  appNavigationSearch,
+  AdvancedCustody,
+  Agents,
+  AppDetail,
+  Apps,
+  Board,
+  CanvasDrawer,
+  CatalogDetail,
+  Connections,
+  Context,
+  CredentialAuthorize,
+  CredentialEntry,
+  currentLocation,
+  Daemons,
+  DocumentsScreen,
+  DocumentTypes,
+  EmailAccount,
+  EmailSending,
+  Epics,
+  Explorer,
+  General,
+  Home,
+  HostedStatus,
+  IssuePage,
+  JobHistory,
+  ManageApp,
+  MasterPermissions,
+  Members,
+  Memory,
+  mergePersonalCard,
+  Milestones,
+  ModelDefaults,
+  MyWork,
+  navigationSearch,
+  Outbox,
+  Plan,
+  PlatformAccount,
+  Preferences,
+  primaryScreenLaunch,
+  PrintView,
+  ProjectFinancials,
+  ProjectSettings,
+  ProjectsOverview,
+  reloadWithDraft,
+  routeLoadingLabel,
+  SCREEN_LABEL,
+  Security,
+  setMountedAppSectionQueries,
+  settingsHomeRoute,
+  SettingsLayout,
+  Setup,
+  TechnicalSupport,
+  Templates,
+  ThreadsPage,
+  Timeline,
+  update,
+  Update,
+  warmAppShell,
+  warmIssuePage,
+  Wiki,
+  WorkItemDetail,
+} from "./app/lazyRoutes";
+import { WorkspaceAppEntry } from "./app/WorkspaceAppEntry";
+import {
   goTo,
   legacyRedirect,
   locationHref,
   matchRoute,
   openProject,
-  readLocation,
   stripAppRouteParams,
   withProject,
-  type AppLocation,
   type Route,
   type Screen,
-  type SectionQueryInput,
 } from "./lib/router";
 import { humanThreadsAvailable } from "./lib/humanThreads";
 import { navigate, setHardNavPredicate, useHref } from "./lib/useLocation";
 import { NavigationProvider } from "../screen-ui/src/navigation";
 import { hostNavigation } from "./ui/hostNavigation";
 import {
-  browserStoredProjectView,
   persistBrowserProjectView,
   type ProjectView,
 } from "./lib/urlState";
 import type { Health, IssueCard, Meta, Project } from "./lib/types";
-
-/** The location as the app reads it — the URL is the only copy. */
-function currentLocation(): AppLocation {
-  return readLocation(location.pathname, location.search, browserStoredProjectView());
-}
-
-/** Active section query keys reported by the mounted workspace app or installed menu apps, cleared on exit or reset. */
-let mountedAppSectionQueries: readonly string[] = [];
-
-function navigationSearch(
-  from: Route,
-  to: Route,
-  rawSearch: string,
-  sectionQueries?: SectionQueryInput,
-): string {
-  return appNavigationSearch(
-    from,
-    to,
-    contextNavigationSearch(from, to, rawSearch),
-    sectionQueries ?? mountedAppSectionQueries,
-  );
-}
-
-/** Move to a new location built from the current one. */
-function update(fn: (current: AppLocation) => AppLocation, opts?: { replace?: boolean }): void {
-  const current = currentLocation();
-  const next = fn(current);
-  navigate(locationHref(next, navigationSearch(current.route, next.route, location.search), current.route), opts);
-}
-
-const settingsHomeRoute: Route = { screen: "settings", section: "models" };
-
-const SCREEN_LABEL: Record<Screen, string> = {
-  home: "home",
-  projects: "projects",
-  apps: "apps",
-  appsExplore: "explore",
-  appsCatalog: "app",
-  appsManage: "manage",
-  workspaceApp: "app",
-  workspaceAppKey: "app",
-  agents: "agents",
-  threads: "channels",
-  myWork: "my work",
-  wiki: "wiki",
-  documents: "documents",
-  outbox: "outbox",
-  activity: "job history",
-  setup: "setup",
-  settings: "settings",
-  credentialEntry: "secure form",
-  credentialAuthorize: "authorize entry",
-  login: "sign in",
-  issue: "issue",
-  notFound: "not found",
-};
-
-
-/** Patch a loaded queue row in place; an issue that left the caller drops out. */
-function mergePersonalCard(previous: MyWorkList, card: IssueCard): MyWorkList {
-  const index = previous.issues.findIndex((row) => row.id === card.id);
-  // New/reassigned rows need a fresh scoped projection, never an unrelated
-  // board patch or an old write response that could resurrect a removed row.
-  if (index < 0) return previous;
-  if (card.owner !== previous.owner) {
-    return { ...previous, issues: previous.issues.filter((row) => row.id !== card.id) };
-  }
-  const old = previous.issues[index];
-  const issues = previous.issues.slice();
-  issues[index] = {
-    ...old,
-    title: card.title,
-    status: card.status,
-    priority: card.priority,
-    blocked: card.blocked,
-    blocked_reason: card.blocked_reason ?? null,
-    checks: card.checks,
-    counts: { comments: card.counts.comments },
-  };
-  return { ...previous, issues };
-}
-
-function routeLoadingLabel(screen: Route["screen"]): string {
-  switch (screen) {
-    case "projects":
-      return "Loading projects…";
-    case "issue":
-      return "Loading issue…";
-    case "wiki":
-      return "Loading wiki…";
-    case "apps":
-    case "appsExplore":
-    case "appsCatalog":
-    case "appsManage":
-    case "workspaceApp":
-    case "workspaceAppKey":
-      return "Loading apps…";
-    case "agents":
-      return "Loading agents…";
-    case "threads":
-      return "Loading channels…";
-    case "activity":
-      return "Loading job history…";
-    case "settings":
-      return "Loading settings…";
-    default:
-      return "Loading…";
-  }
-}
-
-function reloadWithDraft(): void {
-  const storage = sessionStore();
-  if (storage) stashDraft(storage, composerField(document)?.value);
-  location.reload();
-}
 
 export default function App() {
   // CAD-1085: the trusted entry page is deliberately OUTSIDE AuthBoundary.
@@ -493,7 +364,7 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
   const [, notifyPersonalDrafts] = useState(0);
   useEffect(() => onPrivateSessionReset(() => {
     personalDrafts.clear();
-    mountedAppSectionQueries = [];
+    setMountedAppSectionQueries([]);
   }), [personalDrafts]);
   useEffect(() => onIssueUnavailable((id) => {
     const suffix = `:${id}`;
@@ -1422,9 +1293,9 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     return Array.from(set);
   }, [onAppScreen, currentSectionQuery, menuApps]);
   useEffect(() => {
-    mountedAppSectionQueries = activeSectionQueries;
+    setMountedAppSectionQueries(activeSectionQueries);
     return () => {
-      mountedAppSectionQueries = [];
+      setMountedAppSectionQueries([]);
     };
   }, [activeSectionQueries]);
   const activeAppKey = selectedMenuApp?.kind ?? receipt?.kind ?? (route.screen === "workspaceAppKey" ? route.appKey : null);
@@ -2530,213 +2401,5 @@ function Workspace({ meta, recheck, subscribeVerifiedTick }: {
     </MilestonesEnabled.Provider>
     </HireBlock.Provider>
     </WriteGate.Provider>
-  );
-}
-
-function WorkspaceAppEntry({
-  route,
-  search,
-  installations,
-  viewer,
-  listReader,
-  recheckFinished,
-  onRetryWorkspace,
-  onInstallation,
-  header,
-  onBack,
-  automaticUpdatesEnabled,
-  screenLaunchScope,
-}: {
-  route: Extract<Route, { screen: "workspaceApp" | "workspaceAppKey" }>;
-  /** The current query — the `install` pin is read from it. */
-  search: string;
-  installations: InstallationsState;
-  viewer: Viewer;
-  /** CAD-1537: this viewer may resolve an installed app (the operator, a
-   *  signed-in `--read-only` board viewer, or a member via app-home). */
-  listReader: boolean;
-  recheckFinished: boolean;
-  onRetryWorkspace: () => void;
-  onInstallation: (installation: ActiveInstallation | null) => void;
-  header: AppShellHeaderTargets;
-  onBack: () => void;
-  automaticUpdatesEnabled: boolean;
-  screenLaunchScope: boolean;
-}) {
-  const { t } = useLocale();
-  if (viewer.operator === null) {
-    return (
-      <main className="px-4 lg:px-8 pt-10 pb-9">
-        {wakingBanner(viewer) ? (
-          <Notice state="access-unavailable">
-            <span role="status">{t("Workspace waking or unreachable.")} {recheckFinished ? t("Retry when ready.") : t("Checking again for up to 60 seconds…")}</span>
-            {recheckFinished && <button type="button" className="lnk ml-2" onClick={onRetryWorkspace}>{t("Retry workspace")}</button>}
-          </Notice>
-        ) : <ScreenLoading label={t("Checking access…")} />}
-      </main>
-    );
-  }
-  if (!listReader) {
-    return (
-      <main className="px-4 lg:px-8 pt-10 pb-9">
-        <h1 className="text-section font-semibold text-ink-100">{t(route.screen === "workspaceApp" ? "App link unavailable" : "App unavailable")}</h1>
-        <p className="text-body text-ink-400 mt-2">{t("Sign in as the operator to resolve an installed app.")}</p>
-        <Link href="/apps" className="lnk">{t("All apps")}</Link>
-      </main>
-    );
-  }
-  if (installations.error !== null) {
-    return (
-      <main className="px-4 lg:px-8 pt-10 pb-9">
-        <h1 className="text-section font-semibold text-ink-100">{t("Couldn’t load installed apps")}</h1>
-        <p className="text-body text-ink-400 mt-2" role="alert">
-          {t(appLoadErrorCopy(installations.error, "The installed-app list is unavailable."))}
-        </p>
-        <button type="button" className="lnk mt-3" onClick={installations.retry}>{t("Retry")}</button>
-      </main>
-    );
-  }
-  if (installations.list === null) {
-    return (
-      <main className="px-4 lg:px-8 pt-10 pb-9">
-        <ScreenLoading label={t("Loading installed apps…")} />
-      </main>
-    );
-  }
-
-  const legacyId = route.screen === "workspaceApp" ? route.installId : null;
-  const canonicalPath = legacyId === null ? null : installationAppHref(installations.list, legacyId);
-  if (legacyId !== null && canonicalPath === null) {
-    const known = installations.list.some((installation) => installation.install_id === legacyId);
-    return (
-      <main className="px-4 lg:px-8 pt-10 pb-9">
-        <h1 className="text-section font-semibold text-ink-100">{t("App link retired")}</h1>
-        <p className="text-body text-ink-400 mt-2">
-          {known
-            ? t("This installation’s old link cannot name it anymore — open it from your apps.")
-            : t("This link does not name an installed app anymore — it may have been removed.")}
-        </p>
-        <Link href="/apps" className="lnk">{t("All apps")}</Link>
-      </main>
-    );
-  }
-  const matches = installations.list.filter(
-    (installation) => installation.removed == null && (route.screen === "workspaceAppKey"
-      ? installation.name === route.appKey
-      : installation.install_id === route.installId),
-  );
-  const appKey = route.screen === "workspaceAppKey" ? route.appKey : matches[0].name;
-  if (matches.length === 0) {
-    return (
-      <main className="px-4 lg:px-8 pt-10 pb-9">
-        <h1 className="text-section font-semibold text-ink-100">{t("App not installed")}</h1>
-        <p className="text-body text-ink-400 mt-2">{t("No active installation with app key “{appKey}” was found.").replace("{appKey}", () => appKey)}</p>
-        <Link href="/apps" className="lnk">{t("All apps")}</Link>
-      </main>
-    );
-  }
-  if (matches.length > 1) {
-    // CAD-1438: an ambiguous key cannot spell a canonical URL and the
-    // retired ID route must not resolve it either — say so, with the
-    // installations named for the operator, but no dead-end links.
-    return (
-      <main className="px-4 lg:px-8 pt-10 pb-9">
-        <h1 className="text-section font-semibold text-ink-100">{t("App key is ambiguous")}</h1>
-        <p className="text-body text-ink-400 mt-2">
-          {t("More than one active installation uses app key “{appKey}”, so this route cannot pick one. Remove or rename the duplicates and the link works again.").replace("{appKey}", () => appKey)}
-        </p>
-        <ul className="mt-4 space-y-1 text-body text-ink-400">
-          {matches.map((installation) => (
-            <li key={installation.install_id}>
-              {installation.title || installation.name} · {installation.project_link || "workspace"}
-            </li>
-          ))}
-        </ul>
-        <p className="mt-3"><Link href="/apps" className="lnk">{t("All apps")}</Link></p>
-      </main>
-    );
-  }
-
-  const installation = matches[0];
-  // A pin only refuses a different installation; it never selects one or
-  // grants access. Check it before either redirecting or mounting the app.
-  const pinnedInstall = new URLSearchParams(search).get("install");
-  if (pinnedInstall !== null && pinnedInstall !== installation.install_id) {
-    return (
-      <main className="px-4 lg:px-8 pt-10 pb-9">
-        <h1 className="text-section font-semibold text-ink-100">{t("App link retired")}</h1>
-        <p className="text-body text-ink-400 mt-2">
-          {t("This link was made for a different installation of “{appKey}” — its context cannot be carried to the current one.").replace("{appKey}", () => appKey)}
-        </p>
-        <Link href="/apps" className="lnk">{t("All apps")}</Link>
-      </main>
-    );
-  }
-  if (legacyId !== null && canonicalPath !== null) {
-    // Keep the original query bytes; add only the missing immutable pin.
-    const pinnedSearch = pinnedInstall === null
-      ? `${search}${search ? "&" : "?"}install=${encodeURIComponent(legacyId)}`
-      : search;
-    return <LegacyAppRedirect href={canonicalPath + pinnedSearch + location.hash} />;
-  }
-  const launchTag = screenLaunchScope && !search ? primaryScreenLaunch(installation) : null;
-  const screenLaunch = launchTag ? { tag: launchTag, appName: installation.name } : undefined;
-  return (
-    <RouteErrorBoundary resetKey={`${installation.install_id}:${appKey}:${search}`} onReload={reloadWithDraft}>
-    <ScreenLaunchRoute
-      installId={installation.install_id}
-      hint={screenLaunch}
-      viewer={viewer}
-      fallback={<div className="px-4 lg:px-8 py-6"><ScreenLoading label={t("Loading apps…")} /></div>}
-    >
-    {(takeRouteScreenLaunch) => (
-    <AppShell
-      key={installation.install_id}
-      installId={installation.install_id}
-      initialTitle={installation.title || installation.name}
-      screenLaunch={screenLaunch}
-      takeRouteScreenLaunch={takeRouteScreenLaunch}
-      viewer={viewer}
-      onInstallation={onInstallation}
-      header={header}
-    >
-      {(onMediaAttach, contextId, screen) => (
-        <WorkspaceApp
-          installId={installation.install_id}
-          appKey={appKey}
-          viewer={viewer}
-          onBack={onBack}
-          contextId={contextId}
-          onMediaAttach={onMediaAttach}
-          onScreenDrawer={screen.onScreenDrawer}
-          onRoute={screen.onRoute}
-          presentation={screen.presentation}
-          onScreenClosed={screen.onScreenClosed}
-          drawerTarget={screen.drawerTarget}
-          restoreDrawer={screen.restoreDrawer}
-          onRestoreDrawerConsumed={screen.onRestoreDrawerConsumed}
-          automaticUpdatesEnabled={automaticUpdatesEnabled}
-          initialScope={screen.initialScope}
-          onScreenState={screen.onScreenState}
-          suppressLoadingOverlay={screen.suppressLoadingOverlay}
-        />
-      )}
-    </AppShell>
-    )}
-    </ScreenLaunchRoute>
-    </RouteErrorBoundary>
-  );
-}
-
-/** Compatibility changes the URL only; all entry guards live above it. */
-function LegacyAppRedirect({ href }: { href: string }) {
-  const { t } = useLocale();
-  useEffect(() => {
-    navigate(href, { replace: true });
-  }, [href]);
-  return (
-    <main className="px-4 lg:px-8 pt-10 pb-9">
-      <p className="text-body text-ink-400" role="status">{t("Opening the app…")}</p>
-    </main>
   );
 }
