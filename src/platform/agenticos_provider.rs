@@ -17,12 +17,13 @@ use super::adapter::{AppCapabilityError, ConnectedRead, PlatformAdapter};
 use crate::contract_fixture::ToolTable;
 use crate::error::{Error, Result};
 
-pub const PLATFORM: &str = "agenticos-provider";
+pub use crate::store::platform_contract::{
+    AGENTICOS_PROVIDER_PLATFORM as PLATFORM, SCOPE_DEDICATED_READ,
+};
 /// Where a self-hosted or hosted AgenticOS v2 Worker answers. Overridden by
 /// `CADENCE_AGENTICOS_PROVIDER_URL` when the daemon is started for legacy app tools.
 const DEFAULT_BASE: &str = "https://api-v2.agenticos.hk";
 pub const PRODUCTION_ORIGIN: &str = DEFAULT_BASE;
-pub const SCOPE_DEDICATED_READ: &str = "provider.read.dedicated";
 pub const SLUG_SEARCH_CONSOLE_REPORT: &str = "search_console_report";
 pub const MANIFEST_VERSION: &str = "cadence-provider-tools@1";
 const READ_PATH: &str = "/v1/runtime/tools/read";

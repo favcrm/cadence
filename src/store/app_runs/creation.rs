@@ -56,7 +56,7 @@ impl Store {
         context: Option<&app_contexts::ContextProof>,
         binding: Option<&app_bindings::BindingProof>,
         capabilities: &BTreeMap<String, app_bindings::BindingProof>,
-        quotes: &BTreeMap<String, crate::platform::AppCapabilityQuote>,
+        quotes: &BTreeMap<String, crate::store::platform_contract::AppCapabilityQuote>,
         provenance: LocalRunProvenance<'_>,
     ) -> Result<Value> {
         self.app_run_create_attributed(
@@ -85,7 +85,7 @@ impl Store {
         context: Option<&app_contexts::ContextProof>,
         binding: Option<&app_bindings::BindingProof>,
         capabilities: &BTreeMap<String, app_bindings::BindingProof>,
-        quotes: &BTreeMap<String, crate::platform::AppCapabilityQuote>,
+        quotes: &BTreeMap<String, crate::store::platform_contract::AppCapabilityQuote>,
         provenance: LocalRunProvenance<'_>,
         creator: Option<&Value>,
     ) -> Result<Value> {
@@ -144,7 +144,7 @@ impl Store {
                     for slot in &workflow.capability_slots {
                         if !quotes
                             .get(slot)
-                            .is_some_and(crate::platform::AppCapabilityQuote::valid)
+                            .is_some_and(crate::store::platform_contract::AppCapabilityQuote::valid)
                         {
                             return Err(Error::rejected(
                                 "run capability needs a valid frozen price quote",

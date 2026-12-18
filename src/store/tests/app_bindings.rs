@@ -178,6 +178,7 @@ fn cad796_rebind_and_revoke_drop_grants_and_keep_install_consent() {
         "work",
         &["widgets:read".into()],
         "operator",
+        false,
     )
     .unwrap_or_else(|_| {
         // `platform_grant_add` refuses unenrolled accounts: enroll first.
@@ -217,6 +218,7 @@ fn cad796_rebind_and_revoke_drop_grants_and_keep_install_consent() {
             "work",
             &["widgets:read".into()],
             "operator",
+            false,
         )
         .unwrap()
     });

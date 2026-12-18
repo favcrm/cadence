@@ -125,31 +125,7 @@ pub struct SmtpEnrollment {
     pub sender_name: String,
 }
 
-/// Non-secret projection of enrolled material. Safe for operator
-/// metadata, binding digests and receipts; the secret is never a
-/// field here by construction.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SmtpProjection {
-    pub host: String,
-    pub port: u16,
-    pub tls_mode: String,
-    pub username: String,
-    pub sender: String,
-    pub sender_name: String,
-}
-
-impl SmtpProjection {
-    pub fn to_json(&self) -> Value {
-        json!({
-            "host": self.host,
-            "port": self.port,
-            "tls_mode": self.tls_mode,
-            "username": self.username,
-            "sender": self.sender,
-            "sender_name": self.sender_name,
-        })
-    }
-}
+pub use crate::store::platform_contract::SmtpProjection;
 
 /// Why a stored SMTP sender cannot be projected for the operator.
 /// Typed and secret-free: the code is all that ever leaves.

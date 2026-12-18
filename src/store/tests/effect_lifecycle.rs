@@ -355,13 +355,14 @@ fn encrypted_revoke_retires_grants_default_and_record_atomically() {
         "acct",
         &["widgets:write".to_string()],
         "operator",
+        false,
     )
     .unwrap();
     // A second grant on a DIFFERENT account must survive — the revoke is
     // account-scoped, not a blanket wipe.
     // A real project default bound to the account — via the typed
-    // `platform_default_set(project, platform, account, by)` facade.
-    s.platform_default_set("proj-1", "fixture", "acct", "operator")
+    // `platform_default_set(project, platform, account, by, verified_saved_login)` facade.
+    s.platform_default_set("proj-1", "fixture", "acct", "operator", false)
         .unwrap();
     // A second grant on a DIFFERENT account must survive — the revoke is
     // account-scoped, not a blanket wipe.
@@ -373,9 +374,10 @@ fn encrypted_revoke_retires_grants_default_and_record_atomically() {
         "other",
         &["widgets:read".to_string()],
         "operator",
+        false,
     )
     .unwrap();
-    s.platform_default_set("proj-2", "fixture", "other", "operator")
+    s.platform_default_set("proj-2", "fixture", "other", "operator", false)
         .unwrap();
 
     s.platform_revoke_encrypted("fixture", "acct", "operator", "conn-1", 1)

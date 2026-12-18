@@ -40,32 +40,10 @@ pub const DEVICE_PUBLISH_MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 /// Never enforced here; the backend ceiling above stays the backstop.
 pub const PILOT_REVIEWED_STILL_BYTES: usize = 512 * 1024;
 
-/// Caption bound: max Unicode scalar values.
-pub const DEVICE_PUBLISH_MAX_CAPTION_SCALARS: usize = 8000;
-
-/// Meta destinations a device send may target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Toolkit {
-    Instagram,
-    Facebook,
-}
-
-impl Toolkit {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Instagram => "instagram",
-            Self::Facebook => "facebook",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "instagram" => Some(Self::Instagram),
-            "facebook" => Some(Self::Facebook),
-            _ => None,
-        }
-    }
-}
+pub use crate::store::platform_contract::{
+    media_key_authorizes_connection, valid_connection_id, valid_digest, valid_grant_id,
+    valid_media_key, Toolkit, DEVICE_PUBLISH_MAX_CAPTION_SCALARS,
+};
 
 /// One authorized destination from owner-authorized discovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,22 +145,6 @@ impl std::error::Error for Refusal {}
 
 // ---------- shape validators (same bounds as the pinned contract) ----------
 
-pub fn valid_connection_id(raw: &str) -> bool {
-    (1..=80).contains(&raw.len())
-        && raw
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-/// Lowercase 64-hex, exactly like the landed `sha256Schema`: uppercase
-/// never verifies backend-side, so the gate refuses it here too.
-pub fn valid_digest(raw: &str) -> bool {
-    raw.len() == 64
-        && raw
-            .bytes()
-            .all(|b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 /// The one digest form the publish path freezes and compares: bare
 /// 64-hex (callers validate with `valid_digest`), exactly what the door, the import receipt and
 /// `SendBinding::validate` speak. Custody (`app_tool_results.asset_digest`)
@@ -193,24 +155,9 @@ pub fn bare_digest(raw: &str) -> &str {
     raw.strip_prefix("sha256:").unwrap_or(raw)
 }
 
-pub fn valid_media_key(raw: &str) -> bool {
-    (1..=200).contains(&raw.len())
-        && raw
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-'))
-}
-
 pub fn valid_idempotency_key(raw: &str) -> bool {
     (8..=128).contains(&raw.len())
         && raw
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-pub fn valid_grant_id(raw: &str) -> bool {
-    let body = raw.strip_prefix("dpq_").unwrap_or("");
-    (8..=64).contains(&body.len())
-        && body
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
@@ -263,29 +210,6 @@ pub fn media_key_authorizes(
         return false;
     }
     if parts[1] != workspace || parts[2] != connection {
-        return false;
-    }
-    let prefix = parts[3];
-    prefix.len() == 32
-        && prefix
-            .bytes()
-            .all(|b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        && digest.len() == 64
-        && digest.starts_with(prefix)
-}
-
-/// CAD-979 v9: bind a key to its resolved remote AOS `connectionId` +
-/// image digest prefix only — NOT the workspace. The key's `parts[1]` is
-/// the send credential's upstream workspace, which Cadence never knows
-/// locally (no local workspace authority); that binding is enforced
-/// upstream at mint/grant (`SendGrant.authorize` `cross_workspace`), not
-/// by a local compare. Freeze-time authorization binds connection+digest.
-pub fn media_key_authorizes_connection(media_key: &str, connection: &str, digest: &str) -> bool {
-    let parts: Vec<&str> = media_key.split('.').collect();
-    if parts.len() != 4 || parts[0] != "dp1" {
-        return false;
-    }
-    if parts[2] != connection {
         return false;
     }
     let prefix = parts[3];

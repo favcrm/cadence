@@ -9,8 +9,8 @@
 //! are durable, dispatch claims atomically, and replays key off `request`.
 //!
 //! Shape validation reuses
-//! [`crate::platform::agenticos_external::publish`], the read-only mirror
-//! of the pinned AOS-94 device-publish v1 contract (PR #214 @ 12953144).
+//! [`crate::store::platform_contract`], mirroring
+//! the pinned AOS-94 device-publish v1 contract (PR #214 @ 12953144).
 //! Freeze from an artifact re-proves the reviewed run material (caption and
 //! asset digests derive from it) and, since CAD-1027, that the request's
 //! install/context are the run's own and that `effect_id` is a live app
@@ -91,7 +91,7 @@ pub struct NewSocialPublish<'a> {
 }
 
 fn validate_new(row: &NewSocialPublish<'_>) -> Result<()> {
-    use crate::platform::agenticos_external::publish as device;
+    use crate::store::platform_contract as device;
     let bad = |what: &str| Error::rejected(format!("social publish intent {what} is invalid"));
     if row.request_id.is_empty() || row.request_id.len() > 200 {
         return Err(bad("request id"));
@@ -1006,7 +1006,7 @@ impl Store {
 /// Strip the `sha256:` prefix Cadence artifact digests carry. The pinned
 /// device contract speaks bare 64-hex; anything else is a malformed pin.
 fn bare_digest(prefixed: &str) -> Result<&str> {
-    use crate::platform::agenticos_external::publish as device;
+    use crate::store::platform_contract as device;
     let hex = prefixed
         .strip_prefix("sha256:")
         .ok_or_else(|| Error::rejected("reviewed digest pin is malformed"))?;
@@ -1148,7 +1148,7 @@ impl Store {
         // `check_material` remains a second layer). The workspace comes from
         // the same frozen binding config.
         if let Some(key) = row.media_key {
-            use crate::platform::agenticos_external::publish as device;
+            use crate::store::platform_contract as device;
             // v9: the key's `parts[2]` is the remote AOS `connectionId` —
             // validate connection+digest against the resolved wire id, not
             // the local custody `connection_id`. The workspace (`parts[1]`)

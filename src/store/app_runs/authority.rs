@@ -128,13 +128,14 @@ impl Store {
                 let slot = name
                     .as_str()
                     .ok_or_else(|| Error::rejected("frozen capability slot is invalid"))?;
-                let quote: crate::platform::AppCapabilityQuote = serde_json::from_value(
-                    quotes
-                        .get(slot)
-                        .ok_or_else(|| Error::rejected("frozen capability quote is missing"))?
-                        .clone(),
-                )
-                .map_err(|_| Error::rejected("frozen capability quote is invalid"))?;
+                let quote: crate::store::platform_contract::AppCapabilityQuote =
+                    serde_json::from_value(
+                        quotes
+                            .get(slot)
+                            .ok_or_else(|| Error::rejected("frozen capability quote is missing"))?
+                            .clone(),
+                    )
+                    .map_err(|_| Error::rejected("frozen capability quote is invalid"))?;
                 if !quote.valid() {
                     return Err(Error::rejected("frozen capability quote is invalid"));
                 }

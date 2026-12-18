@@ -657,6 +657,9 @@ impl Store {
     }
 }
 
+#[doc(hidden)]
+pub mod platform_contract;
+
 #[cfg(test)]
 #[path = "cad1085_native_provider_metadata_acceptance_20261027.rs"]
 mod cad1085_native_provider_metadata_acceptance_20261027;

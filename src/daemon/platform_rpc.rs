@@ -340,13 +340,11 @@ impl Shared {
             // the provider-neutral connection path — the legacy
             // platform verbs have no typed transport grammar and
             // must not mint sender custody.
-            "smtp" if allowed_scopes.is_some() => {
-                platform::enroll_smtp(params, &declared)?
-            }
+            "smtp" if allowed_scopes.is_some() => platform::enroll_smtp(params, &declared)?,
             other => {
                 return Err(Error::rejected(format!(
                     "unknown exchange shape '{other}' — 'token', 'consent', or 'smtp' via connection management"
-                )))
+                )));
             }
         };
         if encrypted {
@@ -752,9 +750,15 @@ impl Shared {
         let platform = identifier(required_str(params, "platform")?, "Platform")?;
         let account = identifier(required_str(params, "account")?, "Account")?;
         let scopes = scope_list(params, "scopes")?;
-        let grant = self
-            .store
-            .platform_grant_add(&agent, &platform, &account, &scopes, OPERATOR)?;
+        let saved_login = platform::saved_login_account(&platform, &account);
+        let grant = self.store.platform_grant_add(
+            &agent,
+            &platform,
+            &account,
+            &scopes,
+            OPERATOR,
+            saved_login,
+        )?;
         Ok(json!({"state": "granted", "grant": grant.to_json()}))
     }
 
@@ -913,7 +917,7 @@ impl Shared {
                     None => {
                         return Err(Error::rejected(format!(
                             "project '{project}' names no default account for '{platform}'"
-                        )))
+                        )));
                     }
                 }
             }
@@ -960,9 +964,14 @@ impl Shared {
         crate::issue::project::resolve(&self.pm_dir()?, Some(&project), &self.state_dir)?;
         let platform = identifier(required_str(params, "platform")?, "Platform")?;
         let account = identifier(required_str(params, "account")?, "Account")?;
-        let default = self
-            .store
-            .platform_default_set(&project, &platform, &account, OPERATOR)?;
+        let saved_login = platform::saved_login_account(&platform, &account);
+        let default = self.store.platform_default_set(
+            &project,
+            &platform,
+            &account,
+            OPERATOR,
+            saved_login,
+        )?;
         Ok(json!({
             "state": "set",
             "default": {"project": default.project, "platform": default.platform,

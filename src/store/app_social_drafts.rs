@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS app_social_source_revision(\
  context_id TEXT PRIMARY KEY, revision INTEGER NOT NULL);";
 
 pub const CAPTION_MAX_SCALARS: usize =
-    crate::platform::agenticos_external::publish::DEVICE_PUBLISH_MAX_CAPTION_SCALARS;
+    crate::store::platform_contract::DEVICE_PUBLISH_MAX_CAPTION_SCALARS;
 
 /// Arguments of one draft edit (a new revision of the same draft).
 #[derive(Clone, Copy)]

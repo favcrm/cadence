@@ -208,6 +208,7 @@ fn register_with_grant(shared: &Shared, rig: &Rig, alias: &str, account: &str) {
             account,
             &["email:send".to_string()],
             "operator",
+            false,
         )
         .expect("grant failed");
 }

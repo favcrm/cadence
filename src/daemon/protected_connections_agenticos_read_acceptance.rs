@@ -489,6 +489,7 @@ impl TestRig {
                 "emw-dedicated",
                 &[SCOPE_DEDICATED_READ.to_string()],
                 "human:grant",
+                false,
             )
             .unwrap();
 

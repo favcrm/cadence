@@ -2,7 +2,7 @@
 //! per-agent scope grants and per-project default accounts.
 //!
 //! These tables hold HANDLES ONLY. Credential bytes live in
-//! [`crate::platform::custody`], never in a row — the record a verb or
+//! host custody (`platform::custody`), never in a row — the record a verb or
 //! event returns is `{platform, account, scopes, fingerprint,
 //! enrolled_at, by}` where `fingerprint` is the SHA-256 prefix
 //! [`crate::secret`] puts on findings.
@@ -575,8 +575,8 @@ impl Store {
         rotated: bool,
         risk: Option<&str>,
     ) -> Result<()> {
-        crate::platform::connections::provider_identifier(&record.platform, "Platform")?;
-        crate::platform::connections::provider_account_identifier(
+        crate::store::platform_contract::provider_identifier(&record.platform, "Platform")?;
+        crate::store::platform_contract::provider_account_identifier(
             &record.platform,
             &record.account,
         )?;
@@ -873,6 +873,9 @@ impl Store {
     /// act. An existing grant on the same triple is widened to the
     /// union of scopes; a new grant lands with its `scope_granted`
     /// event in one transaction.
+    ///
+    /// `verified_saved_login` is `true` only when the caller has already
+    /// verified a live saved login source for `(platform, account)`.
     pub fn platform_grant_add(
         &self,
         agent: &str,
@@ -880,6 +883,7 @@ impl Store {
         account: &str,
         scopes: &[String],
         by: &str,
+        verified_saved_login: bool,
     ) -> Result<Grant> {
         identifier(agent, "Agent")?;
         self.write_tx(|conn| {
@@ -894,8 +898,8 @@ impl Store {
                 |r| r.get(0),
             )?;
             if enrolled.is_none()
-                && !crate::platform::is_builtin(platform, account)
-                && !crate::platform::saved_login_account(platform, account)
+                && !crate::store::platform_contract::is_builtin(platform, account)
+                && !verified_saved_login
             {
                 return Err(Error::rejected(format!(
                     "platform '{platform}' account '{account}' is not enrolled — \
@@ -1035,12 +1039,16 @@ impl Store {
     /// Record `project`'s default account for `platform`. The account
     /// must be enrolled — a default that names nothing resolves to a
     /// confusing refusal downstream.
+    ///
+    /// `verified_saved_login` is `true` only when the caller has already
+    /// verified a live saved login source for `(platform, account)`.
     pub fn platform_default_set(
         &self,
         project: &str,
         platform: &str,
         account: &str,
         by: &str,
+        verified_saved_login: bool,
     ) -> Result<ProjectDefault> {
         self.write_tx(|conn| {
             let tx = &mut *conn;
@@ -1050,8 +1058,8 @@ impl Store {
                 |r| r.get(0),
             )?;
             if enrolled.is_none()
-                && !crate::platform::is_builtin(platform, account)
-                && !crate::platform::saved_login_account(platform, account)
+                && !crate::store::platform_contract::is_builtin(platform, account)
+                && !verified_saved_login
             {
                 return Err(Error::rejected(format!(
                     "platform '{platform}' account '{account}' is not enrolled — \

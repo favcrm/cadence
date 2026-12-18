@@ -187,33 +187,9 @@ pub fn saved_login_account(platform: &str, account: &str) -> bool {
             .unwrap_or(false)
 }
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Exact operator-visible price of one frozen provider capability call.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AppCapabilityQuote {
-    pub schema: u32,
-    pub currency: String,
-    pub unit_price_micros: u64,
-    pub units: u32,
-    pub total_price_micros: u64,
-    pub price_revision: String,
-}
-
-impl AppCapabilityQuote {
-    pub fn valid(&self) -> bool {
-        self.schema == 1
-            && self.currency == "USD"
-            && (1..=100).contains(&self.units)
-            && self.unit_price_micros > 0
-            && self.total_price_micros == self.unit_price_micros.saturating_mul(self.units as u64)
-            && self.total_price_micros <= 1_000_000_000
-            && !self.price_revision.is_empty()
-            && self.price_revision.len() <= 128
-    }
-}
+pub use crate::store::platform_contract::AppCapabilityQuote;
 
 #[cfg(test)]
 mod app_capability_quote_tests {
@@ -487,30 +463,7 @@ impl OpDeadline {
     }
 }
 
-/// The built-in account the `local` platform always exposes — no
-/// enrollment, no custody, no `--accept-same-uid-risk` (CAD-577). The
-/// local outbox is always available, so a fresh app install is runnable
-/// from the board with no CLI setup.
-pub const BUILTIN_LOCAL_ACCOUNT: &str = "local";
-
-/// Provider-owned account metadata; composition reviews this exact allowlist.
-/// This is credential selection, not capability matching or grant derivation.
-pub struct BuiltinAccount {
-    pub platform: &'static str,
-    pub account: &'static str,
-}
-
-const BUILTIN_ACCOUNTS: &[BuiltinAccount] = &[local::BUILTIN_ACCOUNT, agenticos::BUILTIN_ACCOUNT];
-
-/// Is `(platform, account)` a built-in account that needs no
-/// enrollment? `local/local` (CAD-577) and hosted `agenticos/hosted`
-/// (CAD-501): the gate treats them as connected, with no credential
-/// bytes to load. Every other account still enrolls.
-pub fn is_builtin(platform: &str, account: &str) -> bool {
-    BUILTIN_ACCOUNTS
-        .iter()
-        .any(|known| known.platform == platform && known.account == account)
-}
+pub use crate::store::platform_contract::{is_builtin, BuiltinAccount, BUILTIN_LOCAL_ACCOUNT};
 
 /// What `platform enroll` produces for one exchange — the credential
 /// bytes plus the scope set the enrollment records. Callers (the RPC
@@ -694,7 +647,7 @@ fn refuse_personal(class: Option<&str>, token: &str) -> Result<()> {
                 "a '{other}' credential is a personal approval/publish token — \
                  not enrollable (ADR 0006 §5.3); custody holds platform-scoped \
                  credentials only"
-            )))
+            )));
         }
     }
     if let Some(kind) = personal_token_kind(token) {
