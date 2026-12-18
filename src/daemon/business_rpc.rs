@@ -548,7 +548,7 @@ mod tests {
             "project_share_link_create",
         ] {
             assert!(
-                !cadence_agent::mcp_agent::STATIC_TOOL_NAMES.contains(&forbidden),
+                !cadence_agent::mcp_tool_names::STATIC_TOOL_NAMES.contains(&forbidden),
                 "operator-only tool '{forbidden}' must not be in agent STATIC_TOOL_NAMES"
             );
         }
@@ -570,7 +570,7 @@ mod tests {
             caller_rule::rule_of("issue_set_fields"),
             Some(caller_rule::Rule::Handler(_))
         ));
-        assert!(cadence_agent::mcp_agent::STATIC_TOOL_NAMES.contains(&"issue_set_fields"));
-        assert!(cadence_agent::mcp_agent::STATIC_TOOL_NAMES.contains(&"project_schema"));
+        assert!(cadence_agent::mcp_tool_names::STATIC_TOOL_NAMES.contains(&"issue_set_fields"));
+        assert!(cadence_agent::mcp_tool_names::STATIC_TOOL_NAMES.contains(&"project_schema"));
     }
 }

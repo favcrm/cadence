@@ -332,7 +332,7 @@ fn agent_mcp_config_enables_all_static_private_app_tools_and_excludes_owner_tool
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    for required in crate::mcp_agent::static_tool_names() {
+    for required in crate::mcp_tool_names::static_tool_names() {
         assert!(
             enabled.contains(required),
             "missing static tool {required} in {enabled:?}"

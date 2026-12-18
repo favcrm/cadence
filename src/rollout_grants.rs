@@ -551,7 +551,7 @@ pub fn note_restart_proceeded(state_dir: &Path, ticket: &RestartTicket) -> Resul
             json!({
                 "holder": ticket.holder,
                 "lease_id": ticket.lease_id,
-                "build": crate::overview::BUILD_COMMIT,
+                "build": crate::build_info::BUILD_COMMIT,
             }),
             unix_now(),
         )

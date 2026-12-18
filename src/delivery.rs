@@ -42,6 +42,27 @@ pub const SUMMARY_MAX: usize = 200;
 pub const GH: &str = "gh";
 /// Bound on each `gh` call [`sync`] and the merge action make.
 pub const GH_TIMEOUT: Duration = Duration::from_secs(30);
+/// Approval evidence constant shared with [`hosted_gate`] and `cadence-ops::audit`.
+#[doc(hidden)]
+pub const APPROVAL_UNVERIFIED: &str = "unverified until CAD-280";
+
+pub fn checks_green_pub(rollup: &[Value]) -> bool {
+    rollup.iter().all(|e| {
+        let name = e["context"].as_str().or(e["name"].as_str()).unwrap_or("");
+        if name.eq_ignore_ascii_case("qa-verdict") {
+            return true;
+        }
+        if e["__typename"].as_str() == Some("CheckRun") || e["conclusion"].is_string() {
+            let done = e["status"].as_str() == Some("COMPLETED") || e["status"].is_null();
+            let ok = matches!(
+                e["conclusion"].as_str(),
+                Some("SUCCESS" | "SKIPPED" | "NEUTRAL")
+            );
+            return done && ok;
+        }
+        e["state"].as_str() == Some("SUCCESS")
+    })
+}
 
 /// Where a ticket is in the loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1303,7 +1324,7 @@ fn sync_one(
         "issue": issue,
         "head": pr["headRefOid"].as_str().unwrap_or_default(),
         "pr_state": pr["state"].as_str().unwrap_or_default(),
-        "ci_green": crate::overview::checks_green_pub(&rollup),
+        "ci_green": checks_green_pub(&rollup),
         "auto_merge": !pr["autoMergeRequest"].is_null(),
         "additions": pr["additions"].as_u64().unwrap_or(0),
         "deletions": pr["deletions"].as_u64().unwrap_or(0),

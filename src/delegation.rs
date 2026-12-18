@@ -15,8 +15,9 @@ pub const RISK_PATHS_TOML: &str = include_str!("../docs/roles/risk-paths.toml");
 /// The approval action a delegated approval records. It is not
 /// `merge`, so a reader that binds operator approvals never counts it.
 pub const DELEGATED_ACTION: &str = "delegated-merge";
+pub use cadence_agent::hash::sha256_hex;
 /// The approval action of a ticket-time scope pre-approval.
-pub use cadence_agent::delegation::{sha256_hex, SCOPE_ACTION};
+pub use cadence_agent::store::SCOPE_ACTION;
 
 #[derive(Deserialize)]
 struct List {

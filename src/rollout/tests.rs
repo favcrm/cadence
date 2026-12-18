@@ -466,7 +466,7 @@ fn same_build_starts_without_a_lease_and_a_different_build_does_not() {
     let state = fresh(&dir);
     let conn = connect_ensured(&db_file(&state)).unwrap();
     assert!(authorize_spawn_for(&state, resolve_caller_with(None, None)).is_ok());
-    upsert_daemon_build(&conn, crate::overview::BUILD_COMMIT, 1.0).unwrap();
+    upsert_daemon_build(&conn, crate::build_info::BUILD_COMMIT, 1.0).unwrap();
     assert!(authorize_spawn_for(&state, resolve_caller_with(None, None)).is_ok());
     upsert_daemon_build(&conn, "deadbeef", 1.0).unwrap();
     let err = authorize_spawn_for(&state, Ok(caller("operator:ada"))).unwrap_err();

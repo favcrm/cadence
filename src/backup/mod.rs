@@ -1459,7 +1459,7 @@ fn versions() -> Versions {
         cadence: format!(
             "{}+{}",
             env!("CARGO_PKG_VERSION"),
-            crate::overview::BUILD_COMMIT
+            crate::build_info::BUILD_COMMIT
         ),
         binary_schema: SCHEMA_VERSION,
         sqlite: rusqlite::version().to_string(),

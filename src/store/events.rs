@@ -45,6 +45,8 @@ pub const APPROVAL_RECORDED_EVENT: &str = "approval_recorded";
 /// An operator withdrew an earlier approval id. Message delivery state
 /// (a cancelled or superseded queue message) never writes this.
 pub const APPROVAL_REVOKED_EVENT: &str = "approval_revoked";
+/// The approval action of a ticket-time scope pre-approval.
+pub const SCOPE_ACTION: &str = "scope";
 
 /// CAD-225: durable marks for an operator-issued workflow grant's ONE
 /// plan admission — `intent` (reserved ids + canonical semantics, before
@@ -1365,15 +1367,11 @@ impl Store {
             let tx = &mut *conn;
             let stream = Self::approval_stream(&tx)?;
             let scope = json!({"issue": issue, "digest": digest});
-            let standing = Self::standing(
-                &stream,
-                crate::delegation::SCOPE_ACTION,
-                &[("scope", &scope)],
-            );
+            let standing = Self::standing(&stream, SCOPE_ACTION, &[("scope", &scope)]);
             if let Some(id) = standing {
                 return Ok((false, id));
             }
-            let payload = json!({"source": source, "action": crate::delegation::SCOPE_ACTION,
+            let payload = json!({"source": source, "action": SCOPE_ACTION,
                                          "scope": scope, "recorded_via": recorded_via});
             let base = format!("scope-{}-{}", issue.to_ascii_lowercase(), &digest[..12]);
             let id = Self::append_approval(&tx, &stream, &base, payload)?;
@@ -1391,7 +1389,7 @@ impl Store {
             Ok(stream.iter().find_map(|(k, p, _)| {
                 (k == APPROVAL_RECORDED_EVENT
                     && p["approval_id"] == id
-                    && p["action"] == crate::delegation::SCOPE_ACTION
+                    && p["action"] == SCOPE_ACTION
                     && p["recorded_via"] == "operator-connection")
                     .then(|| {
                         let text = |f: &str| p["scope"][f].as_str().unwrap_or_default().to_string();

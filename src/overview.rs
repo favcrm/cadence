@@ -82,9 +82,10 @@ use sources::{AgentProbe, DaemonView};
 /// Git identity baked in by build.rs — `unknown` when git or a repo
 /// was absent at build time, which every consumer reads as "cannot
 /// tell", never as zero.
-pub use cadence_agent::overview::{
-    checks_green_pub, BUILD_COMMIT, BUILD_ID, BUILD_REMOTE, BUILD_ROOT, BUILD_TIME, BUILD_VERSION,
+pub use cadence_agent::build_info::{
+    BUILD_COMMIT, BUILD_ID, BUILD_REMOTE, BUILD_ROOT, BUILD_TIME, BUILD_VERSION,
 };
+pub use cadence_agent::delivery::checks_green_pub;
 
 /// `gh` results are cached this long in the state dir — the board and
 /// the CLI share one cache, and GitHub is the only source allowed to
@@ -147,7 +148,7 @@ fn pr_number(subject: &str) -> Option<u64> {
     Some(n)
 }
 
-use cadence_agent::overview::checks_green_pub as checks_green;
+use cadence_agent::delivery::checks_green_pub as checks_green;
 
 /// The `qa-verdict` commit status on the rollup — "SUCCESS", "FAILURE",
 /// "PENDING", or `None` when nobody posted one.

@@ -442,7 +442,7 @@ pub(crate) fn record_lane_env(wt_dir: &Path, written: &str) {
     }
     let tmp = path.with_extension("sha256.tmp");
     let write = || -> Result<()> {
-        std::fs::write(&tmp, crate::delegation::sha256_hex(written.as_bytes()))?;
+        std::fs::write(&tmp, crate::hash::sha256_hex(written.as_bytes()))?;
         std::fs::rename(&tmp, &path)?;
         Ok(())
     };
@@ -463,7 +463,7 @@ pub(crate) fn lane_env_is_setups(wt_dir: &Path) -> bool {
         return false;
     };
     match (std::fs::read_to_string(path), std::fs::read(&file)) {
-        (Ok(recorded), Ok(bytes)) => recorded.trim() == crate::delegation::sha256_hex(&bytes),
+        (Ok(recorded), Ok(bytes)) => recorded.trim() == crate::hash::sha256_hex(&bytes),
         _ => false,
     }
 }

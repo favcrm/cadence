@@ -370,7 +370,7 @@ fn session_header_cwd(path: &Path) -> Option<PathBuf> {
 /// the same relaunch always names the same session, so a retry after a
 /// crash reuses it instead of colliding with it.
 fn fork_session_id(alias: &str, workdir: &Path, source: &Path) -> String {
-    let digest = crate::delegation::sha256_hex(
+    let digest = crate::hash::sha256_hex(
         format!("{alias}\0{}\0{}", workdir.display(), source.display()).as_bytes(),
     );
     format!("lane-{}", &digest[..24])

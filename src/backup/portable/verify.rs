@@ -605,7 +605,7 @@ pub(in crate::backup) fn inspect_package(source: &Path) -> Result<VerifiedPackag
         "scope": manifest.scope,
         "full_workspace": manifest.full_workspace,
         "cadence": manifest.cadence,
-        "inspector_revision": crate::overview::BUILD_COMMIT,
+        "inspector_revision": crate::build_info::BUILD_COMMIT,
         "schema_version": manifest.schema_version,
         "tracker_revision": manifest.tracker_revision,
         "members": manifest.members.len(),

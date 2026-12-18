@@ -36,7 +36,7 @@ pub(super) fn kickoff_body(
     provider: &str,
     endpoint_kind: &str,
 ) -> String {
-    let guidance = crate::briefing::TASK_GUIDANCE;
+    let guidance = crate::store::TASK_GUIDANCE;
     let sha7: String = base_sha.chars().take(7).collect();
     let explicit = crate::adapter::registry::report_hint(provider, endpoint_kind)
         == crate::adapter::registry::Reporting::Explicit;

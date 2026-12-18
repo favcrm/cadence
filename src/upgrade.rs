@@ -97,9 +97,9 @@ pub const TEST_JOB: &str = "test";
 /// Ref prefix of the merge queue's temporary branches for `main`; a
 /// merge_group run on one of them is test evidence for its head sha.
 pub const QUEUE_REF_PREFIX: &str = "gh-readonly-queue/main/";
-use cadence_agent::upgrade::release_of;
+use cadence_agent::release_path::release_of;
 /// Files inside the artifact and inside `<releases>/<sha>/`.
-pub use cadence_agent::upgrade::{is_full_sha, is_version_tag, releases_dir_of, BINARY};
+pub use cadence_agent::release_path::{is_full_sha, is_version_tag, releases_dir_of, BINARY};
 pub const SHA_FILE: &str = "cadence.sha256";
 pub const MANIFEST: &str = "manifest.json";
 /// The restart `--restart` runs with the newly installed binary, and the

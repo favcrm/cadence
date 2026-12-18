@@ -133,6 +133,10 @@ that line as the reported revision. Do not report a SHA you have not committed."
 
 const REMOTE_TASK_GUIDANCE: &str = " Read required SOPs from the supplied brief or an \
     authorized source you can open. Report a missing SOP before the step that needs it.";
+pub(crate) const TASK_GUIDANCE: &str = " Read the Cadence protocol in \
+    $HOME/.agents/skills/cadence/SKILL.md (Business knowledge for company facts). \
+    If missing, use `cadence skill show cadence --file SKILL.md` where allowed. \
+    Report unreadable required SOPs before the affected step.";
 
 /// Cloud sessions cannot read the host spec path or run `cadence self`.
 /// The spec text is inlined and the `SHA:` trailer stays the report contract.
@@ -448,7 +452,7 @@ pub fn job_kickoff(
     let discovery = if cloud {
         REMOTE_TASK_GUIDANCE
     } else {
-        crate::briefing::TASK_GUIDANCE
+        TASK_GUIDANCE
     };
     let full = format!(
         "{head}{scope}{acceptance}{discovery}{issue}{report} Do not report a SHA you have not \

@@ -229,7 +229,7 @@ pub fn status(home: &Path) -> Value {
         "root": root, "installed": installed, "has_files": has_files,
         "content_match": content_match, "skills": reports,
         "home": home,
-        "build": crate::overview::BUILD_COMMIT,
+        "build": crate::build_info::BUILD_COMMIT,
         "guidance": guidance,
         "repair": repair,
         "attention": attention,
