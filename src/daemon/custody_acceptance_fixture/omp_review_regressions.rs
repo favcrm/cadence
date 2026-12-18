@@ -136,6 +136,7 @@ fn grant(rig: &Rig, id: &str) {
                 &record.account,
                 &record.scopes,
                 "operator",
+                false,
             )
             .expect("token fixture grant");
     } else {
@@ -148,7 +149,13 @@ fn grant(rig: &Rig, id: &str) {
     }
     shared
         .store
-        .platform_default_set(PROJECT, &record.platform, &record.account, "operator")
+        .platform_default_set(
+            PROJECT,
+            &record.platform,
+            &record.account,
+            "operator",
+            false,
+        )
         .expect("fixture project default");
 }
 

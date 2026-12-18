@@ -85,8 +85,8 @@ fn validate_config(install: &str, context: Option<&str>, config: &Value) -> Resu
             "binding configuration scope does not match its installation/context",
         ));
     }
-    if config["provider"] == crate::platform::account_media::PLATFORM {
-        let source: crate::platform::account_media::AccountSource =
+    if config["provider"] == crate::store::platform_contract::ACCOUNT_MEDIA_PLATFORM {
+        let source: crate::store::platform_contract::AccountSource =
             serde_json::from_value(config["account_source"].clone()).map_err(|_| {
                 Error::rejected("account image binding requires an exact source receipt")
             })?;

@@ -33,7 +33,7 @@ use crate::platform::{
 use crate::platform::{ImageFailure, ImageReason};
 use image::{fit_to_custody, image_checked, image_prompt, ImageFault, ASSET_LIMIT, FETCH_LIMIT};
 
-pub const PLATFORM: &str = "agenticos_external";
+pub use crate::store::platform_contract::AGENTICOS_EXTERNAL_PLATFORM as PLATFORM;
 pub const MANIFEST_PIN: &str = "agenticos-external-provider-tools@3";
 pub(crate) const TEXT_MANIFEST_PIN: &str = "agenticos-external-provider-tools@4";
 /// CAD-1096: the generic workspace-visible source tool (AOS-140). The raw
@@ -621,7 +621,7 @@ impl AgenticosExternalAdapter {
             200 if envelope["ok"] == true => {}
             404 => return Err("AgenticOS media serving is not enabled for this deployment".into()),
             403 if refused_code(&envelope) == "insufficient_scope" => {
-                return Err("AgenticOS connection credential lacks the runtime draft scope".into())
+                return Err("AgenticOS connection credential lacks the runtime draft scope".into());
             }
             409 => {
                 return Err("AgenticOS image tool is unpriced or disabled".into());
@@ -630,7 +630,7 @@ impl AgenticosExternalAdapter {
                 return Err(format!(
                     "AgenticOS media price read refused: {}",
                     refused_code(&envelope)
-                ))
+                ));
             }
         }
         let data = &envelope["data"];
@@ -649,7 +649,7 @@ impl AgenticosExternalAdapter {
             _ => {
                 return Err(
                     "AgenticOS media price view is malformed or outside the supported bound".into(),
-                )
+                );
             }
         };
         let expected_slug = if reference_edit {
@@ -857,7 +857,7 @@ impl AgenticosExternalAdapter {
                 return Err(ImageFailure::refused(
                     R::MediaDisabled,
                     "AgenticOS media serving is not enabled for this deployment",
-                ))
+                ));
             }
             403 if envelope["ok"] == false => {
                 return Err(ImageFailure::refused(
@@ -871,7 +871,7 @@ impl AgenticosExternalAdapter {
                         }
                         code => format!("AgenticOS image submit refused: {code}"),
                     },
-                ))
+                ));
             }
             402 if envelope["ok"] == false && refused_code(&envelope) == "insufficient_funds" => {
                 return Err(ImageFailure::refused(
@@ -910,7 +910,7 @@ impl AgenticosExternalAdapter {
                         "AgenticOS image submit refused: {}",
                         refused_code(&envelope)
                     ),
-                ))
+                ));
             }
             _ => return Err(uncertain_submit()),
         }
@@ -926,20 +926,20 @@ impl AgenticosExternalAdapter {
                     return Err(ImageFailure::uncertain(
                         R::JobFailed,
                         format!("AgenticOS image job {id} ended without a retained image"),
-                    ))
+                    ));
                 }
                 "uncertain" => {
                     return Err(ImageFailure::uncertain(
                         R::ProviderUncertain,
                         format!("AgenticOS image job {id} needs reconciliation"),
-                    ))
+                    ));
                 }
                 "admitting" | "submitted" | "queued" | "running" => {}
                 _ => {
                     return Err(ImageFailure::uncertain(
                         R::JobMalformed,
                         "AgenticOS media job status is unknown",
-                    ))
+                    ));
                 }
             }
             if Instant::now() >= deadline {

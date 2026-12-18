@@ -20,7 +20,7 @@
 use super::app_runs::material_digest;
 use super::StoreConn;
 use super::*;
-use crate::platform::smtp::SmtpProjection;
+use crate::store::platform_contract::SmtpProjection;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 

@@ -410,16 +410,18 @@ pub(super) fn execute(
                     return Err(Error::invalid(
                         "invalid_request",
                         "'scopes' must be an array",
-                    ))
+                    ));
                 }
             };
             if action == "grant" {
+                let saved_login = crate::platform::saved_login_account(&platform, &account);
                 shared.store.platform_grant_add(
                     &agent,
                     &platform,
                     &account,
                     &scopes,
                     "human:grant",
+                    saved_login,
                 )?;
             } else {
                 shared.store.platform_grant_revoke(

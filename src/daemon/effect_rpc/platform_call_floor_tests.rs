@@ -59,6 +59,7 @@ fn smtp_agent(rig: &crate::daemon::custody_acceptance_fixture::Rig, agent: &str,
             account,
             &["email:send".to_string()],
             "operator",
+            false,
         )
         .expect("smtp grant failed");
 }

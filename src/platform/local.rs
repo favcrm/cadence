@@ -59,13 +59,8 @@ use crate::contract_fixture::{ToolTable, Verified};
 use crate::platform::adapter::PlatformAdapter;
 mod app_text;
 
-/// The platform name `ServeOptions::platforms` registers this adapter
-/// under — `platform_call {platform:"local", …}` reaches it.
-pub const PLATFORM: &str = "local";
-
-pub const BUILTIN_ACCOUNT: super::BuiltinAccount = super::BuiltinAccount {
-    platform: PLATFORM,
-    account: super::BUILTIN_LOCAL_ACCOUNT,
+pub use crate::store::platform_contract::{
+    LOCAL_BUILTIN_ACCOUNT as BUILTIN_ACCOUNT, LOCAL_PLATFORM as PLATFORM,
 };
 
 /// Legacy project/attachment publication remains independently compatible.
@@ -701,7 +696,7 @@ fn open_confined(root_fd: RawFd, rel: &Path, raw: &str) -> Result<File, String> 
         match sys_openat2(root_fd, &c, &how) {
             Ok(fd) => return Ok(unsafe { File::from_raw_fd(fd) }),
             Err(e) if !openat2_unsupported(&e) => {
-                return Err(format!("attachment '{raw}': {}", open_refusal(&e)))
+                return Err(format!("attachment '{raw}': {}", open_refusal(&e)));
             }
             // A kernel without openat2: fall through to the walk.
             Err(_) => {}
@@ -976,10 +971,10 @@ impl PlatformAdapter for LocalAdapter {
                 Some(_) => {
                     return Err(
                         "the attachment bytes do not match the staged pin — refused".to_string()
-                    )
+                    );
                 }
                 None => {
-                    return Err("the attachments were staged without a pin — refused".to_string())
+                    return Err("the attachments were staged without a pin — refused".to_string());
                 }
             }
         }

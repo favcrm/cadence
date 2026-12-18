@@ -25,18 +25,9 @@ use crate::contract_fixture::{ToolTable, Verified};
 use crate::error::{Error, Result};
 use crate::platform::adapter::PlatformAdapter;
 
-/// The platform name `ServeOptions::platforms` registers this adapter
-/// under — `platform_call {platform:"agenticos", …}` reaches it.
-pub const PLATFORM: &str = "agenticos";
-
-/// The account a hosted container uses. No enrollment: the host binds
-/// the company, so custody holds no bytes (the same shape as
-/// `local`/`local`).
-pub const HOSTED_ACCOUNT: &str = "hosted";
-
-pub const BUILTIN_ACCOUNT: super::BuiltinAccount = super::BuiltinAccount {
-    platform: PLATFORM,
-    account: HOSTED_ACCOUNT,
+pub use crate::store::platform_contract::{
+    AGENTICOS_BUILTIN_ACCOUNT as BUILTIN_ACCOUNT, AGENTICOS_HOSTED_ACCOUNT as HOSTED_ACCOUNT,
+    AGENTICOS_PLATFORM as PLATFORM,
 };
 
 /// Base URL inside a hosted container. `CADENCE_AGENTICOS_URL`
@@ -424,7 +415,7 @@ fn parse_publish(input: &Value) -> std::result::Result<PublishInput, String> {
         Some(_) => {
             return Err(
                 "mediaKey must be 1-200 characters of letters, digits, '.', '_', '~' or '-'".into(),
-            )
+            );
         }
     };
     Ok(PublishInput {
@@ -543,7 +534,7 @@ impl AgenticosAdapter {
                     wire::Status::Pending,
                     None,
                     authorization.repeated,
-                ))
+                ));
             }
             wire::Decision::Declined => {
                 return Ok(mirrored(
@@ -553,7 +544,7 @@ impl AgenticosAdapter {
                     wire::Status::Declined,
                     None,
                     authorization.repeated,
-                ))
+                ));
             }
             _ => {}
         }

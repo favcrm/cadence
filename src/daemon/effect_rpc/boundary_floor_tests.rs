@@ -119,7 +119,7 @@ fn waiting_effect_accept_legacy_decides() {
     // a durable decision to observe.
     shared
         .store
-        .platform_grant_add("agent-b", "local", "local", &[], "operator")
+        .platform_grant_add("agent-b", "local", "local", &[], "operator", false)
         .expect("local grant failed");
     let req = "req-legacy-accept";
     seed_waiting_encrypted_effect(

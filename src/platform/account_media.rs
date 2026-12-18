@@ -14,21 +14,9 @@ use crate::remote_cli::{self, AccountImageIdentity};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub const PLATFORM: &str = "account-images";
+pub use crate::store::platform_contract::{AccountSource, ACCOUNT_MEDIA_PLATFORM as PLATFORM};
 pub const MANIFEST: &str = "cadence-account-images@1";
 const TABLE: &str = r#"{"platform":"account-images","manifest_version":"cadence-account-images@1","tools":[{"tool":"generate_image","effect":"draft","scopes":["cli.write"],"label":"Generate an image using the selected signed-in account"}]}"#;
-
-/// Durable account identity, independent of the current login session.
-/// Deserialization is not authority; resolve it against current custody.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AccountSource {
-    pub org: String,
-    pub organization_id: String,
-    pub audience: String,
-    pub issuer: String,
-    pub subject_id: String,
-}
 
 impl From<&AccountImageIdentity> for AccountSource {
     fn from(identity: &AccountImageIdentity) -> Self {
@@ -39,15 +27,6 @@ impl From<&AccountImageIdentity> for AccountSource {
             issuer: identity.issuer.clone(),
             subject_id: identity.subject_id.clone(),
         }
-    }
-}
-
-impl AccountSource {
-    pub fn handle(&self) -> String {
-        format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(self).expect("account source serialization"))
-        )
     }
 }
 

@@ -487,7 +487,7 @@ fn validate_new(new: &NewCredentialRequest) -> Result<()> {
             "this provider does not enroll that shape",
         ));
     }
-    if new.provider == crate::platform::agenticos_provider::PLATFORM
+    if new.provider == crate::store::platform_contract::AGENTICOS_PROVIDER_PLATFORM
         && new.verb == CredentialVerb::Verify
     {
         return Err(Error::invalid(
@@ -495,10 +495,10 @@ fn validate_new(new: &NewCredentialRequest) -> Result<()> {
             "this provider has no reviewed verification adapter",
         ));
     }
-    if new.provider == crate::platform::agenticos_provider::PLATFORM
+    if new.provider == crate::store::platform_contract::AGENTICOS_PROVIDER_PLATFORM
         && !new.scopes.is_empty()
         && (new.scopes.len() != 1
-            || new.scopes[0] != crate::platform::agenticos_provider::SCOPE_DEDICATED_READ)
+            || new.scopes[0] != crate::store::platform_contract::SCOPE_DEDICATED_READ)
     {
         return Err(Error::invalid(
             "invalid_request",
@@ -523,7 +523,7 @@ fn validate_new(new: &NewCredentialRequest) -> Result<()> {
                     return Err(Error::invalid(
                         "invalid_request",
                         "the native model source is required",
-                    ))
+                    ));
                 }
             }
         }
@@ -631,7 +631,7 @@ impl Store {
         let now_ms = now_i64(now_ms)?;
         validate_new(&new)?;
         let provider =
-            crate::platform::connections::provider_identifier(&new.provider, "Provider")?;
+            crate::store::platform_contract::provider_identifier(&new.provider, "Provider")?;
         let request_id = uuid::Uuid::new_v4().to_string();
         // A fresh enrollment's account handle is opaque and server-chosen;
         // no operator/machine text (which might equal the password) is

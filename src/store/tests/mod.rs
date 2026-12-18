@@ -596,7 +596,14 @@ fn cad688_duplicate_connection_id_cannot_replace_another_credential() {
     };
     store.platform_enroll(&record, false, None).unwrap();
     store
-        .platform_grant_add("keeper", "fixture", "original", &record.scopes, "operator")
+        .platform_grant_add(
+            "keeper",
+            "fixture",
+            "original",
+            &record.scopes,
+            "operator",
+            false,
+        )
         .unwrap();
     let grants = store.platform_grants(None).unwrap();
     let events = store
